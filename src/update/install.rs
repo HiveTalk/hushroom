@@ -32,7 +32,7 @@ use std::{
 };
 
 use sha2::{Digest, Sha256};
-use yapfast_core::runtime::BackgroundRuntime;
+use umbra_core::runtime::BackgroundRuntime;
 
 use super::{Asset, Release, Source, signature};
 
@@ -56,9 +56,9 @@ impl Target {
     /// rename stays on one filesystem; in the temporary folder for the installer.
     pub fn part(&self) -> PathBuf {
         match self {
-            Target::AppImage { current, .. } => current.with_file_name(".yapfast-update.part"),
+            Target::AppImage { current, .. } => current.with_file_name(".umbra-update.part"),
             Target::Installer { asset, .. } => std::env::temp_dir()
-                .join("yapfast-update")
+                .join("umbra-update")
                 .join(&asset.name),
         }
     }
@@ -492,7 +492,7 @@ pub fn run_installer(_: &Path, _: &Path, _: &[String]) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::update::Version;
-    use yapfast_core::runtime::BackgroundRuntime;
+    use umbra_core::runtime::BackgroundRuntime;
 
     fn asset(name: &str) -> Asset {
         Asset {
@@ -536,7 +536,7 @@ mod tests {
         // An AppImage in a folder that can be written to.
         let target = target_for(&release, Source::AppImage, &program, Some(&app)).unwrap();
         assert_eq!(target.asset().name, "Yapfast-0.4.1-x86_64.AppImage");
-        assert_eq!(target.part(), folder.path().join(".yapfast-update.part"));
+        assert_eq!(target.part(), folder.path().join(".umbra-update.part"));
         assert!(
             target_for(&release, Source::AppImage, &program, None)
                 .unwrap_err()
@@ -553,10 +553,10 @@ mod tests {
         assert!(
             target
                 .part()
-                .ends_with("yapfast-update/Yapfast-0.4.1-windows-x64-setup.exe")
+                .ends_with("umbra-update/Yapfast-0.4.1-windows-x64-setup.exe")
                 || target
                     .part()
-                    .ends_with(r"yapfast-update\Yapfast-0.4.1-windows-x64-setup.exe")
+                    .ends_with(r"umbra-update\Yapfast-0.4.1-windows-x64-setup.exe")
         );
     }
 
@@ -613,17 +613,17 @@ mod tests {
     #[test]
     fn the_windows_command_quotes_every_path_and_refuses_odd_ones() {
         let line = windows_command(
-            Path::new(r"C:\Temp\yapfast-update\Setup.exe"),
-            Path::new(r"C:\Users\Jörg Müller\AppData\Local\Programs\Yapfast\yapfast.exe"),
+            Path::new(r"C:\Temp\umbra-update\Setup.exe"),
+            Path::new(r"C:\Users\Jörg Müller\AppData\Local\Programs\Umbra\umbra.exe"),
             &[],
-            Path::new(r"C:\Temp\yapfast-update\Setup.log"),
+            Path::new(r"C:\Temp\umbra-update\Setup.log"),
         )
         .unwrap();
         assert_eq!(
             line,
-            "start \"\" /wait \"C:\\Temp\\yapfast-update\\Setup.exe\" /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=\"C:\\Temp\\yapfast-update\\Setup.log\" & start \"\" \"C:\\Users\\Jörg Müller\\AppData\\Local\\Programs\\Yapfast\\yapfast.exe\" & del /q \"C:\\Temp\\yapfast-update\\Setup.exe\""
+            "start \"\" /wait \"C:\\Temp\\umbra-update\\Setup.exe\" /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=\"C:\\Temp\\umbra-update\\Setup.log\" & start \"\" \"C:\\Users\\Jörg Müller\\AppData\\Local\\Programs\\Umbra\\umbra.exe\" & del /q \"C:\\Temp\\umbra-update\\Setup.exe\""
         );
-        for odd in [r"C:\100%\yapfast.exe", "C:\\a\"b\\yapfast.exe"] {
+        for odd in [r"C:\100%\umbra.exe", "C:\\a\"b\\umbra.exe"] {
             assert_eq!(
                 windows_command(Path::new("s.exe"), Path::new(odd), &[], Path::new("s.log")),
                 None

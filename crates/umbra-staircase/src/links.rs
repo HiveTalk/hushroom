@@ -1,0 +1,1063 @@
+//! Staircase & `cordn-web` link parser and builder (`cordn1`, `nprofile1`, `npub1`, `https://staircase.chat/app/...`, `https://cordn.net/...`).
+
+use crate::defaults;
+use crate::nostr::bech32;
+use crate::nostr::keys;
+use crate::nostr::nip19::{
+    decode_connection_string, parse_pubkey_or_nprofile, GroupRef, Naddr, Nprofile,
+};
+use base64::engine::general_purpose::{STANDARD as B64_STD, URL_SAFE_NO_PAD as B64_URL};
+use base64::Engine as _;
+use serde_json::Value;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareMetadata {
+    pub name: Option<String>,
+    pub icon: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GroupTarget {
+    Chat,
+    Info,
+    Message(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppPageKind {
+    Home,
+    About,
+    Chats,
+    News,
+    Settings,
+    MultiDevice,
+    KeyPackages,
+    Coordinators,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CordnLink {
+    Group {
+        reference: GroupRef,
+        metadata: Option<ShareMetadata>,
+        target: GroupTarget,
+    },
+    Coordinator {
+        pubkey: String,
+        relays: Vec<String>,
+        label: Option<String>,
+        color: Option<String>,
+        is_default: bool,
+    },
+    Profile {
+        pubkey: Option<String>,
+        nip05: Option<String>,
+        relays: Vec<String>,
+        coordinator: Option<CoordinatorSummary>,
+    },
+    Identity {
+        pubkey: String,
+        relays: Vec<String>,
+    },
+    CreateGroup {
+        coordinator_pubkey: Option<String>,
+    },
+    ShareText {
+        title: Option<String>,
+        text: Option<String>,
+        url: Option<String>,
+    },
+    AppPage {
+        page: AppPageKind,
+        path: String,
+        origin: String,
+    },
+    Connection {
+        naddr: Naddr,
+        ephemeral_private_key_hex: String,
+        connection_string: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CoordinatorSummary {
+    pub pubkey: String,
+    pub relays: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParseOutcome {
+    pub link: Option<CordnLink>,
+    pub error: Option<String>,
+    pub dissection: Vec<(String, String)>,
+}
+
+const KNOWN_HOSTS: &[&str] = &[
+    "cordn.net",
+    "www.cordn.net",
+    "cordn.relay.tools",
+    "staircase.chat",
+    "www.staircase.chat",
+];
+
+fn is_known_host(host: &str) -> bool {
+    KNOWN_HOSTS.contains(&host.to_ascii_lowercase().as_str())
+}
+
+fn is_staircase_host(host: &str) -> bool {
+    matches!(host.to_ascii_lowercase().as_str(), "staircase.chat" | "www.staircase.chat")
+}
+
+pub fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        let safe = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~');
+        if safe {
+            out.push(b as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+pub fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn decode_query_value(s: &str) -> String {
+    percent_decode(&s.replace('+', " "))
+}
+
+fn parse_query(qs: &str) -> Vec<(String, String)> {
+    if qs.is_empty() {
+        return Vec::new();
+    }
+    qs.split('&')
+        .filter(|p| !p.is_empty())
+        .map(|part| {
+            if let Some((k, v)) = part.split_once('=') {
+                (decode_query_value(k), decode_query_value(v))
+            } else {
+                (decode_query_value(part), String::new())
+            }
+        })
+        .collect()
+}
+
+fn encode_share_metadata(name: Option<&str>, icon: Option<&str>) -> Option<String> {
+    let clean_name = name.map(str::trim).filter(|s| !s.is_empty());
+    let clean_icon = icon.map(str::trim).filter(|s| !s.is_empty());
+    if clean_name.is_none() && clean_icon.is_none() {
+        return None;
+    }
+    let mut json_text = String::from("{");
+    let mut first = true;
+    if let Some(n) = clean_name {
+        json_text.push_str("\"name\":");
+        crate::nostr::event::append_json_string(&mut json_text, n);
+        first = false;
+    }
+    if let Some(i) = clean_icon {
+        if !first {
+            json_text.push(',');
+        }
+        json_text.push_str("\"icon\":");
+        crate::nostr::event::append_json_string(&mut json_text, i);
+    }
+    json_text.push('}');
+    Some(B64_URL.encode(json_text.as_bytes()))
+}
+
+fn decode_share_metadata(encoded: &str) -> Option<ShareMetadata> {
+    let clean = encoded.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    let normalized = clean.replace('-', "+").replace('_', "/");
+    let padded_len = normalized.len().div_ceil(4) * 4;
+    let mut padded = normalized;
+    while padded.len() < padded_len {
+        padded.push('=');
+    }
+    let bytes = B64_STD
+        .decode(padded.as_bytes())
+        .or_else(|_| B64_URL.decode(clean.as_bytes()))
+        .ok()?;
+    let val: Value = serde_json::from_slice(&bytes).ok()?;
+    let obj = val.as_object()?;
+    let name = obj
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let icon = obj
+        .get("icon")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if name.is_none() && icon.is_none() {
+        None
+    } else {
+        Some(ShareMetadata { name, icon })
+    }
+}
+
+pub fn group_code(reference: &GroupRef, name: Option<&str>, icon: Option<&str>) -> Option<String> {
+    let encoded = reference.encode()?;
+    match encode_share_metadata(name, icon) {
+        Some(m) => Some(format!("{encoded}?m={m}")),
+        None => Some(encoded),
+    }
+}
+
+pub fn group_share(reference: &GroupRef, name: Option<&str>, icon: Option<&str>) -> Option<String> {
+    group_code(reference, name, icon).map(|code| format!("{}#{code}", defaults::WEB_ORIGIN))
+}
+
+pub fn message_share(reference: &GroupRef, event_id: &str) -> Option<String> {
+    let encoded = reference.encode()?;
+    Some(format!(
+        "{}#/chat/{encoded}/e/{}",
+        defaults::WEB_ORIGIN,
+        percent_encode(event_id.trim())
+    ))
+}
+
+pub fn coordinator_invite(
+    pubkey_hex: &str,
+    relays: &[String],
+    label: Option<&str>,
+) -> Option<String> {
+    let nprof = Nprofile {
+        pubkey_hex: pubkey_hex.trim().to_ascii_lowercase(),
+        relays: relays.to_vec(),
+    }
+    .encode()?;
+    let mut url = format!("{}#/chat/coordinators?c={nprof}", defaults::WEB_ORIGIN);
+    if let Some(l) = label.map(str::trim).filter(|s| !s.is_empty()) {
+        url.push_str("&label=");
+        url.push_str(&percent_encode(l));
+    }
+    Some(url)
+}
+
+pub fn profile_link(pubkey_hex: &str, coordinator: Option<&Nprofile>) -> Option<String> {
+    let npub = bech32::encode_npub(pubkey_hex)?;
+    let mut url = format!("{}#/p/{npub}", defaults::WEB_ORIGIN);
+    if let Some(c) = coordinator.and_then(Nprofile::encode) {
+        url.push_str("?c=");
+        url.push_str(&c);
+    }
+    Some(url)
+}
+
+fn error_outcome(msg: impl Into<String>) -> ParseOutcome {
+    let m = msg.into();
+    ParseOutcome {
+        link: None,
+        error: Some(m.clone()),
+        dissection: vec![("Type".into(), "Invalid".into()), ("Reason".into(), m)],
+    }
+}
+
+fn nothing() -> ParseOutcome {
+    ParseOutcome {
+        link: None,
+        error: None,
+        dissection: Vec::new(),
+    }
+}
+
+fn split_path_query(input: &str) -> (&str, Vec<(String, String)>) {
+    if let Some((path, q)) = input.split_once('?') {
+        (path, parse_query(q))
+    } else {
+        (input, Vec::new())
+    }
+}
+
+fn query_get<'a>(params: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    params
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
+}
+
+fn dissect_group(
+    r: &GroupRef,
+    meta: &Option<ShareMetadata>,
+    target: &GroupTarget,
+) -> Vec<(String, String)> {
+    let mut d = Vec::new();
+    match target {
+        GroupTarget::Chat => d.push(("Type".into(), "Group link".into())),
+        GroupTarget::Info => d.push(("Type".into(), "Group info link".into())),
+        GroupTarget::Message(ev) => {
+            d.push(("Type".into(), "Message link".into()));
+            d.push(("Message".into(), ev.clone()));
+        }
+    }
+    d.push(("Group id".into(), r.gid.clone()));
+    if let Some(c) = &r.coordinator_pubkey {
+        d.push(("Coordinator".into(), c.clone()));
+    }
+    for rel in &r.relays {
+        d.push(("Relay".into(), rel.clone()));
+    }
+    if let Some(m) = meta {
+        if let Some(name) = &m.name {
+            d.push(("Name".into(), name.clone()));
+        }
+        if let Some(icon) = &m.icon {
+            d.push(("Icon".into(), icon.clone()));
+        }
+    }
+    d
+}
+
+fn strip_scheme_prefix<'a>(input: &'a str, scheme: &str) -> Option<&'a str> {
+    let len = scheme.len();
+    input
+        .get(..len)
+        .is_some_and(|p| p.eq_ignore_ascii_case(scheme))
+        .then(|| &input[len..])
+}
+
+fn looks_like_checksummed_cordn(seg: &str) -> bool {
+    let s = strip_scheme_prefix(seg, "nostr:")
+        .or_else(|| strip_scheme_prefix(seg, "cordn://"))
+        .or_else(|| strip_scheme_prefix(seg, "cordn:"))
+        .unwrap_or(seg)
+        .to_ascii_lowercase();
+    s.starts_with("cordn1")
+}
+
+fn parse_group_segment(
+    raw_seg: &str,
+    params: &[(String, String)],
+    allow_bare_gid: bool,
+    target: GroupTarget,
+) -> ParseOutcome {
+    let seg = percent_decode(raw_seg);
+    let metadata = match &target {
+        GroupTarget::Message(_) => None,
+        _ => query_get(params, "m").and_then(decode_share_metadata),
+    };
+
+    if looks_like_checksummed_cordn(&seg) {
+        let Some(mut g) = GroupRef::decode(&seg) else {
+            return error_outcome("Invalid cordn1 group reference");
+        };
+        if g.coordinator_pubkey.is_none() {
+            if let Some(c) = query_get(params, "c") {
+                let Some((pk, rels)) = parse_pubkey_or_nprofile(c) else {
+                    return error_outcome("Invalid coordinator reference in ?c=");
+                };
+                g.coordinator_pubkey = Some(pk);
+                if g.relays.is_empty() {
+                    g.relays = rels;
+                }
+            }
+        }
+        let d = dissect_group(&g, &metadata, &target);
+        return ParseOutcome {
+            link: Some(CordnLink::Group {
+                reference: g,
+                metadata,
+                target,
+            }),
+            error: None,
+            dissection: d,
+        };
+    }
+
+    if !allow_bare_gid || seg.is_empty() {
+        return nothing();
+    }
+
+    let (coordinator_pubkey, relays) = if let Some(c) = query_get(params, "c") {
+        let Some((pk, rels)) = parse_pubkey_or_nprofile(c) else {
+            return error_outcome("Invalid coordinator reference in ?c=");
+        };
+        (Some(pk), rels)
+    } else {
+        (None, Vec::new())
+    };
+    let reference = GroupRef::new(seg, coordinator_pubkey, relays);
+    let d = dissect_group(&reference, &metadata, &target);
+    ParseOutcome {
+        link: Some(CordnLink::Group {
+            reference,
+            metadata,
+            target,
+        }),
+        error: None,
+        dissection: d,
+    }
+}
+
+fn dissect_coord(
+    pubkey: &str,
+    relays: &[String],
+    label: Option<&str>,
+    host: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut d = vec![("Type".into(), "Coordinator invite".into())];
+    if let Some(h) = host {
+        d.push(("Host".into(), h.to_string()));
+    }
+    d.push(("Pubkey (hex)".into(), pubkey.to_string()));
+    if let Some(l) = label {
+        d.push(("Label".into(), l.to_string()));
+    }
+    for r in relays {
+        d.push(("Relay".into(), r.clone()));
+    }
+    d
+}
+
+fn parse_route(
+    path: &str,
+    params: &[(String, String)],
+    trusted_host: bool,
+    host_name: Option<&str>,
+    origin: &str,
+) -> ParseOutcome {
+    let segments: Vec<&str> = path
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    if segments.is_empty() {
+        if !trusted_host {
+            return nothing();
+        }
+        return ParseOutcome {
+            link: Some(CordnLink::AppPage {
+                page: AppPageKind::Home,
+                path: "/".into(),
+                origin: origin.into(),
+            }),
+            error: None,
+            dissection: vec![("Type".into(), "Home page".into())],
+        };
+    }
+
+    match segments.as_slice() {
+        ["why"] if trusted_host => ParseOutcome {
+            link: Some(CordnLink::AppPage {
+                page: AppPageKind::About,
+                path: "/why".into(),
+                origin: origin.into(),
+            }),
+            error: None,
+            dissection: vec![("Type".into(), "About page".into())],
+        },
+        ["p", who] => {
+            let decoded_who = percent_decode(who);
+            if let Some((pk, relays)) = parse_pubkey_or_nprofile(&decoded_who) {
+                let coordinator = if let Some(c) = query_get(params, "c") {
+                    let Some((cpk, crels)) = parse_pubkey_or_nprofile(c) else {
+                        return error_outcome("Invalid coordinator reference in ?c=");
+                    };
+                    Some(CoordinatorSummary {
+                        pubkey: cpk,
+                        relays: crels,
+                    })
+                } else {
+                    None
+                };
+                return ParseOutcome {
+                    link: Some(CordnLink::Profile {
+                        pubkey: Some(pk.clone()),
+                        nip05: None,
+                        relays,
+                        coordinator,
+                    }),
+                    error: None,
+                    dissection: vec![
+                        ("Type".into(), "Profile link".into()),
+                        ("Pubkey (hex)".into(), pk),
+                    ],
+                };
+            }
+            if trusted_host {
+                let nip05 = if decoded_who.contains('@') {
+                    decoded_who
+                } else {
+                    format!("{decoded_who}@cordn.net")
+                };
+                return ParseOutcome {
+                    link: Some(CordnLink::Profile {
+                        pubkey: None,
+                        nip05: Some(nip05.clone()),
+                        relays: Vec::new(),
+                        coordinator: None,
+                    }),
+                    error: None,
+                    dissection: vec![("Type".into(), "Profile link".into()), ("NIP-05".into(), nip05)],
+                };
+            }
+            if looks_like_bech32_key(&decoded_who) {
+                return error_outcome("Invalid profile key");
+            }
+            nothing()
+        }
+        ["chat"] if trusted_host => ParseOutcome {
+            link: Some(CordnLink::AppPage {
+                page: AppPageKind::Chats,
+                path: "/chat".into(),
+                origin: origin.into(),
+            }),
+            error: None,
+            dissection: vec![("Type".into(), "Chats page".into())],
+        },
+        ["chat", "news"] if trusted_host => ParseOutcome {
+            link: Some(CordnLink::AppPage {
+                page: AppPageKind::News,
+                path: "/chat/news".into(),
+                origin: origin.into(),
+            }),
+            error: None,
+            dissection: vec![("Type".into(), "News page".into())],
+        },
+        ["chat", "config"] if trusted_host => ParseOutcome {
+            link: Some(CordnLink::AppPage {
+                page: AppPageKind::Settings,
+                path: "/chat/config".into(),
+                origin: origin.into(),
+            }),
+            error: None,
+            dissection: vec![("Type".into(), "Settings page".into())],
+        },
+        ["chat", "config", "multi-device"] if trusted_host => ParseOutcome {
+            link: Some(CordnLink::AppPage {
+                page: AppPageKind::MultiDevice,
+                path: "/chat/config/multi-device".into(),
+                origin: origin.into(),
+            }),
+            error: None,
+            dissection: vec![("Type".into(), "Multi-device page".into())],
+        },
+        ["chat", "config", "key-packages"] if trusted_host => ParseOutcome {
+            link: Some(CordnLink::AppPage {
+                page: AppPageKind::KeyPackages,
+                path: "/chat/config/key-packages".into(),
+                origin: origin.into(),
+            }),
+            error: None,
+            dissection: vec![("Type".into(), "Key packages page".into())],
+        },
+        ["chat", "create-group"] if trusted_host => {
+            let coord = query_get(params, "coordinator").and_then(bech32::normalize_pubkey);
+            ParseOutcome {
+                link: Some(CordnLink::CreateGroup {
+                    coordinator_pubkey: coord,
+                }),
+                error: None,
+                dissection: vec![("Type".into(), "Create group".into())],
+            }
+        }
+        ["chat", "share"] if trusted_host => ParseOutcome {
+            link: Some(CordnLink::ShareText {
+                title: query_get(params, "title").map(str::to_string),
+                text: query_get(params, "text").map(str::to_string),
+                url: query_get(params, "url").map(str::to_string),
+            }),
+            error: None,
+            dissection: vec![("Type".into(), "Share intent".into())],
+        },
+        ["chat", "coordinators"] => {
+            if let Some(c) = query_get(params, "c") {
+                let Some((pk, mut relays)) = parse_pubkey_or_nprofile(c) else {
+                    return error_outcome("Invalid coordinator in ?c=");
+                };
+                if let Some(r_csv) = query_get(params, "r") {
+                    for r in r_csv.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                        if !relays.contains(&r.to_string()) {
+                            relays.push(r.to_string());
+                        }
+                    }
+                }
+                let label = query_get(params, "label").map(str::to_string);
+                let color = query_get(params, "color").map(str::to_string);
+                let is_default = query_get(params, "default") == Some("true");
+                let d = dissect_coord(&pk, &relays, label.as_deref(), host_name);
+                ParseOutcome {
+                    link: Some(CordnLink::Coordinator {
+                        pubkey: pk,
+                        relays,
+                        label,
+                        color,
+                        is_default,
+                    }),
+                    error: None,
+                    dissection: d,
+                }
+            } else if trusted_host {
+                ParseOutcome {
+                    link: Some(CordnLink::AppPage {
+                        page: AppPageKind::Coordinators,
+                        path: "/chat/coordinators".into(),
+                        origin: origin.into(),
+                    }),
+                    error: None,
+                    dissection: vec![("Type".into(), "Coordinators page".into())],
+                }
+            } else {
+                nothing()
+            }
+        }
+        ["chat", "coordinators", who] => {
+            let decoded = percent_decode(who);
+            let Some((pk, relays)) = parse_pubkey_or_nprofile(&decoded) else {
+                return error_outcome("Invalid coordinator key");
+            };
+            let d = dissect_coord(&pk, &relays, None, host_name);
+            ParseOutcome {
+                link: Some(CordnLink::Coordinator {
+                    pubkey: pk,
+                    relays,
+                    label: None,
+                    color: None,
+                    is_default: false,
+                }),
+                error: None,
+                dissection: d,
+            }
+        }
+        ["chat", seg] => parse_group_segment(seg, params, trusted_host, GroupTarget::Chat),
+        ["chat", seg, "info"] => {
+            parse_group_segment(seg, params, trusted_host, GroupTarget::Info)
+        }
+        ["chat", seg, "e", ev] => {
+            let decoded_ev = percent_decode(ev);
+            parse_group_segment(
+                seg,
+                params,
+                trusted_host,
+                GroupTarget::Message(decoded_ev),
+            )
+        }
+        ["chat", _seg, _other, ..] if trusted_host => {
+            error_outcome("Unrecognized chat route")
+        }
+        _ => nothing(),
+    }
+}
+
+fn looks_like_bech32_key(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    lower.starts_with("npub1")
+        || lower.starts_with("nprofile1")
+        || lower.starts_with("cordn1")
+        || lower.starts_with("nsec1")
+}
+
+fn trim_candidate_token(candidate: &str) -> &str {
+    let mut s = candidate
+        .trim()
+        .trim_matches(|c| matches!(c, '<' | '>' | '"' | '\'' | '`'));
+    while let Some(first) = s.chars().next() {
+        if matches!(first, '(' | '[' | '{') {
+            s = &s[first.len_utf8()..];
+        } else {
+            break;
+        }
+    }
+    while let Some(last) = s.chars().next_back() {
+        let drop_it = match last {
+            '.' | ',' | ';' | ':' | '!' | '?' | '*' | '_' | '~' | '`' => true,
+            ')' => s.chars().filter(|&c| c == '(').count() < s.chars().filter(|&c| c == ')').count(),
+            ']' => s.chars().filter(|&c| c == '[').count() < s.chars().filter(|&c| c == ']').count(),
+            '}' => s.chars().filter(|&c| c == '{').count() < s.chars().filter(|&c| c == '}').count(),
+            _ => false,
+        };
+        if drop_it {
+            s = &s[..s.len() - last.len_utf8()];
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+fn parse_single(candidate: &str) -> ParseOutcome {
+    let trimmed = trim_candidate_token(candidate);
+    if trimmed.is_empty() {
+        return nothing();
+    }
+
+    if keys::looks_secret(trimmed) {
+        return error_outcome("Refusing secret key (nsec) — never share a secret key as a link");
+    }
+
+    // Connection string (base64 JSON)
+    if trimmed.len() >= 16 && !trimmed.contains("://") && !trimmed.contains('/') {
+        if let Ok(conn) = decode_connection_string(trimmed) {
+            return ParseOutcome {
+                link: Some(CordnLink::Connection {
+                    naddr: conn.naddr.clone(),
+                    ephemeral_private_key_hex: conn.ephemeral_private_key_hex,
+                    connection_string: trimmed.to_string(),
+                }),
+                error: None,
+                dissection: vec![
+                    ("Type".into(), "Device connection string".into()),
+                    ("Pubkey (hex)".into(), conn.naddr.pubkey_hex),
+                ],
+            };
+        }
+    }
+
+    // Scheme prefixes: nostr:, cordn:, cordn:// (case-insensitive)
+    if let Some(rest) = strip_scheme_prefix(trimmed, "cordn://") {
+        if let Some((head, _frag)) = rest.split_once('#') {
+            if !rest.to_ascii_lowercase().starts_with("cordn1") && head.starts_with("chat") {
+                let (p, params) = split_path_query(rest);
+                return parse_route(&format!("/{p}"), &params, true, None, "cordn://");
+            }
+        }
+        let (path_part, params) = split_path_query(rest);
+        if looks_like_checksummed_cordn(path_part) {
+            return parse_group_segment(path_part, &params, false, GroupTarget::Chat);
+        }
+        return parse_route(&format!("/{path_part}"), &params, true, None, "cordn://");
+    }
+
+    if let Some(rest) = strip_scheme_prefix(trimmed, "cordn:") {
+        let (path_part, params) = split_path_query(rest);
+        if looks_like_checksummed_cordn(path_part) {
+            return parse_group_segment(path_part, &params, false, GroupTarget::Chat);
+        }
+    }
+
+    if let Some(inner) = strip_scheme_prefix(trimmed, "nostr:") {
+        let (main_part, params) = split_path_query(inner);
+        if looks_like_checksummed_cordn(main_part) {
+            return parse_group_segment(main_part, &params, false, GroupTarget::Chat);
+        }
+        if let Some((pk, relays)) = parse_pubkey_or_nprofile(main_part) {
+            return ParseOutcome {
+                link: Some(CordnLink::Identity { pubkey: pk, relays }),
+                error: None,
+                dissection: vec![("Type".into(), "Identity".into())],
+            };
+        }
+        if looks_like_bech32_key(main_part) {
+            return error_outcome("Invalid Nostr entity checksum");
+        }
+        return nothing();
+    }
+
+    // Direct bech32 / 64-hex / bare code (`cordn1...?m=...`)
+    {
+        let (main_part, params) = split_path_query(trimmed);
+        if !main_part.contains('/') && !main_part.contains(':') {
+            if looks_like_checksummed_cordn(main_part) {
+                return parse_group_segment(main_part, &params, false, GroupTarget::Chat);
+            }
+            if let Some((pk, relays)) = parse_pubkey_or_nprofile(main_part) {
+                return ParseOutcome {
+                    link: Some(CordnLink::Identity { pubkey: pk, relays }),
+                    error: None,
+                    dissection: vec![("Type".into(), "Identity".into())],
+                };
+            }
+            if looks_like_bech32_key(main_part) {
+                return error_outcome("Invalid Nostr or Cordn identifier");
+            }
+        }
+    }
+
+    // Bare fragment `/chat/...` or `/p/...` or `cordn1...`
+    if trimmed.starts_with('/') {
+        let (path, params) = split_path_query(trimmed);
+        return parse_route(path, &params, true, None, "");
+    }
+
+    // URL (with or without `https://` when starting with known host; case-insensitive scheme)
+    let normalized_url = if let Some(rest) = strip_scheme_prefix(trimmed, "https://") {
+        format!("https://{rest}")
+    } else if let Some(rest) = strip_scheme_prefix(trimmed, "http://") {
+        format!("http://{rest}")
+    } else if let Some(host_cand) = trimmed.split(['/', '?', '#']).next() {
+        if is_known_host(host_cand) {
+            format!("https://{trimmed}")
+        } else {
+            return nothing();
+        }
+    } else {
+        return nothing();
+    };
+
+    let Ok(url) = url::Url::parse(&normalized_url) else {
+        return error_outcome("Malformed URL");
+    };
+    let host = url.host_str().unwrap_or("");
+    let trusted = is_known_host(host);
+    let origin = format!(
+        "{}://{}{}",
+        url.scheme(),
+        host,
+        url.port().map(|p| format!(":{p}")).unwrap_or_default()
+    );
+    let raw_path = url.path().to_string();
+    let query_params: Vec<(String, String)> = url
+        .query()
+        .map(parse_query)
+        .unwrap_or_default();
+
+    // Fragment shortcut: `#cordn1...?m=...` wins over any path!
+    if let Some(frag) = url.fragment() {
+        let (frag_path, frag_params) = split_path_query(frag);
+        if looks_like_checksummed_cordn(frag_path) {
+            return parse_group_segment(frag_path, &frag_params, false, GroupTarget::Chat);
+        }
+    }
+
+    // Handle staircase.chat `/app` deployment prefix
+    let mut effective_path = raw_path.as_str();
+    let mut is_app_root = false;
+    if is_staircase_host(host) && (effective_path == "/app" || effective_path == "/app/") {
+        is_app_root = true;
+        effective_path = "/";
+    } else if is_staircase_host(host) && effective_path.starts_with("/app/") {
+        effective_path = &effective_path[4..];
+    }
+
+    // Check if URL has an explicit route (i.e. non-root path)
+    let has_path_route = effective_path != "/" && !effective_path.is_empty();
+    if has_path_route {
+        let out = parse_route(effective_path, &query_params, trusted, Some(host), &origin);
+        if out.link.is_some() || out.error.is_some() {
+            return out;
+        }
+        return nothing();
+    }
+
+    // Fragment route `#/chat/...` when at root (or `/app/`)
+    if let Some(frag) = url.fragment() {
+        if frag.starts_with('/') {
+            let (frag_path, frag_params) = split_path_query(frag);
+            return parse_route(frag_path, &frag_params, trusted, Some(host), &origin);
+        }
+    }
+
+    // Bare `/app` or `/app/` on staircase.chat returns AppPage::Home with original `/app` or `/app/` path
+    if is_app_root {
+        return ParseOutcome {
+            link: Some(CordnLink::AppPage {
+                page: AppPageKind::Home,
+                path: raw_path,
+                origin,
+            }),
+            error: None,
+            dissection: vec![("Type".into(), "Home page".into())],
+        };
+    }
+
+    parse_route(effective_path, &query_params, trusted, Some(host), &origin)
+}
+
+/// Parses either a standalone link or prose containing an embedded Staircase/Cordn link.
+pub fn parse(input: &str) -> ParseOutcome {
+    let direct = parse_single(input);
+    if direct.link.is_some() || direct.error.is_some() {
+        return direct;
+    }
+
+    for token in input.split_whitespace() {
+        let res = parse_single(token);
+        if res.link.is_some() || res.error.is_some() {
+            return res;
+        }
+    }
+    nothing()
+}
+
+/// Parses a user target (`npub1`, `nprofile1`, `nostr:...`, `64-hex`, or `/p/...` URL)
+/// into `(pubkey_hex, relay_hints)`.
+pub fn parse_user_target(input: &str) -> Option<(String, Vec<String>)> {
+    if let Some(hit) = parse_pubkey_or_nprofile(input) {
+        return Some(hit);
+    }
+    match parse(input).link? {
+        CordnLink::Identity { pubkey, relays } => Some((pubkey, relays)),
+        CordnLink::Profile {
+            pubkey: Some(pubkey),
+            relays,
+            ..
+        } => Some((pubkey, relays)),
+        _ => None,
+    }
+}
+
+/// Parses a coordinator target (`npub1`, `nprofile1`, `nostr:...`, `64-hex`, or
+/// `/chat/coordinators?c=...` URL) into `(pubkey_hex, relay_hints, optional_label)`.
+pub fn parse_coordinator_target(input: &str) -> Option<(String, Vec<String>, Option<String>)> {
+    if let Some((pk, rels)) = parse_pubkey_or_nprofile(input) {
+        return Some((pk, rels, None));
+    }
+    match parse(input).link? {
+        CordnLink::Coordinator {
+            pubkey,
+            relays,
+            label,
+            ..
+        } => Some((pubkey, relays, label)),
+        CordnLink::Identity { pubkey, relays } => Some((pubkey, relays, None)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nostr::nip19::TIP_OUTER_KIND;
+
+    const COORD: &str = "92753cbe63e943d0c4a0c61d745437892af6e98f179ce04a7a863aad4e00b1a5";
+    const PERSON: &str = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
+    const NPROFILE_COORD: &str = "nprofile1qyvhwumn8ghj7un9d3shjtnrdah8getcw3mx6tn0wfnszxnhwden5te0wfjkcctexghxxmmww3jhsarkd5hx7un8qyt8wumn8ghj7un9d3shjtnswf5k6ctv9ehx2aqqyzf82097v05585xy5rrp6az5x7yj4ahf3uteecz202rr4t2wqzc62grehpz";
+    const NPUB_PERSON: &str = "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6";
+    const GID: &str = "48ea0377-8a10-4383-9129-a928ceae0232";
+    const CORDN1_FULL: &str = "cordn1qgvhwumn8ghj7un9d3shjtnrdah8getcw3mx6tn0wfnszgyjw57tuclfg0gvfgxxr469gduf9tmwnrchnnsy575x82k5uq9355qzgdpcv4snqvehxuknscf3xqkngvecxvknjvfj8ykkzwfj8p3k2ct9xqerxvsxyv7kn";
+    const CORDN1_BARE: &str = "cordn1qqjrgwr9vycrxdeh95uxzvfs956rxwpn95unzv3e94snjv3cvdjkzefsxgeny0274hr";
+    const META: &str = "eyJuYW1lIjoiQ29yZG4iLCJpY29uIjoi8J-qnCJ9";
+
+    #[test]
+    fn parses_default_staircase_chat_link() {
+        let out = parse(defaults::DEFAULT_GROUP_LINK);
+        assert!(out.error.is_none(), "unexpected error: {:?}", out.error);
+        match out.link {
+            Some(CordnLink::Group {
+                reference,
+                metadata,
+                target,
+            }) => {
+                assert!(!reference.gid.is_empty());
+                assert_eq!(metadata.as_ref().and_then(|m| m.name.as_deref()), Some("Welcome Cordn Staircase"));
+                assert_eq!(target, GroupTarget::Chat);
+            }
+            other => panic!("unexpected parsed link: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn coordinator_and_group_share_round_trips() {
+        let relays = vec![
+            "wss://relay.contextvm.org".into(),
+            "wss://relay2.contextvm.org".into(),
+            "wss://relay.primal.net".into(),
+        ];
+        let cu = coordinator_invite(COORD, &relays, Some("Relay Tools & Friends")).unwrap();
+        assert_eq!(
+            cu,
+            format!(
+                "https://staircase.chat/app/#/chat/coordinators?c={NPROFILE_COORD}&label=Relay%20Tools%20%26%20Friends"
+            )
+        );
+        assert_eq!(
+            parse(&cu).link,
+            Some(CordnLink::Coordinator {
+                pubkey: COORD.into(),
+                relays: relays.clone(),
+                label: Some("Relay Tools & Friends".into()),
+                color: None,
+                is_default: false,
+            })
+        );
+
+        let gref = GroupRef::new(GID, Some(COORD.into()), vec!["wss://relay.contextvm.org".into()]);
+        let gs = group_share(&gref, Some("Cordn"), Some("🪜")).unwrap();
+        assert_eq!(gs, format!("https://staircase.chat/app/#{CORDN1_FULL}?m={META}"));
+        assert_eq!(
+            parse(&gs).link,
+            Some(CordnLink::Group {
+                reference: gref.clone(),
+                metadata: Some(ShareMetadata {
+                    name: Some("Cordn".into()),
+                    icon: Some("🪜".into())
+                }),
+                target: GroupTarget::Chat,
+            })
+        );
+
+        let ms = message_share(&gref, &"a".repeat(64)).unwrap();
+        assert_eq!(ms, format!("https://staircase.chat/app/#/chat/{CORDN1_FULL}/e/{}", "a".repeat(64)));
+        assert!(matches!(
+            parse(&ms).link,
+            Some(CordnLink::Group { target: GroupTarget::Message(id), .. }) if id == "a".repeat(64)
+        ));
+    }
+
+    #[test]
+    fn route_variants_and_rejections() {
+        // Untrusted foreign host cannot carry unchecksummed routes
+        assert!(parse("https://other.example/p/alice").link.is_none());
+        assert!(parse("https://other.example/#/p/alice").link.is_none());
+        assert!(parse("https://other.example/chat/news").link.is_none());
+        // Trusted host carries them
+        assert!(matches!(
+            parse("https://staircase.chat/app/#/p/alice").link,
+            Some(CordnLink::Profile { nip05: Some(n), .. }) if n == "alice@cordn.net"
+        ));
+        // Foreign host CAN carry checksummed cordn1 in fragment
+        assert!(matches!(
+            parse(&format!("https://other.example/#{CORDN1_BARE}")).link,
+            Some(CordnLink::Group { reference, .. }) if reference.gid == GID
+        ));
+        // Refuses nsec loudly
+        let sec = parse("nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5");
+        assert!(sec.link.is_none());
+        assert!(sec.error.as_deref().unwrap_or("").contains("secret"));
+        // Embedded prose
+        let prose = parse(&format!("Join me: https://cordn.net/chat/coordinators?c={NPROFILE_COORD} — see you!"));
+        assert!(matches!(prose.link, Some(CordnLink::Coordinator { .. })));
+        // Bare npub / nprofile
+        assert!(matches!(
+            parse(NPUB_PERSON).link,
+            Some(CordnLink::Identity { pubkey, .. }) if pubkey == PERSON
+        ));
+        // App path preservation
+        assert_eq!(
+            parse("https://staircase.chat/app/").link,
+            Some(CordnLink::AppPage {
+                page: AppPageKind::Home,
+                path: "/app/".into(),
+                origin: "https://staircase.chat".into(),
+            })
+        );
+        // Connection string
+        let cs = crate::nostr::nip19::encode_connection_string(
+            &Naddr {
+                kind: TIP_OUTER_KIND,
+                pubkey_hex: PERSON.into(),
+                identifier: "d".into(),
+                relays: vec!["wss://relay.example".into()],
+            },
+            &"1".repeat(64),
+        )
+        .unwrap();
+        assert!(matches!(parse(&cs).link, Some(CordnLink::Connection { .. })));
+    }
+}

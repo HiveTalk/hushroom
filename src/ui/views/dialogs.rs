@@ -1,0 +1,2238 @@
+//! Modal dialogs: Quick Switcher, Unified Staircase Join / Create / DM / Coordinator
+//! dialog, Edit Group Channel dialog, Create Poll dialog, Forward Message dialog,
+//! User Profile card modal, Image Lightbox, and AlertDialog confirmations.
+
+use anthos_icons::{Icon, Lucide};
+use anthos_primitives::{ControlSize, ModalLayout, ModalPortal, Sizable};
+use anthos_scroll::SmoothScrollViewport;
+use anthos_text::Input;
+use anthos_ui::{
+    AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, DescriptionList, Dialog,
+    Kbd, Lightbox, LightboxSlide, QrCode, SearchInput, Switch, toast_error, toast_info,
+};
+use gpui::{
+    App, Entity, FontWeight, KeyDownEvent, MouseButton, SharedString, Window, div, img,
+    prelude::*, px,
+};
+use umbra_core::{
+    application::{Action, ChannelAsk, Place, PollEdit},
+    chat::{ChannelSettings, StaircaseCommand},
+};
+
+use crate::ui::{
+    store::{JoinTab, SwitcherFilter, UmbraStore, lookup_room_invite_link},
+    theme::UmbraPalette,
+    views::{
+        call_stage,
+        common::{
+            SegmentedTab, copy_with_toast, icon_btn, render_avatar, segmented_tabs, short_id,
+        },
+    },
+};
+
+pub fn render_dialogs(
+    store: &Entity<UmbraStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let s = store.read(cx);
+
+    let mut nodes: Vec<gpui::AnyElement> = Vec::new();
+
+    // 1. Quick Switcher (Ctrl+K) using ModalPortal + live switcher_places() + SwitcherFilter + SearchInput
+    if let Some(ref switcher_q) = s.app.state.switcher {
+        let filter = s.switcher_filter;
+        let selected_idx = s.switcher_selected_idx;
+        let switcher_scroll = s.switcher_scroll.clone();
+        let mut raw_places = s.app.state.switcher_places();
+        if switcher_q.trim().is_empty() {
+            for r in &s.app.state.rooms {
+                if !r.locked
+                    && !raw_places
+                        .iter()
+                        .any(|pl| matches!(pl, Place::Room(existing) if existing.id == r.id))
+                {
+                    raw_places.push(Place::Room(r));
+                }
+            }
+            for srv in &s.app.state.servers {
+                if !raw_places
+                    .iter()
+                    .any(|pl| matches!(pl, Place::Server(existing) if existing.id == srv.id))
+                {
+                    raw_places.push(Place::Server(srv));
+                }
+            }
+        }
+        let places: Vec<_> = raw_places
+            .into_iter()
+            .filter(|pl| match (filter, pl) {
+                (SwitcherFilter::All, _) => true,
+                (SwitcherFilter::DirectMessages, Place::Room(r)) => r.direct,
+                (SwitcherFilter::Channels, Place::Room(r)) => !r.direct,
+                (SwitcherFilter::Coordinators, Place::Server(_)) => true,
+                _ => false,
+            })
+            .collect();
+        let switcher_input = s.switcher_input.clone();
+        let st_close = store.clone();
+        let st_in = store.clone();
+        let st_sub = store.clone();
+        let st_filter = store.clone();
+        let st_key = store.clone();
+        let place_ids: Vec<String> = places
+            .iter()
+            .map(|pl| match pl {
+                Place::Room(r) => r.id.clone(),
+                Place::Server(srv) => srv.id.clone(),
+            })
+            .collect();
+        let total_places = place_ids.len();
+        let active_target_id = place_ids
+            .get(selected_idx.min(total_places.saturating_sub(1)))
+            .cloned()
+            .or_else(|| place_ids.first().cloned());
+
+        let filter_idx = match filter {
+            SwitcherFilter::All => 0,
+            SwitcherFilter::DirectMessages => 1,
+            SwitcherFilter::Channels => 2,
+            SwitcherFilter::Coordinators => 3,
+        };
+
+        let results_body: gpui::AnyElement = if places.is_empty() {
+            div()
+                .w_full()
+                .py_4()
+                .px_3()
+                .rounded_lg()
+                .bg(p.sunken)
+                .border_1()
+                .border_color(p.line)
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_2p5()
+                .child(Icon::new(Lucide::Search).size(px(16.0)).color(p.muted))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text)
+                                .child("No matching destinations"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(p.muted)
+                                .child("Try a different filter tab or search query."),
+                        ),
+                )
+                .into_any_element()
+        } else {
+            let rows: Vec<gpui::AnyElement> = places
+                .iter()
+                .enumerate()
+                .map(|(ix, pl)| {
+                    let (pl_id, pl_name, kind_label, icon) = match pl {
+                        Place::Room(r) => (
+                            r.id.clone(),
+                            r.name.clone(),
+                            if r.direct { "1:1 DM" } else { "Channel" },
+                            if r.direct {
+                                Lucide::AtSign
+                            } else {
+                                Lucide::Hash
+                            },
+                        ),
+                        Place::Server(srv) => (
+                            srv.id.clone(),
+                            srv.name.clone(),
+                            "Coordinator",
+                            Lucide::Server,
+                        ),
+                    };
+                    let is_highlighted = ix == selected_idx;
+                    let st_click = store.clone();
+                    div()
+                        .id(SharedString::from(format!("qs-row-{ix}")))
+                        .w_full()
+                        .px_3()
+                        .py_1p5()
+                        .rounded_md()
+                        .bg(if is_highlighted {
+                            p.active
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .hover(move |st| st.bg(p.hover))
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            st_click.update(cx, |s, cx| {
+                                s.dispatch(Action::SwitchTo(pl_id.clone()), cx);
+                            });
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .min_w_0()
+                                .child(Icon::new(icon).size(px(14.0)).color(p.accent))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(p.text)
+                                        .truncate()
+                                        .child(pl_name),
+                                ),
+                        )
+                        .child(Badge::new(kind_label).variant(BadgeVariant::Secondary))
+                        .into_any_element()
+                })
+                .collect();
+
+            div()
+                .w_full()
+                .h(px((total_places as f32 * 36.0 + 4.0).clamp(44.0, 240.0)))
+                .flex()
+                .flex_col()
+                .child(
+                    SmoothScrollViewport::new("qs-results-scroll-vp", &switcher_scroll).child(
+                        div()
+                            .w_full()
+                            .pr_1()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .children(rows),
+                    ),
+                )
+                .into_any_element()
+        };
+
+        let place_ids_for_keys = place_ids.clone();
+
+        nodes.push(
+            ModalPortal::new("quick-switcher-modal")
+                .open(true)
+                .layout(ModalLayout::Centered)
+                .priority(25)
+                .on_open_change(move |open, _, cx| {
+                    if !open {
+                        st_close.update(cx, |s, cx| s.dispatch(Action::CloseSwitcher, cx));
+                    }
+                })
+                .content(move |_, _| {
+                    let st_f = st_filter.clone();
+                    let st_k = st_key.clone();
+                    let st_i = st_in.clone();
+                    let st_s = st_sub.clone();
+                    let target_enter = active_target_id.clone();
+                    let ids_k = place_ids_for_keys.clone();
+                    div()
+                        .w(px(500.0))
+                        .max_w_full()
+                        .rounded_xl()
+                        .bg(p.panel)
+                        .border_1()
+                        .border_color(p.line)
+                        .shadow_xl()
+                        .p_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .on_key_down(move |ev: &KeyDownEvent, _, cx| {
+                            match ev.keystroke.key.as_str() {
+                                "down" if total_places > 0 => {
+                                    st_k.update(cx, |s, cx| {
+                                        s.switcher_selected_idx =
+                                            (s.switcher_selected_idx + 1) % total_places;
+                                        cx.notify();
+                                    });
+                                }
+                                "up" if total_places > 0 => {
+                                    st_k.update(cx, |s, cx| {
+                                        s.switcher_selected_idx = if s.switcher_selected_idx == 0 {
+                                            total_places - 1
+                                        } else {
+                                            s.switcher_selected_idx - 1
+                                        };
+                                        cx.notify();
+                                    });
+                                }
+                                "enter" => {
+                                    st_k.update(cx, |s, cx| {
+                                        if let Some(id) = ids_k.get(s.switcher_selected_idx) {
+                                            s.dispatch(Action::SwitchTo(id.clone()), cx);
+                                        }
+                                    });
+                                }
+                                _ => {}
+                            }
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div().flex_1().min_w_0().child(
+                                        SearchInput::new("qs-input")
+                                            .state(&switcher_input)
+                                            .with_control_size(ControlSize::Sm)
+                                            .placeholder(
+                                                "Jump to DM (@), Channel (#), or Coordinator (*)...",
+                                            )
+                                            .clearable(true)
+                                            .on_change(move |q, _, cx| {
+                                                st_i.update(cx, |s, cx| {
+                                                    s.switcher_selected_idx = 0;
+                                                    s.dispatch(Action::SearchSwitcher(q), cx);
+                                                });
+                                            })
+                                            .on_submit(move |_, _, cx| {
+                                                if let Some(ref target) = target_enter {
+                                                    st_s.update(cx, |s, cx| {
+                                                        s.dispatch(
+                                                            Action::SwitchTo(target.clone()),
+                                                            cx,
+                                                        );
+                                                    });
+                                                }
+                                            }),
+                                    ),
+                                )
+                                .child(Kbd::new("Esc")),
+                        )
+                        .child(segmented_tabs(
+                            "qs-filter-tabs",
+                            vec![
+                                SegmentedTab::new("qsf-all", "All", filter_idx == 0),
+                                SegmentedTab::new("qsf-dm", "DMs", filter_idx == 1)
+                                    .icon(Lucide::AtSign),
+                                SegmentedTab::new("qsf-ch", "Channels", filter_idx == 2)
+                                    .icon(Lucide::Hash),
+                                SegmentedTab::new("qsf-co", "Coordinators", filter_idx == 3)
+                                    .icon(Lucide::Server),
+                            ],
+                            &p,
+                            move |idx, _, cx| {
+                                st_f.update(cx, |s, cx| {
+                                    s.switcher_filter = match idx {
+                                        1 => SwitcherFilter::DirectMessages,
+                                        2 => SwitcherFilter::Channels,
+                                        3 => SwitcherFilter::Coordinators,
+                                        _ => SwitcherFilter::All,
+                                    };
+                                    s.switcher_selected_idx = 0;
+                                    cx.notify();
+                                });
+                            },
+                        ))
+                        .child(results_body)
+                })
+                .into_any_element(),
+        );
+    }
+
+    // 1b. Security, OpenMLS Ratchet & Invite QR Modal (opened from Top-Left Server Dropdown / E2EE Shield)
+    if s.security_modal_open {
+        let selected_room = s.app.state.selected_room().cloned();
+        let one_to_one = s.app.state.one_to_one().cloned();
+        let room_ref = selected_room.as_ref();
+        let rname = room_ref
+            .map(|r| r.name.clone())
+            .unwrap_or_else(|| "Coordinator Channel".to_owned());
+        let rdirect = room_ref.is_some_and(|r| r.direct);
+        let rmembers = room_ref.map(|r| r.members).unwrap_or(1);
+        let rid = room_ref.map(|r| r.id.clone()).unwrap_or_default();
+        let room_invite_link = selected_room.as_ref().and_then(|r| {
+            s.app
+                .state
+                .staircase
+                .as_ref()
+                .and_then(|sc| lookup_room_invite_link(sc, &r.id).map(str::to_owned))
+        });
+        let peer_pk = one_to_one
+            .as_ref()
+            .and_then(|d| d.person.clone())
+            .unwrap_or_default();
+        let qr_payload = if rdirect && !peer_pk.is_empty() {
+            peer_pk
+        } else {
+            room_invite_link.unwrap_or_else(|| rid.clone())
+        };
+
+        let st_close_sec = store.clone();
+        let st_close_btn = store.clone();
+        let st_cp_link = store.clone();
+        let st_cp_code = store.clone();
+        let rid_link = rid.clone();
+        let rid_code = rid.clone();
+
+        let kv_row = |label: &'static str, value: String, p: &UmbraPalette| {
+            div()
+                .w_full()
+                .px_3()
+                .py_2()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .border_b_1()
+                .border_color(p.line)
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.muted)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .truncate()
+                        .child(value),
+                )
+        };
+
+        nodes.push(
+            ModalPortal::new("security-invite-qr-modal")
+                .open(true)
+                .layout(ModalLayout::Centered)
+                .priority(30)
+                .on_open_change(move |open, _, cx| {
+                    if !open {
+                        st_close_sec.update(cx, |s, cx| {
+                            s.security_modal_open = false;
+                            cx.notify();
+                        });
+                    }
+                })
+                .content(move |_, _| {
+                    let st_x = st_close_btn.clone();
+                    let st_l = st_cp_link.clone();
+                    let st_c = st_cp_code.clone();
+                    let rl = rid_link.clone();
+                    let rc = rid_code.clone();
+                    let qr_val = qr_payload.clone();
+                    div()
+                        .w(px(420.0))
+                        .max_w_full()
+                        .rounded_xl()
+                        .bg(p.panel)
+                        .border_1()
+                        .border_color(p.line)
+                        .shadow_xl()
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .min_w_0()
+                                        .child(
+                                            Icon::new(Lucide::Shield)
+                                                .size(px(18.0))
+                                                .color(p.live),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .min_w_0()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(p.text)
+                                                        .truncate()
+                                                        .child(if rdirect {
+                                                            format!("@{rname}")
+                                                        } else {
+                                                            format!("#{rname}")
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .text_color(p.muted)
+                                                        .child("End-to-End Encrypted OpenMLS Ratchet"),
+                                                ),
+                                        ),
+                                )
+                                .child(icon_btn(
+                                    "sec-modal-close-btn",
+                                    Lucide::X,
+                                    "Close",
+                                    false,
+                                    anthos_primitives::Side::Bottom,
+                                    &p,
+                                    move |_, cx| {
+                                        st_x.update(cx, |s, cx| {
+                                            s.security_modal_open = false;
+                                            cx.notify();
+                                        });
+                                    },
+                                )),
+                        )
+                        .when(!qr_val.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .w_full()
+                                    .py_3()
+                                    .rounded_lg()
+                                    .bg(p.sunken)
+                                    .border_1()
+                                    .border_color(p.line)
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(QrCode::new(qr_val).size(156.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.muted)
+                                            .child(if rdirect {
+                                                "Peer Identity QR"
+                                            } else {
+                                                "Staircase Group Invite QR"
+                                            }),
+                                    ),
+                            )
+                        })
+                        .child(
+                            div()
+                                .w_full()
+                                .rounded_lg()
+                                .bg(p.sunken)
+                                .border_1()
+                                .border_color(p.line)
+                                .overflow_hidden()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .px_3()
+                                        .py_2()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .border_b_1()
+                                        .border_color(p.line)
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(p.muted)
+                                                .child("Protocol"),
+                                        )
+                                        .child(
+                                            Badge::new("OpenMLS 0.8.1 (RFC 9420) · NIP-59")
+                                                .variant(BadgeVariant::Success),
+                                        ),
+                                )
+                                .child(kv_row(
+                                    "Topology",
+                                    if rdirect {
+                                        "2-Party Direct Message".to_owned()
+                                    } else {
+                                        "Coordinator Group Channel (3+ members)".to_owned()
+                                    },
+                                    &p,
+                                ))
+                                .child(kv_row(
+                                    "Active Leaves",
+                                    format!("{rmembers} verified participants"),
+                                    &p,
+                                ))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .px_3()
+                                        .py_2()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_3()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(p.muted)
+                                                .child("Room ID"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.text)
+                                                .truncate()
+                                                .child(short_id(&rid)),
+                                        ),
+                                ),
+                        )
+                        .when(!rid.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div().flex_1().child(
+                                            Button::new("sec-modal-copy-link", "Copy Staircase Invite Link")
+                                                .size(ButtonSize::Sm)
+                                                .variant(ButtonVariant::Default)
+                                                .icon(Lucide::Link)
+                                                .full_width(true)
+                                                .on_click(move |_, _, cx| {
+                                                    st_l.update(cx, |s, cx| {
+                                                        s.copy_staircase_invite(rl.clone(), true, cx);
+                                                    });
+                                                }),
+                                        ),
+                                    )
+                                    .child(
+                                        div().flex_1().child(
+                                            Button::new("sec-modal-copy-code", "Copy cordn1 Code")
+                                                .size(ButtonSize::Sm)
+                                                .variant(ButtonVariant::Secondary)
+                                                .icon(Lucide::Copy)
+                                                .full_width(true)
+                                                .on_click(move |_, _, cx| {
+                                                    st_c.update(cx, |s, cx| {
+                                                        s.copy_staircase_invite(rc.clone(), false, cx);
+                                                    });
+                                                }),
+                                        ),
+                                    ),
+                            )
+                        })
+                })
+                .into_any_element(),
+        );
+    }
+
+    // 2. Unified Staircase Join / Create Group / New DM / Add Coordinator Dialog
+    if s.app.state.join.is_some() {
+        let jtab = s.join_tab;
+        let tab_idx = match jtab {
+            JoinTab::JoinLink => 0,
+            JoinTab::CreateGroup => 1,
+            JoinTab::NewDm => 2,
+            JoinTab::AddCoordinator => 3,
+        };
+
+        let join_link_input = s.join_link_input.clone();
+        let cg_name = s.create_group_name_input.clone();
+        let cg_topic = s.create_group_topic_input.clone();
+        let dm_pk = s.new_dm_pubkey_input.clone();
+        let ac_pk = s.add_coord_pubkey_input.clone();
+        let ac_label = s.add_coord_label_input.clone();
+        let ac_relay = s.add_coord_relay_input.clone();
+
+        let contacts = s
+            .app
+            .state
+            .staircase
+            .as_ref()
+            .map(|sc| sc.contacts.clone())
+            .unwrap_or_default();
+
+        let body: gpui::AnyElement = match jtab {
+            JoinTab::JoinLink => div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_2p5()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child("Paste a cordn1... or https://staircase.chat/... invite link to request entry."),
+                )
+                .child(
+                    Input::new("dlg-join-link")
+                        .state(&join_link_input)
+                        .placeholder("cordn1..."),
+                )
+                .into_any_element(),
+
+            JoinTab::CreateGroup => {
+                let is_voice_group = s.create_group_is_voice;
+                let st_type = store.clone();
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child("Create a new MLS encrypted group channel on your default Staircase coordinator."),
+                    )
+                    .child(segmented_tabs(
+                        "create-group-type-tabs",
+                        vec![
+                            SegmentedTab::new("cgt-text", "# Text Channel", !is_voice_group),
+                            SegmentedTab::new(
+                                "cgt-voice",
+                                "🔊 Live Voice & Video Channel",
+                                is_voice_group,
+                            ),
+                        ],
+                        &p,
+                        move |idx, _, cx| {
+                            st_type.update(cx, |st, cx| {
+                                st.create_group_is_voice = idx == 1;
+                                cx.notify();
+                            });
+                        },
+                    ))
+                    .child(
+                        Input::new("dlg-cg-name")
+                            .state(&cg_name)
+                            .placeholder(if is_voice_group {
+                                "Voice/video channel name (e.g. Lounge)"
+                            } else {
+                                "Group name (e.g. Builders)"
+                            }),
+                    )
+                    .child(
+                        Input::new("dlg-cg-topic")
+                            .state(&cg_topic)
+                            .placeholder("Optional topic or description"),
+                    )
+                    .into_any_element()
+            }
+
+            JoinTab::NewDm => div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_2p5()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child("Enter recipient npub1... or 64-hex pubkey to open a 2-party encrypted DM."),
+                )
+                .child(
+                    Input::new("dlg-dm-target")
+                        .state(&dm_pk)
+                        .placeholder("npub1... or hex pubkey"),
+                )
+                .when(!contacts.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .w_full()
+                            .max_h(px(140.0))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .children(contacts.into_iter().take(6).enumerate().map(|(cix, c)| {
+                                let st_dm = store.clone();
+                                let pk = c.id.clone();
+                                div()
+                                    .id(SharedString::from(format!("dlg-dm-c-{cix}")))
+                                    .w_full()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(p.sunken)
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .hover(move |st| st.bg(p.hover))
+                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        st_dm.update(cx, |s, cx| {
+                                            s.staircase_cmd(
+                                                StaircaseCommand::StartDm {
+                                                    target: pk.clone(),
+                                                    coordinator: None,
+                                                },
+                                                cx,
+                                            );
+                                            s.dispatch(Action::CloseJoin, cx);
+                                        });
+                                    })
+                                    .child(div().text_xs().text_color(p.text).child(c.name))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(p.muted)
+                                            .child(short_id(&c.detail)),
+                                    )
+                            })),
+                    )
+                })
+                .into_any_element(),
+
+            JoinTab::AddCoordinator => div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child("Connect to another Staircase Coordinator server (acts like a server in your rail)."),
+                )
+                .child(
+                    Input::new("dlg-coord-pk")
+                        .state(&ac_pk)
+                        .placeholder("Coordinator npub1... or hex pubkey"),
+                )
+                .child(
+                    Input::new("dlg-coord-label")
+                        .state(&ac_label)
+                        .placeholder("Label (optional)"),
+                )
+                .child(
+                    Input::new("dlg-coord-relay")
+                        .state(&ac_relay)
+                        .placeholder("Relay wss://... (optional)"),
+                )
+                .into_any_element(),
+        };
+
+        let confirm_label = match jtab {
+            JoinTab::JoinLink => "Join Group",
+            JoinTab::CreateGroup => "Create Group",
+            JoinTab::NewDm => "Start DM",
+            JoinTab::AddCoordinator => "Add Coordinator",
+        };
+        let st_tab = store.clone();
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        let st_open = store.clone();
+
+        nodes.push(
+            Dialog::new("staircase-join-dialog", "Staircase Groups & Coordinators")
+                .open(true)
+                .confirm_label(confirm_label)
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |st, cx| {
+                        match st.join_tab {
+                            JoinTab::JoinLink => {
+                                let link = st.join_link_input.read(cx).content.trim().to_owned();
+                                if link.is_empty() {
+                                    toast_error("Enter an invite link", None::<&str>, cx);
+                                    return;
+                                }
+                                if !st.open_staircase_link(&link, cx) {
+                                    toast_error(
+                                        "Invalid Staircase invite link",
+                                        Some("Expected https://staircase.chat/... or cordn1..."),
+                                        cx,
+                                    );
+                                    return;
+                                }
+                                st.join_link_input.update(cx, |i, cx| i.set_content("", cx));
+                            }
+                            JoinTab::CreateGroup => {
+                                let name =
+                                    st.create_group_name_input.read(cx).content.trim().to_owned();
+                                let description =
+                                    st.create_group_topic_input.read(cx).content.trim().to_owned();
+                                if name.is_empty() {
+                                    toast_error("Enter a group name", None::<&str>, cx);
+                                    return;
+                                }
+                                st.staircase_cmd(
+                                    StaircaseCommand::CreateGroup {
+                                        name,
+                                        description,
+                                        coordinator: None,
+                                        voice: st.create_group_is_voice,
+                                    },
+                                    cx,
+                                );
+                                st.create_group_name_input
+                                    .update(cx, |i, cx| i.set_content("", cx));
+                                st.create_group_topic_input
+                                    .update(cx, |i, cx| i.set_content("", cx));
+                            }
+                            JoinTab::NewDm => {
+                                let target =
+                                    st.new_dm_pubkey_input.read(cx).content.trim().to_owned();
+                                if target.is_empty() {
+                                    toast_error("Enter a recipient npub or pubkey", None::<&str>, cx);
+                                    return;
+                                }
+                                st.staircase_cmd(
+                                    StaircaseCommand::StartDm {
+                                        target,
+                                        coordinator: None,
+                                    },
+                                    cx,
+                                );
+                                st.new_dm_pubkey_input.update(cx, |i, cx| i.set_content("", cx));
+                            }
+                            JoinTab::AddCoordinator => {
+                                let pubkey =
+                                    st.add_coord_pubkey_input.read(cx).content.trim().to_owned();
+                                let label =
+                                    st.add_coord_label_input.read(cx).content.trim().to_owned();
+                                let relay =
+                                    st.add_coord_relay_input.read(cx).content.trim().to_owned();
+                                if pubkey.is_empty() {
+                                    toast_error("Enter a coordinator pubkey", None::<&str>, cx);
+                                    return;
+                                }
+                                let relays = if relay.is_empty() { vec![] } else { vec![relay] };
+                                st.staircase_cmd(
+                                    StaircaseCommand::AddCoordinator {
+                                        pubkey,
+                                        label,
+                                        relays,
+                                        is_default: false,
+                                    },
+                                    cx,
+                                );
+                                st.add_coord_pubkey_input
+                                    .update(cx, |i, cx| i.set_content("", cx));
+                                st.add_coord_label_input
+                                    .update(cx, |i, cx| i.set_content("", cx));
+                                st.add_coord_relay_input
+                                    .update(cx, |i, cx| i.set_content("", cx));
+                            }
+                        }
+                        st.dispatch(Action::CloseJoin, cx);
+                    });
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| s.dispatch(Action::CloseJoin, cx));
+                })
+                .on_open_change(move |open, _, cx| {
+                    if !open {
+                        st_open.update(cx, |s, cx| s.dispatch(Action::CloseJoin, cx));
+                    }
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(segmented_tabs(
+                            "join-dlg-tabs",
+                            vec![
+                                SegmentedTab::new("jt-join", "Join Link", tab_idx == 0),
+                                SegmentedTab::new("jt-grp", "New Group", tab_idx == 1),
+                                SegmentedTab::new("jt-dm", "New DM", tab_idx == 2),
+                                SegmentedTab::new("jt-crd", "Coordinator", tab_idx == 3),
+                            ],
+                            &p,
+                            move |idx, _, cx| {
+                                st_tab.update(cx, |s, cx| {
+                                    s.join_tab = match idx {
+                                        0 => JoinTab::JoinLink,
+                                        1 => JoinTab::CreateGroup,
+                                        2 => JoinTab::NewDm,
+                                        _ => JoinTab::AddCoordinator,
+                                    };
+                                    cx.notify();
+                                });
+                            },
+                        ))
+                        .child(body),
+                )
+                .into_any_element(),
+        );
+    }
+
+    // 3. Edit / Create Group Channel or Category Dialog
+    if let Some(ref ch_dlg) = s.app.state.channel_dialog {
+        let ch_name_in = s.channel_name_input.clone();
+        let ch_topic_in = s.channel_topic_input.clone();
+        let ask = ch_dlg.ask.clone();
+        let kind = ch_dlg.kind;
+        let is_cat = kind == umbra_core::chat::ChannelKind::Category
+            || matches!(&ask, ChannelAsk::Edit(r) | ChannelAsk::Delete(r) if r.starts_with("staircase:folder:"));
+        let (dlg_title, confirm_lbl) = match (&ask, is_cat) {
+            (ChannelAsk::Create { .. }, true) => ("Create Category", "Create"),
+            (ChannelAsk::Create { .. }, false) => ("Create Channel", "Create"),
+            (ChannelAsk::Edit(_), true) => ("Rename Category", "Save"),
+            (ChannelAsk::Edit(_), false) => ("Edit Group Channel", "Save Changes"),
+            (ChannelAsk::Duplicate(_), _) => ("Duplicate Channel", "Duplicate"),
+            (ChannelAsk::Delete(_), true) => ("Delete Category", "Delete"),
+            (ChannelAsk::Delete(_), false) => ("Delete Channel", "Delete"),
+        };
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        let st_open = store.clone();
+
+        nodes.push(
+            Dialog::new("channel-edit-dialog", dlg_title)
+                .open(true)
+                .confirm_label(confirm_lbl)
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |st, cx| {
+                        let name = st.channel_name_input.read(cx).content.trim().to_owned();
+                        let description = st.channel_topic_input.read(cx).content.trim().to_owned();
+                        if let ChannelAsk::Edit(room) = ask.clone()
+                            && room.starts_with("staircase:")
+                            && !room.starts_with("staircase:folder:")
+                        {
+                            st.staircase_cmd(
+                                StaircaseCommand::UpdateGroupMetadata {
+                                    room,
+                                    name: (!name.is_empty()).then_some(name),
+                                    description: Some(description),
+                                },
+                                cx,
+                            );
+                        } else {
+                            let settings = ChannelSettings {
+                                name,
+                                topic: description,
+                                ..Default::default()
+                            };
+                            st.dispatch(Action::SaveChannel { kind, settings }, cx);
+                        }
+                        st.dispatch(Action::CloseChannelDialog, cx);
+                    });
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| s.dispatch(Action::CloseChannelDialog, cx));
+                })
+                .on_open_change(move |open, _, cx| {
+                    if !open {
+                        st_open.update(cx, |s, cx| s.dispatch(Action::CloseChannelDialog, cx));
+                    }
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_2p5()
+                        .child(
+                            Input::new("ch-dlg-name").state(&ch_name_in).placeholder(if is_cat {
+                                "Category name"
+                            } else {
+                                "Channel name"
+                            }),
+                        )
+                        .when(!is_cat, |d| {
+                            d.child(
+                                Input::new("ch-dlg-topic")
+                                    .state(&ch_topic_in)
+                                    .placeholder("Topic / description"),
+                            )
+                        }),
+                )
+                .into_any_element(),
+        );
+    }
+
+    // 4. Create Poll Dialog
+    if let Some(ref draft) = s.app.state.poll_draft {
+        let q_in = s.poll_question_input.clone();
+        let opt_inputs = s.poll_option_inputs.clone();
+        let multiselect = draft.multiselect;
+        let st_q = store.clone();
+        let st_m = store.clone();
+        let st_post = store.clone();
+        let st_cancel = store.clone();
+        let st_open = store.clone();
+
+        nodes.push(
+            Dialog::new("create-poll-dialog", "Create a Poll")
+                .open(true)
+                .confirm_label("Post Poll")
+                .on_confirm(move |_, _, cx| {
+                    st_post.update(cx, |s, cx| s.dispatch(Action::PostPoll, cx));
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| s.dispatch(Action::ClosePollDraft, cx));
+                })
+                .on_open_change(move |open, _, cx| {
+                    if !open {
+                        st_open.update(cx, |s, cx| s.dispatch(Action::ClosePollDraft, cx));
+                    }
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_2p5()
+                        .child(
+                            Input::new("poll-q-input")
+                                .state(&q_in)
+                                .placeholder("Ask a question...")
+                                .on_change(move |q, _, cx| {
+                                    st_q.update(cx, |s, cx| {
+                                        s.dispatch(Action::EditPoll(PollEdit::Question(q)), cx);
+                                    });
+                                }),
+                        )
+                        .children(opt_inputs.iter().take(4).enumerate().map(|(oix, inp)| {
+                            let st_opt = store.clone();
+                            Input::new(SharedString::from(format!("poll-opt-in-{oix}")))
+                                .state(inp)
+                                .placeholder(format!("Option {}", oix + 1))
+                                .on_change(move |text, _, cx| {
+                                    st_opt.update(cx, |s, cx| {
+                                        if s.app
+                                            .state
+                                            .poll_draft
+                                            .as_ref()
+                                            .is_some_and(|pd| pd.answers.len() <= oix)
+                                        {
+                                            s.dispatch(Action::EditPoll(PollEdit::AddAnswer), cx);
+                                        }
+                                        s.dispatch(
+                                            Action::EditPoll(PollEdit::Answer {
+                                                index: oix,
+                                                text,
+                                            }),
+                                            cx,
+                                        );
+                                    });
+                                })
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.secondary)
+                                        .child("Allow multiple selections"),
+                                )
+                                .child(
+                                    Switch::new("poll-multi-sw")
+                                        .checked(multiselect)
+                                        .on_checked_change(move |checked, _, cx| {
+                                            st_m.update(cx, |s, cx| {
+                                                s.dispatch(
+                                                    Action::EditPoll(PollEdit::Multiselect(checked)),
+                                                    cx,
+                                                );
+                                            });
+                                        }),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        );
+    }
+
+    // 5. Forward Message Dialog
+    if let Some(ref fwd) = s.app.state.forwarding {
+        let note_in = s.forward_note_input.clone();
+        let fwd_filter_in = s.forward_filter_input.clone();
+        let forward_scroll = s.forward_scroll.clone();
+        let fwd_q = fwd_filter_in.read(cx).content.trim().to_ascii_lowercase();
+        let targets: Vec<_> = s
+            .app
+            .state
+            .forward_places()
+            .into_iter()
+            .filter(|r| fwd_q.is_empty() || r.name.to_ascii_lowercase().contains(&fwd_q))
+            .map(|r| (r.id.clone(), r.name.clone(), fwd.chosen.contains(&r.id)))
+            .collect();
+        let target_len = targets.len();
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        let st_open = store.clone();
+        let st_fwd_search = store.clone();
+        let st_fwd_clear = store.clone();
+
+        nodes.push(
+            Dialog::new("forward-msg-dialog", "Forward Message")
+                .open(true)
+                .description(fwd.quote.clone())
+                .confirm_label(format!("Forward ({})", fwd.chosen.len()))
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |s, cx| {
+                        let note = s.forward_note_input.read(cx).content.to_string();
+                        s.dispatch(Action::Forward(note), cx);
+                    });
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| s.dispatch(Action::CloseForward, cx));
+                })
+                .on_open_change(move |open, _, cx| {
+                    if !open {
+                        st_open.update(cx, |s, cx| s.dispatch(Action::CloseForward, cx));
+                    }
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_2p5()
+                        .child(
+                            SearchInput::new("forward-room-filter")
+                                .state(&fwd_filter_in)
+                                .with_control_size(ControlSize::Sm)
+                                .placeholder("Filter destination rooms...")
+                                .clearable(true)
+                                .on_change(move |_, _, cx| {
+                                    st_fwd_search.update(cx, |_, cx| cx.notify());
+                                })
+                                .on_clear(move |_, cx| {
+                                    st_fwd_clear.update(cx, |_, cx| cx.notify());
+                                }),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px((target_len as f32 * 36.0).clamp(72.0, 200.0)))
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    SmoothScrollViewport::new(
+                                        "forward-targets-scroll-vp",
+                                        &forward_scroll,
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .pr_2()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .children(targets.into_iter().enumerate().map(
+                                                |(tix, (tid, tname, chosen))| {
+                                                    let st_ch = store.clone();
+                                                    div()
+                                                        .id(SharedString::from(format!("fwd-tgt-{tix}")))
+                                                        .w_full()
+                                                        .px_2()
+                                                        .py_1p5()
+                                                        .rounded_md()
+                                                        .bg(if chosen {
+                                                            p.accent_soft
+                                                        } else {
+                                                            p.sunken
+                                                        })
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .on_mouse_down(
+                                                            MouseButton::Left,
+                                                            move |_, _, cx| {
+                                                                st_ch.update(cx, |s, cx| {
+                                                                    s.dispatch(
+                                                                        Action::ChooseForward(
+                                                                            tid.clone(),
+                                                                        ),
+                                                                        cx,
+                                                                    );
+                                                                });
+                                                            },
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(p.text)
+                                                                .child(tname),
+                                                        )
+                                                        .when(chosen, |d| {
+                                                            d.child(
+                                                                Icon::new(Lucide::Check)
+                                                                    .size(px(14.0))
+                                                                    .color(p.accent),
+                                                            )
+                                                        })
+                                                },
+                                            )),
+                                    ),
+                                ),
+                        )
+                        .child(
+                            Input::new("fwd-note-in")
+                                .state(&note_in)
+                                .placeholder("Optional note..."),
+                        ),
+                )
+                .into_any_element(),
+        );
+    }
+
+    let prof_snap = s
+        .app
+        .state
+        .profile
+        .as_ref()
+        .map(|pv| (pv.profile.clone(), s.app.state.pictures.clone()));
+    let viewer_snap = s.app.state.viewer.as_ref().map(|v| {
+        let msg = s.app.state.message(&v.item).cloned();
+        (v.clone(), msg)
+    });
+    let confirm_delete_open = s.app.state.confirm_delete.is_some();
+    let confirm_end_poll_open = s.app.state.confirm_end_poll.is_some();
+    let leave_snap = s.app.state.leave.clone();
+    let confirm_sign_out = s.confirm_sign_out;
+    let switch_voice = s.app.state.switch_voice.clone();
+    let prof_is_self = prof_snap
+        .as_ref()
+        .is_some_and(|(prof, _)| s.app.state.is_staircase_self(&prof.id));
+    let prof_dm_room = prof_snap.as_ref().and_then(|(prof, _)| {
+        s.app
+            .state
+            .rooms
+            .iter()
+            .find(|r| r.direct && r.person.as_deref() == Some(prof.id.as_str()))
+            .map(|r| r.id.clone())
+    });
+    let invite_dlg_snap = s.invite_dialog_room.as_ref().and_then(|rid| {
+        let room = s.app.state.rooms.iter().find(|r| r.id == *rid)?;
+        let q = s.invite_member_input.read(cx).content.trim().to_ascii_lowercase();
+        let contacts: Vec<_> = s
+            .app
+            .state
+            .staircase
+            .as_ref()
+            .map(|sc| {
+                sc.contacts
+                    .iter()
+                    .filter(|c| {
+                        q.is_empty()
+                            || c.name.to_ascii_lowercase().contains(&q)
+                            || c.detail.to_ascii_lowercase().contains(&q)
+                            || c.id.to_ascii_lowercase().contains(&q)
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let link = s
+            .app
+            .state
+            .staircase
+            .as_ref()
+            .and_then(|sc| lookup_room_invite_link(sc, rid).map(str::to_owned));
+        Some((
+            room.id.clone(),
+            room.name.clone(),
+            room.voice,
+            room.direct,
+            room.members,
+            s.invite_member_input.clone(),
+            s.invite_contacts_scroll.clone(),
+            contacts,
+            s.app.state.pictures.clone(),
+            link,
+        ))
+    });
+    let overview_dlg_snap = s.channel_overview_room.as_ref().and_then(|rid| {
+        let room = s.app.state.rooms.iter().find(|r| r.id == *rid)?;
+        let gid = room.id.strip_prefix("staircase:").unwrap_or(&room.id);
+        let topic = s
+            .app
+            .state
+            .staircase
+            .as_ref()
+            .and_then(|sc| {
+                sc.room_descriptions
+                    .get(&room.id)
+                    .or_else(|| sc.room_descriptions.get(gid))
+                    .cloned()
+            })
+            .unwrap_or_default();
+        Some((
+            room.id.clone(),
+            room.name.clone(),
+            room.voice,
+            room.encrypted,
+            room.members,
+            topic,
+        ))
+    });
+
+    // 6. User Profile Card Modal
+    if let Some((prof, pictures)) = prof_snap {
+        let av_img = prof
+            .avatar
+            .as_deref()
+            .and_then(|u| store.read(cx).images.get_or_queue(u, &pictures));
+        let st_ok = store.clone();
+        let st_call = store.clone();
+        let st_cancel = store.clone();
+        let st_open = store.clone();
+        let uid = prof.id.clone();
+        let uid_call = prof.id.clone();
+        let uid_copy = prof.id.clone();
+        let prof_qr_open_state = window.use_keyed_state("prof-qr-open", cx, |_, _| false);
+        let prof_qr_open = *prof_qr_open_state.read(cx);
+        let qr_toggle = prof_qr_open_state.clone();
+        let dm_rid_call = prof_dm_room;
+
+        nodes.push(
+            Dialog::new("user-profile-dialog", prof.name.clone())
+                .open(true)
+                .description(short_id(&prof.handle))
+                .confirm_label("Send 1-on-1 DM")
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |s, cx| {
+                        s.dispatch(Action::CloseProfile, cx);
+                        s.staircase_cmd(
+                            StaircaseCommand::StartDm {
+                                target: uid.clone(),
+                                coordinator: None,
+                            },
+                            cx,
+                        );
+                    });
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| s.dispatch(Action::CloseProfile, cx));
+                })
+                .on_open_change(move |open, _, cx| {
+                    if !open {
+                        st_open.update(cx, |s, cx| s.dispatch(Action::CloseProfile, cx));
+                    }
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(52.0))
+                                        .rounded_t_lg()
+                                        .bg(p.accent_soft),
+                                )
+                                .child(
+                                    div()
+                                        .mt(px(-28.0))
+                                        .px_2()
+                                        .flex()
+                                        .items_end()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(render_avatar(
+                                            av_img,
+                                            &prof.name,
+                                            56.0,
+                                            None,
+                                            prof.presence,
+                                            p.panel,
+                                            &p,
+                                        ))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .when(!prof_is_self, |d| {
+                                                    let dm_opt = dm_rid_call.clone();
+                                                    let uid_c = uid_call.clone();
+                                                    let st_c = st_call.clone();
+                                                    d.child(
+                                                        Button::new(
+                                                            "prof-start-call",
+                                                            "Start Voice Call",
+                                                        )
+                                                        .size(ButtonSize::Xs)
+                                                        .variant(ButtonVariant::Default)
+                                                        .icon(Lucide::Phone)
+                                                        .on_click(move |_, _, cx| {
+                                                            st_c.update(cx, |s, cx| {
+                                                                s.dispatch(
+                                                                    Action::CloseProfile,
+                                                                    cx,
+                                                                );
+                                                                if let Some(ref rid) = dm_opt {
+                                                                    s.dispatch(
+                                                                        Action::SelectRoom(
+                                                                            rid.clone(),
+                                                                        ),
+                                                                        cx,
+                                                                    );
+                                                                    s.dispatch(
+                                                                        Action::RequestJoinVoice(
+                                                                            rid.clone(),
+                                                                        ),
+                                                                        cx,
+                                                                    );
+                                                                } else {
+                                                                    s.staircase_cmd(
+                                                                        StaircaseCommand::StartDm {
+                                                                            target: uid_c.clone(),
+                                                                            coordinator: None,
+                                                                        },
+                                                                        cx,
+                                                                    );
+                                                                }
+                                                            });
+                                                        }),
+                                                    )
+                                                })
+                                                .child(
+                                                    Button::new("prof-copy-id", "Copy Pubkey")
+                                                        .size(ButtonSize::Xs)
+                                                        .variant(ButtonVariant::Secondary)
+                                                        .icon(Lucide::Copy)
+                                                        .on_click(move |_, _, cx| {
+                                                            copy_with_toast(
+                                                                "user pubkey",
+                                                                uid_copy.clone(),
+                                                                cx,
+                                                            );
+                                                        }),
+                                                ),
+                                        ),
+                                ),
+                        )
+                        .when(!prof.bio.is_empty(), |d| {
+                            d.child(div().text_xs().text_color(p.secondary).child(prof.bio))
+                        })
+                        .when(!prof_is_self, |d| {
+                            d.child(
+                                div()
+                                    .w_full()
+                                    .p_2p5()
+                                    .rounded_lg()
+                                    .bg(p.sunken)
+                                    .border_1()
+                                    .border_color(p.line)
+                                    .child(call_stage::render_volume_popover_content(
+                                        &prof.id,
+                                        &prof.name,
+                                        true,
+                                        store,
+                                        &p,
+                                    )),
+                            )
+                        })
+                        .when(!prof.id.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(
+                                        DescriptionList::vertical()
+                                            .bordered(true)
+                                            .with_control_size(ControlSize::Xs)
+                                            .item("Nostr Identity", prof.id.clone(), 1),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            "prof-toggle-qr",
+                                            if prof_qr_open {
+                                                "Hide Identity QR"
+                                            } else {
+                                                "Show Identity QR"
+                                            },
+                                        )
+                                        .size(ButtonSize::Xs)
+                                        .variant(ButtonVariant::Ghost)
+                                        .icon(Lucide::Shield)
+                                        .on_click(move |_, _, cx| {
+                                            qr_toggle.update(cx, |v, _| *v = !*v);
+                                        }),
+                                    )
+                                    .when(prof_qr_open, |qd| {
+                                        qd.child(
+                                            div()
+                                                .w_full()
+                                                .py_2()
+                                                .flex()
+                                                .justify_center()
+                                                .child(QrCode::new(prof.id.clone()).size(136.0)),
+                                        )
+                                    }),
+                            )
+                        }),
+                )
+                .into_any_element(),
+        );
+    }
+
+    // 7. Image Viewer Lightbox
+    if let Some((viewer, Some(msg))) = viewer_snap {
+        let mut slides: Vec<LightboxSlide> = Vec::new();
+        let mut active_idx = 0usize;
+        for (ix, att) in msg.attachments.iter().enumerate() {
+            if !att.image {
+                continue;
+            }
+            if ix == viewer.index {
+                active_idx = slides.len();
+            }
+            let img_opt = viewer
+                .pictures
+                .get(&ix)
+                .and_then(|res| res.as_ref())
+                .and_then(|res| res.as_ref().ok())
+                .and_then(|pic| store.clone().update(cx, |st, _| st.images.get_picture(pic)));
+            let slide = LightboxSlide::new(att.name.clone()).custom_preview(move |zoom, _| {
+                match img_opt.clone() {
+                    Some(ri) => {
+                        let w = 640.0 * (zoom as f32 / 100.0);
+                        let h = 420.0 * (zoom as f32 / 100.0);
+                        div()
+                            .w(px(w))
+                            .h(px(h))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(img(ri).size_full().object_fit(gpui::ObjectFit::Contain))
+                            .into_any_element()
+                    }
+                    None => div()
+                        .text_xs()
+                        .child("Loading high-resolution image...")
+                        .into_any_element(),
+                }
+            });
+            slides.push(slide);
+        }
+
+        if !slides.is_empty() {
+            let st_close = store.clone();
+            nodes.push(
+                Lightbox::new("media-lightbox")
+                    .open(true)
+                    .active_index(active_idx)
+                    .slides(slides)
+                    .on_open_change(move |open, _, cx| {
+                        if !open {
+                            st_close.update(cx, |s, cx| s.dispatch(Action::CloseImage, cx));
+                        }
+                    })
+                    .into_any_element(),
+            );
+        }
+    }
+
+    // 8. AlertDialog Confirmations
+    if confirm_delete_open {
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        nodes.push(
+            AlertDialog::new("confirm-delete-msg", "Delete Message")
+                .open(true)
+                .description("Are you sure you want to delete this message?")
+                .confirm_label("Delete")
+                .destructive(true)
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |s, cx| s.dispatch(Action::ConfirmDelete, cx));
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| s.dispatch(Action::CancelDelete, cx));
+                })
+                .into_any_element(),
+        );
+    }
+
+    if confirm_end_poll_open {
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        nodes.push(
+            AlertDialog::new("confirm-end-poll", "End Poll Now")
+                .open(true)
+                .description("Closing the poll locks votes and posts final results.")
+                .confirm_label("End Poll")
+                .destructive(true)
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |s, cx| s.dispatch(Action::EndPoll, cx));
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| s.dispatch(Action::CancelEndPoll, cx));
+                })
+                .into_any_element(),
+        );
+    }
+
+    if let Some(leave) = leave_snap {
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        nodes.push(
+            AlertDialog::new("confirm-leave-group", format!("Leave {}", leave.name))
+                .open(true)
+                .description("You will stop receiving encrypted MLS updates from this group unless re-invited.")
+                .confirm_label("Leave Group")
+                .destructive(true)
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |s, cx| s.dispatch(Action::Leave, cx));
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| s.dispatch(Action::CloseLeave, cx));
+                })
+                .into_any_element(),
+        );
+    }
+
+    if confirm_sign_out {
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        nodes.push(
+            AlertDialog::new("confirm-sign-out", "Sign Out of Umbra")
+                .open(true)
+                .description("Your local encrypted store will remain until removed or replaced on next login.")
+                .confirm_label("Sign Out")
+                .destructive(true)
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |s, cx| {
+                        s.confirm_sign_out = false;
+                        s.settings_open = false;
+                        s.dispatch(Action::Logout, cx);
+                    });
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| {
+                        s.confirm_sign_out = false;
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        );
+    }
+
+    if let Some(target_name) = switch_voice {
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        nodes.push(
+            AlertDialog::new(
+                "switch-voice-dialog",
+                format!("Switch to {target_name}?"),
+            )
+            .open(true)
+            .description(
+                "You are already connected to another voice channel. Switching will move your active call there.",
+            )
+            .confirm_label("Switch Channel")
+            .on_confirm(move |_, _, cx| {
+                st_ok.update(cx, |s, cx| s.dispatch(Action::ConfirmVoiceSwitch, cx));
+            })
+            .on_cancel(move |_, _, cx| {
+                st_cancel.update(cx, |s, cx| s.dispatch(Action::CancelVoiceSwitch, cx));
+            })
+            .into_any_element(),
+        );
+    }
+
+    // 9. Universal Channel Invite Dialog (from sidebar hover buttons & call bar Invite button)
+    if let Some((
+        inv_rid,
+        inv_rname,
+        inv_is_voice,
+        inv_is_direct,
+        inv_members,
+        inv_in,
+        inv_scroll,
+        inv_contacts,
+        inv_pics,
+        inv_link,
+    )) = invite_dlg_snap
+    {
+        let st_done = store.clone();
+        let st_cancel = store.clone();
+        let st_open = store.clone();
+        let st_change = store.clone();
+        let st_submit = store.clone();
+        let st_send = store.clone();
+        let st_cp_link = store.clone();
+        let st_cp_code = store.clone();
+        let rid_submit = inv_rid.clone();
+        let rid_send = inv_rid.clone();
+        let rid_cp_link = inv_rid.clone();
+        let rid_cp_code = inv_rid.clone();
+        let contact_count = inv_contacts.len();
+
+        let contact_rows: Vec<gpui::AnyElement> = inv_contacts
+            .into_iter()
+            .enumerate()
+            .map(|(cix, contact)| {
+                let st_i = store.clone();
+                let rid_i = inv_rid.clone();
+                let target_pk = contact.id.clone();
+                let av = contact
+                    .avatar
+                    .as_deref()
+                    .and_then(|u| store.read(cx).images.get_or_queue(u, &inv_pics));
+                div()
+                    .id(SharedString::from(format!("uni-inv-c-{cix}")))
+                    .w_full()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .hover(move |st| st.bg(p.hover))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(render_avatar(av, &contact.name, 26.0, None, None, p.panel, &p))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text)
+                                    .truncate()
+                                    .child(contact.name),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(p.muted)
+                                    .truncate()
+                                    .child(contact.detail),
+                            ),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("uni-inv-send-{cix}")), "Invite")
+                            .size(ButtonSize::Xs)
+                            .on_click(move |_, _, cx| {
+                                st_i.update(cx, |st, cx| {
+                                    if st.backend.is_none() {
+                                        toast_error(
+                                            "Not connected",
+                                            Some("Sign in to invite Staircase members"),
+                                            cx,
+                                        );
+                                        return;
+                                    }
+                                    st.staircase_cmd(
+                                        StaircaseCommand::InviteMembers {
+                                            room: rid_i.clone(),
+                                            targets: vec![target_pk.clone()],
+                                        },
+                                        cx,
+                                    );
+                                    toast_info(
+                                        "Sending invitation...",
+                                        Some("Fetching KeyPackage & posting MLS Welcome"),
+                                        cx,
+                                    );
+                                });
+                            }),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        let dialog_title = if inv_is_voice {
+            format!("Invite to Voice · {inv_rname}")
+        } else {
+            format!("Invite to #{inv_rname}")
+        };
+
+        nodes.push(
+            Dialog::new("universal-channel-invite-dialog", dialog_title)
+                .open(true)
+                .description(if inv_is_direct && inv_members == 2 {
+                    "Inviting a 3rd member promotes this 2-party DM into a Coordinator Group."
+                } else {
+                    "Invite known contacts by pubkey or share an MLS Staircase invite link."
+                })
+                .confirm_label("Done")
+                .on_confirm(move |_, _, cx| {
+                    st_done.update(cx, |s, cx| {
+                        s.invite_dialog_room = None;
+                        cx.notify();
+                    });
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| {
+                        s.invite_dialog_room = None;
+                        cx.notify();
+                    });
+                })
+                .on_open_change(move |open, _, cx| {
+                    if !open {
+                        st_open.update(cx, |s, cx| {
+                            s.invite_dialog_room = None;
+                            cx.notify();
+                        });
+                    }
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_2p5()
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    div().flex_1().min_w_0().child(
+                                        Input::new("universal-invite-pubkey")
+                                            .state(&inv_in)
+                                            .placeholder("npub1..., nprofile1..., or hex pubkey")
+                                            .on_change(move |_, _, cx| {
+                                                st_change.update(cx, |_, cx| cx.notify());
+                                            })
+                                            .on_submit(move |_, _, cx| {
+                                                submit_universal_invite(&st_submit, &rid_submit, cx);
+                                            }),
+                                    ),
+                                )
+                                .child(
+                                    Button::new("universal-invite-send-btn", "Send Invite")
+                                        .size(ButtonSize::Sm)
+                                        .variant(ButtonVariant::Default)
+                                        .icon(Lucide::UserPlus)
+                                        .on_click(move |_, _, cx| {
+                                            submit_universal_invite(&st_send, &rid_send, cx);
+                                        }),
+                                ),
+                        )
+                        .when(contact_count > 0, |d| {
+                            d.child(
+                                div()
+                                    .w_full()
+                                    .h(px((contact_count as f32 * 40.0).clamp(60.0, 170.0)))
+                                    .rounded_md()
+                                    .border_1()
+                                    .border_color(p.line)
+                                    .bg(p.sunken)
+                                    .p_1()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        SmoothScrollViewport::new(
+                                            "uni-inv-contacts-vp",
+                                            &inv_scroll,
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .flex()
+                                                .flex_col()
+                                                .gap_0p5()
+                                                .children(contact_rows),
+                                        ),
+                                    ),
+                            )
+                        })
+                        .when_some(inv_link, |d, lnk| {
+                            d.child(
+                                div()
+                                    .w_full()
+                                    .p_2p5()
+                                    .rounded_lg()
+                                    .bg(p.sunken)
+                                    .border_1()
+                                    .border_color(p.line)
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(QrCode::new(lnk).size(136.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(p.muted)
+                                            .child("Scan with Staircase or Umbra"),
+                                    ),
+                            )
+                        })
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div().flex_1().child(
+                                        Button::new("uni-inv-copy-link", "Copy Invite Link")
+                                            .size(ButtonSize::Sm)
+                                            .variant(ButtonVariant::Secondary)
+                                            .icon(Lucide::Link)
+                                            .full_width(true)
+                                            .on_click(move |_, _, cx| {
+                                                st_cp_link.update(cx, |st, cx| {
+                                                    st.copy_staircase_invite(
+                                                        rid_cp_link.clone(),
+                                                        true,
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                    ),
+                                )
+                                .child(
+                                    div().flex_1().child(
+                                        Button::new("uni-inv-copy-code", "Copy cordn1 Code")
+                                            .size(ButtonSize::Sm)
+                                            .variant(ButtonVariant::Ghost)
+                                            .icon(Lucide::Copy)
+                                            .full_width(true)
+                                            .on_click(move |_, _, cx| {
+                                                st_cp_code.update(cx, |st, cx| {
+                                                    st.copy_staircase_invite(
+                                                        rid_cp_code.clone(),
+                                                        false,
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                    ),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        );
+    }
+
+    // 10. Channel Overview / Info Dialog (when clicking Edit Channel on non-admin or read-only channels)
+    if let Some((ov_rid, ov_name, ov_voice, ov_encrypted, ov_members, ov_topic)) = overview_dlg_snap
+    {
+        let st_done = store.clone();
+        let st_cancel = store.clone();
+        let st_open = store.clone();
+        let st_sec = store.clone();
+        let st_leave = store.clone();
+        let rid_copy = ov_rid.clone();
+        let rid_sec = ov_rid.clone();
+        let rid_leave = ov_rid.clone();
+
+        nodes.push(
+            Dialog::new("channel-overview-dialog", format!("Channel Info · {ov_name}"))
+                .open(true)
+                .description(if ov_topic.trim().is_empty() {
+                    "Encrypted Staircase MLS group channel details and controls.".to_owned()
+                } else {
+                    ov_topic
+                })
+                .confirm_label("Done")
+                .on_confirm(move |_, _, cx| {
+                    st_done.update(cx, |s, cx| {
+                        s.channel_overview_room = None;
+                        cx.notify();
+                    });
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| {
+                        s.channel_overview_room = None;
+                        cx.notify();
+                    });
+                })
+                .on_open_change(move |open, _, cx| {
+                    if !open {
+                        st_open.update(cx, |s, cx| {
+                            s.channel_overview_room = None;
+                            cx.notify();
+                        });
+                    }
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_2p5()
+                        .child(
+                            div()
+                                .w_full()
+                                .rounded_lg()
+                                .bg(p.sunken)
+                                .border_1()
+                                .border_color(p.line)
+                                .overflow_hidden()
+                                .flex()
+                                .flex_col()
+                                .child(dialog_kv_row(
+                                    "Channel Type",
+                                    if ov_voice {
+                                        "Voice & Video Channel (LiveKit)"
+                                    } else {
+                                        "Text Channel"
+                                    },
+                                    &p,
+                                ))
+                                .child(dialog_kv_row(
+                                    "Encryption",
+                                    if ov_encrypted {
+                                        "OpenMLS RFC 9420 + NIP-59"
+                                    } else {
+                                        "Standard"
+                                    },
+                                    &p,
+                                ))
+                                .child(dialog_kv_row("Members", format!("{ov_members}"), &p))
+                                .child(dialog_kv_row("Room ID", short_id(&ov_rid), &p)),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    Button::new("ov-copy-id-btn", "Copy ID")
+                                        .size(ButtonSize::Xs)
+                                        .variant(ButtonVariant::Secondary)
+                                        .icon(Lucide::Copy)
+                                        .on_click(move |_, _, cx| {
+                                            copy_with_toast("room id", rid_copy.clone(), cx);
+                                        }),
+                                )
+                                .child(
+                                    Button::new("ov-sec-btn", "Security & QR")
+                                        .size(ButtonSize::Xs)
+                                        .variant(ButtonVariant::Secondary)
+                                        .icon(Lucide::Shield)
+                                        .on_click(move |_, _, cx| {
+                                            st_sec.update(cx, |st, cx| {
+                                                st.channel_overview_room = None;
+                                                if st.app.state.selected.as_deref()
+                                                    != Some(rid_sec.as_str())
+                                                {
+                                                    st.dispatch(
+                                                        Action::SelectRoom(rid_sec.clone()),
+                                                        cx,
+                                                    );
+                                                }
+                                                st.open_security_modal(cx);
+                                            });
+                                        }),
+                                )
+                                .child(div().flex_1())
+                                .child(
+                                    Button::new("ov-leave-btn", "Leave Channel")
+                                        .size(ButtonSize::Xs)
+                                        .variant(ButtonVariant::Destructive)
+                                        .icon(Lucide::LogOut)
+                                        .on_click(move |_, _, cx| {
+                                            st_leave.update(cx, |st, cx| {
+                                                st.channel_overview_room = None;
+                                                st.dispatch(
+                                                    Action::AskLeaveGroup(rid_leave.clone()),
+                                                    cx,
+                                                );
+                                            });
+                                        }),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        );
+    }
+
+    div().children(nodes).into_any_element()
+}
+
+fn submit_universal_invite(store: &Entity<UmbraStore>, rid: &str, cx: &mut App) {
+    store.update(cx, |st, cx| {
+        let val = st.invite_member_input.read(cx).content.trim().to_owned();
+        if val.is_empty() {
+            toast_error("Enter an npub or hex pubkey", None::<&str>, cx);
+            return;
+        }
+        if st.backend.is_none() {
+            toast_error(
+                "Not connected",
+                Some("Sign in to invite Staircase members"),
+                cx,
+            );
+            return;
+        }
+        st.staircase_cmd(
+            StaircaseCommand::InviteMembers {
+                room: rid.to_owned(),
+                targets: vec![val],
+            },
+            cx,
+        );
+        st.invite_member_input
+            .update(cx, |i, cx| i.set_content("", cx));
+        toast_info(
+            "Sending invitation...",
+            Some("Fetching KeyPackage & posting MLS Welcome"),
+            cx,
+        );
+    });
+}
+
+fn dialog_kv_row(
+    label: &'static str,
+    val: impl Into<SharedString>,
+    p: &UmbraPalette,
+) -> gpui::AnyElement {
+    div()
+        .w_full()
+        .px_3()
+        .py_2()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .border_b_1()
+        .border_color(p.line)
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.muted)
+                .child(label),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text)
+                .truncate()
+                .child(val.into()),
+        )
+        .into_any_element()
+}

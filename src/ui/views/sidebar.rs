@@ -1,0 +1,3001 @@
+//! Resizable sidebar column showing Direct Messages (`member_count == 2`) or
+//! Coordinator `#channels` (`member_count != 2`), plus bottom `VoiceDock` and `AccountCard`.
+
+use anthos_core::ActiveTheme;
+use anthos_icons::{Icon, Lucide};
+use anthos_primitives::{Align, ControlSize, DragAxis, PointerDrag, Popper, Side, Sizable};
+use anthos_scroll::SmoothScrollViewport;
+use anthos_ui::{
+    Badge, BadgeVariant, ContextMenu, DropdownMenuItem, EmptyState, Popover, SearchInput, Select,
+};
+use gpui::{
+    App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, svg,
+};
+use umbra_core::{
+    application::{Action, Navigation},
+    chat::{self, ChatRoom, Presence, StaircaseCommand},
+    voice::{self, Quality},
+    volume,
+};
+
+use crate::ui::{
+    store::{CallPopoverAnchor, JoinTab, SettingsSection, UmbraStore, device_rows},
+    theme::UmbraPalette,
+    views::{
+        call_stage,
+        common::{
+            attach_tooltip, copy_with_toast, icon_btn, render_avatar, short_id, unread_pill,
+        },
+    },
+};
+
+pub fn render_left_navigation(
+    store: &Entity<UmbraStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let resizing_state = window.use_keyed_state("sidebar-resizing", cx, |_, _| false);
+    let is_resizing = *resizing_state.read(cx);
+    let (width_px, sidebar_open) = {
+        let s = store.read(cx);
+        (s.layout.sidebar_px(), s.sidebar_open)
+    };
+
+    let rail_el = super::rail::render_rail(store, window, cx);
+    let (sidebar_el, bottom_dock_el) = render_sidebar_and_dock(store, sidebar_open, window, cx);
+
+    let resize_start = resizing_state.clone();
+    let resize_end = resizing_state.clone();
+    let store_resize = store.clone();
+    let store_resize_done = store.clone();
+
+    let handle_bar = div()
+        .w_full()
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .w(px(2.0))
+                .h_full()
+                .bg(if is_resizing {
+                    p.accent
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(move |st| st.bg(p.accent.opacity(0.65))),
+        );
+
+    let drag_handle = PointerDrag::new("sidebar-resize-handle", handle_bar)
+        .axis(DragAxis::Horizontal)
+        .on_drag_start(move |_, _, cx| {
+            resize_start.update(cx, |r, _| *r = true);
+        })
+        .on_drag_move(move |frame, _, cx| {
+            let next_w = (f32::from(frame.position.x) - 72.0).clamp(220.0, 420.0);
+            store_resize.update(cx, |st, cx| {
+                st.layout.sidebar_width = Some(next_w);
+                cx.notify();
+            });
+        })
+        .on_drag_end(move |_, cx| {
+            resize_end.update(cx, |r, _| *r = false);
+            store_resize_done.update(cx, |st, cx| {
+                st.schedule_save_layout(cx);
+                cx.notify();
+            });
+        });
+
+    let total_w = if sidebar_open { 72.0 + width_px } else { 72.0 };
+
+    div()
+        .id("left-nav-column")
+        .relative()
+        .w(px(total_w))
+        .h_full()
+        .flex_shrink_0()
+        .bg(p.rail)
+        .border_r_1()
+        .border_color(p.line)
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .flex()
+                .child(rail_el)
+                .when(sidebar_open, |d| d.child(sidebar_el)),
+        )
+        .child(bottom_dock_el)
+        .when(sidebar_open, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(-3.0))
+                    .w(px(6.0))
+                    .child(drag_handle),
+            )
+        })
+        .into_any_element()
+}
+
+pub fn render_sidebar(
+    store: &Entity<UmbraStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    render_sidebar_and_dock(store, true, window, cx).0
+}
+
+fn render_sidebar_and_dock(
+    store: &Entity<UmbraStore>,
+    sidebar_open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> (gpui::AnyElement, gpui::AnyElement) {
+    let p = cx.global::<UmbraPalette>().clone();
+    let dev_pop_open = window.use_keyed_state("account-quick-dev-open", cx, |_, _| false);
+    let coord_hdr_menu_open = window.use_keyed_state("coord-hdr-menu-open", cx, |_, _| false);
+
+    let (
+        scroll_state,
+        width_px,
+        nav,
+        selected_room,
+        rooms,
+        pinned,
+        server_info,
+        categories,
+        pictures,
+        admin_rooms,
+        own_name,
+        own_npub,
+        own_avatar_img,
+        own_status,
+        voice_state,
+        mics,
+        speakers,
+        sidebar_filter_input,
+        filter_q,
+    ) = {
+        let s = store.read(cx);
+        let nav = s.app.state.navigation.clone();
+        let selected_room = s.app.state.selected.clone();
+        let sidebar_filter_input = s.sidebar_filter_input.clone();
+        let filter_q = sidebar_filter_input
+            .read(cx)
+            .content
+            .trim()
+            .to_ascii_lowercase();
+        let scoped: Vec<ChatRoom> = s
+            .app
+            .state
+            .scoped_rooms()
+            .filter(|r| filter_q.is_empty() || r.name.to_ascii_lowercase().contains(&filter_q))
+            .cloned()
+            .collect();
+        let pinned = s.app.state.pinned.clone();
+        let server_info = match &nav {
+            Navigation::Server(id) => s.app.state.servers.iter().find(|srv| srv.id == *id).cloned(),
+            Navigation::DirectMessages => None,
+        };
+        let categories = match &nav {
+            Navigation::Server(id) => s.app.categories(id),
+            Navigation::DirectMessages => vec![],
+        };
+        let admin_rooms = s
+            .app
+            .state
+            .staircase
+            .as_ref()
+            .map(|sc| sc.admin_rooms.clone())
+            .unwrap_or_default();
+        let own_npub = s
+            .app
+            .state
+            .staircase
+            .as_ref()
+            .map(|sc| sc.npub.clone())
+            .unwrap_or_default();
+        let own_name = s
+            .app
+            .state
+            .account_name
+            .clone()
+            .unwrap_or_else(|| "You".to_owned());
+        let pictures = s.app.state.pictures.clone();
+        let own_avatar_img = s
+            .app
+            .state
+            .account_avatar
+            .as_deref()
+            .and_then(|url| s.images.get_or_queue(url, &pictures));
+        let own_status = s
+            .app
+            .state
+            .account_status
+            .clone()
+            .unwrap_or_else(|| {
+                if s.app.state.preview {
+                    "Local Preview".to_owned()
+                } else {
+                    short_id(&own_npub)
+                }
+            });
+        (
+            s.sidebar_scroll.clone(),
+            s.layout.sidebar_px(),
+            nav,
+            selected_room,
+            scoped,
+            pinned,
+            server_info,
+            categories,
+            pictures,
+            admin_rooms,
+            own_name,
+            own_npub,
+            own_avatar_img,
+            own_status,
+            s.app.state.voice.clone(),
+            s.devices.microphones.clone(),
+            s.devices.speakers.clone(),
+            sidebar_filter_input,
+            filter_q,
+        )
+    };
+
+    // Unified 48px Top Header Bar across DirectMessages and Coordinator Server modes
+    let top_bar: gpui::AnyElement = match &nav {
+        Navigation::DirectMessages => {
+            let store_sw = store.clone();
+            let store_top_dm = store.clone();
+            let dm_count = rooms.len();
+            div()
+                .w_full()
+                .h(px(48.0))
+                .px_3()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .border_b_1()
+                .border_color(p.line)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            Icon::new(Lucide::MessageSquare)
+                                .size(px(15.0))
+                                .color(p.accent),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.text)
+                                .truncate()
+                                .child("Direct Messages"),
+                        )
+                        .when(dm_count > 0, |d| {
+                            d.child(
+                                Badge::new(dm_count.to_string()).variant(BadgeVariant::Secondary),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_0p5()
+                        .child(icon_btn(
+                            "sidebar-find-convo",
+                            Lucide::Search,
+                            "Quick Switcher (Ctrl+K)",
+                            false,
+                            Side::Bottom,
+                            &p,
+                            move |_, cx| {
+                                store_sw.update(cx, |st, cx| {
+                                    st.switcher_selected_idx = 0;
+                                    st.dispatch(Action::ToggleSwitcher, cx);
+                                });
+                            },
+                        ))
+                        .child(icon_btn(
+                            "dm-top-add-btn",
+                            Lucide::Plus,
+                            "Start 1-on-1 DM",
+                            false,
+                            Side::Bottom,
+                            &p,
+                            move |_, cx| {
+                                store_top_dm.update(cx, |st, cx| {
+                                    st.join_tab = JoinTab::NewDm;
+                                    st.dispatch(Action::OpenJoinServer, cx);
+                                });
+                            },
+                        )),
+                )
+                .into_any_element()
+        }
+        Navigation::Server(sid) => {
+            let title = server_info
+                .as_ref()
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| "Coordinator".to_owned());
+            let coord_pk = sid.strip_prefix("staircase:coord:").map(str::to_owned);
+
+            let store_new_grp = store.clone();
+            let store_sec = store.clone();
+            let store_share_link = store.clone();
+            let store_inv_hdr = store.clone();
+            let store_cfg = store.clone();
+            let store_reconcile = store.clone();
+            let store_rediscover = store.clone();
+            let coord_pk_rec = coord_pk.clone();
+            let coord_pk_red = coord_pk.clone();
+            let selected_for_share = selected_room.clone();
+            let selected_for_inv = selected_room.clone();
+
+            let menu_open = *coord_hdr_menu_open.read(cx);
+            let menu_toggle_btn = coord_hdr_menu_open.clone();
+            let menu_toggle_pop = coord_hdr_menu_open.clone();
+            let menu_close_state = coord_hdr_menu_open.clone();
+            let theme_pop = cx.theme().clone();
+            let p_hover = p.hover;
+            let p_text = p.text;
+            let p_muted = p.muted;
+
+            let make_menu_item = |id: &'static str,
+                                  label: &'static str,
+                                  icon: Lucide,
+                                  accent_icon: bool,
+                                  on_select: std::rc::Rc<dyn Fn(&mut App)>|
+             -> gpui::AnyElement {
+                let close_state = menu_close_state.clone();
+                let icon_col = if accent_icon { p.accent } else { p_muted };
+                div()
+                    .id(id)
+                    .w_full()
+                    .h(px(30.0))
+                    .px_2p5()
+                    .rounded_sm()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p_text)
+                    .hover(move |st| st.bg(p_hover))
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        close_state.update(cx, |b, _| *b = false);
+                        on_select(cx);
+                    })
+                    .child(Icon::new(icon).size(px(14.0)).color(icon_col))
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .into_any_element()
+            };
+
+            let mut menu_rows: Vec<gpui::AnyElement> = vec![make_menu_item(
+                "coord-hdr-sec",
+                "Security & Invite QR",
+                Lucide::Shield,
+                true,
+                std::rc::Rc::new(move |cx| {
+                    store_sec.update(cx, |st, cx| {
+                        st.open_security_modal(cx);
+                    });
+                }),
+            )];
+
+            if let Some(sel_rid) = selected_for_inv {
+                menu_rows.push(make_menu_item(
+                    "coord-hdr-invite",
+                    "Invite Members",
+                    Lucide::UserPlus,
+                    false,
+                    std::rc::Rc::new(move |cx| {
+                        open_room_invite_popover(&store_inv_hdr, &sel_rid, cx);
+                    }),
+                ));
+            }
+            if let Some(sel_rid) = selected_for_share {
+                menu_rows.push(make_menu_item(
+                    "coord-hdr-share",
+                    "Copy Group Invite Link",
+                    Lucide::Link,
+                    false,
+                    std::rc::Rc::new(move |cx| {
+                        store_share_link.update(cx, |st, cx| {
+                            st.copy_staircase_invite(sel_rid.clone(), true, cx);
+                        });
+                    }),
+                ));
+            }
+
+            let store_new_voice_grp = store.clone();
+            let store_new_cat_menu = store.clone();
+            let sid_new_cat_menu = sid.clone();
+            menu_rows.push(
+                div()
+                    .my_1()
+                    .h(px(1.0))
+                    .w_full()
+                    .bg(theme_pop.border)
+                    .into_any_element(),
+            );
+            menu_rows.push(make_menu_item(
+                "coord-hdr-new-text",
+                "Create Text Channel",
+                Lucide::Plus,
+                false,
+                std::rc::Rc::new(move |cx| {
+                    store_new_grp.update(cx, |st, cx| {
+                        st.create_group_is_voice = false;
+                        st.join_tab = JoinTab::CreateGroup;
+                        st.dispatch(Action::OpenJoinServer, cx);
+                    });
+                }),
+            ));
+            menu_rows.push(make_menu_item(
+                "coord-hdr-new-voice",
+                "Create Live Voice / Video Channel",
+                Lucide::Volume2,
+                false,
+                std::rc::Rc::new(move |cx| {
+                    store_new_voice_grp.update(cx, |st, cx| {
+                        st.create_group_is_voice = true;
+                        st.join_tab = JoinTab::CreateGroup;
+                        st.dispatch(Action::OpenJoinServer, cx);
+                    });
+                }),
+            ));
+            menu_rows.push(make_menu_item(
+                "coord-hdr-new-cat",
+                "Create Category",
+                Lucide::FolderPlus,
+                false,
+                std::rc::Rc::new(move |cx| {
+                    store_new_cat_menu.update(cx, |st, cx| {
+                        st.dispatch(
+                            Action::NewChannel {
+                                place: sid_new_cat_menu.clone(),
+                                kind: chat::ChannelKind::Category,
+                            },
+                            cx,
+                        );
+                    });
+                }),
+            ));
+
+            if let Some(pk) = coord_pk {
+                let pk_reconcile = coord_pk_rec.unwrap_or_else(|| pk.clone());
+                let pk_rediscover = coord_pk_red.unwrap_or_else(|| pk.clone());
+                menu_rows.push(make_menu_item(
+                    "coord-hdr-reconcile",
+                    "Reconcile Groups",
+                    Lucide::RefreshCw,
+                    false,
+                    std::rc::Rc::new(move |cx| {
+                        store_reconcile.update(cx, |st, cx| {
+                            st.staircase_cmd(
+                                StaircaseCommand::ReconcileCoordinator {
+                                    pubkey: pk_reconcile.clone(),
+                                },
+                                cx,
+                            );
+                        });
+                    }),
+                ));
+                menu_rows.push(make_menu_item(
+                    "coord-hdr-rediscover",
+                    "Rediscover Relays",
+                    Lucide::Globe,
+                    false,
+                    std::rc::Rc::new(move |cx| {
+                        store_rediscover.update(cx, |st, cx| {
+                            st.staircase_cmd(
+                                StaircaseCommand::RediscoverCoordinatorRelays {
+                                    pubkey: pk_rediscover.clone(),
+                                },
+                                cx,
+                            );
+                        });
+                    }),
+                ));
+                menu_rows.push(
+                    div()
+                        .my_1()
+                        .h(px(1.0))
+                        .w_full()
+                        .bg(theme_pop.border)
+                        .into_any_element(),
+                );
+                menu_rows.push(make_menu_item(
+                    "coord-hdr-settings",
+                    "Coordinator Settings",
+                    Lucide::SlidersHorizontal,
+                    false,
+                    std::rc::Rc::new(move |cx| {
+                        store_cfg.update(cx, |st, cx| {
+                            st.open_settings(SettingsSection::Coordinators, cx);
+                        });
+                    }),
+                ));
+            }
+
+            let trigger = div()
+                .id("coordinator-header-btn")
+                .w_full()
+                .h(px(48.0))
+                .px_3()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .border_b_1()
+                .border_color(p.line)
+                .bg(if menu_open {
+                    p.active
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(move |st| st.bg(p_hover))
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    menu_toggle_btn.update(cx, |b, _| *b = !*b);
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(Icon::new(Lucide::Server).size(px(15.0)).color(p.accent))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p_text)
+                                .truncate()
+                                .child(title),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .child(Icon::new(Lucide::ChevronDown).size(px(15.0)).color(p_muted)),
+                );
+
+            let popper = Popper::new("coordinator-header-pop")
+                .open(menu_open)
+                .full_width(true)
+                .side(Side::Bottom)
+                .align(Align::Start)
+                .side_offset(px(4.0))
+                .priority(70)
+                .on_open_change(move |open, _, cx| {
+                    menu_toggle_pop.update(cx, |b, _| *b = open);
+                })
+                .trigger(trigger)
+                .content(move |win, _| {
+                    let clamped_w =
+                        px(244.0).min((win.viewport_size().width - px(24.0)).max(px(180.0)));
+                    div()
+                        .w(clamped_w)
+                        .min_w_0()
+                        .p_1()
+                        .rounded(theme_pop.radius_md())
+                        .border_1()
+                        .border_color(theme_pop.border)
+                        .bg(theme_pop.popover)
+                        .text_color(theme_pop.popover_foreground)
+                        .shadow_lg()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .children(menu_rows)
+                });
+
+            div()
+                .w_full()
+                .h(px(48.0))
+                .flex()
+                .child(popper)
+                .into_any_element()
+        }
+    };
+
+    // Room rows
+    let mut list_items: Vec<gpui::AnyElement> = Vec::new();
+    match &nav {
+        Navigation::DirectMessages => {
+            let store_new_dm = store.clone();
+            list_items.push(
+                div()
+                    .w_full()
+                    .px_3()
+                    .pt_2p5()
+                    .pb_1()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.muted)
+                            .child("DIRECT MESSAGES"),
+                    )
+                    .child(icon_btn(
+                        "dm-add-btn",
+                        Lucide::Plus,
+                        "Start 1-on-1 DM",
+                        false,
+                        Side::Top,
+                        &p,
+                        move |_, cx| {
+                            store_new_dm.update(cx, |st, cx| {
+                                st.join_tab = JoinTab::NewDm;
+                                st.dispatch(Action::OpenJoinServer, cx);
+                            });
+                        },
+                    ))
+                    .into_any_element(),
+            );
+
+            if rooms.is_empty() {
+                list_items.push(
+                    div()
+                        .w_full()
+                        .p_2p5()
+                        .child(
+                            EmptyState::new(if filter_q.is_empty() {
+                                "No Direct Messages"
+                            } else {
+                                "No matching DMs"
+                            })
+                            .icon(Lucide::MessageSquare)
+                            .description(if filter_q.is_empty() {
+                                "2-party Cordn MLS chats appear here automatically under the peer's username."
+                            } else {
+                                "Clear the filter above to see all direct messages."
+                            }),
+                        )
+                        .into_any_element(),
+                );
+            } else {
+                for (ix, room) in rooms.iter().enumerate() {
+                    let active = selected_room.as_deref() == Some(room.id.as_str());
+                    let is_pinned = pinned.contains(&room.id);
+                    list_items.push(render_dm_row(
+                        store,
+                        ix,
+                        room,
+                        active,
+                        is_pinned,
+                        &pictures,
+                        &p,
+                        cx,
+                    ));
+                }
+            }
+        }
+        Navigation::Server(sid) => {
+            let sid = sid.clone();
+            let mut shown_any = false;
+            if categories.is_empty() {
+                let store_grp = store.clone();
+                let store_voice_grp = store.clone();
+                let store_cat_btn = store.clone();
+                let sid_cat_btn = sid.clone();
+                list_items.push(
+                    div()
+                        .w_full()
+                        .px_3()
+                        .pt_2p5()
+                        .pb_1()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.muted)
+                                .child("GROUP CHANNELS"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_0p5()
+                                .child(icon_btn(
+                                    "coord-create-cat-btn",
+                                    Lucide::FolderPlus,
+                                    "Create Category",
+                                    false,
+                                    Side::Top,
+                                    &p,
+                                    move |_, cx| {
+                                        store_cat_btn.update(cx, |st, cx| {
+                                            st.dispatch(
+                                                Action::NewChannel {
+                                                    place: sid_cat_btn.clone(),
+                                                    kind: chat::ChannelKind::Category,
+                                                },
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                ))
+                                .child(icon_btn(
+                                    "coord-create-voice-grp-btn",
+                                    Lucide::Volume2,
+                                    "Create Live Voice / Video Channel",
+                                    false,
+                                    Side::Top,
+                                    &p,
+                                    move |_, cx| {
+                                        store_voice_grp.update(cx, |st, cx| {
+                                            st.create_group_is_voice = true;
+                                            st.join_tab = JoinTab::CreateGroup;
+                                            st.dispatch(Action::OpenJoinServer, cx);
+                                        });
+                                    },
+                                ))
+                                .child(icon_btn(
+                                    "coord-create-grp-btn",
+                                    Lucide::Plus,
+                                    "Create Group Channel",
+                                    false,
+                                    Side::Top,
+                                    &p,
+                                    move |_, cx| {
+                                        store_grp.update(cx, |st, cx| {
+                                            st.create_group_is_voice = false;
+                                            st.join_tab = JoinTab::CreateGroup;
+                                            st.dispatch(Action::OpenJoinServer, cx);
+                                        });
+                                    },
+                                )),
+                        )
+                        .into_any_element(),
+                );
+                for (ix, room) in rooms.iter().enumerate() {
+                    shown_any = true;
+                    let active = selected_room.as_deref() == Some(room.id.as_str());
+                    let is_admin = admin_rooms.contains(&room.id)
+                        || room
+                            .id
+                            .strip_prefix("staircase:")
+                            .is_some_and(|gid| admin_rooms.contains(gid));
+                    list_items.push(render_channel_row(
+                        store,
+                        ix,
+                        room,
+                        active,
+                        is_admin,
+                        &voice_state,
+                        &p,
+                        cx,
+                    ));
+                }
+            } else {
+                for (cix, cat) in categories.iter().enumerate() {
+                    let collapsed = store.read(cx).is_channel_collapsed(&sid, &cat.name);
+                    let store_cat = store.clone();
+                    let sid_cat = sid.clone();
+                    let cname = cat.name.clone();
+                    let hdr_row = div()
+                        .id(SharedString::from(format!("cat-hdr-{cix}")))
+                        .w_full()
+                        .px_3()
+                        .pt_2p5()
+                        .pb_1()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            store_cat.update(cx, |st, cx| {
+                                st.toggle_category_collapsed(&sid_cat, &cname, cx);
+                            });
+                        })
+                        .child(
+                            Icon::new(if collapsed {
+                                Lucide::ChevronRight
+                            } else {
+                                Lucide::ChevronDown
+                            })
+                            .size(px(12.0))
+                            .color(p.muted),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.muted)
+                                .truncate()
+                                .child(cat.name.to_uppercase()),
+                        );
+                    let hdr_el = if let Some(fid) = cat.id.strip_prefix("staircase:folder:").map(str::to_owned) {
+                        let cat_id_edit = cat.id.clone();
+                        let st_new_c = store.clone();
+                        let sid_new_c = sid.clone();
+                        let st_ren = store.clone();
+                        let st_up = store.clone();
+                        let st_dn = store.clone();
+                        let st_del = store.clone();
+                        let fid_up = fid.clone();
+                        let fid_dn = fid.clone();
+                        let fid_del = fid.clone();
+                        let mut cmenu = ContextMenu::new(SharedString::from(format!("cat-ctx-{cix}")))
+                            .trigger(hdr_row)
+                            .item(
+                                DropdownMenuItem::new("Rename Category")
+                                    .icon(Lucide::Pencil)
+                                    .on_click(move |_, cx| {
+                                        st_ren.update(cx, |st, cx| {
+                                            st.open_edit_or_overview_for_room(&cat_id_edit, cx);
+                                        });
+                                    }),
+                            )
+                            .item(
+                                DropdownMenuItem::new("Create Category")
+                                    .icon(Lucide::FolderPlus)
+                                    .on_click(move |_, cx| {
+                                        st_new_c.update(cx, |st, cx| {
+                                            st.dispatch(
+                                                Action::NewChannel {
+                                                    place: sid_new_c.clone(),
+                                                    kind: chat::ChannelKind::Category,
+                                                },
+                                                cx,
+                                            );
+                                        });
+                                    }),
+                            );
+                        if cix > 0 {
+                            cmenu = cmenu.item(
+                                DropdownMenuItem::new("Move Category Up")
+                                    .icon(Lucide::ArrowUp)
+                                    .on_click(move |_, cx| {
+                                        st_up.update(cx, |st, cx| {
+                                            if let Some(snap) = st.app.state.staircase.as_ref() {
+                                                let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
+                                                let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
+                                                let mut order: Vec<String> = snap
+                                                    .folders
+                                                    .live_folders()
+                                                    .into_iter()
+                                                    .map(|f| f.id.clone())
+                                                    .collect();
+                                                if let Some(pos) = order.iter().position(|id| id == &fid_up)
+                                                    && pos > 0
+                                                {
+                                                    order.swap(pos, pos - 1);
+                                                    let next = snap.folders.reorder(&order, stamp, by);
+                                                    st.staircase_cmd(
+                                                        StaircaseCommand::SaveFolders { folders: next },
+                                                        cx,
+                                                    );
+                                                }
+                                            }
+                                        });
+                                    }),
+                            );
+                        }
+                        if cix + 1 < categories.len() {
+                            cmenu = cmenu.item(
+                                DropdownMenuItem::new("Move Category Down")
+                                    .icon(Lucide::ArrowDown)
+                                    .on_click(move |_, cx| {
+                                        st_dn.update(cx, |st, cx| {
+                                            if let Some(snap) = st.app.state.staircase.as_ref() {
+                                                let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
+                                                let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
+                                                let mut order: Vec<String> = snap
+                                                    .folders
+                                                    .live_folders()
+                                                    .into_iter()
+                                                    .map(|f| f.id.clone())
+                                                    .collect();
+                                                if let Some(pos) = order.iter().position(|id| id == &fid_dn)
+                                                    && pos + 1 < order.len()
+                                                {
+                                                    order.swap(pos, pos + 1);
+                                                    let next = snap.folders.reorder(&order, stamp, by);
+                                                    st.staircase_cmd(
+                                                        StaircaseCommand::SaveFolders { folders: next },
+                                                        cx,
+                                                    );
+                                                }
+                                            }
+                                        });
+                                    }),
+                            );
+                        }
+                        cmenu
+                            .separator()
+                            .item(
+                                DropdownMenuItem::new("Delete Category")
+                                    .icon(Lucide::Trash2)
+                                    .destructive(true)
+                                    .on_click(move |_, cx| {
+                                        st_del.update(cx, |st, cx| {
+                                            if let Some(snap) = st.app.state.staircase.as_ref() {
+                                                let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
+                                                let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
+                                                let next = snap.folders.delete_folder(&fid_del, stamp, by);
+                                                st.staircase_cmd(
+                                                    StaircaseCommand::SaveFolders { folders: next },
+                                                    cx,
+                                                );
+                                            }
+                                        });
+                                    }),
+                            )
+                            .into_any_element()
+                    } else {
+                        hdr_row.into_any_element()
+                    };
+                    list_items.push(hdr_el);
+                    if !collapsed {
+                        for (ix, room) in rooms
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, r)| r.category == cat.name)
+                        {
+                            shown_any = true;
+                            let active = selected_room.as_deref() == Some(room.id.as_str());
+                            let is_admin = admin_rooms.contains(&room.id);
+                            list_items.push(render_channel_row(
+                                store,
+                                ix,
+                                room,
+                                active,
+                                is_admin,
+                                &voice_state,
+                                &p,
+                                cx,
+                            ));
+                        }
+                    }
+                }
+                for (ix, room) in rooms
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| !categories.iter().any(|c| c.name == r.category))
+                {
+                    shown_any = true;
+                    let active = selected_room.as_deref() == Some(room.id.as_str());
+                    let is_admin = admin_rooms.contains(&room.id);
+                    list_items.push(render_channel_row(
+                        store,
+                        ix + 10_000,
+                        room,
+                        active,
+                        is_admin,
+                        &voice_state,
+                        &p,
+                        cx,
+                    ));
+                }
+            }
+
+            if !shown_any {
+                list_items.push(
+                    div()
+                        .w_full()
+                        .p_2p5()
+                        .child(
+                            EmptyState::new(if filter_q.is_empty() {
+                                "No Group Channels"
+                            } else {
+                                "No matching channels"
+                            })
+                            .icon(Lucide::Hash)
+                            .description(if filter_q.is_empty() {
+                                "Groups with 3+ members appear here under their Coordinator server."
+                            } else {
+                                "Clear the filter above to see all group channels."
+                            }),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
+    }
+
+    let mic_options = device_rows(&mics, voice_state.microphone.as_deref());
+    let spk_options = device_rows(&speakers, voice_state.speaker.as_deref());
+    let mic_idx = voice_state
+        .microphone
+        .as_deref()
+        .and_then(|id| mic_options.iter().position(|o| o.id == id))
+        .or(Some(0));
+    let spk_idx = voice_state
+        .speaker
+        .as_deref()
+        .and_then(|id| spk_options.iter().position(|o| o.id == id))
+        .or(Some(0));
+
+    let store_copy_npub = store.clone();
+    let npub_for_copy = own_npub.clone();
+    let store_mute = store.clone();
+    let store_deaf = store.clone();
+    let store_settings = store.clone();
+    let store_mic_sel = store.clone();
+    let store_spk_sel = store.clone();
+    let mic_ids: Vec<String> = mic_options.iter().map(|o| o.id.clone()).collect();
+    let spk_ids: Vec<String> = spk_options.iter().map(|o| o.id.clone()).collect();
+
+    let mut mic_sel = Select::new("quick-mic-select", "Input Device").selected(mic_idx);
+    for o in &mic_options {
+        mic_sel = mic_sel.option(o.id.clone(), o.label.clone());
+    }
+    mic_sel = mic_sel.on_select(move |idx, _, cx| {
+        if let Some(id) = mic_ids.get(idx).cloned() {
+            store_mic_sel.update(cx, |st, cx| {
+                st.dispatch(Action::Voice(voice::Command::Microphone(id)), cx);
+            });
+        }
+    });
+
+    let mut spk_sel = Select::new("quick-spk-select", "Output Device").selected(spk_idx);
+    for o in &spk_options {
+        spk_sel = spk_sel.option(o.id.clone(), o.label.clone());
+    }
+    spk_sel = spk_sel.on_select(move |idx, _, cx| {
+        if let Some(id) = spk_ids.get(idx).cloned() {
+            store_spk_sel.update(cx, |st, cx| {
+                st.dispatch(Action::Voice(voice::Command::Speaker(id)), cx);
+            });
+        }
+    });
+
+    let voice_dock: Option<gpui::AnyElement> = voice_state.active().then(|| {
+        let store_act_btn = store.clone();
+        let store_cam = store.clone();
+        let store_scr = store.clone();
+        let store_noise = store.clone();
+        let store_leave = store.clone();
+        let store_share_voice = store.clone();
+        let store_link_pop = store.clone();
+        let store_share_pop = store.clone();
+        let store_share_toggle = store.clone();
+        let voice_room_for_share = voice_state.room.clone().unwrap_or_default();
+        let voice_room_for_act = voice_state.room.clone();
+        let (call_link_open, share_menu_open, activities_active, elapsed_text) = {
+            let s = store.read(cx);
+            let chess_here = s.chess_activity_open
+                && s.chess_room_id.as_deref() == voice_state.room.as_deref();
+            (
+                s.call_link_anchor == Some(CallPopoverAnchor::Dock),
+                s.share_menu_anchor == Some(CallPopoverAnchor::Dock),
+                s.activities_modal_open || chess_here,
+                s.call_elapsed_text(),
+            )
+        };
+        let qual_color = match voice_state.link_quality {
+            Quality::Fine | Quality::Unknown => p.live,
+            Quality::Average => p.loud,
+            Quality::Bad => p.danger,
+        };
+        let cam_on = voice_state.camera_phase != voice::CameraPhase::Off;
+        let scr_on = voice_state.sharing.is_some();
+
+        let pill_btn = |id: &'static str,
+                        icon: Lucide,
+                        tip: &'static str,
+                        active: bool,
+                        p: &UmbraPalette,
+                        on_click: Box<dyn Fn(&mut Window, &mut App) + 'static>| {
+            let hover_bg = if active { p.accent } else { p.hover };
+            div().flex_1().min_w_0().flex().child(attach_tooltip(
+                div()
+                    .id(id)
+                    .w_full()
+                    .h(px(30.0))
+                    .rounded_md()
+                    .bg(if active { p.accent } else { p.raised })
+                    .hover(move |st| st.bg(hover_bg))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        on_click(window, cx);
+                    })
+                    .child(
+                        Icon::new(icon)
+                            .size(px(15.0))
+                            .color(if active { p.on_accent } else { p.text }),
+                    ),
+                SharedString::from(format!("tip-{id}")),
+                tip,
+            ))
+        };
+
+        let share_btn_el: gpui::AnyElement = if scr_on {
+            pill_btn(
+                "voice-dock-share",
+                Lucide::ScreenShareOff,
+                "Stop Screen Share",
+                true,
+                &p,
+                Box::new(move |_, cx| {
+                    store_scr.update(cx, |st, cx| {
+                        st.dispatch(Action::Voice(voice::Command::StopLive), cx);
+                    });
+                }),
+            )
+            .into_any_element()
+        } else {
+            let share_content = call_stage::build_share_menu_content(store, &p, cx);
+            let theme_pop = cx.theme().clone();
+            let trigger_wrap = div()
+                .id("voice-dock-share-trigger")
+                .w_full()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    store_share_toggle.update(cx, |st, cx| {
+                        let next_open = st.share_menu_anchor != Some(CallPopoverAnchor::Dock);
+                        st.share_menu_anchor = next_open.then_some(CallPopoverAnchor::Dock);
+                        if next_open {
+                            st.refresh_share_sources(cx);
+                        }
+                        cx.notify();
+                    });
+                })
+                .child(attach_tooltip(
+                    div()
+                        .id("voice-dock-share")
+                        .w_full()
+                        .h(px(30.0))
+                        .rounded_md()
+                        .bg(if share_menu_open { p.active } else { p.raised })
+                        .hover(move |st| st.bg(p.hover))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new(Lucide::ScreenShare)
+                                .size(px(15.0))
+                                .color(if share_menu_open { p.accent } else { p.text }),
+                        ),
+                    "tip-voice-dock-share",
+                    "Share Screen or Window",
+                ));
+
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .child(
+                    Popper::new("voice-dock-share-pop")
+                        .open(share_menu_open)
+                        .full_width(true)
+                        .side(Side::Top)
+                        .align(Align::Center)
+                        .side_offset(px(6.0))
+                        .priority(60)
+                        .on_open_change(move |open, _, cx| {
+                            store_share_pop.update(cx, |st, cx| {
+                                st.share_menu_anchor = open.then_some(CallPopoverAnchor::Dock);
+                                if open {
+                                    st.refresh_share_sources(cx);
+                                }
+                                cx.notify();
+                            });
+                        })
+                        .trigger(trigger_wrap)
+                        .content(move |win, _| {
+                            let clamped_w =
+                                px(340.0).min((win.viewport_size().width - px(24.0)).max(px(180.0)));
+                            div()
+                                .w(clamped_w)
+                                .min_w_0()
+                                .p_4()
+                                .rounded(theme_pop.radius_lg())
+                                .border_1()
+                                .border_color(theme_pop.border)
+                                .bg(theme_pop.popover)
+                                .text_color(theme_pop.popover_foreground)
+                                .shadow_lg()
+                                .child(share_content)
+                        }),
+                )
+                .into_any_element()
+        };
+
+        let link_card_content = call_stage::build_call_link_card_content(store, &p, cx);
+
+        div()
+            .w_full()
+            .px_2p5()
+            .pt_2()
+            .pb_2()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Popover::new("voice-dock-link-pop")
+                                .open(call_link_open)
+                                .side(Side::Top)
+                                .align(Align::Start)
+                                .width(px(310.0))
+                                .on_open_change(move |open, _, cx| {
+                                    store_link_pop.update(cx, |st, cx| {
+                                        st.call_link_anchor =
+                                            open.then_some(CallPopoverAnchor::Dock);
+                                        cx.notify();
+                                    });
+                                })
+                                .trigger(
+                                    div()
+                                        .id("voice-dock-goto")
+                                        .w_full()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .w(px(32.0))
+                                                .h(px(32.0))
+                                                .flex_shrink_0()
+                                                .rounded_md()
+                                                .bg(qual_color.opacity(0.16))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    Icon::new(Lucide::Wifi)
+                                                        .size(px(16.0))
+                                                        .color(qual_color),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_weight(FontWeight::BOLD)
+                                                                .text_color(qual_color)
+                                                                .truncate()
+                                                                .child("Voice Connected"),
+                                                        )
+                                                        .child(
+                                                            Badge::mono(elapsed_text)
+                                                                .variant(BadgeVariant::Secondary),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .text_color(p.muted)
+                                                        .truncate()
+                                                        .child(voice_state.name.clone()),
+                                                ),
+                                        ),
+                                )
+                                .content(link_card_content),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap_0p5()
+                            .child(icon_btn(
+                                "voice-dock-noise",
+                                Lucide::AudioLines,
+                                "Voice & Noise Suppression Settings",
+                                false,
+                                Side::Top,
+                                &p,
+                                move |_, cx| {
+                                    store_noise.update(cx, |st, cx| {
+                                        st.open_settings(SettingsSection::Voice, cx);
+                                    });
+                                },
+                            ))
+                            .child(icon_btn(
+                                "voice-dock-disconnect",
+                                Lucide::PhoneOff,
+                                "Disconnect",
+                                false,
+                                Side::Top,
+                                &p,
+                                move |_, cx| {
+                                    store_leave.update(cx, |st, cx| {
+                                        st.dispatch(Action::Voice(voice::Command::Leave), cx);
+                                    });
+                                },
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(pill_btn(
+                        "voice-dock-cam",
+                        if cam_on {
+                            Lucide::Video
+                        } else {
+                            Lucide::VideoOff
+                        },
+                        if cam_on {
+                            "Turn Off Camera"
+                        } else {
+                            "Turn On Camera"
+                        },
+                        cam_on,
+                        &p,
+                        Box::new(move |_, cx| {
+                            store_cam.update(cx, |st, cx| {
+                                st.dispatch(Action::Voice(voice::Command::Video(!cam_on)), cx);
+                            });
+                        }),
+                    ))
+                    .child(share_btn_el)
+                    .child(pill_btn(
+                        "voice-dock-activities",
+                        Lucide::Rocket,
+                        "Start an Activity",
+                        activities_active,
+                        &p,
+                        Box::new(move |_, cx| {
+                            store_act_btn.update(cx, |st, cx| {
+                                st.open_activities_modal(voice_room_for_act.clone(), cx);
+                            });
+                        }),
+                    ))
+                    .child(pill_btn(
+                        "voice-dock-invite",
+                        Lucide::Link,
+                        "Copy Voice Channel Invite Link",
+                        false,
+                        &p,
+                        Box::new(move |_, cx| {
+                            if !voice_room_for_share.is_empty() {
+                                store_share_voice.update(cx, |st, cx| {
+                                    st.copy_staircase_invite(voice_room_for_share.clone(), true, cx);
+                                });
+                            }
+                        }),
+                    )),
+            )
+            .child(div().w_full().h(px(1.0)).bg(p.line))
+            .into_any_element()
+    });
+
+    let dev_open = *dev_pop_open.read(cx);
+    let meter_level = store.read(cx).meter_level;
+    let dev_pop_toggle = dev_pop_open.clone();
+    let dev_btn_toggle = dev_pop_open.clone();
+    let dev_ear_toggle = dev_pop_open.clone();
+    let st_qmic_pop = store.clone();
+    let st_qmic_chev = store.clone();
+    let store_open_voice = store.clone();
+    let store_ctx_acc = store.clone();
+    let store_ctx_sec = store.clone();
+    let npub_ctx_copy = own_npub.clone();
+
+    let sidebar_el = div()
+        .id("sidebar-shell")
+        .relative()
+        .w(px(width_px))
+        .h_full()
+        .flex_shrink_0()
+        .bg(p.sidebar)
+        .rounded_tl_xl()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .child(top_bar)
+        .child({
+            let st_filter = store.clone();
+            let st_filter_clear = store.clone();
+            div()
+                .w_full()
+                .px_2p5()
+                .pt_2()
+                .pb_1()
+                .child(
+                    SearchInput::new("sidebar-room-filter")
+                        .state(&sidebar_filter_input)
+                        .with_control_size(ControlSize::Sm)
+                        .placeholder(match &nav {
+                            Navigation::DirectMessages => "Filter direct messages...",
+                            Navigation::Server(_) => "Filter channels...",
+                        })
+                        .clearable(true)
+                        .on_change(move |_, _, cx| {
+                            st_filter.update(cx, |_, cx| cx.notify());
+                        })
+                        .on_clear(move |_, cx| {
+                            st_filter_clear.update(cx, |_, cx| cx.notify());
+                        }),
+                )
+        })
+        .child(
+            div()
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(
+                    SmoothScrollViewport::new("sidebar-scroll-vp", &scroll_state).child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .pb_2()
+                            .children(list_items),
+                    ),
+                ),
+        )
+        .into_any_element();
+
+    let account_trigger = if sidebar_open {
+        div()
+            .id("account-card-copy")
+            .w_full()
+            .min_w_0()
+            .px_1p5()
+            .py_1()
+            .rounded_md()
+            .flex()
+            .items_center()
+            .gap_2()
+            .hover(move |st| st.bg(p.hover))
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                if !npub_for_copy.is_empty() {
+                    copy_with_toast("npub", npub_for_copy.clone(), cx);
+                } else {
+                    store_copy_npub.update(cx, |st, cx| {
+                        st.open_settings(SettingsSection::Account, cx);
+                    });
+                }
+            })
+            .child(render_avatar(
+                own_avatar_img,
+                &own_name,
+                34.0,
+                None,
+                Some(Presence::Online),
+                p.panel,
+                &p,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.text)
+                            .truncate()
+                            .child(own_name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(p.muted)
+                            .truncate()
+                            .child(own_status.clone()),
+                    ),
+            )
+    } else {
+        div()
+            .id("account-card-copy")
+            .p_1()
+            .rounded_md()
+            .flex()
+            .items_center()
+            .justify_center()
+            .hover(move |st| st.bg(p.hover))
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                if !npub_for_copy.is_empty() {
+                    copy_with_toast("npub", npub_for_copy.clone(), cx);
+                } else {
+                    store_copy_npub.update(cx, |st, cx| {
+                        st.open_settings(SettingsSection::Account, cx);
+                    });
+                }
+            })
+            .child(render_avatar(
+                own_avatar_img,
+                &own_name,
+                34.0,
+                None,
+                Some(Presence::Online),
+                p.panel,
+                &p,
+            ))
+    };
+
+    let account_with_tip = attach_tooltip(
+        account_trigger,
+        "account-card-tip",
+        if sidebar_open {
+            SharedString::from("Click to copy npub1 · Right-click for identity & settings")
+        } else {
+            SharedString::from(format!(
+                "{own_name} ({own_status}) · Click to copy npub1"
+            ))
+        },
+    );
+
+    let mut account_ctx = ContextMenu::new("account-card-ctx").trigger(account_with_tip);
+    if !npub_ctx_copy.is_empty() {
+        account_ctx = account_ctx.item(
+            DropdownMenuItem::new("Copy npub1 Identity")
+                .icon(Lucide::Copy)
+                .on_click(move |_, cx| {
+                    copy_with_toast("npub", npub_ctx_copy.clone(), cx);
+                }),
+        );
+    }
+    account_ctx = account_ctx
+        .item(
+            DropdownMenuItem::new("Security & Invite QR")
+                .icon(Lucide::Shield)
+                .on_click(move |_, cx| {
+                    store_ctx_sec.update(cx, |st, cx| {
+                        st.open_security_modal(cx);
+                    });
+                }),
+        )
+        .item(
+            DropdownMenuItem::new("Account & Identity Settings")
+                .icon(Lucide::User)
+                .on_click(move |_, cx| {
+                    store_ctx_acc.update(cx, |st, cx| {
+                        st.open_settings(SettingsSection::Account, cx);
+                    });
+                }),
+        );
+
+    let quick_dev_trigger = if sidebar_open {
+        attach_tooltip(
+            div()
+                .id("account-dev-trigger")
+                .w(px(16.0))
+                .h(px(28.0))
+                .rounded_r_md()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(if dev_open {
+                    p.active
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(move |st| st.bg(p.hover))
+                .child(Icon::new(Lucide::ChevronDown).size(px(11.0)).color(p.muted)),
+            "tip-account-dev-trigger",
+            "Quick Audio Devices",
+        )
+        .into_any_element()
+    } else {
+        attach_tooltip(
+            div()
+                .id("account-dev-trigger")
+                .w(px(28.0))
+                .h(px(28.0))
+                .rounded_md()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(if dev_open {
+                    p.active
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(move |st| st.bg(p.hover))
+                .child(
+                    Icon::new(Lucide::SlidersHorizontal)
+                        .size(px(15.0))
+                        .color(if dev_open { p.accent } else { p.secondary }),
+                ),
+            "tip-account-dev-trigger",
+            "Quick Audio Devices",
+        )
+        .into_any_element()
+    };
+
+    let quick_dev_popover = Popover::new("account-quick-dev-pop")
+        .open(dev_open)
+        .side(if sidebar_open { Side::Top } else { Side::Right })
+        .align(Align::End)
+        .width(px(280.0))
+        .on_open_change(move |open, _, cx| {
+            dev_pop_toggle.update(cx, |b, _| *b = open);
+            st_qmic_pop.update(cx, |st, cx| st.set_quick_mic_open(open, cx));
+        })
+        .trigger(quick_dev_trigger)
+        .content(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_2p5()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.text)
+                        .child("Quick Audio Devices"),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(p.muted)
+                                .child("Input Device"),
+                        )
+                        .child(mic_sel)
+                        .child(
+                            div()
+                                .w_full()
+                                .pt_0p5()
+                                .flex()
+                                .items_center()
+                                .gap(px(2.0))
+                                .children((0..24).map(|seg_ix| {
+                                    let threshold = (seg_ix as f32 + 1.0) / 24.0;
+                                    let lit = meter_level >= threshold;
+                                    let col = if !lit {
+                                        p.sunken
+                                    } else if seg_ix >= 20 {
+                                        p.danger
+                                    } else if seg_ix >= 15 {
+                                        p.loud
+                                    } else {
+                                        p.live
+                                    };
+                                    div().flex_1().h(px(4.0)).rounded_sm().bg(col)
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(p.muted)
+                                .child("Output Device"),
+                        )
+                        .child(spk_sel),
+                )
+                .child(
+                    div()
+                        .id("quick-open-voice-settings")
+                        .text_xs()
+                        .text_color(p.link)
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            store_open_voice.update(cx, |st, cx| {
+                                st.open_settings(SettingsSection::Voice, cx);
+                            });
+                        })
+                        .child("Open Voice & Video Settings ->"),
+                ),
+        );
+
+    let bottom_dock_el = if sidebar_open {
+        div()
+            .id("left-nav-bottom-dock")
+            .w_full()
+            .flex_shrink_0()
+            .px_2()
+            .pb_2()
+            .pt_1()
+            .bg(p.rail)
+            .child(
+                div()
+                    .w_full()
+                    .rounded_lg()
+                    .bg(p.panel)
+                    .border_1()
+                    .border_color(p.edge)
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .children(voice_dock)
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(52.0))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1p5()
+                            .child(div().flex_1().min_w_0().overflow_hidden().child(account_ctx))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    // Mic + Chevron group (matching reference screenshot)
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .rounded_md()
+                                            .bg(if voice_state.muted {
+                                                p.danger.opacity(0.14)
+                                            } else {
+                                                gpui::transparent_black()
+                                            })
+                                            .child(icon_btn(
+                                                "account-mute",
+                                                if voice_state.muted {
+                                                    Lucide::MicOff
+                                                } else {
+                                                    Lucide::Mic
+                                                },
+                                                if voice_state.muted {
+                                                    "Unmute Microphone"
+                                                } else {
+                                                    "Mute Microphone"
+                                                },
+                                                voice_state.muted,
+                                                Side::Top,
+                                                &p,
+                                                move |_, cx| {
+                                                    store_mute.update(cx, |st, cx| {
+                                                        let muted = !st.app.state.voice.muted;
+                                                        st.dispatch(
+                                                            Action::Voice(voice::Command::Mute(
+                                                                muted,
+                                                            )),
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            ))
+                                            .child(attach_tooltip(
+                                                div()
+                                                    .id("account-mic-chevron")
+                                                    .w(px(15.0))
+                                                    .h(px(28.0))
+                                                    .rounded_r_md()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .hover(move |st| st.bg(p.hover))
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        move |_, window, cx| {
+                                                            window.prevent_default();
+                                                            cx.stop_propagation();
+                                                            let mut next = false;
+                                                            dev_btn_toggle.update(cx, |b, _| {
+                                                                *b = !*b;
+                                                                next = *b;
+                                                            });
+                                                            st_qmic_chev.update(cx, |st, cx| {
+                                                                st.set_quick_mic_open(next, cx);
+                                                            });
+                                                        },
+                                                    )
+                                                    .child(
+                                                        Icon::new(Lucide::ChevronDown)
+                                                            .size(px(11.0))
+                                                            .color(p.muted),
+                                                    ),
+                                                "tip-account-mic-chevron",
+                                                "Input Device Options",
+                                            )),
+                                    )
+                                    // Headphones + Chevron group (matching reference screenshot)
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .rounded_md()
+                                            .bg(if voice_state.deafened {
+                                                p.danger.opacity(0.14)
+                                            } else {
+                                                gpui::transparent_black()
+                                            })
+                                            .child(icon_btn(
+                                                "account-deafen",
+                                                Lucide::Headphones,
+                                                if voice_state.deafened {
+                                                    "Undeafen"
+                                                } else {
+                                                    "Deafen"
+                                                },
+                                                voice_state.deafened,
+                                                Side::Top,
+                                                &p,
+                                                move |_, cx| {
+                                                    let _ = &dev_ear_toggle;
+                                                    store_deaf.update(cx, |st, cx| {
+                                                        let deafened = !st.app.state.voice.deafened;
+                                                        st.dispatch(
+                                                            Action::Voice(voice::Command::Deafen(
+                                                                deafened,
+                                                            )),
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            ))
+                                            .child(quick_dev_popover),
+                                    )
+                                    .child(icon_btn(
+                                        "account-settings-btn",
+                                        Lucide::Settings,
+                                        "User Settings",
+                                        false,
+                                        Side::Top,
+                                        &p,
+                                        move |_, cx| {
+                                            store_settings.update(cx, |st, cx| {
+                                                st.open_settings(SettingsSection::Account, cx);
+                                            });
+                                        },
+                                    )),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    } else {
+        // Collapsed into the 72px orb rail: vertical stack of profile & audio controls
+        let collapsed_voice = voice_state.active().then(|| {
+            let store_go_col = store.clone();
+            let store_leave_col = store.clone();
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .child(icon_btn(
+                    "voice-dock-goto-collapsed",
+                    Lucide::Wifi,
+                    "Voice Connected · Click to Open Call",
+                    true,
+                    Side::Right,
+                    &p,
+                    move |_, cx| {
+                        store_go_col.update(cx, |st, cx| {
+                            st.dispatch(Action::GoToCall, cx);
+                        });
+                    },
+                ))
+                .child(icon_btn(
+                    "voice-dock-disconnect-collapsed",
+                    Lucide::PhoneOff,
+                    "Disconnect Voice",
+                    false,
+                    Side::Right,
+                    &p,
+                    move |_, cx| {
+                        store_leave_col.update(cx, |st, cx| {
+                            st.dispatch(Action::Voice(voice::Command::Leave), cx);
+                        });
+                    },
+                ))
+                .child(div().w(px(32.0)).h(px(1.0)).bg(p.line))
+                .into_any_element()
+        });
+
+        div()
+            .id("left-nav-bottom-dock")
+            .w_full()
+            .flex_shrink_0()
+            .px_1p5()
+            .pb_2()
+            .pt_1()
+            .bg(p.rail)
+            .child(
+                div()
+                    .w_full()
+                    .py_1p5()
+                    .rounded_lg()
+                    .bg(p.panel)
+                    .border_1()
+                    .border_color(p.edge)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .children(collapsed_voice)
+                    .child(icon_btn(
+                        "account-mute",
+                        if voice_state.muted {
+                            Lucide::MicOff
+                        } else {
+                            Lucide::Mic
+                        },
+                        if voice_state.muted {
+                            "Unmute Microphone"
+                        } else {
+                            "Mute Microphone"
+                        },
+                        voice_state.muted,
+                        Side::Right,
+                        &p,
+                        move |_, cx| {
+                            store_mute.update(cx, |st, cx| {
+                                let muted = !st.app.state.voice.muted;
+                                st.dispatch(Action::Voice(voice::Command::Mute(muted)), cx);
+                            });
+                        },
+                    ))
+                    .child(icon_btn(
+                        "account-deafen",
+                        Lucide::Headphones,
+                        if voice_state.deafened {
+                            "Undeafen"
+                        } else {
+                            "Deafen"
+                        },
+                        voice_state.deafened,
+                        Side::Right,
+                        &p,
+                        move |_, cx| {
+                            let _ = (&dev_btn_toggle, &dev_ear_toggle);
+                            store_deaf.update(cx, |st, cx| {
+                                let deafened = !st.app.state.voice.deafened;
+                                st.dispatch(Action::Voice(voice::Command::Deafen(deafened)), cx);
+                            });
+                        },
+                    ))
+                    .child(quick_dev_popover)
+                    .child(icon_btn(
+                        "account-settings-btn",
+                        Lucide::Settings,
+                        "User Settings (Ctrl+,)",
+                        false,
+                        Side::Right,
+                        &p,
+                        move |_, cx| {
+                            store_settings.update(cx, |st, cx| {
+                                st.open_settings(SettingsSection::Account, cx);
+                            });
+                        },
+                    ))
+                    .child(div().w(px(32.0)).h(px(1.0)).bg(p.line))
+                    .child(account_ctx),
+            )
+            .into_any_element()
+    };
+
+    (sidebar_el, bottom_dock_el)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_dm_row(
+    store: &Entity<UmbraStore>,
+    ix: usize,
+    room: &ChatRoom,
+    active: bool,
+    is_pinned: bool,
+    pictures: &std::collections::HashMap<String, std::sync::Arc<chat::Picture>>,
+    p: &UmbraPalette,
+    cx: &App,
+) -> gpui::AnyElement {
+    let rid = room.id.clone();
+    let rname = room.name.clone();
+    let unread = room.unread;
+    let mentions = room.mentions;
+    let presence = room.presence;
+    let avatar_img = room
+        .avatar
+        .as_deref()
+        .and_then(|u| store.read(cx).images.get_or_queue(u, pictures));
+
+    let store_sel = store.clone();
+    let store_close = store.clone();
+    let store_pin = store.clone();
+    let store_read = store.clone();
+    let store_inv = store.clone();
+    let store_link = store.clone();
+    let store_leave = store.clone();
+
+    let rid_sel = rid.clone();
+    let rid_close = rid.clone();
+    let rid_pin = rid.clone();
+    let rid_read = rid.clone();
+    let rid_inv = rid.clone();
+    let rid_link = rid.clone();
+    let rid_copy = rid.clone();
+    let rid_leave = rid.clone();
+    let p_hover = p.hover;
+    let group_id = SharedString::from(format!("dm-row-grp-{ix}"));
+
+    let row = div()
+        .id(SharedString::from(format!("dm-row-{ix}")))
+        .group(group_id.clone())
+        .relative()
+        .mx_2()
+        .my(px(1.0))
+        .px_2()
+        .h(px(36.0))
+        .rounded_md()
+        .flex()
+        .items_center()
+        .gap_2()
+        .bg(if active {
+            p.active
+        } else {
+            gpui::transparent_black()
+        })
+        .hover(move |st| if active { st } else { st.bg(p_hover) })
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+            store_sel.update(cx, |st, cx| {
+                st.mobile_drawer_open = false;
+                st.dispatch(Action::SelectRoom(rid_sel.clone()), cx);
+            });
+        })
+        .when(active, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .w(px(3.0))
+                    .h(px(18.0))
+                    .rounded_r_full()
+                    .bg(p.accent),
+            )
+        })
+        .when(!active && (mentions > 0 || unread > 0), |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .w(px(3.0))
+                    .h(px(8.0))
+                    .rounded_r_full()
+                    .bg(p.text),
+            )
+        })
+        .child(render_avatar(
+            avatar_img,
+            &rname,
+            26.0,
+            None,
+            presence,
+            p.sidebar,
+            p,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(13.0))
+                        .font_weight(if active || unread > 0 || mentions > 0 {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(if active || unread > 0 || mentions > 0 {
+                            p.text
+                        } else {
+                            p.secondary
+                        })
+                        .truncate()
+                        .child(rname),
+                )
+                .when(is_pinned, |d| {
+                    d.child(
+                        div()
+                            .flex_shrink_0()
+                            .child(Icon::new(Lucide::Pin).size(px(11.0)).color(p.accent)),
+                    )
+                }),
+        )
+        .when(mentions > 0 || unread > 0, |d| {
+            d.child(
+                div().flex_shrink_0().child(unread_pill(
+                    if mentions > 0 { mentions } else { unread },
+                    mentions > 0,
+                    p,
+                )),
+            )
+        })
+        .child(
+            div()
+                .id(SharedString::from(format!("dm-close-{ix}")))
+                .w(px(20.0))
+                .h(px(20.0))
+                .flex_shrink_0()
+                .rounded_sm()
+                .flex()
+                .invisible()
+                .group_hover(group_id, |st| st.visible())
+                .items_center()
+                .justify_center()
+                .hover(move |st| st.bg(p_hover))
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    store_close.update(cx, |st, cx| {
+                        st.dispatch(Action::CloseDm(rid_close.clone()), cx);
+                    });
+                })
+                .child(Icon::new(Lucide::X).size(px(12.0)).color(p.muted)),
+        );
+
+    ContextMenu::new(SharedString::from(format!("dm-ctx-{ix}")))
+        .trigger(row)
+        .item(
+            DropdownMenuItem::new(if is_pinned { "Unpin DM" } else { "Pin DM" })
+                .icon(Lucide::Pin)
+                .on_click(move |_, cx| {
+                    store_pin.update(cx, |st, cx| {
+                        st.dispatch(
+                            Action::Pin {
+                                room: rid_pin.clone(),
+                                pinned: !is_pinned,
+                            },
+                            cx,
+                        );
+                    });
+                }),
+        )
+        .item(
+            DropdownMenuItem::new("Mark as Read")
+                .icon(Lucide::Check)
+                .on_click(move |_, cx| {
+                    store_read.update(cx, |st, cx| {
+                        st.dispatch(Action::MarkRead(rid_read.clone()), cx);
+                    });
+                }),
+        )
+        .item(
+            DropdownMenuItem::new("Invite Members")
+                .icon(Lucide::UserPlus)
+                .on_click(move |_, cx| {
+                    open_room_invite_popover(&store_inv, &rid_inv, cx);
+                }),
+        )
+        .item(
+            DropdownMenuItem::new("Copy Invite Link")
+                .icon(Lucide::Link)
+                .on_click(move |_, cx| {
+                    store_link.update(cx, |st, cx| {
+                        st.copy_staircase_invite(rid_link.clone(), true, cx);
+                    });
+                }),
+        )
+        .item({
+            let store_sec = store.clone();
+            let rid_sec = rid.clone();
+            DropdownMenuItem::new("Security & Invite QR")
+                .icon(Lucide::Shield)
+                .on_click(move |_, cx| {
+                    store_sec.update(cx, |st, cx| {
+                        if st.app.state.selected.as_deref() != Some(rid_sec.as_str()) {
+                            st.dispatch(Action::SelectRoom(rid_sec.clone()), cx);
+                        }
+                        st.open_security_modal(cx);
+                    });
+                })
+        })
+        .item(
+            DropdownMenuItem::new("Copy Room ID")
+                .icon(Lucide::Copy)
+                .on_click(move |_, cx| {
+                    copy_with_toast("room id", rid_copy.clone(), cx);
+                }),
+        )
+        .separator()
+        .item(
+            DropdownMenuItem::new("Leave Chat")
+                .icon(Lucide::LogOut)
+                .destructive(true)
+                .on_click(move |_, cx| {
+                    store_leave.update(cx, |st, cx| {
+                        st.dispatch(Action::AskLeaveGroup(rid_leave.clone()), cx);
+                    });
+                }),
+        )
+        .into_any_element()
+}
+
+fn render_channel_row(
+    store: &Entity<UmbraStore>,
+    ix: usize,
+    room: &ChatRoom,
+    active: bool,
+    _is_admin: bool,
+    voice_state: &voice::State,
+    p: &UmbraPalette,
+    cx: &App,
+) -> gpui::AnyElement {
+    let rid = room.id.clone();
+    let rname = room.name.clone();
+    let unread = room.unread;
+    let mentions = room.mentions;
+    let is_voice = room.voice;
+    let in_this_voice = voice_state.room.as_deref() == Some(rid.as_str());
+    let call_timer = store.read(cx).room_call_elapsed_text(&rid);
+    let p_hover = p.hover;
+    let group_id = SharedString::from(format!("ch-row-grp-{ix}"));
+
+    let store_sel = store.clone();
+    let store_chat = store.clone();
+    let store_inv_h = store.clone();
+    let store_edit_h = store.clone();
+    let store_read = store.clone();
+    let store_inv = store.clone();
+    let store_share = store.clone();
+    let store_code = store.clone();
+    let store_leave = store.clone();
+
+    let rid_sel = rid.clone();
+    let rid_chat = rid.clone();
+    let rid_inv_h = rid.clone();
+    let rid_edit_h = rid.clone();
+    let rid_read = rid.clone();
+    let rid_inv = rid.clone();
+    let rid_share = rid.clone();
+    let rid_code = rid.clone();
+    let rid_leave = rid.clone();
+
+    let make_hover_btn = |btn_id: SharedString,
+                          icon: Lucide,
+                          tip: &'static str,
+                          on_click: Box<dyn Fn(&mut Window, &mut App) + 'static>| {
+        let tip_id = SharedString::from(format!("tip-{btn_id}"));
+        attach_tooltip(
+            div()
+                .id(btn_id)
+                .w(px(22.0))
+                .h(px(22.0))
+                .rounded_sm()
+                .flex()
+                .items_center()
+                .justify_center()
+                .hover(move |st| st.bg(p_hover))
+                .on_mouse_down(MouseButton::Left, move |_, win, cx| {
+                    win.prevent_default();
+                    cx.stop_propagation();
+                    on_click(win, cx);
+                })
+                .child(Icon::new(icon).size(px(13.5)).color(p.secondary)),
+            tip_id,
+            tip,
+        )
+    };
+
+    let mut hover_btns: Vec<gpui::AnyElement> = Vec::new();
+    if is_voice {
+        hover_btns.push(
+            make_hover_btn(
+                SharedString::from(format!("ch-h-chat-{ix}")),
+                Lucide::MessageSquare,
+                "Open Chat",
+                Box::new(move |_, cx| {
+                    store_chat.update(cx, |st, cx| {
+                        st.mobile_drawer_open = false;
+                        st.call_chat_open = true;
+                        st.dispatch(Action::SelectRoom(rid_chat.clone()), cx);
+                    });
+                }),
+            )
+            .into_any_element(),
+        );
+    }
+    hover_btns.push(
+        make_hover_btn(
+            SharedString::from(format!("ch-h-inv-{ix}")),
+            Lucide::UserPlus,
+            if is_voice {
+                "Invite to Voice"
+            } else {
+                "Invite to Channel"
+            },
+            Box::new(move |_, cx| {
+                store_inv_h.update(cx, |st, cx| {
+                    st.open_invite_for_room(&rid_inv_h, cx);
+                });
+            }),
+        )
+        .into_any_element(),
+    );
+    hover_btns.push(
+        make_hover_btn(
+            SharedString::from(format!("ch-h-edit-{ix}")),
+            Lucide::Settings,
+            "Edit Channel",
+            Box::new(move |_, cx| {
+                store_edit_h.update(cx, |st, cx| {
+                    st.open_edit_or_overview_for_room(&rid_edit_h, cx);
+                });
+            }),
+        )
+        .into_any_element(),
+    );
+
+    let icon_el: gpui::AnyElement = if is_voice {
+        Icon::new(Lucide::Volume2)
+            .size(px(15.0))
+            .color(if in_this_voice {
+                p.live
+            } else if active {
+                p.text
+            } else {
+                p.muted
+            })
+            .into_any_element()
+    } else if room.locked {
+        svg()
+            .path("yapfast/hash-lock.svg")
+            .size(px(15.0))
+            .text_color(if active { p.text } else { p.muted })
+            .into_any_element()
+    } else {
+        svg()
+            .path("yapfast/hash.svg")
+            .size(px(15.0))
+            .text_color(if active { p.text } else { p.muted })
+            .into_any_element()
+    };
+
+    let show_live_fallback =
+        call_timer.is_none() && (in_this_voice || (is_voice && !room.people.is_empty()));
+    let has_trailing_idle = call_timer.is_some() || show_live_fallback || mentions > 0 || unread > 0;
+
+    let row = div()
+        .id(SharedString::from(format!("ch-row-{ix}")))
+        .group(group_id.clone())
+        .relative()
+        .mx_2()
+        .my(px(1.0))
+        .px_2()
+        .h(px(32.0))
+        .rounded_md()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .bg(if active {
+            p.active
+        } else {
+            gpui::transparent_black()
+        })
+        .hover(move |st| if active { st } else { st.bg(p_hover) })
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+            store_sel.update(cx, |st, cx| {
+                st.mobile_drawer_open = false;
+                st.dispatch(Action::SelectRoom(rid_sel.clone()), cx);
+                if is_voice {
+                    st.dispatch(Action::RequestJoinVoice(rid_sel.clone()), cx);
+                }
+            });
+        })
+        .when(active, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .w(px(3.0))
+                    .h(px(16.0))
+                    .rounded_r_full()
+                    .bg(p.accent),
+            )
+        })
+        .when(unread > 0 && !active, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .w(px(3.0))
+                    .h(px(8.0))
+                    .rounded_r_full()
+                    .bg(p.text),
+            )
+        })
+        .child(
+            div()
+                .w(px(18.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon_el),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(13.0))
+                .font_weight(if active || unread > 0 || mentions > 0 {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_color(if active || unread > 0 || mentions > 0 {
+                    p.text
+                } else {
+                    p.secondary
+                })
+                .truncate()
+                .child(rname),
+        )
+        .when(has_trailing_idle, |d| {
+            d.child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .group_hover(group_id.clone(), |st| st.invisible())
+                    .when_some(call_timer, |dd, timer_txt| {
+                        dd.child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.live)
+                                .child(timer_txt),
+                        )
+                    })
+                    .when(show_live_fallback, |dd| {
+                        dd.child(Badge::mono("LIVE").variant(BadgeVariant::Success))
+                    })
+                    .when(mentions > 0 || unread > 0, |dd| {
+                        dd.child(unread_pill(
+                            if mentions > 0 { mentions } else { unread },
+                            mentions > 0,
+                            p,
+                        ))
+                    }),
+            )
+        })
+        .child(
+            div()
+                .absolute()
+                .right(px(6.0))
+                .top_0()
+                .bottom_0()
+                .pl_1p5()
+                .rounded_r_md()
+                .bg(if active { p.active } else { p_hover })
+                .invisible()
+                .group_hover(group_id, |st| st.visible())
+                .flex()
+                .items_center()
+                .gap_0p5()
+                .children(hover_btns),
+        );
+
+    let store_voice_ctx = store.clone();
+    let store_video_ctx = store.clone();
+    let store_open_chat_ctx = store.clone();
+    let store_edit_ctx = store.clone();
+    let rid_voice_ctx = rid.clone();
+    let rid_video_ctx = rid.clone();
+    let rid_open_chat_ctx = rid.clone();
+    let rid_edit_ctx = rid.clone();
+
+    let mut ctx = ContextMenu::new(SharedString::from(format!("ch-ctx-{ix}")))
+        .trigger(row)
+        .item(
+            DropdownMenuItem::new("Join Voice Call (LiveKit E2EE)")
+                .icon(Lucide::Phone)
+                .on_click(move |_, cx| {
+                    store_voice_ctx.update(cx, |st, cx| {
+                        st.dispatch(Action::SelectRoom(rid_voice_ctx.clone()), cx);
+                        st.dispatch(Action::RequestJoinVoice(rid_voice_ctx.clone()), cx);
+                    });
+                }),
+        )
+        .item(
+            DropdownMenuItem::new("Join Video Call (LiveKit E2EE)")
+                .icon(Lucide::Video)
+                .on_click(move |_, cx| {
+                    store_video_ctx.update(cx, |st, cx| {
+                        st.dispatch(Action::SelectRoom(rid_video_ctx.clone()), cx);
+                        st.dispatch(Action::StartVideoCall(rid_video_ctx.clone()), cx);
+                    });
+                }),
+        );
+    if is_voice {
+        ctx = ctx.item(
+            DropdownMenuItem::new("Open Chat")
+                .icon(Lucide::MessageSquare)
+                .on_click(move |_, cx| {
+                    store_open_chat_ctx.update(cx, |st, cx| {
+                        st.call_chat_open = true;
+                        st.dispatch(Action::SelectRoom(rid_open_chat_ctx.clone()), cx);
+                    });
+                }),
+        );
+    }
+    let mut ctx = ctx
+        .separator()
+        .item(
+            DropdownMenuItem::new("Edit Channel")
+                .icon(Lucide::Settings)
+                .on_click(move |_, cx| {
+                    store_edit_ctx.update(cx, |st, cx| {
+                        st.open_edit_or_overview_for_room(&rid_edit_ctx, cx);
+                    });
+                }),
+        );
+    if room.network == umbra_core::network::Network::Staircase && !room.direct {
+        let (live_cats, cur_cat_id): (Vec<(String, String)>, Option<String>) = {
+            let s = store.read(cx);
+            let cats = s
+                .app
+                .state
+                .staircase
+                .as_ref()
+                .map(|sc| {
+                    sc.folders
+                        .live_folders()
+                        .into_iter()
+                        .map(|f| (f.id.clone(), f.name.value.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            (
+                cats,
+                room.category_id
+                    .as_ref()
+                    .map(|c| c.strip_prefix("staircase:folder:").unwrap_or(c).to_owned()),
+            )
+        };
+        if let Some(gid) = rid.strip_prefix("staircase:").map(str::to_owned)
+            && (!live_cats.is_empty() || cur_cat_id.is_some())
+        {
+            ctx = ctx.separator();
+            for (fid, fname) in live_cats {
+                if cur_cat_id.as_deref() == Some(fid.as_str()) {
+                    continue;
+                }
+                let st_mv = store.clone();
+                let gid_mv = gid.clone();
+                let fid_mv = fid.clone();
+                ctx = ctx.item(
+                    DropdownMenuItem::new(format!("Move to {fname}"))
+                        .icon(Lucide::Folder)
+                        .on_click(move |_, cx| {
+                            st_mv.update(cx, |st, cx| {
+                                if let Some(snap) = st.app.state.staircase.as_ref() {
+                                    let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
+                                    let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
+                                    let next = snap.folders.move_chat(&gid_mv, Some(&fid_mv), stamp, by);
+                                    st.staircase_cmd(StaircaseCommand::SaveFolders { folders: next }, cx);
+                                }
+                            });
+                        }),
+                );
+            }
+            if cur_cat_id.is_some() {
+                let st_rm = store.clone();
+                let gid_rm = gid;
+                ctx = ctx.item(
+                    DropdownMenuItem::new("Remove from Category")
+                        .icon(Lucide::X)
+                        .on_click(move |_, cx| {
+                            st_rm.update(cx, |st, cx| {
+                                if let Some(snap) = st.app.state.staircase.as_ref() {
+                                    let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
+                                    let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
+                                    let next = snap.folders.move_chat(&gid_rm, None, stamp, by);
+                                    st.staircase_cmd(StaircaseCommand::SaveFolders { folders: next }, cx);
+                                }
+                            });
+                        }),
+                );
+            }
+        }
+    }
+    let ctx = ctx
+        .item(
+            DropdownMenuItem::new("Mark as Read")
+                .icon(Lucide::Check)
+                .on_click(move |_, cx| {
+                    store_read.update(cx, |st, cx| {
+                        st.dispatch(Action::MarkRead(rid_read.clone()), cx);
+                    });
+                }),
+        )
+        .item(
+            DropdownMenuItem::new("Invite Members")
+                .icon(Lucide::UserPlus)
+                .on_click(move |_, cx| {
+                    open_room_invite_popover(&store_inv, &rid_inv, cx);
+                }),
+        )
+        .item(
+            DropdownMenuItem::new("Copy Group Invite Link")
+                .icon(Lucide::Link)
+                .on_click(move |_, cx| {
+                    store_share.update(cx, |st, cx| {
+                        st.copy_staircase_invite(rid_share.clone(), true, cx);
+                    });
+                }),
+        )
+        .item({
+            let store_sec = store.clone();
+            let rid_sec = rid.clone();
+            DropdownMenuItem::new("Security & Invite QR")
+                .icon(Lucide::Shield)
+                .on_click(move |_, cx| {
+                    store_sec.update(cx, |st, cx| {
+                        if st.app.state.selected.as_deref() != Some(rid_sec.as_str()) {
+                            st.dispatch(Action::SelectRoom(rid_sec.clone()), cx);
+                        }
+                        st.open_security_modal(cx);
+                    });
+                })
+        })
+        .item(
+            DropdownMenuItem::new("Copy cordn1 Code")
+                .icon(Lucide::Copy)
+                .on_click(move |_, cx| {
+                    store_code.update(cx, |st, cx| {
+                        st.copy_staircase_invite(rid_code.clone(), false, cx);
+                    });
+                }),
+        )
+        .separator()
+        .item(
+            DropdownMenuItem::new("Leave Group")
+                .icon(Lucide::LogOut)
+                .destructive(true)
+                .on_click(move |_, cx| {
+                    store_leave.update(cx, |st, cx| {
+                        st.dispatch(Action::AskLeaveGroup(rid_leave.clone()), cx);
+                    });
+                }),
+        );
+
+    if room.people.is_empty() {
+        ctx.into_any_element()
+    } else {
+        let people_rows: Vec<gpui::AnyElement> = {
+            let s = store.read(cx);
+            room.people
+                .iter()
+                .enumerate()
+                .map(|(pix, vp)| {
+                    let is_speaking = in_this_voice
+                        && voice_state
+                            .participants
+                            .iter()
+                            .any(|pt| (pt.id == vp.id || pt.person == vp.id) && pt.speaking);
+                    let av_img = vp
+                        .avatar
+                        .as_deref()
+                        .and_then(|u| s.images.get_or_queue(u, &s.app.state.pictures));
+                    let st_prof = store.clone();
+                    let vp_prof = vp.id.clone();
+                    let p_hover = p.hover;
+                    let muted_local = volume::muted(&vp.id);
+                    let st_m = store.clone();
+                    let st_50 = store.clone();
+                    let st_100 = store.clone();
+                    let st_200 = store.clone();
+                    let pid_m = vp.id.clone();
+                    let pid_50 = vp.id.clone();
+                    let pid_100 = vp.id.clone();
+                    let pid_200 = vp.id.clone();
+
+                    let row_el = div()
+                        .id(SharedString::from(format!("ch-vp-{ix}-{pix}")))
+                        .ml_6()
+                        .mr_2()
+                        .px_2()
+                        .py_0p5()
+                        .rounded_md()
+                        .hover(move |st| st.bg(p_hover))
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            st_prof.update(cx, |st, cx| {
+                                st.dispatch(
+                                    Action::ShowProfile {
+                                        user: vp_prof.clone(),
+                                        large: false,
+                                    },
+                                    cx,
+                                );
+                            });
+                        })
+                        .child(
+                            div()
+                                .rounded_full()
+                                .p(px(1.0))
+                                .border_1()
+                                .border_color(if is_speaking {
+                                    p.live
+                                } else {
+                                    gpui::transparent_black()
+                                })
+                                .child(render_avatar(
+                                    av_img,
+                                    &vp.name,
+                                    20.0,
+                                    None,
+                                    None,
+                                    p.sidebar,
+                                    p,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(if is_speaking { p.text } else { p.secondary })
+                                .truncate()
+                                .child(vp.name.clone()),
+                        )
+                        .when(vp.streaming, |d| {
+                            d.child(Badge::new("LIVE").variant(BadgeVariant::Destructive))
+                        })
+                        .when(vp.muted || vp.server_muted || muted_local, |d| {
+                            d.child(Icon::new(Lucide::MicOff).size(px(11.5)).color(p.danger))
+                        })
+                        .when(vp.deafened || vp.server_deafened, |d| {
+                            d.child(Icon::new(Lucide::VolumeX).size(px(11.5)).color(p.danger))
+                        });
+
+                    let show_non_video = s.layout.effective_show_non_video_participants();
+                    let already_watching_any = !s.stream_watch.watched.is_empty();
+                    let st_prof_ctx = store.clone();
+                    let st_dm_ctx = store.clone();
+                    let st_pop_ctx = store.clone();
+                    let st_nonvid_ctx = store.clone();
+                    let pid_prof_ctx = vp.id.clone();
+                    let pid_dm_ctx = vp.id.clone();
+                    let pid_copy_ctx = vp.id.clone();
+                    let pop_key = if vp.streaming {
+                        format!("screen:{}", vp.id)
+                    } else {
+                        format!("cam:{}", vp.id)
+                    };
+
+                    let mut vp_ctx =
+                        ContextMenu::new(SharedString::from(format!("ch-vp-ctx-{ix}-{pix}")))
+                            .trigger(row_el);
+                    if in_this_voice && vp.streaming {
+                        let st_w1 = store.clone();
+                        let pid_w1 = vp.id.clone();
+                        vp_ctx = vp_ctx.item(
+                            DropdownMenuItem::new("Watch Stream")
+                                .icon(Lucide::ScreenShare)
+                                .on_click(move |_, cx| {
+                                    st_w1.update(cx, |st, cx| {
+                                        st.watch_stream_by_user_or_person(&pid_w1, false, cx);
+                                        st.dispatch(Action::GoToCall, cx);
+                                    });
+                                }),
+                        );
+                        if already_watching_any {
+                            let st_w2 = store.clone();
+                            let pid_w2 = vp.id.clone();
+                            vp_ctx = vp_ctx.item(
+                                DropdownMenuItem::new("Start Watching Multiple Streams")
+                                    .icon(Lucide::Eye)
+                                    .on_click(move |_, cx| {
+                                        st_w2.update(cx, |st, cx| {
+                                            st.watch_stream_by_user_or_person(&pid_w2, true, cx);
+                                            st.dispatch(Action::GoToCall, cx);
+                                        });
+                                    }),
+                            );
+                        }
+                        vp_ctx = vp_ctx.separator();
+                    }
+                    vp_ctx
+                        .item(
+                            DropdownMenuItem::new("Profile")
+                                .icon(Lucide::User)
+                                .on_click(move |_, cx| {
+                                    st_prof_ctx.update(cx, |st, cx| {
+                                        st.dispatch(
+                                            Action::ShowProfile {
+                                                user: pid_prof_ctx.clone(),
+                                                large: false,
+                                            },
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        )
+                        .item(
+                            DropdownMenuItem::new("Message")
+                                .icon(Lucide::MessageSquare)
+                                .on_click(move |_, cx| {
+                                    st_dm_ctx.update(cx, |st, cx| {
+                                        st.dispatch(Action::MessagePerson(pid_dm_ctx.clone()), cx);
+                                    });
+                                }),
+                        )
+                        .separator()
+                        .item(
+                            DropdownMenuItem::new(if muted_local {
+                                "Unmute"
+                            } else {
+                                "Mute"
+                            })
+                            .icon(if muted_local {
+                                Lucide::CheckSquare
+                            } else {
+                                Lucide::VolumeX
+                            })
+                            .on_click(move |_, cx| {
+                                volume::mute(&pid_m, !muted_local);
+                                st_m.update(cx, |_, cx| cx.notify());
+                            }),
+                        )
+                        .item(
+                            DropdownMenuItem::new("Volume: 50%")
+                                .icon(Lucide::Volume1)
+                                .on_click(move |_, cx| {
+                                    volume::set(
+                                        volume::Kind::Voice,
+                                        &pid_50,
+                                        volume::from_slider(50.0),
+                                    );
+                                    st_50.update(cx, |_, cx| cx.notify());
+                                }),
+                        )
+                        .item(
+                            DropdownMenuItem::new("Volume: 100%")
+                                .icon(Lucide::Volume2)
+                                .on_click(move |_, cx| {
+                                    volume::set(
+                                        volume::Kind::Voice,
+                                        &pid_100,
+                                        volume::from_slider(100.0),
+                                    );
+                                    st_100.update(cx, |_, cx| cx.notify());
+                                }),
+                        )
+                        .item(
+                            DropdownMenuItem::new("Volume: 200%")
+                                .icon(Lucide::Volume2)
+                                .on_click(move |_, cx| {
+                                    volume::set(
+                                        volume::Kind::Voice,
+                                        &pid_200,
+                                        volume::from_slider(200.0),
+                                    );
+                                    st_200.update(cx, |_, cx| cx.notify());
+                                }),
+                        )
+                        .separator()
+                        .item(
+                            DropdownMenuItem::new("Pop Out")
+                                .icon(Lucide::ExternalLink)
+                                .on_click(move |_, cx| {
+                                    st_pop_ctx.update(cx, |st, cx| {
+                                        st.open_stream_popout(Some(pop_key.clone()), cx);
+                                    });
+                                }),
+                        )
+                        .item(
+                            DropdownMenuItem::new("Show Non-Video Participants")
+                                .icon(if show_non_video {
+                                    Lucide::CheckSquare
+                                } else {
+                                    Lucide::EyeOff
+                                })
+                                .on_click(move |_, cx| {
+                                    st_nonvid_ctx.update(cx, |st, cx| {
+                                        let next =
+                                            !st.layout.effective_show_non_video_participants();
+                                        st.layout.show_non_video_participants = Some(next);
+                                        st.schedule_save_layout(cx);
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .separator()
+                        .item(
+                            DropdownMenuItem::new("Copy User ID")
+                                .icon(Lucide::Copy)
+                                .on_click(move |_, cx| {
+                                    copy_with_toast("user id", pid_copy_ctx.clone(), cx);
+                                }),
+                        )
+                        .into_any_element()
+                })
+                .collect()
+        };
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(ctx)
+            .children(people_rows)
+            .into_any_element()
+    }
+}
+
+fn open_room_invite_popover(store: &Entity<UmbraStore>, rid: &str, cx: &mut App) {
+    store.update(cx, |st, cx| {
+        st.open_invite_for_room(rid, cx);
+    });
+}

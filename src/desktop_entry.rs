@@ -17,7 +17,7 @@ use std::{
 use crate::icon::APP_ID;
 
 /// The entry a package installs, whose Exec line names the AppImage instead.
-const ENTRY: &str = include_str!("../packaging/linux/io.github.yapfast.Yapfast.desktop");
+const ENTRY: &str = include_str!("../packaging/linux/chat.umbra.Umbra.desktop");
 const ICON: &[u8] = include_bytes!("../packaging/icon.svg");
 
 /// The AppImage this Yapfast runs from. An AppImage runs from a temporary
@@ -85,7 +85,7 @@ pub(crate) fn install_in(data: &Path, system: &[PathBuf], image: &Path) -> io::R
 fn entry(image: &str) -> String {
     let tried = image.replace('\\', "\\\\");
     ENTRY.replace(
-        "\nExec=yapfast --open-link %u\n",
+        "\nExec=umbra --open-link %u\n",
         &format!("\nTryExec={tried}\nExec={} --open-link %u\n", quoted(image)),
     )
 }
@@ -173,7 +173,7 @@ pub(crate) fn quoted(argument: &str) -> String {
 mod tests {
     use super::*;
 
-    const IMAGE: &str = "/home/a/Apps/Yapfast 0.4.AppImage";
+    const IMAGE: &str = "/home/a/Apps/Umbra 0.4.AppImage";
 
     fn entry_in(data: &Path) -> String {
         std::fs::read_to_string(data.join(format!("applications/{APP_ID}.desktop"))).unwrap()
@@ -187,7 +187,7 @@ mod tests {
         assert!(text.contains(&format!(
             "\nTryExec={IMAGE}\nExec=\"{IMAGE}\" --open-link %u\n"
         )));
-        assert!(text.contains("\nMimeType=x-scheme-handler/yapfast;\n"));
+        assert!(text.contains("\nMimeType=x-scheme-handler/umbra;\n"));
         assert!(text.contains(&format!("\nIcon={APP_ID}\n")));
         let icon = data
             .path()

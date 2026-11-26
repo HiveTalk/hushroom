@@ -1,0 +1,612 @@
+//! Floating Inbox Popout (toggled from WindowBar):
+//! - `Unreads` tab
+//! - `Mentions` tab
+//! - `Invites` tab: incoming Staircase group welcomes (`AcceptWelcome` / `DeclineWelcome`) AND
+//!   admin Join Requests (`ApproveJoinRequest` / `DeclineJoinRequest`) + manual `Poll Inbox` refresh.
+
+use anthos_icons::{Icon, Lucide};
+use anthos_primitives::Side;
+use anthos_scroll::SmoothScrollViewport;
+use anthos_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
+use gpui::{
+    App, Entity, FontWeight, MouseButton, SharedString, Window, anchored, deferred, div, point,
+    prelude::*, px,
+};
+use umbra_core::{application::Action, chat::StaircaseCommand};
+
+use crate::ui::{
+    store::{InboxTab, UmbraStore},
+    theme::UmbraPalette,
+    views::common::{SegmentedTab, icon_btn, segmented_tabs, short_id, unread_pill},
+};
+
+pub fn render_inbox_popout(
+    store: &Entity<UmbraStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let (scroll_state, tab, unread_rooms, mention_rooms, welcomes, join_requests) = {
+        let s = store.read(cx);
+        if !s.inbox_open {
+            return div().into_any_element();
+        }
+        let unread_rooms: Vec<_> = s
+            .app
+            .state
+            .rooms
+            .iter()
+            .filter(|r| r.unread > 0)
+            .cloned()
+            .collect();
+        let mention_rooms: Vec<_> = s
+            .app
+            .state
+            .rooms
+            .iter()
+            .filter(|r| r.mentions > 0)
+            .cloned()
+            .collect();
+        let (welcomes, join_requests) = s
+            .app
+            .state
+            .staircase
+            .as_ref()
+            .map(|sc| (sc.welcomes.clone(), sc.join_requests.clone()))
+            .unwrap_or_default();
+        (
+            s.inbox_scroll.clone(),
+            s.inbox_tab,
+            unread_rooms,
+            mention_rooms,
+            welcomes,
+            join_requests,
+        )
+    };
+
+    let st_poll = store.clone();
+    let st_close = store.clone();
+    let st_tab = store.clone();
+    let st_backdrop = store.clone();
+
+    let unread_count = unread_rooms.len() as u64;
+    let mention_count = mention_rooms.len() as u64;
+    let invite_count = (welcomes.len() + join_requests.len()) as u64;
+
+    let tab_idx = match tab {
+        InboxTab::Unreads => 0,
+        InboxTab::Mentions => 1,
+        InboxTab::Invites => 2,
+    };
+
+    let body: gpui::AnyElement = match tab {
+        InboxTab::Unreads => {
+            if unread_rooms.is_empty() {
+                empty_note("All caught up! No unread messages.", &p)
+            } else {
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(unread_rooms.into_iter().enumerate().map(|(ix, r)| {
+                        let st_o = store.clone();
+                        let st_m = store.clone();
+                        let id_o = r.id.clone();
+                        let id_m = r.id.clone();
+                        div()
+                            .w_full()
+                            .p_2p5()
+                            .rounded_lg()
+                            .bg(p.sunken)
+                            .border_1()
+                            .border_color(p.line)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(unread_pill(r.unread, false, &p))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.text)
+                                            .truncate()
+                                            .child(r.name.clone()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        Button::new(SharedString::from(format!("inb-open-{ix}")), "Open")
+                                            .size(ButtonSize::Xs)
+                                            .variant(ButtonVariant::Secondary)
+                                            .on_click(move |_, _, cx| {
+                                                st_o.update(cx, |s, cx| {
+                                                    s.inbox_open = false;
+                                                    s.dispatch(Action::Open(id_o.clone()), cx);
+                                                });
+                                            }),
+                                    )
+                                    .child(icon_btn(
+                                        SharedString::from(format!("inb-mr-{ix}")),
+                                        Lucide::Check,
+                                        "Mark Read",
+                                        false,
+                                        Side::Left,
+                                        &p,
+                                        move |_, cx| {
+                                            st_m.update(cx, |s, cx| {
+                                                s.dispatch(Action::MarkRead(id_m.clone()), cx);
+                                            });
+                                        },
+                                    )),
+                            )
+                    }))
+                    .into_any_element()
+            }
+        }
+
+        InboxTab::Mentions => {
+            if mention_rooms.is_empty() {
+                empty_note("No unread mentions right now.", &p)
+            } else {
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(mention_rooms.into_iter().enumerate().map(|(ix, r)| {
+                        let st_o = store.clone();
+                        let id_o = r.id.clone();
+                        div()
+                            .w_full()
+                            .p_2p5()
+                            .rounded_lg()
+                            .bg(p.sunken)
+                            .border_1()
+                            .border_color(p.line)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(unread_pill(r.mentions, true, &p))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.text)
+                                            .truncate()
+                                            .child(r.name.clone()),
+                                    ),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("inb-mnt-{ix}")), "Jump")
+                                    .size(ButtonSize::Xs)
+                                    .on_click(move |_, _, cx| {
+                                        st_o.update(cx, |s, cx| {
+                                            s.inbox_open = false;
+                                            s.dispatch(Action::Open(id_o.clone()), cx);
+                                        });
+                                    }),
+                            )
+                    }))
+                    .into_any_element()
+            }
+        }
+
+        InboxTab::Invites => {
+            if welcomes.is_empty() && join_requests.is_empty() {
+                empty_note(
+                    "No pending Staircase group welcomes or admin join requests.",
+                    &p,
+                )
+            } else {
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2p5()
+                    .when(!welcomes.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.muted)
+                                .child("GROUP INVITES"),
+                        )
+                        .children(welcomes.into_iter().enumerate().map(|(ix, w)| {
+                            let st_acc = store.clone();
+                            let st_dec = store.clone();
+                            let kp_acc = w.kp_ref.clone();
+                            let kp_dec = w.kp_ref.clone();
+                            div()
+                                .w_full()
+                                .p_2p5()
+                                .rounded_lg()
+                                .bg(p.sunken)
+                                .border_1()
+                                .border_color(p.line)
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(p.text)
+                                                .child(if w.group_name.is_empty() {
+                                                    "Encrypted Group".to_owned()
+                                                } else {
+                                                    w.group_name
+                                                }),
+                                        )
+                                        .child(Badge::new("Welcome").variant(BadgeVariant::Active)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(p.muted)
+                                        .child(format!(
+                                            "Invited by {} · Coord {}",
+                                            if w.inviter_name.is_empty() {
+                                                short_id(&w.inviter_pubkey)
+                                            } else {
+                                                w.inviter_name
+                                            },
+                                            short_id(&w.coordinator)
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            Button::new(
+                                                SharedString::from(format!("w-acc-{ix}")),
+                                                "Accept",
+                                            )
+                                            .size(ButtonSize::Xs)
+                                            .on_click(move |_, _, cx| {
+                                                st_acc.update(cx, |s, cx| {
+                                                    s.staircase_cmd(
+                                                        StaircaseCommand::AcceptWelcome {
+                                                            kp_ref: kp_acc.clone(),
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                        )
+                                        .child(
+                                            Button::new(
+                                                SharedString::from(format!("w-dec-{ix}")),
+                                                "Decline",
+                                            )
+                                            .size(ButtonSize::Xs)
+                                            .variant(ButtonVariant::Ghost)
+                                            .on_click(move |_, _, cx| {
+                                                st_dec.update(cx, |s, cx| {
+                                                    s.staircase_cmd(
+                                                        StaircaseCommand::DeclineWelcome {
+                                                            kp_ref: kp_dec.clone(),
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                        ),
+                                )
+                        }))
+                    })
+                    .when(!join_requests.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.accent)
+                                .child("ADMIN JOIN APPROVALS"),
+                        )
+                        .children(join_requests.into_iter().enumerate().map(|(ix, jr)| {
+                            let st_app = store.clone();
+                            let st_dec = store.clone();
+                            let g_app = jr.gid.clone();
+                            let r_app = jr.requester_pk.clone();
+                            let g_dec = jr.gid.clone();
+                            let r_dec = jr.requester_pk.clone();
+                            div()
+                                .w_full()
+                                .p_2p5()
+                                .rounded_lg()
+                                .bg(p.sunken)
+                                .border_1()
+                                .border_color(p.accent.opacity(0.4))
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(p.text)
+                                                .child(if jr.requester_name.is_empty() {
+                                                    short_id(&jr.requester_pk)
+                                                } else {
+                                                    jr.requester_name
+                                                }),
+                                        )
+                                        .child(Badge::new("Admin Review").variant(BadgeVariant::Warning)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(p.muted)
+                                        .child(format!(
+                                            "Requests to join #{group}",
+                                            group = if jr.group_name.is_empty() {
+                                                short_id(&jr.gid)
+                                            } else {
+                                                jr.group_name
+                                            }
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            Button::new(
+                                                SharedString::from(format!("jr-app-{ix}")),
+                                                "Approve",
+                                            )
+                                            .size(ButtonSize::Xs)
+                                            .icon(Lucide::Check)
+                                            .on_click(move |_, _, cx| {
+                                                st_app.update(cx, |s, cx| {
+                                                    s.staircase_cmd(
+                                                        StaircaseCommand::ApproveJoinRequest {
+                                                            gid: g_app.clone(),
+                                                            requester_pk: r_app.clone(),
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                        )
+                                        .child(
+                                            Button::new(
+                                                SharedString::from(format!("jr-dec-{ix}")),
+                                                "Decline",
+                                            )
+                                            .size(ButtonSize::Xs)
+                                            .variant(ButtonVariant::Destructive)
+                                            .on_click(move |_, _, cx| {
+                                                st_dec.update(cx, |s, cx| {
+                                                    s.staircase_cmd(
+                                                        StaircaseCommand::DeclineJoinRequest {
+                                                            gid: g_dec.clone(),
+                                                            requester_pk: r_dec.clone(),
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                        ),
+                                )
+                        }))
+                    })
+                    .into_any_element()
+            }
+        }
+    };
+
+    let viewport = window.viewport_size();
+    let layer_h = (viewport.height - px(34.0)).max(px(0.0));
+
+    let popout = div()
+        .id("inbox-popout")
+        .occlude()
+        .overflow_hidden()
+        .absolute()
+        .top(px(6.0))
+        .right_4()
+        .w(px(420.0))
+        .h(px(470.0))
+        .rounded_xl()
+        .bg(p.panel)
+        .border_1()
+        .border_color(p.line)
+        .shadow_xl()
+        .flex()
+        .flex_col()
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .child(
+            div()
+                .w_full()
+                .px_3()
+                .py_2p5()
+                .border_b_1()
+                .border_color(p.line)
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(Icon::new(Lucide::Inbox).size(px(15.0)).color(p.accent))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.text)
+                                .child("Inbox"),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(icon_btn(
+                            "inbox-poll-btn",
+                            Lucide::RefreshCw,
+                            "Poll Relays for Invites & Join Requests",
+                            false,
+                            Side::Bottom,
+                            &p,
+                            move |_, cx| {
+                                st_poll.update(cx, |s, cx| {
+                                    s.staircase_cmd(StaircaseCommand::PollInbox, cx);
+                                });
+                            },
+                        ))
+                        .child(icon_btn(
+                            "inbox-close-btn",
+                            Lucide::X,
+                            "Close Inbox",
+                            false,
+                            Side::Bottom,
+                            &p,
+                            move |_, cx| {
+                                st_close.update(cx, |s, cx| {
+                                    s.inbox_open = false;
+                                    cx.notify();
+                                });
+                            },
+                        )),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(p.line)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(segmented_tabs(
+                    "inbox-tabs",
+                    vec![
+                        SegmentedTab::new("inb-unreads", "Unreads", tab_idx == 0)
+                            .icon(Lucide::MessageSquare)
+                            .count(unread_count),
+                        SegmentedTab::new("inb-mentions", "Mentions", tab_idx == 1)
+                            .icon(Lucide::AtSign)
+                            .count(mention_count),
+                        SegmentedTab::new("inb-invites", "Invites", tab_idx == 2)
+                            .icon(Lucide::UserPlus)
+                            .count(invite_count),
+                    ],
+                    &p,
+                    move |idx, _, cx| {
+                        st_tab.update(cx, |s, cx| {
+                            s.inbox_tab = match idx {
+                                0 => InboxTab::Unreads,
+                                1 => InboxTab::Mentions,
+                                _ => InboxTab::Invites,
+                            };
+                            s.inbox_scroll
+                                .update(cx, |sc, _| sc.set_scroll_y_synced(0.0));
+                            cx.notify();
+                        });
+                    },
+                )),
+        )
+        .child(
+            div()
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(
+                    SmoothScrollViewport::new("inbox-scroll-vp", &scroll_state).child(
+                        div().w_full().p_3().flex().flex_col().child(body),
+                    ),
+                ),
+        );
+
+    div()
+        .absolute()
+        .size_0()
+        .child(
+            deferred(
+                anchored()
+                    .position(point(px(0.0), px(34.0)))
+                    .child(
+                        div()
+                            .id("inbox-layer")
+                            .relative()
+                            .w(viewport.width)
+                            .h(layer_h)
+                            .child(
+                                div()
+                                    .id("inbox-backdrop")
+                                    .occlude()
+                                    .absolute()
+                                    .inset_0()
+                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                        st_backdrop.update(cx, |s, cx| {
+                                            s.inbox_open = false;
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                            .child(popout),
+                    ),
+            )
+            .with_priority(55),
+        )
+        .into_any_element()
+}
+
+fn empty_note(text: &str, p: &UmbraPalette) -> gpui::AnyElement {
+    div()
+        .w_full()
+        .py_6()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_xs()
+        .text_color(p.muted)
+        .child(text.to_owned())
+        .into_any_element()
+}

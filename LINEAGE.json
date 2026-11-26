@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "project": "umbra",
+  "summary": "Pure-Rust desktop Cordn MLS E2EE chat, voice, video, and Blossom client evolved from Yapfast + Staircase, rendered with GPUI + anthos-kit.",
+  "updated_at": "2026-11-25",
+  "modules": [
+    {
+      "name": "umbra-ui",
+      "layer": "Desktop UI",
+      "path": "src/ui/",
+      "origin": "Anthos anthos-kit (GPUI) + Yapfast UX",
+      "license": "GPL-3.0-or-later",
+      "key_types": "ui::views::{sidebar, timeline, composer, inbox, right_panels, call_stage, activities}",
+      "purpose": "Lightweight GPUI desktop messaging interface consuming anthos-core, anthos-ui, anthos-ui-ai, anthos-ui-verticals, anthos-desktop, and anthos-chess."
+    },
+    {
+      "name": "umbra-staircase",
+      "layer": "Cordn MLS & ContextVM Protocol",
+      "path": "crates/umbra-staircase",
+      "origin": "Staircase (Cordn KMP) + mls-quartz + ContextVM + Blossom + Hushwire",
+      "license": "GPL-3.0-or-later",
+      "key_types": "AccountRuntime, CordnGroup, MlsGroup, BlossomClient, CallAnnouncement",
+      "purpose": "Pure-Rust Cordn MLS 0x0001 group encryption, ContextVM NIP-17/59 RPC (25910, CEP-22/41), Blossom BUD media, LiveKit E2EE calls, and NIP-34 GitCards."
+    },
+    {
+      "name": "umbra-core",
+      "layer": "Messaging & Media Pipeline",
+      "path": "crates/umbra-core",
+      "origin": "Yapfast audio/video + Matrix Rust SDK + DeepFilterNet + Staircase bridge",
+      "license": "GPL-3.0-or-later",
+      "key_types": "staircase_chat, staircase_voice, calls, noise, stream_worker",
+      "purpose": "Low-overhead audio/video encoding, DeepFilterNet noise suppression, and multi-backend transport routing."
+    },
+    {
+      "name": "umbra-discord",
+      "layer": "Optional Discord Bridge",
+      "path": "crates/umbra-discord",
+      "origin": "Optional legacy transport feature",
+      "license": "GPL-3.0-or-later",
+      "key_types": "Discord transport",
+      "purpose": "Optional Discord client compatibility behind cargo feature flag."
+    }
+  ],
+  "ports": [
+    {
+      "upstream": "Staircase / Cordn / mls-quartz",
+      "source_lang": "Kotlin Multiplatform",
+      "target": "crates/umbra-staircase",
+      "license": "Apache-2.0 / GPL",
+      "notes": "Clean native Rust port of Cordn MLS 0x0001, extensions 0xC04D/0x0006, ContextVM RPC, Blossom, and Hushwire/LiveKit calls."
+    },
+    {
+      "upstream": "Anthos UI Kit (anthos-ui, anthos-desktop, anthos-charts)",
+      "source_lang": "Rust / GPUI",
+      "target": "src/ui/",
+      "license": "MIT OR Apache-2.0",
+      "notes": "Direct path consumption of Anthos GPUI components and theming."
+    },
+    {
+      "upstream": "LiveKit Rust SDK + DeepFilterNet + Matrix Rust RTC",
+      "source_lang": "Rust",
+      "target": "crates/umbra-core",
+      "license": "Apache-2.0 / MIT",
+      "notes": "Hardware-accelerated screen share, E2EE frame cryptor, and neural mic denoiser."
+    }
+  ]
+}

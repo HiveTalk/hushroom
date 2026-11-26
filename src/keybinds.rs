@@ -5,7 +5,7 @@
 //! works, they work while Yapfast's window has the focus, and settings say so.
 //!
 //! Holding keybinds (push to talk, push to mute) set
-//! [`yapfast_core::push_to_talk`]'s atomics from the thread that hears the
+//! [`umbra_core::push_to_talk`]'s atomics from the thread that hears the
 //! key, so the microphone never waits on the window; the others go to the
 //! window's event loop through [`Toggled`].
 use std::{
@@ -18,14 +18,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-#[cfg(windows)]
-use slint::winit_030::winit::event::MouseButton;
-use slint::winit_030::winit::{
-    event::{ElementState, KeyEvent, WindowEvent},
-    keyboard::{Key as LogicalKey, KeyLocation, NamedKey, PhysicalKey},
-    platform::scancode::PhysicalKeyExtScancode,
-};
-use yapfast_core::runtime::BackgroundRuntime;
+use umbra_core::runtime::BackgroundRuntime;
 
 /// The most keys one keybind holds together.
 pub const MOST_KEYS: usize = 4;
@@ -80,22 +73,49 @@ pub struct Key {
 }
 
 impl Key {
-    /// The key a key press names, unless it has no scan code.
-    pub fn recorded(event: &KeyEvent) -> Option<Self> {
-        let scancode = event.physical_key.to_scancode()?;
-        Some(Self {
-            scancode,
-            name: name(event),
-            trigger: trigger(event),
-        })
+    /// Records the primary key of a GPUI `Keystroke`, when a scan code is known.
+    pub fn recorded(keystroke: &gpui::Keystroke) -> Option<Self> {
+        key_from_gpui_name(&keystroke.key)
     }
 
-    /// Mouse 4 or 5 on Windows, which keybinds may hold too.
+    /// Expands a GPUI `Keystroke` (its held modifiers plus primary key) into
+    /// recorded [`Key`] entries so combinations like `Ctrl + Shift + M` record cleanly.
+    pub fn shortcut_from_gpui(keystroke: &gpui::Keystroke) -> Option<Shortcut> {
+        let mut keys = Vec::new();
+        if keystroke.modifiers.control {
+            if let Some(k) = key_from_gpui_name("control") {
+                keys.push(k);
+            }
+        }
+        if keystroke.modifiers.shift {
+            if let Some(k) = key_from_gpui_name("shift") {
+                keys.push(k);
+            }
+        }
+        if keystroke.modifiers.alt {
+            if let Some(k) = key_from_gpui_name("alt") {
+                keys.push(k);
+            }
+        }
+        if keystroke.modifiers.platform {
+            if let Some(k) = key_from_gpui_name("platform") {
+                keys.push(k);
+            }
+        }
+        if let Some(primary) = Self::recorded(keystroke) {
+            keys.push(primary);
+        }
+        Shortcut::new(keys)
+    }
+
+    /// Mouse 4 or 5, which keybinds may hold too.
     #[cfg(windows)]
-    pub fn mouse(button: MouseButton) -> Option<Self> {
+    pub fn mouse(button: gpui::MouseButton) -> Option<Self> {
         let (scancode, name) = match button {
-            MouseButton::Back => (MOUSE_4, "Mouse 4"),
-            MouseButton::Forward => (MOUSE_5, "Mouse 5"),
+            gpui::MouseButton::Navigate(gpui::NavigationDirection::Back) => (MOUSE_4, "Mouse 4"),
+            gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward) => {
+                (MOUSE_5, "Mouse 5")
+            }
             _ => return None,
         };
         Some(Self {
@@ -316,101 +336,115 @@ pub struct Watched {
 /// were other keybinds, so the desktop keeps what it allowed for it.
 pub const TALK_SHORTCUT: &str = "push-to-talk";
 
-/// The key without Shift or Caps Lock, so a letter reads as itself.
-fn unmodified(event: &KeyEvent) -> LogicalKey {
-    #[cfg(any(target_os = "linux", windows))]
-    {
-        use slint::winit_030::winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
-        event.key_without_modifiers()
-    }
-    #[cfg(not(any(target_os = "linux", windows)))]
-    {
-        event.logical_key.clone()
-    }
+/// Maps a GPUI key name (e.g. `"v"`, `"space"`, `"f8"`, `"control"`) to a [`Key`]
+/// using Set-1 scan codes on Windows and evdev scan codes on Linux.
+pub fn key_from_gpui_name(raw_key: &str) -> Option<Key> {
+    let lower = raw_key.to_ascii_lowercase();
+    let (scancode, display, trigger_name) = map_gpui_key(&lower)?;
+    let _ = &trigger_name;
+    Some(Key {
+        scancode,
+        name: display,
+        #[cfg(target_os = "linux")]
+        trigger: trigger_name,
+        #[cfg(not(target_os = "linux"))]
+        trigger: None,
+    })
 }
 
-fn name(event: &KeyEvent) -> String {
-    let side = match event.location {
-        KeyLocation::Left => "Left ",
-        KeyLocation::Right => "Right ",
-        KeyLocation::Numpad => "Numpad ",
-        KeyLocation::Standard => "",
-    };
-    match unmodified(event) {
-        LogicalKey::Character(text) => format!("{side}{}", text.to_uppercase()),
-        LogicalKey::Named(named) => {
-            let named = match named {
-                NamedKey::Control => "Ctrl".to_owned(),
-                NamedKey::Super | NamedKey::Meta => "Super".to_owned(),
-                NamedKey::ArrowUp => "Up".to_owned(),
-                NamedKey::ArrowDown => "Down".to_owned(),
-                NamedKey::ArrowLeft => "Left".to_owned(),
-                NamedKey::ArrowRight => "Right".to_owned(),
-                NamedKey::Space => "Space".to_owned(),
-                named => format!("{named:?}"),
-            };
-            format!("{side}{named}")
+fn map_gpui_key(lower: &str) -> Option<(u32, String, Option<String>)> {
+    // `(gpui_key, windows_set1, linux_evdev, display_name, xkb_trigger)`
+    #[rustfmt::skip]
+    const TABLE: &[(&str, u32, u32, &str, &str)] = &[
+        ("a", 0x1E, 30, "A", "a"),
+        ("b", 0x30, 48, "B", "b"),
+        ("c", 0x2E, 46, "C", "c"),
+        ("d", 0x20, 32, "D", "d"),
+        ("e", 0x12, 18, "E", "e"),
+        ("f", 0x21, 33, "F", "f"),
+        ("g", 0x22, 34, "G", "g"),
+        ("h", 0x23, 35, "H", "h"),
+        ("i", 0x17, 23, "I", "i"),
+        ("j", 0x24, 36, "J", "j"),
+        ("k", 0x25, 37, "K", "k"),
+        ("l", 0x26, 38, "L", "l"),
+        ("m", 0x32, 50, "M", "m"),
+        ("n", 0x31, 49, "N", "n"),
+        ("o", 0x18, 24, "O", "o"),
+        ("p", 0x19, 25, "P", "p"),
+        ("q", 0x10, 16, "Q", "q"),
+        ("r", 0x13, 19, "R", "r"),
+        ("s", 0x1F, 31, "S", "s"),
+        ("t", 0x14, 20, "T", "t"),
+        ("u", 0x16, 22, "U", "u"),
+        ("v", 0x2F, 47, "V", "v"),
+        ("w", 0x11, 17, "W", "w"),
+        ("x", 0x2D, 45, "X", "x"),
+        ("y", 0x15, 21, "Y", "y"),
+        ("z", 0x2C, 44, "Z", "z"),
+        ("1", 0x02, 2, "1", "1"),
+        ("2", 0x03, 3, "2", "2"),
+        ("3", 0x04, 4, "3", "3"),
+        ("4", 0x05, 5, "4", "4"),
+        ("5", 0x06, 6, "5", "5"),
+        ("6", 0x07, 7, "6", "6"),
+        ("7", 0x08, 8, "7", "7"),
+        ("8", 0x09, 9, "8", "8"),
+        ("9", 0x0A, 10, "9", "9"),
+        ("0", 0x0B, 11, "0", "0"),
+        ("-", 0x0C, 12, "-", "minus"),
+        ("=", 0x0D, 13, "=", "equal"),
+        ("[", 0x1A, 26, "[", "bracketleft"),
+        ("]", 0x1B, 27, "]", "bracketright"),
+        ("\\", 0x2B, 43, "\\", "backslash"),
+        (";", 0x27, 39, ";", "semicolon"),
+        ("'", 0x28, 40, "'", "apostrophe"),
+        ("`", 0x29, 41, "`", "grave"),
+        (",", 0x33, 51, ",", "comma"),
+        (".", 0x34, 52, ".", "period"),
+        ("/", 0x35, 53, "/", "slash"),
+        ("space", 0x39, 57, "Space", "space"),
+        ("enter", 0x1C, 28, "Enter", "Return"),
+        ("tab", 0x0F, 15, "Tab", "Tab"),
+        ("backspace", 0x0E, 14, "Backspace", "BackSpace"),
+        ("capslock", 0x3A, 58, "CapsLock", "Caps_Lock"),
+        ("scrolllock", 0x46, 70, "ScrollLock", "Scroll_Lock"),
+        ("numlock", 0x45, 69, "NumLock", "Num_Lock"),
+        ("insert", 0xE052, 110, "Insert", "Insert"),
+        ("delete", 0xE053, 111, "Delete", "Delete"),
+        ("home", 0xE047, 102, "Home", "Home"),
+        ("end", 0xE04F, 107, "End", "End"),
+        ("pageup", 0xE049, 104, "PageUp", "Prior"),
+        ("pagedown", 0xE051, 109, "PageDown", "Next"),
+        ("up", 0xE048, 103, "Up", "Up"),
+        ("down", 0xE050, 108, "Down", "Down"),
+        ("left", 0xE04B, 105, "Left", "Left"),
+        ("right", 0xE04D, 106, "Right", "Right"),
+        ("control", 0x1D, 29, "Left Ctrl", "Control_L"),
+        ("ctrl", 0x1D, 29, "Left Ctrl", "Control_L"),
+        ("shift", 0x2A, 42, "Left Shift", "Shift_L"),
+        ("alt", 0x38, 56, "Left Alt", "Alt_L"),
+        ("platform", 0xE05B, 125, "Left Super", "Super_L"),
+        ("super", 0xE05B, 125, "Left Super", "Super_L"),
+        ("f1", 0x3B, 59, "F1", "F1"),
+        ("f2", 0x3C, 60, "F2", "F2"),
+        ("f3", 0x3D, 61, "F3", "F3"),
+        ("f4", 0x3E, 62, "F4", "F4"),
+        ("f5", 0x3F, 63, "F5", "F5"),
+        ("f6", 0x40, 64, "F6", "F6"),
+        ("f7", 0x41, 65, "F7", "F7"),
+        ("f8", 0x42, 66, "F8", "F8"),
+        ("f9", 0x43, 67, "F9", "F9"),
+        ("f10", 0x44, 68, "F10", "F10"),
+        ("f11", 0x57, 87, "F11", "F11"),
+        ("f12", 0x58, 88, "F12", "F12"),
+    ];
+    for &(key, win_scan, linux_scan, display, trig) in TABLE {
+        if lower == key {
+            let code = if cfg!(windows) { win_scan } else { linux_scan };
+            return Some((code, display.to_owned(), Some(trig.to_owned())));
         }
-        _ => match event.physical_key {
-            PhysicalKey::Code(code) => format!("{code:?}"),
-            PhysicalKey::Unidentified(_) => "Unknown key".to_owned(),
-        },
     }
-}
-
-/// The key's keysym name, as the XDG shortcuts specification writes a
-/// trigger; on Linux, where only the portal needs it.
-#[cfg(target_os = "linux")]
-fn trigger(event: &KeyEvent) -> Option<String> {
-    let right = event.location == KeyLocation::Right;
-    let side =
-        |left: &str, right_name: &str| Some(if right { right_name } else { left }.to_owned());
-    match unmodified(event) {
-        LogicalKey::Character(text) => {
-            let mut chars = text.chars();
-            let (Some(char), None) = (chars.next(), chars.next()) else {
-                return None;
-            };
-            let name = xkeysym::Keysym::from_char(char).name()?;
-            Some(name.strip_prefix("XK_").unwrap_or(name).to_owned())
-        }
-        LogicalKey::Named(named) => match named {
-            NamedKey::Control => side("Control_L", "Control_R"),
-            NamedKey::Shift => side("Shift_L", "Shift_R"),
-            NamedKey::Alt => side("Alt_L", "Alt_R"),
-            NamedKey::Super | NamedKey::Meta => side("Super_L", "Super_R"),
-            NamedKey::AltGraph => Some("ISO_Level3_Shift".to_owned()),
-            NamedKey::CapsLock => Some("Caps_Lock".to_owned()),
-            NamedKey::ScrollLock => Some("Scroll_Lock".to_owned()),
-            NamedKey::NumLock => Some("Num_Lock".to_owned()),
-            NamedKey::PageUp => Some("Prior".to_owned()),
-            NamedKey::PageDown => Some("Next".to_owned()),
-            NamedKey::Space => Some("space".to_owned()),
-            NamedKey::Enter => Some("Return".to_owned()),
-            NamedKey::Backspace => Some("BackSpace".to_owned()),
-            NamedKey::ArrowUp => Some("Up".to_owned()),
-            NamedKey::ArrowDown => Some("Down".to_owned()),
-            NamedKey::ArrowLeft => Some("Left".to_owned()),
-            NamedKey::ArrowRight => Some("Right".to_owned()),
-            NamedKey::Tab
-            | NamedKey::Insert
-            | NamedKey::Delete
-            | NamedKey::Home
-            | NamedKey::End
-            | NamedKey::Pause => Some(format!("{named:?}")),
-            NamedKey::ContextMenu => Some("Menu".to_owned()),
-            named => {
-                let name = format!("{named:?}");
-                // F1 to F35 are their own keysyms.
-                (name.starts_with('F') && name[1..].parse::<u8>().is_ok()).then_some(name)
-            }
-        },
-        _ => None,
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn trigger(_event: &KeyEvent) -> Option<String> {
     None
 }
 
@@ -477,8 +511,8 @@ impl Sink {
     fn act(&self, action: Action, down: bool) {
         match action {
             Action::Unassigned => {}
-            Action::PushToTalk => yapfast_core::push_to_talk::hold(down),
-            Action::PushToMute => yapfast_core::push_to_talk::hold_mute(down),
+            Action::PushToTalk => umbra_core::push_to_talk::hold(down),
+            Action::PushToMute => umbra_core::push_to_talk::hold_mute(down),
             toggles if down => (self.toggled)(toggles),
             _ => {}
         }
@@ -794,46 +828,62 @@ static FOCUSED_ON: AtomicBool = AtomicBool::new(false);
 /// The window's latest key press holds a push-to-talk keybind.
 static PRESSED_TALK_KEY: AtomicBool = AtomicBool::new(false);
 
-/// Whether the key press Slint is handling is a push-to-talk key, which
+/// Whether the key press being handled is a push-to-talk key, which
 /// shouldn't also type into the composer.
 pub fn pressed_talk_key() -> bool {
     PRESSED_TALK_KEY.load(Ordering::Relaxed)
 }
 
-/// Runs keybinds from the window's own events while no global keys work.
-/// Losing the focus lets them go, as their keys' release won't come.
-pub fn window_event(event: &WindowEvent) {
-    if let WindowEvent::KeyboardInput { event, .. } = event
-        && event.state == ElementState::Pressed
-    {
-        let code = event.physical_key.to_scancode();
+/// Runs keybinds from GPUI's key events while no global keys work.
+pub fn handle_gpui_key(keystroke: &gpui::Keystroke, down: bool) {
+    let key = Key::recorded(keystroke);
+    if down {
         PRESSED_TALK_KEY.store(
-            code.is_some_and(|code| TALK_CODES.with_borrow(|codes| codes.contains(&code))),
+            key.as_ref()
+                .is_some_and(|k| TALK_CODES.with_borrow(|codes| codes.contains(&k.scancode))),
             Ordering::Relaxed,
         );
     }
     if !FOCUSED_ON.load(Ordering::Relaxed) {
         return;
     }
+    let Some(key) = key else { return };
     FOCUSED.with_borrow_mut(|focused| {
         let Some((matcher, sink)) = focused.as_mut() else {
             return;
         };
         let out = &mut |action, down| sink.act(action, down);
-        match event {
-            WindowEvent::KeyboardInput { event, .. } => {
-                if let Some(code) = event.physical_key.to_scancode() {
-                    matcher.key(code, event.state == ElementState::Pressed, out);
-                }
-            }
-            #[cfg(windows)]
-            WindowEvent::MouseInput { state, button, .. } => {
-                if let Some(key) = Key::mouse(*button) {
-                    matcher.key(key.scancode, *state == ElementState::Pressed, out);
-                }
-            }
-            WindowEvent::Focused(false) => matcher.release_all(out),
-            _ => {}
+        matcher.key(key.scancode, down, out);
+    });
+}
+
+/// Runs mouse side-button keybinds from GPUI while no global keys work.
+#[cfg(windows)]
+pub fn handle_gpui_mouse(button: gpui::MouseButton, down: bool) {
+    if !FOCUSED_ON.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(key) = Key::mouse(button) else {
+        return;
+    };
+    FOCUSED.with_borrow_mut(|focused| {
+        let Some((matcher, sink)) = focused.as_mut() else {
+            return;
+        };
+        let out = &mut |action, down| sink.act(action, down);
+        matcher.key(key.scancode, down, out);
+    });
+}
+
+/// Releases any held focused-window keybinds when the window loses focus.
+pub fn handle_window_blur() {
+    PRESSED_TALK_KEY.store(false, Ordering::Relaxed);
+    if !FOCUSED_ON.load(Ordering::Relaxed) {
+        return;
+    }
+    FOCUSED.with_borrow_mut(|focused| {
+        if let Some((matcher, sink)) = focused.as_mut() {
+            matcher.release_all(&mut |action, down| sink.act(action, down));
         }
     });
 }
@@ -932,8 +982,8 @@ impl Drop for Watcher {
         }
         TALK_CODES.take();
         PRESSED_TALK_KEY.store(false, Ordering::Relaxed);
-        yapfast_core::push_to_talk::hold(false);
-        yapfast_core::push_to_talk::hold_mute(false);
+        umbra_core::push_to_talk::hold(false);
+        umbra_core::push_to_talk::hold_mute(false);
     }
 }
 
@@ -958,7 +1008,7 @@ mod linux {
         },
         rust_connection::RustConnection,
     };
-    use yapfast_core::runtime::{BackgroundRuntime, BackgroundTask};
+    use umbra_core::runtime::{BackgroundRuntime, BackgroundTask};
     use zbus::{
         Connection, MessageStream,
         zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value},
@@ -1321,7 +1371,7 @@ mod linux {
         /// Waits up to two seconds for push to talk to be `held` or not.
         fn wait_held(held: bool) {
             let until = Instant::now() + Duration::from_secs(2);
-            while yapfast_core::push_to_talk::held() != held {
+            while umbra_core::push_to_talk::held() != held {
                 assert!(Instant::now() < until, "the key wasn't held: {held}");
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -1378,7 +1428,7 @@ mod linux {
             // Another key leaves it alone.
             xdotool(&["key", "b"]);
             std::thread::sleep(Duration::from_millis(100));
-            assert!(!yapfast_core::push_to_talk::held());
+            assert!(!umbra_core::push_to_talk::held());
             // The right Ctrl holds the combination as well as the left.
             xdotool(&["key", "Control_R+m"]);
             xdotool(&["key", "m"]);
@@ -1553,7 +1603,7 @@ mod linux {
             let _task =
                 runtime.spawn(async move { portal(wanted, &mut matcher, &sink, &report).await });
             let until = Instant::now() + Duration::from_secs(5);
-            while !yapfast_core::push_to_talk::held() {
+            while !umbra_core::push_to_talk::held() {
                 assert!(
                     Instant::now() < until,
                     "the shortcut wasn't held: {:?}",
@@ -1599,9 +1649,6 @@ mod linux {
 mod windows {
     use std::{cell::RefCell, collections::HashMap, ptr, sync::mpsc};
 
-    use slint::winit_030::winit::{
-        keyboard::PhysicalKey, platform::scancode::PhysicalKeyExtScancode,
-    };
     use windows_sys::Win32::{
         Foundation::{LPARAM, LRESULT, WPARAM},
         System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
@@ -1758,11 +1805,9 @@ mod windows {
         }
     }
 
-    /// The key as winit names it, which is how settings recorded it: a scan
-    /// code of 0, as keyboard software and remappers send, comes from the
-    /// virtual key in the focused window's layout, and the code goes
-    /// through winit's own mapping, as the window's key events do. None for
-    /// a key Windows makes up, such as the Left Ctrl that AltGr sends.
+    /// Converts a low-level hook scan code / virtual key into Set-1 scan code
+    /// matching our recorded keys (`0xE000` flag for extended keys). Returns
+    /// `None` for synthetic events such as Left Ctrl emitted for AltGr.
     fn code(key: &KBDLLHOOKSTRUCT) -> Option<u32> {
         if key.scanCode > 0xFF {
             return None;
@@ -1779,11 +1824,7 @@ mod windows {
         } else {
             key.scanCode
         };
-        (scancode != 0).then(|| {
-            PhysicalKey::from_scancode(scancode)
-                .to_scancode()
-                .unwrap_or(scancode)
-        })
+        (scancode != 0).then_some(scancode)
     }
 
     /// Whether Windows has `code` down now, by the virtual key it last went
@@ -2063,7 +2104,7 @@ mod windows {
 
         fn wait_held(held: bool) {
             let until = Instant::now() + Duration::from_secs(2);
-            while yapfast_core::push_to_talk::held() != held {
+            while umbra_core::push_to_talk::held() != held {
                 assert!(Instant::now() < until, "the key wasn't held: {held}");
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -2089,11 +2130,19 @@ mod windows {
 
         #[test]
         fn the_window_records_mouse_4_and_5() {
-            use slint::winit_030::winit::event::MouseButton;
+            use gpui::{MouseButton, NavigationDirection};
 
             for (button, name, scancode) in [
-                (MouseButton::Back, "Mouse 4", MOUSE_4),
-                (MouseButton::Forward, "Mouse 5", MOUSE_5),
+                (
+                    MouseButton::Navigate(NavigationDirection::Back),
+                    "Mouse 4",
+                    MOUSE_4,
+                ),
+                (
+                    MouseButton::Navigate(NavigationDirection::Forward),
+                    "Mouse 5",
+                    MOUSE_5,
+                ),
             ] {
                 let key = Key::mouse(button).expect("a side button should be recordable");
                 assert_eq!(key.scancode, scancode);
@@ -2117,18 +2166,18 @@ mod windows {
                 Matcher::new(&[watched(Action::PushToTalk, &[0x2F])]),
                 sink().0,
             ); // V
-            yapfast_core::push_to_talk::hold(false);
+            umbra_core::push_to_talk::hold(false);
             key(WM_KEYDOWN, 0, 0x56, LLKHF_INJECTED); // VK_V
-            assert!(yapfast_core::push_to_talk::held());
+            assert!(umbra_core::push_to_talk::held());
             key(WM_KEYUP, 0, 0x56, LLKHF_INJECTED);
-            assert!(!yapfast_core::push_to_talk::held());
+            assert!(!umbra_core::push_to_talk::held());
             // The made-up Left Ctrl of AltGr holds nothing.
             hooked_here(
                 Matcher::new(&[watched(Action::PushToTalk, &[0x1D])]),
                 sink().0,
             );
             key(WM_KEYDOWN, 0x21D, 0xA2, 0);
-            assert!(!yapfast_core::push_to_talk::held());
+            assert!(!umbra_core::push_to_talk::held());
             HOOKED.take();
         }
 
@@ -2141,14 +2190,14 @@ mod windows {
                 Matcher::new(&[watched(Action::PushToTalk, &[0xE01D])]),
                 sink().0,
             ); // Right Ctrl
-            yapfast_core::push_to_talk::hold(false);
+            umbra_core::push_to_talk::hold(false);
             key(WM_KEYDOWN, 0x1D, 0xA2, 0);
-            assert!(!yapfast_core::push_to_talk::held(), "Left Ctrl");
+            assert!(!umbra_core::push_to_talk::held(), "Left Ctrl");
             key(WM_KEYUP, 0x1D, 0xA2, 0);
             key(WM_KEYDOWN, 0x1D, 0xA3, LLKHF_EXTENDED);
-            assert!(yapfast_core::push_to_talk::held());
+            assert!(umbra_core::push_to_talk::held());
             key(WM_KEYUP, 0x1D, 0xA3, LLKHF_EXTENDED);
-            assert!(!yapfast_core::push_to_talk::held());
+            assert!(!umbra_core::push_to_talk::held());
             HOOKED.take();
         }
 
@@ -2172,28 +2221,28 @@ mod windows {
                 }
             }
 
-            yapfast_core::push_to_talk::hold(false);
+            umbra_core::push_to_talk::hold(false);
             hooked_here(
                 Matcher::new(&[watched(Action::PushToTalk, &[MOUSE_4])]),
                 sink().0,
             );
             event(WM_XBUTTONDOWN, XBUTTON2);
-            assert!(!yapfast_core::push_to_talk::held());
+            assert!(!umbra_core::push_to_talk::held());
             event(WM_XBUTTONDOWN, XBUTTON1);
-            assert!(yapfast_core::push_to_talk::held());
+            assert!(umbra_core::push_to_talk::held());
             event(WM_XBUTTONUP, XBUTTON2);
-            assert!(yapfast_core::push_to_talk::held());
+            assert!(umbra_core::push_to_talk::held());
             event(WM_XBUTTONUP, XBUTTON1);
-            assert!(!yapfast_core::push_to_talk::held());
+            assert!(!umbra_core::push_to_talk::held());
 
             hooked_here(
                 Matcher::new(&[watched(Action::PushToTalk, &[MOUSE_5])]),
                 sink().0,
             );
             event(WM_XBUTTONDOWN, XBUTTON2);
-            assert!(yapfast_core::push_to_talk::held());
+            assert!(umbra_core::push_to_talk::held());
             event(WM_XBUTTONUP, XBUTTON2);
-            assert!(!yapfast_core::push_to_talk::held());
+            assert!(!umbra_core::push_to_talk::held());
             HOOKED.take();
         }
 
@@ -2218,7 +2267,7 @@ mod windows {
             send_mouse(XBUTTON2, false);
             send_mouse(XBUTTON2, true);
             std::thread::sleep(Duration::from_millis(100));
-            assert!(!yapfast_core::push_to_talk::held());
+            assert!(!umbra_core::push_to_talk::held());
             drop(hook);
         }
 
@@ -2248,7 +2297,7 @@ mod windows {
             send(0x30, false); // B
             send(0x30, true);
             std::thread::sleep(Duration::from_millis(100));
-            assert!(!yapfast_core::push_to_talk::held());
+            assert!(!umbra_core::push_to_talk::held());
             send(0x1D, false);
             send(0x32, false);
             send(0x32, false); // a repeat

@@ -3,7 +3,10 @@
 //! and a notification-area icon on Windows. Clicking it opens the window; its
 //! menu opens Yapfast, leaves a call and quits.
 
-use std::cell::Cell;
+use std::{cell::Cell, sync::Arc};
+
+/// Callback invoked when a tray menu item or click chooses an action.
+pub type ChosenCallback = Arc<dyn Fn(Choice) + Send + Sync>;
 
 /// The xdg-activation token of the tray click or Open Yapfast that is
 /// opening the window, which lets a Wayland window come to the front.
@@ -25,7 +28,7 @@ pub fn take_activation_token() -> Option<String> {
     }
 }
 
-/// What the tray asks for, or says. Each runs on Slint's event loop.
+/// What the tray asks for, or says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Open,
@@ -50,9 +53,10 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// Puts Yapfast's icon in the tray. `chosen` runs on Slint's event loop with
-    /// what the person picked. `None` where there's no tray to use.
-    pub fn start(chosen: fn(Choice)) -> Option<Self> {
+    /// Puts Yapfast's icon in the tray. `chosen` runs with what the person picked.
+    /// Returns `None` where there's no tray to use.
+    pub fn start(chosen: impl Fn(Choice) + Send + Sync + 'static) -> Option<Self> {
+        let chosen: ChosenCallback = Arc::new(chosen);
         let platform = platform::Tray::start(chosen)?;
         Some(Self {
             platform,
@@ -74,28 +78,164 @@ impl Tray {
     }
 }
 
-/// Yapfast's logo in Yap's marigold, `size` pixels square, with a red dot for
-/// unread messages cut into its corner.
-fn logo(size: u32, unread: bool) -> Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>> {
-    let mut svg = include_str!("../ui/icons/logo.svg")
-        .replacen(
-            r#"width="24" height="24""#,
-            &format!(r#"width="{size}" height="{size}""#),
-            1,
-        )
-        .replacen(r##"fill="#fff" mask"##, r##"fill="#ffbf47" mask"##, 1);
-    if unread {
-        svg = svg
-            .replacen("</mask>", r#"<circle cx="74" cy="74" r="21" /></mask>"#, 1)
-            .replacen(
-                "</svg>",
-                r##"<circle cx="74" cy="74" r="15" fill="#f0545e" /></svg>"##,
-                1,
-            );
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RgbaPixel {
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+}
+
+struct LogoPixels {
+    width: u32,
+    height: u32,
+    pixels: Vec<RgbaPixel>,
+}
+
+impl LogoPixels {
+    fn width(&self) -> u32 {
+        self.width
     }
-    slint::Image::load_from_svg_data(svg.as_bytes())
-        .ok()?
-        .to_rgba8()
+
+    fn height(&self) -> u32 {
+        self.height
+    }
+
+    fn as_slice(&self) -> &[RgbaPixel] {
+        &self.pixels
+    }
+}
+
+/// Exact vertices of Yapfast's burst polygon in `ui/icons/logo.svg` (`viewBox="12 12 78 78"`).
+const BURST_POLY: [(f32, f32); 19] = [
+    (50.0, 14.0),
+    (58.0, 27.0),
+    (73.0, 19.0),
+    (72.0, 35.0),
+    (88.0, 38.0),
+    (77.0, 50.0),
+    (87.0, 62.0),
+    (71.0, 64.0),
+    (69.0, 78.0),
+    (56.0, 71.0),
+    (38.0, 88.0),
+    (40.0, 71.0),
+    (26.0, 74.0),
+    (30.0, 60.0),
+    (14.0, 52.0),
+    (27.0, 43.0),
+    (18.0, 29.0),
+    (35.0, 31.0),
+    (37.0, 17.0),
+];
+
+fn point_in_polygon(px: f32, py: f32, poly: &[(f32, f32)]) -> bool {
+    let mut inside = false;
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let (xi, yi) = poly[i];
+        let (xj, yj) = poly[j];
+        let intersect = ((yi > py) != (yj > py))
+            && (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
+        if intersect {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+fn dist_sq_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = bx - ax;
+    let dy = by - ay;
+    let len_sq = dx * dx + dy * dy;
+    if len_sq == 0.0 {
+        return (px - ax) * (px - ax) + (py - ay) * (py - ay);
+    }
+    let t = (((px - ax) * dx + (py - ay) * dy) / len_sq).clamp(0.0, 1.0);
+    let cx = ax + t * dx;
+    let cy = ay + t * dy;
+    (px - cx) * (px - cx) + (py - cy) * (py - cy)
+}
+
+fn in_burst_outline(vx: f32, vy: f32) -> bool {
+    if point_in_polygon(vx, vy, &BURST_POLY) {
+        return true;
+    }
+    // `stroke-width="3" stroke-linejoin="round"` => radius 1.5 around every edge.
+    let r_sq = 1.5_f32 * 1.5_f32;
+    for i in 0..BURST_POLY.len() {
+        let (ax, ay) = BURST_POLY[i];
+        let (bx, by) = BURST_POLY[(i + 1) % BURST_POLY.len()];
+        if dist_sq_segment(vx, vy, ax, ay, bx, by) <= r_sq {
+            return true;
+        }
+    }
+    false
+}
+
+fn in_circle(vx: f32, vy: f32, cx: f32, cy: f32, r: f32) -> bool {
+    let dx = vx - cx;
+    let dy = vy - cy;
+    dx * dx + dy * dy <= r * r
+}
+
+/// Yapfast's logo in Yap's marigold (`#ffbf47`), `size` pixels square, with a
+/// red dot (`#f0545e`) for unread messages cut into its corner.
+fn logo(size: u32, unread: bool) -> Option<LogoPixels> {
+    if size == 0 {
+        return None;
+    }
+    const SUB: usize = 4;
+    let inv = 1.0 / (SUB * SUB) as f32;
+    let mut pixels = Vec::with_capacity((size * size) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let mut marigold = 0usize;
+            let mut red = 0usize;
+            for sy in 0..SUB {
+                let fy = y as f32 + (sy as f32 + 0.5) / SUB as f32;
+                let vy = 12.0 + (fy / size as f32) * 78.0;
+                for sx in 0..SUB {
+                    let fx = x as f32 + (sx as f32 + 0.5) / SUB as f32;
+                    let vx = 12.0 + (fx / size as f32) * 78.0;
+                    if unread && in_circle(vx, vy, 74.0, 74.0, 15.0) {
+                        red += 1;
+                    } else if !(unread && in_circle(vx, vy, 74.0, 74.0, 21.0))
+                        && in_burst_outline(vx, vy)
+                        && !in_circle(vx, vy, 38.0, 51.0, 5.0)
+                        && !in_circle(vx, vy, 51.0, 51.0, 5.0)
+                        && !in_circle(vx, vy, 64.0, 51.0, 5.0)
+                    {
+                        marigold += 1;
+                    }
+                }
+            }
+            let total = marigold + red;
+            if total == 0 {
+                pixels.push(RgbaPixel {
+                    r: 0,
+                    g: 0,
+                    b: 0,
+                    a: 0,
+                });
+            } else {
+                let mw = marigold as f32;
+                let rw = red as f32;
+                let denom = total as f32;
+                let r = ((0xff as f32 * mw + 0xf0 as f32 * rw) / denom).round() as u8;
+                let g = ((0xbf as f32 * mw + 0x54 as f32 * rw) / denom).round() as u8;
+                let b = ((0x47 as f32 * mw + 0x5e as f32 * rw) / denom).round() as u8;
+                let a = (total as f32 * inv * 255.0).round() as u8;
+                pixels.push(RgbaPixel { r, g, b, a });
+            }
+        }
+    }
+    Some(LogoPixels {
+        width: size,
+        height: size,
+        pixels,
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -115,7 +255,7 @@ mod linux {
 
     use ksni::{MenuItem, menu::StandardItem};
 
-    use super::{Choice, Shown};
+    use super::{Choice, ChosenCallback, Shown};
 
     /// The tray's sizes of the icon; the tray scales the nearest.
     const SIZES: [u32; 2] = [32, 64];
@@ -127,7 +267,7 @@ mod linux {
     }
 
     impl Tray {
-        pub fn start(chosen: fn(Choice)) -> Option<Self> {
+        pub fn start(chosen: ChosenCallback) -> Option<Self> {
             let icons = |unread| {
                 SIZES
                     .iter()
@@ -175,10 +315,8 @@ mod linux {
     fn run(item: Item, shown: mpsc::Receiver<Shown>) {
         use ksni::blocking::TrayMethods;
         let online = item.online.clone();
-        let chosen = item.chosen;
-        // Until registering says otherwise; it reports a missing watcher.
+        let chosen = item.chosen.clone();
         online.store(true, Ordering::Relaxed);
-        // A tray that starts after Yapfast, or comes back, still gets the icon.
         let handle = match item.assume_sni_available(true).spawn() {
             Ok(handle) => handle,
             Err(error) => {
@@ -189,7 +327,7 @@ mod linux {
         };
         if online.load(Ordering::Relaxed) {
             tracing::info!("tray icon shown");
-            choose(chosen, Choice::Available);
+            choose(&chosen, Choice::Available);
         }
         for shown in shown {
             handle.update(|item| item.shown = shown);
@@ -201,21 +339,18 @@ mod linux {
         shown: Shown,
         /// The icon without the unread dot, and with it.
         icons: [Vec<ksni::Icon>; 2],
-        chosen: fn(Choice),
+        chosen: ChosenCallback,
         online: Arc<AtomicBool>,
     }
 
-    fn choose(chosen: fn(Choice), choice: Choice) {
-        // KDE Plasma sends a click on the icon or a menu item its
-        // xdg-activation token just before the click, and ksni hands it to
-        // the click. Most other trays, such as Waybar, send none.
+    fn choose(chosen: &ChosenCallback, choice: Choice) {
         if choice == Choice::Open {
             *super::TOKEN
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) =
                 ksni::current_xdg_activation_token();
         }
-        let _ = slint::invoke_from_event_loop(move || chosen(choice));
+        (chosen)(choice);
     }
 
     impl ksni::Tray for Item {
@@ -224,7 +359,7 @@ mod linux {
         }
 
         fn title(&self) -> String {
-            "Yapfast".into()
+            "Umbra".into()
         }
 
         fn category(&self) -> ksni::Category {
@@ -237,7 +372,7 @@ mod linux {
 
         fn tool_tip(&self) -> ksni::ToolTip {
             ksni::ToolTip {
-                title: "Yapfast".into(),
+                title: "Umbra".into(),
                 description: if self.shown.unread {
                     "Unread messages".into()
                 } else {
@@ -248,19 +383,19 @@ mod linux {
         }
 
         fn activate(&mut self, _x: i32, _y: i32) {
-            choose(self.chosen, Choice::Open);
+            choose(&self.chosen, Choice::Open);
         }
 
         fn menu(&self) -> Vec<MenuItem<Self>> {
             let item = |label: &str, choice| {
                 StandardItem {
                     label: label.into(),
-                    activate: Box::new(move |item: &mut Self| choose(item.chosen, choice)),
+                    activate: Box::new(move |item: &mut Self| choose(&item.chosen, choice)),
                     ..Default::default()
                 }
                 .into()
             };
-            let mut menu = vec![item("Open Yapfast", Choice::Open)];
+            let mut menu = vec![item("Open Umbra", Choice::Open)];
             if self.shown.call {
                 menu.push(item("Disconnect", Choice::Disconnect));
             }
@@ -272,14 +407,13 @@ mod linux {
         fn watcher_online(&self) {
             tracing::info!("tray icon shown");
             self.online.store(true, Ordering::Relaxed);
-            choose(self.chosen, Choice::Available);
+            choose(&self.chosen, Choice::Available);
         }
 
         fn watcher_offline(&self, reason: ksni::OfflineReason) -> bool {
             tracing::info!(?reason, "no tray to show the icon");
             self.online.store(false, Ordering::Relaxed);
-            choose(self.chosen, Choice::Available);
-            // Wait for it to come back.
+            choose(&self.chosen, Choice::Available);
             true
         }
     }
@@ -311,7 +445,7 @@ mod windows {
         w,
     };
 
-    use super::{Choice, Shown};
+    use super::{Choice, ChosenCallback, Shown};
 
     /// The message the icon sends the hidden window with what happened to it.
     const ICON_MESSAGE: u32 = WM_APP + 1;
@@ -323,8 +457,6 @@ mod windows {
     const QUIT: usize = 3;
 
     thread_local! {
-        /// What the hidden window's procedure needs: the tray runs on the UI
-        /// thread, whose message loop winit runs.
         static ICON: RefCell<Option<Icon>> = const { RefCell::new(None) };
         static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
     }
@@ -336,7 +468,7 @@ mod windows {
         /// Without the unread dot, and with it.
         icons: [HICON; 2],
         shown: Shown,
-        chosen: fn(Choice),
+        chosen: ChosenCallback,
     }
 
     pub struct Tray {
@@ -344,7 +476,7 @@ mod windows {
     }
 
     impl Tray {
-        pub fn start(chosen: fn(Choice)) -> Option<Self> {
+        pub fn start(chosen: ChosenCallback) -> Option<Self> {
             // SAFETY: plain Win32 calls on the UI thread; every pointer passed
             // lives across the call, and the window and icons are released in
             // `drop`.
@@ -353,7 +485,7 @@ mod windows {
                 let class = WNDCLASSW {
                     lpfnWndProc: Some(procedure),
                     hInstance: instance,
-                    lpszClassName: w!("YapfastTray"),
+                    lpszClassName: w!("UmbraTray"),
                     ..std::mem::zeroed()
                 };
                 RegisterClassW(&class);
@@ -361,8 +493,8 @@ mod windows {
                 // which wouldn't hear that Explorer restarted.
                 let window = CreateWindowExW(
                     0,
-                    w!("YapfastTray"),
-                    w!("Yapfast"),
+                    w!("UmbraTray"),
+                    w!("Umbra"),
                     WS_OVERLAPPED,
                     0,
                     0,
@@ -389,12 +521,12 @@ mod windows {
                     hIcon: icons[0],
                     ..std::mem::zeroed()
                 };
-                for (place, unit) in data.szTip.iter_mut().zip("Yapfast".encode_utf16()) {
+                for (place, unit) in data.szTip.iter_mut().zip("Umbra".encode_utf16()) {
                     *place = unit;
                 }
                 let added = notify(NIM_ADD, &data);
                 if !added {
-                    tracing::info!("no notification area; closing the window quits Yapfast");
+                    tracing::info!("no notification area; closing the window quits Umbra");
                 }
                 ICON.set(Some(Icon {
                     data,
@@ -438,8 +570,6 @@ mod windows {
         }
     }
 
-    /// Tells the notification area about the icon. Not while `ICON` is
-    /// borrowed: waiting on Explorer, the thread can run the window procedure.
     fn notify(message: NOTIFY_ICON_MESSAGE, data: &NOTIFYICONDATAW) -> bool {
         // SAFETY: the data names this tray's live window and icon.
         unsafe { Shell_NotifyIconW(message, data) != 0 }
@@ -504,9 +634,9 @@ mod windows {
     }
 
     fn choose(choice: Choice) {
-        if let Some(chosen) = ICON.with_borrow(|icon| icon.as_ref().map(|icon| icon.chosen)) {
-            // Not from inside the window procedure, which the menu's own loop runs.
-            let _ = slint::invoke_from_event_loop(move || chosen(choice));
+        if let Some(chosen) = ICON.with_borrow(|icon| icon.as_ref().map(|icon| icon.chosen.clone()))
+        {
+            chosen(choice);
         }
     }
 
@@ -517,7 +647,7 @@ mod windows {
         // this thread.
         let picked = unsafe {
             let menu = CreatePopupMenu();
-            AppendMenuW(menu, MF_STRING, OPEN, w!("Open Yapfast"));
+            AppendMenuW(menu, MF_STRING, OPEN, w!("Open Umbra"));
             if call {
                 AppendMenuW(menu, MF_STRING, DISCONNECT, w!("Disconnect"));
             }
@@ -552,12 +682,12 @@ mod windows {
 
 #[cfg(not(any(target_os = "linux", windows)))]
 mod none {
-    use super::{Choice, Shown};
+    use super::{Choice, ChosenCallback, Shown};
 
     pub struct Tray;
 
     impl Tray {
-        pub fn start(_: fn(Choice)) -> Option<Self> {
+        pub fn start(_: ChosenCallback) -> Option<Self> {
             None
         }
 
@@ -571,17 +701,17 @@ mod none {
 
 #[cfg(test)]
 mod tests {
+    use super::RgbaPixel;
+
     #[test]
     fn the_logo_is_marigold_and_unread_adds_a_red_dot() {
         let plain = super::logo(32, false).unwrap();
         let unread = super::logo(32, true).unwrap();
         assert_eq!((plain.width(), plain.height()), (32, 32));
-        let marigold = |pixel: &slint::Rgba8Pixel| {
-            pixel.a == 255 && (pixel.r, pixel.g, pixel.b) == (0xff, 0xbf, 0x47)
-        };
-        let red = |pixel: &slint::Rgba8Pixel| {
-            pixel.a == 255 && (pixel.r, pixel.g, pixel.b) == (0xf0, 0x54, 0x5e)
-        };
+        let marigold =
+            |pixel: &RgbaPixel| pixel.a == 255 && (pixel.r, pixel.g, pixel.b) == (0xff, 0xbf, 0x47);
+        let red =
+            |pixel: &RgbaPixel| pixel.a == 255 && (pixel.r, pixel.g, pixel.b) == (0xf0, 0x54, 0x5e);
         assert!(plain.as_slice().iter().any(marigold));
         assert!(!plain.as_slice().iter().any(red));
         assert!(unread.as_slice().iter().any(marigold));

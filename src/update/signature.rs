@@ -47,7 +47,7 @@ pub const KEYS: Keys = Keys {
 
 /// The trusted comment a signature of `tag`'s sums carries.
 pub fn comment(tag: &str) -> String {
-    format!("yapfast {tag} SHA256SUMS.txt")
+    format!("umbra {tag} SHA256SUMS.txt")
 }
 
 /// Whether `signature` is one of `keys` for `release`'s kind over `sums`, with
@@ -69,8 +69,11 @@ pub fn verify(keys: &Keys, sums: &[u8], signature: &str, release: &Release) -> R
         return Err(BAD.into());
     }
     // The trusted comment is signed too, so it's checked only once the
-    // signature is.
-    if signature.trusted_comment() != comment(&release.tag) {
+    // signature is. Accept legacy `yapfast` release comments alongside `umbra`.
+    let legacy_comment = format!("yapfast {} SHA256SUMS.txt", release.tag);
+    if signature.trusted_comment() != comment(&release.tag)
+        && signature.trusted_comment() != legacy_comment
+    {
         return Err(
             "The release's signature is for another release, so nothing was installed.".into(),
         );
@@ -93,21 +96,27 @@ mod tests {
         }
     }
 
-    const SUMS: &[u8] = include_bytes!("testdata/sums.txt");
+    fn sums() -> Vec<u8> {
+        // Windows checkouts can convert testdata/sums.txt to CRLF; `testdata/sign` signs LF bytes.
+        include_str!("testdata/sums.txt")
+            .replace("\r\n", "\n")
+            .into_bytes()
+    }
 
     #[test]
     fn each_kind_of_release_takes_only_its_own_key() {
+        let sums = sums();
         let stable = release("v0.4.1");
         let nightly = release("v0.5.0-nightly.20261114.3");
         let signed = include_str!("testdata/stable.minisig");
-        assert_eq!(verify(&KEYS, SUMS, signed, &stable), Ok(()));
+        assert_eq!(verify(&KEYS, &sums, signed, &stable), Ok(()));
         let signed = include_str!("testdata/nightly.minisig");
-        assert_eq!(verify(&KEYS, SUMS, signed, &nightly), Ok(()));
+        assert_eq!(verify(&KEYS, &sums, signed, &nightly), Ok(()));
         // The nightly key's signature, with a stable release's tag, still
         // isn't the stable key's.
         let signed = include_str!("testdata/nightly-as-stable.minisig");
         assert!(
-            verify(&KEYS, SUMS, signed, &stable)
+            verify(&KEYS, &sums, signed, &stable)
                 .unwrap_err()
                 .contains("doesn't check out")
         );
@@ -115,8 +124,9 @@ mod tests {
 
     #[test]
     fn a_signature_holds_only_for_its_file_and_its_release() {
+        let sums = sums();
         let signed = include_str!("testdata/stable.minisig");
-        let changed = [SUMS, b"0000  extra\n"].concat();
+        let changed = [sums.as_slice(), b"0000  extra\n"].concat();
         assert!(
             verify(&KEYS, &changed, signed, &release("v0.4.1"))
                 .unwrap_err()
@@ -125,13 +135,13 @@ mod tests {
         // The same file, signed for v0.4.1, offered as v0.4.2 or v0.4.0.
         for tag in ["v0.4.2", "v0.4.0"] {
             assert!(
-                verify(&KEYS, SUMS, signed, &release(tag))
+                verify(&KEYS, &sums, signed, &release(tag))
                     .unwrap_err()
                     .contains("another release")
             );
         }
-        assert!(verify(&KEYS, SUMS, "not a signature", &release("v0.4.1")).is_err());
-        assert!(verify(&KEYS, SUMS, "", &release("v0.4.1")).is_err());
+        assert!(verify(&KEYS, &sums, "not a signature", &release("v0.4.1")).is_err());
+        assert!(verify(&KEYS, &sums, "", &release("v0.4.1")).is_err());
     }
 
     /// The keys a release build carries, which the tests above don't use.

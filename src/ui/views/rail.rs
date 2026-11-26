@@ -1,0 +1,503 @@
+//! 72px left-edge Coordinator / Server rail (`palette.rail`).
+//! Top button = Direct Messages (2-member chats); middle = Coordinators (`staircase:coord:<pk>`);
+//! bottom = Join / Create (`+`) and Inbox & Invitations.
+//! All rail tiles share original Yapfast's consistent 12px squircle geometry (`42x42` inside `48px` rows).
+
+use anthos_icons::{Icon, Lucide};
+use anthos_scroll::SmoothScrollViewport;
+use anthos_ui::{ContextMenu, DropdownMenuItem, Separator};
+use gpui::{
+    App, Entity, MouseButton, SharedString, Window, div, prelude::*, px,
+};
+use umbra_core::application::{Action, Navigation};
+
+use crate::ui::{
+    store::{JoinTab, SettingsSection, UmbraStore},
+    theme::UmbraPalette,
+    views::common::{attach_tooltip, copy_with_toast, render_avatar, unread_pill},
+};
+
+pub fn render_rail(
+    store: &Entity<UmbraStore>,
+    _window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+
+    let (
+        scroll_state,
+        nav_is_dm,
+        selected_server,
+        dm_unread,
+        dm_mentions,
+        servers_snapshot,
+        inbox_count,
+        inbox_open,
+    ) = {
+        let s = store.read(cx);
+        let nav_is_dm = matches!(s.app.state.navigation, Navigation::DirectMessages);
+        let selected_server = match &s.app.state.navigation {
+            Navigation::Server(id) => Some(id.clone()),
+            Navigation::DirectMessages => None,
+        };
+        let dm_unread: u64 = s
+            .app
+            .state
+            .rooms
+            .iter()
+            .filter(|r| r.direct)
+            .map(|r| r.unread)
+            .sum();
+        let dm_mentions: u64 = s
+            .app
+            .state
+            .rooms
+            .iter()
+            .filter(|r| r.direct)
+            .map(|r| r.mentions)
+            .sum();
+
+        let pictures = &s.app.state.pictures;
+        let servers_snapshot: Vec<_> = s
+            .app
+            .state
+            .servers
+            .iter()
+            .enumerate()
+            .map(|(coord_idx, srv)| {
+                let mut unread_any = false;
+                let mut mentions: u64 = 0;
+                for ch_id in &srv.channels {
+                    if let Some(room) = s.app.state.rooms.iter().find(|r| r.id == *ch_id) {
+                        if room.unread > 0 {
+                            unread_any = true;
+                        }
+                        mentions = mentions.saturating_add(room.mentions);
+                    }
+                }
+                let share_link = s
+                    .app
+                    .state
+                    .staircase
+                    .as_ref()
+                    .and_then(|snap| {
+                        let coord_pk = srv.id.strip_prefix("staircase:coord:");
+                        coord_pk.and_then(|pk| {
+                            snap.coordinators
+                                .iter()
+                                .find(|c| c.pubkey.eq_ignore_ascii_case(pk))
+                                .and_then(|c| c.share_link.clone())
+                        })
+                    });
+                let icon_img = srv
+                    .icon
+                    .as_deref()
+                    .and_then(|u| s.images.get_or_queue(u, pictures));
+                (
+                    srv.clone(),
+                    coord_idx,
+                    unread_any,
+                    mentions,
+                    share_link,
+                    icon_img,
+                )
+            })
+            .collect();
+        let inbox_count = s.pending_invite_count() as u64
+            + s.app
+                .state
+                .rooms
+                .iter()
+                .filter(|r| r.mentions > 0 || (r.direct && r.unread > 0))
+                .count() as u64;
+        (
+            s.rail_scroll.clone(),
+            nav_is_dm,
+            selected_server,
+            dm_unread,
+            dm_mentions,
+            servers_snapshot,
+            inbox_count,
+            s.inbox_open,
+        )
+    };
+
+    let store_home = store.clone();
+    let store_add = store.clone();
+    let store_inbox = store.clone();
+
+    let server_tiles: Vec<gpui::AnyElement> = servers_snapshot
+        .into_iter()
+        .map(|(srv, coord_idx, unread_any, mentions, share_link, icon_img)| {
+            let active = selected_server.as_deref() == Some(srv.id.as_str());
+            let srv_id = srv.id.clone();
+            let srv_name = srv.name.clone();
+            let coord_pk = srv_id
+                .strip_prefix("staircase:coord:")
+                .map(str::to_owned);
+
+            let pill_h = if active {
+                34.0
+            } else if unread_any && !srv.muted {
+                10.0
+            } else {
+                0.0
+            };
+
+            let store_click = store.clone();
+            let store_ctx_read = store.clone();
+            let store_ctx_create = store.clone();
+            let store_ctx_sec = store.clone();
+            let store_ctx_cfg = store.clone();
+
+            let srv_id_click = srv_id.clone();
+            let srv_id_read = srv_id.clone();
+            let srv_id_create = srv_id.clone();
+            let srv_id_sec = srv_id.clone();
+            let name_for_tip = srv_name.clone();
+            let id_base = format!("rail-srv-{coord_idx}");
+
+            let tile = div()
+                .relative()
+                .w_full()
+                .h(px(48.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(pill_h > 0.0, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .w(px(4.0))
+                            .h(px(pill_h))
+                            .rounded_r_full()
+                            .bg(if active { p.accent } else { p.text }),
+                    )
+                })
+                .child(attach_tooltip(
+                    div()
+                        .id(SharedString::from(format!("{id_base}-btn")))
+                        .w(px(44.0))
+                        .h(px(44.0))
+                        .p(px(2.0))
+                        .rounded(px(13.0))
+                        .border_2()
+                        .border_color(gpui::transparent_black())
+                        .hover(move |st| st.border_color(p.accent))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            store_click.update(cx, |st, cx| {
+                                st.mobile_drawer_open = false;
+                                st.sidebar_scroll
+                                    .update(cx, |sc, _| sc.set_scroll_y_synced(0.0));
+                                st.dispatch(
+                                    Action::Navigate(Navigation::Server(
+                                        srv_id_click.clone(),
+                                    )),
+                                    cx,
+                                );
+                            });
+                        })
+                        .child(render_avatar(
+                            icon_img,
+                            &srv_name,
+                            38.0,
+                            Some(10.0),
+                            None,
+                            p.rail,
+                            &p,
+                        )),
+                    SharedString::from(format!("{id_base}-tip")),
+                    name_for_tip,
+                ))
+                .when(mentions > 0, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .right(px(8.0))
+                            .bottom(px(0.0))
+                            .child(unread_pill(mentions, true, &p)),
+                    )
+                });
+
+            let mut menu = ContextMenu::new(SharedString::from(format!("{id_base}-ctx")))
+                .trigger(tile)
+                .item(
+                    DropdownMenuItem::new("Mark Coordinator Read")
+                        .icon(Lucide::Check)
+                        .on_click(move |_, cx| {
+                            store_ctx_read.update(cx, |st, cx| {
+                                st.dispatch(Action::MarkRead(srv_id_read.clone()), cx);
+                            });
+                        }),
+                )
+                .item(
+                    DropdownMenuItem::new("Create Group Channel")
+                        .icon(Lucide::Plus)
+                        .on_click(move |_, cx| {
+                            store_ctx_create.update(cx, |st, cx| {
+                                st.dispatch(
+                                    Action::Navigate(Navigation::Server(srv_id_create.clone())),
+                                    cx,
+                                );
+                                st.join_tab = JoinTab::CreateGroup;
+                                st.dispatch(Action::OpenJoinServer, cx);
+                            });
+                        }),
+                )
+                .item(
+                    DropdownMenuItem::new("Security & Invite QR")
+                        .icon(Lucide::Shield)
+                        .on_click(move |_, cx| {
+                            store_ctx_sec.update(cx, |st, cx| {
+                                st.dispatch(
+                                    Action::Navigate(Navigation::Server(srv_id_sec.clone())),
+                                    cx,
+                                );
+                                st.open_security_modal(cx);
+                            });
+                        }),
+                );
+
+            if coord_pk.is_some() {
+                let ci = coord_idx;
+                menu = menu.item(
+                    DropdownMenuItem::new("Coordinator Settings")
+                        .icon(Lucide::SlidersHorizontal)
+                        .on_click(move |_, cx| {
+                            store_ctx_cfg.update(cx, |st, cx| {
+                                st.selected_coordinator_idx = ci;
+                                st.open_settings(SettingsSection::Coordinators, cx);
+                            });
+                        }),
+                );
+            }
+            if let Some(link) = share_link {
+                menu = menu.item(
+                    DropdownMenuItem::new("Copy Coordinator Link")
+                        .icon(Lucide::Link)
+                        .on_click(move |_, cx| {
+                            copy_with_toast("coordinator link", link.clone(), cx);
+                        }),
+                );
+            }
+
+            menu.into_any_element()
+        })
+        .collect();
+
+    let dm_pill_h = if nav_is_dm {
+        34.0
+    } else if dm_mentions > 0 || dm_unread > 0 {
+        10.0
+    } else {
+        0.0
+    };
+
+    div()
+        .id("server-rail")
+        .w(px(72.0))
+        .h_full()
+        .flex_shrink_0()
+        .bg(p.rail)
+        .border_r_1()
+        .border_color(p.edge)
+        .py_2()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1p5()
+        // Home / Direct Messages (strictly 2-member chats)
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(48.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(dm_pill_h > 0.0, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .w(px(4.0))
+                            .h(px(dm_pill_h))
+                            .rounded_r_full()
+                            .bg(if nav_is_dm { p.accent } else { p.text }),
+                    )
+                })
+                .child(attach_tooltip(
+                    div()
+                        .id("rail-dm-btn")
+                        .w(px(42.0))
+                        .h(px(42.0))
+                        .rounded(px(12.0))
+                        .bg(p.raised)
+                        .border_2()
+                        .border_color(gpui::transparent_black())
+                        .hover(move |st| st.border_color(p.accent).bg(p.hover))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            store_home.update(cx, |st, cx| {
+                                st.mobile_drawer_open = false;
+                                st.sidebar_scroll
+                                    .update(cx, |sc, _| sc.set_scroll_y_synced(0.0));
+                                st.dispatch(
+                                    Action::Navigate(Navigation::DirectMessages),
+                                    cx,
+                                );
+                            });
+                        })
+                        .child(
+                            Icon::new(Lucide::MessageSquare)
+                                .size(px(19.0))
+                                .color(if nav_is_dm { p.accent } else { p.text }),
+                        ),
+                    "rail-dm-tip",
+                    "Direct Messages",
+                ))
+                .when(dm_mentions > 0 || dm_unread > 0, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .right(px(8.0))
+                            .bottom(px(0.0))
+                            .child(unread_pill(
+                                if dm_mentions > 0 { dm_mentions } else { dm_unread },
+                                dm_mentions > 0,
+                                &p,
+                            )),
+                    )
+                }),
+        )
+        .child(div().w(px(32.0)).child(Separator::horizontal()))
+        // Scrollable Coordinator / Server list
+        .child(
+            div()
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(
+                    SmoothScrollViewport::new("rail-scroll-vp", &scroll_state).child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_1()
+                            .children(server_tiles),
+                    ),
+                ),
+        )
+        .child(div().w(px(32.0)).child(Separator::horizontal()))
+        // Join / Create / Add Coordinator (+) — uniform 42x42 squircle inside 48px row
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(48.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(attach_tooltip(
+                    div()
+                        .id("rail-add-btn")
+                        .w(px(42.0))
+                        .h(px(42.0))
+                        .rounded(px(12.0))
+                        .bg(p.raised)
+                        .border_2()
+                        .border_color(gpui::transparent_black())
+                        .hover(move |st| st.border_color(p.live).bg(p.live.opacity(0.16)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            store_add.update(cx, |st, cx| {
+                                st.join_tab = JoinTab::JoinLink;
+                                st.dispatch(Action::OpenJoinServer, cx);
+                            });
+                        })
+                        .child(Icon::new(Lucide::Plus).size(px(19.0)).color(p.live)),
+                    "rail-join-tip",
+                    "Join Invite, Create Group, Start DM, or Add Coordinator",
+                )),
+        )
+        // Quick Inbox trigger on rail — uniform 42x42 squircle inside 48px row
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(48.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(inbox_open || inbox_count > 0, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .w(px(4.0))
+                            .h(px(if inbox_open { 28.0 } else { 10.0 }))
+                            .rounded_r_full()
+                            .bg(p.accent),
+                    )
+                })
+                .child(attach_tooltip(
+                    div()
+                        .id("rail-inbox-btn")
+                        .w(px(42.0))
+                        .h(px(42.0))
+                        .rounded(px(12.0))
+                        .bg(p.raised)
+                        .border_2()
+                        .border_color(gpui::transparent_black())
+                        .hover(move |st| st.border_color(p.accent).bg(p.hover))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            store_inbox.update(cx, |st, cx| {
+                                st.toggle_inbox(cx);
+                            });
+                        })
+                        .child(
+                            Icon::new(Lucide::Inbox).size(px(19.0)).color(
+                                if inbox_open || inbox_count > 0 {
+                                    p.accent
+                                } else {
+                                    p.secondary
+                                },
+                            ),
+                        ),
+                    "rail-inbox-tip",
+                    "Inbox & Invitations (Ctrl+I)",
+                ))
+                .when(inbox_count > 0, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .right(px(8.0))
+                            .bottom(px(0.0))
+                            .child(unread_pill(inbox_count, true, &p)),
+                    )
+                }),
+        )
+        .into_any_element()
+}

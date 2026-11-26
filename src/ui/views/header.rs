@@ -1,0 +1,1285 @@
+//! 48px Chat Header (`palette.chat`) with room icon/title, E2EE indicator,
+//! topic popover, Pins popover, Invite Members popover (highlighting 2-party DM
+//! -> Coordinator channel promotion when adding a 3rd member), Share Invite Link
+//! auto-copy, Voice/Video call triggers, Member List / Profile toggle, and Search.
+
+use std::sync::Arc;
+
+use anthos_icons::{Icon, Lucide};
+use anthos_primitives::{Align, ControlSize, Side, Sizable};
+use anthos_scroll::SmoothScrollViewport;
+use anthos_text::Input;
+use anthos_ui::{
+    Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, DropdownMenu, DropdownMenuItem,
+    HeaderBar, HeaderSurface, MarkdownView, Popover, QrCode, toast_error, toast_info,
+};
+use gpui::{
+    App, Entity, FontWeight, MouseButton, RenderImage, SharedString, div, prelude::*, px, svg,
+};
+use umbra_core::{
+    application::{Action, ChannelAsk},
+    chat::StaircaseCommand,
+};
+
+use crate::ui::{
+    store::{UmbraStore, lookup_room_invite_link},
+    theme::UmbraPalette,
+    views::common::{attach_tooltip, icon_btn, popover_icon_trigger, render_avatar},
+};
+
+#[derive(Clone)]
+struct HeaderPeer {
+    id: String,
+    name: String,
+    avatar_img: Option<Arc<RenderImage>>,
+    presence: Option<umbra_core::chat::Presence>,
+}
+
+pub fn render_header(
+    store: &Entity<UmbraStore>,
+    window: &mut gpui::Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let topic_open_state = window.use_keyed_state("hdr-topic-open", cx, |_, _| false);
+
+    let (
+        room_opt,
+        pins_open,
+        pins_state,
+        add_people_open,
+        add_people_error,
+        add_people_adding,
+        addable_contacts,
+        current_group_link,
+        invite_input,
+        search_input,
+        topic_text,
+        is_admin,
+        members_hidden,
+        profile_panel_hidden,
+        lists_members,
+        one_to_one,
+        can_voice,
+        pictures,
+        notice,
+        graphics_notice,
+        invite_qr_open,
+        header_peers,
+        total_peer_count,
+        pins_scroll,
+        invite_contacts_scroll,
+    ) = {
+        let s = store.read(cx);
+        let room_opt = s.app.state.selected_room().cloned();
+        let dm_avatar = room_opt
+            .as_ref()
+            .filter(|r| r.direct)
+            .and_then(|r| r.avatar.as_deref());
+        let (header_peers, total_peer_count): (Vec<HeaderPeer>, usize) = match s.app.state.members.as_ref() {
+            Some(Ok(list)) if !list.is_empty() => (
+                list.iter()
+                    .take(4)
+                    .map(|m| HeaderPeer {
+                        id: m.id.clone(),
+                        name: m.name.clone(),
+                        avatar_img: s.resolve_peer_avatar_image(
+                            &m.id,
+                            m.avatar.as_deref(),
+                            dm_avatar,
+                        ),
+                        presence: m.presence,
+                    })
+                    .collect(),
+                list.len(),
+            ),
+            _ => room_opt
+                .as_ref()
+                .filter(|r| r.direct)
+                .map(|r| {
+                    let peer_id = r.person.clone().unwrap_or_else(|| r.id.clone());
+                    (
+                        vec![HeaderPeer {
+                            id: peer_id.clone(),
+                            name: r.name.clone(),
+                            avatar_img: s.resolve_peer_avatar_image(
+                                &peer_id,
+                                r.avatar.as_deref(),
+                                r.avatar.as_deref(),
+                            ),
+                            presence: r.presence,
+                        }],
+                        1usize,
+                    )
+                })
+                .unwrap_or_default(),
+        };
+        let topic_text = room_opt
+            .as_ref()
+            .and_then(|r| {
+                s.app
+                    .state
+                    .topic
+                    .as_ref()
+                    .map(|t| t.body.clone())
+                    .filter(|b| !b.is_empty())
+                    .or_else(|| {
+                        let gid = r.id.strip_prefix("staircase:").unwrap_or(&r.id);
+                        s.app
+                            .state
+                            .staircase
+                            .as_ref()
+                            .and_then(|sc| {
+                                sc.room_descriptions
+                                    .get(&r.id)
+                                    .or_else(|| sc.room_descriptions.get(gid))
+                                    .cloned()
+                            })
+                            .filter(|d| !d.is_empty())
+                    })
+            })
+            .unwrap_or_default();
+        let is_admin = room_opt.as_ref().is_some_and(|r| {
+            s.app.state.staircase.as_ref().is_some_and(|sc| {
+                let gid = r.id.strip_prefix("staircase:").unwrap_or(&r.id);
+                sc.admin_rooms.contains(&r.id) || sc.admin_rooms.contains(gid)
+            })
+        });
+        let can_voice = room_opt
+            .as_ref()
+            .is_some_and(|r| s.app.state.can_join_voice(&r.id));
+        let current_group_link = room_opt.as_ref().and_then(|r| {
+            s.app
+                .state
+                .staircase
+                .as_ref()
+                .and_then(|sc| lookup_room_invite_link(sc, &r.id).map(str::to_owned))
+        });
+        let add_people_error = s.app.state.add_people.as_ref().and_then(|ap| ap.error.clone());
+        let add_people_adding = s.app.state.add_people.as_ref().is_some_and(|ap| ap.adding);
+        (
+            room_opt,
+            s.pins_open,
+            s.app.state.pins.clone(),
+            s.add_people_open,
+            add_people_error,
+            add_people_adding,
+            s.app.state.addable_staircase_contacts(),
+            current_group_link,
+            s.invite_member_input.clone(),
+            s.search_input.clone(),
+            topic_text,
+            is_admin,
+            s.layout.members_hidden,
+            s.layout.profile_panel_hidden,
+            s.app.state.lists_members(),
+            s.app.state.one_to_one().is_some(),
+            can_voice,
+            s.app.state.pictures.clone(),
+            s.app.state.notice.clone(),
+            s.graphics_notice.clone(),
+            s.invite_qr_open,
+            header_peers,
+            total_peer_count,
+            s.pins_scroll.clone(),
+            s.invite_contacts_scroll.clone(),
+        )
+    };
+
+    let mut wrapper = div().w_full().min_w_0().flex().flex_col().flex_shrink_0();
+
+    if let Some(ref room) = room_opt {
+        let rid = room.id.clone();
+        let room_title = room.name.clone();
+        let is_direct = room.direct;
+        let is_voice_room = room.voice;
+        let is_encrypted = room.encrypted;
+        let member_count = room.members;
+        let (in_call_here, cam_active, call_elapsed, call_timer) = {
+            let s = store.read(cx);
+            let v = &s.app.state.voice;
+            let here = v.active() && v.room.as_deref() == Some(rid.as_str());
+            let cam = here && v.camera_phase != umbra_core::voice::CameraPhase::Off;
+            let timer = s.room_call_elapsed_text(&rid);
+            (here, cam, s.call_elapsed_text(), timer)
+        };
+        let narrow_header = f32::from(window.viewport_size().width) < 920.0;
+
+        let store_edit = store.clone();
+        let store_call = store.clone();
+        let store_vid = store.clone();
+        let store_pins_toggle = store.clone();
+        let store_add = store.clone();
+        let store_add_toggle = store.clone();
+        let store_share = store.clone();
+        let store_toggle_right = store.clone();
+        let store_search = store.clone();
+
+        let rid_edit = rid.clone();
+        let rid_call = rid.clone();
+        let rid_vid = rid.clone();
+        let rid_add = rid.clone();
+        let rid_share = rid.clone();
+
+        let topic_open = *topic_open_state.read(cx);
+        let topic_toggle = topic_open_state.clone();
+        let p_hover = p.hover;
+
+        // Pins popover content
+        let pins_body: gpui::AnyElement = match pins_state.as_ref().and_then(|ps| ps.messages.as_ref()) {
+            None => div()
+                .p_3()
+                .text_xs()
+                .text_color(p.muted)
+                .child("Loading pinned messages...")
+                .into_any_element(),
+            Some(Err(err)) => div()
+                .p_3()
+                .text_xs()
+                .text_color(p.danger)
+                .child(err.clone())
+                .into_any_element(),
+            Some(Ok(msgs)) if msgs.is_empty() => div()
+                .p_3()
+                .text_xs()
+                .text_color(p.muted)
+                .child("No pinned messages in this conversation yet.")
+                .into_any_element(),
+            Some(Ok(msgs)) => div()
+                .w_full()
+                .h(px((msgs.len() as f32 * 82.0).clamp(96.0, 320.0)))
+                .flex()
+                .flex_col()
+                .child(
+                    SmoothScrollViewport::new("hdr-pins-scroll-vp", &pins_scroll).child(
+                        div()
+                            .w_full()
+                            .pr_2()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .children(msgs.iter().enumerate().map(|(ix, m)| {
+                                let st_j = store.clone();
+                                let st_u = store.clone();
+                                let item_j = m.item.clone();
+                                let item_u = m.item.clone();
+                                div()
+                                    .id(SharedString::from(format!("pin-card-{ix}")))
+                                    .w_full()
+                                    .p_2()
+                                    .rounded_md()
+                                    .bg(p.sunken)
+                                    .border_1()
+                                    .border_color(p.line)
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(p.text)
+                                                    .child(format!("{}  ·  {}", m.author, m.time)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .child(
+                                                        Button::new(
+                                                            SharedString::from(format!("pin-jump-{ix}")),
+                                                            "Jump",
+                                                        )
+                                                        .size(ButtonSize::Xs)
+                                                        .variant(ButtonVariant::Secondary)
+                                                        .on_click(move |_, _, cx| {
+                                                            st_j.update(cx, |st, cx| {
+                                                                st.pins_open = false;
+                                                                st.dispatch(
+                                                                    Action::Jump(item_j.clone()),
+                                                                    cx,
+                                                                );
+                                                            });
+                                                        }),
+                                                    )
+                                                    .when(m.can_pin, |d| {
+                                                        d.child(icon_btn(
+                                                            SharedString::from(format!("pin-unpin-{ix}")),
+                                                            Lucide::X,
+                                                            "Unpin message",
+                                                            false,
+                                                            Side::Left,
+                                                            &p,
+                                                            move |_, cx| {
+                                                                st_u.update(cx, |st, cx| {
+                                                                    st.dispatch(
+                                                                        Action::PinMessage(item_u.clone()),
+                                                                        cx,
+                                                                    );
+                                                                });
+                                                            },
+                                                        ))
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        MarkdownView::new(
+                                            SharedString::from(format!("pin-md-{ix}")),
+                                            m.body.clone(),
+                                        )
+                                        .compact(true),
+                                    )
+                                    .into_any_element()
+                            })),
+                    ),
+                )
+                .into_any_element(),
+        };
+
+        // Invite members popover content
+        let invite_row_count = addable_contacts.len();
+        let invite_rows: Vec<gpui::AnyElement> = addable_contacts
+            .into_iter()
+            .enumerate()
+            .map(|(ix, contact)| {
+                let st_inv = store.clone();
+                let rid_inv = rid.clone();
+                let target_pk = contact.id.clone();
+                let avatar_img = contact
+                    .avatar
+                    .as_deref()
+                    .and_then(|u| store.read(cx).images.get_or_queue(u, &pictures));
+                div()
+                    .id(SharedString::from(format!("inv-contact-{ix}")))
+                    .w_full()
+                    .p_1p5()
+                    .rounded_md()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .hover(move |st| st.bg(p_hover))
+                    .child(render_avatar(
+                        avatar_img,
+                        &contact.name,
+                        28.0,
+                        None,
+                        None,
+                        p.panel,
+                        &p,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text)
+                                    .truncate()
+                                    .child(contact.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(p.muted)
+                                    .truncate()
+                                    .child(contact.detail.clone()),
+                            ),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("inv-send-{ix}")), "Invite")
+                            .size(ButtonSize::Xs)
+                            .disabled(add_people_adding)
+                            .on_click(move |_, _, cx| {
+                                st_inv.update(cx, |st, cx| {
+                                    if st.backend.is_none() {
+                                        toast_error(
+                                            "Not connected",
+                                            Some("Sign in to invite Staircase members"),
+                                            cx,
+                                        );
+                                        return;
+                                    }
+                                    st.staircase_cmd(
+                                        StaircaseCommand::InviteMembers {
+                                            room: rid_inv.clone(),
+                                            targets: vec![target_pk.clone()],
+                                        },
+                                        cx,
+                                    );
+                                    toast_info(
+                                        "Sending invitation...",
+                                        Some("Fetching KeyPackage & posting MLS Welcome"),
+                                        cx,
+                                    );
+                                });
+                            }),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        let store_inv_submit = store.clone();
+        let store_inv_btn = store.clone();
+        let rid_inv_submit = rid.clone();
+        let rid_inv_btn = rid.clone();
+        let store_cp_link = store.clone();
+        let store_cp_code = store.clone();
+        let rid_cp_link = rid.clone();
+        let rid_cp_code = rid.clone();
+
+        let invite_pop_content = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_2p5()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.text)
+                            .child("Invite Members"),
+                    )
+                    .when(is_direct && member_count == 2, |d| {
+                        d.child(Badge::new("3+ promotes DM -> Channel").variant(BadgeVariant::Warning))
+                    }),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new("hdr-invite-pubkey")
+                                .state(&invite_input)
+                                .placeholder("npub1..., nprofile1..., or hex pubkey")
+                                .on_change(move |q, _, cx| {
+                                    store_add.update(cx, |st, cx| {
+                                        st.dispatch(Action::AddPeopleQuery(q), cx);
+                                    });
+                                })
+                                .on_submit(move |_, _, cx| {
+                                    submit_manual_invite(&store_inv_submit, &rid_inv_submit, cx);
+                                }),
+                        ),
+                    )
+                    .child(
+                        Button::new("hdr-invite-send-btn", "Invite")
+                            .size(ButtonSize::Sm)
+                            .disabled(add_people_adding)
+                            .on_click(move |_, _, cx| {
+                                submit_manual_invite(&store_inv_btn, &rid_inv_btn, cx);
+                            }),
+                    ),
+            )
+            .when_some(add_people_error, |d, err| {
+                d.child(Alert::destructive().title("Could not invite").description(err))
+            })
+            .child(if invite_rows.is_empty() {
+                div()
+                    .text_size(px(11.0))
+                    .text_color(p.muted)
+                    .child("Paste an npub1..., nprofile1..., or hex key above to invite directly.")
+                    .into_any_element()
+            } else {
+                div()
+                    .w_full()
+                    .h(px((invite_row_count as f32 * 44.0).clamp(48.0, 184.0)))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        SmoothScrollViewport::new(
+                            "hdr-invite-contacts-vp",
+                            &invite_contacts_scroll,
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .pr_2()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .children(invite_rows),
+                        ),
+                    )
+                    .into_any_element()
+            })
+            .child(
+                div()
+                    .w_full()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(p.line)
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.secondary)
+                                    .child("Or Share Staircase Invite Link"),
+                            )
+                            .when(current_group_link.is_some(), |d| {
+                                let st_qr = store.clone();
+                                d.child(
+                                    Button::new(
+                                        "inv-toggle-qr-btn",
+                                        if invite_qr_open { "Hide QR" } else { "Show QR" },
+                                    )
+                                    .size(ButtonSize::Xs)
+                                    .variant(ButtonVariant::Ghost)
+                                    .icon(Lucide::Share2)
+                                    .on_click(move |_, _, cx| {
+                                        st_qr.update(cx, |st, cx| {
+                                            st.invite_qr_open = !st.invite_qr_open;
+                                            cx.notify();
+                                        });
+                                    }),
+                                )
+                            }),
+                    )
+                    .when_some(current_group_link, |d, lnk| {
+                        d.child(
+                            div()
+                                .w_full()
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(p.sunken)
+                                .border_1()
+                                .border_color(p.line)
+                                .text_size(px(10.5))
+                                .text_color(p.muted)
+                                .truncate()
+                                .child(lnk.clone()),
+                        )
+                        .when(invite_qr_open, |d| {
+                            d.child(
+                                div()
+                                    .w_full()
+                                    .py_2()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(QrCode::new(lnk).size(136.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.0))
+                                            .text_color(p.muted)
+                                            .child("Scan with Staircase or Umbra"),
+                                    ),
+                            )
+                        })
+                    })
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                Button::new("inv-copy-web-link", "Copy Invite Link")
+                                    .size(ButtonSize::Xs)
+                                    .variant(ButtonVariant::Secondary)
+                                    .icon(Lucide::Link)
+                                    .on_click(move |_, _, cx| {
+                                        store_cp_link.update(cx, |st, cx| {
+                                            st.copy_staircase_invite(rid_cp_link.clone(), true, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("inv-copy-cordn-code", "Copy cordn1 Code")
+                                    .size(ButtonSize::Xs)
+                                    .variant(ButtonVariant::Ghost)
+                                    .icon(Lucide::Copy)
+                                    .on_click(move |_, _, cx| {
+                                        store_cp_code.update(cx, |st, cx| {
+                                            st.copy_staircase_invite(rid_cp_code.clone(), false, cx);
+                                        });
+                                    }),
+                            ),
+                    ),
+            );
+
+        let store_search_clear = store.clone();
+        let leading_el = div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(if is_direct {
+                Icon::new(Lucide::AtSign)
+                    .size(px(17.0))
+                    .color(p.muted)
+                    .into_any_element()
+            } else if is_voice_room {
+                Icon::new(Lucide::Volume2)
+                    .size(px(17.0))
+                    .color(p.live)
+                    .into_any_element()
+            } else {
+                svg()
+                    .path("yapfast/hash.svg")
+                    .size(px(17.0))
+                    .text_color(p.muted)
+                    .into_any_element()
+            })
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(p.text)
+                    .truncate()
+                    .child(room_title),
+            )
+            .when(in_call_here || call_timer.is_some(), |d| {
+                let st_expand = store.clone();
+                let elapsed_chip = call_timer.clone().unwrap_or_else(|| call_elapsed.clone());
+                let lbl = if in_call_here {
+                    format!("In Call · {elapsed_chip}")
+                } else {
+                    format!("Live · {elapsed_chip}")
+                };
+                d.child(
+                    div()
+                        .id("hdr-in-call-chip")
+                        .flex_shrink_0()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            st_expand.update(cx, |s, cx| {
+                                s.call_stage_collapsed = false;
+                                cx.notify();
+                            });
+                        })
+                        .child(Badge::mono(lbl).variant(BadgeVariant::Success)),
+                )
+            })
+            .when(is_encrypted, |d| {
+                let st_sec = store.clone();
+                d.child(attach_tooltip(
+                    div()
+                        .id("hdr-e2ee-btn")
+                        .p_1()
+                        .rounded_sm()
+                        .hover(move |st| st.bg(p.hover))
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            st_sec.update(cx, |st, cx| {
+                                st.open_security_modal(cx);
+                            });
+                        })
+                        .child(Icon::new(Lucide::Shield).size(px(13.0)).color(p.live)),
+                    "hdr-e2ee-tip",
+                    "End-to-end encrypted (MLS) · Click for Security & Invite QR",
+                ))
+            })
+            .when(!is_direct && member_count > 0 && !narrow_header, |d| {
+                d.child(
+                    Badge::new(format!("{member_count} members")).variant(BadgeVariant::Secondary),
+                )
+            })
+            .when(!topic_text.is_empty() && !narrow_header, |d| {
+                let tt = topic_text.clone();
+                d.child(div().w(px(1.0)).h(px(16.0)).bg(p.line)).child(
+                    Popover::new("hdr-topic-pop")
+                        .open(topic_open)
+                        .side(Side::Bottom)
+                        .align(Align::Start)
+                        .width(px(360.0))
+                        .on_open_change(move |open, _, cx| {
+                            topic_toggle.update(cx, |b, _| *b = open);
+                        })
+                        .trigger(
+                            div()
+                                .id("hdr-topic-btn")
+                                .max_w(px(320.0))
+                                .text_xs()
+                                .text_color(p.muted)
+                                .truncate()
+                                .child(tt),
+                        )
+                        .content(
+                            div().w_full().min_w_0().child(
+                                MarkdownView::new("hdr-topic-md", topic_text.clone()).compact(true),
+                            ),
+                        ),
+                )
+            })
+            .when(is_admin && !is_direct, |d| {
+                d.child(icon_btn(
+                    "hdr-edit-group-btn",
+                    Lucide::Pencil,
+                    "Edit Group Name & Description",
+                    false,
+                    Side::Bottom,
+                    &p,
+                    move |_, cx| {
+                        store_edit.update(cx, |st, cx| {
+                            st.dispatch(
+                                Action::AskChannel(ChannelAsk::Edit(rid_edit.clone())),
+                                cx,
+                            );
+                        });
+                    },
+                ))
+            });
+
+        let trailing_el = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap_1()
+            .when(!header_peers.is_empty() && !narrow_header, |d| {
+                let overflow = total_peer_count.saturating_sub(header_peers.len());
+                let st_overflow = store.clone();
+                let stack_row = div()
+                    .id("hdr-presence-stack")
+                    .mr_1()
+                    .flex()
+                    .items_center()
+                    .children(header_peers.into_iter().enumerate().map(|(idx, peer)| {
+                        let st_peer = store.clone();
+                        let pid = peer.id.clone();
+                        let tip: SharedString = format!("{} · View profile", peer.name).into();
+                        attach_tooltip(
+                            div()
+                                .id(SharedString::from(format!("hdr-peer-{idx}")))
+                                .when(idx > 0, |el| el.ml(px(-7.0)))
+                                .p(px(1.5))
+                                .rounded_full()
+                                .bg(p.chat)
+                                .hover(move |st| st.bg(p_hover))
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    st_peer.update(cx, |s, cx| {
+                                        s.dispatch(
+                                            Action::ShowProfile {
+                                                user: pid.clone(),
+                                                large: false,
+                                            },
+                                            cx,
+                                        );
+                                    });
+                                })
+                                .child(render_avatar(
+                                    peer.avatar_img,
+                                    &peer.name,
+                                    24.0,
+                                    None,
+                                    peer.presence,
+                                    p.chat,
+                                    &p,
+                                )),
+                            SharedString::from(format!("tip-hdr-peer-{idx}")),
+                            tip,
+                        )
+                    }))
+                    .when(overflow > 0, |el| {
+                        el.child(attach_tooltip(
+                            div()
+                                .id("hdr-peer-overflow")
+                                .ml(px(-6.0))
+                                .h(px(27.0))
+                                .px_1p5()
+                                .rounded_full()
+                                .bg(p.raised)
+                                .border_2()
+                                .border_color(p.chat)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.secondary)
+                                .hover(move |st| st.bg(p_hover))
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    st_overflow.update(cx, |st, cx| {
+                                        if st.app.state.one_to_one().is_some() {
+                                            st.layout.profile_panel_hidden =
+                                                !st.layout.profile_panel_hidden;
+                                            let show = !st.layout.profile_panel_hidden;
+                                            st.dispatch(Action::ShowProfilePanel(show), cx);
+                                        } else {
+                                            st.layout.members_hidden = !st.layout.members_hidden;
+                                        }
+                                        st.schedule_save_layout(cx);
+                                        cx.notify();
+                                    });
+                                })
+                                .child(format!("+{overflow}")),
+                            "tip-hdr-peer-overflow",
+                            if one_to_one {
+                                "Toggle Peer Profile"
+                            } else {
+                                "Toggle Member List"
+                            },
+                        ))
+                    });
+                d.child(stack_row)
+            })
+            .when((can_voice || in_call_here) && !narrow_header, |d| {
+                let store_call = store_call.clone();
+                let store_vid = store_vid.clone();
+                let rid_call = rid_call.clone();
+                let rid_vid = rid_vid.clone();
+                d.child(icon_btn(
+                    "hdr-call-btn",
+                    if in_call_here {
+                        Lucide::PhoneOff
+                    } else {
+                        Lucide::Phone
+                    },
+                    if in_call_here {
+                        "Leave Voice / Video Call"
+                    } else {
+                        "Start or Join Voice Call (LiveKit E2EE)"
+                    },
+                    in_call_here,
+                    Side::Bottom,
+                    &p,
+                    move |_, cx| {
+                        store_call.update(cx, |st, cx| {
+                            if in_call_here {
+                                st.dispatch(
+                                    Action::Voice(umbra_core::voice::Command::Leave),
+                                    cx,
+                                );
+                            } else {
+                                st.dispatch(Action::RequestJoinVoice(rid_call.clone()), cx);
+                            }
+                        });
+                    },
+                ))
+                .child(icon_btn(
+                    "hdr-video-btn",
+                    if cam_active {
+                        Lucide::VideoOff
+                    } else {
+                        Lucide::Video
+                    },
+                    if cam_active {
+                        "Turn Off Camera"
+                    } else if in_call_here {
+                        "Turn On Camera"
+                    } else {
+                        "Start or Join Video Call (LiveKit E2EE)"
+                    },
+                    cam_active,
+                    Side::Bottom,
+                    &p,
+                    move |_, cx| {
+                        store_vid.update(cx, |st, cx| {
+                            if in_call_here {
+                                st.dispatch(
+                                    Action::Voice(umbra_core::voice::Command::Video(!cam_active)),
+                                    cx,
+                                );
+                            } else {
+                                st.dispatch(Action::StartVideoCall(rid_vid.clone()), cx);
+                            }
+                        });
+                    },
+                ))
+            })
+            .child(
+                Popover::new("hdr-pins-pop")
+                    .open(pins_open)
+                    .side(Side::Bottom)
+                    .align(Align::End)
+                    .width(px(380.0))
+                    .on_open_change(move |open, _, cx| {
+                        store_pins_toggle.update(cx, |st, cx| {
+                            st.pins_open = open;
+                            if open {
+                                st.add_people_open = false;
+                                st.dispatch(Action::ShowPins(true), cx);
+                                if let Some(sel) = st.app.state.selected.clone() {
+                                    st.staircase_cmd(StaircaseCommand::Pins { room: sel }, cx);
+                                }
+                            } else {
+                                st.dispatch(Action::ShowPins(false), cx);
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .trigger(popover_icon_trigger(
+                        "hdr-pins-btn",
+                        Lucide::Pin,
+                        "Pinned Messages",
+                        pins_open,
+                        Side::Bottom,
+                        &p,
+                    ))
+                    .content(pins_body),
+            )
+            .child(
+                Popover::new("hdr-add-people-pop")
+                    .open(add_people_open)
+                    .side(Side::Bottom)
+                    .align(Align::End)
+                    .width(px(380.0))
+                    .on_open_change(move |open, _, cx| {
+                        store_add_toggle.update(cx, |st, cx| {
+                            st.add_people_open = open;
+                            if open {
+                                st.pins_open = false;
+                                st.dispatch(Action::OpenAddPeople, cx);
+                                let q = st.invite_member_input.read(cx).content.to_string();
+                                if !q.trim().is_empty() {
+                                    st.dispatch(Action::AddPeopleQuery(q), cx);
+                                }
+                                if st.backend.is_some() {
+                                    st.staircase_cmd(
+                                        StaircaseCommand::ShareInviteLink {
+                                            room: rid_add.clone(),
+                                            web_link: true,
+                                        },
+                                        cx,
+                                    );
+                                }
+                            } else {
+                                st.app.state.add_people = None;
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .trigger(popover_icon_trigger(
+                        "hdr-invite-btn",
+                        Lucide::UserPlus,
+                        "Invite Members",
+                        add_people_open,
+                        Side::Bottom,
+                        &p,
+                    ))
+                    .content(invite_pop_content),
+            )
+            .when(!narrow_header, |d| {
+                let store_share = store_share.clone();
+                let rid_share = rid_share.clone();
+                d.child(icon_btn(
+                    "hdr-share-link-btn",
+                    Lucide::Link,
+                    "Copy Group Invite Link",
+                    false,
+                    Side::Bottom,
+                    &p,
+                    move |_, cx| {
+                        store_share.update(cx, |st, cx| {
+                            st.copy_staircase_invite(rid_share.clone(), true, cx);
+                        });
+                    },
+                ))
+            })
+            .when(narrow_header, |d| {
+                let mut menu = DropdownMenu::new("hdr-overflow-menu")
+                    .align(Align::End)
+                    .trigger(
+                        div()
+                            .id("hdr-overflow-btn")
+                            .w(px(28.0))
+                            .h(px(28.0))
+                            .rounded_md()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hover(move |st| st.bg(p_hover))
+                            .child(
+                                Icon::new(Lucide::MoreHorizontal)
+                                    .size(px(15.5))
+                                    .color(p.secondary),
+                            ),
+                    );
+                if can_voice || in_call_here {
+                    let st_c = store_call.clone();
+                    let rid_c = rid_call.clone();
+                    menu = menu.item(
+                        DropdownMenuItem::new(if in_call_here {
+                            "Leave Voice Call"
+                        } else {
+                            "Join Voice Call"
+                        })
+                        .icon(if in_call_here {
+                            Lucide::PhoneOff
+                        } else {
+                            Lucide::Phone
+                        })
+                        .on_click(move |_, cx| {
+                            st_c.update(cx, |st, cx| {
+                                if in_call_here {
+                                    st.dispatch(
+                                        Action::Voice(umbra_core::voice::Command::Leave),
+                                        cx,
+                                    );
+                                } else {
+                                    st.dispatch(Action::RequestJoinVoice(rid_c.clone()), cx);
+                                }
+                            });
+                        }),
+                    );
+                    let st_v = store_vid.clone();
+                    let rid_v = rid_vid.clone();
+                    menu = menu.item(
+                        DropdownMenuItem::new(if cam_active {
+                            "Turn Off Camera"
+                        } else if in_call_here {
+                            "Turn On Camera"
+                        } else {
+                            "Join with Video"
+                        })
+                        .icon(if cam_active {
+                            Lucide::VideoOff
+                        } else {
+                            Lucide::Video
+                        })
+                        .on_click(move |_, cx| {
+                            st_v.update(cx, |st, cx| {
+                                if in_call_here {
+                                    st.dispatch(
+                                        Action::Voice(umbra_core::voice::Command::Video(
+                                            !cam_active,
+                                        )),
+                                        cx,
+                                    );
+                                } else {
+                                    st.dispatch(Action::StartVideoCall(rid_v.clone()), cx);
+                                }
+                            });
+                        }),
+                    );
+                }
+                let st_sh = store_share.clone();
+                let rid_sh = rid_share.clone();
+                d.child(
+                    menu.item(
+                        DropdownMenuItem::new("Copy Group Invite Link")
+                            .icon(Lucide::Link)
+                            .on_click(move |_, cx| {
+                                st_sh.update(cx, |st, cx| {
+                                    st.copy_staircase_invite(rid_sh.clone(), true, cx);
+                                });
+                            }),
+                    ),
+                )
+            })
+            .when(lists_members || one_to_one, |d| {
+                let active = if one_to_one {
+                    !profile_panel_hidden
+                } else {
+                    !members_hidden
+                };
+                d.child(icon_btn(
+                    "hdr-members-btn",
+                    Lucide::Users,
+                    if one_to_one {
+                        "Toggle Peer Profile"
+                    } else {
+                        "Toggle Member List"
+                    },
+                    active,
+                    Side::Bottom,
+                    &p,
+                    move |_, cx| {
+                        store_toggle_right.update(cx, |st, cx| {
+                            if st.app.state.one_to_one().is_some() {
+                                st.layout.profile_panel_hidden = !st.layout.profile_panel_hidden;
+                                let show = !st.layout.profile_panel_hidden;
+                                st.dispatch(Action::ShowProfilePanel(show), cx);
+                            } else {
+                                st.layout.members_hidden = !st.layout.members_hidden;
+                            }
+                            st.schedule_save_layout(cx);
+                            cx.notify();
+                        });
+                    },
+                ))
+            })
+            .child({
+                let store_search_ch = store_search.clone();
+                let has_search_text = !search_input.read(cx).content.is_empty();
+                let si_clear = search_input.clone();
+                let si_focus = search_input.clone();
+                div()
+                    .id("hdr-search-box")
+                    .w(px(if narrow_header { 144.0 } else { 210.0 }))
+                    .h(px(28.0))
+                    .px_2p5()
+                    .rounded_md()
+                    .bg(p.field)
+                    .border_1()
+                    .border_color(p.outline_field)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1p5()
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        let fh = si_focus.read(cx).focus_handle.clone();
+                        if !fh.is_focused(window) {
+                            window.focus(&fh, cx);
+                        }
+                    })
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new("hdr-search-input")
+                                .state(&search_input)
+                                .chromeless(true)
+                                .with_control_size(ControlSize::Sm)
+                                .placeholder("Search messages...")
+                                .on_change(move |q, _, cx| {
+                                    store_search_ch.update(cx, |st, cx| {
+                                        st.dispatch(Action::Search(q), cx);
+                                    });
+                                })
+                                .on_submit(move |q, _, cx| {
+                                    store_search.update(cx, |st, cx| {
+                                        st.dispatch(Action::Search(q), cx);
+                                    });
+                                }),
+                        ),
+                    )
+                    .when(has_search_text, |d| {
+                        d.child(
+                            div()
+                                .id("hdr-search-clear-btn")
+                                .w(px(16.0))
+                                .h(px(16.0))
+                                .flex_shrink_0()
+                                .rounded_sm()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .hover(move |st| st.bg(p.hover))
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    si_clear.update(cx, |i, cx| i.set_content("", cx));
+                                    store_search_clear.update(cx, |st, cx| {
+                                        st.dispatch(Action::Search(String::new()), cx);
+                                    });
+                                })
+                                .child(Icon::new(Lucide::X).size(px(11.5)).color(p.muted)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Icon::new(Lucide::Search).size(px(13.5)).color(p.muted)),
+                    )
+            });
+
+        wrapper = wrapper.child(
+            HeaderBar::new("chat-header")
+                .height(48.0)
+                .surface(HeaderSurface::Background)
+                .leading(leading_el)
+                .trailing(trailing_el),
+        );
+    }
+
+    if let Some(msg) = notice.or(graphics_notice) {
+        let store_dismiss = store.clone();
+        wrapper = wrapper.child(
+            div()
+                .w_full()
+                .px_3()
+                .py_1p5()
+                .bg(p.accent_soft)
+                .border_b_1()
+                .border_color(p.line)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(p.text)
+                        .child(Icon::new(Lucide::Info).size(px(14.0)).color(p.accent))
+                        .child(msg),
+                )
+                .child(icon_btn(
+                    "notice-dismiss",
+                    Lucide::X,
+                    "Dismiss",
+                    false,
+                    Side::Bottom,
+                    &p,
+                    move |_, cx| {
+                        store_dismiss.update(cx, |st, cx| {
+                            st.graphics_notice = None;
+                            st.dispatch(Action::DismissNotice, cx);
+                        });
+                    },
+                )),
+        );
+    }
+
+    wrapper.into_any_element()
+}
+
+fn submit_manual_invite(store: &Entity<UmbraStore>, rid: &str, cx: &mut App) {
+    store.update(cx, |st, cx| {
+        let val = st.invite_member_input.read(cx).content.trim().to_owned();
+        if val.is_empty() {
+            toast_error("Enter an npub or hex pubkey", None::<&str>, cx);
+            return;
+        }
+        if st.backend.is_none() {
+            toast_error(
+                "Not connected",
+                Some("Sign in to invite Staircase members"),
+                cx,
+            );
+            return;
+        }
+        st.staircase_cmd(
+            StaircaseCommand::InviteMembers {
+                room: rid.to_owned(),
+                targets: vec![val],
+            },
+            cx,
+        );
+        st.invite_member_input.update(cx, |i, cx| i.set_content("", cx));
+        toast_info(
+            "Sending invitation...",
+            Some("Fetching KeyPackage & posting MLS Welcome"),
+            cx,
+        );
+    });
+}

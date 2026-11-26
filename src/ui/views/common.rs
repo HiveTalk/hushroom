@@ -1,0 +1,433 @@
+//! Shared UI helpers built on Anthos Handbook primitives: avatar rendering,
+//! presence badges, `SegmentedControl` tabs, toolbar icon triggers, and
+//! non-blocking native file pickers (`rfd` off the GPUI render path).
+
+use std::{path::PathBuf, sync::Arc};
+
+use anthos_core::ActiveTheme;
+use anthos_icons::{Icon, Lucide};
+use anthos_primitives::{ControlSize, Side, Sizable};
+use anthos_ui::{SegmentItem, SegmentedControl, Tooltip, toast_success};
+use gpui::{
+    App, Context, ElementId, Entity, FontWeight, Hsla, IntoElement, MouseButton, RenderImage,
+    SharedString, Window, div, img, prelude::*, px,
+};
+use umbra_core::chat::Presence;
+
+use crate::ui::{store::UmbraStore, theme::UmbraPalette};
+
+/// Extracts up to two uppercase initials for fallback avatars.
+pub fn initials(name: &str) -> SharedString {
+    let mut out = String::with_capacity(2);
+    for word in name.split_whitespace().take(2) {
+        if let Some(ch) = word.chars().next() {
+            out.extend(ch.to_uppercase());
+        }
+    }
+    if out.is_empty() {
+        if let Some(ch) = name.chars().next() {
+            out.extend(ch.to_uppercase());
+        } else {
+            out.push('?');
+        }
+    }
+    out.into()
+}
+
+/// Deterministic pleasing pastel/saturated fill when no avatar picture exists.
+pub fn fallback_avatar_color(seed: &str, p: &UmbraPalette) -> Hsla {
+    if seed.is_empty() {
+        return p.avatar;
+    }
+    let mut hash: u32 = 2_166_136_261;
+    for b in seed.as_bytes() {
+        hash ^= u32::from(*b);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    let hue = (hash % 360) as f32 / 360.0;
+    Hsla {
+        h: hue,
+        s: if p.dark { 0.48 } else { 0.56 },
+        l: if p.dark { 0.42 } else { 0.52 },
+        a: 1.0,
+    }
+}
+
+/// Shortens long `npub1...` or 64-hex Nostr pubkeys cleanly for subtitles/chips.
+pub fn short_id(id: &str) -> String {
+    let trimmed = id.trim();
+    if trimmed.len() <= 20 {
+        return trimmed.to_owned();
+    }
+    let prefix: String = trimmed.chars().take(10).collect();
+    let suffix: String = trimmed
+        .chars()
+        .rev()
+        .take(6)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("{prefix}…{suffix}")
+}
+
+/// Maps a presence state onto the active palette's semantic dot color.
+pub fn presence_color(presence: Presence, p: &UmbraPalette) -> Hsla {
+    match presence {
+        Presence::Online | Presence::Mobile => p.live,
+        Presence::Idle => p.loud,
+        Presence::DoNotDisturb => p.danger,
+        Presence::Offline => p.faint,
+    }
+}
+
+/// Renders an avatar circle/squircle from an optional preloaded `RenderImage`,
+/// with initials fallback and optional presence status dot.
+pub fn render_avatar(
+    img_opt: Option<Arc<RenderImage>>,
+    name: &str,
+    size_px: f32,
+    rounded_px: Option<f32>,
+    presence: Option<Presence>,
+    ring_bg: Hsla,
+    p: &UmbraPalette,
+) -> gpui::AnyElement {
+    let bg = fallback_avatar_color(name, p);
+    let inner = match img_opt {
+        Some(render_img) => img(render_img)
+            .size_full()
+            .object_fit(gpui::ObjectFit::Cover)
+            .into_any_element(),
+        None => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(bg)
+            .text_color(gpui::rgb(0xffffff))
+            .font_weight(FontWeight::BOLD)
+            .text_size(px((size_px * 0.38).clamp(10.0, 22.0)))
+            .child(initials(name))
+            .into_any_element(),
+    };
+
+    let mut frame = div()
+        .relative()
+        .flex_shrink_0()
+        .w(px(size_px))
+        .h(px(size_px));
+
+    let body = if let Some(r) = rounded_px {
+        div()
+            .size_full()
+            .rounded(px(r))
+            .overflow_hidden()
+            .child(inner)
+    } else {
+        div().size_full().rounded_full().overflow_hidden().child(inner)
+    };
+    frame = frame.child(body);
+
+    if let Some(pres) = presence {
+        let dot_sz = (size_px * 0.32).clamp(8.0, 14.0);
+        frame = frame.child(
+            div()
+                .absolute()
+                .right(px(-1.0))
+                .bottom(px(-1.0))
+                .w(px(dot_sz))
+                .h(px(dot_sz))
+                .rounded_full()
+                .bg(presence_color(pres, p))
+                .border_2()
+                .border_color(ring_bg),
+        );
+    }
+
+    frame.into_any_element()
+}
+
+/// Compact unread / mention counter pill.
+pub fn unread_pill(count: u64, accent: bool, p: &UmbraPalette) -> gpui::AnyElement {
+    let text = if count > 99 {
+        "99+".to_owned()
+    } else {
+        count.to_string()
+    };
+    div()
+        .px_1p5()
+        .py(px(1.0))
+        .min_w(px(18.0))
+        .rounded_full()
+        .bg(if accent { p.danger } else { p.button_default })
+        .text_color(if accent { p.on_danger } else { p.text })
+        .text_size(px(10.0))
+        .font_weight(FontWeight::BOLD)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(text)
+        .into_any_element()
+}
+
+fn icon_btn_box(
+    id: ElementId,
+    icon: Lucide,
+    active: bool,
+    p: &UmbraPalette,
+) -> gpui::Stateful<gpui::Div> {
+    let btn_bg = if active { p.active } else { gpui::transparent_black() };
+    let icon_color = if active { p.accent } else { p.secondary };
+    let hover_bg = p.hover;
+
+    div()
+        .id(id)
+        .w(px(28.0))
+        .h(px(28.0))
+        .rounded_md()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(btn_bg)
+        .hover(move |s| s.bg(hover_bg))
+        .child(Icon::new(icon).size(px(15.5)).color(icon_color))
+}
+
+struct NativeTooltipView {
+    id: ElementId,
+    text: SharedString,
+}
+
+impl gpui::Render for NativeTooltipView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        Tooltip::new(self.id.clone(), self.text.clone())
+    }
+}
+
+/// Attaches a GPUI window-managed tooltip rendering an Anthos [`Tooltip`] bubble.
+///
+/// Using GPUI's native `InteractiveElement::tooltip` guarantees at most one tooltip
+/// can exist in the window at any instant and automatically dismisses it on pointer
+/// leave, click, scroll, key press, or when the trigger element turns invisible/unmounts.
+pub fn attach_tooltip<E: gpui::InteractiveElement + gpui::StatefulInteractiveElement>(
+    el: E,
+    id: impl Into<ElementId>,
+    tooltip: impl Into<SharedString>,
+) -> E {
+    let id: ElementId = id.into();
+    let text: SharedString = tooltip.into();
+    if text.is_empty() {
+        return el;
+    }
+    el.tooltip(move |_, cx| {
+        let id = id.clone();
+        let text = text.clone();
+        cx.new(|_| NativeTooltipView { id, text }).into()
+    })
+}
+
+/// Subtle square/rounded toolbar icon button with hover fill & tooltip.
+pub fn icon_btn(
+    id: impl Into<ElementId>,
+    icon: Lucide,
+    tooltip: impl Into<SharedString>,
+    active: bool,
+    _side: Side,
+    p: &UmbraPalette,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::AnyElement {
+    let id: ElementId = id.into();
+    let tip_id = SharedString::from(format!("tip-{}", id));
+
+    attach_tooltip(
+        icon_btn_box(id, icon, active, p).on_mouse_down(
+            MouseButton::Left,
+            move |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                on_click(window, cx);
+            },
+        ),
+        tip_id,
+        tooltip,
+    )
+    .into_any_element()
+}
+
+/// Toolbar icon button used as an `anthos_ui::Popover` trigger (omits `.on_mouse_down`
+/// propagation stopping so the outer `Popover` handles toggling cleanly).
+pub fn popover_icon_trigger(
+    id: impl Into<ElementId>,
+    icon: Lucide,
+    tooltip: impl Into<SharedString>,
+    active: bool,
+    _side: Side,
+    p: &UmbraPalette,
+) -> gpui::AnyElement {
+    let id: ElementId = id.into();
+    let tip_id = SharedString::from(format!("tip-{}", id));
+
+    if active {
+        icon_btn_box(id, icon, active, p).into_any_element()
+    } else {
+        attach_tooltip(icon_btn_box(id, icon, active, p), tip_id, tooltip).into_any_element()
+    }
+}
+
+/// Definition for a single equal-width tab in [`segmented_tabs`].
+pub struct SegmentedTab {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub icon: Option<Lucide>,
+    pub count: Option<u64>,
+    pub active: bool,
+}
+
+impl SegmentedTab {
+    pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>, active: bool) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+            count: None,
+            active,
+        }
+    }
+
+    pub fn icon(mut self, icon: Lucide) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn count(mut self, count: u64) -> Self {
+        self.count = Some(count);
+        self
+    }
+}
+
+/// Centered, full-width contained segmented tab control powered by Anthos Handbook's
+/// [`SegmentedControl`] + [`SegmentItem`] with optional icons and count badges.
+pub fn segmented_tabs(
+    id: impl Into<ElementId>,
+    tabs: Vec<SegmentedTab>,
+    _p: &UmbraPalette,
+    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> gpui::AnyElement {
+    let selected = tabs.iter().position(|t| t.active).unwrap_or(0);
+    let mut ctrl = SegmentedControl::new(id)
+        .with_control_size(ControlSize::Sm)
+        .full_width(true)
+        .selected(selected)
+        .on_select(on_change);
+
+    for tab in tabs {
+        let mut item = SegmentItem::new(tab.id, tab.label);
+        if let Some(ic) = tab.icon {
+            item = item.icon(ic);
+        }
+        if let Some(cnt) = tab.count {
+            let badge_txt = if cnt > 99 {
+                "99+".to_owned()
+            } else {
+                cnt.to_string()
+            };
+            item = item.badge(badge_txt);
+        }
+        ctrl = ctrl.item(item);
+    }
+
+    ctrl.into_any_element()
+}
+
+/// Section eyebrow label matching Anthos Handbook typography hierarchy.
+pub fn section_eyebrow(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
+    let theme = cx.theme();
+    div()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.muted_foreground)
+        .child(label.into())
+}
+
+/// Copies a string to clipboard and displays an Anthos success toast.
+pub fn copy_with_toast(label: &str, value: String, cx: &mut App) {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()));
+    toast_success(format!("Copied {label}"), Some(short_id(&value)), cx);
+}
+
+/// Spawns a non-blocking native single-file chooser dialog on GPUI's background executor.
+pub fn pick_file_async(
+    title: &'static str,
+    store: &Entity<UmbraStore>,
+    cx: &mut App,
+    on_picked: impl FnOnce(PathBuf, &mut UmbraStore, &mut Context<UmbraStore>) + 'static,
+) {
+    let store = store.clone();
+    let bg = cx.background_executor().clone();
+    cx.spawn(async move |cx| {
+        let picked = bg
+            .spawn(async move { rfd::FileDialog::new().set_title(title).pick_file() })
+            .await;
+        if let Some(path) = picked {
+            let _ = store.update(cx, |s, cx| {
+                on_picked(path, s, cx);
+                cx.notify();
+            });
+        }
+    })
+    .detach();
+}
+
+/// Spawns a non-blocking native multi-file chooser dialog on GPUI's background executor.
+pub fn pick_files_async(
+    title: &'static str,
+    store: &Entity<UmbraStore>,
+    cx: &mut App,
+    on_picked: impl FnOnce(Vec<PathBuf>, &mut UmbraStore, &mut Context<UmbraStore>) + 'static,
+) {
+    let store = store.clone();
+    let bg = cx.background_executor().clone();
+    cx.spawn(async move |cx| {
+        let picked = bg
+            .spawn(async move { rfd::FileDialog::new().set_title(title).pick_files() })
+            .await;
+        if let Some(paths) = picked
+            && !paths.is_empty()
+        {
+            let _ = store.update(cx, |s, cx| {
+                on_picked(paths, s, cx);
+                cx.notify();
+            });
+        }
+    })
+    .detach();
+}
+
+/// Spawns a non-blocking native save-file dialog on GPUI's background executor.
+pub fn save_file_async(
+    title: &'static str,
+    default_name: String,
+    store: &Entity<UmbraStore>,
+    cx: &mut App,
+    on_picked: impl FnOnce(PathBuf, &mut UmbraStore, &mut Context<UmbraStore>) + 'static,
+) {
+    let store = store.clone();
+    let bg = cx.background_executor().clone();
+    cx.spawn(async move |cx| {
+        let picked = bg
+            .spawn(async move {
+                rfd::FileDialog::new()
+                    .set_title(title)
+                    .set_file_name(&default_name)
+                    .save_file()
+            })
+            .await;
+        if let Some(path) = picked {
+            let _ = store.update(cx, |s, cx| {
+                on_picked(path, s, cx);
+                cx.notify();
+            });
+        }
+    })
+    .detach();
+}

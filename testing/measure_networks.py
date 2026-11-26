@@ -22,7 +22,7 @@ Find the yapfast-core test binary with
         --audio --no-services --alsa-plugins "$YAPFAST_FRAMEWORK_ALSA_PLUGINS"
         --compositor-log .local/networks.weston.log --
         python3 testing/measure_networks.py --output .local/measure-networks
-        --load-executable target/fast/deps/yapfast_core-HASH'
+        --load-executable target/fast/deps/umbra_core-HASH'
 
 (one line). Without --load-executable it runs `cargo test --no-run` itself,
 with the `fast` profile, inside the private session. This script starts

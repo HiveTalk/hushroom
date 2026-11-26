@@ -1,0 +1,491 @@
+//! Persistent window placement, panel widths, voice/keybind/notification/sound
+//! settings, and theme preferences stored in `<root>/layout.json`.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::Path,
+};
+
+use anthos_core::{BaseColor, RadiusPreset};
+use serde::{Deserialize, Serialize};
+use umbra_core::{
+    application::Cosmetics,
+    clock,
+    sounds::{Sound, SoundSet},
+};
+
+use super::theme::{self, ClientStyle, CustomTheme};
+
+const LAYOUT_FILE: &str = "layout.json";
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlacement {
+    pub width: f32,
+    pub height: f32,
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+    pub maximized: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputMode {
+    #[default]
+    VoiceActivity,
+    PushToTalk,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageDensity {
+    #[default]
+    Cozy,
+    Compact,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Animate {
+    #[default]
+    Focused,
+    Always,
+    Never,
+}
+
+/// Complete Anthos Handbook [`BaseColor`] selection (5 Shadcn Classics + 7 Curated Palettes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnthosBaseChoice {
+    #[default]
+    Neutral,
+    Zinc,
+    Slate,
+    Stone,
+    Gray,
+    Catppuccin,
+    Solarized,
+    TokyoNight,
+    Nord,
+    Gruvbox,
+    RosePine,
+    Dracula,
+}
+
+impl AnthosBaseChoice {
+    pub const ALL: [Self; 12] = [
+        Self::Zinc,
+        Self::Slate,
+        Self::Stone,
+        Self::Neutral,
+        Self::Gray,
+        Self::Catppuccin,
+        Self::Solarized,
+        Self::TokyoNight,
+        Self::Nord,
+        Self::Gruvbox,
+        Self::RosePine,
+        Self::Dracula,
+    ];
+
+    pub fn label(self) -> &'static str {
+        self.into_base_color().name()
+    }
+
+    pub fn is_curated(self) -> bool {
+        self.into_base_color().is_curated()
+    }
+
+    pub fn into_base_color(self) -> BaseColor {
+        match self {
+            Self::Neutral => BaseColor::Neutral,
+            Self::Zinc => BaseColor::Zinc,
+            Self::Slate => BaseColor::Slate,
+            Self::Stone => BaseColor::Stone,
+            Self::Gray => BaseColor::Gray,
+            Self::Catppuccin => BaseColor::Catppuccin,
+            Self::Solarized => BaseColor::Solarized,
+            Self::TokyoNight => BaseColor::TokyoNight,
+            Self::Nord => BaseColor::Nord,
+            Self::Gruvbox => BaseColor::Gruvbox,
+            Self::RosePine => BaseColor::RosePine,
+            Self::Dracula => BaseColor::Dracula,
+        }
+    }
+
+    pub fn from_base_color(base: BaseColor) -> Self {
+        match base {
+            BaseColor::Neutral => Self::Neutral,
+            BaseColor::Zinc => Self::Zinc,
+            BaseColor::Slate => Self::Slate,
+            BaseColor::Stone => Self::Stone,
+            BaseColor::Gray => Self::Gray,
+            BaseColor::Catppuccin => Self::Catppuccin,
+            BaseColor::Solarized => Self::Solarized,
+            BaseColor::TokyoNight => Self::TokyoNight,
+            BaseColor::Nord => Self::Nord,
+            BaseColor::Gruvbox => Self::Gruvbox,
+            BaseColor::RosePine => Self::RosePine,
+            BaseColor::Dracula => Self::Dracula,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RadiusChoice {
+    Sharp,
+    Subtle,
+    Balanced,
+    #[default]
+    Default,
+    Rounded,
+}
+
+impl RadiusChoice {
+    pub const ALL: [Self; 5] = [
+        Self::Sharp,
+        Self::Subtle,
+        Self::Balanced,
+        Self::Default,
+        Self::Rounded,
+    ];
+
+    pub fn label(self) -> &'static str {
+        self.into_preset().label()
+    }
+
+    pub fn short_label(self) -> &'static str {
+        self.into_preset().short_label()
+    }
+
+    pub fn into_preset(self) -> RadiusPreset {
+        match self {
+            Self::Sharp => RadiusPreset::Sharp,
+            Self::Subtle => RadiusPreset::Subtle,
+            Self::Balanced => RadiusPreset::Balanced,
+            Self::Default => RadiusPreset::Default,
+            Self::Rounded => RadiusPreset::Rounded,
+        }
+    }
+
+    pub fn from_preset(preset: RadiusPreset) -> Self {
+        match preset {
+            RadiusPreset::Sharp => Self::Sharp,
+            RadiusPreset::Subtle => Self::Subtle,
+            RadiusPreset::Balanced => Self::Balanced,
+            RadiusPreset::Default => Self::Default,
+            RadiusPreset::Rounded => Self::Rounded,
+        }
+    }
+}
+
+/// Complete Yapfast client configuration persisted in `<root>/layout.json`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub sidebar_width: Option<f32>,
+    pub aside_width: Option<f32>,
+    pub members_width: Option<f32>,
+    #[serde(alias = "gif_picker_width")]
+    pub picker_width: Option<f32>,
+    pub sidebar_collapsed: bool,
+    pub members_hidden: bool,
+    pub profile_panel_hidden: bool,
+    pub status_bar_visible: Option<bool>,
+    /// Zoom percentage multiplier (e.g. `100.0` = 100%, clamped `75.0..=150.0`).
+    pub zoom: Option<f32>,
+    pub channels: HashMap<String, String>,
+    pub collapsed: HashMap<String, BTreeSet<String>>,
+    pub open_folders: BTreeSet<String>,
+    pub reactions: HashMap<String, u32>,
+    pub show_hidden_channels: bool,
+    pub sync_discord_reads: Option<bool>,
+    pub show_idle: Option<bool>,
+    pub hide_blocked: bool,
+    pub skip_call_prompt: bool,
+    pub activity_cards_hidden: bool,
+    pub flash_taskbar: Option<bool>,
+    pub pinned: Vec<String>,
+    pub twelve_hour_clock: bool,
+    pub clock_seconds: bool,
+    pub date_format: Option<i32>,
+    pub text_size: Option<i32>,
+    pub message_density: MessageDensity,
+    pub client_style: ClientStyle,
+    pub anthos_base: AnthosBaseChoice,
+    pub use_anthos_palette: bool,
+    pub anthos_dark_mode: Option<bool>,
+    pub radius_preset: RadiusChoice,
+    pub link_previews: Option<bool>,
+    pub boost_gems: Option<bool>,
+    pub reply_ping: Option<bool>,
+    pub strip_tracking: Option<bool>,
+    pub nameplates: Option<bool>,
+    pub collapse_long: bool,
+    pub animate: Animate,
+    pub profile_effects: Option<bool>,
+    pub decorations: Option<bool>,
+    pub moving_cosmetics: Option<bool>,
+    pub name_styles: Option<bool>,
+    pub server_tags: Option<bool>,
+    pub profile_frames: Option<bool>,
+    pub unmute_on_join: Option<bool>,
+    pub deafen_on_join: bool,
+    pub level_voice: Option<bool>,
+    pub noise_suppression: umbra_core::noise::Suppressor,
+    pub noise_strength: umbra_core::noise::Strength,
+    pub reduce_room_echo: bool,
+    pub windows_microphone_effects: bool,
+    pub input_sensitivity: Option<i32>,
+    pub input_mode: InputMode,
+    pub push_to_talk_key: Option<crate::keybinds::Shortcut>,
+    pub push_to_talk_release_delay: Option<u32>,
+    pub keybinds: Vec<crate::keybinds::Binding>,
+    pub microphone_volume: Option<u8>,
+    pub speaker_volume: Option<u8>,
+    pub volumes: BTreeMap<String, f32>,
+    pub stream_volumes: BTreeMap<String, f32>,
+    pub muted_people: BTreeSet<String>,
+    pub soundboard_muted_people: BTreeSet<String>,
+    pub share_typing: Option<bool>,
+    pub notifications: Option<bool>,
+    pub notification_text: Option<bool>,
+    pub sound_set: SoundSet,
+    pub sound_volume: Option<u8>,
+    pub adjust_each_sound: bool,
+    pub each_sound: BTreeMap<Sound, u8>,
+    pub gpu_rendering: bool,
+    pub gpu_encoding: Option<bool>,
+    pub theme: Option<String>,
+    pub custom_themes: Vec<CustomTheme>,
+    pub close_to_tray: Option<bool>,
+    pub multiple_windows: bool,
+    pub developer_mode: bool,
+    pub check_for_updates: bool,
+    pub update_nightlies: bool,
+    pub skipped_update: Option<String>,
+    pub announced_update: Option<String>,
+    pub system_title_bar: Option<bool>,
+    pub window: Option<WindowPlacement>,
+    #[serde(default)]
+    pub share_resolution: Option<umbra_core::voice::Resolution>,
+    #[serde(default)]
+    pub share_fps: Option<u32>,
+    #[serde(default)]
+    pub share_high_quality: Option<bool>,
+    #[serde(default)]
+    pub share_max_bitrate_mbps: Option<u32>,
+    #[serde(default)]
+    pub share_codec: Option<umbra_core::voice::StreamCodec>,
+    #[serde(default)]
+    pub share_include_cursor: Option<bool>,
+    #[serde(default)]
+    pub share_local_mirror: Option<bool>,
+    #[serde(default)]
+    pub show_non_video_participants: Option<bool>,
+    #[serde(default)]
+    pub call_chat_width: Option<f32>,
+    #[serde(default)]
+    pub recent_activities: Option<Vec<String>>,
+    #[serde(default)]
+    pub chess_board_style: Option<String>,
+    #[serde(default)]
+    pub chess_piece_style: Option<String>,
+    #[serde(default)]
+    pub chess_bot_skill: Option<String>,
+}
+
+impl Layout {
+    pub fn read(root: &Path) -> Self {
+        let mut layout: Self = std::fs::read(root.join(LAYOUT_FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        if layout.sidebar_width.is_some_and(|w| w < 220.0) {
+            layout.sidebar_width = Some(272.0);
+        }
+        theme::tidy_custom(&mut layout.custom_themes);
+        layout
+    }
+
+    pub fn write(&self, root: &Path) {
+        if let Err(error) = std::fs::create_dir_all(root) {
+            tracing::warn!(%error, "could not create layout directory");
+            return;
+        }
+        match serde_json::to_vec_pretty(self) {
+            Ok(json) => {
+                let tmp = root.join("layout.json.tmp");
+                let dst = root.join(LAYOUT_FILE);
+                if let Err(error) = std::fs::write(&tmp, &json)
+                    .and_then(|()| std::fs::rename(&tmp, &dst))
+                {
+                    tracing::warn!(%error, "could not save layout preferences");
+                }
+            }
+            Err(error) => tracing::warn!(%error, "could not serialize layout preferences"),
+        }
+    }
+
+    pub fn sidebar_px(&self) -> f32 {
+        self.sidebar_width.unwrap_or(272.0).clamp(220.0, 420.0)
+    }
+
+    pub fn members_px(&self) -> f32 {
+        self.members_width.unwrap_or(272.0).clamp(210.0, 400.0)
+    }
+
+    pub fn zoom_pct(&self) -> f32 {
+        self.zoom.unwrap_or(100.0).clamp(75.0, 150.0)
+    }
+
+    pub fn effective_share_resolution(&self) -> umbra_core::voice::Resolution {
+        self.share_resolution
+            .unwrap_or(umbra_core::voice::Resolution::Source)
+    }
+
+    pub fn effective_share_fps(&self) -> u32 {
+        self.share_fps.unwrap_or(60).clamp(15, 60)
+    }
+
+    pub fn effective_share_high_quality(&self) -> bool {
+        self.share_high_quality.unwrap_or(true)
+    }
+
+    pub fn effective_share_bitrate_mbps(&self) -> u32 {
+        self.share_max_bitrate_mbps.unwrap_or(15).clamp(2, 25)
+    }
+
+    pub fn effective_share_codec(&self) -> umbra_core::voice::StreamCodec {
+        self.share_codec
+            .unwrap_or(umbra_core::voice::StreamCodec::Vp8)
+    }
+
+    pub fn effective_share_include_cursor(&self) -> bool {
+        self.share_include_cursor.unwrap_or(true)
+    }
+
+    pub fn effective_share_local_mirror(&self) -> bool {
+        self.share_local_mirror.unwrap_or(true)
+    }
+
+    pub fn effective_show_non_video_participants(&self) -> bool {
+        self.show_non_video_participants.unwrap_or(true)
+    }
+
+    pub fn effective_call_chat_px(&self) -> f32 {
+        self.call_chat_width.unwrap_or(360.0).clamp(280.0, 560.0)
+    }
+
+    pub fn effective_recent_activities(&self) -> Vec<String> {
+        self.recent_activities
+            .clone()
+            .unwrap_or_else(|| vec!["chess".to_owned()])
+    }
+
+    pub fn record_recent_activity(&mut self, id: &str) {
+        let mut list = self.effective_recent_activities();
+        list.retain(|existing| existing != id);
+        list.insert(0, id.to_owned());
+        if list.len() > 8 {
+            list.truncate(8);
+        }
+        self.recent_activities = Some(list);
+    }
+
+    pub fn show_status_bar(&self) -> bool {
+        self.status_bar_visible.unwrap_or(true)
+    }
+
+    pub fn anthos_is_dark(&self) -> bool {
+        self.anthos_dark_mode.unwrap_or(true)
+    }
+
+    pub fn sensitivity(&self) -> i32 {
+        self.input_sensitivity
+            .unwrap_or(umbra_core::noise::DEFAULT_SENSITIVITY as i32)
+            .clamp(-80, 0)
+    }
+
+    pub fn release_delay(&self) -> u32 {
+        self.push_to_talk_release_delay
+            .unwrap_or(umbra_core::push_to_talk::DEFAULT_RELEASE_DELAY)
+            .min(umbra_core::push_to_talk::MOST_RELEASE_DELAY)
+    }
+
+    pub fn mic_vol(&self) -> u8 {
+        self.microphone_volume.unwrap_or(100).min(200)
+    }
+
+    pub fn speaker_vol(&self) -> u8 {
+        self.speaker_volume.unwrap_or(100).min(200)
+    }
+
+    pub fn sound_vol(&self) -> u8 {
+        self.sound_volume.unwrap_or(100).min(200)
+    }
+
+    pub fn cosmetics(&self) -> Cosmetics {
+        let d = Cosmetics::default();
+        Cosmetics {
+            effects: self.profile_effects.unwrap_or(d.effects),
+            decorations: self.decorations.unwrap_or(d.decorations),
+            moving: self.moving_cosmetics.unwrap_or(d.moving),
+            name_styles: self.name_styles.unwrap_or(d.name_styles),
+            server_tags: self.server_tags.unwrap_or(d.server_tags),
+            frames: self.profile_frames.unwrap_or(d.frames),
+        }
+    }
+
+    pub fn apply_clock(&self) {
+        clock::set_date_format(self.date_format.and_then(|idx| {
+            clock::DateFormat::ALL
+                .get(usize::try_from(idx).ok()?)
+                .copied()
+        }));
+        clock::set_twelve_hour_clock(self.twelve_hour_clock);
+    }
+
+    pub fn apply_audio(&self) {
+        umbra_core::volume::set_microphone(umbra_core::volume::from_slider(
+            f32::from(self.mic_vol()),
+        ));
+        umbra_core::volume::set_speakers(umbra_core::volume::from_slider(
+            f32::from(self.speaker_vol()),
+        ));
+        umbra_core::noise::set_sensitivity(self.sensitivity() as f32);
+        umbra_core::noise::set(self.noise_suppression);
+        umbra_core::noise::set_strength(self.noise_strength);
+        umbra_core::noise::set_dereverb(self.reduce_room_echo);
+        umbra_core::leveling::set_enabled(self.level_voice.unwrap_or(true));
+        umbra_core::set_windows_effects(self.windows_microphone_effects);
+        umbra_core::push_to_talk::set_on(self.input_mode == InputMode::PushToTalk);
+        umbra_core::push_to_talk::set_release_delay(self.release_delay());
+    }
+
+    pub fn watched_keybinds(&self) -> Vec<crate::keybinds::Watched> {
+        let talking = self.input_mode == InputMode::PushToTalk;
+        let talk = self
+            .push_to_talk_key
+            .iter()
+            .filter(|_| talking)
+            .map(|keys| crate::keybinds::Watched {
+                id: crate::keybinds::TALK_SHORTCUT.to_owned(),
+                action: crate::keybinds::Action::PushToTalk,
+                keys: keys.clone(),
+            });
+        let others = self.keybinds.iter().filter_map(|binding| {
+            let keys = binding.keys.clone()?;
+            match binding.action {
+                crate::keybinds::Action::Unassigned => None,
+                crate::keybinds::Action::PushToTalk if !talking => None,
+                action => Some(crate::keybinds::Watched {
+                    id: binding.shortcut_id(),
+                    action,
+                    keys,
+                }),
+            }
+        });
+        talk.chain(others).collect()
+    }
+}

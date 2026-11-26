@@ -1,0 +1,337 @@
+//! Full-window Settings modal (`ModalPortal`) housing all 11 Yapfast + Staircase sections.
+
+pub mod account;
+pub mod appearance;
+pub mod preferences;
+pub mod staircase;
+pub mod voice;
+
+use anthos_icons::{Icon, Lucide};
+use anthos_primitives::{ControlSize, ModalLayout, ModalPortal, Sizable};
+use anthos_scroll::SmoothScrollViewport;
+use anthos_ui::{
+    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, HeaderBar, HeaderSurface, SearchInput,
+    Separator, Sidebar, SidebarGroup, SidebarMenuButton, Switch,
+};
+use gpui::{App, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
+use umbra_core::application::Action;
+
+use crate::ui::{
+    store::{SettingsSection, UmbraStore},
+    theme::UmbraPalette,
+};
+
+pub fn render_settings_modal(
+    store: &Entity<UmbraStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let (active, search_input, search_q, signed_in, scroll_nav, scroll_body) = {
+        let s = store.read(cx);
+        if !s.settings_open {
+            return div().into_any_element();
+        }
+        let search_input = s.settings_search_input.clone();
+        let search_q = search_input.read(cx).content.trim().to_ascii_lowercase();
+        let signed_in = s.app.state.account.is_some() || s.app.state.preview;
+        (
+            s.active_settings,
+            search_input,
+            search_q,
+            signed_in,
+            s.settings_nav_scroll.clone(),
+            s.settings_body_scroll.clone(),
+        )
+    };
+
+    // Left nav categories using Anthos SidebarGroup + SidebarMenuButton
+    let mut nav_groups: Vec<gpui::AnyElement> = Vec::new();
+    for cat_name in ["USER & STAIRCASE", "APP SETTINGS", "SYSTEM"] {
+        let matching: Vec<SettingsSection> = SettingsSection::all_visible()
+            .iter()
+            .copied()
+            .filter(|sec| {
+                sec.category() == cat_name
+                    && (search_q.is_empty()
+                        || sec.label().to_ascii_lowercase().contains(&search_q)
+                        || sec.scope_badge().to_ascii_lowercase().contains(&search_q))
+            })
+            .collect();
+        if matching.is_empty() {
+            continue;
+        }
+        let mut group = SidebarGroup::new().label(cat_name);
+        for sec in matching {
+            let is_active = sec == active;
+            let st_nav = store.clone();
+            group = group.child(
+                SidebarMenuButton::new(
+                    SharedString::from(format!("set-nav-{:?}", sec)),
+                    sec.label(),
+                )
+                .icon(sec.icon())
+                .active(is_active)
+                .on_click(move |_, _, cx| {
+                    st_nav.update(cx, |st, cx| {
+                        st.open_settings(sec, cx);
+                    });
+                }),
+            );
+        }
+        nav_groups.push(group.into_any_element());
+    }
+
+    let body: gpui::AnyElement = match active {
+        SettingsSection::Account => account::render(store, cx),
+        SettingsSection::Coordinators => staircase::render_coordinators(store, cx),
+        SettingsSection::Relays => staircase::render_relays(store, cx),
+        SettingsSection::Voice => voice::render(store, cx),
+        SettingsSection::Appearance => appearance::render(store, window, cx),
+        SettingsSection::Messages => preferences::render_messages(store, cx),
+        SettingsSection::Notifications => preferences::render_notifications(store, cx),
+        SettingsSection::Sounds => preferences::render_sounds(store, cx),
+        SettingsSection::Keybinds => preferences::render_keybinds(store, cx),
+        SettingsSection::Advanced => preferences::render_advanced(store, cx),
+        SettingsSection::About => preferences::render_about(store, cx),
+    };
+
+    let st_open = store.clone();
+    let st_close = store.clone();
+    let st_logout = store.clone();
+    let st_search = store.clone();
+
+    ModalPortal::new("yapfast-settings-modal")
+        .open(true)
+        .layout(ModalLayout::Centered)
+        .priority(20)
+        .on_open_change(move |open, _, cx| {
+            if !open {
+                st_open.update(cx, |s, cx| {
+                    s.settings_open = false;
+                    s.recording_ptt = false;
+                    s.recording_keybind_id = None;
+                    cx.notify();
+                });
+            }
+        })
+        .content(move |_, _| {
+            let st_s = st_search.clone();
+            let st_s_clear = st_search.clone();
+            let mut sidebar = Sidebar::new("settings-sidebar")
+                .width(248.0)
+                .header(
+                    SearchInput::new("settings-search-in")
+                        .state(&search_input)
+                        .with_control_size(ControlSize::Sm)
+                        .placeholder("Search settings...")
+                        .clearable(true)
+                        .on_change(move |_, _, cx| {
+                            st_s.update(cx, |_, cx| cx.notify());
+                        })
+                        .on_clear(move |_, cx| {
+                            st_s_clear.update(cx, |_, cx| cx.notify());
+                        }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .w_full()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            SmoothScrollViewport::new("settings-nav-vp", &scroll_nav).child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .children(nav_groups),
+                            ),
+                        ),
+                );
+            if signed_in {
+                let st_lo = st_logout.clone();
+                sidebar = sidebar.footer(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(Separator::horizontal())
+                        .child(
+                            Button::new("settings-logout-btn", "Log Out")
+                                .variant(ButtonVariant::Destructive)
+                                .size(ButtonSize::Sm)
+                                .icon(Lucide::LogOut)
+                                .full_width(true)
+                                .on_click(move |_, _, cx| {
+                                    st_lo.update(cx, |s, cx| {
+                                        if s.app.state.preview {
+                                            s.settings_open = false;
+                                            s.dispatch(Action::Logout, cx);
+                                        } else {
+                                            s.confirm_sign_out = true;
+                                            cx.notify();
+                                        }
+                                    });
+                                }),
+                        ),
+                );
+            }
+
+            div()
+                .w(px(1020.0))
+                .max_w_full()
+                .h(px(700.0))
+                .max_h_full()
+                .rounded_xl()
+                .overflow_hidden()
+                .bg(p.chat)
+                .border_1()
+                .border_color(p.line)
+                .shadow_2xl()
+                .flex()
+                .child(sidebar)
+                // Right active content pane
+                .child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            HeaderBar::new("settings-top-header")
+                                .height(48.0)
+                                .surface(HeaderSurface::Background)
+                                .leading(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            Icon::new(active.icon()).size(px(16.0)).color(p.accent),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_base()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(p.text)
+                                                .child(active.label()),
+                                        )
+                                        .child(
+                                            Badge::new(active.scope_badge())
+                                                .variant(BadgeVariant::Secondary),
+                                        ),
+                                )
+                                .trailing(
+                                    Button::new("settings-close-esc", "ESC")
+                                        .icon(Lucide::X)
+                                        .variant(ButtonVariant::Outline)
+                                        .size(ButtonSize::Sm)
+                                        .on_click(move |_, _, cx| {
+                                            st_close.update(cx, |s, cx| {
+                                                s.settings_open = false;
+                                                s.recording_ptt = false;
+                                                s.recording_keybind_id = None;
+                                                cx.notify();
+                                            });
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .w_full()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    SmoothScrollViewport::new("settings-body-vp", &scroll_body)
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .min_w_0()
+                                                .p_6()
+                                                .flex()
+                                                .flex_col()
+                                                .gap_5()
+                                                .child(body),
+                                        ),
+                                ),
+                        ),
+                )
+        })
+        .into_any_element()
+}
+
+/// Helper row for boolean `Switch` preferences in Settings.
+pub fn toggle_row(
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    checked: bool,
+    p: &UmbraPalette,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> gpui::AnyElement {
+    let id = id.into();
+    div()
+        .w_full()
+        .min_w_0()
+        .py_1p5()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.text)
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(description.into()),
+                ),
+        )
+        .child(
+            Switch::new(id)
+                .checked(checked)
+                .on_checked_change(on_change),
+        )
+        .into_any_element()
+}
+
+pub fn labeled_field(
+    label: impl Into<SharedString>,
+    child: impl IntoElement,
+    p: &UmbraPalette,
+) -> gpui::AnyElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.secondary)
+                .child(label.into()),
+        )
+        .child(child)
+        .into_any_element()
+}

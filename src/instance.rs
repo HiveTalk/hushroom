@@ -203,7 +203,7 @@ impl Listener {
             return;
         };
         let thread = std::thread::Builder::new()
-            .name("yapfast-instance".into())
+            .name("umbra-instance".into())
             .stack_size(64 * 1024)
             .spawn(move || {
                 use std::io::Read;
@@ -255,7 +255,7 @@ mod windows {
                 hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
             }
         }
-        format!("Local\\yapfast-{hash:016x}")
+        format!("Local\\umbra-{hash:016x}")
             .encode_utf16()
             .chain([0])
             .collect()
@@ -460,99 +460,6 @@ pub fn give_next_window(token: Option<String>) {
     let _ = token;
 }
 
-/// Gives the window Slint makes the token a later start brought, if one waits.
-pub fn attributes(
-    attributes: slint::winit_030::winit::window::WindowAttributes,
-) -> slint::winit_030::winit::window::WindowAttributes {
-    #[cfg(target_os = "linux")]
-    if let Some(token) = TOKEN
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take()
-    {
-        use slint::winit_030::winit::{
-            platform::startup_notify::WindowAttributesExtStartupNotify, window::ActivationToken,
-        };
-        return attributes.with_activation_token(ActivationToken::from_raw(token));
-    }
-    attributes
-}
-
-/// Brings a shown window forward with the token a later start brought, on
-/// Wayland, where winit can't give one to a window it already made.
-#[cfg(target_os = "linux")]
-pub fn activate(window: &slint::winit_030::winit::window::Window, token: &str) {
-    use slint::winit_030::winit::raw_window_handle::{
-        HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
-    };
-    use wayland_client::{
-        Connection, Dispatch, Proxy, QueueHandle,
-        backend::{Backend, ObjectId},
-        globals::{GlobalListContents, registry_queue_init},
-        protocol::{wl_registry::WlRegistry, wl_surface::WlSurface},
-    };
-    use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
-
-    struct State;
-    impl Dispatch<WlRegistry, GlobalListContents> for State {
-        fn event(
-            _: &mut Self,
-            _: &WlRegistry,
-            _: <WlRegistry as Proxy>::Event,
-            _: &GlobalListContents,
-            _: &Connection,
-            _: &QueueHandle<Self>,
-        ) {
-        }
-    }
-    impl Dispatch<XdgActivationV1, ()> for State {
-        fn event(
-            _: &mut Self,
-            _: &XdgActivationV1,
-            _: <XdgActivationV1 as Proxy>::Event,
-            _: &(),
-            _: &Connection,
-            _: &QueueHandle<Self>,
-        ) {
-        }
-    }
-
-    let (Ok(display), Ok(handle)) = (window.display_handle(), window.window_handle()) else {
-        return;
-    };
-    let (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(surface)) =
-        (display.as_raw(), handle.as_raw())
-    else {
-        return;
-    };
-    // SAFETY: winit's display and surface live while its window does, which
-    // outlives this call.
-    let connection = Connection::from_backend(unsafe {
-        Backend::from_foreign_display(display.display.as_ptr().cast())
-    });
-    let surface =
-        unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.surface.as_ptr().cast()) }
-            .and_then(|id| WlSurface::from_id(&connection, id));
-    let result = surface
-        .map_err(|error| error.to_string())
-        .and_then(|surface| {
-            let (globals, queue) =
-                registry_queue_init::<State>(&connection).map_err(|error| error.to_string())?;
-            // A compositor without the protocol leaves focus to winit's request.
-            let activation: XdgActivationV1 = match globals.bind(&queue.handle(), 1..=1, ()) {
-                Ok(activation) => activation,
-                Err(wayland_client::globals::BindError::NotPresent) => return Ok(()),
-                Err(error) => return Err(error.to_string()),
-            };
-            activation.activate(token.to_owned(), &surface);
-            activation.destroy();
-            connection.flush().map_err(|error| error.to_string())
-        });
-    if let Err(error) = result {
-        tracing::warn!(%error, "could not bring the window forward");
-    }
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -596,7 +503,7 @@ mod tests {
         #[cfg(feature = "discord")]
         {
             let link =
-                yapfast_core::discord::discord_link("https://discord.com/channels/10/11?a b");
+                umbra_core::discord::discord_link("https://discord.com/channels/10/11?a b");
             let spaced = launch(None, link.as_deref());
             assert_eq!(launch_from_line(&launch_line(&spaced)), Some(spaced));
         }

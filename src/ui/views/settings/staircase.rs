@@ -1,0 +1,462 @@
+//! Settings -> Coordinators & Relays / Blossom Media servers.
+
+use anthos_icons::Lucide;
+use anthos_primitives::Side;
+use anthos_text::Input;
+use anthos_ui::{
+    Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, toast_error,
+};
+use gpui::{App, Entity, SharedString, div, prelude::*};
+use umbra_core::chat::StaircaseCommand;
+
+use crate::ui::{
+    store::UmbraStore,
+    theme::UmbraPalette,
+    views::{
+        common::{copy_with_toast, icon_btn, short_id},
+        settings::labeled_field,
+    },
+};
+
+pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let s = store.read(cx);
+
+    let Some(ref snap) = s.app.state.staircase else {
+        return Alert::default_variant()
+            .title("Not Signed In")
+            .description("Sign in with a Staircase account to configure Coordinators.")
+            .into_any_element();
+    };
+
+    let coords = snap.coordinators.clone();
+    let pk_in = s.add_coord_pubkey_input.clone();
+    let lbl_in = s.add_coord_label_input.clone();
+    let rel_in = s.add_coord_relay_input.clone();
+    let st_add = store.clone();
+
+    let coord_cards: Vec<gpui::AnyElement> = coords
+        .into_iter()
+        .enumerate()
+        .map(|(ix, c)| {
+            let st_def = store.clone();
+            let st_redisc = store.clone();
+            let st_rec = store.clone();
+            let st_rm = store.clone();
+            let pk_def = c.pubkey.clone();
+            let pk_redisc = c.pubkey.clone();
+            let pk_rec = c.pubkey.clone();
+            let pk_rm = c.pubkey.clone();
+            let npub_cp = c.npub.clone();
+            let link_cp = c.share_link.clone();
+
+            Card::compact()
+                .density(CardDensity::Compact)
+                .title(if c.label.is_empty() {
+                    short_id(&c.npub)
+                } else {
+                    c.label.clone()
+                })
+                .description(format!("{} · {} relays", short_id(&c.npub), c.relays.len()))
+                .header_action(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .when(c.is_default, |d| {
+                            d.child(Badge::new("Default").variant(BadgeVariant::Success))
+                        })
+                        .when(c.relays_pinned, |d| {
+                            d.child(Badge::new("Pinned").variant(BadgeVariant::Outline))
+                        }),
+                )
+                .when_some(c.last_error.clone(), |card, err| {
+                    card.child(Alert::destructive().title("Coordinator Error").description(err))
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(c.relays.iter().map(|r| Badge::mono(r.clone()))),
+                )
+                .footer(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1p5()
+                        .when(!c.is_default, |d| {
+                            d.child(
+                                Button::new(
+                                    SharedString::from(format!("coord-def-{ix}")),
+                                    "Set Default",
+                                )
+                                .size(ButtonSize::Xs)
+                                .variant(ButtonVariant::Secondary)
+                                .on_click(move |_, _, cx| {
+                                    st_def.update(cx, |s, cx| {
+                                        s.staircase_cmd(
+                                            StaircaseCommand::SetDefaultCoordinator {
+                                                pubkey: pk_def.clone(),
+                                            },
+                                            cx,
+                                        );
+                                    });
+                                }),
+                            )
+                        })
+                        .child(
+                            Button::new(
+                                SharedString::from(format!("coord-redisc-{ix}")),
+                                "Rediscover Relays",
+                            )
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::Secondary)
+                            .icon(Lucide::Globe)
+                            .on_click(move |_, _, cx| {
+                                st_redisc.update(cx, |s, cx| {
+                                    s.staircase_cmd(
+                                        StaircaseCommand::RediscoverCoordinatorRelays {
+                                            pubkey: pk_redisc.clone(),
+                                        },
+                                        cx,
+                                    );
+                                });
+                            }),
+                        )
+                        .child(
+                            Button::new(
+                                SharedString::from(format!("coord-rec-{ix}")),
+                                "Reconcile Groups",
+                            )
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::Secondary)
+                            .icon(Lucide::RefreshCw)
+                            .on_click(move |_, _, cx| {
+                                st_rec.update(cx, |s, cx| {
+                                    s.staircase_cmd(
+                                        StaircaseCommand::ReconcileCoordinator {
+                                            pubkey: pk_rec.clone(),
+                                        },
+                                        cx,
+                                    );
+                                });
+                            }),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("coord-cp-{ix}")), "Copy npub")
+                                .size(ButtonSize::Xs)
+                                .variant(ButtonVariant::Ghost)
+                                .icon(Lucide::Copy)
+                                .on_click(move |_, _, cx| {
+                                    copy_with_toast("coordinator npub", npub_cp.clone(), cx);
+                                }),
+                        )
+                        .when_some(link_cp, |d, lnk| {
+                            d.child(
+                                Button::new(
+                                    SharedString::from(format!("coord-cplnk-{ix}")),
+                                    "Copy Link",
+                                )
+                                .size(ButtonSize::Xs)
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(move |_, _, cx| {
+                                    copy_with_toast("coordinator link", lnk.clone(), cx);
+                                }),
+                            )
+                        })
+                        .child(
+                            Button::new(SharedString::from(format!("coord-rm-{ix}")), "Remove")
+                                .size(ButtonSize::Xs)
+                                .variant(ButtonVariant::Destructive)
+                                .on_click(move |_, _, cx| {
+                                    st_rm.update(cx, |s, cx| {
+                                        s.staircase_cmd(
+                                            StaircaseCommand::RemoveCoordinator {
+                                                pubkey: pk_rm.clone(),
+                                            },
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        ),
+                )
+                .into_any_element()
+        })
+        .collect();
+
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(
+            Alert::default_variant()
+                .title("How Staircase Coordinators Work")
+                .description("Each Coordinator acts like a server in your left rail holding encrypted MLS group channels (#channels), while 2-party conversations automatically appear in Direct Messages."),
+        )
+        .children(coord_cards)
+        .child(
+            Card::new()
+                .density(CardDensity::Compact)
+                .title("Add Coordinator")
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_2p5()
+                        .child(labeled_field(
+                            "Coordinator npub or hex pubkey",
+                            Input::new("set-coord-pk")
+                                .state(&pk_in)
+                                .placeholder("npub1..."),
+                            &p,
+                        ))
+                        .child(
+                            div()
+                                .w_full()
+                                .grid()
+                                .grid_cols(2)
+                                .gap_2p5()
+                                .child(labeled_field(
+                                    "Display Label (optional)",
+                                    Input::new("set-coord-lbl")
+                                        .state(&lbl_in)
+                                        .placeholder("Community Server"),
+                                    &p,
+                                ))
+                                .child(labeled_field(
+                                    "Relay URL (optional)",
+                                    Input::new("set-coord-rel")
+                                        .state(&rel_in)
+                                        .placeholder("wss://relay.example.com"),
+                                    &p,
+                                )),
+                        ),
+                )
+                .footer(
+                    Button::new("set-add-coord-btn", "Add Coordinator")
+                        .icon(Lucide::Plus)
+                        .on_click(move |_, _, cx| {
+                            st_add.update(cx, |st, cx| {
+                                let pubkey =
+                                    st.add_coord_pubkey_input.read(cx).content.trim().to_owned();
+                                let label =
+                                    st.add_coord_label_input.read(cx).content.trim().to_owned();
+                                let relay =
+                                    st.add_coord_relay_input.read(cx).content.trim().to_owned();
+                                if pubkey.is_empty() {
+                                    toast_error("Enter coordinator pubkey", None::<&str>, cx);
+                                    return;
+                                }
+                                let relays = if relay.is_empty() { vec![] } else { vec![relay] };
+                                st.staircase_cmd(
+                                    StaircaseCommand::AddCoordinator {
+                                        pubkey,
+                                        label,
+                                        relays,
+                                        is_default: false,
+                                    },
+                                    cx,
+                                );
+                                st.add_coord_pubkey_input.update(cx, |i, cx| i.set_content("", cx));
+                                st.add_coord_label_input.update(cx, |i, cx| i.set_content("", cx));
+                                st.add_coord_relay_input.update(cx, |i, cx| i.set_content("", cx));
+                            });
+                        }),
+                ),
+        )
+        .into_any_element()
+}
+
+pub fn render_relays(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let s = store.read(cx);
+
+    let Some(ref snap) = s.app.state.staircase else {
+        return Alert::default_variant()
+            .title("Not Signed In")
+            .description("Sign in with a Staircase account to configure Discovery, Search, and Blossom media relays.")
+            .into_any_element();
+    };
+
+    let discovery = snap.discovery_relays.clone();
+    let search = snap.search_relays.clone();
+    let blossom = snap.blossom_servers.clone();
+
+    let add_rel_in = s.add_relay_input.clone();
+    let add_sr_in = s.add_search_relay_input.clone();
+    let add_bl_in = s.add_blossom_input.clone();
+    let st_reset = store.clone();
+
+    let relay_list_card = |title: &str,
+                           desc: &str,
+                           items: Vec<String>,
+                           input: Entity<anthos_text::InputState>,
+                           kind: u8| {
+        let p = p;
+        let items_for_add = items.clone();
+        let disc_c = discovery.clone();
+        let sr_c = search.clone();
+        let bl_c = blossom.clone();
+        let st_add = store.clone();
+
+        Card::new()
+            .density(CardDensity::Compact)
+            .title(title.to_owned())
+            .description(desc.to_owned())
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .children(items.iter().enumerate().map(|(ix, url)| {
+                        let st_rm = store.clone();
+                        let mut d_rm = disc_c.clone();
+                        let mut s_rm = sr_c.clone();
+                        let mut b_rm = bl_c.clone();
+                        match kind {
+                            0 => {
+                                d_rm.remove(ix);
+                            }
+                            1 => {
+                                s_rm.remove(ix);
+                            }
+                            _ => {
+                                b_rm.remove(ix);
+                            }
+                        }
+                        div()
+                            .w_full()
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded_md()
+                            .bg(p.sunken)
+                            .border_1()
+                            .border_color(p.line)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(div().text_xs().text_color(p.text).truncate().child(url.clone()))
+                            .child(icon_btn(
+                                SharedString::from(format!("rel-rm-{kind}-{ix}")),
+                                Lucide::Trash2,
+                                "Remove",
+                                false,
+                                Side::Left,
+                                &p,
+                                move |_, cx| {
+                                    st_rm.update(cx, |st, cx| {
+                                        st.staircase_cmd(
+                                            StaircaseCommand::SaveRelaySettings {
+                                                discovery_relays: d_rm.clone(),
+                                                search_relays: s_rm.clone(),
+                                                blossom_servers: b_rm.clone(),
+                                            },
+                                            cx,
+                                        );
+                                    });
+                                },
+                            ))
+                    })),
+            )
+            .footer(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(SharedString::from(format!("rel-in-{kind}")))
+                                .state(&input)
+                                .placeholder(if kind == 2 {
+                                    "https://blossom.example.com"
+                                } else {
+                                    "wss://relay.example.com"
+                                }),
+                        ),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("rel-add-btn-{kind}")), "Add")
+                            .size(ButtonSize::Sm)
+                            .icon(Lucide::Plus)
+                            .on_click(move |_, _, cx| {
+                                let url = input.read(cx).content.trim().to_owned();
+                                if url.is_empty() {
+                                    return;
+                                }
+                                let mut next_list = items_for_add.clone();
+                                if !next_list.contains(&url) {
+                                    next_list.push(url);
+                                }
+                                let (d_next, s_next, b_next) = match kind {
+                                    0 => (next_list, sr_c.clone(), bl_c.clone()),
+                                    1 => (disc_c.clone(), next_list, bl_c.clone()),
+                                    _ => (disc_c.clone(), sr_c.clone(), next_list),
+                                };
+                                input.update(cx, |i, cx| i.set_content("", cx));
+                                st_add.update(cx, |st, cx| {
+                                    st.staircase_cmd(
+                                        StaircaseCommand::SaveRelaySettings {
+                                            discovery_relays: d_next,
+                                            search_relays: s_next,
+                                            blossom_servers: b_next,
+                                        },
+                                        cx,
+                                    );
+                                });
+                            }),
+                    ),
+            )
+    };
+
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(relay_list_card(
+            "Discovery Relays",
+            "Nostr relays used to fetch NIP-01 profiles, NIP-65 relay lists, and Coordinator metadata.",
+            discovery.clone(),
+            add_rel_in,
+            0,
+        ))
+        .child(relay_list_card(
+            "Search Relays (NIP-50)",
+            "Relays queried when searching contacts or directory entries.",
+            search.clone(),
+            add_sr_in,
+            1,
+        ))
+        .child(relay_list_card(
+            "Blossom Media Servers",
+            "Servers used to store encrypted file & image blobs for MLS attachments.",
+            blossom.clone(),
+            add_bl_in,
+            2,
+        ))
+        .child(
+            div().flex().justify_end().child(
+                Button::new("relays-reset-btn", "Reset to Defaults")
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .icon(Lucide::RefreshCw)
+                    .on_click(move |_, _, cx| {
+                        st_reset.update(cx, |s, cx| {
+                            s.staircase_cmd(StaircaseCommand::ResetRelaySettings, cx);
+                        });
+                    }),
+            ),
+        )
+        .into_any_element()
+}

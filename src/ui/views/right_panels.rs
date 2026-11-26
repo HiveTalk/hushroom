@@ -1,0 +1,878 @@
+//! Right-hand contextual panels:
+//! - Member List (`app.state.lists_members() && !store.layout.members_hidden`)
+//! - DM Profile Panel (`app.state.one_to_one() && !store.layout.profile_panel_hidden`)
+//! - Active Search Results Panel (`app.state.search_shown()`, shown only while a header search is active)
+
+use std::time::{Duration, Instant};
+
+use anthos_core::motion;
+use anthos_icons::{Icon, Lucide};
+use anthos_primitives::{DragAxis, PointerDrag, Side};
+use anthos_scroll::SmoothScrollViewport;
+use anthos_ui::{
+    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, ContextMenu,
+    DropdownMenuItem,
+};
+use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
+use umbra_core::{
+    application::Action,
+    chat::{self, ChatMember, Role, StaircaseCommand},
+};
+
+use crate::ui::{
+    store::UmbraStore,
+    theme::UmbraPalette,
+    views::{
+        call_stage,
+        common::{copy_with_toast, icon_btn, render_avatar, short_id},
+    },
+};
+
+pub fn render_right_panels(
+    store: &Entity<UmbraStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let resizing_state = window.use_keyed_state("right-panel-resizing", cx, |_, _| false);
+    let is_resizing = *resizing_state.read(cx);
+
+    let (
+        scroll_state,
+        width_px,
+        search_shown,
+        lists_members,
+        members_hidden,
+        members,
+        one_to_one,
+        profile_hidden,
+        panel_profile,
+        selected_room,
+        admin_rooms,
+        pictures,
+    ) = {
+        let s = store.read(cx);
+        let admin_rooms = s
+            .app
+            .state
+            .staircase
+            .as_ref()
+            .map(|sc| sc.admin_rooms.clone())
+            .unwrap_or_default();
+        let selected_room = s.app.state.selected_room().cloned();
+        (
+            s.right_panel_scroll.clone(),
+            s.layout.members_px(),
+            s.app.state.search_shown().cloned(),
+            s.app.state.lists_members(),
+            s.layout.members_hidden,
+            s.app.state.members.clone(),
+            s.app.state.one_to_one().cloned(),
+            s.layout.profile_panel_hidden,
+            s.app.state.panel_profile.as_ref().map(|pv| pv.profile.clone()),
+            selected_room,
+            admin_rooms,
+            s.app.state.pictures.clone(),
+        )
+    };
+
+    let panel_visible = search_shown.is_some()
+        || (lists_members && !members_hidden)
+        || (one_to_one.is_some() && !profile_hidden);
+    if !panel_visible {
+        return div().into_any_element();
+    }
+
+    let panel_w = width_px.clamp(192.0, 460.0);
+    let make_resize_handle = || {
+        let resize_start = resizing_state.clone();
+        let resize_end = resizing_state.clone();
+        let store_resize = store.clone();
+        let store_resize_done = store.clone();
+        let handle_bar = div()
+            .w_full()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(2.0))
+                    .h_full()
+                    .bg(if is_resizing {
+                        p.accent
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .hover(move |st| st.bg(p.accent.opacity(0.65))),
+            );
+        let drag_handle = PointerDrag::new("right-panel-resize-handle", handle_bar)
+            .axis(DragAxis::Horizontal)
+            .on_drag_start(move |_, _, cx| {
+                resize_start.update(cx, |r, _| *r = true);
+            })
+            .on_drag_move(move |frame, window, cx| {
+                let win_w = f32::from(window.viewport_size().width);
+                let next_w = (win_w - f32::from(frame.position.x)).clamp(192.0, 460.0);
+                store_resize.update(cx, |st, cx| {
+                    st.layout.members_width = Some(next_w);
+                    cx.notify();
+                });
+            })
+            .on_drag_end(move |_, cx| {
+                resize_end.update(cx, |r, _| *r = false);
+                store_resize_done.update(cx, |st, cx| {
+                    st.schedule_save_layout(cx);
+                    cx.notify();
+                });
+            });
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-3.0))
+            .w(px(6.0))
+            .child(drag_handle)
+    };
+
+    // Active header search results overlay the member list until cleared
+    if let Some(search) = search_shown {
+        let st_close = store.clone();
+        let st_more = store.clone();
+        return div()
+            .id("search-panel")
+            .relative()
+            .w(px(panel_w))
+            .h_full()
+            .flex_shrink_0()
+            .bg(p.panel)
+            .border_l_1()
+            .border_color(p.line)
+            .flex()
+            .flex_col()
+            .child(make_resize_handle())
+            .child(
+                div()
+                    .w_full()
+                    .h(px(44.0))
+                    .px_3()
+                    .border_b_1()
+                    .border_color(p.line)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.text)
+                            .child(format!("Search · {} Results", search.total)),
+                    )
+                    .child(icon_btn(
+                        "search-panel-close",
+                        Lucide::X,
+                        "Close Search & Return to Members",
+                        false,
+                        Side::Bottom,
+                        &p,
+                        move |_, cx| {
+                            st_close.update(cx, |s, cx| {
+                                s.search_input.update(cx, |i, cx| i.set_content("", cx));
+                                s.dispatch(Action::Search(String::new()), cx);
+                            });
+                        },
+                    )),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        SmoothScrollViewport::new("search-scroll-vp", &scroll_state).child(
+                            div()
+                                .w_full()
+                                .p_2p5()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .when(search.loading && search.results.is_empty(), |d| {
+                                    d.child(div().text_xs().text_color(p.muted).child("Searching..."))
+                                })
+                                .when(!search.loading && search.results.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.faint)
+                                            .child("No matching messages found."),
+                                    )
+                                })
+                                .children(search.results.iter().enumerate().map(|(ix, hit)| {
+                                    let st_jmp = store.clone();
+                                    let r_id = hit.room.clone();
+                                    let m_item = hit.message.item.clone();
+                                    div()
+                                        .id(SharedString::from(format!("sr-hit-{ix}")))
+                                        .w_full()
+                                        .p_2()
+                                        .rounded_md()
+                                        .bg(p.sunken)
+                                        .border_1()
+                                        .border_color(p.line)
+                                        .hover(move |st| st.bg(p.hover))
+                                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                            window.prevent_default();
+                                            cx.stop_propagation();
+                                            st_jmp.update(cx, |s, cx| {
+                                                s.dispatch(
+                                                    Action::JumpInRoom {
+                                                        room: r_id.clone(),
+                                                        item: m_item.clone(),
+                                                    },
+                                                    cx,
+                                                );
+                                            });
+                                        })
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(p.text)
+                                                        .child(hit.message.author.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.0))
+                                                        .text_color(p.faint)
+                                                        .child(hit.message.time.clone()),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(p.secondary)
+                                                .child(hit.message.body.clone()),
+                                        )
+                                }))
+                                .when(search.more(), |d| {
+                                    d.child(
+                                        Button::new("sr-more-btn", "Load More Results")
+                                            .size(ButtonSize::Sm)
+                                            .variant(ButtonVariant::Secondary)
+                                            .disabled(search.loading)
+                                            .on_click(move |_, _, cx| {
+                                                st_more.update(cx, |s, cx| {
+                                                    s.dispatch(Action::MoreResults, cx);
+                                                });
+                                            }),
+                                    )
+                                }),
+                        ),
+                    ),
+            )
+            .into_any_element();
+    }
+
+    if lists_members && !members_hidden {
+        let is_room_admin = selected_room.as_ref().is_some_and(|r| {
+            let gid = r.id.strip_prefix("staircase:").unwrap_or(&r.id);
+            admin_rooms.contains(&r.id) || admin_rooms.contains(gid)
+        });
+        let room_id = selected_room
+            .as_ref()
+            .map(|r| r.id.clone())
+            .unwrap_or_default();
+
+        let body: gpui::AnyElement = match members {
+            None => div()
+                .p_3()
+                .text_xs()
+                .text_color(p.muted)
+                .child("Loading members...")
+                .into_any_element(),
+            Some(Err(err)) => div()
+                .p_3()
+                .text_xs()
+                .text_color(p.danger)
+                .child(err)
+                .into_any_element(),
+            Some(Ok(list)) => {
+                let mut rows: Vec<gpui::AnyElement> = Vec::new();
+                let mut current_group: Option<String> = None;
+                for (mix, m) in list.iter().enumerate() {
+                    let grp_name = m.group.clone().unwrap_or_else(|| match m.role {
+                        Role::Admin => "Admins".to_owned(),
+                        Role::Moderator => "Moderators".to_owned(),
+                        Role::Member => "Members".to_owned(),
+                    });
+                    if current_group.as_deref() != Some(&grp_name) {
+                        current_group = Some(grp_name.clone());
+                        rows.push(
+                            div()
+                                .w_full()
+                                .px_2()
+                                .pt_3()
+                                .pb_1()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.muted)
+                                .child(grp_name.to_uppercase())
+                                .into_any_element(),
+                        );
+                    }
+                    rows.push(render_member_row(
+                        store,
+                        mix,
+                        m,
+                        &room_id,
+                        is_room_admin,
+                        &pictures,
+                        &p,
+                        cx,
+                    ));
+                }
+                div().w_full().flex().flex_col().px_1p5().pb_3().children(rows).into_any_element()
+            }
+        };
+
+        return div()
+            .id("members-panel")
+            .relative()
+            .w(px(panel_w))
+            .h_full()
+            .flex_shrink_0()
+            .bg(p.sidebar)
+            .border_l_1()
+            .border_color(p.line)
+            .flex()
+            .flex_col()
+            .child(make_resize_handle())
+            .child(
+                SmoothScrollViewport::new("members-scroll-vp", &scroll_state).child(body),
+            )
+            .into_any_element();
+    }
+
+    if let Some(dm_room) = one_to_one
+        && !profile_hidden
+    {
+        let title = panel_profile
+            .as_ref()
+            .map(|pr| pr.name.clone())
+            .unwrap_or_else(|| dm_room.name.clone());
+        let handle = panel_profile
+            .as_ref()
+            .map(|pr| pr.handle.clone())
+            .or_else(|| dm_room.person.clone())
+            .unwrap_or_default();
+        let bio = panel_profile
+            .as_ref()
+            .map(|pr| pr.bio.clone())
+            .unwrap_or_default();
+        let avatar_url = panel_profile
+            .as_ref()
+            .and_then(|pr| pr.avatar.as_deref())
+            .or(dm_room.avatar.as_deref());
+        let avatar_img = avatar_url.and_then(|u| store.read(cx).images.get_or_queue(u, &pictures));
+
+        let target_id = dm_room
+            .person
+            .clone()
+            .unwrap_or_else(|| dm_room.id.clone());
+        let is_self_dm =
+            target_id.is_empty() || store.read(cx).app.state.is_staircase_self(&target_id);
+        let dm_rid_call = dm_room.id.clone();
+        let st_dm_call = store.clone();
+        let handle_copy = handle.clone();
+        let store_dm_sec = store.clone();
+        return div()
+            .id("dm-profile-panel")
+            .relative()
+            .w(px(panel_w))
+            .h_full()
+            .flex_shrink_0()
+            .bg(p.sidebar)
+            .border_l_1()
+            .border_color(p.line)
+            .flex()
+            .flex_col()
+            .child(make_resize_handle())
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        SmoothScrollViewport::new("dm-profile-scroll-vp", &scroll_state).child(
+                            div()
+                                .p_3()
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(68.0))
+                                        .rounded_t_lg()
+                                        .bg(p.accent_soft),
+                                )
+                                .child(
+                                    div()
+                                        .mt(px(-42.0))
+                                        .px_2()
+                                        .child(render_avatar(
+                                            avatar_img,
+                                            &title,
+                                            64.0,
+                                            None,
+                                            dm_room.presence,
+                                            p.sidebar,
+                                            &p,
+                                        )),
+                                )
+                                .child(
+                                    Card::compact()
+                                        .density(CardDensity::Compact)
+                                        .title(title.clone())
+                                        .when(!handle.is_empty(), |c| c.description(short_id(&handle)))
+                                        .when(!bio.is_empty(), |c| {
+                                            c.child(div().text_xs().text_color(p.secondary).child(bio))
+                                        })
+                                        .footer(
+                                            div()
+                                                .w_full()
+                                                .flex()
+                                                .flex_col()
+                                                .gap_1p5()
+                                                .child(
+                                                    Button::new("dm-prof-call", "Start Voice Call")
+                                                        .size(ButtonSize::Xs)
+                                                        .variant(ButtonVariant::Default)
+                                                        .icon(Lucide::Phone)
+                                                        .full_width(true)
+                                                        .on_click(move |_, _, cx| {
+                                                            st_dm_call.update(cx, |st, cx| {
+                                                                st.dispatch(
+                                                                    Action::RequestJoinVoice(
+                                                                        dm_rid_call.clone(),
+                                                                    ),
+                                                                    cx,
+                                                                );
+                                                            });
+                                                        }),
+                                                )
+                                                .when(!handle.is_empty(), |d| {
+                                                    d.child(
+                                                        Button::new("dm-prof-copy", "Copy User Pubkey")
+                                                            .size(ButtonSize::Xs)
+                                                            .variant(ButtonVariant::Secondary)
+                                                            .icon(Lucide::Copy)
+                                                            .full_width(true)
+                                                            .on_click(move |_, _, cx| {
+                                                                copy_with_toast(
+                                                                    "pubkey",
+                                                                    handle_copy.clone(),
+                                                                    cx,
+                                                                );
+                                                            }),
+                                                    )
+                                                })
+                                                .child(
+                                                    Button::new("dm-prof-sec", "Security & Invite QR")
+                                                        .size(ButtonSize::Xs)
+                                                        .variant(ButtonVariant::Ghost)
+                                                        .icon(Lucide::Shield)
+                                                        .full_width(true)
+                                                        .on_click(move |_, _, cx| {
+                                                            store_dm_sec.update(cx, |st, cx| {
+                                                                st.open_security_modal(cx);
+                                                            });
+                                                        }),
+                                                ),
+                                        ),
+                                )
+                                .when(!is_self_dm, |d| {
+                                    d.child(
+                                        div()
+                                            .w_full()
+                                            .p_2p5()
+                                            .rounded_lg()
+                                            .bg(p.sunken)
+                                            .border_1()
+                                            .border_color(p.line)
+                                            .child(call_stage::render_volume_popover_content(
+                                                &target_id,
+                                                &title,
+                                                true,
+                                                store,
+                                                &p,
+                                            )),
+                                    )
+                                }),
+                        ),
+                    ),
+            )
+            .into_any_element();
+    }
+
+    div().into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_member_row(
+    store: &Entity<UmbraStore>,
+    ix: usize,
+    member: &ChatMember,
+    room_id: &str,
+    is_room_admin: bool,
+    pictures: &std::collections::HashMap<String, std::sync::Arc<chat::Picture>>,
+    p: &UmbraPalette,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let avatar_img = store.read(cx).resolve_peer_avatar_image(
+        &member.id,
+        member.avatar.as_deref(),
+        None,
+    );
+    let _ = pictures;
+    let st_click = store.clone();
+    let st_dm = store.clone();
+    let st_kick = store.clone();
+    let uid_click = member.id.clone();
+    let uid_dm = member.id.clone();
+    let uid_copy = member.id.clone();
+    let uid_kick = member.id.clone();
+    let rid_kick = room_id.to_owned();
+    let p_hover = p.hover;
+
+    let name_color = member
+        .color
+        .map(gpui::rgb)
+        .map(gpui::Hsla::from)
+        .unwrap_or(p.secondary);
+
+    let row = div()
+        .id(SharedString::from(format!("member-row-{ix}")))
+        .w_full()
+        .px_2()
+        .py_1p5()
+        .rounded_md()
+        .flex()
+        .items_center()
+        .gap_2()
+        .hover(move |st| st.bg(p_hover))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+            st_click.update(cx, |s, cx| {
+                s.dispatch(
+                    Action::ShowProfile {
+                        user: uid_click.clone(),
+                        large: false,
+                    },
+                    cx,
+                );
+            });
+        })
+        .child(render_avatar(
+            avatar_img,
+            &member.name,
+            30.0,
+            None,
+            member.presence,
+            p.sidebar,
+            p,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(name_color)
+                                .truncate()
+                                .child(member.name.clone()),
+                        )
+                        .when(member.role == Role::Admin, |d| {
+                            d.child(Badge::new("Admin").variant(BadgeVariant::Outline))
+                        }),
+                )
+                .when_some(member.activity.clone(), |d, act| {
+                    d.child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(p.muted)
+                            .truncate()
+                            .child(act),
+                    )
+                }),
+        );
+
+    let mut ctx = ContextMenu::new(SharedString::from(format!("member-ctx-{ix}")))
+        .trigger(row)
+        .item(
+            DropdownMenuItem::new("Start 1-on-1 DM")
+                .icon(Lucide::MessageSquare)
+                .on_click(move |_, cx| {
+                    st_dm.update(cx, |s, cx| {
+                        s.staircase_cmd(
+                            StaircaseCommand::StartDm {
+                                target: uid_dm.clone(),
+                                coordinator: None,
+                            },
+                            cx,
+                        );
+                    });
+                }),
+        )
+        .item(
+            DropdownMenuItem::new("Copy Pubkey")
+                .icon(Lucide::Copy)
+                .on_click(move |_, cx| copy_with_toast("user pubkey", uid_copy.clone(), cx)),
+        );
+
+    if is_room_admin && !store.read(cx).app.state.is_staircase_self(&member.id) {
+        ctx = ctx.separator().item(
+            DropdownMenuItem::new("Remove from Group")
+                .icon(Lucide::Trash2)
+                .destructive(true)
+                .on_click(move |_, cx| {
+                    st_kick.update(cx, |s, cx| {
+                        s.staircase_cmd(
+                            StaircaseCommand::RemoveMember {
+                                room: rid_kick.clone(),
+                                member: uid_kick.clone(),
+                            },
+                            cx,
+                        );
+                    });
+                }),
+        );
+    }
+
+    ctx.into_any_element()
+}
+
+#[derive(Clone, Copy)]
+struct CallChatSlideAnim {
+    from_val: f32,
+    to_open: bool,
+    started_at: Instant,
+}
+
+/// Right-side slide-out Chat Drawer (`call_chat_open == true`) for Voice & Video call channels,
+/// keeping the stage uncluttered and animating smoothly without text re-wrapping.
+pub fn render_call_chat_drawer(
+    store: &Entity<UmbraStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let (is_open, target_w, selected_room) = {
+        let s = store.read(cx);
+        (
+            s.call_chat_open,
+            s.layout.effective_call_chat_px(),
+            s.app.state.selected_room().cloned(),
+        )
+    };
+
+    let now = Instant::now();
+    let dur = Duration::from_millis(if motion::reduced_motion() { 1 } else { 260 });
+    let anim_state = window.use_keyed_state("call-chat-drawer-anim", cx, |_, _| CallChatSlideAnim {
+        from_val: if is_open { 1.0 } else { 0.0 },
+        to_open: is_open,
+        started_at: now - dur,
+    });
+    let (factor, animating) = anim_state.update(cx, |st, _| {
+        let eval = |cell: &CallChatSlideAnim| -> (f32, bool) {
+            if motion::reduced_motion() {
+                return (if cell.to_open { 1.0 } else { 0.0 }, false);
+            }
+            let t = (now.saturating_duration_since(cell.started_at).as_secs_f32()
+                / dur.as_secs_f32())
+            .clamp(0.0, 1.0);
+            let target = if cell.to_open { 1.0 } else { 0.0 };
+            let val = motion::lerp(cell.from_val, target, motion::ease_out_cubic(t));
+            (val, t < 1.0)
+        };
+        let (cur, _) = eval(st);
+        if st.to_open != is_open {
+            st.from_val = cur.clamp(0.0, 1.0);
+            st.to_open = is_open;
+            st.started_at = now;
+        }
+        let (val, running) = eval(st);
+        (val.clamp(0.0, 1.0), running)
+    });
+    if animating {
+        window.request_animation_frame();
+    }
+
+    if !is_open && factor <= 0.001 {
+        return div().into_any_element();
+    }
+
+    let p = cx.global::<UmbraPalette>().clone();
+    let resizing_state = window.use_keyed_state("call-chat-resizing", cx, |_, _| false);
+    let is_resizing = *resizing_state.read(cx);
+    let resize_start = resizing_state.clone();
+    let resize_end = resizing_state;
+    let store_resize = store.clone();
+    let store_resize_done = store.clone();
+    let st_close = store.clone();
+
+    let room_title = selected_room
+        .as_ref()
+        .map(|r| r.name.clone())
+        .unwrap_or_else(|| "Channel Chat".to_owned());
+
+    let handle_bar = div()
+        .w_full()
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .w(px(2.0))
+                .h_full()
+                .bg(if is_resizing {
+                    p.accent
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(move |st| st.bg(p.accent.opacity(0.65))),
+        );
+    let drag_handle = PointerDrag::new("call-chat-resize-handle", handle_bar)
+        .axis(DragAxis::Horizontal)
+        .on_drag_start(move |_, _, cx| {
+            resize_start.update(cx, |r, _| *r = true);
+        })
+        .on_drag_move(move |frame, window, cx| {
+            let win_w = f32::from(window.viewport_size().width);
+            let next_w = (win_w - f32::from(frame.position.x)).clamp(280.0, 560.0);
+            store_resize.update(cx, |st, cx| {
+                st.layout.call_chat_width = Some(next_w);
+                cx.notify();
+            });
+        })
+        .on_drag_end(move |_, cx| {
+            resize_end.update(cx, |r, _| *r = false);
+            store_resize_done.update(cx, |st, cx| {
+                st.schedule_save_layout(cx);
+                cx.notify();
+            });
+        });
+
+    let timeline_el = super::timeline::render_timeline_with_options(store, false, window, cx);
+    let composer_el = super::composer::render_composer(store, window, cx);
+
+    let inner_drawer = div()
+        .w(px(target_w))
+        .h_full()
+        .flex_shrink_0()
+        .bg(p.chat)
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .w_full()
+                .h(px(48.0))
+                .px_3()
+                .flex_shrink_0()
+                .bg(p.panel)
+                .border_b_1()
+                .border_color(p.line)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(Icon::new(Lucide::MessageSquare).size(px(15.5)).color(p.muted))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.text)
+                                .truncate()
+                                .child(room_title),
+                        ),
+                )
+                .child(icon_btn(
+                    "call-chat-close",
+                    Lucide::X,
+                    "Close Chat",
+                    false,
+                    Side::Bottom,
+                    &p,
+                    move |_, cx| {
+                        st_close.update(cx, |s, cx| {
+                            s.call_chat_open = false;
+                            cx.notify();
+                        });
+                    },
+                )),
+        )
+        .child(
+            div()
+                .flex_1()
+                .w_full()
+                .min_w_0()
+                .min_h_0()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(timeline_el),
+        )
+        .child(composer_el);
+
+    div()
+        .id("call-chat-drawer-outer")
+        .relative()
+        .w(px((target_w * factor).round()))
+        .h_full()
+        .flex_shrink_0()
+        .overflow_hidden()
+        .border_l_1()
+        .border_color(p.line)
+        .opacity(factor)
+        .flex()
+        .child(inner_drawer)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(-3.0))
+                .w(px(6.0))
+                .child(drag_handle),
+        )
+        .into_any_element()
+}

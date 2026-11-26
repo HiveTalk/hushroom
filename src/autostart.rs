@@ -11,7 +11,7 @@ pub const SUPPORTED: bool = cfg!(any(target_os = "linux", windows));
 /// The name the entry goes by: the Run key's value, and the Inno Setup
 /// installer's, which writes the same one.
 #[cfg(windows)]
-const NAME: &str = "Yapfast";
+const NAME: &str = "Umbra";
 
 /// Whether Yapfast starts when the person signs in.
 pub fn enabled() -> bool {
@@ -166,8 +166,8 @@ mod linux {
             .map(|argument| desktop_entry::quoted(argument))
             .collect();
         let text = format!(
-            "[Desktop Entry]\nType=Application\nName=Yapfast\n\
-             Comment=Starts Yapfast in the system tray when you sign in\n\
+            "[Desktop Entry]\nType=Application\nName=Umbra\n\
+             Comment=Starts Umbra in the system tray when you sign in\n\
              Exec={}\nIcon={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
             exec.join(" "),
             crate::icon::APP_ID,
@@ -184,7 +184,7 @@ mod linux {
             let config = tempfile::tempdir().unwrap();
             assert!(!entry_enabled(config.path()));
             let command = [
-                "/opt/Yapfast Builds/yapfast".to_owned(),
+                "/opt/Umbra Builds/umbra".to_owned(),
                 "--background".to_owned(),
                 "--data-dir".to_owned(),
                 "/home/a/100% $data".to_owned(),
@@ -193,9 +193,9 @@ mod linux {
             assert!(entry_enabled(config.path()));
             let text = std::fs::read_to_string(entry(config.path())).unwrap();
             assert!(text.contains(
-                r#"Exec="/opt/Yapfast Builds/yapfast" --background --data-dir "/home/a/100%% \$data""#
+                r#"Exec="/opt/Umbra Builds/umbra" --background --data-dir "/home/a/100%% \$data""#
             ));
-            assert!(text.contains("Name=Yapfast\n"));
+            assert!(text.contains("Name=Umbra\n"));
         }
 
         #[test]

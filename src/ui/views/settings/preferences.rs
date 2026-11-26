@@ -1,0 +1,929 @@
+//! Settings preference panes: Messages & Media, Notifications, Sounds,
+//! Keybinds, Advanced, and About.
+
+use anthos_icons::Lucide;
+use anthos_ui::{
+    Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, Progress,
+    Select, Slider,
+};
+use gpui::{App, Entity, FontWeight, SharedString, div, prelude::*, px};
+use umbra_core::{
+    application::Action,
+    sounds::{Sound, SoundSet},
+};
+
+use crate::{
+    autostart, build_info, keybinds,
+    ui::{
+        browser,
+        store::UmbraStore,
+        theme::UmbraPalette,
+        updates::UpdateStatus,
+        views::{
+            common::{copy_with_toast, render_avatar},
+            settings::toggle_row,
+        },
+    },
+};
+
+pub fn render_messages(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let s = store.read(cx);
+
+    let reply_ping = s.layout.reply_ping.unwrap_or(true);
+    let link_previews = s.layout.link_previews.unwrap_or(true);
+    let strip_tracking = s.layout.strip_tracking.unwrap_or(true);
+    let collapse_long = s.layout.collapse_long;
+    let hide_blocked = s.layout.hide_blocked;
+    let share_typing = s.layout.share_typing.unwrap_or(true);
+
+    let st1 = store.clone();
+    let st2 = store.clone();
+    let st3 = store.clone();
+    let st4 = store.clone();
+    let st5 = store.clone();
+    let st6 = store.clone();
+
+    Card::new()
+        .density(CardDensity::Compact)
+        .title("Messages, Privacy & Media")
+        .child(toggle_row(
+            "msg-reply-ping",
+            "Ping Authors When Replying",
+            "Default `@ON` when starting a new reply in the composer.",
+            reply_ping,
+            &p,
+            move |checked, _, cx| {
+                st1.update(cx, |st, cx| {
+                    st.layout.reply_ping = Some(checked);
+                    st.dispatch(Action::ReplyPing(checked), cx);
+                    st.schedule_save_layout(cx);
+                });
+            },
+        ))
+        .child(toggle_row(
+            "msg-link-prev",
+            "Show Embed & Link Previews",
+            "Display cards for image links and invite links inside messages.",
+            link_previews,
+            &p,
+            move |checked, _, cx| {
+                st2.update(cx, |st, cx| {
+                    st.layout.link_previews = Some(checked);
+                    st.schedule_save_layout(cx);
+                    cx.notify();
+                });
+            },
+        ))
+        .child(toggle_row(
+            "msg-strip-trk",
+            "Strip Tracking Parameters from Links",
+            "Remove utm_* / ref tracking tokens before sending URLs.",
+            strip_tracking,
+            &p,
+            move |checked, _, cx| {
+                st3.update(cx, |st, cx| {
+                    st.layout.strip_tracking = Some(checked);
+                    st.dispatch(Action::StripTracking(checked), cx);
+                    st.schedule_save_layout(cx);
+                });
+            },
+        ))
+        .child(toggle_row(
+            "msg-collapse-long",
+            "Collapse Very Long Messages",
+            "Truncate multi-paragraph walls of text with a Read More toggle.",
+            collapse_long,
+            &p,
+            move |checked, _, cx| {
+                st4.update(cx, |st, cx| {
+                    st.layout.collapse_long = checked;
+                    st.schedule_save_layout(cx);
+                    cx.notify();
+                });
+            },
+        ))
+        .child(toggle_row(
+            "msg-hide-blocked",
+            "Hide Blocked Messages Completely",
+            "Omit messages from blocked users instead of showing a collapsed stub.",
+            hide_blocked,
+            &p,
+            move |checked, _, cx| {
+                st5.update(cx, |st, cx| {
+                    st.layout.hide_blocked = checked;
+                    st.dispatch(Action::HideBlocked(checked), cx);
+                    st.schedule_save_layout(cx);
+                });
+            },
+        ))
+        .child(toggle_row(
+            "msg-typing",
+            "Share Typing Indicator",
+            "Let conversation members see when you are typing.",
+            share_typing,
+            &p,
+            move |checked, _, cx| {
+                st6.update(cx, |st, cx| {
+                    st.layout.share_typing = Some(checked);
+                    st.schedule_save_layout(cx);
+                    cx.notify();
+                });
+            },
+        ))
+        .into_any_element()
+}
+
+pub fn render_notifications(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let s = store.read(cx);
+
+    let notifs = s.layout.notifications.unwrap_or(true);
+    let notif_text = s.layout.notification_text.unwrap_or(true);
+    let flash = s.layout.flash_taskbar.unwrap_or(true);
+    let close_tray = s.layout.close_to_tray.unwrap_or(false);
+
+    let st1 = store.clone();
+    let st2 = store.clone();
+    let st3 = store.clone();
+    let st4 = store.clone();
+
+    Card::new()
+        .density(CardDensity::Compact)
+        .title("Desktop Notifications & Tray")
+        .child(toggle_row(
+            "notif-en",
+            "Enable Desktop Notifications",
+            "Show native OS toast alerts when new messages or calls arrive.",
+            notifs,
+            &p,
+            move |checked, _, cx| {
+                st1.update(cx, |st, cx| {
+                    st.layout.notifications = Some(checked);
+                    st.schedule_save_layout(cx);
+                    cx.notify();
+                });
+            },
+        ))
+        .child(toggle_row(
+            "notif-txt",
+            "Show Message Text Preview",
+            "Include message excerpts in desktop notification banners.",
+            notif_text,
+            &p,
+            move |checked, _, cx| {
+                st2.update(cx, |st, cx| {
+                    st.layout.notification_text = Some(checked);
+                    st.schedule_save_layout(cx);
+                    cx.notify();
+                });
+            },
+        ))
+        .child(toggle_row(
+            "notif-flash",
+            "Flash Taskbar on Unread Mentions",
+            "Draw attention on Windows taskbar when pinged while unfocused.",
+            flash,
+            &p,
+            move |checked, _, cx| {
+                st3.update(cx, |st, cx| {
+                    st.layout.flash_taskbar = Some(checked);
+                    st.schedule_save_layout(cx);
+                    cx.notify();
+                });
+            },
+        ))
+        .child(toggle_row(
+            "notif-tray",
+            "Minimize to System Tray on Close",
+            "Keep Staircase relays connected in the background when closing the window.",
+            close_tray,
+            &p,
+            move |checked, _, cx| {
+                st4.update(cx, |st, cx| {
+                    st.layout.close_to_tray = Some(checked);
+                    st.schedule_save_layout(cx);
+                    cx.notify();
+                });
+            },
+        ))
+        .into_any_element()
+}
+
+pub fn render_sounds(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let s = store.read(cx);
+
+    let set_idx = SoundSet::ALL
+        .iter()
+        .position(|ss| *ss == s.layout.sound_set)
+        .unwrap_or(0);
+    let sound_vol = f32::from(s.layout.sound_vol());
+    let per_each = s.layout.each_sound.clone();
+
+    let st_set = store.clone();
+    let st_vol = store.clone();
+
+    let mut set_sel = Select::new("snd-set-sel", "Instrument").selected(Some(set_idx));
+    for (ix, ss) in SoundSet::ALL.iter().enumerate() {
+        let lbl = match ss {
+            SoundSet::NewKalimba => "Kalimba (Default)",
+            SoundSet::Felt => "Felt Piano",
+            SoundSet::Marimba => "Soft Marimba",
+            SoundSet::Rhodes => "Rhodes Electric",
+            SoundSet::Glow => "Glow Shimmer",
+            SoundSet::Flute => "Wooden Flute",
+        };
+        set_sel = set_sel.option(ix.to_string(), lbl);
+    }
+    set_sel = set_sel.on_select(move |idx, _, cx| {
+        if let Some(&ss) = SoundSet::ALL.get(idx) {
+            st_set.update(cx, |st, cx| {
+                st.layout.sound_set = ss;
+                st.schedule_save_layout(cx);
+                st.play_sound(Sound::Join);
+                cx.notify();
+            });
+        }
+    });
+
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(
+            Card::new()
+                .density(CardDensity::Compact)
+                .title("Sound Pack & Master Volume")
+                .child(set_sel)
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .pt_2()
+                        .child(
+                            div()
+                                .flex()
+                                .justify_between()
+                                .text_xs()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.secondary)
+                                        .child("Master Notification Sound Volume"),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(p.muted)
+                                        .child(format!("{sound_vol:.0}%")),
+                                ),
+                        )
+                        .child(
+                            Slider::new("snd-master-vol", sound_vol)
+                                .min(0.0)
+                                .max(200.0)
+                                .step(1.0)
+                                .on_change(move |val, _, cx| {
+                                    st_vol.update(cx, |st, cx| {
+                                        st.layout.sound_volume = Some(val.round() as u8);
+                                        st.schedule_save_layout(cx);
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                ),
+        )
+        .child(
+            Card::new()
+                .density(CardDensity::Compact)
+                .title("Individual Sound Cues")
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(Sound::ALL.iter().enumerate().map(|(ix, &snd)| {
+                    let st_play = store.clone();
+                    let label = format!("{snd:?}");
+                    let per = per_each.get(&snd).copied().unwrap_or(100);
+                    div()
+                        .w_full()
+                        .py_1p5()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.text).child(label))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().text_xs().text_color(p.muted).child(format!("{per}%")))
+                                .child(
+                                    Button::new(SharedString::from(format!("snd-play-{ix}")), "Test")
+                                        .size(ButtonSize::Xs)
+                                        .variant(ButtonVariant::Secondary)
+                                        .icon(Lucide::Volume2)
+                                        .on_click(move |_, _, cx| {
+                                            st_play.read(cx).play_sound(snd);
+                                        }),
+                                ),
+                        )
+                })),
+                ),
+        )
+        .into_any_element()
+}
+
+pub fn render_keybinds(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let s = store.read(cx);
+
+    let status = s.keybind_status.clone();
+    let bindings = s.layout.keybinds.clone();
+    let rec_id = s.recording_keybind_id;
+    let st_add = store.clone();
+
+    let rows: Vec<gpui::AnyElement> = bindings
+        .into_iter()
+        .enumerate()
+        .map(|(ix, b)| {
+            let bid = b.id;
+            let is_rec = rec_id == Some(bid);
+            let act_idx = keybinds::Action::OFFERED
+                .iter()
+                .position(|a| *a == b.action)
+                .unwrap_or(0);
+            let key_label = if is_rec {
+                "Press shortcut keys...".to_owned()
+            } else {
+                b.keys
+                    .as_ref()
+                    .map(|k| k.name())
+                    .unwrap_or_else(|| "Unset".to_owned())
+            };
+
+            let st_act = store.clone();
+            let st_rec = store.clone();
+            let st_del = store.clone();
+
+            let mut sel = Select::new(SharedString::from(format!("kb-act-{ix}")), "Action")
+                .selected(Some(act_idx));
+            for (aix, &act) in keybinds::Action::OFFERED.iter().enumerate() {
+                sel = sel.option(aix.to_string(), act.label());
+            }
+            sel = sel.on_select(move |idx, _, cx| {
+                if let Some(&act) = keybinds::Action::OFFERED.get(idx) {
+                    st_act.update(cx, |st, cx| {
+                        if let Some(item) = st.layout.keybinds.iter_mut().find(|x| x.id == bid) {
+                            item.action = act;
+                        }
+                        st.restart_keybinds_watcher();
+                        st.schedule_save_layout(cx);
+                        cx.notify();
+                    });
+                }
+            });
+
+            div()
+                .w_full()
+                .p_2p5()
+                .rounded_lg()
+                .bg(p.sunken)
+                .border_1()
+                .border_color(p.line)
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().child(sel))
+                        .child(
+                            Button::new(SharedString::from(format!("kb-rec-{ix}")), key_label)
+                                .size(ButtonSize::Sm)
+                                .variant(if is_rec {
+                                    ButtonVariant::Default
+                                } else {
+                                    ButtonVariant::Secondary
+                                })
+                                .icon(Lucide::Keyboard)
+                                .on_click(move |_, _, cx| {
+                                    st_rec.update(cx, |st, cx| {
+                                        st.recording_ptt = false;
+                                        st.recording_keybind_id =
+                                            if is_rec { None } else { Some(bid) };
+                                        st.key_recorder = Default::default();
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("kb-del-{ix}")), "")
+                                .size(ButtonSize::Sm)
+                                .variant(ButtonVariant::Destructive)
+                                .icon(Lucide::Trash2)
+                                .on_click(move |_, _, cx| {
+                                    st_del.update(cx, |st, cx| {
+                                        st.layout.keybinds.retain(|x| x.id != bid);
+                                        st.restart_keybinds_watcher();
+                                        st.schedule_save_layout(cx);
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(p.muted)
+                        .child(b.action.description()),
+                )
+                .into_any_element()
+        })
+        .collect();
+
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(
+            Card::new()
+                .density(CardDensity::Compact)
+                .title("Global Keybinds")
+                .description(format!("Backend hook status: {status:?}"))
+                .header_action(
+                    Button::new("kb-add-btn", "Add Keybind")
+                        .size(ButtonSize::Xs)
+                        .icon(Lucide::Plus)
+                        .on_click(move |_, _, cx| {
+                            st_add.update(cx, |st, cx| {
+                                let next_id = st
+                                    .layout
+                                    .keybinds
+                                    .iter()
+                                    .map(|b| b.id)
+                                    .max()
+                                    .unwrap_or(0)
+                                    + 1;
+                                st.layout.keybinds.push(keybinds::Binding {
+                                    id: next_id,
+                                    action: keybinds::Action::Unassigned,
+                                    keys: None,
+                                });
+                                st.schedule_save_layout(cx);
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .children(rows),
+                ),
+        )
+        .into_any_element()
+}
+
+pub fn render_advanced(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let s = store.read(cx);
+
+    let gpu_render = s.layout.gpu_rendering;
+    let gpu_enc = s.layout.gpu_encoding.unwrap_or(true);
+    let sys_bar = s.layout.system_title_bar.unwrap_or(false);
+    let multi_win = s.layout.multiple_windows;
+    let dev_mode = s.layout.developer_mode;
+    let root_path = s.root.clone();
+    let auto_supported = autostart::SUPPORTED;
+    let auto_on = autostart::enabled();
+
+    let st1 = store.clone();
+    let st2 = store.clone();
+    let st3 = store.clone();
+    let st4 = store.clone();
+    let st5 = store.clone();
+    let st6 = store.clone();
+
+    Card::new()
+        .density(CardDensity::Compact)
+        .title("System & Advanced")
+        .child(toggle_row(
+            "adv-gpu-rnd",
+            "Hardware GPU Acceleration",
+            "Use DirectX / Vulkan / Metal compositing for GPUI windows (requires restart).",
+            gpu_render,
+            &p,
+            move |checked, _, cx| {
+                st1.update(cx, |st, cx| {
+                    st.layout.gpu_rendering = checked;
+                    st.schedule_save_layout(cx);
+                    cx.notify();
+                });
+            },
+        ))
+        .child(toggle_row(
+            "adv-gpu-enc",
+            "Hardware Video Encoding",
+            "Prefer NVENC / AMF / QuickSync when screen sharing.",
+            gpu_enc,
+            &p,
+            move |checked, _, cx| {
+                st2.update(cx, |st, cx| {
+                    st.layout.gpu_encoding = Some(checked);
+                    st.schedule_save_layout(cx);
+                    cx.notify();
+                });
+            },
+        ))
+        .child(toggle_row(
+            "adv-sys-bar",
+            "Use Native OS Title Bar",
+            "Replace Umbra's 34px integrated title bar with the OS window chrome (takes effect next launch).",
+            sys_bar,
+            &p,
+            move |checked, _, cx| {
+                st3.update(cx, |st, cx| {
+                    st.layout.system_title_bar = Some(checked);
+                    st.schedule_save_layout(cx);
+                    cx.notify();
+                });
+            },
+        ))
+        .child(toggle_row(
+            "adv-multi-win",
+            "Allow Multiple Windows",
+            "Permit launching additional Umbra windows instead of focusing the running instance.",
+            multi_win,
+            &p,
+            move |checked, _, cx| {
+                st4.update(cx, |st, cx| {
+                    st.layout.multiple_windows = checked;
+                    st.schedule_save_layout(cx);
+                    cx.notify();
+                });
+            },
+        ))
+        .when(auto_supported, |c| {
+            c.child(toggle_row(
+                "adv-autostart",
+                "Start Umbra on Login",
+                "Launch Umbra automatically when signing into your OS.",
+                auto_on,
+                &p,
+                move |checked, _, cx| {
+                    let _ = autostart::set(checked);
+                    st5.update(cx, |_, cx| cx.notify());
+                },
+            ))
+        })
+        .child(toggle_row(
+            "adv-dev-mode",
+            "Developer Mode",
+            "Show diagnostic IDs and inspection helpers in context menus.",
+            dev_mode,
+            &p,
+            move |checked, _, cx| {
+                st6.update(cx, |st, cx| {
+                    st.layout.developer_mode = checked;
+                    st.schedule_save_layout(cx);
+                    cx.notify();
+                });
+            },
+        ))
+        .footer(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .truncate()
+                        .child(format!("Data folder: {}", root_path.display())),
+                )
+                .child(
+                    Button::new("adv-open-folder", "Open Data Folder")
+                        .size(ButtonSize::Xs)
+                        .variant(ButtonVariant::Secondary)
+                        .icon(Lucide::Folder)
+                        .on_click(move |_, _, _| {
+                            browser::open(&format!("file:///{}", root_path.display()));
+                        }),
+                ),
+        )
+        .into_any_element()
+}
+
+pub fn render_about(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let s = store.read(cx);
+
+    let info = build_info::current();
+    let (status, rel) = s
+        .updates
+        .evaluate(s.layout.update_nightlies, s.layout.skipped_update.as_deref());
+    let nightlies = s.layout.update_nightlies;
+    let check_auto = s.layout.check_for_updates;
+
+    let author_npub = umbra_core::staircase_chat::UMBRA_AUTHOR_NPUB;
+    let staircase_repo_url = umbra_core::staircase_chat::STAIRCASE_GITWORKSHOP_URL;
+
+    let (session_author_name, session_author_avatar_url, session_author_about) = s
+        .app
+        .state
+        .staircase
+        .as_ref()
+        .map(|snap| {
+            if snap.npub.eq_ignore_ascii_case(author_npub) {
+                let n = if !snap.own_display_name.trim().is_empty() {
+                    Some(snap.own_display_name.clone())
+                } else if !snap.own_name.trim().is_empty() {
+                    Some(snap.own_name.clone())
+                } else {
+                    None
+                };
+                let ab = (!snap.own_about.trim().is_empty()).then(|| snap.own_about.clone());
+                (n, snap.own_picture.clone(), ab)
+            } else if let Some(contact) = snap
+                .contacts
+                .iter()
+                .find(|c| c.detail.eq_ignore_ascii_case(author_npub))
+            {
+                (Some(contact.name.clone()), contact.avatar.clone(), None)
+            } else {
+                (None, None, None)
+            }
+        })
+        .unwrap_or((None, None, None));
+
+    let author_name = s
+        .author_display_name
+        .clone()
+        .or(session_author_name)
+        .unwrap_or_else(|| "Tekkadan".to_owned());
+    let author_about = s.author_about.clone().or(session_author_about);
+    let author_avatar_img = s.author_avatar.clone().or_else(|| {
+        session_author_avatar_url
+            .as_deref()
+            .and_then(|u| s.images.get_or_queue(u, &s.app.state.pictures))
+    });
+    let author_fetching = s.author_fetching;
+
+    let st_chk = store.clone();
+    let st_auto = store.clone();
+    let st_night = store.clone();
+    let st_refresh_author = store.clone();
+
+    let status_badge = match status {
+        UpdateStatus::Idle => Badge::new("Not Checked").variant(BadgeVariant::Secondary),
+        UpdateStatus::Checking => Badge::new("Checking...").variant(BadgeVariant::Active),
+        UpdateStatus::Current => Badge::new("Up to Date").variant(BadgeVariant::Success),
+        UpdateStatus::Available => Badge::new("Update Available").variant(BadgeVariant::Warning),
+        UpdateStatus::Skipped => Badge::new("Update Skipped").variant(BadgeVariant::Outline),
+        UpdateStatus::Source => Badge::new("Source Build").variant(BadgeVariant::Mono),
+        UpdateStatus::Failed => Badge::new("Check Failed").variant(BadgeVariant::Destructive),
+    };
+
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(
+            Card::new()
+                .density(CardDensity::Compact)
+                .title("Authored By")
+                .description("Fetched live from Nostr profile relays (kind 0 metadata).")
+                .header_action(Badge::new("Umbra Author").variant(BadgeVariant::Active))
+                .child(
+                    div()
+                        .w_full()
+                        .p_3()
+                        .rounded_lg()
+                        .bg(p.sunken)
+                        .border_1()
+                        .border_color(p.line)
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(render_avatar(
+                            author_avatar_img,
+                            &author_name,
+                            48.0,
+                            None,
+                            Some(umbra_core::chat::Presence::Online),
+                            p.sunken,
+                            &p,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.text)
+                                        .truncate()
+                                        .child(author_name),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(p.accent)
+                                        .truncate()
+                                        .child(author_npub),
+                                )
+                                .when_some(author_about, |d, bio| {
+                                    d.child(
+                                        div()
+                                            .pt_0p5()
+                                            .text_xs()
+                                            .text_color(p.secondary)
+                                            .child(bio),
+                                    )
+                                }),
+                        ),
+                )
+                .footer(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("about-copy-author-npub", "Copy Author npub1")
+                                .size(ButtonSize::Sm)
+                                .variant(ButtonVariant::Secondary)
+                                .icon(Lucide::Copy)
+                                .on_click(move |_, _, cx| {
+                                    copy_with_toast("author npub", author_npub.to_owned(), cx);
+                                }),
+                        )
+                        .child(
+                            Button::new(
+                                "about-refresh-author-btn",
+                                if author_fetching {
+                                    "Fetching Profile..."
+                                } else {
+                                    "Refresh Profile from Relays"
+                                },
+                            )
+                            .size(ButtonSize::Sm)
+                            .variant(ButtonVariant::Ghost)
+                            .icon(Lucide::RefreshCw)
+                            .disabled(author_fetching)
+                            .on_click(move |_, _, cx| {
+                                st_refresh_author.update(cx, |st, cx| {
+                                    st.fetch_author_profile(cx);
+                                });
+                            }),
+                        ),
+                ),
+        )
+        .child(
+            Card::new()
+                .density(CardDensity::Compact)
+                .title("Lineage & Cordn Specification")
+                .description(
+                    "Umbra is a fork of Yapfast which trails the upstream repository Staircase for the Cordn spec.",
+                )
+                .header_action(Badge::new("Cordn MLS · RFC 9420").variant(BadgeVariant::Success))
+                .child(
+                    div()
+                        .w_full()
+                        .p_3()
+                        .rounded_lg()
+                        .bg(p.sunken)
+                        .border_1()
+                        .border_color(p.line)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text)
+                                .child("Upstream Staircase Repository (NIP-34 GitWorkshop)"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(p.link)
+                                .truncate()
+                                .child(staircase_repo_url),
+                        ),
+                )
+                .footer(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("about-open-staircase-repo", "Open Staircase Repository")
+                                .size(ButtonSize::Sm)
+                                .variant(ButtonVariant::Default)
+                                .icon(Lucide::ExternalLink)
+                                .on_click(move |_, _, _| browser::open(staircase_repo_url)),
+                        )
+                        .child(
+                            Button::new("about-copy-staircase-repo", "Copy Repository URL")
+                                .size(ButtonSize::Sm)
+                                .variant(ButtonVariant::Secondary)
+                                .icon(Lucide::Copy)
+                                .on_click(move |_, _, cx| {
+                                    copy_with_toast(
+                                        "repository link",
+                                        staircase_repo_url.to_owned(),
+                                        cx,
+                                    );
+                                }),
+                        ),
+                ),
+        )
+        .child(
+            Card::new()
+                .density(CardDensity::Compact)
+                .title(info.headline())
+                .description(info.details())
+                .header_action(status_badge)
+                .when_some(rel, |c, release| {
+                    c.child(
+                        Alert::default_variant()
+                            .title(format!("Release {} ready", release.tag))
+                            .description(release.notes),
+                    )
+                })
+                .when(status == UpdateStatus::Checking, |c| {
+                    c.child(Progress::indeterminate("about-upd-prog"))
+                })
+                .child(toggle_row(
+                    "about-auto-upd",
+                    "Check for Updates on Launch",
+                    "Query releases in the background when Umbra starts.",
+                    check_auto,
+                    &p,
+                    move |checked, _, cx| {
+                        st_auto.update(cx, |st, cx| {
+                            st.layout.check_for_updates = checked;
+                            st.schedule_save_layout(cx);
+                            cx.notify();
+                        });
+                    },
+                ))
+                .child(toggle_row(
+                    "about-nightlies",
+                    "Include Pre-Release Nightly Builds",
+                    "Opt into early preview releases.",
+                    nightlies,
+                    &p,
+                    move |checked, _, cx| {
+                        st_night.update(cx, |st, cx| {
+                            st.layout.update_nightlies = checked;
+                            st.schedule_save_layout(cx);
+                            cx.notify();
+                        });
+                    },
+                ))
+                .footer(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("about-check-btn", "Check for Updates")
+                                .size(ButtonSize::Sm)
+                                .icon(Lucide::RefreshCw)
+                                .disabled(status == UpdateStatus::Checking)
+                                .on_click(move |_, _, cx| {
+                                    st_chk.update(cx, |st, cx| st.check_for_updates(cx));
+                                }),
+                        ),
+                ),
+        )
+        .into_any_element()
+}

@@ -1,0 +1,352 @@
+//! Root GPUI + Anthos Handbook application shell (`WorkspaceShell` + `SidebarShell`)
+//! and modular view hierarchy.
+
+pub mod activities;
+pub mod call_stage;
+pub mod chat_markdown;
+pub mod common;
+pub mod composer;
+pub mod dialogs;
+pub mod header;
+pub mod inbox;
+pub mod message_row;
+pub mod rail;
+pub mod right_panels;
+pub mod settings;
+pub mod sidebar;
+pub mod sign_in;
+pub mod timeline;
+pub mod window_bar;
+
+use anthos_core::ActiveTheme;
+use anthos_primitives::ensure_focus_keybindings;
+use anthos_text::ensure_input_keybindings;
+use anthos_ui::{Toaster, WorkspaceShell};
+use gpui::{
+    Context, Entity, KeyDownEvent, KeyUpEvent, MouseButton, Render, Window, div, prelude::*,
+};
+use umbra_core::application::Action;
+
+use super::{store::UmbraStore, theme::UmbraPalette};
+use crate::keybinds::{self, Key};
+
+/// Root desktop window composing Yapfast's integrated title chrome, responsive
+/// `SidebarShell` (Coordinator Rail + Scoped Sidebar), center chat stage,
+/// multi-lens right inspector, floating inbox, modal dialogs, settings explorer,
+/// telemetry status bar, and `Toaster`.
+pub struct UmbraRootView {
+    pub store: Entity<UmbraStore>,
+}
+
+impl UmbraRootView {
+    pub fn new(store: Entity<UmbraStore>, cx: &mut Context<Self>) -> Self {
+        ensure_focus_keybindings(cx);
+        ensure_input_keybindings(cx);
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        Self { store }
+    }
+}
+
+fn handle_recorder_key(
+    store: &mut UmbraStore,
+    key: Option<Key>,
+    pressed: bool,
+    cx: &mut Context<UmbraStore>,
+) -> bool {
+    if !store.recording_ptt && store.recording_keybind_id.is_none() {
+        return false;
+    }
+    let Some(k) = key else {
+        return true;
+    };
+    if let Some(shortcut) = store.key_recorder.key(k, pressed) {
+        if store.recording_ptt {
+            store.layout.push_to_talk_key = Some(shortcut);
+            store.recording_ptt = false;
+        } else if let Some(bid) = store.recording_keybind_id.take() {
+            if let Some(binding) = store.layout.keybinds.iter_mut().find(|b| b.id == bid) {
+                binding.keys = Some(shortcut);
+            }
+        }
+        store.restart_keybinds_watcher();
+        store.schedule_save_layout(cx);
+        cx.notify();
+    }
+    true
+}
+
+impl Render for UmbraRootView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.store.read(cx).images.drain_dropped_images(window);
+        let layout = self.store.read(cx).layout.clone();
+        super::theme::apply_layout_globals(&layout, cx);
+        window.set_rem_size(gpui::px(16.0 * layout.zoom_pct() / 100.0));
+        let theme = cx.theme().clone();
+        let palette = cx.global::<UmbraPalette>().clone();
+        let (signed_in, show_system_titlebar, voice_stage_mode) = {
+            let s = self.store.read(cx);
+            let voice_stage_mode = s.app.state.selected_room().is_some_and(|room| {
+                let in_call_here = s.app.state.voice.active()
+                    && s.app.state.voice.room.as_deref() == Some(room.id.as_str());
+                let chess_here = s.chess_activity_open
+                    && s.chess_room_id.as_deref() == Some(room.id.as_str());
+                room.voice || chess_here || (in_call_here && !s.call_stage_collapsed)
+            });
+            (
+                s.app.state.account.is_some() || s.app.state.preview,
+                s.layout.system_title_bar.unwrap_or(false),
+                voice_stage_mode,
+            )
+        };
+
+        let store_kd = self.store.clone();
+        let store_ku = self.store.clone();
+
+        let body: gpui::AnyElement = if signed_in {
+            let left_nav = sidebar::render_left_navigation(&self.store, window, cx);
+
+            let stage_and_inspector = if voice_stage_mode {
+                div()
+                    .flex_1()
+                    .h_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .flex()
+                    .child(call_stage::render_full_call_stage_view(&self.store, window, cx))
+                    .child(right_panels::render_call_chat_drawer(&self.store, window, cx))
+            } else {
+                div()
+                    .flex_1()
+                    .h_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .child(header::render_header(&self.store, window, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .w_full()
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .flex()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h_full()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .overflow_hidden()
+                                    .bg(palette.chat)
+                                    .flex()
+                                    .flex_col()
+                                    .child(timeline::render_timeline(&self.store, window, cx))
+                                    .child(composer::render_composer(&self.store, window, cx)),
+                            )
+                            .child(right_panels::render_right_panels(&self.store, window, cx)),
+                    )
+            };
+
+            div()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .overflow_hidden()
+                .flex()
+                .child(left_nav)
+                .child(stage_and_inspector)
+                .into_any_element()
+        } else {
+            sign_in::render_sign_in(&self.store, window, cx)
+        };
+
+        let mut shell = WorkspaceShell::new("yapfast-workspace-shell").center(body);
+        if !show_system_titlebar {
+            shell = shell.top_bar(window_bar::render_window_bar(&self.store, window, cx));
+        }
+        if let Some(status_bar) = window_bar::render_status_bar(&self.store, window, cx) {
+            shell = shell.status_bar(status_bar);
+        }
+
+        let root_el = div()
+            .id("yapfast-root")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .font_family(theme.font_sans.clone())
+            .bg(palette.chat)
+            .text_color(palette.text)
+            .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                keybinds::handle_gpui_key(&ev.keystroke, true);
+
+                let captured = store_kd.update(cx, |s, cx| {
+                    handle_recorder_key(s, Key::recorded(&ev.keystroke), true, cx)
+                });
+                if captured {
+                    cx.stop_propagation();
+                    return;
+                }
+
+                let mods = &ev.keystroke.modifiers;
+                let cmd_or_ctrl = mods.control || mods.platform;
+                if cmd_or_ctrl && !mods.alt && ev.keystroke.key.eq_ignore_ascii_case("k") {
+                    store_kd.update(cx, |s, cx| {
+                        s.switcher_selected_idx = 0;
+                        s.dispatch(Action::ToggleSwitcher, cx);
+                    });
+                    cx.stop_propagation();
+                    return;
+                }
+                if cmd_or_ctrl && !mods.alt && ev.keystroke.key.eq_ignore_ascii_case("b") {
+                    store_kd.update(cx, |s, cx| {
+                        s.toggle_sidebar(window, cx);
+                    });
+                    cx.stop_propagation();
+                    return;
+                }
+                if cmd_or_ctrl && !mods.alt && ev.keystroke.key == "," {
+                    store_kd.update(cx, |s, cx| {
+                        if s.settings_open {
+                            s.settings_open = false;
+                            cx.notify();
+                        } else {
+                            let sec = s.active_settings;
+                            s.open_settings(sec, cx);
+                        }
+                    });
+                    cx.stop_propagation();
+                    return;
+                }
+                if cmd_or_ctrl && !mods.alt && ev.keystroke.key.eq_ignore_ascii_case("i") {
+                    store_kd.update(cx, |s, cx| {
+                        s.toggle_inbox(cx);
+                    });
+                    cx.stop_propagation();
+                    return;
+                }
+                if cmd_or_ctrl && !mods.alt {
+                    if ev.keystroke.key == "=" || ev.keystroke.key == "+" {
+                        store_kd.update(cx, |s, cx| s.zoom_step(10.0, window, cx));
+                        cx.stop_propagation();
+                        return;
+                    } else if ev.keystroke.key == "-" {
+                        store_kd.update(cx, |s, cx| s.zoom_step(-10.0, window, cx));
+                        cx.stop_propagation();
+                        return;
+                    } else if ev.keystroke.key == "0" {
+                        store_kd.update(cx, |s, cx| s.zoom_reset(window, cx));
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                if ev.keystroke.key == "escape" {
+                    let handled = store_kd.update(cx, |s, cx| {
+                        if s.activities_modal_open {
+                            s.activities_modal_open = false;
+                            cx.notify();
+                            true
+                        } else if s.share_menu_anchor.is_some() {
+                            s.share_menu_anchor = None;
+                            cx.notify();
+                            true
+                        } else if s.call_link_anchor.is_some() {
+                            s.call_link_anchor = None;
+                            cx.notify();
+                            true
+                        } else if s.volume_popover_target.is_some() {
+                            s.volume_popover_target = None;
+                            cx.notify();
+                            true
+                        } else if s.theme_popover_open {
+                            s.theme_popover_open = false;
+                            cx.notify();
+                            true
+                        } else if s.security_modal_open {
+                            s.security_modal_open = false;
+                            cx.notify();
+                            true
+                        } else if s.emoji_picker.is_some() {
+                            s.emoji_picker = None;
+                            cx.notify();
+                            true
+                        } else if s.inbox_open {
+                            s.inbox_open = false;
+                            cx.notify();
+                            true
+                        } else if s.add_people_open {
+                            s.add_people_open = false;
+                            cx.notify();
+                            true
+                        } else if s.invite_dialog_room.is_some() {
+                            s.invite_dialog_room = None;
+                            cx.notify();
+                            true
+                        } else if s.channel_overview_room.is_some() {
+                            s.channel_overview_room = None;
+                            cx.notify();
+                            true
+                        } else if s.pins_open {
+                            s.pins_open = false;
+                            cx.notify();
+                            true
+                        } else if s.mobile_drawer_open {
+                            s.mobile_drawer_open = false;
+                            cx.notify();
+                            true
+                        } else if s.settings_open {
+                            s.settings_open = false;
+                            s.recording_ptt = false;
+                            s.recording_keybind_id = None;
+                            cx.notify();
+                            true
+                        } else if s.call_fullscreen {
+                            s.call_fullscreen = false;
+                            cx.notify();
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    if handled {
+                        cx.stop_propagation();
+                    }
+                }
+            })
+            .on_key_up(move |ev: &KeyUpEvent, _, cx| {
+                keybinds::handle_gpui_key(&ev.keystroke, false);
+                let _ = store_ku.update(cx, |s, cx| {
+                    handle_recorder_key(s, Key::recorded(&ev.keystroke), false, cx)
+                });
+            })
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                if !window.default_prevented() {
+                    window.blur(cx);
+                }
+            })
+            .child(shell)
+            .child(inbox::render_inbox_popout(&self.store, window, cx))
+            .child(dialogs::render_dialogs(&self.store, window, cx))
+            .child(activities::render_activities_modal(&self.store, window, cx))
+            .child(settings::render_settings_modal(&self.store, window, cx))
+            .child(call_stage::render_stream_pip(&self.store, window, cx))
+            .child(call_stage::render_incoming_call_banner(&self.store, cx))
+            .child(call_stage::render_fullscreen_call_portal(&self.store, window, cx))
+            .child(Toaster::new());
+
+        let pending_pics = self.store.read(cx).images.take_pending();
+        if !pending_pics.is_empty() {
+            let st_pics = self.store.clone();
+            cx.defer(move |app| {
+                let _ = st_pics.update(app, |s, cx| s.flush_pending_pictures(pending_pics, cx));
+            });
+        }
+
+        root_el
+    }
+}

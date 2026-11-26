@@ -1,0 +1,2953 @@
+//! Central GPUI state store wrapping [`umbra_core::application::Application`],
+//! [`Backend`], `layout.json`, BGRA image cache, live audio/camera devices,
+//! keybinds watcher, tray icon, notifications, and Anthos text `InputState` handles.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use anthos_base::{Root, open_root_window};
+use anthos_scroll::SmoothScrollState;
+use anthos_text::InputState;
+use anthos_ui::{toast_error, toast_info, toast_success};
+use gpui::{
+    App, AppContext, Bounds, Context, Entity, RenderImage, SharedString, Size, Task,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, px,
+};
+use tokio::sync::mpsc::{self, UnboundedSender};
+use umbra_core::{
+    application::{Action, Application, Effect},
+    backend::Backend,
+    camera::Camera,
+    chat::{self, Event},
+    mention,
+    meter::InputMeter,
+    picture::Feed,
+    runtime::BackgroundRuntime,
+    sounds::{self, Sound},
+    voice,
+};
+
+use super::{
+    browser, emoji_catalog::{self, EmojiEntry},
+    images::ImageCache,
+    layout_prefs::{AnthosBaseChoice, InputMode, Layout, MessageDensity, RadiusChoice},
+    theme::{self, ClientStyle, CustomTheme},
+    updates::UpdateState,
+};
+use crate::{
+    copy,
+    instance::{Instance, Launch},
+    keybinds::{self, Status as KeybindStatus, Watcher},
+    notify::{self, Notifier},
+    paste::{self, Clipboard},
+    tray::{Choice as TrayChoice, Shown as TrayShown, Tray},
+    update,
+};
+
+/// Max backend events applied in one GPUI tick before redrawing.
+const EVENT_BATCH: usize = 256;
+
+/// Events sent from platform OS threads (notifications, tray, single-instance listener, keybinds)
+/// onto GPUI's foreground main task.
+#[derive(Clone, Debug)]
+pub enum UiWakeEvent {
+    OpenRoom(String),
+    Launch(Launch),
+    Tray(TrayChoice),
+    KeybindAction(keybinds::Action),
+    KeybindStatus(KeybindStatus),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum InboxTab {
+    #[default]
+    Unreads,
+    Mentions,
+    Invites,
+}
+
+/// Picks the initial Inbox tab when opening: keeps `current` if that tab already
+/// has items, otherwise surfaces pending Invites/Join Requests first, then Mentions,
+/// then Unreads.
+pub fn resolve_preferred_inbox_tab(
+    current: InboxTab,
+    unreads: usize,
+    mentions: usize,
+    invites: usize,
+) -> InboxTab {
+    let current_has_items = match current {
+        InboxTab::Unreads => unreads > 0,
+        InboxTab::Mentions => mentions > 0,
+        InboxTab::Invites => invites > 0,
+    };
+    if current_has_items {
+        current
+    } else if invites > 0 {
+        InboxTab::Invites
+    } else if mentions > 0 {
+        InboxTab::Mentions
+    } else if unreads > 0 {
+        InboxTab::Unreads
+    } else {
+        current
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SignInTab {
+    #[default]
+    NewIdentity,
+    SecretKey,
+    RestoreBackup,
+    #[cfg(feature = "matrix")]
+    Matrix,
+    #[cfg(feature = "discord")]
+    Discord,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum JoinTab {
+    #[default]
+    JoinLink,
+    CreateGroup,
+    NewDm,
+    AddCoordinator,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SwitcherFilter {
+    #[default]
+    All,
+    DirectMessages,
+    Channels,
+    Coordinators,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RightInspectorTab {
+    #[default]
+    Members,
+    Info,
+    Search,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum SettingsSection {
+    #[default]
+    Account,
+    Coordinators,
+    Relays,
+    Voice,
+    Appearance,
+    Messages,
+    Notifications,
+    Sounds,
+    Keybinds,
+    Advanced,
+    About,
+}
+
+impl SettingsSection {
+    pub fn all_visible() -> &'static [Self] {
+        &[
+            Self::Account,
+            Self::Coordinators,
+            Self::Relays,
+            Self::Voice,
+            Self::Appearance,
+            Self::Messages,
+            Self::Notifications,
+            Self::Sounds,
+            Self::Keybinds,
+            Self::Advanced,
+            Self::About,
+        ]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Account => "My Account",
+            Self::Coordinators => "Coordinators",
+            Self::Relays => "Relays & Media",
+            Self::Voice => "Voice & Video",
+            Self::Appearance => "Appearance",
+            Self::Messages => "Messages & Media",
+            Self::Notifications => "Notifications",
+            Self::Sounds => "Sounds",
+            Self::Keybinds => "Keybinds",
+            Self::Advanced => "Advanced",
+            Self::About => "About",
+        }
+    }
+
+    pub fn category(self) -> &'static str {
+        match self {
+            Self::Account | Self::Coordinators | Self::Relays => "USER & STAIRCASE",
+            Self::Voice | Self::Appearance | Self::Messages | Self::Notifications | Self::Sounds | Self::Keybinds => {
+                "APP SETTINGS"
+            }
+            Self::Advanced | Self::About => "SYSTEM",
+        }
+    }
+
+    pub fn icon(self) -> anthos_icons::Lucide {
+        use anthos_icons::Lucide;
+        match self {
+            Self::Account => Lucide::User,
+            Self::Coordinators => Lucide::Server,
+            Self::Relays => Lucide::Globe,
+            Self::Voice => Lucide::Mic,
+            Self::Appearance => Lucide::Palette,
+            Self::Messages => Lucide::MessageSquare,
+            Self::Notifications => Lucide::Bell,
+            Self::Sounds => Lucide::Volume2,
+            Self::Keybinds => Lucide::Keyboard,
+            Self::Advanced => Lucide::Cpu,
+            Self::About => Lucide::Info,
+        }
+    }
+
+    pub fn scope_badge(self) -> &'static str {
+        match self {
+            Self::Account | Self::Coordinators | Self::Relays => "Staircase · MLS",
+            Self::Voice => "Audio & Video",
+            Self::Appearance => "Theme Studio",
+            Self::Messages | Self::Notifications | Self::Sounds | Self::Keybinds => "Workspace",
+            Self::Advanced | Self::About => "System",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EmojiTarget {
+    Composer,
+    Reaction(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ExpressionTab {
+    #[default]
+    Emoji,
+    Stickers,
+    Gifs,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallPopoverAnchor {
+    Stage,
+    Dock,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceDropdownOption {
+    pub id: String,
+    pub label: String,
+}
+
+/// Builds dropdown options for Voice & Video `Select` pickers:
+/// index `0` is always `"Default"`, followed by enumerated hardware devices
+/// (plus an explicit `(disconnected)` entry if the saved device ID isn't attached).
+pub fn device_rows(devices: &[voice::Device], saved_id: Option<&str>) -> Vec<DeviceDropdownOption> {
+    let mut rows = vec![DeviceDropdownOption {
+        id: String::new(),
+        label: "Default".to_owned(),
+    }];
+    for dev in devices {
+        rows.push(DeviceDropdownOption {
+            id: dev.id.clone(),
+            label: dev.name.clone(),
+        });
+    }
+    if let Some(saved) = saved_id
+        && !saved.is_empty()
+        && !devices.iter().any(|d| d.id == saved)
+    {
+        rows.push(DeviceDropdownOption {
+            id: saved.to_owned(),
+            label: format!("{saved} (disconnected)"),
+        });
+    }
+    rows
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct VoiceDeviceCatalog {
+    pub loading: bool,
+    pub note: Option<String>,
+    pub microphones: Vec<voice::Device>,
+    pub speakers: Vec<voice::Device>,
+    pub cameras: Vec<voice::Device>,
+}
+
+/// Tracks which live screen streams (`"screen:<participant_id>"`) the user is
+/// explicitly watching in the call stage. Defaults to one stream at a time,
+/// allowing progressive multi-stream additions via `Eye+` or sidebar actions.
+#[derive(Clone, Debug, Default)]
+pub struct StreamWatchTracker {
+    pub watched: HashSet<String>,
+    pub seen_local_share: bool,
+}
+
+impl StreamWatchTracker {
+    pub fn reset(&mut self) {
+        self.watched.clear();
+        self.seen_local_share = false;
+    }
+
+    /// Synchronizes active stream keys (`"screen:<pid>"`).
+    /// Auto-watches a newly started local screen share only when
+    /// `local_mirror_enabled` is true and `watched` is currently empty.
+    pub fn sync(
+        &mut self,
+        active_stream_keys: &HashSet<String>,
+        local_stream_key: Option<&str>,
+        local_mirror_enabled: bool,
+        focused_tile: &mut Option<String>,
+    ) {
+        self.watched.retain(|k| active_stream_keys.contains(k));
+        if let Some(local_key) = local_stream_key {
+            if !self.seen_local_share {
+                self.seen_local_share = true;
+                if local_mirror_enabled && self.watched.is_empty() {
+                    self.watched.insert(local_key.to_owned());
+                }
+            }
+        } else {
+            self.seen_local_share = false;
+        }
+        if let Some(fk) = focused_tile.as_deref()
+            && fk.starts_with("screen:")
+            && !self.watched.contains(fk)
+        {
+            *focused_tile = if self.watched.len() == 1 {
+                self.watched.iter().next().cloned()
+            } else {
+                None
+            };
+        }
+    }
+
+    /// Switches to watching only `scr_key` (single-stream default).
+    pub fn watch_single(
+        &mut self,
+        scr_key: &str,
+        focus_stage: bool,
+        focused_tile: &mut Option<String>,
+    ) {
+        self.watched.clear();
+        self.watched.insert(scr_key.to_owned());
+        if focus_stage || focused_tile.is_some() {
+            *focused_tile = Some(scr_key.to_owned());
+        }
+    }
+
+    /// Progressively adds `scr_key` alongside existing watched streams (`Eye+`)
+    /// and clears single-tile focus so all watched streams tile together.
+    pub fn watch_additional(&mut self, scr_key: &str, focused_tile: &mut Option<String>) {
+        self.watched.insert(scr_key.to_owned());
+        *focused_tile = None;
+    }
+
+    /// Stops watching `scr_key` without affecting other watched streams.
+    pub fn stop_watching(&mut self, scr_key: &str, focused_tile: &mut Option<String>) {
+        self.watched.remove(scr_key);
+        if focused_tile.as_deref() == Some(scr_key) {
+            *focused_tile = if self.watched.len() == 1 {
+                self.watched.iter().next().cloned()
+            } else {
+                None
+            };
+        }
+    }
+}
+
+/// Central reactive GPUI entity driving the entire Yapfast window.
+pub struct UmbraStore {
+    pub app: Application,
+    pub backend: Option<Backend>,
+    pub runtime: Arc<BackgroundRuntime>,
+    pub root: PathBuf,
+    pub preview: bool,
+    pub layout: Layout,
+    pub images: ImageCache,
+    pub emoji_list: Arc<Vec<EmojiEntry>>,
+    pub devices: VoiceDeviceCatalog,
+    pub exit_reason: Rc<Cell<Option<super::Exit>>>,
+    pub restart_requested: bool,
+
+    // Platform & background bridges
+    pub notifier: Notifier,
+    pub tray: Option<Tray>,
+    pub _instance: Option<Instance>,
+    pub wake_tx: UnboundedSender<UiWakeEvent>,
+    pub keybinds_watcher: Option<Watcher>,
+    pub keybind_status: KeybindStatus,
+    pub recording_ptt: bool,
+    pub recording_keybind_id: Option<u32>,
+    pub key_recorder: keybinds::Recorder,
+
+    // Audio / camera testers in Voice & Video & Quick Devices
+    pub input_meter: Option<InputMeter>,
+    pub testing_mic: bool,
+    pub quick_mic_open: bool,
+    pub quick_spk_open: bool,
+    pub meter_level: f32,
+    pub meter_speaking: bool,
+    pub testing_camera: bool,
+    pub camera_frame: Option<Arc<RenderImage>>,
+    pub camera_preview_feed: Option<Feed>,
+    pub camera_preview_handle: Option<Camera>,
+    pub graphics_notice: Option<String>,
+
+    // Interactive Voice & Video Call Stage state
+    pub call_connected_at: Option<Instant>,
+    pub call_stage_height: f32,
+    pub call_stage_collapsed: bool,
+    pub call_focused_tile: Option<String>,
+    pub call_fullscreen: bool,
+    pub share_menu_anchor: Option<CallPopoverAnchor>,
+    pub share_sources: Vec<voice::ShareSourceInfo>,
+    pub share_selected_idx: usize,
+    pub share_resolution: voice::Resolution,
+    pub share_fps: u32,
+    pub call_link_anchor: Option<CallPopoverAnchor>,
+    pub pip_corner_bottom: bool,
+    pub pip_corner_left: bool,
+    pub volume_popover_target: Option<String>,
+    pub call_chat_open: bool,
+    pub call_stage_members_expanded: bool,
+    pub stream_watch: StreamWatchTracker,
+    pub disabled_video_peers: HashSet<String>,
+    pub pip_dismissed_key: Option<String>,
+    pub popout_window: Option<WindowHandle<Root>>,
+    pub popout_target_tile: Option<String>,
+    pub invite_dialog_room: Option<String>,
+    pub channel_overview_room: Option<String>,
+    pub synced_channel_dialog_room: Option<String>,
+    last_voice_phase: voice::Phase,
+
+    // Activities Launcher & NIP-64 Chess Activity
+    pub activities_modal_open: bool,
+    pub activities_target_room: Option<String>,
+    pub activities_search_input: Entity<InputState>,
+    pub activities_scroll: Entity<SmoothScrollState>,
+    pub chess_activity: Entity<anthos_chess::ChessActivityState>,
+    pub chess_activity_open: bool,
+    pub chess_room_id: Option<String>,
+    pub active_chess_game_id: String,
+    pub processed_chess_items: HashSet<String>,
+
+    // Update state (Settings -> About)
+    pub updates: UpdateState,
+
+    // Transient Staircase & UI flow state
+    pub pending_link: Option<String>,
+    pub pending_invite_copy: Option<String>,
+    pub sidebar_open: bool,
+    pub mobile_drawer_open: bool,
+    pub theme_popover_open: bool,
+    pub invite_qr_open: bool,
+    pub security_modal_open: bool,
+    pub switcher_filter: SwitcherFilter,
+    pub switcher_selected_idx: usize,
+    pub right_inspector_tab: RightInspectorTab,
+    pub settings_open: bool,
+    pub active_settings: SettingsSection,
+    pub inbox_open: bool,
+    pub inbox_tab: InboxTab,
+    pub pins_open: bool,
+    pub add_people_open: bool,
+    pub emoji_picker: Option<EmojiTarget>,
+    pub expression_tab: ExpressionTab,
+    pub gif_shrink_inline: bool,
+    pub add_custom_emoji_open: bool,
+    pub frequent_custom_emojis: Vec<String>,
+    pub create_group_is_voice: bool,
+    pub code_snippet_open: bool,
+    pub composer_plus_open: bool,
+    pub sign_in_tab: SignInTab,
+    pub join_tab: JoinTab,
+    pub selected_coordinator_idx: usize,
+    pub revealed_spoilers: HashSet<(String, usize)>,
+    pub editing_theme_id: Option<String>,
+    pub editing_theme_draft: Option<CustomTheme>,
+    pub theme_filter_cat: u8,
+    pub autocomplete_idx: usize,
+    pub confirm_sign_out: bool,
+    pub reveal_secret_key: bool,
+    pub sign_in_error: Option<String>,
+    pub sign_in_busy: bool,
+    pub author_display_name: Option<String>,
+    pub author_about: Option<String>,
+    pub author_avatar: Option<Arc<RenderImage>>,
+    pub author_fetching: bool,
+
+    // Scroll & drag tracking (Anthos Handbook persistent SmoothScrollState entities)
+    pub timeline_scroll: Entity<SmoothScrollState>,
+    pub timeline_item_tops: Rc<RefCell<Vec<f32>>>,
+    pub rail_scroll: Entity<SmoothScrollState>,
+    pub sidebar_scroll: Entity<SmoothScrollState>,
+    pub right_panel_scroll: Entity<SmoothScrollState>,
+    pub inbox_scroll: Entity<SmoothScrollState>,
+    pub settings_nav_scroll: Entity<SmoothScrollState>,
+    pub settings_body_scroll: Entity<SmoothScrollState>,
+    pub pins_scroll: Entity<SmoothScrollState>,
+    pub invite_contacts_scroll: Entity<SmoothScrollState>,
+    pub emoji_scroll: Entity<SmoothScrollState>,
+    pub composer_scroll: Entity<SmoothScrollState>,
+    pub switcher_scroll: Entity<SmoothScrollState>,
+    pub forward_scroll: Entity<SmoothScrollState>,
+    pub share_sources_scroll: Entity<SmoothScrollState>,
+
+    pub timeline_scrolled_up: bool,
+    pub active_timeline_len: usize,
+    pub synced_room_id: Option<String>,
+    pub synced_reset_version: u64,
+    pub synced_selection_version: u64,
+    pub synced_jump_seq: u64,
+    pub synced_unread_seq: u64,
+    pub synced_edit_item: Option<String>,
+
+    // Dedicated Anthos text InputState handles (typing updates locally without full root rebuild)
+    pub composer_input: Entity<InputState>,
+    pub edit_input: Entity<InputState>,
+    pub search_input: Entity<InputState>,
+    pub sidebar_filter_input: Entity<InputState>,
+    pub forward_filter_input: Entity<InputState>,
+    pub switcher_input: Entity<InputState>,
+    pub settings_search_input: Entity<InputState>,
+    pub emoji_search_input: Entity<InputState>,
+
+    // Sign-in inputs
+    pub display_name_input: Entity<InputState>,
+    pub secret_key_input: Entity<InputState>,
+    pub backup_path_input: Entity<InputState>,
+    pub backup_passphrase_input: Entity<InputState>,
+
+    // Dialog & popover inputs
+    pub join_link_input: Entity<InputState>,
+    pub create_group_name_input: Entity<InputState>,
+    pub create_group_topic_input: Entity<InputState>,
+    pub new_dm_pubkey_input: Entity<InputState>,
+    pub add_coord_pubkey_input: Entity<InputState>,
+    pub add_coord_label_input: Entity<InputState>,
+    pub add_coord_relay_input: Entity<InputState>,
+    pub invite_member_input: Entity<InputState>,
+    pub channel_name_input: Entity<InputState>,
+    pub channel_topic_input: Entity<InputState>,
+    pub poll_question_input: Entity<InputState>,
+    pub poll_option_inputs: Vec<Entity<InputState>>,
+    pub forward_note_input: Entity<InputState>,
+    pub profile_display_input: Entity<InputState>,
+    pub profile_name_input: Entity<InputState>,
+    pub profile_about_input: Entity<InputState>,
+    pub profile_avatar_input: Entity<InputState>,
+    pub profile_nip05_input: Entity<InputState>,
+    pub export_passphrase_input: Entity<InputState>,
+    pub md_conn_input: Entity<InputState>,
+    pub add_relay_input: Entity<InputState>,
+    pub add_search_relay_input: Entity<InputState>,
+    pub add_blossom_input: Entity<InputState>,
+    pub custom_theme_name_input: Entity<InputState>,
+    pub custom_emoji_shortcode_input: Entity<InputState>,
+    pub custom_emoji_url_input: Entity<InputState>,
+
+    // Background task handles
+    _backend_task: Option<Task<()>>,
+    _wake_task: Task<()>,
+    _meter_task: Option<Task<()>>,
+    _layout_save_task: Option<Task<()>>,
+    _call_clock_task: Option<Task<()>>,
+    _video_pump_task: Option<Task<()>>,
+}
+
+fn single_input(placeholder: &str, cx: &mut App) -> Entity<InputState> {
+    let ph: SharedString = placeholder.to_owned().into();
+    cx.new(move |cx| {
+        let mut s = InputState::new(cx);
+        s.placeholder = ph;
+        s
+    })
+}
+
+fn multi_input(placeholder: &str, cx: &mut App) -> Entity<InputState> {
+    let ph: SharedString = placeholder.to_owned().into();
+    cx.new(move |cx| {
+        let mut s = InputState::new(cx);
+        s.multiline = true;
+        s.min_rows = 1;
+        s.placeholder = ph;
+        s
+    })
+}
+
+fn observed_scroll(sticky: bool, cx: &mut Context<UmbraStore>) -> Entity<SmoothScrollState> {
+    let entity = cx.new(|_| {
+        if sticky {
+            SmoothScrollState::new_sticky()
+        } else {
+            SmoothScrollState::new()
+        }
+    });
+    cx.observe(&entity, |_, _, cx| cx.notify()).detach();
+    entity
+}
+
+impl UmbraStore {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        runtime: Arc<BackgroundRuntime>,
+        root: PathBuf,
+        preview: bool,
+        layout: Layout,
+        instance: Option<Instance>,
+        graphics_notice: Option<String>,
+        open_link: Option<String>,
+        exit_reason: Rc<Cell<Option<super::Exit>>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (wake_tx, mut wake_rx) = mpsc::unbounded_channel();
+
+        // Start OS notifications wired to wake channel
+        let tx_notify = wake_tx.clone();
+        let notifier = Notifier::start(
+            move |room| {
+                let _ = tx_notify.send(UiWakeEvent::OpenRoom(room));
+            },
+            &root,
+        );
+
+        // Start system tray wired to wake channel
+        let tx_tray = wake_tx.clone();
+        let tray = Tray::start(move |choice| {
+            let _ = tx_tray.send(UiWakeEvent::Tray(choice));
+        });
+
+        let mut instance = instance;
+        if let Some(inst) = instance.as_mut() {
+            let tx_inst = wake_tx.clone();
+            inst.listen(move |launch| {
+                let _ = tx_inst.send(UiWakeEvent::Launch(launch));
+            });
+        }
+
+        layout.apply_clock();
+        layout.apply_audio();
+
+        let composer_input = {
+            let e = multi_input("Write a message...", cx);
+            let store_weak = cx.weak_entity();
+            let ci_for_on_change = e.clone();
+            e.update(cx, |s, _| {
+                s.chromeless = true;
+                s.multiline = true;
+                s.min_rows = 1;
+                s.on_change = Some(Arc::new(move |text, _, cx| {
+                    let cursor = ci_for_on_change
+                        .read(cx)
+                        .cursor_offset()
+                        .min(text.len());
+                    let q = mention::query(&text, cursor).map(|(_, sigil, q)| (sigil, q.to_owned()));
+                    let slash_q = text.starts_with('/').then(|| text.clone());
+                    let _ = store_weak.update(cx, |st, cx| {
+                        st.autocomplete_idx = 0;
+                        st.dispatch(Action::SetDraft(text), cx);
+                        st.dispatch(Action::MentionQuery(q), cx);
+                        if let Some(sq) = slash_q {
+                            st.dispatch(Action::SlashQuery(sq), cx);
+                        }
+                    });
+                }));
+            });
+            e
+        };
+        let edit_input = {
+            let e = multi_input("Edit message...", cx);
+            let store_weak = cx.weak_entity();
+            e.update(cx, |s, _| {
+                s.chromeless = true;
+                s.multiline = true;
+                s.min_rows = 1;
+                s.on_change = Some(Arc::new(move |text, _, cx| {
+                    let _ = store_weak.update(cx, |st, cx| {
+                        st.dispatch(Action::SetEditText(text), cx);
+                    });
+                }));
+            });
+            e
+        };
+        super::views::composer::ensure_composer_keybindings(cx);
+        let search_input = single_input("Search messages...", cx);
+        let sidebar_filter_input = single_input("Filter conversations...", cx);
+        let forward_filter_input = single_input("Filter target rooms...", cx);
+        let switcher_input = single_input("Where would you like to go?", cx);
+        let settings_search_input = single_input("Search settings", cx);
+        let emoji_search_input = single_input("Search emoji...", cx);
+        let activities_search_input = single_input("Search", cx);
+        let activities_scroll = observed_scroll(false, cx);
+
+        let chess_activity = cx.new(|cx| {
+            let mut st = anthos_chess::ChessActivityState::new(cx);
+            if let Some(ref bs) = layout.chess_board_style
+                && let Some(found) = anthos_chess::BoardStyle::ALL
+                    .iter()
+                    .find(|s| s.label().eq_ignore_ascii_case(bs))
+            {
+                st.board_style = *found;
+            }
+            if let Some(ref ps) = layout.chess_piece_style
+                && let Some(found) = anthos_chess::PieceStyle::ALL
+                    .iter()
+                    .find(|s| s.label().eq_ignore_ascii_case(ps))
+            {
+                st.piece_style = *found;
+            }
+            if let Some(ref sk) = layout.chess_bot_skill
+                && let Some(found) = chess_core::BotSkill::ALL
+                    .iter()
+                    .find(|s| s.label().eq_ignore_ascii_case(sk))
+            {
+                st.bot_skill = *found;
+            }
+            st
+        });
+        let chess_weak = cx.weak_entity();
+        chess_activity.update(cx, |st, _| {
+            st.set_wire_sender(Some(Arc::new(move |outgoing, app| {
+                let _ = chess_weak.update(app, |s, cx| {
+                    s.send_outgoing_chess(outgoing, cx);
+                });
+            })));
+        });
+        cx.observe(&chess_activity, |store, chess_ent, cx| {
+            let (bs, ps, sk, gid) = {
+                let c = chess_ent.read(cx);
+                (
+                    c.board_style.label().to_owned(),
+                    c.piece_style.label().to_owned(),
+                    c.bot_skill.label().to_owned(),
+                    c.game_id.clone(),
+                )
+            };
+            store.active_chess_game_id = gid;
+            let mut changed = false;
+            if store.layout.chess_board_style.as_deref() != Some(bs.as_str()) {
+                store.layout.chess_board_style = Some(bs);
+                changed = true;
+            }
+            if store.layout.chess_piece_style.as_deref() != Some(ps.as_str()) {
+                store.layout.chess_piece_style = Some(ps);
+                changed = true;
+            }
+            if store.layout.chess_bot_skill.as_deref() != Some(sk.as_str()) {
+                store.layout.chess_bot_skill = Some(sk);
+                changed = true;
+            }
+            if changed {
+                store.schedule_save_layout(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+
+        let display_name_input = single_input("Display Name (e.g. Alice)", cx);
+        let secret_key_input = single_input("nsec1... or 64-character hex", cx);
+        let backup_path_input = single_input("Select backup file (.json)", cx);
+        let backup_passphrase_input = single_input("Passphrase (if encrypted)", cx);
+
+        let join_link_input = single_input("cordn1... or https://staircase.chat/...", cx);
+        let create_group_name_input = single_input("e.g. Weekend Builders", cx);
+        let create_group_topic_input = single_input("Optional topic or description", cx);
+        let new_dm_pubkey_input = single_input("Recipient npub1... or hex pubkey", cx);
+        let add_coord_pubkey_input = single_input("Coordinator npub1... or hex pubkey", cx);
+        let add_coord_label_input = single_input("Display label (optional)", cx);
+        let add_coord_relay_input = single_input("wss://relay.example.com", cx);
+        let invite_member_input = single_input("npub1... or hex pubkey", cx);
+        let channel_name_input = single_input("Group name", cx);
+        let channel_topic_input = single_input("Optional description", cx);
+        let poll_question_input = single_input("Ask a question...", cx);
+        let poll_option_inputs = (0..4)
+            .map(|i| single_input(&format!("Option {}", i + 1), cx))
+            .collect();
+        let forward_note_input = single_input("Add an optional message...", cx);
+        let profile_display_input = single_input("Display name", cx);
+        let profile_name_input = single_input("Handle / username", cx);
+        let profile_about_input = multi_input("Tell people about yourself...", cx);
+        let profile_avatar_input = single_input("https://... avatar URL", cx);
+        let profile_nip05_input = single_input("name@domain.com", cx);
+        let export_passphrase_input = single_input("Passphrase for backup encryption", cx);
+        let md_conn_input = single_input("nostr+md://... pairing URI", cx);
+        let add_relay_input = single_input("wss://...", cx);
+        let add_search_relay_input = single_input("wss://...", cx);
+        let add_blossom_input = single_input("https://...", cx);
+        let custom_theme_name_input = single_input("Custom theme name", cx);
+        let custom_emoji_shortcode_input = single_input("Shortcode (e.g. pepejam)", cx);
+        let custom_emoji_url_input = single_input("Image or GIF URL (https://...)", cx);
+
+        let timeline_scroll = observed_scroll(true, cx);
+        let rail_scroll = observed_scroll(false, cx);
+        let sidebar_scroll = observed_scroll(false, cx);
+        let right_panel_scroll = observed_scroll(false, cx);
+        let inbox_scroll = observed_scroll(false, cx);
+        let settings_nav_scroll = observed_scroll(false, cx);
+        let settings_body_scroll = observed_scroll(false, cx);
+        let pins_scroll = observed_scroll(false, cx);
+        let invite_contacts_scroll = observed_scroll(false, cx);
+        let emoji_scroll = observed_scroll(false, cx);
+        let composer_scroll = observed_scroll(false, cx);
+        let switcher_scroll = observed_scroll(false, cx);
+        let forward_scroll = observed_scroll(false, cx);
+        let share_sources_scroll = observed_scroll(false, cx);
+
+        let wake_task = cx.spawn(async move |this, cx| {
+            while let Some(ev) = wake_rx.recv().await {
+                let ok = this
+                    .update(cx, |store, cx| {
+                        store.handle_wake_event(ev, cx);
+                        cx.notify();
+                    })
+                    .is_ok();
+                if !ok {
+                    break;
+                }
+            }
+        });
+
+        let app = Application::default();
+        let initial_sidebar_open = !layout.sidebar_collapsed;
+        let initial_share_res = layout.effective_share_resolution();
+        let initial_share_fps = layout.effective_share_fps();
+
+        let mut store = Self {
+            app,
+            backend: None,
+            runtime: runtime.clone(),
+            root: root.clone(),
+            preview,
+            layout,
+            images: ImageCache::default(),
+            emoji_list: Arc::new(emoji_catalog::catalog()),
+            devices: VoiceDeviceCatalog::default(),
+            exit_reason,
+            restart_requested: false,
+
+            notifier,
+            tray,
+            _instance: instance,
+            wake_tx,
+            keybinds_watcher: None,
+            keybind_status: KeybindStatus::default(),
+            recording_ptt: false,
+            recording_keybind_id: None,
+            key_recorder: keybinds::Recorder::default(),
+
+            input_meter: None,
+            testing_mic: false,
+            quick_mic_open: false,
+            quick_spk_open: false,
+            meter_level: 0.0,
+            meter_speaking: false,
+            testing_camera: false,
+            camera_frame: None,
+            camera_preview_feed: None,
+            camera_preview_handle: None,
+            graphics_notice,
+
+            call_connected_at: None,
+            call_stage_height: 320.0,
+            call_stage_collapsed: false,
+            call_focused_tile: None,
+            call_fullscreen: false,
+            share_menu_anchor: None,
+            share_sources: Vec::new(),
+            share_selected_idx: 0,
+            share_resolution: initial_share_res,
+            share_fps: initial_share_fps,
+            call_link_anchor: None,
+            pip_corner_bottom: false,
+            pip_corner_left: false,
+            volume_popover_target: None,
+            call_chat_open: false,
+            call_stage_members_expanded: false,
+            stream_watch: StreamWatchTracker::default(),
+            disabled_video_peers: HashSet::new(),
+            pip_dismissed_key: None,
+            popout_window: None,
+            popout_target_tile: None,
+            invite_dialog_room: None,
+            channel_overview_room: None,
+            synced_channel_dialog_room: None,
+            last_voice_phase: voice::Phase::Disconnected,
+
+            activities_modal_open: false,
+            activities_target_room: None,
+            activities_search_input,
+            activities_scroll,
+            chess_activity,
+            chess_activity_open: false,
+            chess_room_id: None,
+            active_chess_game_id: "chess-local".to_owned(),
+            processed_chess_items: HashSet::new(),
+
+            updates: UpdateState::default(),
+
+            pending_link: if preview { None } else { open_link },
+            pending_invite_copy: None,
+            sidebar_open: initial_sidebar_open,
+            mobile_drawer_open: false,
+            theme_popover_open: false,
+            invite_qr_open: false,
+            security_modal_open: false,
+            switcher_filter: SwitcherFilter::All,
+            switcher_selected_idx: 0,
+            right_inspector_tab: RightInspectorTab::Members,
+            settings_open: false,
+            active_settings: SettingsSection::Account,
+            inbox_open: false,
+            inbox_tab: InboxTab::Unreads,
+            pins_open: false,
+            add_people_open: false,
+            emoji_picker: None,
+            expression_tab: ExpressionTab::Emoji,
+            gif_shrink_inline: false,
+            add_custom_emoji_open: false,
+            frequent_custom_emojis: vec![
+                "happy".into(),
+                "love".into(),
+                "celebrate".into(),
+                "laugh".into(),
+                "wave".into(),
+                "cool".into(),
+                "wink".into(),
+                "think".into(),
+            ],
+            create_group_is_voice: false,
+            code_snippet_open: false,
+            composer_plus_open: false,
+            sign_in_tab: SignInTab::NewIdentity,
+            join_tab: JoinTab::JoinLink,
+            selected_coordinator_idx: 0,
+            revealed_spoilers: HashSet::new(),
+            editing_theme_id: None,
+            editing_theme_draft: None,
+            theme_filter_cat: 0,
+            autocomplete_idx: 0,
+            confirm_sign_out: false,
+            reveal_secret_key: false,
+            sign_in_error: None,
+            sign_in_busy: false,
+            author_display_name: None,
+            author_about: None,
+            author_avatar: None,
+            author_fetching: false,
+
+            timeline_scroll,
+            timeline_item_tops: Rc::new(RefCell::new(Vec::new())),
+            rail_scroll,
+            sidebar_scroll,
+            right_panel_scroll,
+            inbox_scroll,
+            settings_nav_scroll,
+            settings_body_scroll,
+            pins_scroll,
+            invite_contacts_scroll,
+            emoji_scroll,
+            composer_scroll,
+            switcher_scroll,
+            forward_scroll,
+            share_sources_scroll,
+
+            timeline_scrolled_up: false,
+            active_timeline_len: 0,
+            synced_room_id: None,
+            synced_reset_version: 0,
+            synced_selection_version: 0,
+            synced_jump_seq: 0,
+            synced_unread_seq: 0,
+            synced_edit_item: None,
+
+            composer_input,
+            edit_input,
+            search_input,
+            sidebar_filter_input,
+            forward_filter_input,
+            switcher_input,
+            settings_search_input,
+            emoji_search_input,
+
+            display_name_input,
+            secret_key_input,
+            backup_path_input,
+            backup_passphrase_input,
+
+            join_link_input,
+            create_group_name_input,
+            create_group_topic_input,
+            new_dm_pubkey_input,
+            add_coord_pubkey_input,
+            add_coord_label_input,
+            add_coord_relay_input,
+            invite_member_input,
+            channel_name_input,
+            channel_topic_input,
+            poll_question_input,
+            poll_option_inputs,
+            forward_note_input,
+            profile_display_input,
+            profile_name_input,
+            profile_about_input,
+            profile_avatar_input,
+            profile_nip05_input,
+            export_passphrase_input,
+            md_conn_input,
+            add_relay_input,
+            add_search_relay_input,
+            add_blossom_input,
+            custom_theme_name_input,
+            custom_emoji_shortcode_input,
+            custom_emoji_url_input,
+
+            _backend_task: None,
+            _wake_task: wake_task,
+            _meter_task: None,
+            _layout_save_task: None,
+            _call_clock_task: None,
+            _video_pump_task: None,
+        };
+
+        store.restart_keybinds_watcher();
+        store.refresh_devices(cx);
+
+        if preview {
+            store.dispatch(Action::Preview, cx);
+        } else if chat::can_restore(&root) {
+            store.dispatch(Action::Restore, cx);
+        }
+
+        if store.layout.check_for_updates {
+            store.check_for_updates(cx);
+        }
+        store.fetch_author_profile(cx);
+
+        store
+    }
+
+    pub fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
+        if matches!(
+            &action,
+            Action::Voice(voice::Command::Watch(_) | voice::Command::GoLive(_))
+                | Action::GoToCall
+        ) {
+            self.pip_dismissed_key = None;
+        }
+        let is_send = matches!(action, Action::Send);
+        let effects = self.app.dispatch(action);
+        self.run_effects(effects, cx);
+        if is_send && (self.app.state.sending.is_some() || self.app.state.draft().is_empty()) {
+            self.composer_input.update(cx, |s, cx| {
+                s.set_content("", cx);
+                s.visual_row_count = 1;
+            });
+            self.composer_scroll
+                .update(cx, |sc, _| sc.set_scroll_y_synced(0.0));
+            self.timeline_scroll
+                .update(cx, |sc, _| sc.reset_user_scrolled_up());
+        }
+        self.after_state_change(cx);
+        cx.notify();
+    }
+
+    /// Flushes the live composer buffer into `AppState::draft` and dispatches `Action::Send`,
+    /// clearing the composer input immediately on send.
+    pub fn send_current_message(&mut self, cx: &mut Context<Self>) {
+        let current = self.composer_input.read(cx).content.to_string();
+        if current != self.app.state.draft() {
+            let effects = self.app.dispatch(Action::SetDraft(current));
+            self.run_effects(effects, cx);
+        }
+        if self.app.state.can_send() {
+            self.dispatch(Action::Send, cx);
+        }
+    }
+
+    /// Flushes the live inline edit buffer into `AppState::edit` and dispatches `Action::SaveEdit`.
+    pub fn save_current_edit(&mut self, cx: &mut Context<Self>) {
+        let current = self.edit_input.read(cx).content.to_string();
+        if self.app.state.edit().is_some_and(|e| e.text != current) {
+            let effects = self.app.dispatch(Action::SetEditText(current));
+            self.run_effects(effects, cx);
+        }
+        self.dispatch(Action::SaveEdit, cx);
+    }
+
+    /// Inserts a Markdown or Git template snippet into `composer_input` at the current cursor
+    /// and positions the caret `cursor_back` bytes before the end of the inserted snippet.
+    pub fn insert_composer_snippet(
+        &mut self,
+        snippet: &str,
+        cursor_back: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let next = self.composer_input.update(cx, |inp, cx| {
+            inp.push_history();
+            let start = inp.selected_range.start.min(inp.content.len());
+            let end = inp.selected_range.end.min(inp.content.len());
+            let needs_leading_nl =
+                start > 0 && !inp.content[..start].ends_with('\n') && snippet.starts_with("```");
+            let mut buf = String::with_capacity(inp.content.len() + snippet.len() + 2);
+            buf.push_str(&inp.content[..start]);
+            if needs_leading_nl {
+                buf.push('\n');
+            }
+            buf.push_str(snippet);
+            let inserted_end = buf.len();
+            buf.push_str(&inp.content[end..]);
+            let new_cursor = inserted_end.saturating_sub(cursor_back).min(buf.len());
+            inp.content = buf.clone().into();
+            inp.selected_range = new_cursor..new_cursor;
+            inp.selection_reversed = false;
+            inp.pause_blinking(cx);
+            cx.notify();
+            buf
+        });
+        self.code_snippet_open = false;
+        self.composer_plus_open = false;
+        self.dispatch(Action::SetDraft(next), cx);
+    }
+
+    #[cfg(feature = "staircase")]
+    pub fn staircase_cmd(&mut self, cmd: chat::StaircaseCommand, cx: &mut Context<Self>) {
+        self.dispatch(Action::Staircase(cmd), cx);
+    }
+
+    pub fn record_custom_emoji_use(&mut self, shortcode: &str) {
+        let sc = shortcode.trim().trim_matches(':');
+        if sc.is_empty() {
+            return;
+        }
+        self.frequent_custom_emojis
+            .retain(|existing| !existing.eq_ignore_ascii_case(sc));
+        self.frequent_custom_emojis.insert(0, sc.to_owned());
+        if self.frequent_custom_emojis.len() > 24 {
+            self.frequent_custom_emojis.truncate(24);
+        }
+    }
+
+    fn run_effects(&mut self, effects: Vec<Effect>, cx: &mut Context<Self>) {
+        for effect in effects {
+            match effect {
+                Effect::Start(start) => self.start_backend(start, cx),
+                Effect::Backend(command) => {
+                    if let Some(backend) = self.backend.as_ref()
+                        && let Err(returned) = backend.send(command)
+                    {
+                        tracing::warn!("backend command dropped because session stopped");
+                        let _ = returned;
+                    }
+                }
+                Effect::Notify(alert) => {
+                    if self.layout.notifications.unwrap_or(true) {
+                        self.notifier.show(
+                            alert,
+                            notify::Style {
+                                text: self.layout.notification_text.unwrap_or(true),
+                            },
+                        );
+                    }
+                }
+                Effect::Sound(sound) => self.play_sound(sound),
+                Effect::ListDevices => self.refresh_devices(cx),
+                Effect::OpenPage(url) => browser::open(&url),
+                Effect::CopyPicture(bytes) => copy::picture(bytes),
+                Effect::PreviewCamera(_) => {}
+                #[cfg(feature = "discord")]
+                Effect::LinkDiscord | Effect::LinkDiscordToken(_) | Effect::StopDiscordLink => {}
+                #[cfg(not(feature = "discord"))]
+                Effect::LinkDiscord | Effect::LinkDiscordToken(_) | Effect::StopDiscordLink => {}
+            }
+        }
+    }
+
+    fn start_backend(&mut self, start: chat::Start, cx: &mut Context<Self>) {
+        self.sign_in_error = None;
+        let (backend, mut rx) = Backend::start(self.runtime.clone(), self.root.clone(), start);
+        self.backend = Some(backend);
+        self._backend_task = Some(cx.spawn(async move |this, cx| {
+            while let Some(first) = rx.recv().await {
+                let mut batch = Vec::with_capacity(16);
+                batch.push(first);
+                for _ in 1..EVENT_BATCH {
+                    match rx.try_recv() {
+                        Ok(ev) => batch.push(ev),
+                        Err(_) => break,
+                    }
+                }
+                let alive = this
+                    .update(cx, |store, cx| {
+                        let mut all_effects = Vec::new();
+                        for ev in batch {
+                            match &ev {
+                                Event::Error(msg) => {
+                                    if !store.settings_open && store.app.state.account.is_none() {
+                                        store.sign_in_error = Some(msg.clone());
+                                    }
+                                    toast_error("Connection notice", Some(msg.clone()), cx);
+                                }
+                                Event::InviteMade { room, result } => {
+                                    if store.pending_invite_copy.as_deref() == Some(room.as_str()) {
+                                        store.pending_invite_copy = None;
+                                        match result {
+                                            Ok(url) => {
+                                                cx.write_to_clipboard(
+                                                    gpui::ClipboardItem::new_string(url.clone()),
+                                                );
+                                                let title = if url.starts_with("http") {
+                                                    "Copied Staircase invite link"
+                                                } else {
+                                                    "Copied cordn1 invite code"
+                                                };
+                                                toast_success(title, Some(url.clone()), cx);
+                                            }
+                                            Err(err) => {
+                                                toast_error(
+                                                    "Couldn't create invite link",
+                                                    Some(err.clone()),
+                                                    cx,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                                Event::GroupChanged(res) => match res {
+                                    Ok(_) => {
+                                        store.add_people_open = false;
+                                        store.invite_dialog_room = None;
+                                        toast_success(
+                                            "Invitation sent",
+                                            Some("MLS Welcome posted to coordinator"),
+                                            cx,
+                                        );
+                                    }
+                                    Err(err) => {
+                                        toast_error(
+                                            "Couldn't invite member",
+                                            Some(err.clone()),
+                                            cx,
+                                        );
+                                    }
+                                },
+                                Event::SendResult {
+                                    result: Err(msg), ..
+                                } => {
+                                    toast_error("Message failed to send", Some(*msg), cx);
+                                }
+                                Event::RoomError { message, .. } => {
+                                    toast_error("Chat error", Some(message.clone()), cx);
+                                }
+                                #[cfg(feature = "staircase")]
+                                Event::ChessNip64Received {
+                                    room,
+                                    item,
+                                    author,
+                                    own,
+                                    chess,
+                                } => {
+                                    if store.processed_chess_items.insert(item.clone()) && !*own {
+                                        let wire = chess.wire_json.as_deref().and_then(|j| {
+                                            serde_json::from_str::<chess_core::ChessWireMessage>(j)
+                                                .ok()
+                                        });
+                                        let active_gid = store.active_chess_game_id.clone();
+                                        let is_invite = matches!(
+                                            wire,
+                                            Some(chess_core::ChessWireMessage::Invite { .. })
+                                        );
+                                        let matches_active_game =
+                                            store.chess_room_id.as_deref() == Some(room.as_str())
+                                                && wire
+                                                    .as_ref()
+                                                    .is_some_and(|w| w.game_id() == active_gid);
+                                        let in_voice_room =
+                                            store.app.state.voice.room.as_deref()
+                                                == Some(room.as_str());
+                                        if matches_active_game
+                                            || (is_invite
+                                                && (store.chess_room_id.as_deref()
+                                                    == Some(room.as_str())
+                                                    || in_voice_room))
+                                        {
+                                            let own_name = store.own_display_label();
+                                            store.chess_room_id = Some(room.clone());
+                                            store.chess_activity.update(cx, |st, cx| {
+                                                st.apply_nip64_envelope(
+                                                    &chess.pgn,
+                                                    wire,
+                                                    author,
+                                                    &own_name,
+                                                    cx,
+                                                );
+                                            });
+                                            if is_invite {
+                                                toast_info(
+                                                    "Chess challenge received",
+                                                    Some(format!(
+                                                        "{author} started a NIP-64 Chess game"
+                                                    )),
+                                                    cx,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                            let was_failed_send =
+                                matches!(&ev, Event::SendResult { result: Err(_), .. });
+                            all_effects.extend(store.app.apply(ev));
+                            if was_failed_send
+                                && store.composer_input.read(cx).content.is_empty()
+                                && !store.app.state.draft().is_empty()
+                            {
+                                let restored = store.app.state.draft().to_owned();
+                                store
+                                    .composer_input
+                                    .update(cx, |s, cx| s.set_content(restored, cx));
+                            }
+                        }
+                        store.run_effects(all_effects, cx);
+                        store.after_state_change(cx);
+                        cx.notify();
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn handle_wake_event(&mut self, ev: UiWakeEvent, cx: &mut Context<Self>) {
+        match ev {
+            UiWakeEvent::OpenRoom(room) => {
+                if room == "yapfast:about" {
+                    self.settings_open = true;
+                    self.active_settings = SettingsSection::About;
+                } else {
+                    self.dispatch(Action::OpenChat(room), cx);
+                }
+            }
+            UiWakeEvent::Launch(launch) => {
+                if let Some(link) = launch.link {
+                    self.handle_external_link(&link, cx);
+                }
+            }
+            UiWakeEvent::Tray(choice) => match choice {
+                TrayChoice::Open | TrayChoice::Available => {}
+                TrayChoice::Disconnect => {
+                    self.dispatch(Action::Voice(voice::Command::Leave), cx);
+                }
+                TrayChoice::Quit => {
+                    self.exit_reason.set(Some(super::Exit::Closed));
+                    cx.quit();
+                }
+            },
+            UiWakeEvent::KeybindAction(act) => match act {
+                keybinds::Action::ToggleMute => {
+                    let muted = !self.app.state.voice.muted;
+                    self.dispatch(Action::Voice(voice::Command::Mute(muted)), cx);
+                }
+                keybinds::Action::ToggleDeafen => {
+                    let deafened = !self.app.state.voice.deafened;
+                    self.dispatch(Action::Voice(voice::Command::Deafen(deafened)), cx);
+                }
+                keybinds::Action::ToggleVoiceMode => {
+                    self.layout.input_mode = match self.layout.input_mode {
+                        InputMode::VoiceActivity => InputMode::PushToTalk,
+                        InputMode::PushToTalk => InputMode::VoiceActivity,
+                    };
+                    self.layout.apply_audio();
+                    self.restart_keybinds_watcher();
+                    self.schedule_save_layout(cx);
+                }
+                _ => {}
+            },
+            UiWakeEvent::KeybindStatus(status) => {
+                self.keybind_status = status;
+            }
+        }
+    }
+
+    fn after_state_change(&mut self, cx: &mut Context<Self>) {
+        // Sync tray unread badge and call status
+        if let Some(ref tray) = self.tray {
+            let unread = self
+                .app
+                .state
+                .rooms
+                .iter()
+                .any(|r| r.mentions > 0 || (r.direct && r.unread > 0));
+            let call = self.app.state.voice.room.is_some();
+            tray.show(TrayShown { unread, call });
+        }
+
+        // Sync composer draft, placeholder & reset sticky timeline scroll on room switch or logout
+        let sel = self.app.state.selected.clone();
+        if self.synced_room_id != sel
+            || self.synced_reset_version != self.app.state.reset_version
+            || self.synced_selection_version != self.app.state.selection_version
+        {
+            self.synced_room_id = sel;
+            self.synced_reset_version = self.app.state.reset_version;
+            self.synced_selection_version = self.app.state.selection_version;
+            let draft = self.app.state.draft().to_owned();
+            let ph: SharedString = if let Some(room) = self.app.state.selected_room() {
+                if room.direct {
+                    format!("Message @{} — Enter to send · Shift+Enter for new line", room.name)
+                        .into()
+                } else {
+                    format!("Message #{} — Enter to send · Shift+Enter for new line", room.name)
+                        .into()
+                }
+            } else {
+                "Write a message...".into()
+            };
+            self.composer_input.update(cx, |s, cx| {
+                s.placeholder = ph;
+                s.set_content(draft, cx);
+            });
+            self.timeline_scrolled_up = false;
+            self.timeline_item_tops.borrow_mut().clear();
+            self.timeline_scroll = observed_scroll(true, cx);
+            self.right_panel_scroll.update(cx, |s, _| s.set_scroll_y_synced(0.0));
+        }
+
+        self.ensure_call_timers(cx);
+
+        // Sync inline message edit text when entering/leaving edit mode
+        let edit_item = self.app.state.edit().map(|e| (e.item.clone(), e.text.clone()));
+        match edit_item {
+            Some((item, text)) if self.synced_edit_item.as_deref() != Some(&item) => {
+                self.synced_edit_item = Some(item);
+                self.edit_input.update(cx, |s, cx| s.set_content(text, cx));
+            }
+            None => {
+                self.synced_edit_item = None;
+            }
+            _ => {}
+        }
+
+        // Populate Staircase profile editor inputs once snapshot arrives if empty
+        #[cfg(feature = "staircase")]
+        if let Some(ref snap) = self.app.state.staircase {
+            if self.profile_display_input.read(cx).content.is_empty()
+                && !snap.own_display_name.is_empty()
+            {
+                let v = snap.own_display_name.clone();
+                self.profile_display_input.update(cx, |s, cx| s.set_content(v, cx));
+            }
+            if self.profile_name_input.read(cx).content.is_empty() && !snap.own_name.is_empty() {
+                let v = snap.own_name.clone();
+                self.profile_name_input.update(cx, |s, cx| s.set_content(v, cx));
+            }
+            if self.profile_about_input.read(cx).content.is_empty() && !snap.own_about.is_empty() {
+                let v = snap.own_about.clone();
+                self.profile_about_input.update(cx, |s, cx| s.set_content(v, cx));
+            }
+            if self.profile_avatar_input.read(cx).content.is_empty()
+                && let Some(ref pic) = snap.own_picture
+            {
+                let v = pic.clone();
+                self.profile_avatar_input.update(cx, |s, cx| s.set_content(v, cx));
+            }
+            if self.profile_nip05_input.read(cx).content.is_empty()
+                && let Some(ref nip) = snap.own_nip05
+            {
+                let v = nip.clone();
+                self.profile_nip05_input.update(cx, |s, cx| s.set_content(v, cx));
+            }
+        }
+
+        // Handle pending CLI / protocol link once signed in
+        if self.app.state.account.is_some()
+            && let Some(link) = self.pending_link.take()
+        {
+            self.handle_external_link(&link, cx);
+        }
+
+        // Sync channel dialog fields when newly opened
+        if let Some(ref ch) = self.app.state.channel_dialog {
+            let dlg_key = format!("{:?}", ch.ask);
+            if self.synced_channel_dialog_room.as_deref() != Some(dlg_key.as_str()) {
+                self.synced_channel_dialog_room = Some(dlg_key);
+                let name = ch.name.clone();
+                let topic = ch
+                    .settings
+                    .as_ref()
+                    .map(|s| s.topic.clone())
+                    .unwrap_or_default();
+                self.channel_name_input
+                    .update(cx, |s, cx| s.set_content(name, cx));
+                self.channel_topic_input
+                    .update(cx, |s, cx| s.set_content(topic, cx));
+            }
+        } else {
+            self.synced_channel_dialog_room = None;
+        }
+
+        // Sync incoming NIP-64 / Chess moves from the open room's timeline
+        self.sync_room_chess_timeline(cx);
+
+        // Flush any uncached image URLs referenced during last frame
+        let pending = self.images.take_pending();
+        if !pending.is_empty() {
+            let effects = self.app.dispatch(Action::LoadPictures(pending));
+            self.run_effects(effects, cx);
+        }
+    }
+
+    pub fn copy_staircase_invite(
+        &mut self,
+        room: String,
+        web_link: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.backend.is_none() {
+            toast_error(
+                "Not connected",
+                Some("Sign in to generate a Staircase invite link"),
+                cx,
+            );
+            return;
+        }
+        #[cfg(feature = "staircase")]
+        {
+            self.pending_invite_copy = Some(room.clone());
+            self.staircase_cmd(
+                chat::StaircaseCommand::ShareInviteLink { room, web_link },
+                cx,
+            );
+        }
+        #[cfg(not(feature = "staircase"))]
+        let _ = (room, web_link);
+    }
+
+    pub fn open_staircase_link(&mut self, raw: &str, cx: &mut Context<Self>) -> bool {
+        #[cfg(feature = "staircase")]
+        {
+            use umbra_core::umbra_staircase::links::{self, CordnLink};
+
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return false;
+            }
+            let parsed = links::parse(trimmed);
+            match parsed.link {
+                Some(CordnLink::Group { reference, .. }) => {
+                    let rid = format!("staircase:{}", reference.gid);
+                    if self.app.state.rooms.iter().any(|r| r.id == rid) {
+                        self.dispatch(Action::Open(rid), cx);
+                        toast_info("Opened group", None::<&str>, cx);
+                    } else {
+                        self.staircase_cmd(
+                            chat::StaircaseCommand::JoinByLink {
+                                link: trimmed.to_owned(),
+                            },
+                            cx,
+                        );
+                        toast_info(
+                            "Join request sent",
+                            Some("Waiting for group admin approval in Staircase"),
+                            cx,
+                        );
+                    }
+                    true
+                }
+                Some(CordnLink::Coordinator {
+                    pubkey,
+                    relays,
+                    label,
+                    is_default,
+                    ..
+                }) => {
+                    self.staircase_cmd(
+                        chat::StaircaseCommand::AddCoordinator {
+                            pubkey: pubkey.clone(),
+                            label: label.unwrap_or_default(),
+                            relays,
+                            is_default,
+                        },
+                        cx,
+                    );
+                    toast_success("Added Coordinator", Some(pubkey), cx);
+                    true
+                }
+                Some(CordnLink::Profile {
+                    pubkey: Some(pk),
+                    relays: _,
+                    coordinator,
+                    ..
+                }) => {
+                    let coord_pk = if let Some(coord) = coordinator {
+                        let already_known = self.app.state.staircase.as_ref().is_some_and(|s| {
+                            s.coordinators
+                                .iter()
+                                .any(|c| c.pubkey.eq_ignore_ascii_case(&coord.pubkey))
+                        });
+                        if !already_known {
+                            self.staircase_cmd(
+                                chat::StaircaseCommand::AddCoordinator {
+                                    pubkey: coord.pubkey.clone(),
+                                    label: String::new(),
+                                    relays: coord.relays,
+                                    is_default: false,
+                                },
+                                cx,
+                            );
+                        }
+                        Some(coord.pubkey)
+                    } else {
+                        None
+                    };
+                    self.staircase_cmd(
+                        chat::StaircaseCommand::StartDm {
+                            target: pk,
+                            coordinator: coord_pk,
+                        },
+                        cx,
+                    );
+                    toast_info("Starting encrypted DM...", None::<&str>, cx);
+                    true
+                }
+                Some(CordnLink::Identity { pubkey, .. }) => {
+                    self.staircase_cmd(
+                        chat::StaircaseCommand::StartDm {
+                            target: pubkey,
+                            coordinator: None,
+                        },
+                        cx,
+                    );
+                    toast_info("Starting encrypted DM...", None::<&str>, cx);
+                    true
+                }
+                _ => false,
+            }
+        }
+        #[cfg(not(feature = "staircase"))]
+        {
+            let _ = (raw, cx);
+            false
+        }
+    }
+
+    pub fn handle_external_link(&mut self, link: &str, cx: &mut Context<Self>) {
+        if self.open_staircase_link(link, cx) {
+            return;
+        }
+        browser::open(link);
+    }
+
+    pub fn refresh_devices(&mut self, cx: &mut Context<Self>) {
+        self.devices.loading = true;
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let result = bg
+                .spawn(async move { voice::list_devices().map_err(|e| format!("{e:#}")) })
+                .await;
+            let _ = this.update(cx, |store, cx| {
+                store.devices.loading = false;
+                match result {
+                    Ok(devs) => {
+                        let empty_audio = devs.microphones.is_empty() && devs.speakers.is_empty();
+                        store.devices.note = empty_audio
+                            .then(|| "No audio hardware detected on this machine.".to_owned());
+                        store.devices.microphones = devs.microphones.clone();
+                        store.devices.speakers = devs.speakers.clone();
+                        store.devices.cameras = devs.cameras.clone();
+                        store.app.preview_devices(Ok(devs));
+                    }
+                    Err(err) => {
+                        store.devices.note = Some(err.clone());
+                        store.app.preview_devices(Err(err));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn toggle_mic_test(&mut self, cx: &mut Context<Self>) {
+        if self.testing_mic {
+            self.testing_mic = false;
+            self.sync_input_meter(cx);
+            cx.notify();
+            return;
+        }
+        self.testing_mic = true;
+        self.sync_input_meter(cx);
+        cx.notify();
+    }
+
+    /// Toggles the quick audio devices popover, running live mic level metering while open.
+    pub fn set_quick_mic_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.quick_mic_open = open;
+        if open {
+            self.refresh_devices(cx);
+        }
+        self.sync_input_meter(cx);
+        cx.notify();
+    }
+
+    fn sync_input_meter(&mut self, cx: &mut Context<Self>) {
+        let should_run = self.testing_mic || self.quick_mic_open;
+        if !should_run {
+            self.input_meter = None;
+            self._meter_task = None;
+            self.meter_level = 0.0;
+            self.meter_speaking = false;
+            return;
+        }
+        if self.input_meter.is_some() {
+            return;
+        }
+        let mic = self.app.state.voice.microphone.as_deref();
+        let meter = InputMeter::start(mic);
+        self.input_meter = Some(meter);
+        let bg = cx.background_executor().clone();
+        self._meter_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                bg.timer(Duration::from_millis(45)).await;
+                let keep_going = this
+                    .update(cx, |store, cx| {
+                        if !store.testing_mic && !store.quick_mic_open {
+                            return false;
+                        }
+                        if let Some(ref m) = store.input_meter {
+                            let lvl = m.level().clamp(0.0, 1.0);
+                            let db = -60.0 + lvl * 60.0;
+                            store.meter_level = lvl;
+                            store.meter_speaking = db >= store.layout.sensitivity() as f32;
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Toggles live local camera preview in Settings -> Voice & Video.
+    pub fn toggle_camera_test(&mut self, cx: &mut Context<Self>) {
+        if self.testing_camera {
+            self.testing_camera = false;
+            self.camera_preview_handle = None;
+            self.camera_preview_feed = None;
+            self.images.release_feed_frame("settings-camera-preview");
+            self.ensure_call_timers(cx);
+            cx.notify();
+            return;
+        }
+        let cam_id = self.app.state.voice.camera.clone();
+        let feed = Feed::new();
+        let sink = Box::new(feed.mirrored_sink());
+        self.testing_camera = true;
+        self.camera_preview_feed = Some(feed);
+        self.ensure_call_timers(cx);
+        let handle = self
+            .runtime
+            .spawn(Camera::start(None, cam_id, sink));
+        cx.spawn(async move |this, cx| {
+            let res = handle.await;
+            let _ = this.update(cx, |store, cx| {
+                match res {
+                    Ok(Ok(cam)) if store.testing_camera => {
+                        store.camera_preview_handle = Some(cam);
+                    }
+                    Ok(Err(err)) => {
+                        store.testing_camera = false;
+                        store.camera_preview_feed = None;
+                        store.images.release_feed_frame("settings-camera-preview");
+                        toast_error("Camera preview unavailable", Some(err.to_string()), cx);
+                    }
+                    _ => {}
+                }
+                store.ensure_call_timers(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Builds a [`voice::StreamQuality`] combining the current Share menu resolution/FPS with
+    /// advanced stream preferences stored in `Layout`.
+    pub fn build_stream_quality(&self, source: Option<voice::ShareSource>) -> voice::StreamQuality {
+        voice::StreamQuality {
+            resolution: self.share_resolution,
+            fps: self.share_fps.clamp(15, 60),
+            high_quality: self.layout.effective_share_high_quality(),
+            max_bitrate_kbps: self.layout.effective_share_bitrate_mbps().saturating_mul(1_000),
+            codec: self.layout.effective_share_codec(),
+            include_cursor: self.layout.effective_share_include_cursor(),
+            source,
+        }
+    }
+
+    /// Enumerates screens & windows on a background thread before opening the Share Menu.
+    pub fn refresh_share_sources(&mut self, cx: &mut Context<Self>) {
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let sources = bg.spawn(async move { voice::list_share_sources() }).await;
+            let _ = this.update(cx, |store, cx| {
+                store.share_sources = sources;
+                if store.share_selected_idx >= store.share_sources.len() {
+                    store.share_selected_idx = 0;
+                }
+                store
+                    .share_sources_scroll
+                    .update(cx, |sc, _| sc.set_scroll_y_synced(0.0));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Formats elapsed call duration as `MM:SS` or `H:MM:SS`.
+    pub fn call_elapsed_text(&self) -> String {
+        match self.call_connected_at {
+            Some(at) => format_elapsed_seconds(at.elapsed().as_secs()),
+            None => "00:00".to_owned(),
+        }
+    }
+
+    /// Formats elapsed call duration for `room_id` using Staircase `CallAnnouncement::starts_at`,
+    /// room `voice_started`, or local `call_connected_at` fallback.
+    pub fn room_call_elapsed_text(&self, room_id: &str) -> Option<String> {
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        #[cfg(feature = "staircase")]
+        if let Some(ann) = self
+            .app
+            .state
+            .staircase
+            .as_ref()
+            .and_then(|sc| sc.active_calls.get(room_id))
+            && ann.starts_at > 0
+        {
+            return Some(format_elapsed_seconds(
+                now_secs.saturating_sub(ann.starts_at as u64),
+            ));
+        }
+        if let Some(started) = self
+            .app
+            .state
+            .rooms
+            .iter()
+            .find(|r| r.id == room_id)
+            .and_then(|r| r.voice_started)
+            && started > 0
+        {
+            return Some(format_elapsed_seconds(now_secs.saturating_sub(started)));
+        }
+        if self.app.state.voice.active()
+            && self.app.state.voice.room.as_deref() == Some(room_id)
+        {
+            return Some(self.call_elapsed_text());
+        }
+        None
+    }
+
+    fn has_any_live_call_timer(&self) -> bool {
+        if self.call_connected_at.is_some() {
+            return true;
+        }
+        #[cfg(feature = "staircase")]
+        if self
+            .app
+            .state
+            .staircase
+            .as_ref()
+            .is_some_and(|sc| !sc.active_calls.is_empty())
+        {
+            return true;
+        }
+        self.app
+            .state
+            .rooms
+            .iter()
+            .any(|r| r.voice_started.is_some())
+    }
+
+    pub fn has_open_popout(&self, cx: &App) -> bool {
+        self.popout_window
+            .as_ref()
+            .is_some_and(|h| h.read(cx).is_ok())
+    }
+
+    pub fn open_stream_popout(&mut self, target_tile: Option<String>, cx: &mut Context<Self>) {
+        self.popout_target_tile = target_tile;
+        self.pip_dismissed_key = None;
+        if let Some(handle) = self.popout_window
+            && handle.update(cx, |_, win, _| win.activate_window()).is_ok()
+        {
+            cx.notify();
+            return;
+        }
+        let store_handle = cx.entity().clone();
+        let bounds = Bounds::centered(None, Size::new(px(780.0), px(480.0)), cx);
+        let call_name = if self.app.state.voice.name.trim().is_empty() {
+            "Live Stream".to_owned()
+        } else {
+            self.app.state.voice.name.clone()
+        };
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(Size::new(px(360.0), px(240.0))),
+            titlebar: Some(TitlebarOptions {
+                title: Some(format!("Umbra — {call_name} (Pop Out)").into()),
+                appears_transparent: false,
+                traffic_light_position: None,
+            }),
+            ..Default::default()
+        };
+        match open_root_window(options, cx, move |window, cx| {
+            super::views::call_stage::StreamPopoutView::new(store_handle, window, cx)
+        }) {
+            Ok(handle) => {
+                self.popout_window = Some(handle);
+                cx.notify();
+            }
+            Err(error) => {
+                tracing::error!(%error, "could not open popout stream window");
+                toast_error("Couldn't open popout window", Some(error.to_string()), cx);
+            }
+        }
+    }
+
+    pub fn close_stream_popout(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.popout_window.take() {
+            let _ = handle.update(cx, |_, win, _| win.remove_window());
+            cx.notify();
+        }
+    }
+
+    pub fn open_invite_for_room(&mut self, room_id: &str, cx: &mut Context<Self>) {
+        self.invite_dialog_room = Some(room_id.to_owned());
+        self.add_people_open = false;
+        self.pins_open = false;
+        if self.app.state.selected.is_none() {
+            let eff = self.app.dispatch(Action::SelectRoom(room_id.to_owned()));
+            self.run_effects(eff, cx);
+        }
+        #[cfg(feature = "staircase")]
+        if self.backend.is_some() && room_id.starts_with("staircase:") {
+            self.staircase_cmd(
+                chat::StaircaseCommand::ShareInviteLink {
+                    room: room_id.to_owned(),
+                    web_link: true,
+                },
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    pub fn open_edit_or_overview_for_room(&mut self, room_id: &str, cx: &mut Context<Self>) {
+        self.synced_channel_dialog_room = None;
+        self.dispatch(
+            Action::AskChannel(umbra_core::application::ChannelAsk::Edit(
+                room_id.to_owned(),
+            )),
+            cx,
+        );
+        if self.app.state.channel_dialog.is_none() {
+            self.channel_overview_room = Some(room_id.to_owned());
+            cx.notify();
+        }
+    }
+
+    /// Watches a single screen stream (`scr_key`), replacing any previously watched stream.
+    pub fn watch_single_stream(
+        &mut self,
+        scr_key: &str,
+        participant_id: &str,
+        is_local: bool,
+        focus_stage: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.stream_watch
+            .watch_single(scr_key, focus_stage, &mut self.call_focused_tile);
+        self.pip_dismissed_key = None;
+        if !is_local {
+            self.dispatch(
+                Action::Voice(voice::Command::Watch(participant_id.to_owned())),
+                cx,
+            );
+        } else if self.app.state.voice.watching.is_some() {
+            self.dispatch(Action::Voice(voice::Command::StopWatching), cx);
+        } else {
+            self.after_state_change(cx);
+            cx.notify();
+        }
+    }
+
+    /// Progressively adds `scr_key` to the active watched stream set (`Eye+`)
+    /// so multiple watched streams tile together without resetting existing ones.
+    pub fn watch_additional_stream(
+        &mut self,
+        scr_key: &str,
+        participant_id: &str,
+        is_local: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.stream_watch
+            .watch_additional(scr_key, &mut self.call_focused_tile);
+        self.pip_dismissed_key = None;
+        if !is_local {
+            self.dispatch(
+                Action::Voice(voice::Command::Watch(participant_id.to_owned())),
+                cx,
+            );
+        } else {
+            self.after_state_change(cx);
+            cx.notify();
+        }
+    }
+
+    /// Stops watching `scr_key` individually while preserving any other watched streams.
+    pub fn stop_watching_stream(&mut self, scr_key: &str, cx: &mut Context<Self>) {
+        self.stream_watch
+            .stop_watching(scr_key, &mut self.call_focused_tile);
+        let stopping_backend_watch = self
+            .app
+            .state
+            .voice
+            .watching
+            .as_ref()
+            .is_some_and(|w| format!("screen:{}", w.user) == scr_key);
+        if stopping_backend_watch || self.stream_watch.watched.is_empty() {
+            let next_remote = self
+                .stream_watch
+                .watched
+                .iter()
+                .filter_map(|k| k.strip_prefix("screen:"))
+                .find(|pid| {
+                    self.app
+                        .state
+                        .voice
+                        .participants
+                        .iter()
+                        .any(|p| p.id == *pid && !p.local)
+                })
+                .map(str::to_owned);
+            if let Some(next_pid) = next_remote {
+                self.dispatch(Action::Voice(voice::Command::Watch(next_pid)), cx);
+            } else if self.app.state.voice.watching.is_some() {
+                self.dispatch(Action::Voice(voice::Command::StopWatching), cx);
+            } else {
+                self.after_state_change(cx);
+                cx.notify();
+            }
+        } else {
+            self.after_state_change(cx);
+            cx.notify();
+        }
+    }
+
+    /// Watches a stream identified by LiveKit participant ID or Nostr/Discord person ID.
+    pub fn watch_stream_by_user_or_person(
+        &mut self,
+        id_or_person: &str,
+        multi: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self
+            .app
+            .state
+            .voice
+            .participants
+            .iter()
+            .find(|p| {
+                (p.id == id_or_person || p.person == id_or_person)
+                    && (p.streaming
+                        || p.stream_video.is_some()
+                        || (p.local && self.app.state.voice.local_stream_feed.is_some()))
+            })
+            .map(|p| (p.id.clone(), p.local));
+        if let Some((pid, is_local)) = target {
+            let scr_key = format!("screen:{pid}");
+            if multi {
+                self.watch_additional_stream(&scr_key, &pid, is_local, cx);
+            } else {
+                self.watch_single_stream(&scr_key, &pid, is_local, true, cx);
+            }
+        }
+    }
+
+    fn ensure_call_timers(&mut self, cx: &mut Context<Self>) {
+        let prev_phase = self.last_voice_phase;
+        let phase = self.app.state.voice.phase;
+        self.last_voice_phase = phase;
+
+        if phase == voice::Phase::Connected && prev_phase != voice::Phase::Connected {
+            self.call_connected_at = Some(Instant::now());
+            self.call_stage_collapsed = false;
+            self.call_stage_members_expanded = false;
+            self.pip_dismissed_key = None;
+            if self.layout.deafen_on_join && !self.app.state.voice.deafened {
+                let eff = self.app.dispatch(Action::DeafenOnJoin);
+                self.run_effects(eff, cx);
+            } else if !self.layout.unmute_on_join.unwrap_or(true) && !self.app.state.voice.muted {
+                let eff = self.app.dispatch(Action::Voice(voice::Command::Mute(true)));
+                self.run_effects(eff, cx);
+            } else if self.layout.unmute_on_join.unwrap_or(true)
+                && !self.layout.deafen_on_join
+                && self.app.state.voice.muted
+            {
+                let eff = self.app.dispatch(Action::UnmuteOnJoin);
+                self.run_effects(eff, cx);
+            }
+        } else if self.app.state.voice.active() {
+            if !self.app.state.voice.participants.is_empty() {
+                let mut active_stream_keys = HashSet::new();
+                let mut local_stream_key = None;
+                for part in &self.app.state.voice.participants {
+                    let has_screen = part.streaming
+                        || part.stream_video.is_some()
+                        || (part.local && self.app.state.voice.local_stream_feed.is_some());
+                    if has_screen {
+                        let key = format!("screen:{}", part.id);
+                        if part.local {
+                            local_stream_key = Some(key.clone());
+                        }
+                        active_stream_keys.insert(key);
+                    }
+                }
+                self.stream_watch.sync(
+                    &active_stream_keys,
+                    local_stream_key.as_deref(),
+                    self.layout.effective_share_local_mirror(),
+                    &mut self.call_focused_tile,
+                );
+            }
+        } else {
+            self.call_connected_at = None;
+            self.call_focused_tile = None;
+            self.call_fullscreen = false;
+            self.share_menu_anchor = None;
+            self.call_link_anchor = None;
+            self.volume_popover_target = None;
+            self.pip_dismissed_key = None;
+            self.popout_target_tile = None;
+            self.stream_watch.reset();
+            self.disabled_video_peers.clear();
+            self.close_stream_popout(cx);
+            self.images.release_all_feed_frames();
+        }
+
+        if self.has_any_live_call_timer() {
+            if self._call_clock_task.is_none() {
+                let bg = cx.background_executor().clone();
+                self._call_clock_task = Some(cx.spawn(async move |this, cx| {
+                    loop {
+                        bg.timer(Duration::from_secs(1)).await;
+                        let keep = this
+                            .update(cx, |store, cx| {
+                                if store.has_any_live_call_timer() {
+                                    cx.notify();
+                                    true
+                                } else {
+                                    store._call_clock_task = None;
+                                    false
+                                }
+                            })
+                            .unwrap_or(false);
+                        if !keep {
+                            break;
+                        }
+                    }
+                }));
+            }
+        } else {
+            self._call_clock_task = None;
+        }
+
+        let has_video = self.testing_camera
+            || self.camera_preview_feed.is_some()
+            || self.app.state.voice.camera_phase != voice::CameraPhase::Off
+            || self.app.state.voice.local_stream_feed.is_some()
+            || self
+                .app
+                .state
+                .voice
+                .participants
+                .iter()
+                .any(|p| p.video.is_some() || p.stream_video.is_some());
+
+        if has_video {
+            if self._video_pump_task.is_none() {
+                let bg = cx.background_executor().clone();
+                self._video_pump_task = Some(cx.spawn(async move |this, cx| {
+                    loop {
+                        bg.timer(Duration::from_millis(16)).await;
+                        let keep = this
+                            .update(cx, |store, cx| {
+                                let v = &store.app.state.voice;
+                                let still_needs_pump = store.testing_camera
+                                    || store.camera_preview_feed.is_some()
+                                    || v.camera_phase != voice::CameraPhase::Off
+                                    || v.local_stream_feed.is_some()
+                                    || v.participants
+                                        .iter()
+                                        .any(|p| p.video.is_some() || p.stream_video.is_some());
+                                if !still_needs_pump {
+                                    store._video_pump_task = None;
+                                    return false;
+                                }
+                                let any_fresh = store
+                                    .camera_preview_feed
+                                    .as_ref()
+                                    .is_some_and(|f| f.has_fresh())
+                                    || v.local_stream_feed.as_ref().is_some_and(|f| f.has_fresh())
+                                    || v.participants.iter().any(|p| {
+                                        p.video.as_ref().is_some_and(|f| f.has_fresh())
+                                            || p.stream_video.as_ref().is_some_and(|f| f.has_fresh())
+                                    });
+                                if any_fresh {
+                                    cx.notify();
+                                }
+                                true
+                            })
+                            .unwrap_or(false);
+                        if !keep {
+                            break;
+                        }
+                    }
+                }));
+            }
+        } else {
+            self._video_pump_task = None;
+        }
+    }
+
+    pub fn play_sound(&self, sound: Sound) {
+        let base = f32::from(self.layout.sound_vol()) / 100.0;
+        let per = self
+            .layout
+            .each_sound
+            .get(&sound)
+            .copied()
+            .unwrap_or(100);
+        let mult = if self.layout.adjust_each_sound {
+            f32::from(per) / 100.0
+        } else {
+            1.0
+        };
+        let vol = (base * mult * 0.25).clamp(0.0, 1.0);
+        sounds::play(
+            self.layout.sound_set,
+            sound,
+            vol,
+            self.app.state.voice.speaker.as_deref(),
+        );
+    }
+
+    pub fn restart_keybinds_watcher(&mut self) {
+        let watched = self.layout.watched_keybinds();
+        let tx_toggle = self.wake_tx.clone();
+        let tx_status = self.wake_tx.clone();
+        self.keybinds_watcher = Some(Watcher::start(
+            watched,
+            &self.runtime,
+            Arc::new(move |action| {
+                let _ = tx_toggle.send(UiWakeEvent::KeybindAction(action));
+            }),
+            move |status| {
+                let _ = tx_status.send(UiWakeEvent::KeybindStatus(status));
+            },
+        ));
+    }
+
+    pub fn schedule_save_layout(&mut self, cx: &mut Context<Self>) {
+        let layout = self.layout.clone();
+        let root = self.root.clone();
+        let bg = cx.background_executor().clone();
+        self._layout_save_task = Some(cx.spawn(async move |_, _| {
+            bg.timer(Duration::from_millis(350)).await;
+            bg.spawn(async move { layout.write(&root) }).await;
+        }));
+    }
+
+    pub fn apply_theme_globals(&self, window: &mut Window, cx: &mut App) {
+        theme::apply_layout_globals(&self.layout, cx);
+        window.set_rem_size(px(16.0 * self.layout.zoom_pct() / 100.0));
+    }
+
+    pub fn toggle_sidebar(&mut self, _window: &Window, cx: &mut Context<Self>) {
+        self.sidebar_open = !self.sidebar_open;
+        self.layout.sidebar_collapsed = !self.sidebar_open;
+        self.mobile_drawer_open = false;
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    pub fn cycle_theme(&mut self, theme_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.layout.theme = theme_id;
+        self.layout.use_anthos_palette = false;
+        self.apply_theme_globals(window, cx);
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    pub fn select_anthos_palette(
+        &mut self,
+        choice: AnthosBaseChoice,
+        dark: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.layout.anthos_base = choice;
+        self.layout.use_anthos_palette = true;
+        self.layout.anthos_dark_mode = Some(dark);
+        self.apply_theme_globals(window, cx);
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    pub fn set_theme_polarity(
+        &mut self,
+        want_dark: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.layout.use_anthos_palette {
+            let base = self.layout.anthos_base;
+            self.select_anthos_palette(base, want_dark, window, cx);
+            return;
+        }
+        let (_, cur_pal, _) = theme::lookup(self.layout.theme.as_deref(), &self.layout.custom_themes);
+        if cur_pal.dark == want_dark {
+            return;
+        }
+        let cur_id = self.layout.theme.as_deref().unwrap_or("yap");
+        if want_dark {
+            match cur_id {
+                "catppuccin-latte" => {
+                    self.cycle_theme(Some("catppuccin-mocha".to_owned()), window, cx)
+                }
+                "rose-pine-dawn" => {
+                    self.select_anthos_palette(AnthosBaseChoice::RosePine, true, window, cx)
+                }
+                "sakura" => self.cycle_theme(Some("bonfire".to_owned()), window, cx),
+                _ => self.cycle_theme(Some("yap".to_owned()), window, cx),
+            }
+        } else {
+            match cur_id {
+                "catppuccin-mocha" => {
+                    self.cycle_theme(Some("catppuccin-latte".to_owned()), window, cx)
+                }
+                "dracula" => {
+                    self.select_anthos_palette(AnthosBaseChoice::Dracula, false, window, cx)
+                }
+                "nord" => self.select_anthos_palette(AnthosBaseChoice::Nord, false, window, cx),
+                "gruvbox-dark" => {
+                    self.select_anthos_palette(AnthosBaseChoice::Gruvbox, false, window, cx)
+                }
+                "tokyo-night" => {
+                    self.select_anthos_palette(AnthosBaseChoice::TokyoNight, false, window, cx)
+                }
+                _ => self.cycle_theme(Some("catppuccin-latte".to_owned()), window, cx),
+            }
+        }
+    }
+
+    pub fn set_status_bar_visible(&mut self, visible: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.layout.status_bar_visible = Some(visible);
+        self.apply_theme_globals(window, cx);
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    pub fn zoom_step(&mut self, delta: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let next = (self.layout.zoom_pct() + delta).clamp(75.0, 150.0);
+        self.layout.zoom = Some(next);
+        self.apply_theme_globals(window, cx);
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    pub fn zoom_reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.layout.zoom = Some(100.0);
+        self.apply_theme_globals(window, cx);
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    pub fn paste_smart_from_clipboard(&mut self, cx: &mut Context<Self>) -> bool {
+        let root = self.root.clone();
+        match paste::read() {
+            Clipboard::Files(files) if !files.is_empty() => {
+                self.dispatch(Action::Stage(files), cx);
+                true
+            }
+            Clipboard::Picture(bytes, ext) => {
+                let dir = root.join("pasted");
+                let _ = std::fs::create_dir_all(&dir);
+                let name = format!(
+                    "paste-{}.{ext}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis())
+                        .unwrap_or_default()
+                );
+                let path = dir.join(name);
+                if std::fs::write(&path, bytes).is_ok() {
+                    self.dispatch(Action::Stage(vec![path]), cx);
+                    return true;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        if self.updates.checking {
+            return;
+        }
+        self.updates.checking = true;
+        cx.notify();
+        let handle = self.runtime.spawn(update::check());
+        cx.spawn(async move |this, cx| {
+            let res = handle
+                .await
+                .unwrap_or_else(|e| Err(format!("update task failed: {e}")));
+            let _ = this.update(cx, |store, cx| {
+                store.updates.checking = false;
+                store.updates.found = Some(res);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_settings(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        if self.active_settings != section {
+            self.settings_body_scroll
+                .update(cx, |s, _| s.set_scroll_y_synced(0.0));
+        }
+        self.active_settings = section;
+        self.settings_open = true;
+        if section == SettingsSection::Voice {
+            self.refresh_devices(cx);
+        }
+        if section == SettingsSection::About && self.author_display_name.is_none() {
+            self.fetch_author_profile(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn fetch_author_profile(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "staircase")]
+        {
+            if self.author_fetching {
+                return;
+            }
+            self.author_fetching = true;
+            let handle = self
+                .runtime
+                .spawn(umbra_core::staircase_chat::fetch_umbra_author_profile());
+            cx.spawn(async move |this, cx| {
+                let res = handle.await.ok().flatten();
+                let _ = this.update(cx, |store, cx| {
+                    store.author_fetching = false;
+                    if let Some((name, about, pic_opt)) = res {
+                        store.author_display_name = Some(name);
+                        store.author_about = about;
+                        if let Some(pic) = pic_opt {
+                            store.author_avatar = super::images::picture_to_render_image(&pic);
+                        }
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    pub fn is_channel_collapsed(&self, server: &str, category: &str) -> bool {
+        self.layout
+            .collapsed
+            .get(server)
+            .is_some_and(|set| set.contains(category))
+    }
+
+    pub fn toggle_category_collapsed(
+        &mut self,
+        server: &str,
+        category: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let entry = self.layout.collapsed.entry(server.to_owned()).or_default();
+        if !entry.remove(category) {
+            entry.insert(category.to_owned());
+        }
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    pub fn set_client_style(&mut self, style: ClientStyle, cx: &mut Context<Self>) {
+        self.layout.client_style = style;
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    pub fn set_anthos_base(&mut self, choice: AnthosBaseChoice, window: &mut Window, cx: &mut Context<Self>) {
+        self.layout.anthos_base = choice;
+        self.apply_theme_globals(window, cx);
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    pub fn set_radius(&mut self, choice: RadiusChoice, window: &mut Window, cx: &mut Context<Self>) {
+        self.layout.radius_preset = choice;
+        self.apply_theme_globals(window, cx);
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    pub fn set_density(&mut self, density: MessageDensity, cx: &mut Context<Self>) {
+        self.layout.message_density = density;
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    /// Count of pending Staircase invites + admin join requests shown in Inbox badge.
+    pub fn pending_invite_count(&self) -> usize {
+        #[cfg(feature = "staircase")]
+        if let Some(ref snap) = self.app.state.staircase {
+            return snap.welcomes.len() + snap.join_requests.len();
+        }
+        0
+    }
+
+    /// Computes which Inbox tab should be active when opening the popout.
+    pub fn preferred_inbox_tab(&self) -> InboxTab {
+        let unreads = self.app.state.rooms.iter().filter(|r| r.unread > 0).count();
+        let mentions = self.app.state.rooms.iter().filter(|r| r.mentions > 0).count();
+        let invites = self.pending_invite_count();
+        resolve_preferred_inbox_tab(self.inbox_tab, unreads, mentions, invites)
+    }
+
+    /// Toggles the floating Inbox popout, automatically surfacing pending Invites
+    /// or Mentions if the previously selected tab is empty.
+    pub fn toggle_inbox(&mut self, cx: &mut Context<Self>) {
+        if self.inbox_open {
+            self.inbox_open = false;
+        } else {
+            self.inbox_tab = self.preferred_inbox_tab();
+            self.inbox_scroll
+                .update(cx, |s, _| s.set_scroll_y_synced(0.0));
+            self.inbox_open = true;
+        }
+        cx.notify();
+    }
+
+    /// Opens the Security, MLS Ratchet & Group Invite QR modal for the current room
+    /// or coordinator, ensuring a fresh Staircase share link is generated if needed.
+    pub fn open_security_modal(&mut self, cx: &mut Context<Self>) {
+        self.security_modal_open = true;
+        #[cfg(feature = "staircase")]
+        if let Some(sel) = self.app.state.selected.clone() {
+            let has_cached = self
+                .app
+                .state
+                .staircase
+                .as_ref()
+                .and_then(|s| lookup_room_invite_link(s, &sel))
+                .is_some();
+            if !has_cached && self.backend.is_some() {
+                self.staircase_cmd(
+                    chat::StaircaseCommand::ShareInviteLink {
+                        room: sel,
+                        web_link: true,
+                    },
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn own_display_label(&self) -> String {
+        self.app
+            .state
+            .account_name
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "You".to_owned())
+    }
+
+    /// Resolves the best avatar URL for `peer_id` across explicit URL, member directory,
+    /// own account metadata, recent messages, Staircase contacts, and DM room metadata.
+    pub fn resolve_peer_avatar_url(
+        state: &umbra_core::application::AppState,
+        peer_id: &str,
+        explicit_avatar: Option<&str>,
+        direct_room_avatar: Option<&str>,
+    ) -> (Option<String>, bool) {
+        let non_empty = |opt: Option<&str>| {
+            opt.map(str::trim)
+                .filter(|u| !u.is_empty())
+                .map(str::to_owned)
+        };
+
+        let is_own = {
+            let acc_match = state
+                .account
+                .as_deref()
+                .is_some_and(|id| id.eq_ignore_ascii_case(peer_id));
+            #[cfg(feature = "staircase")]
+            let npub_match = state
+                .staircase
+                .as_ref()
+                .is_some_and(|sc| sc.npub.eq_ignore_ascii_case(peer_id));
+            #[cfg(not(feature = "staircase"))]
+            let npub_match = false;
+            acc_match || npub_match
+        };
+
+        let mut url = non_empty(explicit_avatar)
+            .or_else(|| {
+                state
+                    .person(peer_id)
+                    .and_then(|m| non_empty(m.avatar.as_deref()))
+            })
+            .or_else(|| {
+                state.members.as_ref().and_then(|res| {
+                    res.as_ref().ok().and_then(|list| {
+                        list.iter()
+                            .find(|m| m.id.eq_ignore_ascii_case(peer_id))
+                            .and_then(|m| non_empty(m.avatar.as_deref()))
+                    })
+                })
+            });
+
+        if url.is_none() && is_own {
+            url = non_empty(state.account_avatar.as_deref());
+            #[cfg(feature = "staircase")]
+            if url.is_none() {
+                url = state
+                    .staircase
+                    .as_ref()
+                    .and_then(|sc| non_empty(sc.own_picture.as_deref()));
+            }
+        }
+
+        if url.is_none() {
+            url = state
+                .messages
+                .iter()
+                .rev()
+                .find(|msg| msg.sender.eq_ignore_ascii_case(peer_id))
+                .and_then(|msg| non_empty(msg.avatar.as_deref()));
+        }
+
+        #[cfg(feature = "staircase")]
+        if url.is_none() {
+            url = state.staircase.as_ref().and_then(|sc| {
+                sc.contacts
+                    .iter()
+                    .find(|c| c.id.eq_ignore_ascii_case(peer_id))
+                    .and_then(|c| non_empty(c.avatar.as_deref()))
+            });
+        }
+
+        if url.is_none() && !is_own {
+            url = non_empty(direct_room_avatar);
+        }
+
+        (url, is_own)
+    }
+
+    /// Resolves a decoded avatar image for `peer_id` across explicit URL, member directory,
+    /// own account metadata, recent messages, Staircase contacts, and DM room metadata.
+    pub fn resolve_peer_avatar_image(
+        &self,
+        peer_id: &str,
+        explicit_avatar: Option<&str>,
+        direct_room_avatar: Option<&str>,
+    ) -> Option<Arc<RenderImage>> {
+        let (url, is_own) = Self::resolve_peer_avatar_url(
+            &self.app.state,
+            peer_id,
+            explicit_avatar,
+            direct_room_avatar,
+        );
+
+        if let Some(resolved) = url
+            && let Some(img) = self.images.get_or_queue(&resolved, &self.app.state.pictures)
+        {
+            return Some(img);
+        }
+
+        if is_own {
+            return self.author_avatar.clone();
+        }
+        None
+    }
+
+    pub fn flush_pending_pictures(&mut self, pending: Vec<String>, cx: &mut Context<Self>) {
+        if !pending.is_empty() {
+            let effects = self.app.dispatch(Action::LoadPictures(pending));
+            self.run_effects(effects, cx);
+        }
+    }
+
+    fn send_outgoing_chess(
+        &mut self,
+        outgoing: anthos_chess::OutgoingChessEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let target_room = self
+            .chess_room_id
+            .clone()
+            .or_else(|| self.app.state.voice.room.clone())
+            .or_else(|| self.app.state.selected.clone());
+        let Some(room) = target_room else {
+            toast_error(
+                "No room selected",
+                Some("Open a DM or channel to sync Chess moves"),
+                cx,
+            );
+            return;
+        };
+        let is_sync_pgn = matches!(outgoing.wire, chess_core::ChessWireMessage::SyncPgn { .. });
+        let is_invite = matches!(outgoing.wire, chess_core::ChessWireMessage::Invite { .. });
+
+        #[cfg(feature = "staircase")]
+        if room.starts_with(umbra_core::network::STAIRCASE_PREFIX) {
+            if self.backend.is_none() {
+                return;
+            }
+            let wire_json = serde_json::to_string(&outgoing.wire).ok();
+            let game_id = outgoing.wire.game_id().to_owned();
+            self.staircase_cmd(
+                chat::StaircaseCommand::SendChessNip64 {
+                    room,
+                    pgn: outgoing.pgn,
+                    alt: outgoing.alt,
+                    game_id,
+                    wire_json,
+                },
+                cx,
+            );
+            if is_sync_pgn {
+                toast_success(
+                    "Posted Chess PGN (NIP-64)",
+                    Some("Encrypted inside Cordn MLS envelope (kind: 64)"),
+                    cx,
+                );
+            } else if is_invite {
+                toast_info(
+                    "Started NIP-64 Chess Room",
+                    Some("Challenge published to channel"),
+                    cx,
+                );
+            }
+            return;
+        }
+
+        if let Some(backend) = self.backend.as_ref() {
+            let body = outgoing.wire.encode_for_room();
+            if backend
+                .send(chat::Command::Send {
+                    room,
+                    body,
+                    reply: None,
+                    options: chat::SendOptions::default(),
+                    files: Vec::new(),
+                })
+                .is_err()
+            {
+                toast_error("Chess sync failed", Some("Backend connection closed"), cx);
+            } else if is_sync_pgn {
+                toast_success("Posted Chess game to room", None::<&str>, cx);
+            }
+        }
+    }
+
+    fn sync_room_chess_timeline(&mut self, cx: &mut Context<Self>) {
+        let Some(sel_room) = self.app.state.selected.clone() else {
+            return;
+        };
+        if self.chess_room_id.as_deref() != Some(sel_room.as_str()) {
+            return;
+        }
+        let active_gid = self.active_chess_game_id.clone();
+        let own_name = self.own_display_label();
+        let mut updates = Vec::new();
+        for msg in self.app.state.messages.iter() {
+            let newly_seen = self.processed_chess_items.insert(msg.item.clone());
+            if !newly_seen || msg.own {
+                continue;
+            }
+            if let Some(ref c) = msg.chess {
+                let wire = c
+                    .wire_json
+                    .as_deref()
+                    .and_then(|j| serde_json::from_str::<chess_core::ChessWireMessage>(j).ok());
+                if wire.as_ref().is_some_and(|w| w.game_id() == active_gid) {
+                    updates.push((c.pgn.clone(), wire, msg.author.clone()));
+                }
+            } else if let Some(wire) = chess_core::ChessWireMessage::decode_from_room(&msg.body)
+                && wire.game_id() == active_gid
+            {
+                updates.push((String::new(), Some(wire), msg.author.clone()));
+            }
+        }
+        if !updates.is_empty() {
+            self.chess_activity.update(cx, |st, cx| {
+                for (pgn, wire, author) in updates {
+                    st.apply_nip64_envelope(&pgn, wire, &author, &own_name, cx);
+                }
+            });
+        }
+    }
+
+    pub fn open_activities_modal(&mut self, room: Option<String>, cx: &mut Context<Self>) {
+        self.activities_target_room = room
+            .or_else(|| self.app.state.voice.room.clone())
+            .or_else(|| self.app.state.selected.clone());
+        self.activities_search_input
+            .update(cx, |s, cx| s.set_content("", cx));
+        self.activities_scroll
+            .update(cx, |s, _| s.set_scroll_y_synced(0.0));
+        self.activities_modal_open = true;
+        cx.notify();
+    }
+
+    pub fn launch_chess_activity(&mut self, room: Option<String>, cx: &mut Context<Self>) {
+        let target_room = room
+            .or_else(|| self.activities_target_room.take())
+            .or_else(|| self.app.state.voice.room.clone())
+            .or_else(|| self.app.state.selected.clone());
+        self.layout.record_recent_activity("chess");
+        self.schedule_save_layout(cx);
+        self.activities_modal_open = false;
+        self.activities_target_room = None;
+        let switching_rooms = self.chess_room_id != target_room;
+        self.chess_room_id = target_room.clone();
+        self.chess_activity_open = true;
+        self.call_stage_collapsed = false;
+
+        let own_name = self.own_display_label();
+        let active_gid = self.chess_activity.update(cx, |st, cx| {
+            if st.game_id == "chess-local" || switching_rooms {
+                let ms = umbra_core::clock::now_ms();
+                st.game_id = format!("chess-{ms:x}");
+            }
+            if st.mode == anthos_chess::GameMode::VsBot {
+                let cpu = format!("Anthos CPU ({})", st.bot_skill.label());
+                if st.local_color == chess_core::Color::White {
+                    st.white_name = own_name.clone();
+                    st.black_name = cpu;
+                } else {
+                    st.white_name = cpu;
+                    st.black_name = own_name.clone();
+                }
+            }
+            cx.notify();
+            st.game_id.clone()
+        });
+        self.active_chess_game_id = active_gid;
+
+        if let Some(rid) = target_room
+            && self.app.state.selected.as_deref() != Some(rid.as_str())
+        {
+            self.dispatch(Action::Open(rid), cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub fn open_chess_from_nip64(
+        &mut self,
+        room: String,
+        chess: &chat::ChessNip64,
+        author: &str,
+        own: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.activities_modal_open = false;
+        self.chess_room_id = Some(room.clone());
+        self.chess_activity_open = true;
+        self.call_stage_collapsed = false;
+        let own_name = self.own_display_label();
+        let wire = chess
+            .wire_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<chess_core::ChessWireMessage>(raw).ok());
+        let active_gid = self.chess_activity.update(cx, |st, cx| {
+            if let Some(gid) = chess.game_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                st.game_id = gid.to_owned();
+            }
+            if own && wire.is_some() {
+                if !chess.pgn.trim().is_empty() {
+                    st.import_pgn(&chess.pgn, cx);
+                }
+                st.mode = anthos_chess::GameMode::UmbraRoom;
+                cx.notify();
+            } else {
+                st.apply_nip64_envelope(&chess.pgn, wire, author, &own_name, cx);
+            }
+            st.game_id.clone()
+        });
+        self.active_chess_game_id = active_gid;
+        if self.app.state.selected.as_deref() != Some(room.as_str()) {
+            self.dispatch(Action::Open(room), cx);
+        } else {
+            cx.notify();
+        }
+    }
+}
+
+/// Formats call duration cleanly as `MM:SS` (or `H:MM:SS` over an hour).
+pub fn format_elapsed_seconds(secs: u64) -> String {
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+/// Looks up the generated invite link for a Staircase room ID (`"staircase:<gid>"`)
+/// or bare `<gid>` in [`chat::StaircaseSnapshot::group_links`].
+#[cfg(feature = "staircase")]
+pub fn lookup_room_invite_link<'a>(
+    snap: &'a chat::StaircaseSnapshot,
+    room: &str,
+) -> Option<&'a str> {
+    snap.group_links
+        .get(room)
+        .or_else(|| {
+            room.strip_prefix("staircase:")
+                .and_then(|gid| snap.group_links.get(gid))
+        })
+        .map(String::as_str)
+}

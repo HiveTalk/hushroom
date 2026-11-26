@@ -2,9 +2,12 @@
 //! which GNOME, KDE and the other desktops run; on Windows they're toasts, which stay
 //! in the notification center. Clicking one opens its conversation.
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
-use yapfast_core::chat::Alert;
+use umbra_core::chat::Alert;
+
+/// Callback invoked when the user activates/clicks a desktop notification for a room.
+pub type OpenedCallback = Arc<dyn Fn(String) + Send + Sync>;
 
 /// How a notification shows.
 #[derive(Clone, Copy)]
@@ -22,19 +25,20 @@ pub struct Notifier {
 }
 
 impl Notifier {
-    /// Starts showing notifications. `opened` runs on Slint's event loop with the
-    /// conversation of a notification someone clicked. Windows keeps the pictures a
-    /// notification shows under `root`.
-    pub fn start(opened: fn(String), root: &Path) -> Self {
+    /// Starts showing notifications. `opened` runs with the conversation of a
+    /// notification someone clicked. Windows keeps the pictures a notification
+    /// shows under `root`.
+    pub fn start(opened: impl Fn(String) + Send + Sync + 'static, root: &Path) -> Self {
         #[cfg(any(target_os = "linux", windows))]
         {
+            let opened: OpenedCallback = Arc::new(opened);
             let (requests, alerts) = std::sync::mpsc::channel();
             #[cfg(target_os = "linux")]
             let _ = root;
             #[cfg(windows)]
             let root = root.to_owned();
             let started = std::thread::Builder::new()
-                .name("yapfast-notify".into())
+                .name("umbra-notify".into())
                 .spawn(move || {
                     #[cfg(target_os = "linux")]
                     linux::run(alerts, opened);
@@ -79,7 +83,7 @@ mod linux {
         sync::{Arc, Mutex, mpsc::Receiver},
     };
 
-    use yapfast_core::chat::Alert;
+    use umbra_core::chat::Alert;
     use zbus::{
         blocking::{Connection, MessageIterator},
         zvariant::{StructureBuilder, Value},
@@ -92,7 +96,7 @@ mod linux {
 
     /// Shows each alert until the window closes, and opens the conversation of one
     /// that's clicked.
-    pub fn run(alerts: Receiver<(Alert, Style)>, opened: fn(String)) {
+    pub fn run(alerts: Receiver<(Alert, Style)>, opened: super::OpenedCallback) {
         let connection = match Connection::session() {
             Ok(connection) => connection,
             Err(error) => {
@@ -112,7 +116,7 @@ mod linux {
         let clicks = connection.clone();
         let rooms = shown.clone();
         let listening = std::thread::Builder::new()
-            .name("yapfast-notify-clicks".into())
+            .name("umbra-notify-clicks".into())
             .spawn(move || listen(&clicks, &rooms, opened));
         if let Err(error) = listening {
             tracing::warn!(%error, "notifications can't open their conversations");
@@ -135,7 +139,7 @@ mod linux {
             }
             let actions = ["default", "Open"];
             let request = (
-                "Yapfast",
+                "Umbra",
                 0u32,
                 "",
                 alert.title.as_str(),
@@ -160,7 +164,11 @@ mod linux {
     }
 
     /// Opens the conversation of a notification that's clicked, and forgets those closed.
-    fn listen(connection: &Connection, shown: &Mutex<HashMap<u32, String>>, opened: fn(String)) {
+    fn listen(
+        connection: &Connection,
+        shown: &Mutex<HashMap<u32, String>>,
+        opened: super::OpenedCallback,
+    ) {
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .interface(SERVICE)
@@ -189,7 +197,7 @@ mod linux {
                     };
                     let room = shown().get(&id).cloned();
                     if let (Some(room), "default") = (room, action.as_str()) {
-                        let _ = slint::invoke_from_event_loop(move || opened(room));
+                        opened(room);
                     }
                 }
                 Some("NotificationClosed") => {
@@ -203,7 +211,7 @@ mod linux {
     }
 
     /// The author's picture, as the specification's `(iiibiiay)` image.
-    fn image_data(picture: &yapfast_core::chat::Picture) -> Option<Value<'static>> {
+    fn image_data(picture: &umbra_core::chat::Picture) -> Option<Value<'static>> {
         let width = i32::try_from(picture.width).ok()?;
         let height = i32::try_from(picture.height).ok()?;
         let structure = StructureBuilder::new()
@@ -232,10 +240,10 @@ mod linux {
 #[cfg(windows)]
 const KEPT: usize = 20;
 
-/// The 256-pixel picture in Yapfast's icon file, which is stored as a PNG.
+/// The 256-pixel picture in Umbra's icon file, which is stored as a PNG.
 #[cfg(any(windows, test))]
 fn icon_png() -> Option<&'static [u8]> {
-    const ICON: &[u8] = include_bytes!("../packaging/windows/yapfast.ico");
+    const ICON: &[u8] = include_bytes!("../packaging/windows/umbra.ico");
     let count = u16::from_le_bytes(ICON.get(4..6)?.try_into().ok()?);
     (0..usize::from(count)).find_map(|index| {
         let entry = ICON.get(6 + index * 16..)?.get(..16)?;
@@ -295,13 +303,13 @@ mod windows {
     };
     use anyhow::Context;
     use image::ImageEncoder;
-    use yapfast_core::chat::{Alert, Picture};
+    use umbra_core::chat::{Alert, Picture};
 
     use super::{KEPT, Style};
 
     /// Shows each alert as a toast until the window closes, and opens the conversation
     /// of one that's clicked while Yapfast runs.
-    pub fn run(alerts: Receiver<(Alert, Style)>, opened: fn(String), root: &Path) {
+    pub fn run(alerts: Receiver<(Alert, Style)>, opened: super::OpenedCallback, root: &Path) {
         let folder = root.join("notifications");
         // Toasts take their pictures by absolute paths.
         let folder = std::path::absolute(&folder).unwrap_or(folder);
@@ -327,7 +335,7 @@ mod windows {
                     }
                 }
             });
-            match show(&notifier, &alert, style, picture.as_deref(), opened) {
+            match show(&notifier, &alert, style, picture.as_deref(), &opened) {
                 Ok(toast) => {
                     if shown.len() == KEPT {
                         shown.pop_front();
@@ -346,18 +354,18 @@ mod windows {
     fn register(folder: &Path) -> anyhow::Result<ToastNotifier> {
         std::fs::create_dir_all(folder).context("making the notifications folder")?;
         let icon = folder.join("icon.png");
-        let png = super::icon_png().context("Yapfast's icon has no 256-pixel picture")?;
+        let png = super::icon_png().context("Umbra's icon has no 256-pixel picture")?;
         if std::fs::read(&icon).ok().as_deref() != Some(png) {
             std::fs::write(&icon, png).context("writing the notification icon")?;
         }
         let key = format!(r"Software\Classes\AppUserModelId\{}", crate::icon::APP_ID);
-        crate::protocol::set_string(&key, Some("DisplayName"), "Yapfast")
-            .context("registering Yapfast's name")?;
+        crate::protocol::set_string(&key, Some("DisplayName"), "Umbra")
+            .context("registering Umbra's name")?;
         let icon = icon
             .to_str()
             .context("the data folder's path isn't Unicode")?;
         crate::protocol::set_string(&key, Some("IconUri"), icon)
-            .context("registering Yapfast's icon")?;
+            .context("registering Umbra's icon")?;
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(crate::icon::APP_ID))
             .context("starting toasts")
     }
@@ -367,7 +375,7 @@ mod windows {
         alert: &Alert,
         style: Style,
         picture: Option<&Path>,
-        opened: fn(String),
+        opened: &super::OpenedCallback,
     ) -> ::windows::core::Result<ToastNotification> {
         let picture = picture
             .and_then(Path::to_str)
@@ -388,9 +396,9 @@ mod windows {
         document.LoadXml(&HSTRING::from(xml))?;
         let toast = ToastNotification::CreateToastNotification(&document)?;
         let room = alert.room.clone();
+        let opened = opened.clone();
         toast.Activated(&TypedEventHandler::new(move |_, _| {
-            let room = room.clone();
-            let _ = slint::invoke_from_event_loop(move || opened(room));
+            opened(room.clone());
             Ok(())
         }))?;
         notifier.Show(&toast)?;

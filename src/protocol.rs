@@ -33,7 +33,7 @@ pub fn refresh(root: &Path) {
 fn command(root: &Path) -> std::io::Result<Vec<String>> {
     use crate::autostart::path_text;
     let mut command = vec![path_text(std::env::current_exe()?)?];
-    let usual = yapfast_core::default_directory().ok();
+    let usual = umbra_core::default_directory().ok();
     if usual.as_deref() != Some(root) {
         command.extend([
             "--data-dir".to_owned(),
@@ -85,11 +85,11 @@ mod windows {
     };
 
     const PROTOCOL: &str = r"Software\Classes\discord";
-    const YAPFAST_PROTOCOL: &str = r"Software\Classes\yapfast";
-    const YAPFAST_COMMAND: &str = r"Software\Classes\yapfast\shell\open\command";
-    const YAPFAST_ICON: &str = r"Software\Classes\yapfast\DefaultIcon";
+    const UMBRA_PROTOCOL: &str = r"Software\Classes\umbra";
+    const UMBRA_COMMAND: &str = r"Software\Classes\umbra\shell\open\command";
+    const UMBRA_ICON: &str = r"Software\Classes\umbra\DefaultIcon";
     const COMMAND: &str = r"Software\Classes\discord\shell\open\command";
-    const BACKUP: &str = r"Software\Yapfast\DiscordProtocol";
+    const BACKUP: &str = r"Software\Umbra\DiscordProtocol";
     const PREVIOUS_COMMAND: &str = "PreviousCommand";
     const HAD_COMMAND: &str = "HadCommand";
     const HAD_URL_PROTOCOL: &str = "HadUrlProtocol";
@@ -127,7 +127,7 @@ mod windows {
                         },
                     )?;
                 }
-                register_yapfast(root, &ours)?;
+                register_umbra(root, &ours)?;
                 if query_string(PROTOCOL, Some("URL Protocol")).is_none() {
                     set_string(PROTOCOL, Some("URL Protocol"), "")?;
                 }
@@ -160,33 +160,33 @@ mod windows {
             && query_string(COMMAND, None).as_deref().is_some_and(is_ours)
         {
             let ours = command_line(&super::command(root)?);
-            register_yapfast(root, &ours)?;
+            register_umbra(root, &ours)?;
             set_string(COMMAND, None, &ours)?;
         }
         Ok(())
     }
 
-    /// Registers Yapfast's own scheme for this copy, as the installer
-    /// does, so a portable copy can be handed `yapfast:` links too.
-    fn register_yapfast(root: &Path, ours: &str) -> io::Result<()> {
-        set_string(YAPFAST_PROTOCOL, None, "URL:Yapfast Protocol")?;
-        set_string(YAPFAST_PROTOCOL, Some("URL Protocol"), "")?;
+    /// Registers Umbra's own scheme for this copy, as the installer
+    /// does, so a portable copy can be handed `umbra:` links too.
+    fn register_umbra(root: &Path, ours: &str) -> io::Result<()> {
+        set_string(UMBRA_PROTOCOL, None, "URL:Umbra Protocol")?;
+        set_string(UMBRA_PROTOCOL, Some("URL Protocol"), "")?;
         let program = super::command(root)?
             .into_iter()
             .next()
-            .ok_or_else(|| io::Error::other("Yapfast's own path is unavailable"))?;
+            .ok_or_else(|| io::Error::other("Umbra's own path is unavailable"))?;
         set_string(
-            YAPFAST_ICON,
+            UMBRA_ICON,
             None,
             &format!("{},0", crate::autostart::windows_argument(&program)),
         )?;
-        set_string(YAPFAST_COMMAND, None, ours)
+        set_string(UMBRA_COMMAND, None, ours)
     }
 
     /// The registered command line, with the link last, after
     /// `--open-link`. Windows puts the link in as it comes, quotes
     /// included, so whatever it splits into follows the marker, where
-    /// Yapfast reads no option. The program comes first, quoted as Windows
+    /// Umbra reads no option. The program comes first, quoted as Windows
     /// names one.
     fn command_line(command: &[String]) -> String {
         let mut line: Vec<String> = command
@@ -201,11 +201,11 @@ mod windows {
         line.join(" ")
     }
 
-    /// Whether a registered command runs a Yapfast, wherever it lives,
-    /// with or without `--open-link`, as earlier builds registered it.
+    /// Whether a registered command runs an Umbra or legacy Yapfast binary,
+    /// with or without `--open-link`.
     fn is_ours(command: &str) -> bool {
         let command = command.to_ascii_lowercase();
-        command.contains("yapfast.exe") && command.contains("%1")
+        (command.contains("umbra.exe") || command.contains("yapfast.exe")) && command.contains("%1")
     }
 
     pub(crate) fn set_string(key: &str, name: Option<&str>, value: &str) -> io::Result<()> {
@@ -318,12 +318,13 @@ mod windows {
 
         #[test]
         fn recognises_its_own_registered_command() {
-            assert!(is_ours(r#""C:\Apps\Yapfast\yapfast.exe" --open-link "%1""#));
+            assert!(is_ours(r#""C:\Apps\Umbra\umbra.exe" --open-link "%1""#));
+            assert!(is_ours(r#""C:\Apps\Umbra\umbra.exe" "%1""#));
             assert!(is_ours(r#""C:\Apps\Yapfast\yapfast.exe" "%1""#));
             assert!(!is_ours(r#""C:\Apps\Discord\Discord.exe" "%1""#));
             assert_eq!(
-                command_line(&[r"C:\Apps\Yapfast\yapfast.exe".into()]),
-                r#""C:\Apps\Yapfast\yapfast.exe" --open-link "%1""#
+                command_line(&[r"C:\Apps\Umbra\umbra.exe".into()]),
+                r#""C:\Apps\Umbra\umbra.exe" --open-link "%1""#
             );
         }
 
@@ -359,7 +360,7 @@ mod linux {
 
     /// What the switch claims: Discord's links, and Yapfast's own, which
     /// another app may have been chosen for.
-    const SCHEMES: [&str; 2] = ["x-scheme-handler/discord", "x-scheme-handler/yapfast"];
+    const SCHEMES: [&str; 2] = ["x-scheme-handler/discord", "x-scheme-handler/umbra"];
     const DEFAULTS: &str = "[Default Applications]";
     /// In the data folder: each scheme's line in `mimeapps.list` before
     /// Yapfast claimed it, as it was, or nothing when there was none.
@@ -610,7 +611,7 @@ mod linux {
                 claimed.contains("[Added Associations]\nx-scheme-handler/discord=other.desktop;")
             );
             assert!(claimed.contains(&format!(
-                "x-scheme-handler/yapfast={};\n\n[Removed",
+                "x-scheme-handler/umbra={};\n\n[Removed",
                 desktop()
             )));
             // A second claim keeps what the first kept.
@@ -628,7 +629,7 @@ mod linux {
             assert_eq!(
                 read(&folders.list),
                 format!(
-                    "[Default Applications]\nx-scheme-handler/discord={0};\nx-scheme-handler/yapfast={0};\n",
+                    "[Default Applications]\nx-scheme-handler/discord={0};\nx-scheme-handler/umbra={0};\n",
                     desktop()
                 )
             );

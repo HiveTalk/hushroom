@@ -1,0 +1,533 @@
+//! Settings -> My Account: Nostr profile editor (`SaveProfile`), public key (`npub`),
+//! private key reveal (`RevealSecretKey`), and encrypted Cordn JSON backup export.
+
+use anthos_icons::Lucide;
+use anthos_primitives::{ControlSize, Sizable};
+use anthos_text::Input;
+use anthos_ui::{
+    Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity,
+    DescriptionList, DescriptionText, QrCode, Tag, Textarea,
+};
+use gpui::{App, Entity, FontWeight, div, prelude::*, px};
+use umbra_core::chat::StaircaseCommand;
+
+use crate::ui::{
+    store::UmbraStore,
+    theme::UmbraPalette,
+    views::{
+        common::{copy_with_toast, render_avatar, save_file_async},
+        settings::labeled_field,
+    },
+};
+
+pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let (
+        snap,
+        account_avatar_url,
+        d_in,
+        n_in,
+        a_in,
+        av_in,
+        nip_in,
+        exp_in,
+        md_in,
+    ) = {
+        let s = store.read(cx);
+        let Some(ref snap) = s.app.state.staircase else {
+            return Alert::default_variant()
+                .title("Preview or Signed Out")
+                .description("Sign in with a Staircase Nostr identity to manage your profile, keys, and backups.")
+                .into_any_element();
+        };
+        (
+            snap.clone(),
+            s.app.state.account_avatar.clone(),
+            s.profile_display_input.clone(),
+            s.profile_name_input.clone(),
+            s.profile_about_input.clone(),
+            s.profile_avatar_input.clone(),
+            s.profile_nip05_input.clone(),
+            s.export_passphrase_input.clone(),
+            s.md_conn_input.clone(),
+        )
+    };
+
+    let own_name = if !snap.own_display_name.is_empty() {
+        snap.own_display_name.clone()
+    } else if !snap.own_name.is_empty() {
+        snap.own_name.clone()
+    } else {
+        "You".to_owned()
+    };
+    let npub = snap.npub.clone();
+    let pubkey_hex = snap.pubkey_hex.clone();
+    let revealed_nsec = snap.revealed_nsec.clone();
+    let own_avatar = account_avatar_url
+        .as_deref()
+        .and_then(|u| {
+            let s = store.read(cx);
+            s.images.get_or_queue(u, &s.app.state.pictures)
+        });
+
+    let npub_copy = npub.clone();
+    let npub_qr = npub.clone();
+    let hex_copy = pubkey_hex.clone();
+    let st_save_prof = store.clone();
+    let st_md_enable = store.clone();
+    let st_md_pair = store.clone();
+    let st_md_sync = store.clone();
+    let st_md_disable = store.clone();
+    let md_enabled = snap.multi_device_enabled;
+    let md_conn_uri = snap.multi_device_connection_string.clone();
+    let md_last_synced = snap.multi_device_last_synced;
+    let live_folder_count = snap.folders.live_folders().len();
+
+    let st_reveal = store.clone();
+    let st_export = store.clone();
+    let is_revealed = revealed_nsec.is_some();
+
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_4()
+        // Profile card
+        .child(
+            Card::new()
+                .density(CardDensity::Compact)
+                .title("Public Nostr Profile")
+                .description("Published as NIP-01 metadata (kind 0) across your configured discovery relays.")
+                .header_action(render_avatar(own_avatar, &own_name, 42.0, None, None, p.raised, &p))
+                .child(
+                    div()
+                        .w_full()
+                        .grid()
+                        .grid_cols(2)
+                        .gap_3()
+                        .child(labeled_field(
+                            "Display Name",
+                            Input::new("acct-disp").state(&d_in).placeholder("Alice"),
+                            &p,
+                        ))
+                        .child(labeled_field(
+                            "Username / Handle",
+                            Input::new("acct-name").state(&n_in).placeholder("alice"),
+                            &p,
+                        ))
+                        .child(labeled_field(
+                            "Avatar Image URL",
+                            Input::new("acct-av").state(&av_in).placeholder("https://..."),
+                            &p,
+                        ))
+                        .child(labeled_field(
+                            "NIP-05 Address",
+                            Input::new("acct-nip").state(&nip_in).placeholder("alice@example.com"),
+                            &p,
+                        )),
+                )
+                .child(labeled_field(
+                    "About / Bio",
+                    Textarea::new("acct-about")
+                        .state(&a_in)
+                        .rows(3)
+                        .placeholder("Write a short bio..."),
+                    &p,
+                ))
+                .footer(
+                    Button::new("acct-save-prof", "Save Profile")
+                        .icon(Lucide::Save)
+                        .on_click(move |_, _, cx| {
+                            st_save_prof.update(cx, |st, cx| {
+                                let display_name =
+                                    st.profile_display_input.read(cx).content.trim().to_owned();
+                                let name = st.profile_name_input.read(cx).content.trim().to_owned();
+                                let about = st.profile_about_input.read(cx).content.trim().to_owned();
+                                let av = st.profile_avatar_input.read(cx).content.trim().to_owned();
+                                let nip = st.profile_nip05_input.read(cx).content.trim().to_owned();
+                                st.staircase_cmd(
+                                    StaircaseCommand::SaveProfile {
+                                        display_name,
+                                        name,
+                                        about,
+                                        picture: (!av.is_empty()).then_some(av),
+                                        nip05: (!nip.is_empty()).then_some(nip),
+                                    },
+                                    cx,
+                                );
+                            });
+                        }),
+                ),
+        )
+        // Keys card (NIP-19 npub / nsec + scannable QR + DescriptionList)
+        .child(
+            Card::new()
+                .density(CardDensity::Compact)
+                .title("NIP-19 Identity Keys & QR")
+                .description("Share your npub with contacts. Never share your nsec secret key with anyone.")
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .when(!npub_qr.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(QrCode::new(npub_qr.clone()).size(120.0))
+                                    .child(
+                                        div().flex_1().min_w_0().child(
+                                            DescriptionList::vertical()
+                                                .bordered(true)
+                                                .with_control_size(ControlSize::Xs)
+                                                .item(
+                                                    "MLS Cipher Suite",
+                                                    DescriptionText::element(
+                                                        Tag::success("OpenMLS 0.8.1 + NIP-44v2")
+                                                            .pill(true),
+                                                    ),
+                                                    1,
+                                                )
+                                                .item("Public Key (npub1)", npub_qr, 1),
+                                        ),
+                                    ),
+                            )
+                        })
+                        .child(
+                            div()
+                                .w_full()
+                                .p_2p5()
+                                .rounded_md()
+                                .bg(p.sunken)
+                                .border_1()
+                                .border_color(p.line)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(p.muted)
+                                                .child("PUBLIC KEY (npub)"),
+                                        )
+                                        .child(div().text_xs().text_color(p.text).truncate().child(npub)),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            Button::new("acct-copy-npub", "Copy npub")
+                                                .size(ButtonSize::Xs)
+                                                .variant(ButtonVariant::Secondary)
+                                                .icon(Lucide::Copy)
+                                                .on_click(move |_, _, cx| {
+                                                    copy_with_toast("npub", npub_copy.clone(), cx);
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("acct-copy-hex", "Copy Hex")
+                                                .size(ButtonSize::Xs)
+                                                .variant(ButtonVariant::Ghost)
+                                                .on_click(move |_, _, cx| {
+                                                    copy_with_toast("hex pubkey", hex_copy.clone(), cx);
+                                                }),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .p_2p5()
+                                .rounded_md()
+                                .bg(p.sunken)
+                                .border_1()
+                                .border_color(p.line)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(p.danger)
+                                                        .child("SECRET KEY (nsec)"),
+                                                )
+                                                .child(Badge::new("Sensitive").variant(BadgeVariant::Destructive)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(if is_revealed { p.text } else { p.muted })
+                                                .truncate()
+                                                .child(
+                                                    revealed_nsec
+                                                        .clone()
+                                                        .unwrap_or_else(|| "••••••••••••••••••••••••••••••••".to_owned()),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            Button::new(
+                                                "acct-reveal-nsec",
+                                                if is_revealed { "Hide" } else { "Reveal" },
+                                            )
+                                            .size(ButtonSize::Xs)
+                                            .variant(ButtonVariant::Secondary)
+                                            .icon(if is_revealed { Lucide::EyeOff } else { Lucide::Eye })
+                                            .on_click(move |_, _, cx| {
+                                                st_reveal.update(cx, |s, cx| {
+                                                    s.staircase_cmd(
+                                                        StaircaseCommand::RevealSecretKey {
+                                                            reveal: !is_revealed,
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                        )
+                                        .when_some(revealed_nsec, |d, sec| {
+                                            d.child(
+                                                Button::new("acct-copy-nsec", "Copy")
+                                                    .size(ButtonSize::Xs)
+                                                    .variant(ButtonVariant::Destructive)
+                                                    .icon(Lucide::Copy)
+                                                    .on_click(move |_, _, cx| {
+                                                        copy_with_toast("nsec secret key", sec.clone(), cx);
+                                                    }),
+                                            )
+                                        }),
+                                ),
+                        ),
+                ),
+        )
+        // Linked Devices & Staircase Folder Sync
+        .child({
+            let md_status = if md_enabled {
+                let synced_lbl = md_last_synced
+                    .filter(|ts| *ts > 0)
+                    .map(|ts| format!(" · synced @ {ts}"))
+                    .unwrap_or_default();
+                format!("Active · {live_folder_count} folders{synced_lbl}")
+            } else {
+                "Off".to_owned()
+            };
+            Card::new()
+                .density(CardDensity::Compact)
+                .title("Linked Devices & Staircase Folder Sync")
+                .description("Sync channel categories (Staircase ChatFolders, NIP-78 encrypted) end-to-end across desktop and mobile.")
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_2p5()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    Badge::new(if md_enabled { "Enabled" } else { "Disabled" }).variant(
+                                        if md_enabled {
+                                            BadgeVariant::Default
+                                        } else {
+                                            BadgeVariant::Secondary
+                                        },
+                                    ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.secondary)
+                                        .child(md_status),
+                                ),
+                        )
+                        .when_some(md_conn_uri.clone(), |d, uri| {
+                            d.child(
+                                div()
+                                    .p_2p5()
+                                    .rounded_md()
+                                    .bg(p.sunken)
+                                    .border_1()
+                                    .border_color(p.line)
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_xs()
+                                            .text_color(p.text)
+                                            .truncate()
+                                            .child(uri.clone()),
+                                    )
+                                    .child(
+                                        Button::new("acct-md-copy-uri", "Copy Pairing URI")
+                                            .size(ButtonSize::Xs)
+                                            .variant(ButtonVariant::Secondary)
+                                            .icon(Lucide::Copy)
+                                            .on_click(move |_, _, cx| {
+                                                copy_with_toast(
+                                                    "pairing URI",
+                                                    uri.clone(),
+                                                    cx,
+                                                );
+                                            }),
+                                    ),
+                            )
+                        })
+                        .child(labeled_field(
+                            "Pair With Existing Device (nostr+md://...)",
+                            Input::new("acct-md-conn-in")
+                                .state(&md_in)
+                                .placeholder("Paste pairing URI from another Umbra or Staircase device"),
+                            &p,
+                        )),
+                )
+                .footer(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .when(!md_enabled, |d| {
+                            d.child(
+                                Button::new("acct-md-enable", "Generate New Sync Key")
+                                    .size(ButtonSize::Sm)
+                                    .icon(Lucide::Shield)
+                                    .on_click(move |_, _, cx| {
+                                        st_md_enable.update(cx, |s, cx| {
+                                            s.staircase_cmd(StaircaseCommand::EnableMultiDevice, cx);
+                                        });
+                                    }),
+                            )
+                        })
+                        .child(
+                            Button::new("acct-md-pair", "Pair URI")
+                                .size(ButtonSize::Sm)
+                                .variant(ButtonVariant::Secondary)
+                                .icon(Lucide::Link)
+                                .on_click(move |_, _, cx| {
+                                    st_md_pair.update(cx, |s, cx| {
+                                        let uri = s.md_conn_input.read(cx).content.trim().to_owned();
+                                        if !uri.is_empty() {
+                                            s.staircase_cmd(
+                                                StaircaseCommand::PairMultiDevice {
+                                                    connection_string: uri,
+                                                },
+                                                cx,
+                                            );
+                                            s.md_conn_input.update(cx, |i, cx| {
+                                                i.set_content(String::new(), cx);
+                                            });
+                                        }
+                                    });
+                                }),
+                        )
+                        .when(md_enabled, |d| {
+                            d.child(
+                                Button::new("acct-md-sync-now", "Sync Categories Now")
+                                    .size(ButtonSize::Sm)
+                                    .variant(ButtonVariant::Secondary)
+                                    .icon(Lucide::RefreshCw)
+                                    .on_click(move |_, _, cx| {
+                                        st_md_sync.update(cx, |s, cx| {
+                                            s.staircase_cmd(StaircaseCommand::SyncFoldersNow, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("acct-md-disable", "Disable Sync")
+                                    .size(ButtonSize::Sm)
+                                    .variant(ButtonVariant::Ghost)
+                                    .icon(Lucide::X)
+                                    .on_click(move |_, _, cx| {
+                                        st_md_disable.update(cx, |s, cx| {
+                                            s.staircase_cmd(StaircaseCommand::DisableMultiDevice, cx);
+                                        });
+                                    }),
+                            )
+                        }),
+                )
+        })
+        // Backup export card
+        .child(
+            Card::new()
+                .density(CardDensity::Compact)
+                .title("Export Cordn Backup")
+                .description("Save an encrypted (or plaintext if passphrase is blank) JSON snapshot of your identity and groups.")
+                .child(labeled_field(
+                    "Backup Passphrase (recommended)",
+                    Input::new("acct-export-pass")
+                        .state(&exp_in)
+                        .password(true)
+                        .placeholder("Leave blank for unencrypted JSON"),
+                    &p,
+                ))
+                .footer(
+                    Button::new("acct-export-btn", "Export Backup File...")
+                        .icon(Lucide::Download)
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(move |_, _, cx| {
+                            save_file_async(
+                                "Export Staircase Cordn Backup",
+                                "staircase-backup.json".to_owned(),
+                                &st_export,
+                                cx,
+                                |path, st, cx| {
+                                    let pass = st
+                                        .export_passphrase_input
+                                        .read(cx)
+                                        .content
+                                        .trim()
+                                        .to_owned();
+                                    st.staircase_cmd(
+                                        StaircaseCommand::ExportBackup {
+                                            passphrase: (!pass.is_empty()).then_some(pass),
+                                            include_messages: true,
+                                            path: Some(path),
+                                        },
+                                        cx,
+                                    );
+                                },
+                            );
+                        }),
+                ),
+        )
+        .into_any_element()
+}

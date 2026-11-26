@@ -9,23 +9,10 @@ mod autostart;
 mod build_info;
 #[cfg(feature = "desktop")]
 mod copy;
-#[cfg(feature = "desktop")]
-mod custom_emoji;
 #[cfg(all(feature = "desktop", target_os = "linux"))]
 mod desktop_entry;
 #[cfg(feature = "desktop")]
 mod discord_emoji_names;
-#[cfg(feature = "desktop")]
-mod drop;
-#[cfg(feature = "desktop")]
-mod emoji;
-#[cfg(feature = "desktop")]
-mod emoji_font;
-#[cfg(feature = "desktop")]
-mod emoji_font_tables;
-#[cfg(feature = "desktop")]
-#[cfg(feature = "desktop")]
-mod emoji_text;
 #[cfg(feature = "desktop")]
 mod graphics;
 #[cfg(feature = "desktop")]
@@ -43,18 +30,14 @@ mod protocol;
 #[cfg(feature = "desktop")]
 mod tray;
 #[cfg(feature = "desktop")]
-mod twemoji;
-#[cfg(feature = "desktop")]
 mod ui;
 #[cfg(feature = "desktop")]
 mod update;
-#[cfg(feature = "desktop")]
-mod zoom;
 
 use anyhow::{Context, Result, bail};
-use yapfast_core::{cli, logging, runtime::BackgroundRuntime};
+use umbra_core::{cli, logging, runtime::BackgroundRuntime};
 #[cfg(feature = "matrix")]
-use yapfast_core::{experiment, voice_demo};
+use umbra_core::{experiment, voice_demo};
 
 /// glibc maps a block of 128 KiB or more on its own and unmaps it when freed,
 /// but each such free raises that threshold to the block's size, up to 32 MiB:
@@ -81,9 +64,9 @@ fn main() -> Result<()> {
     fix_mmap_threshold();
     // A stream worker starts nothing else: no UI, runtime or TLS.
     #[cfg(feature = "discord")]
-    if std::env::args().nth(1).as_deref() == Some(yapfast_core::stream_worker::ARGUMENT) {
+    if std::env::args().nth(1).as_deref() == Some(umbra_core::stream_worker::ARGUMENT) {
         logging::init_to_stderr();
-        return yapfast_core::stream_worker::run();
+        return umbra_core::stream_worker::run();
     }
     let mut arguments: Vec<_> = std::env::args().skip(1).collect();
     // First, so nothing a desktop handed over with the link is read as an option.
@@ -103,11 +86,12 @@ fn main() -> Result<()> {
 
     #[cfg(all(windows, feature = "desktop"))]
     match data_directory(&arguments) {
-        Some(directory) if !has_console() => logging::init_to_file(&directory.join("yapfast.log")),
+        Some(directory) if !has_console() => logging::init_to_file(&directory.join("umbra.log")),
         _ => logging::init(),
     }
     #[cfg(not(all(windows, feature = "desktop")))]
     logging::init();
+    install_panic_logging_hook();
     if let Err(refused) = handed {
         tracing::warn!(
             refused,
@@ -121,7 +105,7 @@ fn main() -> Result<()> {
         }
         written
     });
-    yapfast_core::init_tls()?;
+    umbra_core::init_tls()?;
 
     let runtime = BackgroundRuntime::new().context("could not start background workers")?;
     #[cfg(feature = "matrix")]
@@ -138,9 +122,9 @@ fn main() -> Result<()> {
         open_link,
     };
     match arguments.as_slice() {
-        [] => launch(runtime, yapfast_core::default_directory()?, false, start),
+        [] => launch(runtime, umbra_core::default_directory()?, false, start),
         [argument] if argument == "--preview" => {
-            launch(runtime, yapfast_core::default_directory()?, true, start)
+            launch(runtime, umbra_core::default_directory()?, true, start)
         }
         [argument, path] if argument == "--data-dir" => launch(runtime, path.into(), false, start),
         [preview, argument, path] if preview == "--preview" && argument == "--data-dir" => {
@@ -148,14 +132,24 @@ fn main() -> Result<()> {
         }
         #[cfg(feature = "desktop")]
         [argument] if argument == RELEASE_DISCORD_LINKS => {
-            protocol::set_discord_enabled(&yapfast_core::default_directory()?, false)
+            protocol::set_discord_enabled(&umbra_core::default_directory()?, false)
                 .context("could not give Discord links back")
         }
         [argument] if argument == "--smoke-test" => {
-            runtime.block_on(runtime.spawn(yapfast_core::check_build()))?;
+            runtime.block_on(runtime.spawn(umbra_core::check_build()))?;
             println!(
-                "Yapfast {}: Tokio, LiveKit{}{} build check passed.",
+                "Umbra {}: Tokio{}{}{}{} build check passed.",
                 env!("CARGO_PKG_VERSION"),
+                if cfg!(feature = "staircase") {
+                    ", Staircase (Cordn MLS)"
+                } else {
+                    ""
+                },
+                if cfg!(feature = "matrix") || cfg!(feature = "discord") {
+                    ", LiveKit"
+                } else {
+                    ""
+                },
                 if cfg!(feature = "matrix") {
                     ", Matrix SDK, MatrixRTC"
                 } else {
@@ -186,12 +180,35 @@ fn main() -> Result<()> {
         }
         [argument] if argument == "--help" || argument == "-h" => {
             println!(
-                "Usage: yapfast [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [LINK]\n       yapfast [--smoke-test | --version | --help | --release-discord-links]\n       yapfast --call-experiment [--resume PATH]\n       yapfast [--voice-demo | --audio-devices]\n       yapfast session login --homeserver URL --user USER --password-stdin [--data-dir PATH]\n       yapfast session status [--data-dir PATH]\n       yapfast session recover --key-stdin [--data-dir PATH]\n       yapfast session logout [--data-dir PATH]\n\nWithout arguments, opens native Slint chat and restores a saved session.\n--renderer selects Skia Software or Skia GPU for this start, over the setting.\nIf Skia GPU fails to start, Yapfast restarts with Skia Software.\n--background starts in the system tray with a saved session, as starting at sign-in does.\nLINK opens a Discord server, channel, message, profile or invite link in Yapfast.\n--release-discord-links gives discord:// links back to the app that had them, as uninstalling does.\n--preview opens local sample conversations without connecting to Matrix.\n--smoke-test checks the linked stack without signing in or opening audio devices.\n--version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n--call-experiment creates disposable local accounts and checks encrypted synthetic audio. Start scripts/test-stack up first.\n--voice-demo creates two local accounts and a server with encrypted text and voice channels.\n--audio-devices lists native audio devices and cameras without recording.\nSession commands support password sign-in. Secrets are read from stdin."
+                "Usage: umbra [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [LINK]\n       umbra [--smoke-test | --version | --help | --release-discord-links]\n       umbra --call-experiment [--resume PATH]\n       umbra [--voice-demo | --audio-devices]\n       umbra session login --homeserver URL --user USER --password-stdin [--data-dir PATH]\n       umbra session status [--data-dir PATH]\n       umbra session recover --key-stdin [--data-dir PATH]\n       umbra session logout [--data-dir PATH]\n\nWithout arguments, opens Umbra and restores a saved session.\n--background starts in the system tray with a saved session, as starting at sign-in does.\nLINK opens a Staircase (cordn1 / staircase.chat / nostr:) or Discord link in Umbra.\n--release-discord-links gives discord:// links back to the app that had them, as uninstalling does.\n--preview opens local sample conversations without connecting to the network.\n--smoke-test checks the linked stack without signing in or opening audio devices.\n--version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n--audio-devices lists native audio devices and cameras without recording."
             );
             Ok(())
         }
-        _ => bail!("unknown argument; run yapfast --help"),
+        _ => bail!("unknown argument; run umbra --help"),
     }
+}
+
+/// Logs panic payloads, source locations, and backtraces to `tracing::error!` so
+/// GUI builds without an attached console always record crash diagnostics in `umbra.log`.
+fn install_panic_logging_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "<unknown>".to_owned());
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_owned()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "Box<dyn Any>".to_owned()
+        };
+        let bt = std::backtrace::Backtrace::force_capture();
+        tracing::error!(%location, %payload, "umbra panicked:\n{bt}");
+        umbra_core::logging::flush();
+        default_hook(info);
+    }));
 }
 
 /// Whether Yapfast's output reaches someone: a file or pipe it was given, or
@@ -219,13 +236,13 @@ fn data_directory(arguments: &[String]) -> Option<std::path::PathBuf> {
         .position(|argument| argument == "--data-dir")
     {
         Some(index) => arguments.get(index + 1).map(Into::into),
-        None => yapfast_core::default_directory().ok(),
+        None => umbra_core::default_directory().ok(),
     }
 }
 
 /// Set only for a process that replaces a failed GPU start.
 #[cfg(feature = "desktop")]
-const GPU_FALLBACK_REASON: &str = "YAPFAST_GPU_FALLBACK_REASON";
+const GPU_FALLBACK_REASON: &str = "UMBRA_GPU_FALLBACK_REASON";
 
 /// How Yapfast starts its window, besides its folder and the preview.
 #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
@@ -252,7 +269,7 @@ fn launch(
     });
     let fallback = std::env::var(GPU_FALLBACK_REASON).ok();
     #[cfg(feature = "discord")]
-    yapfast_core::keep_discord_files(&root);
+    umbra_core::keep_discord_files(&root);
     match ui::run(
         runtime,
         root,
@@ -379,25 +396,35 @@ fn handed_link(arguments: &mut Vec<String>) -> Result<Option<String>, usize> {
 }
 
 /// Links given as arguments, taking them out of `arguments`: anything
-/// under `discord:` or `yapfast:`, whether or not Yapfast has a place for
-/// it, and Discord's web links that it has.
+/// under `discord:`, `yapfast:`, or `nostr:`, bare `cordn1...` links,
+/// and Staircase or Discord web links that it has.
 fn link_arguments(arguments: &mut Vec<String>) -> Vec<String> {
     arguments
         .extract_if(.., |argument| {
             argument.split_once(':').is_some_and(|(scheme, _)| {
-                scheme.eq_ignore_ascii_case("discord") || scheme.eq_ignore_ascii_case("yapfast")
-            }) || written_link(argument).is_some()
+                scheme.eq_ignore_ascii_case("discord")
+                    || scheme.eq_ignore_ascii_case("umbra")
+                    || scheme.eq_ignore_ascii_case("yapfast")
+                    || scheme.eq_ignore_ascii_case("nostr")
+            }) || argument.starts_with("cordn1")
+                || written_link(argument).is_some()
         })
         .collect()
 }
 
 /// A link as one word, when it names a place this Yapfast can open.
 fn written_link(link: &str) -> Option<String> {
+    if link.starts_with("cordn1")
+        || link.starts_with("nostr:")
+        || link.starts_with("https://staircase.chat/")
+        || link.starts_with("https://cordn.net/")
+    {
+        return Some(link.to_owned());
+    }
     #[cfg(all(feature = "desktop", feature = "discord"))]
-    return yapfast_core::discord::discord_link(link);
+    return umbra_core::discord::discord_link(link);
     #[cfg(not(all(feature = "desktop", feature = "discord")))]
     {
-        let _ = link;
         None
     }
 }

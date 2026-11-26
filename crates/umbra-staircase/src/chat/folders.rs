@@ -1,0 +1,513 @@
+//! LWW per-field chat folders and per-chat/folder mute state matching `ChatFolders.kt`.
+
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
+
+pub const FOLDER_EVENT_KIND: u16 = 30078;
+pub const SCHEMA_VERSION: i64 = 1;
+pub const MAX_NAME_CHARS: usize = 40;
+pub const MAX_FOLDERS: usize = 64;
+pub const TOMBSTONE_TTL_SECONDS: i64 = 90 * 24 * 3600;
+pub const MUTE_FOREVER: i64 = i64::MAX;
+pub const MUTE_NONE: i64 = 0;
+pub const MUTE_3H_SECONDS: i64 = 3 * 3600;
+pub const MUTE_24H_SECONDS: i64 = 24 * 3600;
+
+pub fn random_id() -> String {
+    let mut b = [0u8; 8];
+    rand::rng().fill_bytes(&mut b);
+    hex::encode(b)
+}
+
+pub fn random_device_tag() -> String {
+    let mut b = [0u8; 4];
+    rand::rng().fill_bytes(&mut b);
+    hex::encode(b)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Stamp {
+    pub at: i64,
+    pub by: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lww<T> {
+    pub value: T,
+    pub stamp: Stamp,
+}
+
+impl<T: Clone> Lww<T> {
+    pub fn pick(&self, other: &Self) -> Self {
+        if other.stamp > self.stamp {
+            other.clone()
+        } else {
+            self.clone()
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folder {
+    pub id: String,
+    pub name: Lww<String>,
+    pub position: Lww<i32>,
+    pub deleted: Lww<bool>,
+    pub mute_until: Lww<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatEntry {
+    pub gid: String,
+    pub folder_id: Lww<Option<String>>,
+    pub mute_until: Lww<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderDoc {
+    pub folders: Vec<Folder>,
+    pub chats: Vec<ChatEntry>,
+}
+
+impl FolderDoc {
+    pub fn live_folders(&self) -> Vec<&Folder> {
+        let mut out: Vec<&Folder> = self.folders.iter().filter(|f| !f.deleted.value).collect();
+        out.sort_by(|a, b| a.position.value.cmp(&b.position.value).then(a.id.cmp(&b.id)));
+        out
+    }
+
+    pub fn folder_of(&self, gid: &str) -> Option<&str> {
+        let id = self
+            .chats
+            .iter()
+            .find(|c| c.gid == gid)?
+            .folder_id
+            .value
+            .as_deref()?;
+        self.folders
+            .iter()
+            .any(|f| f.id == id && !f.deleted.value)
+            .then_some(id)
+    }
+
+    pub fn next_stamp(&self, now_seconds: i64, by: &str) -> Stamp {
+        let hi_folder = self
+            .folders
+            .iter()
+            .map(|f| {
+                f.name
+                    .stamp
+                    .at
+                    .max(f.position.stamp.at)
+                    .max(f.deleted.stamp.at)
+                    .max(f.mute_until.stamp.at)
+            })
+            .max()
+            .unwrap_or(0);
+        let hi_chat = self
+            .chats
+            .iter()
+            .map(|c| c.folder_id.stamp.at.max(c.mute_until.stamp.at))
+            .max()
+            .unwrap_or(0);
+        Stamp {
+            at: now_seconds.max(hi_folder.max(hi_chat) + 1),
+            by: by.to_string(),
+        }
+    }
+
+    pub fn create(&self, name: &str, now_seconds: i64, by: &str) -> Option<(Self, String)> {
+        if self.live_folders().len() >= MAX_FOLDERS {
+            return None;
+        }
+        let s = self.next_stamp(now_seconds, by);
+        let pos = self
+            .live_folders()
+            .iter()
+            .map(|f| f.position.value)
+            .max()
+            .unwrap_or(-1)
+            + 1;
+        let id = random_id();
+        let mut next = self.clone();
+        next.folders.push(Folder {
+            id: id.clone(),
+            name: Lww {
+                value: clean_name(name),
+                stamp: s.clone(),
+            },
+            position: Lww {
+                value: pos,
+                stamp: s.clone(),
+            },
+            deleted: Lww {
+                value: false,
+                stamp: s.clone(),
+            },
+            mute_until: Lww {
+                value: MUTE_NONE,
+                stamp: Stamp {
+                    at: 0,
+                    by: String::new(),
+                },
+            },
+        });
+        Some((next, id))
+    }
+
+    pub fn move_chat(
+        &self,
+        gid: &str,
+        folder_id: Option<&str>,
+        now_seconds: i64,
+        by: &str,
+    ) -> Self {
+        let s = self.next_stamp(now_seconds, by);
+        let mut next = self.clone();
+        if let Some(existing) = next.chats.iter_mut().find(|c| c.gid == gid) {
+            existing.folder_id = Lww {
+                value: folder_id.map(str::to_string),
+                stamp: s,
+            };
+        } else {
+            next.chats.push(ChatEntry {
+                gid: gid.to_string(),
+                folder_id: Lww {
+                    value: folder_id.map(str::to_string),
+                    stamp: s,
+                },
+                mute_until: Lww {
+                    value: MUTE_NONE,
+                    stamp: Stamp {
+                        at: 0,
+                        by: String::new(),
+                    },
+                },
+            });
+        }
+        next
+    }
+
+    pub fn delete_folder(&self, id: &str, now_seconds: i64, by: &str) -> Self {
+        let s = self.next_stamp(now_seconds, by);
+        let mut next = self.clone();
+        for f in &mut next.folders {
+            if f.id == id {
+                f.deleted = Lww {
+                    value: true,
+                    stamp: s.clone(),
+                };
+            }
+        }
+        for c in &mut next.chats {
+            if c.folder_id.value.as_deref() == Some(id) {
+                c.folder_id = Lww {
+                    value: None,
+                    stamp: s.clone(),
+                };
+            }
+        }
+        next
+    }
+
+    pub fn rename(&self, id: &str, name: &str, now_seconds: i64, by: &str) -> Self {
+        let clean = clean_name(name);
+        if clean.is_empty() {
+            return self.clone();
+        }
+        let s = self.next_stamp(now_seconds, by);
+        let mut next = self.clone();
+        for f in &mut next.folders {
+            if f.id == id {
+                f.name = Lww {
+                    value: clean.clone(),
+                    stamp: s.clone(),
+                };
+            }
+        }
+        next
+    }
+
+    pub fn reorder(&self, ordered_ids: &[String], now_seconds: i64, by: &str) -> Self {
+        let s = self.next_stamp(now_seconds, by);
+        let mut next = self.clone();
+        let mut rank: BTreeMap<&str, i32> = BTreeMap::new();
+        for (i, id) in ordered_ids.iter().enumerate() {
+            rank.insert(id.as_str(), i as i32);
+        }
+        let tail_start = ordered_ids.len() as i32;
+        let mut tail = 0i32;
+        for f in &mut next.folders {
+            if f.deleted.value {
+                continue;
+            }
+            let pos = match rank.get(f.id.as_str()) {
+                Some(&p) => p,
+                None => {
+                    let p = tail_start + tail;
+                    tail += 1;
+                    p
+                }
+            };
+            if f.position.value != pos {
+                f.position = Lww {
+                    value: pos,
+                    stamp: s.clone(),
+                };
+            }
+        }
+        next
+    }
+
+    pub fn prune(&self, now_seconds: i64) -> Self {
+        let cutoff = now_seconds - TOMBSTONE_TTL_SECONDS;
+        let folders: Vec<Folder> = self
+            .folders
+            .iter()
+            .filter(|f| !(f.deleted.value && f.deleted.stamp.at < cutoff))
+            .cloned()
+            .collect();
+        let live_ids: HashSet<&str> = folders
+            .iter()
+            .filter(|f| !f.deleted.value)
+            .map(|f| f.id.as_str())
+            .collect();
+        let chats: Vec<ChatEntry> = self
+            .chats
+            .iter()
+            .filter(|c| {
+                let unfiled = c
+                    .folder_id
+                    .value
+                    .as_deref()
+                    .is_none_or(|fid| !live_ids.contains(fid));
+                let unmuted = c.mute_until.value <= now_seconds;
+                let oldest = c.folder_id.stamp.at.max(c.mute_until.stamp.at);
+                !(unfiled && unmuted && oldest < cutoff)
+            })
+            .cloned()
+            .collect();
+        Self { folders, chats }
+    }
+
+    pub fn encode(&self) -> String {
+        let mut folders = self.folders.clone();
+        folders.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut chats = self.chats.clone();
+        chats.sort_by(|a, b| a.gid.cmp(&b.gid));
+        let val = json!({
+            "v": SCHEMA_VERSION,
+            "folders": folders.iter().map(|f| json!({
+                "id": f.id,
+                "name": [f.name.value, f.name.stamp.at, f.name.stamp.by],
+                "pos": [f.position.value, f.position.stamp.at, f.position.stamp.by],
+                "del": [f.deleted.value, f.deleted.stamp.at, f.deleted.stamp.by],
+                "mute": [f.mute_until.value, f.mute_until.stamp.at, f.mute_until.stamp.by],
+            })).collect::<Vec<_>>(),
+            "chats": chats.iter().map(|c| json!({
+                "gid": c.gid,
+                "folder": [c.folder_id.value, c.folder_id.stamp.at, c.folder_id.stamp.by],
+                "mute": [c.mute_until.value, c.mute_until.stamp.at, c.mute_until.stamp.by],
+            })).collect::<Vec<_>>(),
+        });
+        val.to_string()
+    }
+
+    pub fn decode(text: &str) -> Self {
+        let Ok(Value::Object(o)) = serde_json::from_str::<Value>(text) else {
+            return Self::default();
+        };
+        let mut seen_f = HashSet::new();
+        let folders = o
+            .get("folders")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| {
+                        let f = v.as_object()?;
+                        let id = f.get("id")?.as_str()?.trim();
+                        if id.is_empty() || !seen_f.insert(id.to_string()) {
+                            return None;
+                        }
+                        let name = lww_str(f.get("name"))?;
+                        let fallback_stamp = name.stamp.clone();
+                        Some(Folder {
+                            id: id.to_string(),
+                            name,
+                            position: lww_i32(f.get("pos")).unwrap_or_else(|| Lww {
+                                value: 0,
+                                stamp: fallback_stamp.clone(),
+                            }),
+                            deleted: lww_bool(f.get("del")).unwrap_or_else(|| Lww {
+                                value: false,
+                                stamp: fallback_stamp.clone(),
+                            }),
+                            mute_until: lww_i64(f.get("mute")).unwrap_or_else(|| Lww {
+                                value: MUTE_NONE,
+                                stamp: fallback_stamp,
+                            }),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut seen_c = HashSet::new();
+        let chats = o
+            .get("chats")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| {
+                        let c = v.as_object()?;
+                        let gid = c.get("gid")?.as_str()?.trim();
+                        if gid.is_empty() || !seen_c.insert(gid.to_string()) {
+                            return None;
+                        }
+                        let folder = c.get("folder")?.as_array()?;
+                        let stamp = stamp_at(folder, 1)?;
+                        let folder_val = match folder.first()? {
+                            Value::Null => None,
+                            Value::String(s) => Some(s.clone()),
+                            _ => return None,
+                        };
+                        Some(ChatEntry {
+                            gid: gid.to_string(),
+                            folder_id: Lww {
+                                value: folder_val,
+                                stamp: stamp.clone(),
+                            },
+                            mute_until: lww_i64(c.get("mute")).unwrap_or(Lww {
+                                value: MUTE_NONE,
+                                stamp,
+                            }),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Self { folders, chats }
+    }
+
+    pub fn merge(&self, other: &Self) -> Self {
+        let mut folders: BTreeMap<String, Folder> = self
+            .folders
+            .iter()
+            .cloned()
+            .map(|f| (f.id.clone(), f))
+            .collect();
+        for f in &other.folders {
+            folders
+                .entry(f.id.clone())
+                .and_modify(|own| {
+                    *own = Folder {
+                        id: f.id.clone(),
+                        name: own.name.pick(&f.name),
+                        position: own.position.pick(&f.position),
+                        deleted: own.deleted.pick(&f.deleted),
+                        mute_until: own.mute_until.pick(&f.mute_until),
+                    };
+                })
+                .or_insert_with(|| f.clone());
+        }
+        let mut chats: BTreeMap<String, ChatEntry> = self
+            .chats
+            .iter()
+            .cloned()
+            .map(|c| (c.gid.clone(), c))
+            .collect();
+        for c in &other.chats {
+            chats
+                .entry(c.gid.clone())
+                .and_modify(|own| {
+                    *own = ChatEntry {
+                        gid: c.gid.clone(),
+                        folder_id: own.folder_id.pick(&c.folder_id),
+                        mute_until: own.mute_until.pick(&c.mute_until),
+                    };
+                })
+                .or_insert_with(|| c.clone());
+        }
+        Self {
+            folders: folders.into_values().collect(),
+            chats: chats.into_values().collect(),
+        }
+    }
+}
+
+fn clean_name(name: &str) -> String {
+    name.trim().chars().take(MAX_NAME_CHARS).collect()
+}
+
+fn stamp_at(arr: &[Value], i: usize) -> Option<Stamp> {
+    let at = arr.get(i)?.as_i64()?;
+    let by = arr
+        .get(i + 1)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    Some(Stamp { at, by })
+}
+
+fn lww_str(v: Option<&Value>) -> Option<Lww<String>> {
+    let a = v?.as_array()?;
+    Some(Lww {
+        value: a.first()?.as_str()?.to_string(),
+        stamp: stamp_at(a, 1)?,
+    })
+}
+
+fn lww_i32(v: Option<&Value>) -> Option<Lww<i32>> {
+    let a = v?.as_array()?;
+    Some(Lww {
+        value: a.first()?.as_i64()? as i32,
+        stamp: stamp_at(a, 1)?,
+    })
+}
+
+fn lww_i64(v: Option<&Value>) -> Option<Lww<i64>> {
+    let a = v?.as_array()?;
+    Some(Lww {
+        value: a.first()?.as_i64()?,
+        stamp: stamp_at(a, 1)?,
+    })
+}
+
+fn lww_bool(v: Option<&Value>) -> Option<Lww<bool>> {
+    let a = v?.as_array()?;
+    Some(Lww {
+        value: a.first()?.as_bool()?,
+        stamp: stamp_at(a, 1)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_folders_sorts_by_position_then_id_and_supports_rename_reorder_prune() {
+        let doc = FolderDoc::default();
+        let (doc, id1) = doc.create("Work", 100, "d1").unwrap();
+        let (doc, id2) = doc.create("Alpha", 101, "d1").unwrap();
+        let doc = doc.rename(&id1, "Projects", 102, "d1");
+        let doc = doc.reorder(&[id2.clone(), id1.clone()], 103, "d1");
+        let names: Vec<_> = doc
+            .live_folders()
+            .into_iter()
+            .map(|f| f.name.value.as_str())
+            .collect();
+        assert_eq!(names, vec!["Alpha", "Projects"]);
+
+        let doc = doc.delete_folder(&id2, 104, "d1");
+        assert_eq!(doc.live_folders().len(), 1);
+        assert_eq!(doc.live_folders()[0].name.value, "Projects");
+
+        let pruned = doc.prune(104 + TOMBSTONE_TTL_SECONDS + 10);
+        assert_eq!(pruned.folders.len(), 1);
+        assert_eq!(pruned.folders[0].id, id1);
+    }
+}

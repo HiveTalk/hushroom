@@ -27,7 +27,7 @@ def test_binary():
     for line in output.splitlines():
         message = json.loads(line)
         if message.get('reason') == 'compiler-artifact' and message.get('executable') \
-                and message['target']['name'] == 'yapfast_core' and 'lib' in message['target']['kind']:
+                and message['target']['name'] == 'umbra_core' and 'lib' in message['target']['kind']:
             return message['executable']
     raise SystemExit('could not find the yapfast-core test executable')
 
