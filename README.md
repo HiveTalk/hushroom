@@ -28,8 +28,10 @@
   <a href="https://yapfast.com">yapfast.com</a>
 </p>
 
+> **Umbra (`v0.4.1` — Anthos Ecosystem Port)**: This repository evolves Yapfast onto native **GPUI + `anthos-kit`** (`src/ui/views/*` with compact Light/Dark themes and Composer Plus menu), **`crates/umbra-staircase`** (pure-Rust Cordn MLS `0x0001`, ContextVM `25910`, Staircase `NIP-78` folder sync + custom categories, LiveKit E2EE calls, Blossom `BUD-01..12`), and embedded **`anthos-chess`** (`NIP-64` room Activity), while retaining optional `discord` and `matrix` feature backends.
+
 <p align="center">
-  <img src="docs/images/yapfast.png" alt="Yapfast showing a group DM, with the server list on the left, the conversation in the middle and its members on the right"><br>
+  <img src="docs/images/umbra.png" alt="Umbra desktop client showing a group chat, with the server list on the left, the conversation in the middle and its members on the right"><br>
   <sub>A test account on a fake Discord server. Nobody in there said any of this, or endorses Yapfast (sadly).</sub>
 </p>
 
