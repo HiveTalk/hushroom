@@ -84,14 +84,20 @@ fn main() -> Result<()> {
         bail!("specify one Discord link");
     }
 
+    let gui_session = !is_cli_subcommand(&arguments);
     #[cfg(all(windows, feature = "desktop"))]
     match data_directory(&arguments) {
-        Some(directory) if !has_console() => logging::init_to_file(&directory.join("umbra.log")),
+        Some(directory) if gui_session => {
+            logging::init_desktop(&directory.join("umbra.log"), has_console());
+        }
         _ => logging::init(),
     }
     #[cfg(not(all(windows, feature = "desktop")))]
     logging::init();
     install_panic_logging_hook();
+    if gui_session {
+        tracing::info!(build = %build_info::current().summary(), "starting Umbra desktop");
+    }
     if let Err(refused) = handed {
         tracing::warn!(
             refused,
@@ -188,8 +194,28 @@ fn main() -> Result<()> {
     }
 }
 
-/// Logs panic payloads, source locations, and backtraces to `tracing::error!` so
-/// GUI builds without an attached console always record crash diagnostics in `umbra.log`.
+/// Returns true when the process is invoked for a short-lived CLI subcommand rather than the GUI app.
+fn is_cli_subcommand(arguments: &[String]) -> bool {
+    let Some(first) = arguments.first().map(String::as_str) else {
+        return false;
+    };
+    matches!(
+        first,
+        "session"
+            | "--help"
+            | "-h"
+            | "--version"
+            | "-V"
+            | "--smoke-test"
+            | "--audio-devices"
+            | "--voice-demo"
+            | "--call-experiment"
+            | "--release-discord-links"
+    )
+}
+
+/// Logs panic payloads, source locations, and backtraces directly to `umbra.log`
+/// and `tracing::error!` so desktop crashes always leave diagnostics on disk.
 fn install_panic_logging_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -205,6 +231,13 @@ fn install_panic_logging_hook() {
             "Box<dyn Any>".to_owned()
         };
         let bt = std::backtrace::Backtrace::force_capture();
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let banner =
+            format!("\n=== UMBRA PANIC (unix={ts}) at {location}: {payload} ===\n{bt}\n");
+        umbra_core::logging::write_crash_line(&banner);
         tracing::error!(%location, %payload, "umbra panicked:\n{bt}");
         umbra_core::logging::flush();
         default_hook(info);

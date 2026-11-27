@@ -3979,9 +3979,13 @@ impl StreamPopoutView {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         let store_close = store.clone();
         window.on_window_should_close(cx, move |_, cx| {
-            store_close.update(cx, |s, cx| {
-                s.popout_window = None;
-                cx.notify();
+            let sc = store_close.clone();
+            cx.defer(move |app| {
+                let _ = sc.update(app, |s, cx| {
+                    s.popout_window = None;
+                    s.popout_opening = false;
+                    cx.notify();
+                });
             });
             true
         });

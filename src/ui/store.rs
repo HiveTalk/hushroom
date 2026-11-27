@@ -426,6 +426,7 @@ pub struct UmbraStore {
     pub disabled_video_peers: HashSet<String>,
     pub pip_dismissed_key: Option<String>,
     pub popout_window: Option<WindowHandle<Root>>,
+    pub popout_opening: bool,
     pub popout_target_tile: Option<String>,
     pub invite_dialog_room: Option<String>,
     pub channel_overview_room: Option<String>,
@@ -879,6 +880,7 @@ impl UmbraStore {
             disabled_video_peers: HashSet::new(),
             pip_dismissed_key: None,
             popout_window: None,
+            popout_opening: false,
             popout_target_tile: None,
             invite_dialog_room: None,
             channel_overview_room: None,
@@ -1896,48 +1898,69 @@ impl UmbraStore {
     }
 
     pub fn open_stream_popout(&mut self, target_tile: Option<String>, cx: &mut Context<Self>) {
-        self.popout_target_tile = target_tile;
+        self.popout_target_tile = target_tile.clone();
         self.pip_dismissed_key = None;
-        if let Some(handle) = self.popout_window
-            && handle.update(cx, |_, win, _| win.activate_window()).is_ok()
-        {
+        if let Some(handle) = self.popout_window {
+            let store_weak = cx.weak_entity();
+            cx.defer(move |app| {
+                if handle.update(app, |_, win, _| win.activate_window()).is_err() {
+                    let _ = store_weak.update(app, |s, cx| {
+                        s.popout_window = None;
+                        s.open_stream_popout(target_tile, cx);
+                    });
+                }
+            });
             cx.notify();
             return;
         }
-        let store_handle = cx.entity().clone();
-        let bounds = Bounds::centered(None, Size::new(px(780.0), px(480.0)), cx);
+        if self.popout_opening {
+            return;
+        }
+        self.popout_opening = true;
         let call_name = if self.app.state.voice.name.trim().is_empty() {
             "Live Stream".to_owned()
         } else {
             self.app.state.voice.name.clone()
         };
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(Size::new(px(360.0), px(240.0))),
-            titlebar: Some(TitlebarOptions {
-                title: Some(format!("Umbra — {call_name} (Pop Out)").into()),
-                appears_transparent: false,
-                traffic_light_position: None,
-            }),
-            ..Default::default()
-        };
-        match open_root_window(options, cx, move |window, cx| {
-            super::views::call_stage::StreamPopoutView::new(store_handle, window, cx)
-        }) {
-            Ok(handle) => {
-                self.popout_window = Some(handle);
-                cx.notify();
-            }
-            Err(error) => {
-                tracing::error!(%error, "could not open popout stream window");
-                toast_error("Couldn't open popout window", Some(error.to_string()), cx);
-            }
-        }
+        let store_handle = cx.entity().clone();
+        let store_weak = cx.weak_entity();
+        cx.defer(move |app| {
+            let bounds = Bounds::centered(None, Size::new(px(780.0), px(480.0)), app);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(Size::new(px(360.0), px(240.0))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some(format!("Umbra — {call_name} (Pop Out)").into()),
+                    appears_transparent: false,
+                    traffic_light_position: None,
+                }),
+                ..Default::default()
+            };
+            let result = open_root_window(options, app, move |window, cx| {
+                super::views::call_stage::StreamPopoutView::new(store_handle, window, cx)
+            });
+            let _ = store_weak.update(app, |s, cx| {
+                s.popout_opening = false;
+                match result {
+                    Ok(handle) => {
+                        s.popout_window = Some(handle);
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, "could not open popout stream window");
+                        toast_error("Couldn't open popout window", Some(error.to_string()), cx);
+                    }
+                }
+            });
+        });
     }
 
     pub fn close_stream_popout(&mut self, cx: &mut Context<Self>) {
+        self.popout_opening = false;
         if let Some(handle) = self.popout_window.take() {
-            let _ = handle.update(cx, |_, win, _| win.remove_window());
+            cx.defer(move |app| {
+                let _ = handle.update(app, |_, win, _| win.remove_window());
+            });
             cx.notify();
         }
     }
