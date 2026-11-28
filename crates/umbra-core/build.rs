@@ -76,6 +76,12 @@ fn build_voice_shims() {
         if target_os == "windows" {
             println!("cargo:rustc-link-lib=dylib=oleaut32");
         }
+        if target_os == "linux" {
+            // libwebrtc's XDG screencast_portal.o calls GIO/GObject/GLib symbols directly.
+            println!("cargo:rustc-link-lib=dylib=gio-2.0");
+            println!("cargo:rustc-link-lib=dylib=gobject-2.0");
+            println!("cargo:rustc-link-lib=dylib=glib-2.0");
+        }
     }
     println!("cargo::rustc-check-cfg=cfg(hwenc)");
     println!("cargo::rustc-check-cfg=cfg(hevcdec)");
