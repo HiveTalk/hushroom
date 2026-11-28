@@ -1,15 +1,17 @@
 //! Resizable sidebar column showing Direct Messages (`member_count == 2`) or
 //! Coordinator `#channels` (`member_count != 2`), plus bottom `VoiceDock` and `AccountCard`.
 
+use kit::base::StateStyle;
 use kit::core::ActiveTheme;
 use kit::icons::{Icon, Lucide};
 use kit::primitives::{Align, ControlSize, DragAxis, PointerDrag, Popper, Side, Sizable};
 use kit::scroll::SmoothScrollViewport;
 use kit::ui::{
-    Badge, BadgeVariant, ContextMenu, DropdownMenuItem, EmptyState, Popover, SearchInput, Select,
+    Badge, BadgeVariant, ContextMenu, DropdownMenuItem, EmptyState, Popover, Pressable,
+    SearchInput, Select, Text,
 };
 use gpui::{
-    App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, svg,
+    App, Entity, FontWeight, MouseButton, Role, SharedString, Window, div, prelude::*, px, svg,
 };
 use umbra_core::{
     application::{Action, Navigation},
@@ -386,7 +388,6 @@ fn render_sidebar_and_dock(
             let menu_toggle_pop = coord_hdr_menu_open.clone();
             let menu_close_state = coord_hdr_menu_open.clone();
             let theme_pop = cx.theme().clone();
-            let p_hover = p.hover;
             let p_text = p.text;
             let p_muted = p.muted;
 
@@ -398,8 +399,9 @@ fn render_sidebar_and_dock(
              -> gpui::AnyElement {
                 let close_state = menu_close_state.clone();
                 let icon_col = if accent_icon { p.accent } else { p_muted };
-                div()
-                    .id(id)
+                Pressable::new(id)
+                    .role(Role::MenuItem)
+                    .aria_label(label)
                     .w_full()
                     .h(px(30.0))
                     .px_2p5()
@@ -410,10 +412,7 @@ fn render_sidebar_and_dock(
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p_text)
-                    .hover(move |st| st.bg(p_hover))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
+                    .on_click(move |_, _, cx| {
                         close_state.update(cx, |b, _| *b = false);
                         on_select(cx);
                     })
@@ -570,11 +569,17 @@ fn render_sidebar_and_dock(
                 ));
             }
 
-            let trigger = div()
-                .id("coordinator-header-btn")
+            let trigger = Pressable::new("coordinator-header-btn")
+                .role(Role::Button)
+                .aria_label(title.clone())
+                .open(menu_open)
+                .state_style(
+                    StateStyle::new().open(|s| s.bg(p.active).border_color(p.line)),
+                )
                 .w_full()
                 .h(px(48.0))
                 .px_3()
+                .rounded(px(0.0))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -586,10 +591,7 @@ fn render_sidebar_and_dock(
                 } else {
                     gpui::transparent_black()
                 })
-                .hover(move |st| st.bg(p_hover))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
+                .on_click(move |_, _, cx| {
                     menu_toggle_btn.update(cx, |b, _| *b = !*b);
                 })
                 .child(
@@ -836,8 +838,10 @@ fn render_sidebar_and_dock(
                     let store_cat = store.clone();
                     let sid_cat = sid.clone();
                     let cname = cat.name.clone();
-                    let hdr_row = div()
-                        .id(SharedString::from(format!("cat-hdr-{cix}")))
+                    let hdr_row = Pressable::new(SharedString::from(format!("cat-hdr-{cix}")))
+                        .role(Role::Button)
+                        .aria_label(cat.name.clone())
+                        .open(!collapsed)
                         .w_full()
                         .px_3()
                         .pt_2p5()
@@ -845,9 +849,7 @@ fn render_sidebar_and_dock(
                         .flex()
                         .items_center()
                         .gap_1()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
+                        .on_click(move |_, _, cx| {
                             store_cat.update(cx, |st, cx| {
                                 st.toggle_category_collapsed(&sid_cat, &cname, cx);
                             });
@@ -1360,8 +1362,20 @@ fn render_sidebar_and_dock(
                                                                 .child("Voice Connected"),
                                                         )
                                                         .child(
-                                                            Badge::mono(elapsed_text)
-                                                                .variant(BadgeVariant::Secondary),
+                                                            div()
+                                                                .px_1p5()
+                                                                .py(px(1.5))
+                                                                .rounded_sm()
+                                                                .bg(p.sunken)
+                                                                .border_1()
+                                                                .border_color(p.line)
+                                                                .flex_shrink_0()
+                                                                .child(
+                                                                    Text::metric(elapsed_text)
+                                                                        .text_size(px(10.5))
+                                                                        .weight(FontWeight::MEDIUM)
+                                                                        .color(p.muted),
+                                                                ),
                                                         ),
                                                 )
                                                 .child(
@@ -1539,88 +1553,94 @@ fn render_sidebar_and_dock(
 
     let account_trigger = if sidebar_open {
         div()
-            .id("account-card-copy")
+            .id("account-card-copy-wrap")
             .w_full()
             .min_w_0()
-            .px_1p5()
-            .py_1()
-            .rounded_md()
-            .flex()
-            .items_center()
-            .gap_2()
-            .hover(move |st| st.bg(p.hover))
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-                if !npub_for_copy.is_empty() {
-                    copy_with_toast("npub", npub_for_copy.clone(), cx);
-                } else {
-                    store_copy_npub.update(cx, |st, cx| {
-                        st.open_settings(SettingsSection::Account, cx);
-                    });
-                }
-            })
-            .child(render_avatar(
-                own_avatar_img,
-                &own_name,
-                34.0,
-                None,
-                Some(Presence::Online),
-                p.panel,
-                &p,
-            ))
             .child(
-                div()
-                    .flex_1()
+                Pressable::new("account-card-copy")
+                    .role(Role::Button)
+                    .aria_label(own_name.clone())
+                    .w_full()
                     .min_w_0()
-                    .overflow_hidden()
+                    .px_1p5()
+                    .py_1()
+                    .rounded_md()
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .on_click(move |_, _, cx| {
+                        if !npub_for_copy.is_empty() {
+                            copy_with_toast("npub", npub_for_copy.clone(), cx);
+                        } else {
+                            store_copy_npub.update(cx, |st, cx| {
+                                st.open_settings(SettingsSection::Account, cx);
+                            });
+                        }
+                    })
+                    .child(render_avatar(
+                        own_avatar_img,
+                        &own_name,
+                        34.0,
+                        None,
+                        Some(Presence::Online),
+                        p.panel,
+                        &p,
+                    ))
                     .child(
                         div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(p.text)
-                            .truncate()
-                            .child(own_name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(p.muted)
-                            .truncate()
-                            .child(own_status.clone()),
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(p.text)
+                                    .truncate()
+                                    .child(own_name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(p.muted)
+                                    .truncate()
+                                    .child(own_status.clone()),
+                            ),
                     ),
             )
     } else {
         div()
-            .id("account-card-copy")
-            .p_1()
-            .rounded_md()
-            .flex()
-            .items_center()
-            .justify_center()
-            .hover(move |st| st.bg(p.hover))
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-                if !npub_for_copy.is_empty() {
-                    copy_with_toast("npub", npub_for_copy.clone(), cx);
-                } else {
-                    store_copy_npub.update(cx, |st, cx| {
-                        st.open_settings(SettingsSection::Account, cx);
-                    });
-                }
-            })
-            .child(render_avatar(
-                own_avatar_img,
-                &own_name,
-                34.0,
-                None,
-                Some(Presence::Online),
-                p.panel,
-                &p,
-            ))
+            .id("account-card-copy-wrap")
+            .child(
+                Pressable::new("account-card-copy")
+                    .role(Role::Button)
+                    .aria_label(own_name.clone())
+                    .p_1()
+                    .rounded_md()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_click(move |_, _, cx| {
+                        if !npub_for_copy.is_empty() {
+                            copy_with_toast("npub", npub_for_copy.clone(), cx);
+                        } else {
+                            store_copy_npub.update(cx, |st, cx| {
+                                st.open_settings(SettingsSection::Account, cx);
+                            });
+                        }
+                    })
+                    .child(render_avatar(
+                        own_avatar_img,
+                        &own_name,
+                        34.0,
+                        None,
+                        Some(Presence::Online),
+                        p.panel,
+                        &p,
+                    )),
+            )
     };
 
     let account_with_tip = attach_tooltip(
@@ -1789,11 +1809,15 @@ fn render_sidebar_and_dock(
                         .child(spk_sel),
                 )
                 .child(
-                    div()
-                        .id("quick-open-voice-settings")
+                    Pressable::new("quick-open-voice-settings")
+                        .role(Role::Button)
+                        .aria_label("Open Voice & Video Settings")
+                        .px_1()
+                        .py_0p5()
+                        .rounded_sm()
                         .text_xs()
                         .text_color(p.link)
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        .on_click(move |_, _, cx| {
                             store_open_voice.update(cx, |st, cx| {
                                 st.open_settings(SettingsSection::Voice, cx);
                             });
@@ -2131,112 +2155,120 @@ fn render_dm_row(
     let group_id = SharedString::from(format!("dm-row-grp-{ix}"));
 
     let row = div()
-        .id(SharedString::from(format!("dm-row-{ix}")))
+        .id(SharedString::from(format!("dm-row-wrap-{ix}")))
         .group(group_id.clone())
         .relative()
         .min_w_0()
         .mx_2()
         .my(px(1.0))
-        .px_2()
-        .h(px(36.0))
-        .rounded_md()
-        .flex()
-        .items_center()
-        .gap_2()
-        .bg(if active {
-            p.active
-        } else {
-            gpui::transparent_black()
-        })
-        .hover(move |st| if active { st } else { st.bg(p_hover) })
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            store_sel.update(cx, |st, cx| {
-                st.mobile_drawer_open = false;
-                st.dispatch(Action::SelectRoom(rid_sel.clone()), cx);
-            });
-        })
-        .when(active, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .left(px(-8.0))
-                    .w(px(3.0))
-                    .h(px(18.0))
-                    .rounded_r_full()
-                    .bg(p.accent),
-            )
-        })
-        .when(!active && (mentions > 0 || unread > 0), |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .left(px(-8.0))
-                    .w(px(3.0))
-                    .h(px(8.0))
-                    .rounded_r_full()
-                    .bg(p.text),
-            )
-        })
-        .child(render_avatar(
-            avatar_img,
-            &rname,
-            26.0,
-            None,
-            presence,
-            p.sidebar,
-            p,
-        ))
         .child(
-            div()
-                .flex_1()
+            Pressable::new(SharedString::from(format!("dm-row-{ix}")))
+                .role(Role::Button)
+                .aria_label(rname.clone())
+                .selected(active)
+                .state_style(StateStyle::new().selected(|s| s.bg(p.active)))
+                .relative()
+                .w_full()
                 .min_w_0()
+                .px_2()
+                .h(px(36.0))
+                .rounded_md()
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap_2()
+                .bg(if active {
+                    p.active
+                } else {
+                    gpui::transparent_black()
+                })
+                .on_click(move |_, _, cx| {
+                    store_sel.update(cx, |st, cx| {
+                        st.mobile_drawer_open = false;
+                        st.dispatch(Action::SelectRoom(rid_sel.clone()), cx);
+                    });
+                })
+                .when(active, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(-8.0))
+                            .w(px(3.0))
+                            .h(px(18.0))
+                            .rounded_r_full()
+                            .bg(p.accent),
+                    )
+                })
+                .when(!active && (mentions > 0 || unread > 0), |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(-8.0))
+                            .w(px(3.0))
+                            .h(px(8.0))
+                            .rounded_r_full()
+                            .bg(p.text),
+                    )
+                })
+                .child(render_avatar(
+                    avatar_img,
+                    &rname,
+                    26.0,
+                    None,
+                    presence,
+                    p.sidebar,
+                    p,
+                ))
                 .child(
                     div()
+                        .flex_1()
                         .min_w_0()
-                        .text_size(px(13.0))
-                        .font_weight(if active || unread > 0 || mentions > 0 {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
-                        .text_color(if active || unread > 0 || mentions > 0 {
-                            p.text
-                        } else {
-                            p.secondary
-                        })
-                        .truncate()
-                        .child(rname),
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_size(px(13.0))
+                                .font_weight(if active || unread > 0 || mentions > 0 {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
+                                .text_color(if active || unread > 0 || mentions > 0 {
+                                    p.text
+                                } else {
+                                    p.secondary
+                                })
+                                .truncate()
+                                .child(rname),
+                        )
+                        .when(is_pinned, |d| {
+                            d.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(Icon::new(Lucide::Pin).size(px(11.0)).color(p.accent)),
+                            )
+                        }),
                 )
-                .when(is_pinned, |d| {
+                .when(mentions > 0 || unread > 0, |d| {
                     d.child(
                         div()
                             .flex_shrink_0()
-                            .child(Icon::new(Lucide::Pin).size(px(11.0)).color(p.accent)),
+                            .group_hover(group_id.clone(), |st| st.invisible())
+                            .child(unread_pill(
+                                if mentions > 0 { mentions } else { unread },
+                                mentions > 0,
+                                p,
+                            )),
                     )
                 }),
         )
-        .when(mentions > 0 || unread > 0, |d| {
-            d.child(
-                div()
-                    .flex_shrink_0()
-                    .group_hover(group_id.clone(), |st| st.invisible())
-                    .child(unread_pill(
-                        if mentions > 0 { mentions } else { unread },
-                        mentions > 0,
-                        p,
-                    )),
-            )
-        })
         .child(
             div()
                 .id(SharedString::from(format!("dm-close-{ix}")))
                 .absolute()
                 .right(px(6.0))
+                .top(px(7.0))
                 .w(px(22.0))
                 .h(px(22.0))
                 .rounded_sm()
@@ -2480,113 +2512,119 @@ fn render_channel_row(
     let has_trailing_idle = call_timer.is_some() || show_live_fallback || mentions > 0 || unread > 0;
 
     let row = div()
-        .id(SharedString::from(format!("ch-row-{ix}")))
+        .id(SharedString::from(format!("ch-row-wrap-{ix}")))
         .group(group_id.clone())
         .relative()
         .min_w_0()
         .mx_2()
         .my(px(1.0))
-        .px_2()
-        .h(px(32.0))
-        .rounded_md()
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .bg(if active {
-            p.active
-        } else {
-            gpui::transparent_black()
-        })
-        .hover(move |st| if active { st } else { st.bg(p_hover) })
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-            store_sel.update(cx, |st, cx| {
-                st.mobile_drawer_open = false;
-                st.dispatch(Action::SelectRoom(rid_sel.clone()), cx);
-                if is_voice {
-                    st.dispatch(Action::RequestJoinVoice(rid_sel.clone()), cx);
-                }
-            });
-        })
-        .when(active, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .left(px(-8.0))
-                    .w(px(3.0))
-                    .h(px(16.0))
-                    .rounded_r_full()
-                    .bg(p.accent),
-            )
-        })
-        .when(unread > 0 && !active, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .left(px(-8.0))
-                    .w(px(3.0))
-                    .h(px(8.0))
-                    .rounded_r_full()
-                    .bg(p.text),
-            )
-        })
         .child(
-            div()
-                .w(px(18.0))
-                .flex_shrink_0()
+            Pressable::new(SharedString::from(format!("ch-row-{ix}")))
+                .role(Role::Button)
+                .aria_label(rname.clone())
+                .selected(active)
+                .state_style(StateStyle::new().selected(|s| s.bg(p.active)))
+                .relative()
+                .w_full()
+                .min_w_0()
+                .px_2()
+                .h(px(32.0))
+                .rounded_md()
                 .flex()
                 .items_center()
-                .justify_center()
-                .child(icon_el),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(13.0))
-                .font_weight(if active || unread > 0 || mentions > 0 {
-                    FontWeight::SEMIBOLD
+                .gap_1p5()
+                .bg(if active {
+                    p.active
                 } else {
-                    FontWeight::MEDIUM
+                    gpui::transparent_black()
                 })
-                .text_color(if active || unread > 0 || mentions > 0 {
-                    p.text
-                } else {
-                    p.secondary
+                .on_click(move |_, _, cx| {
+                    store_sel.update(cx, |st, cx| {
+                        st.mobile_drawer_open = false;
+                        st.dispatch(Action::SelectRoom(rid_sel.clone()), cx);
+                        if is_voice {
+                            st.dispatch(Action::RequestJoinVoice(rid_sel.clone()), cx);
+                        }
+                    });
                 })
-                .truncate()
-                .child(rname),
+                .when(active, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(-8.0))
+                            .w(px(3.0))
+                            .h(px(16.0))
+                            .rounded_r_full()
+                            .bg(p.accent),
+                    )
+                })
+                .when(unread > 0 && !active, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(-8.0))
+                            .w(px(3.0))
+                            .h(px(8.0))
+                            .rounded_r_full()
+                            .bg(p.text),
+                    )
+                })
+                .child(
+                    div()
+                        .w(px(18.0))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon_el),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(13.0))
+                        .font_weight(if active || unread > 0 || mentions > 0 {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(if active || unread > 0 || mentions > 0 {
+                            p.text
+                        } else {
+                            p.secondary
+                        })
+                        .truncate()
+                        .child(rname),
+                )
+                .when(has_trailing_idle, |d| {
+                    d.child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .group_hover(group_id.clone(), |st| st.invisible())
+                            .when_some(call_timer, |dd, timer_txt| {
+                                dd.child(
+                                    Text::metric(timer_txt)
+                                        .text_size(px(12.0))
+                                        .weight(FontWeight::SEMIBOLD)
+                                        .color(p.live),
+                                )
+                            })
+                            .when(show_live_fallback, |dd| {
+                                dd.child(Badge::mono("LIVE").variant(BadgeVariant::Success))
+                            })
+                            .when(mentions > 0 || unread > 0, |dd| {
+                                dd.child(unread_pill(
+                                    if mentions > 0 { mentions } else { unread },
+                                    mentions > 0,
+                                    p,
+                                ))
+                            }),
+                    )
+                }),
         )
-        .when(has_trailing_idle, |d| {
-            d.child(
-                div()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .group_hover(group_id.clone(), |st| st.invisible())
-                    .when_some(call_timer, |dd, timer_txt| {
-                        dd.child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.live)
-                                .child(timer_txt),
-                        )
-                    })
-                    .when(show_live_fallback, |dd| {
-                        dd.child(Badge::mono("LIVE").variant(BadgeVariant::Success))
-                    })
-                    .when(mentions > 0 || unread > 0, |dd| {
-                        dd.child(unread_pill(
-                            if mentions > 0 { mentions } else { unread },
-                            mentions > 0,
-                            p,
-                        ))
-                    }),
-            )
-        })
         .child(
             div()
                 .absolute()
@@ -2809,7 +2847,6 @@ fn render_channel_row(
                         .and_then(|u| s.images.get_or_queue(u, &s.app.state.pictures));
                     let st_prof = store.clone();
                     let vp_prof = vp.id.clone();
-                    let p_hover = p.hover;
                     let muted_local = volume::muted(&vp.id);
                     let st_m = store.clone();
                     let st_50 = store.clone();
@@ -2820,20 +2857,18 @@ fn render_channel_row(
                     let pid_100 = vp.id.clone();
                     let pid_200 = vp.id.clone();
 
-                    let row_el = div()
-                        .id(SharedString::from(format!("ch-vp-{ix}-{pix}")))
+                    let row_el = Pressable::new(SharedString::from(format!("ch-vp-{ix}-{pix}")))
+                        .role(Role::Button)
+                        .aria_label(vp.name.clone())
                         .ml_6()
                         .mr_2()
                         .px_2()
                         .py_0p5()
                         .rounded_md()
-                        .hover(move |st| st.bg(p_hover))
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
+                        .on_click(move |_, _, cx| {
                             st_prof.update(cx, |st, cx| {
                                 st.dispatch(
                                     Action::ShowProfile {

@@ -7,7 +7,7 @@
 use kit::icons::{Icon, Lucide};
 use kit::primitives::Side;
 use kit::scroll::SmoothScrollViewport;
-use kit::ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
+use kit::ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Text};
 use gpui::{
     App, Entity, FontWeight, MouseButton, SharedString, Window, anchored, deferred, div, point,
     prelude::*, px,
@@ -256,11 +256,20 @@ pub fn render_inbox_popout(
                                 .gap_2()
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(p.muted)
-                                        .child(format!(
-                                            "{answered_join_requests} answered join requests stored"
-                                        )),
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(
+                                            Text::metric(answered_join_requests.to_string())
+                                                .text_size(px(12.0))
+                                                .color(p.muted),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(p.muted)
+                                                .child("answered join requests stored"),
+                                        ),
                                 )
                                 .child(
                                     Button::new("inb-dismiss-answered", "Dismiss Answered")

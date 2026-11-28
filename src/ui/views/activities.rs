@@ -6,10 +6,10 @@ use anthos_chess::{BoardStyle, ChessPieceIcon, PieceStyle, board_texture::board_
 use kit::icons::{Icon, Lucide};
 use kit::primitives::{ControlSize, ModalLayout, ModalPortal, Sizable};
 use kit::scroll::SmoothScrollViewport;
-use kit::ui::{EmptyState, SearchInput};
+use kit::ui::{EmptyState, Pressable, SearchInput};
 use chess_core::{Color, Piece};
 use gpui::{
-    App, Corners, Entity, FontWeight, MouseButton, SharedString, Window, canvas, div, hsla,
+    App, Corners, Entity, FontWeight, MouseButton, Role, SharedString, Window, canvas, div, hsla,
     linear_color_stop, linear_gradient, prelude::*, px,
 };
 
@@ -203,18 +203,20 @@ pub fn render_activities_modal(
                     let st_rec = store_recents.clone();
                     rec_row = rec_row.child(attach_tooltip(
                         div()
-                            .id(SharedString::from(format!("activity-recent-{eid}")))
-                            .p_0p5()
-                            .rounded(px(15.0))
-                            .border_1()
-                            .border_color(gpui::transparent_black())
-                            .hover(|st| st.border_color(p_modal.accent.opacity(0.8)))
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                st_rec.update(cx, |s, cx| launch_activity_by_id(eid, s, cx));
-                            })
-                            .child(activity_squircle(eid, 52.0)),
+                            .id(SharedString::from(format!("activity-recent-wrap-{eid}")))
+                            .child(
+                                Pressable::new(SharedString::from(format!("activity-recent-{eid}")))
+                                    .role(Role::Button)
+                                    .aria_label(entry.title)
+                                    .p_0p5()
+                                    .rounded(px(15.0))
+                                    .border_1()
+                                    .border_color(gpui::transparent_black())
+                                    .on_click(move |_, _, cx| {
+                                        st_rec.update(cx, |s, cx| launch_activity_by_id(eid, s, cx));
+                                    })
+                                    .child(activity_squircle(eid, 52.0)),
+                            ),
                         SharedString::from(format!("tip-activity-recent-{eid}")),
                         entry.title,
                     ));
@@ -324,8 +326,9 @@ pub fn render_activities_modal(
                         );
 
                     grid = grid.child(
-                        div()
-                            .id(SharedString::from(format!("activity-card-{eid}")))
+                        Pressable::new(SharedString::from(format!("activity-card-{eid}")))
+                            .role(Role::Button)
+                            .aria_label(entry.title)
                             .w_full()
                             .min_w_0()
                             .rounded(px(12.0))
@@ -333,14 +336,9 @@ pub fn render_activities_modal(
                             .bg(p_modal.sunken)
                             .border_1()
                             .border_color(p_modal.line)
-                            .hover(move |st| {
-                                st.bg(p_modal.hover).border_color(p_modal.accent.opacity(0.75))
-                            })
                             .flex()
                             .flex_col()
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
+                            .on_click(move |_, _, cx| {
                                 st_card.update(cx, |s, cx| launch_activity_by_id(eid, s, cx));
                             })
                             .child(hero)

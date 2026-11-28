@@ -3,7 +3,8 @@
 //! `Theme` + `GlobalAppSettings` + `UmbraPalette` global synchronization.
 
 use kit::core::{
-    Appearance, BaseColor, GlobalAppSettings, RadiusPreset, Theme as AnthosTheme, ThemeMode,
+    Appearance, BaseColor, GlobalAppSettings, RadiusPreset, StyleProfile, Theme as AnthosTheme,
+    ThemeMode,
 };
 use gpui::{App, Global, Hsla, SharedString, rgb, rgba};
 
@@ -855,12 +856,25 @@ pub fn to_anthos_theme(
     base: BaseColor,
     radius: RadiusPreset,
 ) -> AnthosTheme {
+    to_anthos_theme_with_profile(p, base, radius, StyleProfile::Crisp)
+}
+
+/// Converts a [`UmbraPalette`] into an [`kit::core::Theme`] with an explicit [`StyleProfile`],
+/// preserving Umbra's custom dark input/surface tokens while honoring profile scales.
+pub fn to_anthos_theme_with_profile(
+    p: &UmbraPalette,
+    base: BaseColor,
+    radius: RadiusPreset,
+    profile: StyleProfile,
+) -> AnthosTheme {
     let appearance = if p.dark {
         Appearance::Dark
     } else {
         Appearance::Light
     };
-    let mut t = AnthosTheme::new(base, appearance);
+    let mut t = AnthosTheme::new(base, appearance)
+        .with_radius(radius.pixels())
+        .with_profile(profile);
     t.is_dark = p.dark;
     t.background = p.chat;
     t.foreground = p.text;
@@ -909,13 +923,16 @@ pub fn to_anthos_theme(
 pub fn resolve_layout_themes(layout: &Layout) -> (UmbraPalette, AnthosTheme, String) {
     let base = layout.anthos_base.into_base_color();
     let radius = layout.radius_preset.into_preset();
+    let profile = layout.style_profile;
     if layout.use_anthos_palette {
         let appearance = if layout.anthos_is_dark() {
             Appearance::Dark
         } else {
             Appearance::Light
         };
-        let mut anthos_theme = AnthosTheme::new(base, appearance).with_radius(radius.pixels());
+        let mut anthos_theme = AnthosTheme::new(base, appearance)
+            .with_radius(radius.pixels())
+            .with_profile(profile);
         anthos_theme.font_sans = SharedString::from("DM Sans");
         anthos_theme.font_mono = SharedString::from("Consolas");
         let palette = UmbraPalette::from_anthos_theme(&anthos_theme);
@@ -923,7 +940,7 @@ pub fn resolve_layout_themes(layout: &Layout) -> (UmbraPalette, AnthosTheme, Str
         (palette, anthos_theme, name)
     } else {
         let (_, palette, name) = lookup(layout.theme.as_deref(), &layout.custom_themes);
-        let anthos_theme = to_anthos_theme(&palette, base, radius);
+        let anthos_theme = to_anthos_theme_with_profile(&palette, base, radius, profile);
         (palette, anthos_theme, name)
     }
 }
@@ -934,6 +951,7 @@ pub fn apply_layout_globals(layout: &Layout, cx: &mut App) {
     let mut global_cfg = GlobalAppSettings::default();
     global_cfg.palette = layout.anthos_base.into_base_color();
     global_cfg.radius = layout.radius_preset.into_preset();
+    global_cfg.style_profile = layout.style_profile;
     global_cfg.theme_mode = if anthos_theme.is_dark {
         ThemeMode::Dark
     } else {

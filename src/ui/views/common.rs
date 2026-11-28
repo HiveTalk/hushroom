@@ -7,7 +7,7 @@ use std::{path::PathBuf, sync::Arc};
 use kit::core::ActiveTheme;
 use kit::icons::{Icon, Lucide};
 use kit::primitives::{ControlSize, Side, Sizable};
-use kit::ui::{SegmentItem, SegmentedControl, Tooltip, toast_success};
+use kit::ui::{SegmentItem, SegmentedControl, Text, Tooltip, toast_success};
 use gpui::{
     App, Context, ElementId, Entity, FontWeight, Hsla, IntoElement, MouseButton, RenderImage,
     SharedString, Window, div, img, prelude::*, px,
@@ -177,13 +177,15 @@ pub fn unread_pill(count: u64, accent: bool, p: &UmbraPalette) -> gpui::AnyEleme
         .min_w(px(18.0))
         .rounded_full()
         .bg(if accent { p.danger } else { p.button_default })
-        .text_color(if accent { p.on_danger } else { p.text })
-        .text_size(px(10.0))
-        .font_weight(FontWeight::BOLD)
         .flex()
         .items_center()
         .justify_center()
-        .child(text)
+        .child(
+            Text::metric(text)
+                .text_size(px(10.0))
+                .weight(FontWeight::BOLD)
+                .color(if accent { p.on_danger } else { p.text }),
+        )
         .into_any_element()
 }
 

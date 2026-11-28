@@ -3,11 +3,12 @@
 //! bottom = Join / Create (`+`) and Inbox & Invitations.
 //! All rail tiles share original Yapfast's consistent 12px squircle geometry (`42x42` inside `48px` rows).
 
+use kit::base::StateStyle;
 use kit::icons::{Icon, Lucide};
 use kit::scroll::SmoothScrollViewport;
-use kit::ui::{ContextMenu, DropdownMenuItem, Separator};
+use kit::ui::{ContextMenu, DropdownMenuItem, Pressable, Separator};
 use gpui::{
-    App, Entity, MouseButton, SharedString, Window, div, prelude::*, px,
+    App, Entity, Role, SharedString, Window, div, prelude::*, px,
 };
 use umbra_core::application::{Action, Navigation};
 
@@ -177,50 +178,57 @@ pub fn render_rail(
                 })
                 .child(attach_tooltip(
                     div()
-                        .id(SharedString::from(format!("{id_base}-btn")))
-                        .w(px(44.0))
-                        .h(px(44.0))
-                        .p(px(1.0))
-                        .rounded(px(if active { 13.0 } else { 12.0 }))
-                        .border_2()
-                        .border_color(if active {
-                            p.accent
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .bg(if active {
-                            p.active
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .hover(move |st| st.border_color(p.accent))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            store_click.update(cx, |st, cx| {
-                                st.mobile_drawer_open = false;
-                                st.sidebar_scroll
-                                    .update(cx, |sc, _| sc.set_scroll_y_synced(0.0));
-                                st.dispatch(
-                                    Action::Navigate(Navigation::Server(
-                                        srv_id_click.clone(),
-                                    )),
-                                    cx,
-                                );
-                            });
-                        })
-                        .child(render_avatar(
-                            icon_img,
-                            &srv_name,
-                            38.0,
-                            Some(9.5),
-                            None,
-                            p.rail,
-                            &p,
-                        )),
+                        .id(SharedString::from(format!("{id_base}-btn-wrap")))
+                        .child(
+                            Pressable::new(SharedString::from(format!("{id_base}-btn")))
+                                .role(Role::Tab)
+                                .aria_label(srv_name.clone())
+                                .selected(active)
+                                .state_style(
+                                    StateStyle::new()
+                                        .selected(|s| s.bg(p.active).border_color(p.accent)),
+                                )
+                                .w(px(44.0))
+                                .h(px(44.0))
+                                .p(px(1.0))
+                                .rounded(px(if active { 13.0 } else { 12.0 }))
+                                .border_2()
+                                .border_color(if active {
+                                    p.accent
+                                } else {
+                                    gpui::transparent_black()
+                                })
+                                .bg(if active {
+                                    p.active
+                                } else {
+                                    gpui::transparent_black()
+                                })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(move |_, _, cx| {
+                                    store_click.update(cx, |st, cx| {
+                                        st.mobile_drawer_open = false;
+                                        st.sidebar_scroll
+                                            .update(cx, |sc, _| sc.set_scroll_y_synced(0.0));
+                                        st.dispatch(
+                                            Action::Navigate(Navigation::Server(
+                                                srv_id_click.clone(),
+                                            )),
+                                            cx,
+                                        );
+                                    });
+                                })
+                                .child(render_avatar(
+                                    icon_img,
+                                    &srv_name,
+                                    38.0,
+                                    Some(9.5),
+                                    None,
+                                    p.rail,
+                                    &p,
+                                )),
+                        ),
                     SharedString::from(format!("{id_base}-tip")),
                     name_for_tip,
                 ))
@@ -344,38 +352,45 @@ pub fn render_rail(
                 })
                 .child(attach_tooltip(
                     div()
-                        .id("rail-dm-btn")
-                        .w(px(42.0))
-                        .h(px(42.0))
-                        .rounded(px(12.0))
-                        .bg(if nav_is_dm { p.active } else { p.raised })
-                        .border_2()
-                        .border_color(if nav_is_dm {
-                            p.accent
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .hover(move |st| st.border_color(p.accent).bg(p.hover))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            store_home.update(cx, |st, cx| {
-                                st.mobile_drawer_open = false;
-                                st.sidebar_scroll
-                                    .update(cx, |sc, _| sc.set_scroll_y_synced(0.0));
-                                st.dispatch(
-                                    Action::Navigate(Navigation::DirectMessages),
-                                    cx,
-                                );
-                            });
-                        })
+                        .id("rail-dm-btn-wrap")
                         .child(
-                            Icon::new(Lucide::MessageSquare)
-                                .size(px(19.0))
-                                .color(if nav_is_dm { p.accent } else { p.text }),
+                            Pressable::new("rail-dm-btn")
+                                .role(Role::Tab)
+                                .aria_label("Direct Messages")
+                                .selected(nav_is_dm)
+                                .state_style(
+                                    StateStyle::new()
+                                        .selected(|s| s.bg(p.active).border_color(p.accent)),
+                                )
+                                .w(px(42.0))
+                                .h(px(42.0))
+                                .rounded(px(12.0))
+                                .bg(if nav_is_dm { p.active } else { p.raised })
+                                .border_2()
+                                .border_color(if nav_is_dm {
+                                    p.accent
+                                } else {
+                                    gpui::transparent_black()
+                                })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(move |_, _, cx| {
+                                    store_home.update(cx, |st, cx| {
+                                        st.mobile_drawer_open = false;
+                                        st.sidebar_scroll
+                                            .update(cx, |sc, _| sc.set_scroll_y_synced(0.0));
+                                        st.dispatch(
+                                            Action::Navigate(Navigation::DirectMessages),
+                                            cx,
+                                        );
+                                    });
+                                })
+                                .child(
+                                    Icon::new(Lucide::MessageSquare)
+                                        .size(px(19.0))
+                                        .color(if nav_is_dm { p.accent } else { p.text }),
+                                ),
                         ),
                     "rail-dm-tip",
                     "Direct Messages",
@@ -426,26 +441,28 @@ pub fn render_rail(
                 .justify_center()
                 .child(attach_tooltip(
                     div()
-                        .id("rail-add-btn")
-                        .w(px(42.0))
-                        .h(px(42.0))
-                        .rounded(px(12.0))
-                        .bg(p.raised)
-                        .border_2()
-                        .border_color(gpui::transparent_black())
-                        .hover(move |st| st.border_color(p.live).bg(p.live.opacity(0.16)))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            store_add.update(cx, |st, cx| {
-                                st.join_tab = JoinTab::JoinLink;
-                                st.dispatch(Action::OpenJoinServer, cx);
-                            });
-                        })
-                        .child(Icon::new(Lucide::Plus).size(px(19.0)).color(p.live)),
+                        .id("rail-add-btn-wrap")
+                        .child(
+                            Pressable::new("rail-add-btn")
+                                .role(Role::Button)
+                                .aria_label("Join Invite, Create Group, Start DM, or Add Coordinator")
+                                .w(px(42.0))
+                                .h(px(42.0))
+                                .rounded(px(12.0))
+                                .bg(p.raised)
+                                .border_2()
+                                .border_color(gpui::transparent_black())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(move |_, _, cx| {
+                                    store_add.update(cx, |st, cx| {
+                                        st.join_tab = JoinTab::JoinLink;
+                                        st.dispatch(Action::OpenJoinServer, cx);
+                                    });
+                                })
+                                .child(Icon::new(Lucide::Plus).size(px(19.0)).color(p.live)),
+                        ),
                     "rail-join-tip",
                     "Join Invite, Create Group, Start DM, or Add Coordinator",
                 )),
@@ -472,36 +489,43 @@ pub fn render_rail(
                 })
                 .child(attach_tooltip(
                     div()
-                        .id("rail-inbox-btn")
-                        .w(px(42.0))
-                        .h(px(42.0))
-                        .rounded(px(12.0))
-                        .bg(if inbox_open { p.active } else { p.raised })
-                        .border_2()
-                        .border_color(if inbox_open {
-                            p.accent
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .hover(move |st| st.border_color(p.accent).bg(p.hover))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            store_inbox.update(cx, |st, cx| {
-                                st.toggle_inbox(cx);
-                            });
-                        })
+                        .id("rail-inbox-btn-wrap")
                         .child(
-                            Icon::new(Lucide::Inbox).size(px(19.0)).color(
-                                if inbox_open || inbox_count > 0 {
+                            Pressable::new("rail-inbox-btn")
+                                .role(Role::Button)
+                                .aria_label("Inbox & Invitations")
+                                .selected(inbox_open)
+                                .state_style(
+                                    StateStyle::new()
+                                        .selected(|s| s.bg(p.active).border_color(p.accent)),
+                                )
+                                .w(px(42.0))
+                                .h(px(42.0))
+                                .rounded(px(12.0))
+                                .bg(if inbox_open { p.active } else { p.raised })
+                                .border_2()
+                                .border_color(if inbox_open {
                                     p.accent
                                 } else {
-                                    p.secondary
-                                },
-                            ),
+                                    gpui::transparent_black()
+                                })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(move |_, _, cx| {
+                                    store_inbox.update(cx, |st, cx| {
+                                        st.toggle_inbox(cx);
+                                    });
+                                })
+                                .child(
+                                    Icon::new(Lucide::Inbox).size(px(19.0)).color(
+                                        if inbox_open || inbox_count > 0 {
+                                            p.accent
+                                        } else {
+                                            p.secondary
+                                        },
+                                    ),
+                                ),
                         ),
                     "rail-inbox-tip",
                     "Inbox & Invitations (Ctrl+I)",

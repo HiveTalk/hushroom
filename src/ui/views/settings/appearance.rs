@@ -6,11 +6,14 @@
 
 use kit::core::{Appearance, Theme as AnthosTheme};
 use kit::icons::{Icon, Lucide};
+use kit::primitives::{ControlSize, Sizable};
 use kit::text::Input;
 use kit::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, ColorPicker, ColorValue,
-    GroupBoxVariant, Select, SettingGroup, SettingItem, SettingPage, Slider, Switch,
+    GroupBoxVariant, SegmentItem, SegmentedControl, Select, SettingGroup, SettingItem, SettingPage,
+    Slider, Switch, Text,
 };
+use kit::{StyleProfile, wcag_contrast};
 use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
 use umbra_core::clock::DateFormat;
 
@@ -42,6 +45,7 @@ pub fn render(store: &Entity<UmbraStore>, window: &mut Window, cx: &App) -> gpui
     let style = s.layout.client_style;
     let density = s.layout.message_density;
     let radius = s.layout.radius_preset;
+    let style_profile = s.layout.style_profile;
     let zoom = s.layout.zoom_pct();
     let show_status_bar = s.layout.show_status_bar();
     let twelve_h = s.layout.twelve_hour_clock;
@@ -50,6 +54,10 @@ pub fn render(store: &Entity<UmbraStore>, window: &mut Window, cx: &App) -> gpui
         .iter()
         .position(|c| *c == radius)
         .unwrap_or(3);
+    let profile_idx = StyleProfile::ALL
+        .iter()
+        .position(|&sp| sp == style_profile)
+        .unwrap_or(0);
     let date_idx = s.layout.date_format.map(|d| (d as usize) + 1).unwrap_or(0);
 
     let st_style = store.clone();
@@ -57,6 +65,7 @@ pub fn render(store: &Entity<UmbraStore>, window: &mut Window, cx: &App) -> gpui
     let st_zoom = store.clone();
     let st_zreset = store.clone();
     let st_rad = store.clone();
+    let st_profile = store.clone();
     let st_status = store.clone();
     let st_12h = store.clone();
     let st_sec = store.clone();
@@ -489,6 +498,114 @@ pub fn render(store: &Entity<UmbraStore>, window: &mut Window, cx: &App) -> gpui
                         .gap_2()
                         .children(filtered_swatches),
                 )
+                .child({
+                    let accent_surface = wcag_contrast(p.accent, p.chat);
+                    let on_accent = wcag_contrast(p.on_accent, p.accent);
+                    let grade = |ratio: f32| -> (&'static str, BadgeVariant) {
+                        if ratio >= 7.0 {
+                            ("AAA", BadgeVariant::Success)
+                        } else if ratio >= 4.5 {
+                            ("AA", BadgeVariant::Success)
+                        } else if ratio >= 3.0 {
+                            ("AA Large", BadgeVariant::Warning)
+                        } else {
+                            ("Low", BadgeVariant::Destructive)
+                        }
+                    };
+                    let (surf_lbl, surf_var) = grade(accent_surface);
+                    let (ink_lbl, ink_var) = grade(on_accent);
+                    div()
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .bg(p.sunken)
+                        .border_1()
+                        .border_color(p.line)
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded_sm()
+                                        .bg(p.accent)
+                                        .child(
+                                            Text::label("Aa")
+                                                .weight(FontWeight::BOLD)
+                                                .color(p.on_accent),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.secondary)
+                                        .child("Seed-Accent WCAG Contrast"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(p.muted)
+                                                .child("Accent / Surface"),
+                                        )
+                                        .child(
+                                            Text::metric(format!("{accent_surface:.2}:1"))
+                                                .text_size(px(11.5))
+                                                .weight(FontWeight::BOLD)
+                                                .color(p.text),
+                                        )
+                                        .child(
+                                            Badge::new(surf_lbl)
+                                                .size(ControlSize::Xs)
+                                                .variant(surf_var),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(p.muted)
+                                                .child("On-Accent / Accent"),
+                                        )
+                                        .child(
+                                            Text::metric(format!("{on_accent:.2}:1"))
+                                                .text_size(px(11.5))
+                                                .weight(FontWeight::BOLD)
+                                                .color(p.text),
+                                        )
+                                        .child(
+                                            Badge::new(ink_lbl)
+                                                .size(ControlSize::Xs)
+                                                .variant(ink_var),
+                                        ),
+                                ),
+                        )
+                })
                 .child(
                     div()
                         .w_full()
@@ -549,12 +666,34 @@ pub fn render(store: &Entity<UmbraStore>, window: &mut Window, cx: &App) -> gpui
         })
         .collect();
 
+    let mut profile_seg = SegmentedControl::new("app-style-profile-seg")
+        .with_control_size(ControlSize::Sm)
+        .full_width(true)
+        .selected(profile_idx)
+        .on_select(move |idx, window, cx| {
+            if let Some(&prof) = StyleProfile::ALL.get(idx) {
+                st_profile.update(cx, |st, cx| {
+                    st.set_style_profile(prof, window, cx);
+                });
+            }
+        });
+    for prof in StyleProfile::ALL {
+        profile_seg = profile_seg.item(SegmentItem::new(prof.label(), prof.label()));
+    }
+
     let layout_group = SettingGroup::new()
         .title("Geometry, Conversation Chrome & Workspace Layout")
         .description(
-            "Customize corner radius tokens, stream rows vs P2P chat bubbles, message density, UI zoom, and telemetry chrome.",
+            "Customize style profiles, corner radius tokens, stream rows vs P2P chat bubbles, message density, UI zoom, and telemetry chrome.",
         )
         .variant(GroupBoxVariant::Outline)
+        .item(
+            SettingItem::new(
+                "Visual Style Profile",
+                div().w(px(340.0)).child(profile_seg),
+            )
+            .description(style_profile.description()),
+        )
         .item(
             SettingItem::new(
                 "Corner Radius Scale",

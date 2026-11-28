@@ -6,7 +6,10 @@ use std::{
     path::Path,
 };
 
-use kit::core::{BaseColor, RadiusPreset};
+use kit::{
+    StyleProfile,
+    core::{BaseColor, RadiusPreset},
+};
 use serde::{Deserialize, Serialize};
 use umbra_core::{
     application::Cosmetics,
@@ -216,6 +219,8 @@ pub struct Layout {
     pub use_anthos_palette: bool,
     pub anthos_dark_mode: Option<bool>,
     pub radius_preset: RadiusChoice,
+    #[serde(default)]
+    pub style_profile: StyleProfile,
     pub link_previews: Option<bool>,
     pub boost_gems: Option<bool>,
     pub reply_ping: Option<bool>,

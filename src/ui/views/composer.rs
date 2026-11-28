@@ -12,7 +12,7 @@ use kit::icons::{Icon, Lucide};
 use kit::primitives::{Align, Side};
 use kit::scroll::SmoothScrollViewport;
 use kit::text::{Input, ensure_input_keybindings};
-use kit::ui::{Button, ButtonSize, ButtonVariant, Popover, toast_error, toast_success};
+use kit::ui::{Button, ButtonSize, ButtonVariant, Popover, Text, toast_error, toast_success};
 use gpui::{
     App, Context, CursorStyle, Entity, EntityInputHandler, ExternalPaths, FontWeight, Global,
     KeyBinding, KeyDownEvent, MouseButton, RenderImage, Role, SharedString, Window, div, img,
@@ -710,10 +710,9 @@ pub fn render_composer(
                                             .child(stg.name.clone()),
                                     )
                                     .child(
-                                        div()
+                                        Text::metric(chat::file_size(stg.size))
                                             .text_size(px(10.0))
-                                            .text_color(p.muted)
-                                            .child(chat::file_size(stg.size)),
+                                            .color(p.muted),
                                     ),
                             )
                             .child(icon_btn(

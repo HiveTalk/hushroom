@@ -12,11 +12,12 @@ use kit::scroll::SmoothScrollViewport;
 use kit::text::Input;
 use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, DropdownMenu, DropdownMenuItem,
-    HeaderBar, HeaderSurface, MarkdownView, Popover, QrCode, SidebarTrigger, toast_error,
-    toast_info,
+    HeaderBar, HeaderSurface, MarkdownView, Popover, Pressable, QrCode, SidebarTrigger, Text,
+    toast_error, toast_info,
 };
 use gpui::{
-    App, Entity, FontWeight, MouseButton, RenderImage, SharedString, div, prelude::*, px, svg,
+    App, Entity, FontWeight, MouseButton, RenderImage, Role, SharedString, div, prelude::*, px,
+    svg,
 };
 use umbra_core::{
     application::{Action, ChannelAsk},
@@ -682,36 +683,48 @@ pub fn render_header(
                     format!("Live · {elapsed_chip}")
                 };
                 d.child(
-                    div()
-                        .id("hdr-in-call-chip")
+                    Pressable::new("hdr-in-call-chip")
+                        .role(Role::Button)
+                        .aria_label(lbl.clone())
                         .flex_shrink_0()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
+                        .px_2()
+                        .py_0p5()
+                        .rounded_sm()
+                        .bg(p.live.opacity(0.14))
+                        .border_1()
+                        .border_color(p.live.opacity(0.35))
+                        .on_click(move |_, _, cx| {
                             st_expand.update(cx, |s, cx| {
                                 s.call_stage_collapsed = false;
                                 cx.notify();
                             });
                         })
-                        .child(Badge::mono(lbl).variant(BadgeVariant::Success)),
+                        .child(
+                            Text::metric(lbl)
+                                .text_size(px(11.0))
+                                .weight(FontWeight::MEDIUM)
+                                .color(p.live),
+                        ),
                 )
             })
             .when(is_encrypted, |d| {
                 let st_sec = store.clone();
                 d.child(attach_tooltip(
                     div()
-                        .id("hdr-e2ee-btn")
-                        .p_1()
-                        .rounded_sm()
-                        .hover(move |st| st.bg(p.hover))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            st_sec.update(cx, |st, cx| {
-                                st.open_security_modal(cx);
-                            });
-                        })
-                        .child(Icon::new(Lucide::Shield).size(px(13.0)).color(p.live)),
+                        .id("hdr-e2ee-btn-wrap")
+                        .child(
+                            Pressable::new("hdr-e2ee-btn")
+                                .role(Role::Button)
+                                .aria_label("End-to-end encrypted (MLS)")
+                                .p_1()
+                                .rounded_sm()
+                                .on_click(move |_, _, cx| {
+                                    st_sec.update(cx, |st, cx| {
+                                        st.open_security_modal(cx);
+                                    });
+                                })
+                                .child(Icon::new(Lucide::Shield).size(px(13.0)).color(p.live)),
+                        ),
                     "hdr-e2ee-tip",
                     "End-to-end encrypted (MLS) · Click for Security & Invite QR",
                 ))
@@ -786,34 +799,36 @@ pub fn render_header(
                         let tip: SharedString = format!("{} · View profile", peer.name).into();
                         attach_tooltip(
                             div()
-                                .id(SharedString::from(format!("hdr-peer-{idx}")))
+                                .id(SharedString::from(format!("hdr-peer-wrap-{idx}")))
                                 .when(idx > 0, |el| el.ml(px(-7.0)))
-                                .p(px(1.5))
-                                .rounded_full()
-                                .bg(p.chat)
-                                .hover(move |st| st.bg(p_hover))
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                    st_peer.update(cx, |s, cx| {
-                                        s.dispatch(
-                                            Action::ShowProfile {
-                                                user: pid.clone(),
-                                                large: false,
-                                            },
-                                            cx,
-                                        );
-                                    });
-                                })
-                                .child(render_avatar(
-                                    peer.avatar_img,
-                                    &peer.name,
-                                    24.0,
-                                    None,
-                                    peer.presence,
-                                    p.chat,
-                                    &p,
-                                )),
+                                .child(
+                                    Pressable::new(SharedString::from(format!("hdr-peer-{idx}")))
+                                        .role(Role::Button)
+                                        .aria_label(peer.name.clone())
+                                        .p(px(1.5))
+                                        .rounded_full()
+                                        .bg(p.chat)
+                                        .on_click(move |_, _, cx| {
+                                            st_peer.update(cx, |s, cx| {
+                                                s.dispatch(
+                                                    Action::ShowProfile {
+                                                        user: pid.clone(),
+                                                        large: false,
+                                                    },
+                                                    cx,
+                                                );
+                                            });
+                                        })
+                                        .child(render_avatar(
+                                            peer.avatar_img,
+                                            &peer.name,
+                                            24.0,
+                                            None,
+                                            peer.presence,
+                                            p.chat,
+                                            &p,
+                                        )),
+                                ),
                             SharedString::from(format!("tip-hdr-peer-{idx}")),
                             tip,
                         )
@@ -821,38 +836,43 @@ pub fn render_header(
                     .when(overflow > 0, |el| {
                         el.child(attach_tooltip(
                             div()
-                                .id("hdr-peer-overflow")
+                                .id("hdr-peer-overflow-wrap")
                                 .ml(px(-6.0))
-                                .h(px(27.0))
-                                .px_1p5()
-                                .rounded_full()
-                                .bg(p.raised)
-                                .border_2()
-                                .border_color(p.chat)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(10.5))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(p.secondary)
-                                .hover(move |st| st.bg(p_hover))
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                    st_overflow.update(cx, |st, cx| {
-                                        if st.app.state.one_to_one().is_some() {
-                                            st.layout.profile_panel_hidden =
-                                                !st.layout.profile_panel_hidden;
-                                            let show = !st.layout.profile_panel_hidden;
-                                            st.dispatch(Action::ShowProfilePanel(show), cx);
-                                        } else {
-                                            st.layout.members_hidden = !st.layout.members_hidden;
-                                        }
-                                        st.schedule_save_layout(cx);
-                                        cx.notify();
-                                    });
-                                })
-                                .child(format!("+{overflow}")),
+                                .child(
+                                    Pressable::new("hdr-peer-overflow")
+                                        .role(Role::Button)
+                                        .aria_label(format!("+{overflow} more members"))
+                                        .h(px(27.0))
+                                        .px_1p5()
+                                        .rounded_full()
+                                        .bg(p.raised)
+                                        .border_2()
+                                        .border_color(p.chat)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .on_click(move |_, _, cx| {
+                                            st_overflow.update(cx, |st, cx| {
+                                                if st.app.state.one_to_one().is_some() {
+                                                    st.layout.profile_panel_hidden =
+                                                        !st.layout.profile_panel_hidden;
+                                                    let show = !st.layout.profile_panel_hidden;
+                                                    st.dispatch(Action::ShowProfilePanel(show), cx);
+                                                } else {
+                                                    st.layout.members_hidden =
+                                                        !st.layout.members_hidden;
+                                                }
+                                                st.schedule_save_layout(cx);
+                                                cx.notify();
+                                            });
+                                        })
+                                        .child(
+                                            Text::metric(format!("+{overflow}"))
+                                                .text_size(px(10.5))
+                                                .weight(FontWeight::BOLD)
+                                                .color(p.secondary),
+                                        ),
+                                ),
                             "tip-hdr-peer-overflow",
                             if one_to_one {
                                 "Toggle Peer Profile"

@@ -2,17 +2,18 @@
 //! dialog, Edit Group Channel dialog, Create Poll dialog, Forward Message dialog,
 //! User Profile card modal, Image Lightbox, and AlertDialog confirmations.
 
+use kit::base::StateStyle;
 use kit::icons::{Icon, Lucide};
-use kit::primitives::{ControlSize, ModalLayout, ModalPortal, Sizable};
+use kit::primitives::{ControlSize, Sizable};
 use kit::scroll::SmoothScrollViewport;
 use kit::text::Input;
 use kit::ui::{
     AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, DescriptionList, Dialog,
-    Kbd, Lightbox, LightboxSlide, QrCode, SearchInput, Switch, toast_error, toast_info,
+    Kbd, Lightbox, LightboxSlide, ModalShell, Pressable, QrCode, SearchInput, Switch, toast_error,
+    toast_info,
 };
 use gpui::{
-    App, Entity, FontWeight, KeyDownEvent, MouseButton, SharedString, Window, div, img,
-    prelude::*, px,
+    App, Entity, FontWeight, KeyDownEvent, Role, SharedString, Window, div, img, prelude::*, px,
 };
 use umbra_core::{
     application::{Action, ChannelAsk, Place, PollEdit},
@@ -24,9 +25,7 @@ use crate::ui::{
     theme::UmbraPalette,
     views::{
         call_stage,
-        common::{
-            SegmentedTab, copy_with_toast, icon_btn, render_avatar, segmented_tabs, short_id,
-        },
+        common::{SegmentedTab, copy_with_toast, render_avatar, segmented_tabs, short_id},
     },
 };
 
@@ -159,8 +158,13 @@ pub fn render_dialogs(
                     };
                     let is_highlighted = ix == selected_idx;
                     let st_click = store.clone();
-                    div()
-                        .id(SharedString::from(format!("qs-row-{ix}")))
+                    Pressable::new(SharedString::from(format!("qs-row-{ix}")))
+                        .role(Role::ListBoxOption)
+                        .aria_label(pl_name.clone())
+                        .selected(is_highlighted)
+                        .state_style(
+                            StateStyle::new().selected(|s| s.bg(p.active).text_color(p.text)),
+                        )
                         .w_full()
                         .px_3()
                         .py_1p5()
@@ -173,10 +177,7 @@ pub fn render_dialogs(
                         .flex()
                         .items_center()
                         .justify_between()
-                        .hover(move |st| st.bg(p.hover))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
+                        .on_click(move |_, _, cx| {
                             st_click.update(cx, |s, cx| {
                                 s.dispatch(Action::SwitchTo(pl_id.clone()), cx);
                             });
@@ -222,46 +223,37 @@ pub fn render_dialogs(
         };
 
         let place_ids_for_keys = place_ids.clone();
+        let target_enter = active_target_id.clone();
 
         nodes.push(
-            ModalPortal::new("quick-switcher-modal")
+            ModalShell::new("quick-switcher-modal")
                 .open(true)
-                .layout(ModalLayout::Centered)
+                .width(px(500.0))
+                .max_body_height(px(420.0))
+                .show_close_button(false)
                 .on_open_change(move |open, _, cx| {
                     if !open {
                         st_close.update(cx, |s, cx| s.dispatch(Action::CloseSwitcher, cx));
                     }
                 })
-                .content(move |_, _| {
-                    let st_f = st_filter.clone();
-                    let st_k = st_key.clone();
-                    let st_i = st_in.clone();
-                    let st_s = st_sub.clone();
-                    let target_enter = active_target_id.clone();
-                    let ids_k = place_ids_for_keys.clone();
+                .child(
                     div()
-                        .w(px(500.0))
-                        .max_w_full()
-                        .rounded_xl()
-                        .bg(p.panel)
-                        .border_1()
-                        .border_color(p.line)
-                        .shadow_xl()
-                        .p_3()
+                        .w_full()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap_2()
                         .on_key_down(move |ev: &KeyDownEvent, _, cx| {
                             match ev.keystroke.key.as_str() {
                                 "down" if total_places > 0 => {
-                                    st_k.update(cx, |s, cx| {
+                                    st_key.update(cx, |s, cx| {
                                         s.switcher_selected_idx =
                                             (s.switcher_selected_idx + 1) % total_places;
                                         cx.notify();
                                     });
                                 }
                                 "up" if total_places > 0 => {
-                                    st_k.update(cx, |s, cx| {
+                                    st_key.update(cx, |s, cx| {
                                         s.switcher_selected_idx = if s.switcher_selected_idx == 0 {
                                             total_places - 1
                                         } else {
@@ -271,8 +263,8 @@ pub fn render_dialogs(
                                     });
                                 }
                                 "enter" => {
-                                    st_k.update(cx, |s, cx| {
-                                        if let Some(id) = ids_k.get(s.switcher_selected_idx) {
+                                    st_key.update(cx, |s, cx| {
+                                        if let Some(id) = place_ids_for_keys.get(s.switcher_selected_idx) {
                                             s.dispatch(Action::SwitchTo(id.clone()), cx);
                                         }
                                     });
@@ -295,14 +287,14 @@ pub fn render_dialogs(
                                             )
                                             .clearable(true)
                                             .on_change(move |q, _, cx| {
-                                                st_i.update(cx, |s, cx| {
+                                                st_in.update(cx, |s, cx| {
                                                     s.switcher_selected_idx = 0;
                                                     s.dispatch(Action::SearchSwitcher(q), cx);
                                                 });
                                             })
                                             .on_submit(move |_, _, cx| {
                                                 if let Some(ref target) = target_enter {
-                                                    st_s.update(cx, |s, cx| {
+                                                    st_sub.update(cx, |s, cx| {
                                                         s.dispatch(
                                                             Action::SwitchTo(target.clone()),
                                                             cx,
@@ -327,7 +319,7 @@ pub fn render_dialogs(
                             ],
                             &p,
                             move |idx, _, cx| {
-                                st_f.update(cx, |s, cx| {
+                                st_filter.update(cx, |s, cx| {
                                     s.switcher_filter = match idx {
                                         1 => SwitcherFilter::DirectMessages,
                                         2 => SwitcherFilter::Channels,
@@ -339,8 +331,8 @@ pub fn render_dialogs(
                                 });
                             },
                         ))
-                        .child(results_body)
-                })
+                        .child(results_body),
+                )
                 .into_any_element(),
         );
     }
@@ -374,7 +366,6 @@ pub fn render_dialogs(
         };
 
         let st_close_sec = store.clone();
-        let st_close_btn = store.clone();
         let st_cp_link = store.clone();
         let st_cp_code = store.clone();
         let rid_link = rid.clone();
@@ -408,234 +399,164 @@ pub fn render_dialogs(
                 )
         };
 
-        nodes.push(
-            ModalPortal::new("security-invite-qr-modal")
-                .open(true)
-                .layout(ModalLayout::Centered)
-                .on_open_change(move |open, _, cx| {
-                    if !open {
-                        st_close_sec.update(cx, |s, cx| {
-                            s.security_modal_open = false;
-                            cx.notify();
-                        });
-                    }
-                })
-                .content(move |_, _| {
-                    let st_x = st_close_btn.clone();
-                    let st_l = st_cp_link.clone();
-                    let st_c = st_cp_code.clone();
-                    let rl = rid_link.clone();
-                    let rc = rid_code.clone();
-                    let qr_val = qr_payload.clone();
+        let sec_title = if rdirect {
+            format!("@{rname}")
+        } else {
+            format!("#{rname}")
+        };
+        let mut sec_modal = ModalShell::new("security-invite-qr-modal")
+            .open(true)
+            .width(px(420.0))
+            .title(sec_title)
+            .description("End-to-End Encrypted OpenMLS Ratchet")
+            .show_close_button(true)
+            .on_open_change(move |open, _, cx| {
+                if !open {
+                    st_close_sec.update(cx, |s, cx| {
+                        s.security_modal_open = false;
+                        cx.notify();
+                    });
+                }
+            })
+            .when(!qr_payload.is_empty(), |m| {
+                m.child(
                     div()
-                        .w(px(420.0))
-                        .max_w_full()
-                        .rounded_xl()
-                        .bg(p.panel)
+                        .w_full()
+                        .py_3()
+                        .rounded_lg()
+                        .bg(p.sunken)
                         .border_1()
                         .border_color(p.line)
-                        .shadow_xl()
-                        .p_4()
                         .flex()
                         .flex_col()
-                        .gap_3()
+                        .items_center()
+                        .gap_2()
+                        .child(QrCode::new(qr_payload.clone()).size(156.0))
                         .child(
                             div()
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .min_w_0()
-                                        .child(
-                                            Icon::new(Lucide::Shield)
-                                                .size(px(18.0))
-                                                .color(p.live),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_col()
-                                                .min_w_0()
-                                                .child(
-                                                    div()
-                                                        .text_sm()
-                                                        .font_weight(FontWeight::BOLD)
-                                                        .text_color(p.text)
-                                                        .truncate()
-                                                        .child(if rdirect {
-                                                            format!("@{rname}")
-                                                        } else {
-                                                            format!("#{rname}")
-                                                        }),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_size(px(11.0))
-                                                        .text_color(p.muted)
-                                                        .child("End-to-End Encrypted OpenMLS Ratchet"),
-                                                ),
-                                        ),
-                                )
-                                .child(icon_btn(
-                                    "sec-modal-close-btn",
-                                    Lucide::X,
-                                    "Close",
-                                    false,
-                                    kit::primitives::Side::Bottom,
-                                    &p,
-                                    move |_, cx| {
-                                        st_x.update(cx, |s, cx| {
-                                            s.security_modal_open = false;
-                                            cx.notify();
-                                        });
-                                    },
-                                )),
-                        )
-                        .when(!qr_val.is_empty(), |d| {
-                            d.child(
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.muted)
+                                .child(if rdirect {
+                                    "Peer Identity QR"
+                                } else {
+                                    "Staircase Group Invite QR"
+                                }),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .w_full()
+                    .rounded_lg()
+                    .bg(p.sunken)
+                    .border_1()
+                    .border_color(p.line)
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .w_full()
+                            .px_3()
+                            .py_2()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .border_b_1()
+                            .border_color(p.line)
+                            .child(
                                 div()
-                                    .w_full()
-                                    .py_3()
-                                    .rounded_lg()
-                                    .bg(p.sunken)
-                                    .border_1()
-                                    .border_color(p.line)
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(QrCode::new(qr_val).size(156.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(p.muted)
-                                            .child(if rdirect {
-                                                "Peer Identity QR"
-                                            } else {
-                                                "Staircase Group Invite QR"
-                                            }),
-                                    ),
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.muted)
+                                    .child("Protocol"),
                             )
-                        })
-                        .child(
-                            div()
-                                .w_full()
-                                .rounded_lg()
-                                .bg(p.sunken)
-                                .border_1()
-                                .border_color(p.line)
-                                .overflow_hidden()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .px_3()
-                                        .py_2()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .border_b_1()
-                                        .border_color(p.line)
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(p.muted)
-                                                .child("Protocol"),
-                                        )
-                                        .child(
-                                            Badge::new("OpenMLS 0.8.1 (RFC 9420) · NIP-59")
-                                                .variant(BadgeVariant::Success),
-                                        ),
-                                )
-                                .child(kv_row(
-                                    "Topology",
-                                    if rdirect {
-                                        "2-Party Direct Message".to_owned()
-                                    } else {
-                                        "Coordinator Group Channel (3+ members)".to_owned()
-                                    },
-                                    &p,
-                                ))
-                                .child(kv_row(
-                                    "Active Leaves",
-                                    format!("{rmembers} verified participants"),
-                                    &p,
-                                ))
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .px_3()
-                                        .py_2()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_3()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(p.muted)
-                                                .child("Room ID"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(p.text)
-                                                .truncate()
-                                                .child(short_id(&rid)),
-                                        ),
-                                ),
-                        )
-                        .when(!rid.is_empty(), |d| {
-                            d.child(
+                            .child(
+                                Badge::new("OpenMLS 0.8.1 (RFC 9420) · NIP-59")
+                                    .variant(BadgeVariant::Success),
+                            ),
+                    )
+                    .child(kv_row(
+                        "Topology",
+                        if rdirect {
+                            "2-Party Direct Message".to_owned()
+                        } else {
+                            "Coordinator Group Channel (3+ members)".to_owned()
+                        },
+                        &p,
+                    ))
+                    .child(kv_row(
+                        "Active Leaves",
+                        format!("{rmembers} verified participants"),
+                        &p,
+                    ))
+                    .child(
+                        div()
+                            .w_full()
+                            .px_3()
+                            .py_2()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
                                 div()
-                                    .w_full()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div().flex_1().child(
-                                            Button::new("sec-modal-copy-link", "Copy Staircase Invite Link")
-                                                .size(ButtonSize::Sm)
-                                                .variant(ButtonVariant::Default)
-                                                .icon(Lucide::Link)
-                                                .full_width(true)
-                                                .on_click(move |_, _, cx| {
-                                                    st_l.update(cx, |s, cx| {
-                                                        s.copy_staircase_invite(rl.clone(), true, cx);
-                                                    });
-                                                }),
-                                        ),
-                                    )
-                                    .child(
-                                        div().flex_1().child(
-                                            Button::new("sec-modal-copy-code", "Copy cordn1 Code")
-                                                .size(ButtonSize::Sm)
-                                                .variant(ButtonVariant::Secondary)
-                                                .icon(Lucide::Copy)
-                                                .full_width(true)
-                                                .on_click(move |_, _, cx| {
-                                                    st_c.update(cx, |s, cx| {
-                                                        s.copy_staircase_invite(rc.clone(), false, cx);
-                                                    });
-                                                }),
-                                        ),
-                                    ),
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.muted)
+                                    .child("Room ID"),
                             )
-                        })
-                })
-                .into_any_element(),
-        );
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text)
+                                    .truncate()
+                                    .child(short_id(&rid)),
+                            ),
+                    ),
+            );
+
+        if !rid.is_empty() {
+            sec_modal = sec_modal.footer(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div().flex_1().child(
+                            Button::new("sec-modal-copy-link", "Copy Staircase Invite Link")
+                                .size(ButtonSize::Sm)
+                                .variant(ButtonVariant::Default)
+                                .icon(Lucide::Link)
+                                .full_width(true)
+                                .on_click(move |_, _, cx| {
+                                    st_cp_link.update(cx, |s, cx| {
+                                        s.copy_staircase_invite(rid_link.clone(), true, cx);
+                                    });
+                                }),
+                        ),
+                    )
+                    .child(
+                        div().flex_1().child(
+                            Button::new("sec-modal-copy-code", "Copy cordn1 Code")
+                                .size(ButtonSize::Sm)
+                                .variant(ButtonVariant::Secondary)
+                                .icon(Lucide::Copy)
+                                .full_width(true)
+                                .on_click(move |_, _, cx| {
+                                    st_cp_code.update(cx, |s, cx| {
+                                        s.copy_staircase_invite(rid_code.clone(), false, cx);
+                                    });
+                                }),
+                        ),
+                    ),
+            );
+        }
+
+        nodes.push(sec_modal.into_any_element());
     }
 
     // 2. Unified Staircase Join / Create Group / New DM / Add Coordinator Dialog
@@ -762,8 +683,9 @@ pub fn render_dialogs(
                             .children(contacts.into_iter().take(6).enumerate().map(|(cix, c)| {
                                 let st_dm = store.clone();
                                 let pk = c.id.clone();
-                                div()
-                                    .id(SharedString::from(format!("dlg-dm-c-{cix}")))
+                                Pressable::new(SharedString::from(format!("dlg-dm-c-{cix}")))
+                                    .role(Role::Button)
+                                    .aria_label(c.name.clone())
                                     .w_full()
                                     .px_2()
                                     .py_1()
@@ -772,8 +694,7 @@ pub fn render_dialogs(
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .hover(move |st| st.bg(p.hover))
-                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                    .on_click(move |_, _, cx| {
                                         st_dm.update(cx, |s, cx| {
                                             s.staircase_cmd(
                                                 StaircaseCommand::StartDm {
@@ -812,7 +733,7 @@ pub fn render_dialogs(
                 .child(
                     Input::new("dlg-coord-pk")
                         .state(&ac_pk)
-                        .placeholder("Coordinator npub1... or hex pubkey"),
+                        .placeholder("cordn1…, nprofile1…, npub1…, hex, or invite URL"),
                 )
                 .child(
                     Input::new("dlg-coord-label")
@@ -901,17 +822,32 @@ pub fn render_dialogs(
                                 st.new_dm_pubkey_input.update(cx, |i, cx| i.set_content("", cx));
                             }
                             JoinTab::AddCoordinator => {
-                                let pubkey =
+                                let raw_input =
                                     st.add_coord_pubkey_input.read(cx).content.trim().to_owned();
-                                let label =
+                                let manual_label =
                                     st.add_coord_label_input.read(cx).content.trim().to_owned();
                                 let relay =
                                     st.add_coord_relay_input.read(cx).content.trim().to_owned();
-                                if pubkey.is_empty() {
-                                    toast_error("Enter a coordinator pubkey", None::<&str>, cx);
+                                let Some((pubkey, mut relays, parsed_label)) =
+                                    umbra_core::umbra_staircase::links::parse_coordinator_target(
+                                        &raw_input,
+                                    )
+                                else {
+                                    toast_error(
+                                        "Enter a valid coordinator cordn1, nprofile1, npub1, hex, or invite URL",
+                                        None::<&str>,
+                                        cx,
+                                    );
                                     return;
+                                };
+                                if !relay.is_empty() && !relays.iter().any(|r| r == &relay) {
+                                    relays.push(relay);
                                 }
-                                let relays = if relay.is_empty() { vec![] } else { vec![relay] };
+                                let label = if manual_label.is_empty() {
+                                    parsed_label.unwrap_or_default()
+                                } else {
+                                    manual_label
+                                };
                                 st.staircase_cmd(
                                     StaircaseCommand::AddCoordinator {
                                         pubkey,
@@ -1238,8 +1174,15 @@ pub fn render_dialogs(
                                             .children(targets.into_iter().enumerate().map(
                                                 |(tix, (tid, tname, chosen))| {
                                                     let st_ch = store.clone();
-                                                    div()
-                                                        .id(SharedString::from(format!("fwd-tgt-{tix}")))
+                                                    Pressable::new(SharedString::from(format!("fwd-tgt-{tix}")))
+                                                        .role(Role::ListBoxOption)
+                                                        .aria_label(tname.clone())
+                                                        .selected(chosen)
+                                                        .state_style(
+                                                            StateStyle::new().selected(|s| {
+                                                                s.bg(p.accent_soft)
+                                                            }),
+                                                        )
                                                         .w_full()
                                                         .px_2()
                                                         .py_1p5()
@@ -1252,19 +1195,16 @@ pub fn render_dialogs(
                                                         .flex()
                                                         .items_center()
                                                         .justify_between()
-                                                        .on_mouse_down(
-                                                            MouseButton::Left,
-                                                            move |_, _, cx| {
-                                                                st_ch.update(cx, |s, cx| {
-                                                                    s.dispatch(
-                                                                        Action::ChooseForward(
-                                                                            tid.clone(),
-                                                                        ),
-                                                                        cx,
-                                                                    );
-                                                                });
-                                                            },
-                                                        )
+                                                        .on_click(move |_, _, cx| {
+                                                            st_ch.update(cx, |s, cx| {
+                                                                s.dispatch(
+                                                                    Action::ChooseForward(
+                                                                        tid.clone(),
+                                                                    ),
+                                                                    cx,
+                                                                );
+                                                            });
+                                                        })
                                                         .child(
                                                             div()
                                                                 .text_xs()

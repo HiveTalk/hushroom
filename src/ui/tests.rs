@@ -1148,6 +1148,122 @@ fn responsive_shell_and_inspector_breakpoints_follow_kit_rules() {
     assert!(!should_show_inline_inspector(1280.0, true, false));
 }
 
+#[test]
+fn style_profile_persists_all_variants_and_defaults_on_legacy_json() {
+    use kit::StyleProfile;
+
+    let legacy_json = r#"{"theme":"bonfire","zoom":110.0,"members_hidden":true}"#;
+    let legacy: Layout = serde_json::from_str(legacy_json).expect("parse legacy layout json");
+    assert_eq!(legacy.style_profile, StyleProfile::Crisp);
+    assert_eq!(legacy.theme.as_deref(), Some("bonfire"));
+    assert_eq!(legacy.zoom_pct(), 110.0);
+
+    for &profile in &StyleProfile::ALL {
+        let mut layout = Layout::default();
+        layout.style_profile = profile;
+        let json = serde_json::to_string(&layout).expect("serialize layout with style_profile");
+        let decoded: Layout =
+            serde_json::from_str(&json).expect("deserialize layout with style_profile");
+        assert_eq!(decoded.style_profile, profile);
+    }
+}
+
+#[test]
+fn style_profile_applies_to_anthos_theme_while_preserving_umbra_surface_tokens() {
+    use kit::StyleProfile;
+    use gpui::px;
+
+    for &profile in &StyleProfile::ALL {
+        let mut yap_layout = Layout::default();
+        yap_layout.theme = Some("yap".to_owned());
+        yap_layout.use_anthos_palette = false;
+        yap_layout.radius_preset = RadiusChoice::Default;
+        yap_layout.style_profile = profile;
+
+        let (pal, anthos_theme, _) = theme::resolve_layout_themes(&yap_layout);
+        assert_eq!(anthos_theme.profile, profile);
+        assert_eq!(anthos_theme.background, pal.chat);
+        assert_eq!(anthos_theme.card, pal.raised);
+        assert_eq!(anthos_theme.popover, pal.panel);
+        assert_eq!(anthos_theme.sidebar, pal.sidebar);
+        assert!(anthos_theme.is_dark);
+        assert!((anthos_theme.input.a - 0.16).abs() < 1e-4);
+
+        let expected_border_a =
+            (anthos_theme.border.a * profile.border_alpha_scale()).clamp(0.0, 1.0);
+        assert!((anthos_theme.effective_border().a - expected_border_a).abs() < 1e-4);
+
+        let scaled_md = f32::from(anthos_theme.control_radius(anthos_theme.radius_md()));
+        let expected_md = f32::from(anthos_theme.radius_md()) * profile.radius_scale();
+        assert!((scaled_md - expected_md).abs() < 1e-3);
+
+        if profile == StyleProfile::Glass {
+            assert!(anthos_theme.card_surface_bg().a < 0.8);
+        } else {
+            assert_eq!(anthos_theme.card_surface_bg(), anthos_theme.card);
+        }
+
+        let mut anthos_layout = Layout::default();
+        anthos_layout.use_anthos_palette = true;
+        anthos_layout.anthos_base = AnthosBaseChoice::TokyoNight;
+        anthos_layout.anthos_dark_mode = Some(true);
+        anthos_layout.radius_preset = RadiusChoice::Sharp;
+        anthos_layout.style_profile = profile;
+        let (_, tn_theme, _) = theme::resolve_layout_themes(&anthos_layout);
+        assert_eq!(tn_theme.profile, profile);
+        assert_eq!(tn_theme.control_radius(px(8.0)), px(0.0));
+    }
+}
+
+#[test]
+fn wcag_contrast_invariants_hold_across_built_in_and_anthos_themes() {
+    use kit::wcag_contrast;
+
+    for bt in theme::BUILT_IN {
+        let text_ratio = wcag_contrast(bt.palette.text, bt.palette.chat);
+        assert!(
+            text_ratio >= 4.5,
+            "Built-in theme '{}' text/chat contrast {:.2} below WCAG AA 4.5",
+            bt.id,
+            text_ratio
+        );
+        let accent_ink_ratio = wcag_contrast(bt.palette.on_accent, bt.palette.accent);
+        assert!(
+            accent_ink_ratio >= 3.0,
+            "Built-in theme '{}' on_accent/accent contrast {:.2} below WCAG 3.0",
+            bt.id,
+            accent_ink_ratio
+        );
+    }
+
+    for &choice in &AnthosBaseChoice::ALL {
+        for dark in [true, false] {
+            let mut layout = Layout::default();
+            layout.use_anthos_palette = true;
+            layout.anthos_base = choice;
+            layout.anthos_dark_mode = Some(dark);
+            let (pal, anthos_theme, name) = theme::resolve_layout_themes(&layout);
+
+            let fg_ratio = wcag_contrast(anthos_theme.foreground, anthos_theme.background);
+            assert!(
+                fg_ratio >= 4.5,
+                "Anthos theme '{}' fg/bg contrast {:.2} below WCAG AA 4.5",
+                name,
+                fg_ratio
+            );
+            let primary_ratio =
+                wcag_contrast(anthos_theme.primary_foreground, anthos_theme.primary);
+            assert!(
+                primary_ratio >= 3.0,
+                "Anthos theme '{}' primary ink contrast {:.2} below WCAG 3.0",
+                name,
+                primary_ratio
+            );
+            assert!((wcag_contrast(pal.text, pal.chat) - fg_ratio).abs() < 1e-3);
+        }
+    }
+}
+
 
 
 

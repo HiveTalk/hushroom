@@ -2726,6 +2726,18 @@ impl UmbraStore {
         cx.notify();
     }
 
+    pub fn set_style_profile(
+        &mut self,
+        profile: kit::StyleProfile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.layout.style_profile = profile;
+        self.apply_theme_globals(window, cx);
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
     pub fn set_density(&mut self, density: MessageDensity, cx: &mut Context<Self>) {
         self.layout.message_density = density;
         self.schedule_save_layout(cx);

@@ -7,17 +7,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+use kit::base::StateStyle;
 use kit::core::{ActiveTheme, motion};
 use kit::icons::{Icon, Lucide};
 use kit::primitives::{Align, ControlSize, DragAxis, PointerDrag, Side, Sizable};
 use kit::scroll::SmoothScrollViewport;
 use kit::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ContextMenu, DropdownMenu,
-    DropdownMenuItem, Popover, SegmentItem, SegmentedControl, Slider, Switch,
+    DropdownMenuItem, Popover, Pressable, SegmentItem, SegmentedControl, Slider, Switch, Text,
 };
 use gpui::{
     App, AvailableSpace, Bounds, ContentMask, Context, Entity, FontWeight, Hsla, MouseButton,
-    Render, RenderImage, SharedString, Window, canvas, div, fill, hsla, linear_color_stop,
+    Render, RenderImage, Role, SharedString, Window, canvas, div, fill, hsla, linear_color_stop,
     linear_gradient, point, prelude::*, px, relative, size, svg,
 };
 use umbra_core::{
@@ -514,26 +515,30 @@ pub fn render_full_call_stage_view(
                             .py_0p5()
                             .rounded_sm()
                             .bg(p.live.opacity(0.14))
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.live)
                             .flex_shrink_0()
-                            .child(timer_str),
+                            .child(
+                                Text::metric(timer_str)
+                                    .text_size(px(12.0))
+                                    .weight(FontWeight::SEMIBOLD)
+                                    .color(p.live),
+                            ),
                     )
                 })
                 .when(room.encrypted || voice_state.end_to_end, |d| {
                     d.child(attach_tooltip(
                         div()
-                            .id("stage-hdr-e2ee-btn")
-                            .p_1()
-                            .rounded_sm()
-                            .hover(move |st| st.bg(p.hover))
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                st_sec.update(cx, |s, cx| s.open_security_modal(cx));
-                            })
-                            .child(Icon::new(Lucide::Shield).size(px(13.0)).color(p.live)),
+                            .id("stage-hdr-e2ee-btn-wrap")
+                            .child(
+                                Pressable::new("stage-hdr-e2ee-btn")
+                                    .role(Role::Button)
+                                    .aria_label("End-to-End Encrypted (OpenMLS)")
+                                    .p_1()
+                                    .rounded_sm()
+                                    .on_click(move |_, _, cx| {
+                                        st_sec.update(cx, |s, cx| s.open_security_modal(cx));
+                                    })
+                                    .child(Icon::new(Lucide::Shield).size(px(13.0)).color(p.live)),
+                            ),
                         "stage-hdr-e2ee-tip",
                         "End-to-End Encrypted (OpenMLS)",
                     ))
@@ -547,46 +552,57 @@ pub fn render_full_call_stage_view(
                 .gap_1p5()
                 .child(attach_tooltip(
                     div()
-                        .id("stage-hdr-nonvideo-btn")
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .bg(if !show_non_video {
-                            p.accent_soft
-                        } else {
-                            p.raised
-                        })
-                        .border_1()
-                        .border_color(if !show_non_video { p.accent } else { p.line })
-                        .hover(move |st| st.bg(p.hover))
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            st_filter.update(cx, |s, cx| {
-                                let next = !s.layout.effective_show_non_video_participants();
-                                s.layout.show_non_video_participants = Some(next);
-                                s.schedule_save_layout(cx);
-                                cx.notify();
-                            });
-                        })
+                        .id("stage-hdr-nonvideo-btn-wrap")
                         .child(
-                            Icon::new(if show_non_video {
-                                Lucide::Users
-                            } else {
-                                Lucide::EyeOff
-                            })
-                            .size(px(13.5))
-                            .color(if !show_non_video { p.accent } else { p.secondary }),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if !show_non_video { p.accent } else { p.text })
-                                .child(participant_count.to_string()),
+                            Pressable::new("stage-hdr-nonvideo-btn")
+                                .role(Role::Button)
+                                .aria_label(if show_non_video {
+                                    "Hide Non-Video Participants"
+                                } else {
+                                    "Show All Participants"
+                                })
+                                .selected(!show_non_video)
+                                .state_style(
+                                    StateStyle::new().selected(|s| {
+                                        s.bg(p.accent_soft).border_color(p.accent)
+                                    }),
+                                )
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(if !show_non_video {
+                                    p.accent_soft
+                                } else {
+                                    p.raised
+                                })
+                                .border_1()
+                                .border_color(if !show_non_video { p.accent } else { p.line })
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .on_click(move |_, _, cx| {
+                                    st_filter.update(cx, |s, cx| {
+                                        let next = !s.layout.effective_show_non_video_participants();
+                                        s.layout.show_non_video_participants = Some(next);
+                                        s.schedule_save_layout(cx);
+                                        cx.notify();
+                                    });
+                                })
+                                .child(
+                                    Icon::new(if show_non_video {
+                                        Lucide::Users
+                                    } else {
+                                        Lucide::EyeOff
+                                    })
+                                    .size(px(13.5))
+                                    .color(if !show_non_video { p.accent } else { p.secondary }),
+                                )
+                                .child(
+                                    Text::metric(participant_count.to_string())
+                                        .text_size(px(12.0))
+                                        .weight(FontWeight::SEMIBOLD)
+                                        .color(if !show_non_video { p.accent } else { p.text }),
+                                ),
                         ),
                     "stage-hdr-nonvideo-tip",
                     if show_non_video {
@@ -1036,8 +1052,20 @@ pub fn render_in_room_call_stage(
                         .child(phase_label),
                 )
                 .child(
-                    Badge::mono(elapsed)
-                        .variant(BadgeVariant::Secondary),
+                    div()
+                        .px_1p5()
+                        .py(px(1.5))
+                        .rounded(theme.radius_sm())
+                        .bg(theme.surface_sunken())
+                        .border_1()
+                        .border_color(theme.border)
+                        .flex_shrink_0()
+                        .child(
+                            Text::metric(elapsed)
+                                .text_size(px(11.0))
+                                .weight(FontWeight::MEDIUM)
+                                .color(theme.muted_foreground),
+                        ),
                 )
                 .when(voice_state.end_to_end, |d| {
                     d.child(Badge::new("OpenMLS E2EE").variant(BadgeVariant::Success))
@@ -1905,11 +1933,6 @@ fn render_stage_tile(
                     } else {
                         p.raised
                     };
-                    let btn_hover = if is_dark {
-                        hsla(225.0 / 360.0, 0.08, 0.29, 1.0)
-                    } else {
-                        p.hover
-                    };
                     let btn_h = if is_thumb { 26.0 } else { 32.0 };
                     let btn_fg = if is_dark { gpui::white() } else { p.text };
 
@@ -1920,80 +1943,85 @@ fn render_stage_tile(
                             .justify_center()
                             .gap_1p5()
                             .child(
-                                div()
-                                    .id(SharedString::from(format!(
-                                        "watch-cta-{}{}{}",
-                                        tile.participant_id,
-                                        if is_fullscreen { "-fs" } else { "" },
-                                        if is_thumb { "-th" } else { "" }
-                                    )))
-                                    .h(px(btn_h))
-                                    .px(px(if is_thumb { 10.0 } else { 14.0 }))
-                                    .rounded_md()
-                                    .bg(btn_bg)
-                                    .border_1()
-                                    .border_color(p.line.opacity(0.6))
-                                    .hover(move |st| st.bg(btn_hover))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(if is_thumb { 11.5 } else { 12.5 }))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(btn_fg)
-                                    .on_mouse_down(MouseButton::Left, move |_, win, cx| {
-                                        win.prevent_default();
-                                        cx.stop_propagation();
-                                        st_w_single.update(cx, |s, cx| {
-                                            let focus_stage = !already_watching_any
-                                                || s.call_focused_tile.is_some();
-                                            s.watch_single_stream(
-                                                &scr_key_single,
-                                                &wpid_single,
-                                                is_local_tile,
-                                                focus_stage,
-                                                cx,
-                                            );
-                                        });
-                                    })
-                                    .child(label),
+                                Pressable::new(SharedString::from(format!(
+                                    "watch-cta-{}{}{}",
+                                    tile.participant_id,
+                                    if is_fullscreen { "-fs" } else { "" },
+                                    if is_thumb { "-th" } else { "" }
+                                )))
+                                .role(Role::Button)
+                                .aria_label(label)
+                                .h(px(btn_h))
+                                .px(px(if is_thumb { 10.0 } else { 14.0 }))
+                                .rounded_md()
+                                .bg(btn_bg)
+                                .border_1()
+                                .border_color(p.line.opacity(0.6))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(if is_thumb { 11.5 } else { 12.5 }))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(btn_fg)
+                                .on_click(move |_, _, cx| {
+                                    st_w_single.update(cx, |s, cx| {
+                                        let focus_stage = !already_watching_any
+                                            || s.call_focused_tile.is_some();
+                                        s.watch_single_stream(
+                                            &scr_key_single,
+                                            &wpid_single,
+                                            is_local_tile,
+                                            focus_stage,
+                                            cx,
+                                        );
+                                    });
+                                })
+                                .child(label),
                             )
                             .when(already_watching_any, |dd| {
                                 let icon_sz = if is_thumb { 14.5 } else { 16.0 };
                                 dd.child(attach_tooltip(
                                     div()
                                         .id(SharedString::from(format!(
-                                            "watch-multi-cta-{}{}{}",
+                                            "watch-multi-cta-wrap-{}{}{}",
                                             tile.participant_id,
                                             if is_fullscreen { "-fs" } else { "" },
                                             if is_thumb { "-th" } else { "" }
                                         )))
-                                        .w(px(btn_h))
-                                        .h(px(btn_h))
-                                        .rounded_md()
-                                        .bg(btn_bg)
-                                        .border_1()
-                                        .border_color(p.line.opacity(0.6))
-                                        .hover(move |st| st.bg(btn_hover))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .on_mouse_down(MouseButton::Left, move |_, win, cx| {
-                                            win.prevent_default();
-                                            cx.stop_propagation();
-                                            st_w_multi.update(cx, |s, cx| {
-                                                s.watch_additional_stream(
-                                                    &scr_key_multi,
-                                                    &wpid_multi,
-                                                    is_local_tile,
-                                                    cx,
-                                                );
-                                            });
-                                        })
                                         .child(
-                                            svg()
-                                                .path("yapfast/eye-plus.svg")
-                                                .size(px(icon_sz))
-                                                .text_color(btn_fg),
+                                            Pressable::new(SharedString::from(format!(
+                                                "watch-multi-cta-{}{}{}",
+                                                tile.participant_id,
+                                                if is_fullscreen { "-fs" } else { "" },
+                                                if is_thumb { "-th" } else { "" }
+                                            )))
+                                            .role(Role::Button)
+                                            .aria_label("Start watching multiple streams")
+                                            .w(px(btn_h))
+                                            .h(px(btn_h))
+                                            .rounded_md()
+                                            .bg(btn_bg)
+                                            .border_1()
+                                            .border_color(p.line.opacity(0.6))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .on_click(move |_, _, cx| {
+                                                st_w_multi.update(cx, |s, cx| {
+                                                    s.watch_additional_stream(
+                                                        &scr_key_multi,
+                                                        &wpid_multi,
+                                                        is_local_tile,
+                                                        cx,
+                                                    );
+                                                });
+                                            })
+                                            .child(
+                                                svg()
+                                                    .path("yapfast/eye-plus.svg")
+                                                    .size(px(icon_sz))
+                                                    .text_color(btn_fg),
+                                            ),
                                         ),
                                     SharedString::from(format!(
                                         "tip-watch-multi-{}{}{}",
@@ -3020,8 +3048,13 @@ pub fn build_share_menu_content(
     let make_src_row = |ix: usize, title: String, is_window: bool| {
         let active = ix == selected_idx;
         let st_pick = store.clone();
-        div()
-            .id(SharedString::from(format!("share-src-row-{ix}")))
+        Pressable::new(SharedString::from(format!("share-src-row-{ix}")))
+            .role(Role::ListBoxOption)
+            .aria_label(title.clone())
+            .selected(active)
+            .state_style(
+                StateStyle::new().selected(|s| s.bg(p.accent_soft).border_color(p.accent)),
+            )
             .w_full()
             .px_2p5()
             .py_1p5()
@@ -3029,13 +3062,10 @@ pub fn build_share_menu_content(
             .bg(if active { p.accent_soft } else { p.panel })
             .border_1()
             .border_color(if active { p.accent } else { p.line })
-            .hover(|st| st.bg(p.hover))
             .flex()
             .items_center()
             .gap_2()
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
+            .on_click(move |_, _, cx| {
                 st_pick.update(cx, |s, cx| {
                     s.share_selected_idx = ix;
                     cx.notify();
@@ -3315,7 +3345,22 @@ pub fn build_call_link_card_content(
                                 .child(qual_label),
                         ),
                 )
-                .child(Badge::mono(elapsed).variant(BadgeVariant::Secondary)),
+                .child(
+                    div()
+                        .px_1p5()
+                        .py(px(1.5))
+                        .rounded_sm()
+                        .bg(p.sunken)
+                        .border_1()
+                        .border_color(p.line)
+                        .flex_shrink_0()
+                        .child(
+                            Text::metric(elapsed)
+                                .text_size(px(11.0))
+                                .weight(FontWeight::MEDIUM)
+                                .color(p.muted),
+                        ),
+                ),
         )
         .child(
             div()
@@ -3335,10 +3380,10 @@ pub fn build_call_link_card_content(
                         .flex_col()
                         .child(div().text_size(px(10.5)).text_color(p.muted).child("Latency"))
                         .child(
-                            div()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(p.text)
-                                .child(format!("{last_ping} ms")),
+                            Text::metric(format!("{last_ping} ms"))
+                                .text_size(px(12.0))
+                                .weight(FontWeight::BOLD)
+                                .color(p.text),
                         ),
                 )
                 .child(
@@ -3347,10 +3392,10 @@ pub fn build_call_link_card_content(
                         .flex_col()
                         .child(div().text_size(px(10.5)).text_color(p.muted).child("Packet Loss"))
                         .child(
-                            div()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(p.text)
-                                .child(format!("{loss_pct:.1}%")),
+                            Text::metric(format!("{loss_pct:.1}%"))
+                                .text_size(px(12.0))
+                                .weight(FontWeight::BOLD)
+                                .color(p.text),
                         ),
                 )
                 .child(
@@ -3536,7 +3581,22 @@ pub fn render_fullscreen_call_portal(
                                 .text_color(gpui::white())
                                 .child(voice_state.name.clone()),
                         )
-                        .child(Badge::mono(elapsed).variant(BadgeVariant::Secondary))
+                        .child(
+                            div()
+                                .px_1p5()
+                                .py(px(1.5))
+                                .rounded(theme.radius_sm())
+                                .bg(theme.surface_sunken())
+                                .border_1()
+                                .border_color(theme.border)
+                                .flex_shrink_0()
+                                .child(
+                                    Text::metric(elapsed)
+                                        .text_size(px(11.0))
+                                        .weight(FontWeight::MEDIUM)
+                                        .color(theme.muted_foreground),
+                                ),
+                        )
                         .child(Badge::new("OpenMLS E2EE").variant(BadgeVariant::Success)),
                 )
                 .child(
@@ -3901,11 +3961,10 @@ pub fn render_stream_pip(
                         .gap_1()
                         .child(Icon::new(Lucide::Eye).size(px(13.5)).color(gpui::white()))
                         .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(gpui::white())
-                                .child(viewer_count.to_string()),
+                            Text::metric(viewer_count.to_string())
+                                .text_size(px(12.0))
+                                .weight(FontWeight::SEMIBOLD)
+                                .color(gpui::white()),
                         ),
                     "tip-pip-viewers",
                     "Participants in call",
@@ -4151,11 +4210,10 @@ impl Render for StreamPopoutView {
                                     }),
                             )
                             .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(p.live)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(elapsed),
+                                Text::metric(elapsed)
+                                    .text_size(px(12.0))
+                                    .weight(FontWeight::SEMIBOLD)
+                                    .color(p.live),
                             ),
                     )
                     .child(
