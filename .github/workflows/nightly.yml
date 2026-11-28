@@ -26,8 +26,12 @@ jobs:
       - id: version
         run: |
           current=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
-          IFS=. read -r major minor _ <<< "${current%%-*}"
-          ver="$major.$((minor + 1)).0-nightly.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER"
+          IFS=. read -r major minor patch <<< "${current%%-*}"
+          if [ "$major" = "0" ] && [ "$minor" = "0" ]; then
+            ver="0.0.$((patch + 1))-nightly.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER"
+          else
+            ver="$major.$((minor + 1)).0-nightly.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER"
+          fi
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "tag=v$ver" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -68,10 +72,15 @@ jobs:
           python3 -c '
           import pathlib, re, sys
           ver = sys.argv[1]
-          p = pathlib.Path("Cargo.toml")
-          txt = p.read_text(encoding="utf-8")
-          new = re.sub(r"(?m)^version = \"[^\"]+\"", f"version = \"{ver}\"", txt, count=1)
-          p.write_text(new, encoding="utf-8", newline="\n")
+          for fname, pat, repl in [
+              ("Cargo.toml", r"(?m)^version = \"[^\"]+\"", f"version = \"{ver}\""),
+              ("Cargo.lock", r"(?m)(^name = \"umbra\"\r?\nversion = \")[^\"]+(\")", rf"\g<1>{ver}\g<2>"),
+          ]:
+              p = pathlib.Path(fname)
+              if p.exists():
+                  txt = p.read_text(encoding="utf-8")
+                  new = re.sub(pat, repl, txt, count=1)
+                  p.write_text(new, encoding="utf-8", newline="\n")
           ' "${{ needs.version.outputs.version }}"
 
       - name: Install Linux dependencies

@@ -10638,7 +10638,7 @@ dependencies = [
 
 [[package]]
 name = "umbra"
-version = "0.4.1"
+version = "0.0.1"
 dependencies = [
  "anthos-chess",
  "anthos-kit",

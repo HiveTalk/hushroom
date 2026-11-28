@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build & publish (e.g. v0.4.1)"
+        description: "Release tag to build & publish (e.g. v0.0.1)"
         required: true
-        default: "v0.4.1"
+        default: "v0.0.1"
 
 permissions:
   contents: write
@@ -91,10 +91,15 @@ jobs:
           python3 -c '
           import pathlib, re, sys
           ver = sys.argv[1]
-          p = pathlib.Path("Cargo.toml")
-          txt = p.read_text(encoding="utf-8")
-          new = re.sub(r"(?m)^version = \"[^\"]+\"", f"version = \"{ver}\"", txt, count=1)
-          p.write_text(new, encoding="utf-8", newline="\n")
+          for fname, pat, repl in [
+              ("Cargo.toml", r"(?m)^version = \"[^\"]+\"", f"version = \"{ver}\""),
+              ("Cargo.lock", r"(?m)(^name = \"umbra\"\r?\nversion = \")[^\"]+(\")", rf"\g<1>{ver}\g<2>"),
+          ]:
+              p = pathlib.Path(fname)
+              if p.exists():
+                  txt = p.read_text(encoding="utf-8")
+                  new = re.sub(pat, repl, txt, count=1)
+                  p.write_text(new, encoding="utf-8", newline="\n")
           ' "${{ needs.prepare.outputs.version }}"
 
       - name: Install Linux dependencies
