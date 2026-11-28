@@ -23,8 +23,9 @@ if ($dirty) {
     exit 1
 }
 
-git rev-parse --verify "refs/tags/$Tag" *> $null
-if ($LASTEXITCODE -eq 0) {
+$existingTag = git tag -l $Tag
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($existingTag) {
     Write-Error "Tag $Tag already exists locally."
     exit 1
 }
