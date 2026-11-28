@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$Version,
-    [switch]$NoPush
+    [switch]$NoPush,
+    [switch]$Force
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,8 +27,13 @@ if ($dirty) {
 $existingTag = git tag -l $Tag
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($existingTag) {
-    Write-Error "Tag $Tag already exists locally."
-    exit 1
+    if ($Force) {
+        git tag -d $Tag
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } else {
+        Write-Error "Tag $Tag already exists locally (pass -Force to replace it)."
+        exit 1
+    }
 }
 
 $staged = @()
@@ -119,6 +125,14 @@ Write-Host "Created tag $Tag in $RepoRoot"
 if (-not $NoPush) {
     git push origin main
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($Force) {
+        $remoteTag = git ls-remote --tags origin "refs/tags/$Tag"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ($remoteTag) {
+            git push origin ":refs/tags/$Tag"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+    }
     git push origin $Tag
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Write-Host "Pushed main and $Tag to origin — GitHub Actions Release workflow will publish binaries."
