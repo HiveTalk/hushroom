@@ -60,6 +60,10 @@ fn build_voice_shims() {
             .flag("-Wno-nullability-completeness")
             .warnings(true);
         use_clang_cl(&mut camera);
+        if target_os == "windows" {
+            // GitHub Actions windows-latest pairs VS 18 MSVC STL (14.52+) with LLVM 20 clang-cl.
+            camera.define("_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", None);
+        }
         // The toolchain sets its own hardening mode.
         for (key, value) in webrtc_sys_build::webrtc_defines() {
             if key != "_LIBCPP_HARDENING_MODE" {
