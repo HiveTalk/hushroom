@@ -11,10 +11,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anthos_base::{Root, open_root_window};
-use anthos_scroll::SmoothScrollState;
-use anthos_text::InputState;
-use anthos_ui::{toast_error, toast_info, toast_success};
+use kit::base::{Root, open_root_window};
+use kit::scroll::SmoothScrollState;
+use kit::text::InputState;
+use kit::ui::{toast_error, toast_info, toast_success};
 use gpui::{
     App, AppContext, Bounds, Context, Entity, RenderImage, SharedString, Size, Task,
     TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, px,
@@ -196,8 +196,8 @@ impl SettingsSection {
         }
     }
 
-    pub fn icon(self) -> anthos_icons::Lucide {
-        use anthos_icons::Lucide;
+    pub fn icon(self) -> kit::icons::Lucide {
+        use kit::icons::Lucide;
         match self {
             Self::Account => Lucide::User,
             Self::Coordinators => Lucide::Server,
@@ -2317,7 +2317,13 @@ impl UmbraStore {
         window.set_rem_size(px(16.0 * self.layout.zoom_pct() / 100.0));
     }
 
-    pub fn toggle_sidebar(&mut self, _window: &Window, cx: &mut Context<Self>) {
+    pub fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let vp = kit::base::resolve_viewport(window, cx);
+        if crate::ui::views::common::is_compact_shell_width(vp.width_px) {
+            self.mobile_drawer_open = !self.mobile_drawer_open;
+            cx.notify();
+            return;
+        }
         self.sidebar_open = !self.sidebar_open;
         self.layout.sidebar_collapsed = !self.sidebar_open;
         self.mobile_drawer_open = false;

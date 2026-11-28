@@ -2,7 +2,7 @@
 //! full 12-palette Anthos Handbook `BaseColor` integration (Light & Dark), and GPUI
 //! `Theme` + `GlobalAppSettings` + `UmbraPalette` global synchronization.
 
-use anthos_core::{
+use kit::core::{
     Appearance, BaseColor, GlobalAppSettings, RadiusPreset, Theme as AnthosTheme, ThemeMode,
 };
 use gpui::{App, Global, Hsla, SharedString, rgb, rgba};
@@ -678,7 +678,7 @@ impl UmbraPalette {
         }
     }
 
-    /// Synthesizes a 4-tier [`UmbraPalette`] directly from an [`anthos_core::Theme`]
+    /// Synthesizes a 4-tier [`UmbraPalette`] directly from an [`kit::core::Theme`]
     /// so every Anthos Handbook `BaseColor` palette (in both Light and Dark appearances)
     /// drives Yapfast's rail, sidebar, timeline, and composer with 100% token fidelity.
     pub fn from_anthos_theme(t: &AnthosTheme) -> Self {
@@ -848,7 +848,7 @@ pub fn next_custom_id(custom: &[CustomTheme]) -> String {
     format!("custom:{}", max + 1)
 }
 
-/// Converts a [`UmbraPalette`] into an [`anthos_core::Theme`] so every Anthos
+/// Converts a [`UmbraPalette`] into an [`kit::core::Theme`] so every Anthos
 /// Handbook component automatically renders inside Yapfast's chosen color palette.
 pub fn to_anthos_theme(
     p: &UmbraPalette,

@@ -4,9 +4,9 @@
 //! LiveKit E2EE Voice & Video Call stage (supporting VOIP + camera video in the same call),
 //! history pagination, unread banner, exact row-measured Jump-to-Message gliding, and Jump-to-Present pill.
 
-use anthos_icons::{Icon, Lucide};
-use anthos_scroll::SmoothScrollViewport;
-use anthos_ui::{Button, ButtonSize, ButtonVariant};
+use kit::icons::{Icon, Lucide};
+use kit::scroll::SmoothScrollViewport;
+use kit::ui::{Button, ButtonSize, ButtonVariant};
 use gpui::{
     App, Bounds, Entity, FontWeight, MouseButton, Pixels, Window, div, prelude::*, px, svg,
 };

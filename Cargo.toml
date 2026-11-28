@@ -22,18 +22,7 @@ discord = ["umbra-core/discord", "dep:qrcode"]
 desktop = [
     "dep:gpui",
     "dep:gpui_platform",
-    "dep:anthos-base",
-    "dep:anthos-core",
-    "dep:anthos-icons",
-    "dep:anthos-primitives",
-    "dep:anthos-scroll",
-    "dep:anthos-text",
-    "dep:anthos-syntax",
-    "dep:anthos-charts",
-    "dep:anthos-ui",
-    "dep:anthos-ui-ai",
-    "dep:anthos-ui-verticals",
-    "dep:anthos-desktop",
+    "dep:kit",
     "dep:anthos-chess",
     "dep:smallvec",
     "dep:tokio",
@@ -63,18 +52,7 @@ serde.workspace = true
 serde_json.workspace = true
 gpui = { path = "../../vendor/zed/crates/gpui", optional = true }
 gpui_platform = { path = "../../vendor/zed/crates/gpui_platform", features = ["font-kit", "wayland", "x11"], optional = true }
-anthos-base = { path = "../anthos/crates/anthos-base", optional = true }
-anthos-core = { path = "../anthos/crates/anthos-core", optional = true }
-anthos-icons = { path = "../anthos/crates/anthos-icons", optional = true }
-anthos-primitives = { path = "../anthos/crates/anthos-primitives", optional = true }
-anthos-scroll = { path = "../anthos/crates/anthos-scroll", optional = true }
-anthos-text = { path = "../anthos/crates/anthos-text", optional = true }
-anthos-syntax = { path = "../anthos/crates/anthos-syntax", optional = true }
-anthos-charts = { path = "../anthos/crates/anthos-charts", optional = true }
-anthos-ui = { path = "../anthos/crates/anthos-ui", optional = true }
-anthos-ui-ai = { path = "../anthos/crates/anthos-ui-ai", optional = true }
-anthos-ui-verticals = { path = "../anthos/crates/anthos-ui-verticals", optional = true }
-anthos-desktop = { path = "../anthos/crates/anthos-desktop", optional = true }
+kit = { path = "../anthos/crates/anthos-kit", package = "anthos-kit", features = ["charts", "desktop", "ui-ai", "ui-verticals"], optional = true }
 chess-core = { path = "../chess/crates/chess-core" }
 anthos-chess = { path = "../chess/crates/anthos-chess", optional = true }
 smallvec = { version = "1.6", features = ["union", "const_new"], optional = true }

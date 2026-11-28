@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use anthos_core::RadiusPreset;
+use kit::core::RadiusPreset;
 use gpui::{RenderImage, hsla};
 use image::{Frame, RgbaImage};
 use umbra_core::{
@@ -1131,6 +1131,21 @@ fn chess_umbra_room_mode_defers_wire_emit_without_double_lease_panic() {
         events[0].1,
         ChessWireMessage::Invite { ref game_id, .. } if game_id == "chess-test-umbra"
     ));
+}
+
+#[test]
+fn responsive_shell_and_inspector_breakpoints_follow_kit_rules() {
+    use crate::ui::views::common::{is_compact_shell_width, should_show_inline_inspector};
+
+    assert!(is_compact_shell_width(520.0));
+    assert!(is_compact_shell_width(759.0));
+    assert!(!is_compact_shell_width(760.0));
+
+    assert!(!should_show_inline_inspector(720.0, false, true));
+    assert!(!should_show_inline_inspector(959.0, false, true));
+    assert!(should_show_inline_inspector(960.0, false, true));
+    assert!(should_show_inline_inspector(640.0, true, true));
+    assert!(!should_show_inline_inspector(1280.0, true, false));
 }
 
 

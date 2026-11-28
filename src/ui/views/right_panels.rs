@@ -3,13 +3,14 @@
 //! - DM Profile Panel (`app.state.one_to_one() && !store.layout.profile_panel_hidden`)
 //! - Active Search Results Panel (`app.state.search_shown()`, shown only while a header search is active)
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use anthos_core::motion;
-use anthos_icons::{Icon, Lucide};
-use anthos_primitives::{DragAxis, PointerDrag, Side};
-use anthos_scroll::SmoothScrollViewport;
-use anthos_ui::{
+use kit::base::resolve_viewport;
+use kit::core::motion;
+use kit::icons::{Icon, Lucide};
+use kit::primitives::{DragAxis, PointerDrag, Side, TransitionExt};
+use kit::scroll::SmoothScrollViewport;
+use kit::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, ContextMenu,
     DropdownMenuItem,
 };
@@ -76,14 +77,21 @@ pub fn render_right_panels(
         )
     };
 
+    let vp = resolve_viewport(window, cx);
     let panel_visible = search_shown.is_some()
         || (lists_members && !members_hidden)
         || (one_to_one.is_some() && !profile_hidden);
-    if !panel_visible {
+    if !crate::ui::views::common::should_show_inline_inspector(
+        vp.width_px,
+        search_shown.is_some(),
+        panel_visible,
+    ) {
         return div().into_any_element();
     }
 
-    let panel_w = width_px.clamp(192.0, 460.0);
+    let panel_w = width_px
+        .clamp(192.0, 460.0)
+        .min((vp.width_px * 0.48).max(192.0));
     let make_resize_handle = || {
         let resize_start = resizing_state.clone();
         let resize_end = resizing_state.clone();
@@ -674,15 +682,8 @@ fn render_member_row(
     ctx.into_any_element()
 }
 
-#[derive(Clone, Copy)]
-struct CallChatSlideAnim {
-    from_val: f32,
-    to_open: bool,
-    started_at: Instant,
-}
-
 /// Right-side slide-out Chat Drawer (`call_chat_open == true`) for Voice & Video call channels,
-/// keeping the stage uncluttered and animating smoothly without text re-wrapping.
+/// animated via R0 element-scoped `TransitionExt::with_transition`.
 pub fn render_call_chat_drawer(
     store: &Entity<UmbraStore>,
     window: &mut Window,
@@ -696,42 +697,6 @@ pub fn render_call_chat_drawer(
             s.app.state.selected_room().cloned(),
         )
     };
-
-    let now = Instant::now();
-    let dur = Duration::from_millis(if motion::reduced_motion() { 1 } else { 260 });
-    let anim_state = window.use_keyed_state("call-chat-drawer-anim", cx, |_, _| CallChatSlideAnim {
-        from_val: if is_open { 1.0 } else { 0.0 },
-        to_open: is_open,
-        started_at: now - dur,
-    });
-    let (factor, animating) = anim_state.update(cx, |st, _| {
-        let eval = |cell: &CallChatSlideAnim| -> (f32, bool) {
-            if motion::reduced_motion() {
-                return (if cell.to_open { 1.0 } else { 0.0 }, false);
-            }
-            let t = (now.saturating_duration_since(cell.started_at).as_secs_f32()
-                / dur.as_secs_f32())
-            .clamp(0.0, 1.0);
-            let target = if cell.to_open { 1.0 } else { 0.0 };
-            let val = motion::lerp(cell.from_val, target, motion::ease_out_cubic(t));
-            (val, t < 1.0)
-        };
-        let (cur, _) = eval(st);
-        if st.to_open != is_open {
-            st.from_val = cur.clamp(0.0, 1.0);
-            st.to_open = is_open;
-            st.started_at = now;
-        }
-        let (val, running) = eval(st);
-        (val.clamp(0.0, 1.0), running)
-    });
-    if animating {
-        window.request_animation_frame();
-    }
-
-    if !is_open && factor <= 0.001 {
-        return div().into_any_element();
-    }
 
     let p = cx.global::<UmbraPalette>().clone();
     let resizing_state = window.use_keyed_state("call-chat-resizing", cx, |_, _| false);
@@ -785,10 +750,7 @@ pub fn render_call_chat_drawer(
             });
         });
 
-    let timeline_el = super::timeline::render_timeline_with_options(store, false, window, cx);
-    let composer_el = super::composer::render_composer(store, window, cx);
-
-    let inner_drawer = div()
+    let mut inner_drawer = div()
         .w(px(target_w))
         .h_full()
         .flex_shrink_0()
@@ -839,40 +801,57 @@ pub fn render_call_chat_drawer(
                         });
                     },
                 )),
-        )
-        .child(
-            div()
-                .flex_1()
-                .w_full()
-                .min_w_0()
-                .min_h_0()
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(timeline_el),
-        )
-        .child(composer_el);
+        );
+
+    if is_open {
+        let timeline_el = super::timeline::render_timeline_with_options(store, false, window, cx);
+        let composer_el = super::composer::render_composer(store, window, cx);
+        inner_drawer = inner_drawer
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .child(timeline_el),
+            )
+            .child(composer_el);
+    }
+
+    let target_pair = if is_open {
+        (px(target_w), 1.0f32)
+    } else {
+        (px(0.0), 0.0f32)
+    };
 
     div()
         .id("call-chat-drawer-outer")
         .relative()
-        .w(px((target_w * factor).round()))
         .h_full()
         .flex_shrink_0()
         .overflow_hidden()
-        .border_l_1()
-        .border_color(p.line)
-        .opacity(factor)
+        .when(is_open, |d| d.border_l_1().border_color(p.line))
         .flex()
         .child(inner_drawer)
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(px(-3.0))
-                .w(px(6.0))
-                .child(drag_handle),
+        .when(is_open, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(-3.0))
+                    .w(px(6.0))
+                    .child(drag_handle),
+            )
+        })
+        .with_transition(
+            "call-chat-drawer-r0",
+            target_pair,
+            Duration::from_millis(240),
+            |d, (w, op)| d.w(w).opacity(op),
         )
         .into_any_element()
 }

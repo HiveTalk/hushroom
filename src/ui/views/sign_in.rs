@@ -1,12 +1,12 @@
 //! Staircase onboarding & sign-in view modeled after Anthos Handbook's
 //! `routes/blocks/auth_blocks.rs` (`login-04` split-column enterprise card).
 
-use anthos_base::resolve_viewport;
-use anthos_core::{ActiveTheme, StyledExt};
-use anthos_icons::Lucide;
-use anthos_primitives::{ControlSize, Sizable};
-use anthos_text::Input;
-use anthos_ui::{
+use kit::base::resolve_viewport;
+use kit::core::{ActiveTheme, StyledExt};
+use kit::icons::Lucide;
+use kit::primitives::{ControlSize, Sizable};
+use kit::text::Input;
+use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, DescriptionList,
     DescriptionText, InputGroup, InputGroupButton, InputGroupIcon, Item, Label, QrCode, Separator,
     Tag, toast_error,

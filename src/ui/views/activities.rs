@@ -3,10 +3,10 @@
 //! Launches built-in shared call/channel activities (starting with NIP-64 / `cozy-chess` Chess).
 
 use anthos_chess::{BoardStyle, ChessPieceIcon, PieceStyle, board_texture::board_texture};
-use anthos_icons::{Icon, Lucide};
-use anthos_primitives::{ControlSize, ModalLayout, ModalPortal, Sizable};
-use anthos_scroll::SmoothScrollViewport;
-use anthos_ui::{EmptyState, SearchInput};
+use kit::icons::{Icon, Lucide};
+use kit::primitives::{ControlSize, ModalLayout, ModalPortal, Sizable};
+use kit::scroll::SmoothScrollViewport;
+use kit::ui::{EmptyState, SearchInput};
 use chess_core::{Color, Piece};
 use gpui::{
     App, Corners, Entity, FontWeight, MouseButton, SharedString, Window, canvas, div, hsla,
@@ -147,7 +147,6 @@ pub fn render_activities_modal(
     ModalPortal::new("activities-launcher-modal")
         .open(true)
         .layout(ModalLayout::Centered)
-        .priority(30)
         .on_open_change(move |open, _, cx| {
             if !open {
                 st_close.update(cx, |s, cx| {

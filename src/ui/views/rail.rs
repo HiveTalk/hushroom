@@ -3,9 +3,9 @@
 //! bottom = Join / Create (`+`) and Inbox & Invitations.
 //! All rail tiles share original Yapfast's consistent 12px squircle geometry (`42x42` inside `48px` rows).
 
-use anthos_icons::{Icon, Lucide};
-use anthos_scroll::SmoothScrollViewport;
-use anthos_ui::{ContextMenu, DropdownMenuItem, Separator};
+use kit::icons::{Icon, Lucide};
+use kit::scroll::SmoothScrollViewport;
+use kit::ui::{ContextMenu, DropdownMenuItem, Separator};
 use gpui::{
     App, Entity, MouseButton, SharedString, Window, div, prelude::*, px,
 };

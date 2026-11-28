@@ -7,12 +7,12 @@
 
 use std::sync::Arc;
 
-use anthos_core::ActiveTheme;
-use anthos_icons::{Icon, Lucide};
-use anthos_primitives::{Align, Side};
-use anthos_scroll::SmoothScrollViewport;
-use anthos_text::{Input, ensure_input_keybindings};
-use anthos_ui::{Button, ButtonSize, ButtonVariant, Popover, toast_error, toast_success};
+use kit::core::ActiveTheme;
+use kit::icons::{Icon, Lucide};
+use kit::primitives::{Align, Side};
+use kit::scroll::SmoothScrollViewport;
+use kit::text::{Input, ensure_input_keybindings};
+use kit::ui::{Button, ButtonSize, ButtonVariant, Popover, toast_error, toast_success};
 use gpui::{
     App, Context, CursorStyle, Entity, EntityInputHandler, ExternalPaths, FontWeight, Global,
     KeyBinding, KeyDownEvent, MouseButton, RenderImage, Role, SharedString, Window, div, img,
@@ -1599,10 +1599,10 @@ fn build_expression_picker_popover(
     emoji_cat_idx: usize,
     emoji_cat_state: &Entity<usize>,
     emoji_list: &Arc<Vec<EmojiEntry>>,
-    emoji_search_input: &Entity<anthos_text::InputState>,
-    custom_emoji_shortcode_input: &Entity<anthos_text::InputState>,
-    custom_emoji_url_input: &Entity<anthos_text::InputState>,
-    emoji_scroll: &Entity<anthos_scroll::SmoothScrollState>,
+    emoji_search_input: &Entity<kit::text::InputState>,
+    custom_emoji_shortcode_input: &Entity<kit::text::InputState>,
+    custom_emoji_url_input: &Entity<kit::text::InputState>,
+    emoji_scroll: &Entity<kit::scroll::SmoothScrollState>,
     cx: &mut App,
 ) -> gpui::AnyElement {
     let p = p.clone();

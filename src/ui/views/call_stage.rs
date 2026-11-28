@@ -7,11 +7,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anthos_core::{ActiveTheme, motion};
-use anthos_icons::{Icon, Lucide};
-use anthos_primitives::{Align, ControlSize, DragAxis, PointerDrag, Side, Sizable};
-use anthos_scroll::SmoothScrollViewport;
-use anthos_ui::{
+use kit::core::{ActiveTheme, motion};
+use kit::icons::{Icon, Lucide};
+use kit::primitives::{Align, ControlSize, DragAxis, PointerDrag, Side, Sizable};
+use kit::scroll::SmoothScrollViewport;
+use kit::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ContextMenu, DropdownMenu,
     DropdownMenuItem, Popover, SegmentItem, SegmentedControl, Slider, Switch,
 };
@@ -1384,7 +1384,7 @@ fn render_participant_grid(
     is_fullscreen: bool,
     window: &mut Window,
     p: &UmbraPalette,
-    theme: &anthos_core::Theme,
+    theme: &kit::core::Theme,
     cx: &mut App,
 ) -> gpui::AnyElement {
     let (show_non_video, members_expanded) = {
@@ -1824,7 +1824,7 @@ fn render_stage_tile(
     is_thumb: bool,
     explicit_size: Option<(f32, f32)>,
     p: &UmbraPalette,
-    theme: &anthos_core::Theme,
+    theme: &kit::core::Theme,
     cx: &App,
 ) -> gpui::AnyElement {
     let is_dark = p.stage.l < 0.5;

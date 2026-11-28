@@ -4,10 +4,10 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use anthos_core::ActiveTheme;
-use anthos_icons::{Icon, Lucide};
-use anthos_primitives::{ControlSize, Side, Sizable};
-use anthos_ui::{SegmentItem, SegmentedControl, Tooltip, toast_success};
+use kit::core::ActiveTheme;
+use kit::icons::{Icon, Lucide};
+use kit::primitives::{ControlSize, Side, Sizable};
+use kit::ui::{SegmentItem, SegmentedControl, Tooltip, toast_success};
 use gpui::{
     App, Context, ElementId, Entity, FontWeight, Hsla, IntoElement, MouseButton, RenderImage,
     SharedString, Window, div, img, prelude::*, px,
@@ -17,6 +17,23 @@ use umbra_core::chat::Presence;
 use crate::ui::{store::UmbraStore, theme::UmbraPalette};
 
 /// Extracts up to two uppercase initials for fallback avatars.
+pub const COMPACT_SHELL_MAX_PX: f32 = 760.0;
+pub const EXPANDED_INSPECTOR_MIN_PX: f32 = 960.0;
+
+#[inline]
+pub fn is_compact_shell_width(width_px: f32) -> bool {
+    width_px < COMPACT_SHELL_MAX_PX
+}
+
+#[inline]
+pub fn should_show_inline_inspector(
+    width_px: f32,
+    search_active: bool,
+    panel_requested: bool,
+) -> bool {
+    panel_requested && (search_active || width_px >= EXPANDED_INSPECTOR_MIN_PX)
+}
+
 pub fn initials(name: &str) -> SharedString {
     let mut out = String::with_capacity(2);
     for word in name.split_whitespace().take(2) {
@@ -254,7 +271,7 @@ pub fn icon_btn(
     .into_any_element()
 }
 
-/// Toolbar icon button used as an `anthos_ui::Popover` trigger (omits `.on_mouse_down`
+/// Toolbar icon button used as an `kit::ui::Popover` trigger (omits `.on_mouse_down`
 /// propagation stopping so the outer `Popover` handles toggling cleanly).
 pub fn popover_icon_trigger(
     id: impl Into<ElementId>,

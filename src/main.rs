@@ -5,6 +5,9 @@
 #![cfg_attr(all(windows, feature = "desktop"), windows_subsystem = "windows")]
 
 #[cfg(feature = "desktop")]
+pub extern crate kit as anthos_kit;
+
+#[cfg(feature = "desktop")]
 mod autostart;
 mod build_info;
 #[cfg(feature = "desktop")]

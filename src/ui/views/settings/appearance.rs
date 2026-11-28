@@ -4,10 +4,10 @@
 //! - Layout Geometry (`RadiusChoice`), Message Density (`Cozy` / `Compact`), Client Style (`Yapfast` Stream Rows vs `Classic` Chat Bubbles)
 //! - UI Zoom (`75%..=150%`), Telemetry Status Bar toggle, and Clock & Date formatting.
 
-use anthos_core::{Appearance, Theme as AnthosTheme};
-use anthos_icons::{Icon, Lucide};
-use anthos_text::Input;
-use anthos_ui::{
+use kit::core::{Appearance, Theme as AnthosTheme};
+use kit::icons::{Icon, Lucide};
+use kit::text::Input;
+use kit::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, ColorPicker, ColorValue,
     GroupBoxVariant, Select, SettingGroup, SettingItem, SettingPage, Slider, Switch,
 };

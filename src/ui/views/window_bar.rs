@@ -2,11 +2,11 @@
 //! `Popover`, Quick Switcher trigger (`Ctrl+K`), Inbox notification trigger,
 //! and bottom `26px` `StatusBar` telemetry strip.
 
-use anthos_base::resolve_viewport;
-use anthos_core::{ActiveTheme, Appearance, Theme as AnthosTheme};
-use anthos_icons::{Icon, Lucide};
-use anthos_primitives::{Align, ControlSize, Side, Sizable};
-use anthos_ui::{
+use kit::base::resolve_viewport;
+use kit::core::{ActiveTheme, Appearance, Theme as AnthosTheme};
+use kit::icons::{Icon, Lucide};
+use kit::primitives::{Align, ControlSize, Side, Sizable};
+use kit::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Kbd, Popover, SegmentItem,
     SegmentedControl, SidebarTrigger, StatusBar, StatusBarItem, StatusBarTone,
 };

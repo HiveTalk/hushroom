@@ -18,10 +18,11 @@ pub mod sign_in;
 pub mod timeline;
 pub mod window_bar;
 
-use anthos_core::ActiveTheme;
-use anthos_primitives::ensure_focus_keybindings;
-use anthos_text::ensure_input_keybindings;
-use anthos_ui::{Toaster, WorkspaceShell};
+use kit::base::resolve_viewport;
+use kit::core::ActiveTheme;
+use kit::primitives::{ModalLayout, ModalPortal, Side, ensure_focus_keybindings};
+use kit::text::ensure_input_keybindings;
+use kit::ui::{Toaster, WorkspaceShell};
 use gpui::{
     Context, Entity, KeyDownEvent, KeyUpEvent, MouseButton, Render, Window, div, prelude::*,
 };
@@ -83,7 +84,8 @@ impl Render for UmbraRootView {
         window.set_rem_size(gpui::px(16.0 * layout.zoom_pct() / 100.0));
         let theme = cx.theme().clone();
         let palette = cx.global::<UmbraPalette>().clone();
-        let (signed_in, show_system_titlebar, voice_stage_mode) = {
+        let compact_shell = common::is_compact_shell_width(resolve_viewport(window, cx).width_px);
+        let (signed_in, show_system_titlebar, voice_stage_mode, mobile_drawer_open) = {
             let s = self.store.read(cx);
             let voice_stage_mode = s.app.state.selected_room().is_some_and(|room| {
                 let in_call_here = s.app.state.voice.active()
@@ -96,14 +98,16 @@ impl Render for UmbraRootView {
                 s.app.state.account.is_some() || s.app.state.preview,
                 s.layout.system_title_bar.unwrap_or(false),
                 voice_stage_mode,
+                s.mobile_drawer_open,
             )
         };
 
         let store_kd = self.store.clone();
         let store_ku = self.store.clone();
+        let store_drawer = self.store.clone();
 
         let body: gpui::AnyElement = if signed_in {
-            let left_nav = sidebar::render_left_navigation(&self.store, window, cx);
+            let left_nav = (!compact_shell).then(|| sidebar::render_left_navigation(&self.store, window, cx));
 
             let stage_and_inspector = if voice_stage_mode {
                 div()
@@ -156,12 +160,32 @@ impl Render for UmbraRootView {
                 .min_h_0()
                 .overflow_hidden()
                 .flex()
-                .child(left_nav)
+                .when_some(left_nav, |d, nav| d.child(nav))
                 .child(stage_and_inspector)
                 .into_any_element()
         } else {
             sign_in::render_sign_in(&self.store, window, cx)
         };
+
+        let compact_drawer_portal = (signed_in && compact_shell && mobile_drawer_open).then(|| {
+            let st_drawer_close = store_drawer.clone();
+            let st_drawer_content = store_drawer.clone();
+            ModalPortal::new("umbra-compact-nav-drawer")
+                .open(true)
+                .layout(ModalLayout::Edge(Side::Left))
+                .on_open_change(move |open, _, cx| {
+                    if !open {
+                        st_drawer_close.update(cx, |s, cx| {
+                            s.mobile_drawer_open = false;
+                            cx.notify();
+                        });
+                    }
+                })
+                .content(move |win, cx| {
+                    sidebar::render_compact_navigation_drawer(&st_drawer_content, win, cx)
+                })
+                .into_any_element()
+        });
 
         let mut shell = WorkspaceShell::new("yapfast-workspace-shell").center(body);
         if !show_system_titlebar {
@@ -330,6 +354,7 @@ impl Render for UmbraRootView {
                 }
             })
             .child(shell)
+            .when_some(compact_drawer_portal, |d, portal| d.child(portal))
             .child(inbox::render_inbox_popout(&self.store, window, cx))
             .child(dialogs::render_dialogs(&self.store, window, cx))
             .child(activities::render_activities_modal(&self.store, window, cx))

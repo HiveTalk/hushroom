@@ -2,11 +2,11 @@
 //! dialog, Edit Group Channel dialog, Create Poll dialog, Forward Message dialog,
 //! User Profile card modal, Image Lightbox, and AlertDialog confirmations.
 
-use anthos_icons::{Icon, Lucide};
-use anthos_primitives::{ControlSize, ModalLayout, ModalPortal, Sizable};
-use anthos_scroll::SmoothScrollViewport;
-use anthos_text::Input;
-use anthos_ui::{
+use kit::icons::{Icon, Lucide};
+use kit::primitives::{ControlSize, ModalLayout, ModalPortal, Sizable};
+use kit::scroll::SmoothScrollViewport;
+use kit::text::Input;
+use kit::ui::{
     AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, DescriptionList, Dialog,
     Kbd, Lightbox, LightboxSlide, QrCode, SearchInput, Switch, toast_error, toast_info,
 };
@@ -227,7 +227,6 @@ pub fn render_dialogs(
             ModalPortal::new("quick-switcher-modal")
                 .open(true)
                 .layout(ModalLayout::Centered)
-                .priority(25)
                 .on_open_change(move |open, _, cx| {
                     if !open {
                         st_close.update(cx, |s, cx| s.dispatch(Action::CloseSwitcher, cx));
@@ -413,7 +412,6 @@ pub fn render_dialogs(
             ModalPortal::new("security-invite-qr-modal")
                 .open(true)
                 .layout(ModalLayout::Centered)
-                .priority(30)
                 .on_open_change(move |open, _, cx| {
                     if !open {
                         st_close_sec.update(cx, |s, cx| {
@@ -489,7 +487,7 @@ pub fn render_dialogs(
                                     Lucide::X,
                                     "Close",
                                     false,
-                                    anthos_primitives::Side::Bottom,
+                                    kit::primitives::Side::Bottom,
                                     &p,
                                     move |_, cx| {
                                         st_x.update(cx, |s, cx| {

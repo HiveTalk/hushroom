@@ -1,11 +1,11 @@
 //! Resizable sidebar column showing Direct Messages (`member_count == 2`) or
 //! Coordinator `#channels` (`member_count != 2`), plus bottom `VoiceDock` and `AccountCard`.
 
-use anthos_core::ActiveTheme;
-use anthos_icons::{Icon, Lucide};
-use anthos_primitives::{Align, ControlSize, DragAxis, PointerDrag, Popper, Side, Sizable};
-use anthos_scroll::SmoothScrollViewport;
-use anthos_ui::{
+use kit::core::ActiveTheme;
+use kit::icons::{Icon, Lucide};
+use kit::primitives::{Align, ControlSize, DragAxis, PointerDrag, Popper, Side, Sizable};
+use kit::scroll::SmoothScrollViewport;
+use kit::ui::{
     Badge, BadgeVariant, ContextMenu, DropdownMenuItem, EmptyState, Popover, SearchInput, Select,
 };
 use gpui::{
@@ -122,6 +122,39 @@ pub fn render_left_navigation(
                     .child(drag_handle),
             )
         })
+        .into_any_element()
+}
+
+pub fn render_compact_navigation_drawer(
+    store: &Entity<UmbraStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let p = cx.global::<UmbraPalette>().clone();
+    let drawer_w = 316.0f32.min((f32::from(window.viewport_size().width) - 36.0).max(240.0));
+    let rail_el = super::rail::render_rail(store, window, cx);
+    let (sidebar_el, bottom_dock_el) = render_sidebar_and_dock(store, true, window, cx);
+
+    div()
+        .id("compact-nav-drawer")
+        .w(px(drawer_w))
+        .h_full()
+        .bg(p.rail)
+        .border_r_1()
+        .border_color(p.line)
+        .shadow_2xl()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .flex()
+                .child(rail_el)
+                .child(sidebar_el),
+        )
+        .child(bottom_dock_el)
         .into_any_element()
 }
 
@@ -590,7 +623,6 @@ fn render_sidebar_and_dock(
                 .side(Side::Bottom)
                 .align(Align::Start)
                 .side_offset(px(4.0))
-                .priority(70)
                 .on_open_change(move |open, _, cx| {
                     menu_toggle_pop.update(cx, |b, _| *b = open);
                 })
@@ -1202,7 +1234,6 @@ fn render_sidebar_and_dock(
                         .side(Side::Top)
                         .align(Align::Center)
                         .side_offset(px(6.0))
-                        .priority(60)
                         .on_open_change(move |open, _, cx| {
                             store_share_pop.update(cx, |st, cx| {
                                 st.share_menu_anchor = open.then_some(CallPopoverAnchor::Dock);

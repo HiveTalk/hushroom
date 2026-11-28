@@ -6,10 +6,11 @@ pub mod preferences;
 pub mod staircase;
 pub mod voice;
 
-use anthos_icons::{Icon, Lucide};
-use anthos_primitives::{ControlSize, ModalLayout, ModalPortal, Sizable};
-use anthos_scroll::SmoothScrollViewport;
-use anthos_ui::{
+use kit::core::{ActiveTheme, Space};
+use kit::icons::{Icon, Lucide};
+use kit::primitives::{ControlSize, ModalLayout, ModalPortal, Sizable};
+use kit::scroll::SmoothScrollViewport;
+use kit::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, HeaderBar, HeaderSurface, SearchInput,
     Separator, Sidebar, SidebarGroup, SidebarMenuButton, Switch,
 };
@@ -100,11 +101,21 @@ pub fn render_settings_modal(
     let st_close = store.clone();
     let st_logout = store.clone();
     let st_search = store.clone();
+    let st_compact_base = store.clone();
 
-    ModalPortal::new("yapfast-settings-modal")
+    let matching_for_compact: Vec<SettingsSection> = SettingsSection::all_visible()
+        .iter()
+        .copied()
+        .filter(|sec| {
+            search_q.is_empty()
+                || sec.label().to_ascii_lowercase().contains(&search_q)
+                || sec.scope_badge().to_ascii_lowercase().contains(&search_q)
+        })
+        .collect();
+
+    ModalPortal::new("umbra-settings-modal")
         .open(true)
         .layout(ModalLayout::Centered)
-        .priority(20)
         .on_open_change(move |open, _, cx| {
             if !open {
                 st_open.update(cx, |s, cx| {
@@ -115,22 +126,43 @@ pub fn render_settings_modal(
                 });
             }
         })
-        .content(move |_, _| {
+        .content(move |win, cx| {
+            let vp_w = f32::from(win.viewport_size().width);
+            let compact_settings = vp_w < 720.0;
+            let body_pad = if compact_settings {
+                cx.theme().space(Space::Lg)
+            } else {
+                cx.theme().space(Space::Xl)
+            };
             let st_s = st_search.clone();
             let st_s_clear = st_search.clone();
+            let search_widget = SearchInput::new("settings-search-in")
+                .state(&search_input)
+                .with_control_size(ControlSize::Sm)
+                .placeholder("Search settings...")
+                .clearable(true)
+                .on_change(move |_, _, cx| {
+                    st_s.update(cx, |_, cx| cx.notify());
+                })
+                .on_clear(move |_, cx| {
+                    st_s_clear.update(cx, |_, cx| cx.notify());
+                });
+
             let mut sidebar = Sidebar::new("settings-sidebar")
                 .width(248.0)
                 .header(
-                    SearchInput::new("settings-search-in")
+                    SearchInput::new("settings-sidebar-search-in")
                         .state(&search_input)
                         .with_control_size(ControlSize::Sm)
                         .placeholder("Search settings...")
                         .clearable(true)
-                        .on_change(move |_, _, cx| {
-                            st_s.update(cx, |_, cx| cx.notify());
+                        .on_change({
+                            let st_s2 = st_search.clone();
+                            move |_, _, cx| st_s2.update(cx, |_, cx| cx.notify())
                         })
-                        .on_clear(move |_, cx| {
-                            st_s_clear.update(cx, |_, cx| cx.notify());
+                        .on_clear({
+                            let st_c2 = st_search.clone();
+                            move |_, cx| st_c2.update(cx, |_, cx| cx.notify())
                         }),
                 )
                 .child(
@@ -181,7 +213,48 @@ pub fn render_settings_modal(
                 );
             }
 
-            div()
+            let compact_nav_strip = compact_settings.then(|| {
+                let mut chips = div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1();
+                for sec in matching_for_compact {
+                    let st_chip = st_compact_base.clone();
+                    chips = chips.child(
+                        Button::new(
+                            SharedString::from(format!("set-chip-{:?}", sec)),
+                            sec.label(),
+                        )
+                        .size(ButtonSize::Xs)
+                        .variant(if sec == active {
+                            ButtonVariant::Default
+                        } else {
+                            ButtonVariant::Outline
+                        })
+                        .on_click(move |_, _, cx| {
+                            st_chip.update(cx, |st, cx| st.open_settings(sec, cx));
+                        }),
+                    );
+                }
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .px_3()
+                    .py_2()
+                    .bg(p.rail)
+                    .border_b_1()
+                    .border_color(p.line)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(search_widget)
+                    .child(chips)
+            });
+
+            let mut modal_box = div()
                 .w(px(1020.0))
                 .max_w_full()
                 .h(px(700.0))
@@ -192,77 +265,80 @@ pub fn render_settings_modal(
                 .border_1()
                 .border_color(p.line)
                 .shadow_2xl()
-                .flex()
-                .child(sidebar)
-                // Right active content pane
-                .child(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            HeaderBar::new("settings-top-header")
-                                .height(48.0)
-                                .surface(HeaderSurface::Background)
-                                .leading(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            Icon::new(active.icon()).size(px(16.0)).color(p.accent),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_base()
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(p.text)
-                                                .child(active.label()),
-                                        )
-                                        .child(
-                                            Badge::new(active.scope_badge())
-                                                .variant(BadgeVariant::Secondary),
-                                        ),
-                                )
-                                .trailing(
-                                    Button::new("settings-close-esc", "ESC")
-                                        .icon(Lucide::X)
-                                        .variant(ButtonVariant::Outline)
-                                        .size(ButtonSize::Sm)
-                                        .on_click(move |_, _, cx| {
-                                            st_close.update(cx, |s, cx| {
-                                                s.settings_open = false;
-                                                s.recording_ptt = false;
-                                                s.recording_keybind_id = None;
-                                                cx.notify();
-                                            });
-                                        }),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .w_full()
-                                .min_h_0()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    SmoothScrollViewport::new("settings-body-vp", &scroll_body)
-                                        .child(
-                                            div()
-                                                .w_full()
-                                                .min_w_0()
-                                                .p_6()
-                                                .flex()
-                                                .flex_col()
-                                                .gap_5()
-                                                .child(body),
-                                        ),
-                                ),
-                        ),
-                )
+                .flex();
+            if !compact_settings {
+                modal_box = modal_box.child(sidebar);
+            }
+            // Right active content pane
+            modal_box.child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        HeaderBar::new("settings-top-header")
+                            .height(48.0)
+                            .surface(HeaderSurface::Background)
+                            .leading(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        Icon::new(active.icon()).size(px(16.0)).color(p.accent),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_base()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(p.text)
+                                            .child(active.label()),
+                                    )
+                                    .child(
+                                        Badge::new(active.scope_badge())
+                                            .variant(BadgeVariant::Secondary),
+                                    ),
+                            )
+                            .trailing(
+                                Button::new("settings-close-esc", "ESC")
+                                    .icon(Lucide::X)
+                                    .variant(ButtonVariant::Outline)
+                                    .size(ButtonSize::Sm)
+                                    .on_click(move |_, _, cx| {
+                                        st_close.update(cx, |s, cx| {
+                                            s.settings_open = false;
+                                            s.recording_ptt = false;
+                                            s.recording_keybind_id = None;
+                                            cx.notify();
+                                        });
+                                    }),
+                            ),
+                    )
+                    .when_some(compact_nav_strip, |d, strip| d.child(strip))
+                    .child(
+                        div()
+                            .flex_1()
+                            .w_full()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                SmoothScrollViewport::new("settings-body-vp", &scroll_body)
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .p(body_pad)
+                                            .flex()
+                                            .flex_col()
+                                            .gap_5()
+                                            .child(body),
+                                    ),
+                            ),
+                    ),
+            )
         })
         .into_any_element()
 }

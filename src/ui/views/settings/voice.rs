@@ -1,10 +1,10 @@
-//! Settings -> Voice & Video: working hardware device pickers using `anthos_ui::Select`
+//! Settings -> Voice & Video: working hardware device pickers using `kit::ui::Select`
 //! backed by `store::device_rows` (Microphone, Speaker, Camera), live `InputMeter`
 //! `Progress` tester, Push-to-Talk vs Voice Activity, sensitivity slider, and Noise Suppression.
 
-use anthos_icons::Lucide;
-use anthos_primitives::{ControlSize, Sizable};
-use anthos_ui::{
+use kit::icons::Lucide;
+use kit::primitives::{ControlSize, Sizable};
+use kit::ui::{
     Alert, Badge, Button, ButtonSize, ButtonVariant, Card, CardDensity, Progress, SegmentItem,
     SegmentedControl, Select, Slider, TabsList,
 };
@@ -406,7 +406,7 @@ pub fn render(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                                 .items_center()
                                 .gap_1p5()
                                 .child(
-                                    anthos_icons::Icon::new(Lucide::VideoOff)
+                                    kit::icons::Icon::new(Lucide::VideoOff)
                                         .size(px(24.0))
                                         .color(p.muted),
                                 )

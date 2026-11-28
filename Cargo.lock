@@ -339,6 +339,7 @@ dependencies = [
  "gpui",
  "refineable",
  "serde",
+ "web-time",
 ]
 
 [[package]]
@@ -354,6 +355,9 @@ dependencies = [
 [[package]]
 name = "anthos-graph"
 version = "0.0.1"
+dependencies = [
+ "web-time",
+]
 
 [[package]]
 name = "anthos-icons"
@@ -361,6 +365,26 @@ version = "0.0.1"
 dependencies = [
  "anthos-core",
  "gpui",
+]
+
+[[package]]
+name = "anthos-kit"
+version = "0.0.1"
+dependencies = [
+ "anthos-base",
+ "anthos-charts",
+ "anthos-core",
+ "anthos-desktop",
+ "anthos-icons",
+ "anthos-primitives",
+ "anthos-scroll",
+ "anthos-syntax",
+ "anthos-text",
+ "anthos-ui",
+ "anthos-ui-ai",
+ "anthos-ui-verticals",
+ "gpui",
+ "gpui_platform",
 ]
 
 [[package]]
@@ -10642,19 +10666,8 @@ dependencies = [
 name = "umbra"
 version = "0.4.1"
 dependencies = [
- "anthos-base",
- "anthos-charts",
  "anthos-chess",
- "anthos-core",
- "anthos-desktop",
- "anthos-icons",
- "anthos-primitives",
- "anthos-scroll",
- "anthos-syntax",
- "anthos-text",
- "anthos-ui",
- "anthos-ui-ai",
- "anthos-ui-verticals",
+ "anthos-kit",
  "anyhow",
  "arboard",
  "chess-core",

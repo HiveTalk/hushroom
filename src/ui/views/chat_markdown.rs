@@ -15,10 +15,10 @@ use std::{
     sync::Arc,
 };
 
-use anthos_core::{ActiveTheme, Theme};
-use anthos_icons::{Icon, Lucide};
-use anthos_syntax::SyntaxLang;
-use anthos_ui::{
+use kit::core::{ActiveTheme, Theme};
+use kit::icons::{Icon, Lucide};
+use kit::syntax::SyntaxLang;
+use kit::ui::{
     Button, ButtonSize, ButtonVariant, Card, CodeBlock, MarkdownListKind, Separator,
     styled_inline_markdown,
 };

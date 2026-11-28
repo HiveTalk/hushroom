@@ -1,10 +1,10 @@
 //! Settings -> My Account: Nostr profile editor (`SaveProfile`), public key (`npub`),
 //! private key reveal (`RevealSecretKey`), and encrypted Cordn JSON backup export.
 
-use anthos_icons::Lucide;
-use anthos_primitives::{ControlSize, Sizable};
-use anthos_text::Input;
-use anthos_ui::{
+use kit::icons::Lucide;
+use kit::primitives::{ControlSize, Sizable};
+use kit::text::Input;
+use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity,
     DescriptionList, DescriptionText, QrCode, Tag, Textarea,
 };

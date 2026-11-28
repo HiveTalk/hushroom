@@ -1,8 +1,8 @@
 //! Settings preference panes: Messages & Media, Notifications, Sounds,
 //! Keybinds, Advanced, and About.
 
-use anthos_icons::Lucide;
-use anthos_ui::{
+use kit::icons::Lucide;
+use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, Progress,
     Select, Slider,
 };

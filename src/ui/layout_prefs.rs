@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use anthos_core::{BaseColor, RadiusPreset};
+use kit::core::{BaseColor, RadiusPreset};
 use serde::{Deserialize, Serialize};
 use umbra_core::{
     application::Cosmetics,

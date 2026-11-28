@@ -10,14 +10,14 @@
 use std::sync::Arc;
 
 use anthos_chess::{ChessPieceIcon, PieceStyle};
-use anthos_icons::{Icon, Lucide};
-use anthos_primitives::{Align, Side};
-use anthos_ui::{
+use kit::icons::{Icon, Lucide};
+use kit::primitives::{Align, Side};
+use kit::ui::{
     Attachment, Badge, BadgeVariant, Bubble, BubbleReaction, BubbleReactions, BubbleVariant,
     Button, ButtonSize, ButtonVariant, Card, ContextMenu, DropdownMenu, DropdownMenuItem, Marker,
     MarkerVariant, Message, MessageAlign,
 };
-use anthos_ui_ai::{VoiceState, VoiceWaveform};
+use kit::ui_ai::{VoiceState, VoiceWaveform};
 use gpui::{
     App, CursorStyle, Entity, EntityInputHandler, FontWeight, KeyDownEvent, MouseButton, Role,
     SharedString, Window, div, img, prelude::*, px, rgb,

@@ -1,9 +1,9 @@
 //! Settings -> Coordinators & Relays / Blossom Media servers.
 
-use anthos_icons::Lucide;
-use anthos_primitives::Side;
-use anthos_text::Input;
-use anthos_ui::{
+use kit::icons::Lucide;
+use kit::primitives::Side;
+use kit::text::Input;
+use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, toast_error,
 };
 use gpui::{App, Entity, SharedString, div, prelude::*};
@@ -297,7 +297,7 @@ pub fn render_relays(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
     let relay_list_card = |title: &str,
                            desc: &str,
                            items: Vec<String>,
-                           input: Entity<anthos_text::InputState>,
+                           input: Entity<kit::text::InputState>,
                            kind: u8| {
         let p = p;
         let items_for_add = items.clone();

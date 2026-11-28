@@ -2,7 +2,7 @@
 
 use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
-use anthos_base::open_root_window;
+use kit::base::open_root_window;
 use anyhow::Result;
 use gpui::{AppContext, Bounds, Size, TitlebarOptions, WindowBounds, WindowOptions, px};
 use gpui_platform::application;
@@ -65,8 +65,8 @@ pub fn run(
     application()
         .with_assets(assets::asset_source())
         .run(move |cx| {
-            anthos_base::init(cx);
-            anthos_text::ensure_input_keybindings(cx);
+            kit::base::init(cx);
+            kit::text::ensure_input_keybindings(cx);
             assets::register_fonts(cx);
             theme::apply_layout_globals(&layout, cx);
 

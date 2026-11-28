@@ -3,8 +3,8 @@
 
 use std::borrow::Cow;
 
-use anthos_core::AssetSourceExt;
-use anthos_icons::IconAssetSource;
+use kit::core::AssetSourceExt;
+use kit::icons::IconAssetSource;
 use gpui::{App, AssetSource, SharedString};
 
 /// Bundled variable-weight DM Sans font faces shipped in `ui/fonts/`.

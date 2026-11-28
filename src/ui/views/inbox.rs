@@ -4,10 +4,10 @@
 //! - `Invites` tab: incoming Staircase group welcomes (`AcceptWelcome` / `DeclineWelcome`) AND
 //!   admin Join Requests (`ApproveJoinRequest` / `DeclineJoinRequest`) + manual `Poll Inbox` refresh.
 
-use anthos_icons::{Icon, Lucide};
-use anthos_primitives::Side;
-use anthos_scroll::SmoothScrollViewport;
-use anthos_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
+use kit::icons::{Icon, Lucide};
+use kit::primitives::Side;
+use kit::scroll::SmoothScrollViewport;
+use kit::ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
 use gpui::{
     App, Entity, FontWeight, MouseButton, SharedString, Window, anchored, deferred, div, point,
     prelude::*, px,
