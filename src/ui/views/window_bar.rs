@@ -101,6 +101,17 @@ pub fn render_window_bar(
     let store_about = store.clone();
     let store_close = store.clone();
 
+    let mut bar_avail_update: Option<String> = None;
+    if !is_narrow {
+        let (st, rel) = s
+            .updates
+            .evaluate(s.layout.update_nightlies, s.layout.skipped_update.as_deref());
+        if st == crate::ui::updates::UpdateStatus::Available {
+            bar_avail_update = rel.map(|r| r.tag);
+        }
+    }
+    let store_upd = store.clone();
+
     div()
         .id("window-bar")
         .w_full()
@@ -336,6 +347,19 @@ pub fn render_window_bar(
                             "Inbox: Unreads, Mentions & Invites (Ctrl+I)"
                         },
                     ))
+                })
+                .when_some(bar_avail_update, |d, tag| {
+                    d.child(
+                        Button::new("title-update-pill", format!("Update {tag}"))
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::Secondary)
+                            .icon(Lucide::Download)
+                            .on_click(move |_, _, cx| {
+                                store_upd.update(cx, |st, cx| {
+                                    st.open_settings(SettingsSection::About, cx);
+                                });
+                            }),
+                    )
                 })
                 .child(icon_btn(
                     "title-settings-btn",

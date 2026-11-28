@@ -17,12 +17,12 @@ use crate::build_info::Channel;
 pub mod install;
 pub mod signature;
 
-/// Where Yapfast's releases are listed. Thirty reach the newest stable release
+/// Where Umbra's releases are listed. Thirty reach the newest stable release
 /// behind a run of nightlies.
-const RELEASES: &str = "https://api.github.com/repos/yapfast/yapfast/releases?per_page=30";
+const RELEASES: &str = "https://api.github.com/repos/TekkadanPlays/umbra/releases?per_page=30";
 
 /// Where a release's page is, for the browser to open: only this project's.
-const PAGES: &str = "https://github.com/yapfast/yapfast/releases/";
+const PAGES: &str = "https://github.com/TekkadanPlays/umbra/releases/";
 
 /// A SemVer version, as `scripts/set-version` allows them: a core of three
 /// numbers and a dotted prerelease part. Build metadata is dropped, as it
@@ -369,7 +369,7 @@ pub fn decide(
     }
 }
 
-/// How this copy of Yapfast was put on the computer, which decides who
+/// How this copy of Umbra was put on the computer, which decides who
 /// updates it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -377,6 +377,8 @@ pub enum Source {
     AppImage,
     /// Windows' installer, whose newer installer replaces the program.
     Installer,
+    /// A macOS `.app` bundle, which replaces itself with a newer bundle.
+    MacApp,
     /// A package manager owns the files, and updates them: its name.
     Manager(&'static str),
     /// A folder the person unpacked, or a build of their own.
@@ -428,6 +430,9 @@ pub fn classify(exe: &str, appimage: bool, flatpak: bool) -> Source {
     if inside("/appdata/local/programs/") || inside("/program files") {
         return Source::Installer;
     }
+    if inside(".app/contents/macos/") {
+        return Source::MacApp;
+    }
     Source::Other
 }
 
@@ -447,7 +452,7 @@ pub fn source() -> Source {
 pub(crate) fn client() -> Result<reqwest::Client, String> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     reqwest::Client::builder()
-        .user_agent(concat!("Yapfast/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Umbra/", env!("CARGO_PKG_VERSION")))
         .https_only(true)
         .connect_timeout(std::time::Duration::from_secs(20))
         .read_timeout(std::time::Duration::from_secs(60))
@@ -482,7 +487,7 @@ mod tests {
         Release {
             version: version(tag),
             tag: tag.into(),
-            page: format!("https://github.com/yapfast/yapfast/releases/tag/{tag}"),
+            page: format!("https://github.com/TekkadanPlays/umbra/releases/tag/{tag}"),
             assets: Vec::new(),
             notes: String::new(),
         }
@@ -569,7 +574,7 @@ mod tests {
     fn a_listing_leaves_out_drafts_and_odd_tags() {
         let json = br#"[
             {"tag_name": "v0.4.0", "draft": false, "prerelease": false,
-             "html_url": "https://github.com/yapfast/yapfast/releases/tag/v0.4.0",
+             "html_url": "https://github.com/TekkadanPlays/umbra/releases/tag/v0.4.0",
              "assets": [{"name": "SHA256SUMS.txt", "browser_download_url": "https://example.test/sums", "size": 12}]},
             {"tag_name": "v0.5.0", "draft": true, "html_url": ""},
             {"tag_name": "preview", "draft": false, "html_url": ""},
@@ -581,12 +586,12 @@ mod tests {
         assert_eq!(releases[0].assets[0].size, 12);
         assert_eq!(
             releases[0].page,
-            "https://github.com/yapfast/yapfast/releases/tag/v0.4.0"
+            "https://github.com/TekkadanPlays/umbra/releases/tag/v0.4.0"
         );
         // A page elsewhere isn't opened.
         assert_eq!(
             releases[1].page,
-            "https://github.com/yapfast/yapfast/releases/tag/v0.5.0-nightly.20261107.12"
+            "https://github.com/TekkadanPlays/umbra/releases/tag/v0.5.0-nightly.20261107.12"
         );
         assert!(parse_releases(b"{\"message\": \"rate limited\"}").is_err());
     }
@@ -700,11 +705,19 @@ mod tests {
         assert_eq!(manager("/usr/local/bin/yapfast"), None);
         assert_eq!(
             classify(
-                r"C:\Users\Ann\AppData\Local\Programs\Yapfast\yapfast.exe",
+                r"C:\Users\Ann\AppData\Local\Programs\Umbra\umbra.exe",
                 false,
                 false
             ),
             Source::Installer
+        );
+        assert_eq!(
+            classify("/Applications/Umbra.app/Contents/MacOS/umbra", false, false),
+            Source::MacApp
+        );
+        assert_eq!(
+            manager("/opt/homebrew/Cellar/umbra/0.4.1/Umbra.app/Contents/MacOS/umbra"),
+            Some("Homebrew")
         );
         assert_eq!(
             classify("/home/ann/src/yapfast/target/release/yapfast", false, false),

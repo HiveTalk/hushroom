@@ -41,6 +41,12 @@ use super::{Asset, Release, Source, signature};
 pub enum Target {
     /// The AppImage at this path.
     AppImage { asset: Asset, current: PathBuf },
+    /// A macOS `.app` bundle holding the running binary (`.../Umbra.app`).
+    MacApp {
+        asset: Asset,
+        bundle: PathBuf,
+        program: PathBuf,
+    },
     /// The installed program at this path.
     Installer { asset: Asset, program: PathBuf },
 }
@@ -48,20 +54,40 @@ pub enum Target {
 impl Target {
     pub fn asset(&self) -> &Asset {
         match self {
-            Target::AppImage { asset, .. } | Target::Installer { asset, .. } => asset,
+            Target::AppImage { asset, .. }
+            | Target::MacApp { asset, .. }
+            | Target::Installer { asset, .. } => asset,
         }
     }
 
     /// Where the download goes until it is checked: beside the AppImage, so the
-    /// rename stays on one filesystem; in the temporary folder for the installer.
+    /// rename stays on one filesystem; in the temporary folder for the installer
+    /// or macOS bundle tarball.
     pub fn part(&self) -> PathBuf {
         match self {
             Target::AppImage { current, .. } => current.with_file_name(".umbra-update.part"),
-            Target::Installer { asset, .. } => std::env::temp_dir()
+            Target::MacApp { asset, .. } | Target::Installer { asset, .. } => std::env::temp_dir()
                 .join("umbra-update")
                 .join(&asset.name),
         }
     }
+}
+
+/// Resolves the enclosing `.app` bundle root when `program` lives at `.../Foo.app/Contents/MacOS/<bin>`.
+pub fn mac_bundle_of(program: &Path) -> Option<PathBuf> {
+    let macos = program.parent()?;
+    if macos.file_name().and_then(|s| s.to_str()) != Some("MacOS") {
+        return None;
+    }
+    let contents = macos.parent()?;
+    if contents.file_name().and_then(|s| s.to_str()) != Some("Contents") {
+        return None;
+    }
+    let app = contents.parent()?;
+    app.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+        .then(|| app.to_path_buf())
 }
 
 /// The release's file for this install. The reason it has none is the text
@@ -74,8 +100,10 @@ pub fn target_for(
 ) -> Result<Target, String> {
     let suffix = match source {
         Source::AppImage if cfg!(target_arch = "x86_64") => "-x86_64.AppImage",
+        Source::MacApp if cfg!(target_arch = "aarch64") => "-macos-arm64.tar.gz",
+        Source::MacApp if cfg!(target_arch = "x86_64") => "-macos-x86_64.tar.gz",
         Source::Installer if cfg!(target_arch = "x86_64") => "-windows-x64-setup.exe",
-        Source::AppImage | Source::Installer => {
+        Source::AppImage | Source::MacApp | Source::Installer => {
             return Err("There's no download for your system yet.".into());
         }
         Source::Manager(name) => return Err(format!("{name} updates this copy.")),
@@ -91,6 +119,7 @@ pub fn target_for(
         .find(|asset| asset.name.ends_with(suffix))
         .ok_or_else(|| match source {
             Source::Installer => "There's no Windows installer for this version yet.".to_owned(),
+            Source::MacApp => "There's no macOS bundle archive for this version yet.".to_owned(),
             _ => "There's no AppImage for this version yet.".to_owned(),
         })?
         .clone();
@@ -103,12 +132,25 @@ pub fn target_for(
                 .to_path_buf();
             let folder = current.parent().ok_or("The AppImage has no folder.")?;
             if !writable(folder) {
-                return Err("Yapfast can't write to the AppImage's folder.".into());
+                return Err("Umbra can't write to the AppImage's folder.".into());
             }
             Ok(Target::AppImage { asset, current })
         }
+        Source::MacApp => {
+            let bundle = mac_bundle_of(program)
+                .ok_or("Umbra's .app bundle location isn't known.")?;
+            let folder = bundle.parent().ok_or("Umbra.app has no parent folder.")?;
+            if !writable(folder) {
+                return Err("Umbra can't write to the Applications folder.".into());
+            }
+            Ok(Target::MacApp {
+                asset,
+                bundle,
+                program: program.to_path_buf(),
+            })
+        }
         _ => {
-            let folder = program.parent().ok_or("Yapfast has no folder.")?;
+            let folder = program.parent().ok_or("Umbra has no folder.")?;
             // The installer left its uninstaller there; a folder without one
             // was unpacked by hand or installed by something else.
             if !folder.join("unins000.exe").is_file() {
@@ -118,7 +160,7 @@ pub fn target_for(
                 );
             }
             if !writable(folder) {
-                return Err("Yapfast can't write to its own folder.".into());
+                return Err("Umbra can't write to its own folder.".into());
             }
             Ok(Target::Installer {
                 asset,
@@ -149,7 +191,7 @@ pub fn target(release: &Release) -> Result<Target, String> {
 /// Whether a file can be made in `folder`.
 fn writable(folder: &Path) -> bool {
     tempfile::Builder::new()
-        .prefix(".yapfast-write-test")
+        .prefix(".umbra-write-test")
         .tempfile_in(folder)
         .is_ok()
 }
@@ -330,7 +372,7 @@ fn smoke_test(program: &Path) -> Result<(), String> {
 }
 
 /// What [`prepare`] left ready, for the program to finish once it has quit.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Prepared {
     /// The AppImage was replaced; start this file.
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -412,6 +454,68 @@ async fn prepare_in(
             {
                 let _ = (runtime, current);
                 Err("AppImages are for Linux.".into())
+            }
+        }
+        Target::MacApp { bundle, program, .. } => {
+            progress.stage(Stage::Testing);
+            #[cfg(unix)]
+            {
+                let archive = part.to_path_buf();
+                let bundle = bundle.clone();
+                let bin_rel = program
+                    .strip_prefix(&bundle)
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|_| PathBuf::from("Contents/MacOS/umbra"));
+                runtime
+                    .spawn_blocking(move || {
+                        let stage = bundle.with_file_name(".umbra-update-stage");
+                        let _ = std::fs::remove_dir_all(&stage);
+                        std::fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
+                        let status = std::process::Command::new("tar")
+                            .args(["-xzf"])
+                            .arg(&archive)
+                            .args(["-C"])
+                            .arg(&stage)
+                            .status()
+                            .map_err(|e| format!("failed to extract macOS update: {e}"))?;
+                        if !status.success() {
+                            let _ = std::fs::remove_dir_all(&stage);
+                            return Err("failed to unpack the macOS release archive.".into());
+                        }
+                        let staged_app = stage.join("Umbra.app");
+                        if !staged_app.is_dir() {
+                            let _ = std::fs::remove_dir_all(&stage);
+                            return Err("macOS update archive did not contain Umbra.app.".into());
+                        }
+                        if let Err(err) = smoke_test(&staged_app.join(&bin_rel)) {
+                            let _ = std::fs::remove_dir_all(&stage);
+                            return Err(err);
+                        }
+                        let backup = bundle.with_file_name(".umbra-old.app");
+                        let _ = std::fs::remove_dir_all(&backup);
+                        std::fs::rename(&bundle, &backup).map_err(|e| {
+                            let _ = std::fs::remove_dir_all(&stage);
+                            e.to_string()
+                        })?;
+                        if let Err(e) = std::fs::rename(&staged_app, &bundle) {
+                            let _ = std::fs::rename(&backup, &bundle);
+                            let _ = std::fs::remove_dir_all(&stage);
+                            return Err(e.to_string());
+                        }
+                        let _ = std::fs::remove_dir_all(&backup);
+                        let _ = std::fs::remove_dir_all(&stage);
+                        let _ = std::fs::remove_file(&archive);
+                        Ok::<(), String>(())
+                    })
+                    .await
+                    .map_err(|_| "The update stopped partway.".to_owned())??;
+                progress.stage(Stage::Installing);
+                Ok(Prepared::Replaced(program.clone()))
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = (runtime, bundle, program);
+                Err("macOS app bundles are for macOS.".into())
             }
         }
         Target::Installer { asset, program } => {
@@ -509,10 +613,13 @@ mod tests {
             page: String::new(),
             notes: String::new(),
             assets: vec![
+                asset("Umbra-0.4.1-x86_64.AppImage"),
+                asset("Umbra-0.4.1-x86_64.AppImage.zsync"),
+                asset("Umbra-0.4.1-macos-arm64.tar.gz"),
+                asset("Umbra-0.4.1-macos-x86_64.tar.gz"),
                 asset("Yapfast-0.4.1-x86_64.AppImage"),
-                asset("Yapfast-0.4.1-x86_64.AppImage.zsync"),
                 asset("Yapfast-0.4.1-windows-x64-setup.exe"),
-                asset("Yapfast-0.4.1-windows-x64.zip"),
+                asset("Umbra-0.4.1-windows-x64.zip"),
                 asset("SHA256SUMS.txt"),
                 asset("SHA256SUMS.txt.minisig"),
             ],
@@ -533,9 +640,19 @@ mod tests {
         if !cfg!(target_arch = "x86_64") {
             return;
         }
+        // A macOS .app bundle resolves its outer Umbra.app directory cleanly.
+        let mac_app = folder.path().join("Umbra.app");
+        let mac_bin = mac_app.join("Contents/MacOS/umbra");
+        std::fs::create_dir_all(mac_bin.parent().unwrap()).unwrap();
+        assert_eq!(mac_bundle_of(&mac_bin), Some(mac_app.clone()));
+        if cfg!(target_arch = "aarch64") || cfg!(target_arch = "x86_64") {
+            let mac_target = target_for(&release, Source::MacApp, &mac_bin, None).unwrap();
+            assert!(matches!(mac_target, Target::MacApp { bundle, .. } if bundle == mac_app));
+        }
+
         // An AppImage in a folder that can be written to.
         let target = target_for(&release, Source::AppImage, &program, Some(&app)).unwrap();
-        assert_eq!(target.asset().name, "Yapfast-0.4.1-x86_64.AppImage");
+        assert_eq!(target.asset().name, "Umbra-0.4.1-x86_64.AppImage");
         assert_eq!(target.part(), folder.path().join(".umbra-update.part"));
         assert!(
             target_for(&release, Source::AppImage, &program, None)

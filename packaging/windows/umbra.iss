@@ -25,9 +25,9 @@ AppName=Umbra
 AppVersion={#AppVersion}
 AppVerName={#DisplayName} {#AppVersion}
 AppPublisher=Umbra
-AppPublisherURL=https://umbra.chat
-AppSupportURL=https://github.com/umbra/umbra/issues
-AppUpdatesURL=https://github.com/umbra/umbra/releases
+AppPublisherURL=https://github.com/TekkadanPlays/umbra
+AppSupportURL=https://github.com/TekkadanPlays/umbra/issues
+AppUpdatesURL=https://github.com/TekkadanPlays/umbra/releases
 VersionInfoVersion={#VersionNumber}
 ; Per user: %LOCALAPPDATA%\Programs\Umbra, with no UAC prompt.
 PrivilegesRequired=lowest

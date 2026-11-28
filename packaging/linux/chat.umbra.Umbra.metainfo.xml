@@ -16,9 +16,9 @@
     </p>
   </description>
   <launchable type="desktop-id">chat.umbra.Umbra.desktop</launchable>
-  <url type="homepage">https://yapfast.com</url>
-  <url type="bugtracker">https://github.com/yapfast/yapfast/issues</url>
-  <url type="vcs-browser">https://github.com/yapfast/yapfast</url>
+  <url type="homepage">https://github.com/TekkadanPlays/umbra</url>
+  <url type="bugtracker">https://github.com/TekkadanPlays/umbra/issues</url>
+  <url type="vcs-browser">https://github.com/TekkadanPlays/umbra</url>
   <screenshots>
     <screenshot type="default">
       <image>https://raw.githubusercontent.com/yapfast/yapfast/main/docs/images/yapfast.png</image>

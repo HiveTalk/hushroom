@@ -693,6 +693,15 @@ pub fn render_about(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
     let st_auto = store.clone();
     let st_night = store.clone();
     let st_refresh_author = store.clone();
+    let st_install = store.clone();
+    let st_cancel = store.clone();
+    let st_skip = store.clone();
+    let upd_progress = s.updates.progress.clone();
+    let upd_error = s.updates.install_error.clone();
+    let is_installing = upd_progress.is_some();
+    let install_target = rel
+        .as_ref()
+        .map(crate::update::install::target);
 
     let status_badge = match status {
         UpdateStatus::Idle => Badge::new("Not Checked").variant(BadgeVariant::Secondary),
@@ -865,21 +874,65 @@ pub fn render_about(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                         ),
                 ),
         )
-        .child(
+        .child({
+            let rel_for_alert = rel.clone();
+            let rel_for_footer = rel.clone();
+            let target_reason = install_target.as_ref().and_then(|res| res.as_ref().err().cloned());
+            let can_self_update = install_target.as_ref().is_some_and(|res| res.is_ok());
+
             Card::new()
                 .density(CardDensity::Compact)
                 .title(info.headline())
                 .description(info.details())
                 .header_action(status_badge)
-                .when_some(rel, |c, release| {
+                .when_some(rel_for_alert, |c, release| {
+                    let desc = if release.notes.trim().is_empty() {
+                        "Signed release ready to install.".to_owned()
+                    } else {
+                        release.notes
+                    };
                     c.child(
                         Alert::default_variant()
-                            .title(format!("Release {} ready", release.tag))
-                            .description(release.notes),
+                            .title(format!("Umbra {} is available", release.tag))
+                            .description(desc),
                     )
+                })
+                .when_some(upd_error, |c, err| {
+                    c.child(Alert::destructive().title("Update Failed").description(err))
                 })
                 .when(status == UpdateStatus::Checking, |c| {
                     c.child(Progress::indeterminate("about-upd-prog"))
+                })
+                .when_some(upd_progress, |c, prog| {
+                    use crate::update::install::Stage;
+                    let (stage, frac) = prog.read();
+                    let label = match stage {
+                        Stage::Starting => "Verifying signed SHA256SUMS...".to_owned(),
+                        Stage::Downloading => match frac {
+                            Some(f) => format!("Downloading release ({:.0}%)...", (f * 100.0).clamp(0.0, 100.0)),
+                            None => "Downloading release...".to_owned(),
+                        },
+                        Stage::Testing => "Verifying downloaded build...".to_owned(),
+                        Stage::Installing => "Installing & restarting Umbra...".to_owned(),
+                    };
+                    let bar = match frac {
+                        Some(f) => Progress::new((f * 100.0).clamp(0.0, 100.0)).id("about-inst-prog"),
+                        None => Progress::indeterminate("about-inst-prog"),
+                    };
+                    c.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(div().text_xs().text_color(p.secondary).child(label))
+                            .child(bar),
+                    )
+                })
+                .when(!is_installing && status == UpdateStatus::Available, |c| {
+                    c.when_some(target_reason, |d, reason| {
+                        d.child(div().text_xs().text_color(p.muted).child(reason))
+                    })
                 })
                 .child(toggle_row(
                     "about-auto-upd",
@@ -909,21 +962,96 @@ pub fn render_about(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                         });
                     },
                 ))
-                .footer(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
+                .footer({
+                    let mut row = div().flex().flex_wrap().items_center().gap_2();
+                    if is_installing {
+                        row = row.child(
+                            Button::new("about-upd-cancel", "Cancel Update")
+                                .size(ButtonSize::Sm)
+                                .variant(ButtonVariant::Destructive)
+                                .icon(Lucide::X)
+                                .on_click(move |_, _, cx| {
+                                    st_cancel.update(cx, |st, cx| st.cancel_install_update(cx));
+                                }),
+                        );
+                    } else if let Some(release) = rel_for_footer {
+                        let page_primary = release.page.clone();
+                        let page_secondary = release.page.clone();
+                        let skip_tag = release.tag.clone();
+                        if can_self_update {
+                            let rel_go = release.clone();
+                            row = row.child(
+                                Button::new("about-upd-install", "Update and Restart")
+                                    .size(ButtonSize::Sm)
+                                    .variant(ButtonVariant::Default)
+                                    .icon(Lucide::Download)
+                                    .on_click(move |_, _, cx| {
+                                        st_install.update(cx, |st, cx| {
+                                            st.start_install_update(rel_go.clone(), cx);
+                                        });
+                                    }),
+                            );
+                        } else {
+                            row = row.child(
+                                Button::new("about-upd-download", "Download Release")
+                                    .size(ButtonSize::Sm)
+                                    .variant(ButtonVariant::Default)
+                                    .icon(Lucide::ExternalLink)
+                                    .on_click(move |_, _, _| browser::open(&page_primary)),
+                            );
+                        }
+                        row = row.child(
+                            Button::new("about-upd-view", "View Release")
+                                .size(ButtonSize::Sm)
+                                .variant(ButtonVariant::Secondary)
+                                .icon(Lucide::ExternalLink)
+                                .on_click(move |_, _, _| browser::open(&page_secondary)),
+                        );
+                        if status == UpdateStatus::Available {
+                            row = row.child(
+                                Button::new("about-upd-skip", "Skip Version")
+                                    .size(ButtonSize::Sm)
+                                    .variant(ButtonVariant::Ghost)
+                                    .on_click(move |_, _, cx| {
+                                        st_skip.update(cx, |st, cx| {
+                                            st.skip_update_version(skip_tag.clone(), cx);
+                                        });
+                                    }),
+                            );
+                        }
+                        row = row.child(
                             Button::new("about-check-btn", "Check for Updates")
                                 .size(ButtonSize::Sm)
+                                .variant(ButtonVariant::Secondary)
                                 .icon(Lucide::RefreshCw)
                                 .disabled(status == UpdateStatus::Checking)
                                 .on_click(move |_, _, cx| {
                                     st_chk.update(cx, |st, cx| st.check_for_updates(cx));
                                 }),
-                        ),
-                ),
-        )
+                        );
+                    } else {
+                        row = row
+                            .child(
+                                Button::new("about-check-btn", "Check for Updates")
+                                    .size(ButtonSize::Sm)
+                                    .icon(Lucide::RefreshCw)
+                                    .disabled(status == UpdateStatus::Checking)
+                                    .on_click(move |_, _, cx| {
+                                        st_chk.update(cx, |st, cx| st.check_for_updates(cx));
+                                    }),
+                            )
+                            .child(
+                                Button::new("about-releases-btn", "GitHub Releases")
+                                    .size(ButtonSize::Sm)
+                                    .variant(ButtonVariant::Ghost)
+                                    .icon(Lucide::ExternalLink)
+                                    .on_click(move |_, _, _| {
+                                        browser::open(crate::ui::updates::GITHUB);
+                                    }),
+                            );
+                    }
+                    row
+                })
+        })
         .into_any_element()
 }

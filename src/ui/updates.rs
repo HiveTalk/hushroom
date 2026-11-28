@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use crate::update::{self, Outcome, Release, Version, install};
 
-pub const WEBSITE: &str = "https://yapfast.com";
-pub const GITHUB: &str = "https://github.com/yapfast/yapfast";
+pub const WEBSITE: &str = "https://github.com/TekkadanPlays/umbra";
+pub const GITHUB: &str = "https://github.com/TekkadanPlays/umbra";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateStatus {

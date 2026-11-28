@@ -38,7 +38,7 @@ use super::{
     images::ImageCache,
     layout_prefs::{AnthosBaseChoice, InputMode, Layout, MessageDensity, RadiusChoice},
     theme::{self, ClientStyle, CustomTheme},
-    updates::UpdateState,
+    updates::{UpdateState, UpdateStatus},
 };
 use crate::{
     copy,
@@ -47,7 +47,7 @@ use crate::{
     notify::{self, Notifier},
     paste::{self, Clipboard},
     tray::{Choice as TrayChoice, Shown as TrayShown, Tray},
-    update,
+    update::{self, Release, install},
 };
 
 /// Max backend events applied in one GPUI tick before redrawing.
@@ -571,6 +571,8 @@ pub struct UmbraStore {
     _call_clock_task: Option<Task<()>>,
     _video_pump_task: Option<Task<()>>,
     _nip46_qr_task: Option<Task<()>>,
+    _update_install_task: Option<Task<()>>,
+    _update_poll_task: Option<Task<()>>,
 }
 
 fn single_input(placeholder: &str, cx: &mut App) -> Entity<InputState> {
@@ -1031,6 +1033,8 @@ impl UmbraStore {
             _call_clock_task: None,
             _video_pump_task: None,
             _nip46_qr_task: None,
+            _update_install_task: None,
+            _update_poll_task: None,
         };
 
         store.restart_keybinds_watcher();
@@ -2531,10 +2535,110 @@ impl UmbraStore {
             let _ = this.update(cx, |store, cx| {
                 store.updates.checking = false;
                 store.updates.found = Some(res);
+                let (status, maybe_rel) = store.updates.evaluate(
+                    store.layout.update_nightlies,
+                    store.layout.skipped_update.as_deref(),
+                );
+                if status == UpdateStatus::Available
+                    && let Some(rel) = maybe_rel
+                    && store.layout.announced_update.as_deref() != Some(rel.tag.as_str())
+                {
+                    store.layout.announced_update = Some(rel.tag.clone());
+                    store.schedule_save_layout(cx);
+                    if !store.settings_open {
+                        toast_info(
+                            "Update available",
+                            Some(format!("Umbra {} is ready in Settings -> About", rel.tag)),
+                            cx,
+                        );
+                    }
+                }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    pub fn start_install_update(&mut self, release: Release, cx: &mut Context<Self>) {
+        if self.updates.progress.is_some() {
+            return;
+        }
+        let target = match install::target(&release) {
+            Ok(target) => target,
+            Err(err) => {
+                self.updates.install_error = Some(err);
+                cx.notify();
+                return;
+            }
+        };
+        let progress = Arc::new(install::Progress::default());
+        self.updates.progress = Some(progress.clone());
+        self.updates.install_error = None;
+
+        self._update_poll_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(120)).await;
+                let keep_going = this
+                    .update(cx, |st, cx| {
+                        if st.updates.progress.is_some() {
+                            cx.notify();
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        }));
+
+        let rt_inner = self.runtime.clone();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let bg = self.runtime.spawn(async move {
+            let res = match update::client() {
+                Ok(client) => install::prepare(&rt_inner, &client, &release, &target, progress).await,
+                Err(err) => Err(err),
+            };
+            let _ = done_tx.send(res);
+        });
+        self._update_install_task = Some(cx.spawn(async move |this, cx| {
+            let _keep_bg = bg;
+            if let Ok(res) = done_rx.await {
+                let _ = this.update(cx, |st, cx| {
+                    st._update_install_task = None;
+                    st._update_poll_task = None;
+                    st.updates.progress = None;
+                    match res {
+                        Ok(prepared) => {
+                            st.updates.prepared = Some(prepared.clone());
+                            st.close_stream_popout(cx);
+                            st.exit_reason.set(Some(super::Exit::Update(prepared)));
+                            cx.quit();
+                        }
+                        Err(err) => {
+                            st.updates.install_error = Some(err);
+                            cx.notify();
+                        }
+                    }
+                });
+            }
+        }));
+        cx.notify();
+    }
+
+    pub fn cancel_install_update(&mut self, cx: &mut Context<Self>) {
+        self._update_install_task = None;
+        self._update_poll_task = None;
+        self.updates.progress = None;
+        cx.notify();
+    }
+
+    pub fn skip_update_version(&mut self, tag: String, cx: &mut Context<Self>) {
+        self.layout.skipped_update = Some(tag);
+        self.schedule_save_layout(cx);
+        cx.notify();
     }
 
     pub fn open_settings(&mut self, section: SettingsSection, cx: &mut Context<Self>) {

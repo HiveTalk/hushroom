@@ -1,0 +1,282 @@
+# Build & publish signed cross-platform Umbra releases to GitHub Releases.
+# Trigger by pushing a SemVer tag (vX.Y.Z) or running manually in Actions.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build & publish (e.g. v0.4.1)"
+        required: true
+        default: "v0.4.1"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.meta.outputs.commit }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tag="${{ github.event.inputs.tag }}"
+          else
+            tag="${{ github.ref_name }}"
+          fi
+          version="${tag#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag '$tag' (expected vX.Y.Z)" >&2
+            exit 1
+          fi
+          prerelease=false
+          if [[ "$version" == *-* ]]; then
+            prerelease=true
+          fi
+          commit=$(git rev-parse "${tag}^{commit}" 2>/dev/null || git rev-parse HEAD)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    name: Package ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - name: macos-arm64
+            os: macos-14
+            target: aarch64-apple-darwin
+          - name: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+
+      - uses: dtolnay/rust-toolchain@master
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Sync Cargo.toml version to release tag
+        shell: bash
+        run: |
+          python3 -c '
+          import pathlib, re, sys
+          ver = sys.argv[1]
+          p = pathlib.Path("Cargo.toml")
+          txt = p.read_text(encoding="utf-8")
+          new = re.sub(r"(?m)^version = \"[^\"]+\"", f"version = \"{ver}\"", txt, count=1)
+          p.write_text(new, encoding="utf-8", newline="\n")
+          ' "${{ needs.prepare.outputs.version }}"
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake pkg-config protobuf-compiler \
+            libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libpulse-dev libasound2-dev libvulkan-dev libssl-dev \
+            libfuse2 file
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: brew install cmake protobuf
+
+      - name: Configure LLVM toolchain on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Test-Path "C:\Program Files\LLVM\bin") {
+            "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Build release binary
+        env:
+          UMBRA_COMMIT: ${{ needs.prepare.outputs.commit }}
+          UMBRA_RELEASE: "1"
+        run: cargo build --release --target ${{ matrix.target }} --bin umbra
+
+      - name: Package Linux tar.gz and AppImage
+        if: runner.os == 'Linux'
+        run: |
+          ver="${{ needs.prepare.outputs.version }}"
+          bin="target/${{ matrix.target }}/release/umbra"
+          mkdir -p dist AppDir/usr/bin AppDir/usr/share/applications \
+                   AppDir/usr/share/icons/hicolor/scalable/apps \
+                   AppDir/usr/share/metainfo
+          tar_stage="Umbra-${ver}-linux-x86_64"
+          mkdir -p "$tar_stage"
+          cp "$bin" "$tar_stage/umbra"
+          cp LICENSE "$tar_stage/LICENSE.txt"
+          tar -czf "dist/Umbra-${ver}-linux-x86_64.tar.gz" "$tar_stage"
+
+          install -m 755 "$bin" AppDir/usr/bin/umbra
+          install -m 644 packaging/linux/chat.umbra.Umbra.desktop AppDir/usr/share/applications/chat.umbra.Umbra.desktop
+          install -m 644 packaging/linux/chat.umbra.Umbra.desktop AppDir/chat.umbra.Umbra.desktop
+          install -m 644 packaging/icon.svg AppDir/usr/share/icons/hicolor/scalable/apps/chat.umbra.Umbra.svg
+          install -m 644 packaging/icon.svg AppDir/chat.umbra.Umbra.svg
+          install -m 644 packaging/linux/chat.umbra.Umbra.metainfo.xml AppDir/usr/share/metainfo/chat.umbra.Umbra.metainfo.xml
+          cat > AppDir/AppRun <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/umbra" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+
+          curl -fsSL -o appimagetool.AppImage \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x appimagetool.AppImage
+          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run AppDir "dist/Umbra-${ver}-x86_64.AppImage"
+          chmod +x "dist/Umbra-${ver}-x86_64.AppImage"
+
+      - name: Package macOS Umbra.app archive
+        if: runner.os == 'macOS'
+        run: |
+          ver="${{ needs.prepare.outputs.version }}"
+          short_ver="${ver%%-*}"
+          bin="target/${{ matrix.target }}/release/umbra"
+          mkdir -p dist Umbra.app/Contents/MacOS Umbra.app/Contents/Resources
+          install -m 755 "$bin" Umbra.app/Contents/MacOS/umbra
+          printf 'APPL????' > Umbra.app/Contents/PkgInfo
+          cat > Umbra.app/Contents/Info.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>en</string>
+            <key>CFBundleDisplayName</key><string>Umbra</string>
+            <key>CFBundleExecutable</key><string>umbra</string>
+            <key>CFBundleIdentifier</key><string>chat.umbra.Umbra</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>Umbra</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${short_ver}</string>
+            <key>CFBundleVersion</key><string>${ver}</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSMicrophoneUsageDescription</key><string>Umbra uses the microphone for encrypted voice calls.</string>
+            <key>NSCameraUsageDescription</key><string>Umbra uses the camera for encrypted video calls.</string>
+            <key>CFBundleURLTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleURLName</key><string>Umbra URL</string>
+                <key>CFBundleURLSchemes</key><array><string>umbra</string></array>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          EOF
+          codesign --force --deep --sign - Umbra.app
+          tar -czf "dist/Umbra-${ver}-macos-arm64.tar.gz" Umbra.app
+
+      - name: Package Windows ZIP and Inno Setup installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.prepare.outputs.version }}"
+          $numVer = $ver.Split('-')[0]
+          $exe = "target\${{ matrix.target }}\release\umbra.exe"
+          New-Item -ItemType Directory -Force -Path dist, stage | Out-Null
+          Copy-Item $exe stage\umbra.exe
+          Copy-Item LICENSE stage\LICENSE.txt
+          Compress-Archive -Path stage\* -DestinationPath "dist\Umbra-${ver}-windows-x64.zip" -Force
+
+          $iscc = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress | Out-Null
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          $stagePath = (Resolve-Path stage).Path
+          $distPath = (Resolve-Path dist).Path
+          $licPath = (Resolve-Path LICENSE).Path
+          & $iscc "/Q" "/DAppVersion=$ver" "/DVersionNumber=$numVer" "/DSourceDir=$stagePath" "/DLicenseFile=$licPath" "/O$distPath" "packaging\windows\umbra.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate checksums and sign SHA256SUMS.txt
+        env:
+          UMBRA_SIGNING_KEY: ${{ secrets.UMBRA_SIGNING_KEY }}
+        run: |
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          tag="${{ needs.prepare.outputs.tag }}"
+          pub="packaging/keys/stable.pub"
+          if [ -n "${UMBRA_SIGNING_KEY:-}" ]; then
+            python3 scripts/sign_release.py sign \
+              --sums release-assets/SHA256SUMS.txt \
+              --tag "$tag" \
+              --key-env UMBRA_SIGNING_KEY \
+              --pub "$pub"
+          else
+            echo "::warning::UMBRA_SIGNING_KEY secret is not configured; in-app auto-updater requires SHA256SUMS.txt.minisig."
+            echo "Set repository secret UMBRA_SIGNING_KEY to enable signed one-click updates." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ needs.prepare.outputs.tag }}"
+          flags=()
+          if [ "${{ needs.prepare.outputs.prerelease }}" = "true" ]; then
+            flags+=(--prerelease)
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release-assets/* --clobber
+          else
+            gh release create "$tag" release-assets/* \
+              --title "Umbra $tag" \
+              --generate-notes \
+              "${flags[@]}"
+          fi
