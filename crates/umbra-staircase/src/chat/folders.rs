@@ -1,4 +1,4 @@
-//! LWW per-field chat folders and per-chat/folder mute state matching `ChatFolders.kt`.
+//! LWW per-field chat folders and per-chat/folder mute & invite-admit state matching `ChatFolders.kt`.
 
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 pub const FOLDER_EVENT_KIND: u16 = 30078;
 pub const SCHEMA_VERSION: i64 = 1;
 pub const MAX_NAME_CHARS: usize = 40;
+pub const MAX_GREETING: usize = 500;
 pub const MAX_FOLDERS: usize = 64;
 pub const TOMBSTONE_TTL_SECONDS: i64 = 90 * 24 * 3600;
 pub const MUTE_FOREVER: i64 = i64::MAX;
@@ -33,6 +34,15 @@ pub struct Stamp {
     pub by: String,
 }
 
+impl Stamp {
+    pub fn zero() -> Self {
+        Self {
+            at: 0,
+            by: String::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lww<T> {
     pub value: T,
@@ -56,6 +66,11 @@ pub struct Folder {
     pub position: Lww<i32>,
     pub deleted: Lww<bool>,
     pub mute_until: Lww<i64>,
+    pub auto_admit: Lww<bool>,
+    pub greet: Lww<bool>,
+    pub greet_text: Lww<String>,
+    #[serde(default)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,18 +78,28 @@ pub struct ChatEntry {
     pub gid: String,
     pub folder_id: Lww<Option<String>>,
     pub mute_until: Lww<i64>,
+    #[serde(default)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FolderDoc {
     pub folders: Vec<Folder>,
     pub chats: Vec<ChatEntry>,
+    #[serde(default)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 impl FolderDoc {
     pub fn live_folders(&self) -> Vec<&Folder> {
         let mut out: Vec<&Folder> = self.folders.iter().filter(|f| !f.deleted.value).collect();
-        out.sort_by(|a, b| a.position.value.cmp(&b.position.value).then(a.id.cmp(&b.id)));
+        out.sort_by(|a, b| {
+            a.position
+                .value
+                .cmp(&b.position.value)
+                .then_with(|| a.name.value.to_lowercase().cmp(&b.name.value.to_lowercase()))
+                .then_with(|| a.id.cmp(&b.id))
+        });
         out
     }
 
@@ -92,6 +117,50 @@ impl FolderDoc {
             .then_some(id)
     }
 
+    pub fn auto_admit_of(&self, id: &str) -> bool {
+        self.folders
+            .iter()
+            .find(|f| f.id == id && !f.deleted.value)
+            .map(|f| f.auto_admit.value)
+            .unwrap_or(false)
+    }
+
+    pub fn greet_of(&self, id: &str) -> bool {
+        self.folders
+            .iter()
+            .find(|f| f.id == id && !f.deleted.value)
+            .map(|f| f.greet.value)
+            .unwrap_or(false)
+    }
+
+    pub fn greet_text_of(&self, id: &str) -> &str {
+        self.folders
+            .iter()
+            .find(|f| f.id == id && !f.deleted.value)
+            .map(|f| f.greet_text.value.as_str())
+            .unwrap_or("")
+    }
+
+    pub fn mute_of(&self, gid: &str, now_seconds: i64) -> i64 {
+        let chat_mute = self
+            .chats
+            .iter()
+            .find(|c| c.gid == gid)
+            .map(|c| c.mute_until.value)
+            .unwrap_or(MUTE_NONE);
+        let folder_mute = self
+            .folder_of(gid)
+            .and_then(|fid| self.folders.iter().find(|f| f.id == fid))
+            .map(|f| f.mute_until.value)
+            .unwrap_or(MUTE_NONE);
+        let best = chat_mute.max(folder_mute);
+        if best > now_seconds {
+            best
+        } else {
+            MUTE_NONE
+        }
+    }
+
     pub fn next_stamp(&self, now_seconds: i64, by: &str) -> Stamp {
         let hi_folder = self
             .folders
@@ -103,6 +172,9 @@ impl FolderDoc {
                     .max(f.position.stamp.at)
                     .max(f.deleted.stamp.at)
                     .max(f.mute_until.stamp.at)
+                    .max(f.auto_admit.stamp.at)
+                    .max(f.greet.stamp.at)
+                    .max(f.greet_text.stamp.at)
             })
             .max()
             .unwrap_or(0);
@@ -144,15 +216,25 @@ impl FolderDoc {
             },
             deleted: Lww {
                 value: false,
-                stamp: s.clone(),
+                stamp: s,
             },
             mute_until: Lww {
                 value: MUTE_NONE,
-                stamp: Stamp {
-                    at: 0,
-                    by: String::new(),
-                },
+                stamp: Stamp::zero(),
             },
+            auto_admit: Lww {
+                value: false,
+                stamp: Stamp::zero(),
+            },
+            greet: Lww {
+                value: false,
+                stamp: Stamp::zero(),
+            },
+            greet_text: Lww {
+                value: String::new(),
+                stamp: Stamp::zero(),
+            },
+            extra: BTreeMap::new(),
         });
         Some((next, id))
     }
@@ -180,12 +262,92 @@ impl FolderDoc {
                 },
                 mute_until: Lww {
                     value: MUTE_NONE,
-                    stamp: Stamp {
-                        at: 0,
-                        by: String::new(),
-                    },
+                    stamp: Stamp::zero(),
                 },
+                extra: BTreeMap::new(),
             });
+        }
+        next
+    }
+
+    pub fn mute_chat(&self, gid: &str, until: i64, now_seconds: i64, by: &str) -> Self {
+        let s = self.next_stamp(now_seconds, by);
+        let mut next = self.clone();
+        if let Some(existing) = next.chats.iter_mut().find(|c| c.gid == gid) {
+            existing.mute_until = Lww {
+                value: until,
+                stamp: s,
+            };
+        } else {
+            next.chats.push(ChatEntry {
+                gid: gid.to_string(),
+                folder_id: Lww {
+                    value: None,
+                    stamp: Stamp::zero(),
+                },
+                mute_until: Lww {
+                    value: until,
+                    stamp: s,
+                },
+                extra: BTreeMap::new(),
+            });
+        }
+        next
+    }
+
+    pub fn mute_folder(&self, id: &str, until: i64, now_seconds: i64, by: &str) -> Self {
+        let s = self.next_stamp(now_seconds, by);
+        let mut next = self.clone();
+        for f in &mut next.folders {
+            if f.id == id {
+                f.mute_until = Lww {
+                    value: until,
+                    stamp: s.clone(),
+                };
+            }
+        }
+        next
+    }
+
+    pub fn set_auto_admit(&self, id: &str, admit: bool, now_seconds: i64, by: &str) -> Self {
+        let s = self.next_stamp(now_seconds, by);
+        let mut next = self.clone();
+        for f in &mut next.folders {
+            if f.id == id {
+                f.auto_admit = Lww {
+                    value: admit,
+                    stamp: s.clone(),
+                };
+            }
+        }
+        next
+    }
+
+    pub fn set_greet(&self, id: &str, greet: bool, now_seconds: i64, by: &str) -> Self {
+        let s = self.next_stamp(now_seconds, by);
+        let mut next = self.clone();
+        for f in &mut next.folders {
+            if f.id == id {
+                f.greet = Lww {
+                    value: greet,
+                    stamp: s.clone(),
+                };
+            }
+        }
+        next
+    }
+
+    pub fn set_greet_text(&self, id: &str, text: &str, now_seconds: i64, by: &str) -> Self {
+        let s = self.next_stamp(now_seconds, by);
+        let mut next = self.clone();
+        let cleaned: String = text.trim().chars().take(MAX_GREETING).collect();
+        for f in &mut next.folders {
+            if f.id == id {
+                f.greet_text = Lww {
+                    value: cleaned.clone(),
+                    stamp: s.clone(),
+                };
+            }
         }
         next
     }
@@ -285,11 +447,15 @@ impl FolderDoc {
                     .is_none_or(|fid| !live_ids.contains(fid));
                 let unmuted = c.mute_until.value <= now_seconds;
                 let oldest = c.folder_id.stamp.at.max(c.mute_until.stamp.at);
-                !(unfiled && unmuted && oldest < cutoff)
+                !(unfiled && unmuted && oldest < cutoff && c.extra.is_empty())
             })
             .cloned()
             .collect();
-        Self { folders, chats }
+        Self {
+            folders,
+            chats,
+            extra: self.extra.clone(),
+        }
     }
 
     pub fn encode(&self) -> String {
@@ -297,22 +463,99 @@ impl FolderDoc {
         folders.sort_by(|a, b| a.id.cmp(&b.id));
         let mut chats = self.chats.clone();
         chats.sort_by(|a, b| a.gid.cmp(&b.gid));
-        let val = json!({
-            "v": SCHEMA_VERSION,
-            "folders": folders.iter().map(|f| json!({
-                "id": f.id,
-                "name": [f.name.value, f.name.stamp.at, f.name.stamp.by],
-                "pos": [f.position.value, f.position.stamp.at, f.position.stamp.by],
-                "del": [f.deleted.value, f.deleted.stamp.at, f.deleted.stamp.by],
-                "mute": [f.mute_until.value, f.mute_until.stamp.at, f.mute_until.stamp.by],
-            })).collect::<Vec<_>>(),
-            "chats": chats.iter().map(|c| json!({
-                "gid": c.gid,
-                "folder": [c.folder_id.value, c.folder_id.stamp.at, c.folder_id.stamp.by],
-                "mute": [c.mute_until.value, c.mute_until.stamp.at, c.mute_until.stamp.by],
-            })).collect::<Vec<_>>(),
-        });
-        val.to_string()
+
+        let mut root = serde_json::Map::new();
+        root.insert("v".into(), json!(SCHEMA_VERSION));
+        root.insert(
+            "folders".into(),
+            Value::Array(
+                folders
+                    .iter()
+                    .map(|f| {
+                        let mut m = serde_json::Map::new();
+                        m.insert("id".into(), json!(f.id));
+                        m.insert(
+                            "name".into(),
+                            json!([f.name.value, f.name.stamp.at, f.name.stamp.by]),
+                        );
+                        m.insert(
+                            "pos".into(),
+                            json!([f.position.value, f.position.stamp.at, f.position.stamp.by]),
+                        );
+                        m.insert(
+                            "del".into(),
+                            json!([f.deleted.value, f.deleted.stamp.at, f.deleted.stamp.by]),
+                        );
+                        m.insert(
+                            "mute".into(),
+                            json!([f.mute_until.value, f.mute_until.stamp.at, f.mute_until.stamp.by]),
+                        );
+                        if f.auto_admit.value || f.auto_admit.stamp.at > 0 {
+                            m.insert(
+                                "admit".into(),
+                                json!([
+                                    f.auto_admit.value,
+                                    f.auto_admit.stamp.at,
+                                    f.auto_admit.stamp.by
+                                ]),
+                            );
+                        }
+                        if f.greet.value || f.greet.stamp.at > 0 {
+                            m.insert(
+                                "greet".into(),
+                                json!([f.greet.value, f.greet.stamp.at, f.greet.stamp.by]),
+                            );
+                        }
+                        if !f.greet_text.value.is_empty() || f.greet_text.stamp.at > 0 {
+                            m.insert(
+                                "greet_text".into(),
+                                json!([
+                                    f.greet_text.value,
+                                    f.greet_text.stamp.at,
+                                    f.greet_text.stamp.by
+                                ]),
+                            );
+                        }
+                        for (k, v) in &f.extra {
+                            m.insert(k.clone(), v.clone());
+                        }
+                        Value::Object(m)
+                    })
+                    .collect(),
+            ),
+        );
+        root.insert(
+            "chats".into(),
+            Value::Array(
+                chats
+                    .iter()
+                    .map(|c| {
+                        let mut m = serde_json::Map::new();
+                        m.insert("gid".into(), json!(c.gid));
+                        m.insert(
+                            "folder".into(),
+                            json!([
+                                c.folder_id.value,
+                                c.folder_id.stamp.at,
+                                c.folder_id.stamp.by
+                            ]),
+                        );
+                        m.insert(
+                            "mute".into(),
+                            json!([c.mute_until.value, c.mute_until.stamp.at, c.mute_until.stamp.by]),
+                        );
+                        for (k, v) in &c.extra {
+                            m.insert(k.clone(), v.clone());
+                        }
+                        Value::Object(m)
+                    })
+                    .collect(),
+            ),
+        );
+        for (k, v) in &self.extra {
+            root.insert(k.clone(), v.clone());
+        }
+        Value::Object(root).to_string()
     }
 
     pub fn decode(text: &str) -> Self {
@@ -333,6 +576,22 @@ impl FolderDoc {
                         }
                         let name = lww_str(f.get("name"))?;
                         let fallback_stamp = name.stamp.clone();
+                        let extra: BTreeMap<String, Value> = f
+                            .iter()
+                            .filter(|(k, _)| {
+                                !matches!(
+                                    k.as_str(),
+                                    "id" | "name"
+                                        | "pos"
+                                        | "del"
+                                        | "mute"
+                                        | "admit"
+                                        | "greet"
+                                        | "greet_text"
+                                )
+                            })
+                            .map(|(k, val)| (k.clone(), val.clone()))
+                            .collect();
                         Some(Folder {
                             id: id.to_string(),
                             name,
@@ -348,6 +607,24 @@ impl FolderDoc {
                                 value: MUTE_NONE,
                                 stamp: fallback_stamp,
                             }),
+                            auto_admit: lww_bool(f.get("admit")).unwrap_or_else(|| Lww {
+                                value: false,
+                                stamp: Stamp::zero(),
+                            }),
+                            greet: lww_bool(f.get("greet")).unwrap_or_else(|| Lww {
+                                value: false,
+                                stamp: Stamp::zero(),
+                            }),
+                            greet_text: lww_str(f.get("greet_text"))
+                                .map(|mut l| {
+                                    l.value = l.value.chars().take(MAX_GREETING).collect();
+                                    l
+                                })
+                                .unwrap_or_else(|| Lww {
+                                    value: String::new(),
+                                    stamp: Stamp::zero(),
+                                }),
+                            extra,
                         })
                     })
                     .collect()
@@ -373,6 +650,11 @@ impl FolderDoc {
                             Value::String(s) => Some(s.clone()),
                             _ => return None,
                         };
+                        let extra: BTreeMap<String, Value> = c
+                            .iter()
+                            .filter(|(k, _)| !matches!(k.as_str(), "gid" | "folder" | "mute"))
+                            .map(|(k, val)| (k.clone(), val.clone()))
+                            .collect();
                         Some(ChatEntry {
                             gid: gid.to_string(),
                             folder_id: Lww {
@@ -383,13 +665,24 @@ impl FolderDoc {
                                 value: MUTE_NONE,
                                 stamp,
                             }),
+                            extra,
                         })
                     })
                     .collect()
             })
             .unwrap_or_default();
 
-        Self { folders, chats }
+        let extra: BTreeMap<String, Value> = o
+            .iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "v" | "folders" | "chats"))
+            .map(|(k, val)| (k.clone(), val.clone()))
+            .collect();
+
+        Self {
+            folders,
+            chats,
+            extra,
+        }
     }
 
     pub fn merge(&self, other: &Self) -> Self {
@@ -409,6 +702,10 @@ impl FolderDoc {
                         position: own.position.pick(&f.position),
                         deleted: own.deleted.pick(&f.deleted),
                         mute_until: own.mute_until.pick(&f.mute_until),
+                        auto_admit: own.auto_admit.pick(&f.auto_admit),
+                        greet: own.greet.pick(&f.greet),
+                        greet_text: own.greet_text.pick(&f.greet_text),
+                        extra: merge_extra(&own.extra, &f.extra),
                     };
                 })
                 .or_insert_with(|| f.clone());
@@ -427,6 +724,7 @@ impl FolderDoc {
                         gid: c.gid.clone(),
                         folder_id: own.folder_id.pick(&c.folder_id),
                         mute_until: own.mute_until.pick(&c.mute_until),
+                        extra: merge_extra(&own.extra, &c.extra),
                     };
                 })
                 .or_insert_with(|| c.clone());
@@ -434,8 +732,39 @@ impl FolderDoc {
         Self {
             folders: folders.into_values().collect(),
             chats: chats.into_values().collect(),
+            extra: merge_extra(&self.extra, &other.extra),
         }
     }
+}
+
+fn merge_extra(
+    own: &BTreeMap<String, Value>,
+    other: &BTreeMap<String, Value>,
+) -> BTreeMap<String, Value> {
+    let mut out = own.clone();
+    for (k, v_other) in other {
+        match out.get(k) {
+            Some(v_own) => {
+                if let (Some(arr_own), Some(arr_other)) =
+                    (v_own.as_array(), v_other.as_array())
+                {
+                    if let (Some(s_own), Some(s_other)) =
+                        (stamp_at(arr_own, 1), stamp_at(arr_other, 1))
+                    {
+                        if s_other > s_own {
+                            out.insert(k.clone(), v_other.clone());
+                        }
+                        continue;
+                    }
+                }
+                out.insert(k.clone(), v_other.clone());
+            }
+            None => {
+                out.insert(k.clone(), v_other.clone());
+            }
+        }
+    }
+    out
 }
 
 fn clean_name(name: &str) -> String {
@@ -489,20 +818,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn live_folders_sorts_by_position_then_id_and_supports_rename_reorder_prune() {
+    fn live_folders_sorts_by_position_name_id_and_preserves_admit_greet_and_extra() {
         let doc = FolderDoc::default();
         let (doc, id1) = doc.create("Work", 100, "d1").unwrap();
         let (doc, id2) = doc.create("Alpha", 101, "d1").unwrap();
         let doc = doc.rename(&id1, "Projects", 102, "d1");
         let doc = doc.reorder(&[id2.clone(), id1.clone()], 103, "d1");
+        let doc = doc
+            .set_auto_admit(&id1, true, 104, "d1")
+            .set_greet(&id1, true, 105, "d1")
+            .set_greet_text(&id1, "Welcome aboard!", 106, "d1");
+
         let names: Vec<_> = doc
             .live_folders()
             .into_iter()
             .map(|f| f.name.value.as_str())
             .collect();
         assert_eq!(names, vec!["Alpha", "Projects"]);
+        assert!(doc.auto_admit_of(&id1));
+        assert!(doc.greet_of(&id1));
+        assert_eq!(doc.greet_text_of(&id1), "Welcome aboard!");
 
-        let doc = doc.delete_folder(&id2, 104, "d1");
+        // Unknown LWW field roundtrip & LWW merge preservation
+        let mut raw: Value = serde_json::from_str(&doc.encode()).unwrap();
+        raw["future_root"] = json!({"flag": true});
+        raw["folders"][0]["future_flag"] = json!(["yes", 200, "d2"]);
+        let decoded = FolderDoc::decode(&raw.to_string());
+        let decoded_reencoded = decoded.encode();
+        let decoded2 = FolderDoc::decode(&decoded_reencoded);
+        assert!(decoded2.extra.contains_key("future_root"));
+        assert!(decoded2.folders[0].extra.contains_key("future_flag"));
+
+        let doc = decoded.delete_folder(&id2, 104, "d1");
         assert_eq!(doc.live_folders().len(), 1);
         assert_eq!(doc.live_folders()[0].name.value, "Projects");
 

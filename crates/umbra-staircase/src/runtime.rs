@@ -5,6 +5,7 @@
 
 use crate::blossom::BlossomClient;
 use crate::chat::folders::{FolderDoc, FOLDER_EVENT_KIND};
+use crate::chat::read_marks::{self, READ_EVENT_KIND, READ_SALT};
 use crate::md::{
     decode_connection_string, encode_connection_string, DekSeal, Naddr, Tip, TipDocKeys,
     DEFAULT_TIP_RELAYS, FOLDER_SALT, TIP_OUTER_KIND,
@@ -35,15 +36,19 @@ use crate::mls::codecs::{
 };
 use crate::mls::messages::ProposalSummary;
 use crate::nostr::bech32::normalize_pubkey;
-use crate::nostr::event::NostrEvent;
+use crate::nostr::event::Filter;
 use crate::nostr::nip19::{EventRef, GroupRef};
+use crate::nostr::nip46::{
+    parse_bunker_or_nip05, AuthUrlCallback, Nip46Client, Nip46SessionConfig,
+};
 use crate::nostr::profiles::{self, NotePreviewRecord, ProfileDetails, ProfileRow};
-use crate::nostr::relay::{now_unix_millis, now_unix_secs, RelayPool};
+use crate::nostr::relay::{now_unix_millis, now_unix_secs, RelayPool, SubscriptionItem};
+use crate::nostr::signer::AccountSigner;
 use crate::nostr::NostrKeys;
 use crate::store::{
     normalize_relays, AckRecord, CoordinatorRecord, GroupRecord, JoinRequestRecord,
     KeyPackageRecord, MessageRecord, OutboundEchoRecord, ProfileRecord, StaircaseStore,
-    StoredMdConfig, WelcomeRecord,
+    StoredAccountAuth, StoredMdConfig, WelcomeRecord,
 };
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
@@ -101,7 +106,7 @@ const NOTE_MISS_TTL_MS: i64 = 60_000;
 
 pub struct AccountRuntime {
     store: Arc<StdMutex<StaircaseStore>>,
-    keys: Arc<NostrKeys>,
+    signer: AccountSigner,
     ephemeral: Arc<NostrKeys>,
     relays: Arc<RelayPool>,
     blossom: BlossomClient,
@@ -125,6 +130,30 @@ impl AccountRuntime {
         Self::from_store_and_keys(store, keys, transport)
     }
 
+    pub async fn open_existing_async(
+        dir: impl AsRef<Path>,
+        transport: TransportOverride,
+        auth_url_cb: Option<AuthUrlCallback>,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        let store = StaircaseStore::open(dir)?;
+        let auth = store
+            .load_account_auth()?
+            .ok_or_else(|| RuntimeError::Invalid("No active Staircase account found".into()))?;
+        match auth {
+            StoredAccountAuth::Local { secret } => {
+                let keys = NostrKeys::from_secret_bytes(secret)
+                    .map_err(|e| RuntimeError::Key(e.to_string()))?;
+                Self::from_store_and_keys(store, keys, transport)
+            }
+            StoredAccountAuth::Nip46(cfg) => {
+                let client = Nip46Client::from_saved(cfg, auth_url_cb)
+                    .await
+                    .map_err(|e| RuntimeError::Key(e.to_string()))?;
+                Self::from_store_and_signer(store, AccountSigner::from(client), transport)
+            }
+        }
+    }
+
     pub fn login_secret(
         dir: impl AsRef<Path>,
         secret: &str,
@@ -134,6 +163,32 @@ impl AccountRuntime {
         let store = StaircaseStore::open(dir)?;
         store.set_account(&keys, now_unix_secs())?;
         Self::from_store_and_keys(store, keys, transport)
+    }
+
+    pub async fn login_nip46_bunker(
+        dir: impl AsRef<Path>,
+        input: &str,
+        transport: TransportOverride,
+        auth_url_cb: Option<AuthUrlCallback>,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        let target = parse_bunker_or_nip05(input)
+            .await
+            .map_err(|e| RuntimeError::Key(e.to_string()))?;
+        let client = Nip46Client::connect_bunker(target, auth_url_cb)
+            .await
+            .map_err(|e| RuntimeError::Key(e.to_string()))?;
+        Self::login_nip46_client(dir, client, transport)
+    }
+
+    pub fn login_nip46_client(
+        dir: impl AsRef<Path>,
+        client: Arc<Nip46Client>,
+        transport: TransportOverride,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        let store = StaircaseStore::open(dir)?;
+        let cfg: Nip46SessionConfig = client.session_config();
+        store.set_nip46_account(&cfg, now_unix_secs())?;
+        Self::from_store_and_signer(store, AccountSigner::from(client), transport)
     }
 
     pub fn create_identity(
@@ -203,19 +258,26 @@ impl AccountRuntime {
         keys: NostrKeys,
         transport_override: TransportOverride,
     ) -> Result<Arc<Self>, RuntimeError> {
+        Self::from_store_and_signer(store, AccountSigner::from(Arc::new(keys)), transport_override)
+    }
+
+    fn from_store_and_signer(
+        store: StaircaseStore,
+        signer: AccountSigner,
+        transport_override: TransportOverride,
+    ) -> Result<Arc<Self>, RuntimeError> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         if matches!(transport_override, TransportOverride::RealRelays) {
             store.ensure_default_coordinators(now_unix_millis())?;
         }
-        let keys = Arc::new(keys);
         let ephemeral = Arc::new(NostrKeys::generate());
-        let relays = Arc::new(RelayPool::new(Some(keys.clone())));
+        let relays = Arc::new(RelayPool::with_signer(Some(signer.clone())));
         let blossom =
             BlossomClient::new().map_err(|e| RuntimeError::Blossom(e.to_string()))?;
         let (events_tx, _) = broadcast::channel(256);
         Ok(Arc::new(Self {
             store: Arc::new(StdMutex::new(store)),
-            keys,
+            signer,
             ephemeral,
             relays,
             blossom,
@@ -232,20 +294,32 @@ impl AccountRuntime {
         self.events_tx.subscribe()
     }
 
+    pub fn signer(&self) -> &AccountSigner {
+        &self.signer
+    }
+
+    pub fn is_remote_signer(&self) -> bool {
+        self.signer.is_remote()
+    }
+
+    pub fn nip46_relays(&self) -> Vec<String> {
+        self.signer.nip46_relays().unwrap_or_default()
+    }
+
     pub fn pubkey_hex(&self) -> String {
-        self.keys.public_key_hex().to_string()
+        self.signer.pubkey_hex().to_string()
     }
 
     pub fn npub(&self) -> String {
-        self.keys.npub()
+        self.signer.npub()
     }
 
-    pub fn nsec(&self) -> String {
-        self.keys.nsec()
+    pub fn nsec(&self) -> Option<String> {
+        self.signer.local_keys().map(|k| k.nsec())
     }
 
     pub fn keys(&self) -> &Arc<NostrKeys> {
-        &self.keys
+        self.signer.local_keys().unwrap_or(&self.ephemeral)
     }
 
     pub fn blossom_client(&self) -> &BlossomClient {
@@ -407,14 +481,15 @@ impl AccountRuntime {
         cfg.relays = relays.clone();
         cfg.servers = servers.clone();
 
-        let outer = Tip::build_outer_dek_tip(
-            &self.keys,
+        let outer = Tip::build_outer_dek_tip_with_signer(
+            &self.signer,
             &eph_keys,
             &cfg.d_tag,
             &cfg.dek_hex,
             &servers,
             now_unix_secs(),
         )
+        .await
         .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
         let naddr = Naddr {
             kind: u32::from(TIP_OUTER_KIND),
@@ -434,7 +509,7 @@ impl AccountRuntime {
                 .relays
                 .publish(&relays, outer, std::time::Duration::from_secs(6))
                 .await;
-            let _ = Box::pin(self.sync_folders()).await;
+            let _ = Box::pin(self.sync_multi_device_all()).await;
         }
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         Ok(conn)
@@ -463,9 +538,13 @@ impl AccountRuntime {
         let outer = outer_opt.ok_or_else(|| {
             RuntimeError::Invalid("No Multi-Device tip found on relays for that link code".into())
         })?;
-        let parsed = Tip::parse_dek_from_outer(&outer, &self.keys).ok_or_else(|| {
-            RuntimeError::Invalid("Multi-Device tip could not be decrypted with this account".into())
-        })?;
+        let parsed = Tip::parse_dek_from_outer_with_signer(&outer, &self.signer)
+            .await
+            .ok_or_else(|| {
+                RuntimeError::Invalid(
+                    "Multi-Device tip could not be decrypted with this account".into(),
+                )
+            })?;
         let cfg = StoredMdConfig {
             enabled: true,
             dek_hex: parsed.dek_private_key_hex,
@@ -477,7 +556,7 @@ impl AccountRuntime {
             last_synced_at: Some(now_unix_secs()),
         };
         self.store.lock().unwrap().save_md_config(&cfg)?;
-        let _ = Box::pin(self.sync_folders()).await;
+        let _ = Box::pin(self.sync_multi_device_all()).await;
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         Ok(())
     }
@@ -559,6 +638,253 @@ impl AccountRuntime {
             let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         }
         Ok(changed_locally)
+    }
+
+    /// Syncs per-chat `last_read_cursor` with Staircase & paired devices (`kind: 30078`, `salt: staircase/read/v1`).
+    pub async fn sync_read_marks(&self) -> Result<bool, RuntimeError> {
+        let mut cfg = self.md_config()?;
+        if !cfg.enabled || cfg.dek_hex.is_empty() {
+            return Ok(false);
+        }
+        if !matches!(self.transport_override, TransportOverride::RealRelays) {
+            return Ok(false);
+        }
+        let keys = TipDocKeys::derive(&cfg.dek_hex, READ_SALT)
+            .ok_or_else(|| RuntimeError::Invalid("Invalid Multi-Device read-mark sync DEK".into()))?;
+        let relays = self.effective_tip_relays(&cfg.relays);
+        let (existing, answered) = self
+            .relays
+            .query_replaceable_with_answered(
+                &relays,
+                keys.author_pubkey_hex(),
+                READ_EVENT_KIND,
+                &keys.d_tag,
+                std::time::Duration::from_secs(6),
+            )
+            .await
+            .map_err(RuntimeError::Coordinator)?;
+        if answered == 0 && existing.is_none() {
+            return Ok(false);
+        }
+
+        let remote_raw = match &existing {
+            Some(ev) => match keys.open(&ev.content) {
+                Ok(raw) => Some(raw),
+                Err(e) => {
+                    tracing::warn!(%e, "skipping read-mark sync: unreadable remote copy");
+                    return Ok(false);
+                }
+            },
+            None => None,
+        };
+        let remote_doc = remote_raw
+            .as_deref()
+            .map(read_marks::decode)
+            .unwrap_or_default();
+
+        let (changed_gids, rows) = {
+            let store = self.store.lock().unwrap();
+            let before = store.read_mark_rows()?;
+            let changed = if read_marks::ahead(&remote_doc, &before) {
+                store.raise_read_marks(&remote_doc)?
+            } else {
+                Vec::new()
+            };
+            let rows = if changed.is_empty() {
+                before
+            } else {
+                store.read_mark_rows()?
+            };
+            (changed, rows)
+        };
+        for gid in &changed_gids {
+            let _ = self.events_tx.send(RuntimeEvent::GroupUpdated { gid: gid.clone() });
+        }
+
+        let outgoing = read_marks::outgoing(&rows, &remote_doc, now_unix_millis());
+        let wanted = read_marks::encode(&outgoing);
+        let should_publish = if existing.is_none() && outgoing.marks.is_empty() {
+            false
+        } else {
+            !read_marks::covers(&remote_doc, &rows)
+                || remote_raw.as_deref() != Some(wanted.as_str())
+        };
+        if should_publish {
+            let at = now_unix_secs().max(existing.map(|e| e.created_at + 1).unwrap_or(0));
+            let ev = keys
+                .build_event(at, READ_EVENT_KIND, &wanted)
+                .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+            let _ = self
+                .relays
+                .publish(&relays, ev, std::time::Duration::from_secs(6))
+                .await;
+        }
+        cfg.last_synced_at = Some(now_unix_secs());
+        let _ = self.store.lock().unwrap().save_md_config(&cfg);
+        Ok(!changed_gids.is_empty())
+    }
+
+    pub async fn sync_multi_device_all(&self) -> Result<(), RuntimeError> {
+        let _ = self.sync_folders().await;
+        let _ = self.sync_read_marks().await;
+        Ok(())
+    }
+
+    pub fn answered_join_requests_count(&self) -> Result<usize, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.answered_join_requests_count()?)
+    }
+
+    pub fn dismiss_answered_join_requests(&self) -> Result<usize, RuntimeError> {
+        let n = {
+            let store = self.store.lock().unwrap();
+            store.dismiss_answered_join_requests()?
+        };
+        if n > 0 {
+            let _ = self.events_tx.send(RuntimeEvent::JoinRequestsUpdated);
+        }
+        Ok(n)
+    }
+
+    /// Background live Multi-Device follow subscription (`kind: 30078` for folders + read markers).
+    pub fn start_multi_device_follow(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let rt = self.clone();
+        tokio::spawn(async move {
+            let mut rt_events = rt.subscribe();
+            loop {
+                if !matches!(rt.transport_override, TransportOverride::RealRelays) {
+                    return;
+                }
+                let cfg = rt.md_config().unwrap_or_default();
+                if !cfg.enabled || cfg.dek_hex.is_empty() {
+                    let mut deadline =
+                        std::pin::pin!(tokio::time::sleep(std::time::Duration::from_secs(15)));
+                    loop {
+                        tokio::select! {
+                            _ = &mut deadline => break,
+                            ev = rt_events.recv() => match ev {
+                                Ok(RuntimeEvent::SettingsChanged)
+                                | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                                _ => continue,
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                let Some(folder_keys) = TipDocKeys::derive(&cfg.dek_hex, FOLDER_SALT) else {
+                    tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                    continue;
+                };
+                let Some(read_keys) = TipDocKeys::derive(&cfg.dek_hex, READ_SALT) else {
+                    tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                    continue;
+                };
+                let relays = rt.effective_tip_relays(&cfg.relays);
+                let mut filter = Filter {
+                    kinds: Some(vec![FOLDER_EVENT_KIND]),
+                    authors: Some(vec![
+                        folder_keys.author_pubkey_hex().to_string(),
+                        read_keys.author_pubkey_hex().to_string(),
+                    ]),
+                    since: Some(now_unix_secs().saturating_sub(30)),
+                    ..Default::default()
+                };
+                filter.tags.insert(
+                    'd',
+                    vec![folder_keys.d_tag.clone(), read_keys.d_tag.clone()],
+                );
+
+                let peers = rt.relays.peers_for(&relays).await;
+                if peers.is_empty() {
+                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                    continue;
+                }
+                let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
+                let mut sub_tasks = Vec::with_capacity(peers.len());
+                for peer in peers {
+                    let mut sub = peer.subscribe(vec![filter.clone()]);
+                    let tx = ev_tx.clone();
+                    sub_tasks.push(tokio::spawn(async move {
+                        while let Some(item) = sub.recv().await {
+                            if let SubscriptionItem::Event(ev) = item {
+                                if ev.verify().is_ok() && tx.send(ev).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }));
+                }
+                drop(ev_tx);
+
+                let _ = rt.sync_multi_device_all().await;
+                let mut seen = HashSet::new();
+                let mut poll_tick = tokio::time::interval(std::time::Duration::from_secs(90));
+                poll_tick.tick().await;
+                loop {
+                    tokio::select! {
+                        maybe_ev = ev_rx.recv() => {
+                            let Some(ev) = maybe_ev else { break; };
+                            if !seen.insert(ev.id.clone()) {
+                                continue;
+                            }
+                            if ev.pubkey == folder_keys.author_pubkey_hex() && ev.d_tag() == folder_keys.d_tag {
+                                if let Ok(raw) = folder_keys.open(&ev.content) {
+                                    let remote = FolderDoc::decode(&raw);
+                                    let changed = {
+                                        let store = rt.store.lock().unwrap();
+                                        let local = store.load_folders().unwrap_or_default();
+                                        let merged = FolderDoc::merge(&remote, &local).prune(now_unix_secs());
+                                        let changed = merged != local;
+                                        if changed {
+                                            let _ = store.save_folders(&merged);
+                                        }
+                                        changed
+                                    };
+                                    if changed {
+                                        let _ = rt.events_tx.send(RuntimeEvent::SettingsChanged);
+                                    }
+                                }
+                            } else if ev.pubkey == read_keys.author_pubkey_hex() && ev.d_tag() == read_keys.d_tag {
+                                if let Ok(raw) = read_keys.open(&ev.content) {
+                                    let doc = read_marks::decode(&raw);
+                                    let changed_gids = rt
+                                        .store
+                                        .lock()
+                                        .unwrap()
+                                        .raise_read_marks(&doc)
+                                        .unwrap_or_default();
+                                    for gid in changed_gids {
+                                        let _ = rt.events_tx.send(RuntimeEvent::GroupUpdated { gid });
+                                    }
+                                }
+                            }
+                        }
+                        ev = rt_events.recv() => match ev {
+                            Ok(RuntimeEvent::SettingsChanged)
+                            | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                                let new_cfg = rt.md_config().unwrap_or_default();
+                                if !new_cfg.enabled || new_cfg.dek_hex != cfg.dek_hex {
+                                    break;
+                                }
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                                for h in sub_tasks { h.abort(); }
+                                return;
+                            }
+                            _ => {}
+                        },
+                        _ = poll_tick.tick() => {
+                            let _ = rt.sync_multi_device_all().await;
+                        }
+                    }
+                }
+                for h in sub_tasks {
+                    h.abort();
+                }
+            }
+        })
     }
 
     pub fn mark_group_read(&self, gid: &str) -> Result<(), RuntimeError> {
@@ -821,7 +1147,12 @@ impl AccountRuntime {
             TransportOverride::Fixed(t) => t.clone(),
         };
         let cfg = ContextVmConfig::default();
-        let stable = ContextVmClient::new(pk.clone(), self.keys.clone(), transport.clone(), cfg.clone());
+        let stable = ContextVmClient::with_signer(
+            pk.clone(),
+            self.signer.clone(),
+            transport.clone(),
+            cfg.clone(),
+        );
         let ephemeral =
             ContextVmClient::new(pk.clone(), self.ephemeral.clone(), transport, cfg);
         let api = CordnCoordinatorApi::new(stable, ephemeral);
@@ -845,7 +1176,7 @@ impl AccountRuntime {
         last_resort: bool,
     ) -> Result<KeyPackageRecord, RuntimeError> {
         let pk = coordinator_pubkey.to_ascii_lowercase();
-        let gen_kp = generate_cordn_key_package(&self.keys.public_key_hex(), last_resort)
+        let gen_kp = generate_cordn_key_package(&self.signer.pubkey_hex(), last_resort)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let kp_64 = B64.encode(&gen_kp.kp_bytes);
         let api = self.session(&pk).await?;
@@ -886,7 +1217,7 @@ impl AccountRuntime {
             match api.kp_list().await {
                 Ok(list) => {
                     self.record_coordinator_result(&pk, Ok(()));
-                    let own_pk = self.keys.public_key_hex();
+                    let own_pk = self.signer.pubkey_hex();
                     let served = list
                         .key_packages
                         .iter()
@@ -954,7 +1285,7 @@ impl AccountRuntime {
             None => self.default_coordinator_pubkey()?,
         };
         let gid = gid.unwrap_or_else(new_random_gid);
-        let own_pk = self.keys.public_key_hex().to_string();
+        let own_pk = self.signer.pubkey_hex().to_string();
         let mut admins = vec![own_pk.clone()];
         for a in extra_admins {
             if let Some(norm) = normalize_pubkey(&a)
@@ -988,6 +1319,7 @@ impl AccountRuntime {
             created_at: now,
             unread_count: 0,
             mention_count: 0,
+            last_read_cursor: 0,
             member_count: 1,
             other_member: None,
             behind_cursor: None,
@@ -1012,7 +1344,7 @@ impl AccountRuntime {
             .ok_or_else(|| {
                 RuntimeError::Invalid("Enter a valid npub, nprofile, nostr: link, or 64-hex pubkey".into())
             })?;
-        if target_pk == self.keys.public_key_hex() {
+        if target_pk == self.signer.pubkey_hex() {
             return Err(RuntimeError::Invalid("Cannot start a DM with yourself".into()));
         }
         if !hint_relays.is_empty() && matches!(self.transport_override, TransportOverride::RealRelays) {
@@ -1128,7 +1460,7 @@ impl AccountRuntime {
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
 
         // Persist post-commit MLS state BEFORE posting commit.
-        let own_pk = self.keys.public_key_hex();
+        let own_pk = self.signer.pubkey_hex();
         let post_snap = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let members_now = group.members();
         let other = group.other_member(&own_pk);
@@ -1148,6 +1480,7 @@ impl AccountRuntime {
                 created_at: record.created_at,
                 unread_count: record.unread_count,
                 mention_count: record.mention_count,
+                last_read_cursor: record.last_read_cursor,
                 member_count: members_now.len(),
                 other_member: other,
                 behind_cursor: record.behind_cursor,
@@ -1243,7 +1576,7 @@ impl AccountRuntime {
         let mut meta = group.metadata().unwrap_or_else(|| GroupMetadata {
             name: String::new(),
             description: None,
-            admin_pubkeys: vec![self.keys.public_key_hex().to_string()],
+            admin_pubkeys: vec![self.signer.pubkey_hex().to_string()],
             icon: None,
             image_url: None,
         });
@@ -1315,7 +1648,7 @@ impl AccountRuntime {
         let (target_pk, _) = links::parse_user_target(member_pubkey_or_npub).ok_or_else(|| {
             RuntimeError::Invalid("Enter a valid npub, nprofile, or 64-hex pubkey".into())
         })?;
-        let own_pk = self.keys.public_key_hex().to_string();
+        let own_pk = self.signer.pubkey_hex().to_string();
         if target_pk.eq_ignore_ascii_case(&own_pk) {
             return Err(RuntimeError::Invalid(
                 "Use Leave Group to remove yourself".into(),
@@ -1376,6 +1709,7 @@ impl AccountRuntime {
                 created_at: record.created_at,
                 unread_count: record.unread_count,
                 mention_count: record.mention_count,
+                last_read_cursor: record.last_read_cursor,
                 member_count: members_now.len(),
                 other_member: other,
                 behind_cursor: record.behind_cursor,
@@ -1511,7 +1845,7 @@ impl AccountRuntime {
 
     pub async fn poll_inbox(&self) -> Result<(usize, usize), RuntimeError> {
         let coords = self.store_coordinators()?;
-        let own_pk = self.keys.public_key_hex().to_string();
+        let own_pk = self.signer.pubkey_hex().to_string();
         let outcomes = futures_util::future::join_all(
             coords
                 .into_iter()
@@ -1609,23 +1943,45 @@ impl AccountRuntime {
                 .collect();
             match api.join_request_take_many(admin_gids, consumed_j).await {
                 Ok(j_out) => {
-                    let store = self.store.lock().unwrap();
-                    for a in &j_acks {
-                        let _ = store.remove_ack(a);
-                    }
-                    for req in j_out.requests {
-                        if req.pk.eq_ignore_ascii_case(&own_pk) {
-                            continue;
+                    let mut to_auto_admit: Vec<(JoinRequestRecord, Option<String>)> = Vec::new();
+                    {
+                        let folders = self.store_folders().unwrap_or_default();
+                        let store = self.store.lock().unwrap();
+                        for a in &j_acks {
+                            let _ = store.remove_ack(a);
                         }
-                        store.upsert_join_request(&JoinRequestRecord {
-                            coordinator: coord_pk.clone(),
-                            gid: req.gid,
-                            requester_pk: req.pk,
-                            at_ms: req.at,
-                            kp_ref: (!req.kp_ref.is_empty()).then_some(req.kp_ref),
-                            status: "pending".into(),
-                        })?;
-                        new_joins += 1;
+                        for req in j_out.requests {
+                            if req.pk.eq_ignore_ascii_case(&own_pk) {
+                                continue;
+                            }
+                            let rec = JoinRequestRecord {
+                                coordinator: coord_pk.clone(),
+                                gid: req.gid,
+                                requester_pk: req.pk,
+                                at_ms: req.at,
+                                kp_ref: (!req.kp_ref.is_empty()).then_some(req.kp_ref),
+                                status: "pending".into(),
+                            };
+                            store.upsert_join_request(&rec)?;
+                            new_joins += 1;
+                            if let Some(fid) = folders.folder_of(&rec.gid)
+                                && folders.auto_admit_of(fid)
+                            {
+                                let greeting = folders
+                                    .greet_of(fid)
+                                    .then(|| folders.greet_text_of(fid).trim())
+                                    .filter(|s| !s.is_empty())
+                                    .map(ToString::to_string);
+                                to_auto_admit.push((rec, greeting));
+                            }
+                        }
+                    }
+                    for (rec, greeting) in to_auto_admit {
+                        if self.approve_join_request(&rec).await.is_ok() {
+                            if let Some(text) = greeting {
+                                let _ = self.send_envelope(&rec.gid, 1, &text, Vec::new()).await;
+                            }
+                        }
                     }
                 }
                 Err(e) => {
@@ -1660,7 +2016,7 @@ impl AccountRuntime {
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
 
         let gid = group.gid();
-        let own_pk = self.keys.public_key_hex();
+        let own_pk = self.signer.pubkey_hex();
         let after = w.after_cursor.unwrap_or(0);
         let snap = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let members = group.members();
@@ -1679,6 +2035,7 @@ impl AccountRuntime {
             created_at: w.at_ms,
             unread_count: 0,
             mention_count: 0,
+            last_read_cursor: 0,
             member_count: members.len(),
             other_member: other,
             behind_cursor: None,
@@ -1777,7 +2134,7 @@ impl AccountRuntime {
         };
         let sealed_commit = SealedPayload::seal(&pre_key, &commit_res.framed_commit_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        let own_pk = self.keys.public_key_hex();
+        let own_pk = self.signer.pubkey_hex();
         let post_snap = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
         {
             let store = self.store.lock().unwrap();
@@ -1794,6 +2151,7 @@ impl AccountRuntime {
                 created_at: record.created_at,
                 unread_count: record.unread_count,
                 mention_count: record.mention_count,
+                last_read_cursor: record.last_read_cursor,
                 member_count: group.members().len(),
                 other_member: group.other_member(&own_pk),
                 behind_cursor: record.behind_cursor,
@@ -2204,7 +2562,7 @@ impl AccountRuntime {
         }
         let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        let own_pk = self.keys.public_key_hex().trim().to_ascii_lowercase();
+        let own_pk = self.signer.pubkey_hex().trim().to_ascii_lowercase();
         let now_secs = now_unix_secs();
         let env = Envelope::build(
             &own_pk,
@@ -2412,7 +2770,7 @@ impl AccountRuntime {
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
         let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        let own_pk = self.keys.public_key_hex();
+        let own_pk = self.signer.pubkey_hex();
         let mut new_rows = Vec::new();
         let mut new_unread = 0u32;
         let mut new_mentions = 0u32;
@@ -2750,29 +3108,24 @@ impl AccountRuntime {
             "lud16": details.lud16,
         })
         .to_string();
-        let ev = NostrEvent::build_signed(
-            &self.keys,
-            now_unix_secs(),
-            0,
-            Vec::new(),
-            &content_json,
-        )
-        .map_err(|e| RuntimeError::Key(e.to_string()))?;
+        let ev = self
+            .signer
+            .sign_event_now(0, Vec::new(), &content_json)
+            .await
+            .map_err(|e| RuntimeError::Key(e.to_string()))?;
         let relay_urls = self.store_discovery_relays()?;
         let _ = self
             .relays
             .publish(&relay_urls, ev, std::time::Duration::from_secs(5))
             .await;
+        let own_pk = self.signer.pubkey_hex().to_string();
         {
             let store = self.store.lock().unwrap();
-            store.upsert_profile(self.keys.public_key_hex(), details, now_unix_secs())?;
+            store.upsert_profile(&own_pk, details, now_unix_secs())?;
         }
         let _ = self
             .events_tx
-            .send(RuntimeEvent::ProfilesUpdated(vec![self
-                .keys
-                .public_key_hex()
-                .to_string()]));
+            .send(RuntimeEvent::ProfilesUpdated(vec![own_pk]));
         Ok(())
     }
 

@@ -26,7 +26,15 @@ pub fn render_inbox_popout(
     cx: &mut App,
 ) -> gpui::AnyElement {
     let p = cx.global::<UmbraPalette>().clone();
-    let (scroll_state, tab, unread_rooms, mention_rooms, welcomes, join_requests) = {
+    let (
+        scroll_state,
+        tab,
+        unread_rooms,
+        mention_rooms,
+        welcomes,
+        join_requests,
+        answered_join_requests,
+    ) = {
         let s = store.read(cx);
         if !s.inbox_open {
             return div().into_any_element();
@@ -47,12 +55,18 @@ pub fn render_inbox_popout(
             .filter(|r| r.mentions > 0)
             .cloned()
             .collect();
-        let (welcomes, join_requests) = s
+        let (welcomes, join_requests, answered_join_requests) = s
             .app
             .state
             .staircase
             .as_ref()
-            .map(|sc| (sc.welcomes.clone(), sc.join_requests.clone()))
+            .map(|sc| {
+                (
+                    sc.welcomes.clone(),
+                    sc.join_requests.clone(),
+                    sc.answered_join_requests,
+                )
+            })
             .unwrap_or_default();
         (
             s.inbox_scroll.clone(),
@@ -61,6 +75,7 @@ pub fn render_inbox_popout(
             mention_rooms,
             welcomes,
             join_requests,
+            answered_join_requests,
         )
     };
 
@@ -213,17 +228,55 @@ pub fn render_inbox_popout(
         }
 
         InboxTab::Invites => {
-            if welcomes.is_empty() && join_requests.is_empty() {
+            if welcomes.is_empty() && join_requests.is_empty() && answered_join_requests < 2 {
                 empty_note(
                     "No pending Staircase group welcomes or admin join requests.",
                     &p,
                 )
             } else {
+                let st_dismiss = store.clone();
                 div()
                     .w_full()
                     .flex()
                     .flex_col()
                     .gap_2p5()
+                    .when(answered_join_requests >= 2, |d| {
+                        d.child(
+                            div()
+                                .w_full()
+                                .px_2p5()
+                                .py_1p5()
+                                .rounded_lg()
+                                .bg(p.sunken)
+                                .border_1()
+                                .border_color(p.line)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.muted)
+                                        .child(format!(
+                                            "{answered_join_requests} answered join requests stored"
+                                        )),
+                                )
+                                .child(
+                                    Button::new("inb-dismiss-answered", "Dismiss Answered")
+                                        .size(ButtonSize::Xs)
+                                        .variant(ButtonVariant::Secondary)
+                                        .on_click(move |_, _, cx| {
+                                            st_dismiss.update(cx, |s, cx| {
+                                                s.staircase_cmd(
+                                                    StaircaseCommand::DismissAnsweredJoinRequests,
+                                                    cx,
+                                                );
+                                            });
+                                        }),
+                                ),
+                        )
+                    })
                     .when(!welcomes.is_empty(), |d| {
                         d.child(
                             div()

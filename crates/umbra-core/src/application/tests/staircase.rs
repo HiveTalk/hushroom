@@ -1177,3 +1177,89 @@ fn staircase_categories_preserve_folder_position_order_and_empty_folders() {
         other => panic!("expected SaveFolders command, got {} effects", other.len()),
     }
 }
+
+#[test]
+fn nip46_start_folder_mark_read_and_dismiss_answered_work() {
+    let mut app = Application::default();
+    let effects = app.dispatch(Action::StaircaseStart(StaircaseStart::LoginNip46 {
+        input: "alice@nsec.app".into(),
+    }));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Start(Start::Staircase(StaircaseStart::LoginNip46 { input }))]
+            if input == "alice@nsec.app"
+    ));
+    let auth_fx = app.apply(Event::AuthUrl("https://nsec.app/approve".into()));
+    assert!(matches!(
+        auth_fx.as_slice(),
+        [Effect::OpenPage(url)] if url == "https://nsec.app/approve"
+    ));
+
+    let srv_id = crate::staircase_chat::server_id("coord-a");
+    let g1_hex = "11".repeat(32);
+    let g2_hex = "22".repeat(32);
+    let r1 = crate::staircase_chat::room_id(&g1_hex);
+    let r2 = crate::staircase_chat::room_id(&g2_hex);
+
+    let folder_doc = umbra_staircase::chat::folders::FolderDoc::default();
+    let (folder_doc, fid) = folder_doc.create("Work", 100, "dev1").unwrap();
+    let folder_doc = folder_doc.move_chat(&g1_hex, Some(&fid), 101, "dev1");
+    let cat_id = crate::staircase_chat::folder_room_id(&fid);
+
+    app.state.account = Some("self".into());
+    app.apply(Event::Rooms(RoomIndex {
+        rooms: vec![
+            ChatRoom {
+                unread: 2,
+                ..super::super::preview::preview_room(&r1, "work-room", false, 3)
+            },
+            ChatRoom {
+                unread: 5,
+                ..super::super::preview::preview_room(&r2, "other-room", false, 3)
+            },
+        ],
+        servers: vec![ChatServer {
+            id: srv_id,
+            name: "Coord A".into(),
+            channels: vec![r1.clone(), r2],
+            discord: false,
+            muted: false,
+            unavailable: false,
+            icon: None,
+            tag: None,
+            folder: None,
+            hide_muted: false,
+            community: false,
+            pinned: vec![],
+            banner: None,
+            verified: false,
+            boosts: None,
+            events: vec![],
+        }],
+    }));
+    app.state.staircase = Some(crate::staircase_chat::StaircaseSnapshot {
+        pubkey_hex: "self".into(),
+        folders: folder_doc,
+        is_remote_signer: true,
+        answered_join_requests: 3,
+        ..Default::default()
+    });
+
+    assert_eq!(app.unread_in_category(&cat_id), vec![r1.clone()]);
+    assert!(app.menu_choices(&cat_id).contains(&MenuChoice::MarkRead));
+    let mark_fx = app.dispatch(Action::MarkRead(cat_id));
+    assert!(matches!(
+        mark_fx.as_slice(),
+        [Effect::Backend(Command::MarkRead { room, .. })] if *room == r1
+    ));
+
+    let dismiss_fx = app.dispatch(Action::Staircase(
+        StaircaseCommand::DismissAnsweredJoinRequests,
+    ));
+    assert!(matches!(
+        dismiss_fx.as_slice(),
+        [Effect::Backend(Command::Staircase(
+            StaircaseCommand::DismissAnsweredJoinRequests
+        ))]
+    ));
+}

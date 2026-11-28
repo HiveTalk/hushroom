@@ -2,6 +2,7 @@
 
 pub mod annotations;
 pub mod folders;
+pub mod read_marks;
 pub mod kinds;
 pub mod mentions;
 pub mod polls;

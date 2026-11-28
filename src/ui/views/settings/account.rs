@@ -249,7 +249,59 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                         ),
                                 ),
                         )
-                        .child(
+                        .child(if snap.is_remote_signer {
+                            let relay_summary = if snap.nip46_relays.is_empty() {
+                                "external bunker".to_owned()
+                            } else {
+                                snap.nip46_relays.join(", ")
+                            };
+                            div()
+                                .w_full()
+                                .p_2p5()
+                                .rounded_md()
+                                .bg(p.sunken)
+                                .border_1()
+                                .border_color(p.line)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_0p5()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(
+                                                    div()
+                                                        .text_size(px(10.5))
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(p.accent)
+                                                        .child("REMOTE SIGNER (NIP-46)"),
+                                                )
+                                                .child(
+                                                    Badge::new("Connected")
+                                                        .variant(BadgeVariant::Active),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(p.muted)
+                                                .truncate()
+                                                .child(format!(
+                                                    "Signing delegated to bunker ({relay_summary}). Private key is not stored on this device."
+                                                )),
+                                        ),
+                                )
+                                .into_any_element()
+                        } else {
                             div()
                                 .w_full()
                                 .p_2p5()
@@ -328,8 +380,9 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                                     }),
                                             )
                                         }),
-                                ),
-                        ),
+                                )
+                                .into_any_element()
+                        }),
                 ),
         )
         // Linked Devices & Staircase Folder Sync
@@ -345,8 +398,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
             };
             Card::new()
                 .density(CardDensity::Compact)
-                .title("Linked Devices & Staircase Folder Sync")
-                .description("Sync channel categories (Staircase ChatFolders, NIP-78 encrypted) end-to-end across desktop and mobile.")
+                .title("Linked Devices & Staircase Sync")
+                .description("Sync channel categories and unread read-markers (Staircase NIP-78 encrypted) end-to-end across desktop and mobile.")
                 .child(
                     div()
                         .w_full()
@@ -461,7 +514,7 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                         )
                         .when(md_enabled, |d| {
                             d.child(
-                                Button::new("acct-md-sync-now", "Sync Categories Now")
+                                Button::new("acct-md-sync-now", "Sync Categories & Unreads")
                                     .size(ButtonSize::Sm)
                                     .variant(ButtonVariant::Secondary)
                                     .icon(Lucide::RefreshCw)

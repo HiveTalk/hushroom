@@ -2182,8 +2182,8 @@ pub enum Direction {
 
 #[cfg(feature = "staircase")]
 pub use crate::staircase_chat::{
-    StaircaseCommand, StaircaseCoordinator, StaircaseJoinRequest, StaircaseSnapshot,
-    StaircaseStart, StaircaseWelcome,
+    new_nostr_connect, wait_nostr_connect, StaircaseCommand, StaircaseCoordinator,
+    StaircaseJoinRequest, StaircaseSnapshot, StaircaseStart, StaircaseWelcome,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -4773,6 +4773,8 @@ pub enum Event {
     #[cfg(feature = "staircase")]
     Staircase(StaircaseSnapshot),
     #[cfg(feature = "staircase")]
+    AuthUrl(String),
+    #[cfg(feature = "staircase")]
     ChessNip64Received {
         room: String,
         item: String,
@@ -5352,15 +5354,17 @@ async fn run_inner(
     let remembered = root.join(voice::DEVICES);
     #[cfg(feature = "staircase")]
     let staircase_runtime = match &start {
-        Start::Staircase(_) => match crate::staircase_chat::open(&root, &start, staircase_transport) {
-            Ok(rt) => Some(rt),
-            Err(error) => {
-                let _ = events.send(Event::Error(error.to_string()));
-                return;
+        Start::Staircase(_) => {
+            match crate::staircase_chat::open(&root, &start, staircase_transport, &events).await {
+                Ok(rt) => Some(rt),
+                Err(error) => {
+                    let _ = events.send(Event::Error(error.to_string()));
+                    return;
+                }
             }
-        },
+        }
         Start::Restore if crate::staircase_chat::can_restore(&root) => {
-            match crate::staircase_chat::open(&root, &start, staircase_transport) {
+            match crate::staircase_chat::open(&root, &start, staircase_transport, &events).await {
                 Ok(rt) => Some(rt),
                 Err(error) => {
                     let _ = events.send(Event::Error(error.to_string()));

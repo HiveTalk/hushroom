@@ -893,7 +893,7 @@ impl Application {
     }
 
     /// The room ids of a Discord category's listed channels with messages to read.
-    pub(super) fn unread_in_category(&self, id: &str) -> Vec<String> {
+    pub fn unread_in_category(&self, id: &str) -> Vec<String> {
         #[cfg(feature = "discord")]
         if let Some((server, Some(category), _)) = self.discord_place(id) {
             let inside: HashSet<String> = server
@@ -908,6 +908,22 @@ impl Application {
                 .rooms
                 .iter()
                 .filter(|room| inside.contains(&room.id) && rooms::unread(room))
+                .map(|room| room.id.clone())
+                .collect();
+        }
+        #[cfg(feature = "staircase")]
+        if let Some(fid) = crate::staircase_chat::parse_folder(id)
+            && let Some(ref snap) = self.state.staircase
+        {
+            return self
+                .state
+                .rooms
+                .iter()
+                .filter(|room| {
+                    crate::staircase_chat::parse_room(&room.id)
+                        .is_some_and(|gid| snap.folders.folder_of(gid) == Some(fid))
+                        && rooms::unread(room)
+                })
                 .map(|room| room.id.clone())
                 .collect();
         }

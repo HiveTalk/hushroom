@@ -105,6 +105,7 @@ pub enum SignInTab {
     NewIdentity,
     SecretKey,
     RestoreBackup,
+    RemoteSigner,
     #[cfg(feature = "matrix")]
     Matrix,
     #[cfg(feature = "discord")]
@@ -528,8 +529,11 @@ pub struct UmbraStore {
     // Sign-in inputs
     pub display_name_input: Entity<InputState>,
     pub secret_key_input: Entity<InputState>,
+    pub bunker_uri_input: Entity<InputState>,
     pub backup_path_input: Entity<InputState>,
     pub backup_passphrase_input: Entity<InputState>,
+    pub nip46_connect_uri: Option<String>,
+    pub nip46_connect_status: Option<String>,
 
     // Dialog & popover inputs
     pub join_link_input: Entity<InputState>,
@@ -566,6 +570,7 @@ pub struct UmbraStore {
     _layout_save_task: Option<Task<()>>,
     _call_clock_task: Option<Task<()>>,
     _video_pump_task: Option<Task<()>>,
+    _nip46_qr_task: Option<Task<()>>,
 }
 
 fn single_input(placeholder: &str, cx: &mut App) -> Entity<InputState> {
@@ -759,6 +764,7 @@ impl UmbraStore {
 
         let display_name_input = single_input("Display Name (e.g. Alice)", cx);
         let secret_key_input = single_input("nsec1... or 64-character hex", cx);
+        let bunker_uri_input = single_input("bunker://... or user@domain.com", cx);
         let backup_path_input = single_input("Select backup file (.json)", cx);
         let backup_passphrase_input = single_input("Passphrase (if encrypted)", cx);
 
@@ -985,8 +991,11 @@ impl UmbraStore {
 
             display_name_input,
             secret_key_input,
+            bunker_uri_input,
             backup_path_input,
             backup_passphrase_input,
+            nip46_connect_uri: None,
+            nip46_connect_status: None,
 
             join_link_input,
             create_group_name_input,
@@ -1021,6 +1030,7 @@ impl UmbraStore {
             _layout_save_task: None,
             _call_clock_task: None,
             _video_pump_task: None,
+            _nip46_qr_task: None,
         };
 
         store.restart_keybinds_watcher();
@@ -1128,6 +1138,60 @@ impl UmbraStore {
         self.dispatch(Action::Staircase(cmd), cx);
     }
 
+    #[cfg(feature = "staircase")]
+    pub fn stop_nostrconnect_qr(&mut self) {
+        self._nip46_qr_task = None;
+        self.nip46_connect_uri = None;
+        self.nip46_connect_status = None;
+    }
+
+    #[cfg(feature = "staircase")]
+    pub fn start_nostrconnect_qr(&mut self, cx: &mut Context<Self>) {
+        self.stop_nostrconnect_qr();
+        let pending = chat::new_nostr_connect();
+        self.nip46_connect_uri = Some(pending.uri());
+        self.nip46_connect_status =
+            Some("Scan QR or copy link in Amber, Primal, or Nsec.app".into());
+
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let bg = self.runtime.spawn(async move {
+            let res = chat::wait_nostr_connect(pending, 180, |url| browser::open(&url)).await;
+            let _ = done_tx.send(res);
+        });
+        self._nip46_qr_task = Some(cx.spawn(async move |this, cx| {
+            let _keep_bg = bg;
+            if let Ok(res) = done_rx.await {
+                let _ = this.update(cx, |st, cx| {
+                    st._nip46_qr_task = None;
+                    if st.app.state.account.is_some()
+                        || st.sign_in_tab != SignInTab::RemoteSigner
+                    {
+                        return;
+                    }
+                    match res {
+                        Ok(session) => {
+                            st.nip46_connect_status =
+                                Some("Remote signer connected — opening workspace...".into());
+                            st.dispatch(
+                                Action::StaircaseStart(chat::StaircaseStart::LoginNip46Session {
+                                    session,
+                                }),
+                                cx,
+                            );
+                        }
+                        Err(err) => {
+                            st.nip46_connect_status = Some(format!(
+                                "QR session ended ({err}) — click Refresh QR"
+                            ));
+                            cx.notify();
+                        }
+                    }
+                });
+            }
+        }));
+        cx.notify();
+    }
+
     pub fn record_custom_emoji_use(&mut self, shortcode: &str) {
         let sc = shortcode.trim().trim_matches(':');
         if sc.is_empty() {
@@ -1178,6 +1242,8 @@ impl UmbraStore {
 
     fn start_backend(&mut self, start: chat::Start, cx: &mut Context<Self>) {
         self.sign_in_error = None;
+        #[cfg(feature = "staircase")]
+        self.stop_nostrconnect_qr();
         let (backend, mut rx) = Backend::start(self.runtime.clone(), self.root.clone(), start);
         self.backend = Some(backend);
         self._backend_task = Some(cx.spawn(async move |this, cx| {

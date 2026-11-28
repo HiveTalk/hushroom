@@ -3,6 +3,7 @@
 use crate::contextvm::{KIND_WRAP_EPHEMERAL, KIND_WRAP_STORED};
 use crate::nostr::event::NostrEvent;
 use crate::nostr::keys::NostrKeys;
+use crate::nostr::signer::AccountSigner;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unwrapped {
@@ -49,6 +50,23 @@ pub fn unwrap_event(wrap: &NostrEvent, recipient: &NostrKeys) -> Option<Unwrappe
     let sender_bytes = hex::decode(&wrap.pubkey).ok()?;
     let sender32: [u8; 32] = sender_bytes.try_into().ok()?;
     let inner_json = recipient.nip44_decrypt(&sender32, &wrap.content).ok()?;
+    let inner = NostrEvent::parse_and_verify(&inner_json).ok()?;
+    Some(Unwrapped {
+        inner,
+        wrap_kind: wrap.kind,
+    })
+}
+
+pub async fn unwrap_event_with_signer(
+    wrap: &NostrEvent,
+    recipient: &AccountSigner,
+) -> Option<Unwrapped> {
+    if !is_wrap_kind(wrap.kind) {
+        return None;
+    }
+    let sender_bytes = hex::decode(&wrap.pubkey).ok()?;
+    let sender32: [u8; 32] = sender_bytes.try_into().ok()?;
+    let inner_json = recipient.nip44_decrypt(&sender32, &wrap.content).await.ok()?;
     let inner = NostrEvent::parse_and_verify(&inner_json).ok()?;
     Some(Unwrapped {
         inner,

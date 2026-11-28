@@ -37,6 +37,7 @@ use umbra_staircase::{
     mls::codecs::CordnGroup,
     nostr::{
         bech32::encode_npub,
+        nip46::{AuthUrlCallback, Nip46Client, Nip46SessionConfig, NostrConnectPending},
         profiles::{self, ProfileDetails},
     },
     runtime::{AccountRuntime, RuntimeError, RuntimeEvent, TransportOverride},
@@ -126,6 +127,10 @@ const PREVIEW_MAX_BYTES: usize = 32 * 1024 * 1024;
 pub enum StaircaseStart {
     /// Sign in with an existing `nsec1...` or 64-character hex secret key.
     LoginSecret { secret: String },
+    /// Sign in via a NIP-46 bunker URI (`bunker://...`) or NIP-05 identifier (`user@domain`).
+    LoginNip46 { input: String },
+    /// Complete sign-in from an already handshaken `nostrconnect://` session config.
+    LoginNip46Session { session: Nip46SessionConfig },
     /// Generate a new Nostr identity and set an optional initial display name.
     CreateIdentity { display_name: String },
     /// Restore a Cordn backup JSON (`plain` or `passphrase`-encrypted).
@@ -134,6 +139,25 @@ pub enum StaircaseStart {
         passphrase: Option<String>,
         secret_override: Option<String>,
     },
+}
+
+/// Create a pending `nostrconnect://` QR handshake session.
+pub fn new_nostr_connect() -> NostrConnectPending {
+    NostrConnectPending::new(None)
+}
+
+/// Await a pending `nostrconnect://` mobile signer scan and return the persistable NIP-46 session.
+pub async fn wait_nostr_connect(
+    pending: NostrConnectPending,
+    timeout_secs: u64,
+    on_auth_url: impl Fn(String) + Send + Sync + 'static,
+) -> Result<Nip46SessionConfig, String> {
+    let cb: AuthUrlCallback = Arc::new(on_auth_url);
+    pending
+        .wait_connected(timeout_secs, Some(cb))
+        .await
+        .map(|client| client.session_config())
+        .map_err(|e| e.to_string())
 }
 
 /// Staircase-specific commands dispatched from the application layer.
@@ -175,6 +199,7 @@ pub enum StaircaseCommand {
         requester_pk: String,
     },
     PollInbox,
+    DismissAnsweredJoinRequests,
     Pins {
         room: String,
     },
@@ -311,6 +336,9 @@ pub struct StaircaseJoinRequest {
 pub struct StaircaseSnapshot {
     pub pubkey_hex: String,
     pub npub: String,
+    /// `true` when signing is delegated to an external NIP-46 bunker signer.
+    pub is_remote_signer: bool,
+    pub nip46_relays: Vec<String>,
     /// Only populated transiently when the user explicitly requests "Reveal Secret Key".
     pub revealed_nsec: Option<String>,
     pub default_group_link: String,
@@ -323,6 +351,7 @@ pub struct StaircaseSnapshot {
     pub contacts: Vec<Contact>,
     pub welcomes: Vec<StaircaseWelcome>,
     pub join_requests: Vec<StaircaseJoinRequest>,
+    pub answered_join_requests: usize,
     pub group_links: HashMap<String, String>,
     pub folders: FolderDoc,
     pub multi_device_enabled: bool,
@@ -413,16 +442,30 @@ pub fn can_restore(root: &Path) -> bool {
 }
 
 /// Open or sign into the Staircase runtime for `start`.
-pub(crate) fn open(
+pub(crate) async fn open(
     root: &Path,
     start: &Start,
     transport: TransportOverride,
+    events: &UnboundedSender<Event>,
 ) -> Result<Arc<AccountRuntime>, RuntimeError> {
     let dir = data_dir(root);
+    let ev_tx = events.clone();
+    let auth_cb: AuthUrlCallback = Arc::new(move |url| {
+        let _ = ev_tx.send(Event::AuthUrl(url));
+    });
     match start {
-        Start::Restore => AccountRuntime::open_existing(dir, transport),
+        Start::Restore => AccountRuntime::open_existing_async(dir, transport, Some(auth_cb)).await,
         Start::Staircase(StaircaseStart::LoginSecret { secret }) => {
             AccountRuntime::login_secret(dir, secret, transport)
+        }
+        Start::Staircase(StaircaseStart::LoginNip46 { input }) => {
+            AccountRuntime::login_nip46_bunker(dir, input, transport, Some(auth_cb)).await
+        }
+        Start::Staircase(StaircaseStart::LoginNip46Session { session }) => {
+            let client = Nip46Client::from_saved(session.clone(), Some(auth_cb))
+                .await
+                .map_err(|e| RuntimeError::Key(e.to_string()))?;
+            AccountRuntime::login_nip46_client(dir, client, transport)
         }
         Start::Staircase(StaircaseStart::CreateIdentity { display_name }) => {
             let trimmed = display_name.trim();
@@ -614,6 +657,13 @@ impl Staircase {
             let _ = done_expr.send(Done::ExpressionsLoaded { packs, gifs });
         });
 
+        // Start live Multi-Device folder + read-marker follow loop.
+        let rt_md = this.runtime.clone();
+        this.tasks.spawn(async move {
+            let handle = rt_md.start_multi_device_follow();
+            let _ = handle.await;
+        });
+
         // Kick off initial background sync + periodic inbox & group catch-up.
         let rt = this.runtime.clone();
         let done_sync = this.done_tx.clone();
@@ -621,9 +671,8 @@ impl Staircase {
             let _ = rt.reconcile_all_coordinators().await;
             let _ = rt.poll_inbox().await;
             let _ = rt.catch_up_all_groups().await;
-            if rt.md_config().map(|c| c.enabled).unwrap_or(false)
-                && rt.sync_folders().await.unwrap_or(false)
-            {
+            if rt.md_config().map(|c| c.enabled).unwrap_or(false) {
+                let _ = rt.sync_multi_device_all().await;
                 let _ = done_sync.send(Done::RefreshSnapshot);
             }
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(15));
@@ -636,8 +685,8 @@ impl Staircase {
                 tick_count = tick_count.wrapping_add(1);
                 if tick_count.is_multiple_of(3)
                     && rt.md_config().map(|c| c.enabled).unwrap_or(false)
-                    && rt.sync_folders().await.unwrap_or(false)
                 {
+                    let _ = rt.sync_multi_device_all().await;
                     let _ = done_sync.send(Done::RefreshSnapshot);
                 }
             }
@@ -692,7 +741,15 @@ impl Staircase {
                         }
                     }
                     if self.open_room.as_deref() == Some(rid.as_str()) {
+                        let _ = self.runtime.mark_group_read(&gid);
+                        self.publish_lists(events);
                         self.publish_room(&rid, events);
+                        if self.runtime.md_config().map(|c| c.enabled).unwrap_or(false) {
+                            let rt = self.runtime.clone();
+                            self.tasks.spawn(async move {
+                                let _ = rt.sync_read_marks().await;
+                            });
+                        }
                     } else if let Some(last) = messages.iter().rfind(|m| {
                         m.direction != "out"
                             && m.sender != self.runtime.pubkey_hex()
@@ -907,6 +964,12 @@ impl Staircase {
                     let _ = self.runtime.mark_group_read(&gid);
                     self.publish_lists(events);
                     self.publish_room(&room, events);
+                    if self.runtime.md_config().map(|c| c.enabled).unwrap_or(false) {
+                        let rt = self.runtime.clone();
+                        self.tasks.spawn(async move {
+                            let _ = rt.sync_read_marks().await;
+                        });
+                    }
                     let _ = events.send(Event::HistoryLoaded {
                         room: room.clone(),
                         direction: Direction::Latest,
@@ -937,6 +1000,12 @@ impl Staircase {
                 if let Some(gid) = parse_room(&room) {
                     let _ = self.runtime.mark_group_read(gid);
                     self.publish_lists(events);
+                    if self.runtime.md_config().map(|c| c.enabled).unwrap_or(false) {
+                        let rt = self.runtime.clone();
+                        self.tasks.spawn(async move {
+                            let _ = rt.sync_read_marks().await;
+                        });
+                    }
                 }
             }
             Command::Earlier(room) => {
@@ -1818,6 +1887,15 @@ impl Staircase {
                     let _ = rt.catch_up_all_groups().await;
                 });
             }
+            StaircaseCommand::DismissAnsweredJoinRequests => {
+                if let Err(e) = self.runtime.dismiss_answered_join_requests() {
+                    let _ = events.send(Event::Error(format!(
+                        "Couldn't dismiss answered join requests: {e}"
+                    )));
+                } else {
+                    self.publish_snapshot(events);
+                }
+            }
             StaircaseCommand::Pins { room } => {
                 let pins = self.pinned_messages(&room);
                 let _ = done_tx.send(Done::PinsLoaded {
@@ -2018,7 +2096,7 @@ impl Staircase {
                 self.tasks.spawn(async move {
                     match rt.enable_multi_device().await {
                         Ok(_) => {
-                            let _ = rt.sync_folders().await;
+                            let _ = rt.sync_multi_device_all().await;
                             let _ = done_tx.send(Done::RefreshSnapshot);
                         }
                         Err(e) => {
@@ -2033,7 +2111,7 @@ impl Staircase {
                 self.tasks.spawn(async move {
                     match rt.pair_multi_device(&connection_string).await {
                         Ok(()) => {
-                            let _ = rt.sync_folders().await;
+                            let _ = rt.sync_multi_device_all().await;
                             let _ = done_tx.send(Done::RefreshSnapshot);
                         }
                         Err(e) => {
@@ -2055,16 +2133,8 @@ impl Staircase {
             }
             StaircaseCommand::SyncFoldersNow => {
                 self.tasks.spawn(async move {
-                    match rt.sync_folders().await {
-                        Ok(_) => {
-                            let _ = done_tx.send(Done::RefreshSnapshot);
-                        }
-                        Err(e) => {
-                            let _ = done_tx.send(Done::OperationNotice(Some(format!(
-                                "Couldn't sync categories: {e}"
-                            ))));
-                        }
-                    }
+                    let _ = rt.sync_multi_device_all().await;
+                    let _ = done_tx.send(Done::RefreshSnapshot);
                 });
             }
             StaircaseCommand::SaveProfile {
@@ -2440,7 +2510,9 @@ impl Staircase {
         StaircaseSnapshot {
             pubkey_hex: pk,
             npub: self.runtime.npub(),
-            revealed_nsec: self.revealed_nsec.then(|| self.runtime.nsec()),
+            is_remote_signer: self.runtime.is_remote_signer(),
+            nip46_relays: self.runtime.nip46_relays(),
+            revealed_nsec: self.revealed_nsec.then(|| self.runtime.nsec()).flatten(),
             default_group_link: DEFAULT_GROUP_LINK.to_string(),
             coordinators,
             discovery_relays: self.runtime.store_discovery_relays().unwrap_or_default(),
@@ -2451,6 +2523,10 @@ impl Staircase {
             contacts,
             welcomes,
             join_requests,
+            answered_join_requests: self
+                .runtime
+                .answered_join_requests_count()
+                .unwrap_or(0),
             group_links: self.group_links.clone(),
             folders: self.runtime.store_folders().unwrap_or_default(),
             multi_device_enabled: md_cfg.enabled,

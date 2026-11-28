@@ -6,7 +6,10 @@ pub mod event;
 pub mod keys;
 pub mod nip19;
 pub mod nip44;
+pub mod nip46;
 pub mod profiles;
 pub mod relay;
+pub mod signer;
 
 pub use keys::NostrKeys;
+pub use signer::{AccountSigner, SignerError};

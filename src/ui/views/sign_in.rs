@@ -20,7 +20,7 @@ use umbra_core::{
 use crate::ui::{
     store::{SettingsSection, SignInTab, UmbraStore},
     theme::UmbraPalette,
-    views::common::{SegmentedTab, pick_file_async, segmented_tabs},
+    views::common::{SegmentedTab, copy_with_toast, pick_file_async, segmented_tabs},
 };
 
 pub fn render_sign_in(
@@ -40,6 +40,9 @@ pub fn render_sign_in(
     let reveal_secret = s.reveal_secret_key;
     let display_input = s.display_name_input.clone();
     let secret_input = s.secret_key_input.clone();
+    let bunker_input = s.bunker_uri_input.clone();
+    let connect_uri = s.nip46_connect_uri.clone();
+    let connect_status = s.nip46_connect_status.clone();
     let backup_path_input = s.backup_path_input.clone();
     let backup_pass_input = s.backup_passphrase_input.clone();
 
@@ -49,6 +52,7 @@ pub fn render_sign_in(
     let store_tab = store.clone();
     let store_create = store.clone();
     let store_secret = store.clone();
+    let store_bunker = store.clone();
     let store_toggle_reveal = store.clone();
     let store_pick_backup = store.clone();
     let store_restore_file = store.clone();
@@ -311,6 +315,143 @@ pub fn render_sign_in(
             )
             .into_any_element(),
 
+        SignInTab::RemoteSigner => {
+            let store_btn = store.clone();
+            let store_refresh = store.clone();
+            let uri_copy = connect_uri.clone();
+            let inline_qr = (!show_split_panel).then(|| connect_uri.clone()).flatten();
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .text_xs()
+                        .line_height(px(18.0))
+                        .text_color(theme.muted_foreground)
+                        .child("Connect an external NIP-46 signer (Amber, Primal, Nsec.app) via bunker:// URI, user@domain, or scan the QR code. Your nsec never leaves your signer."),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(Label::new("Bunker URI or NIP-05 Address"))
+                        .child(
+                            InputGroup::new("signin-bunker-ig")
+                                .child(InputGroupIcon::new(Lucide::Link))
+                                .child(
+                                    div().flex_1().min_w_0().child(
+                                        Input::new("signin-bunker-uri")
+                                            .state(&bunker_input)
+                                            .chromeless(true)
+                                            .placeholder("bunker://... or alice@nsec.app")
+                                            .on_submit(move |val, _, cx| {
+                                                let trimmed = val.trim().to_owned();
+                                                if trimmed.is_empty() {
+                                                    return;
+                                                }
+                                                store_bunker.update(cx, |st, cx| {
+                                                    st.dispatch(
+                                                        Action::StaircaseStart(
+                                                            StaircaseStart::LoginNip46 {
+                                                                input: trimmed,
+                                                            },
+                                                        ),
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                    ),
+                                ),
+                        ),
+                )
+                .child(
+                    Button::new("btn-signin-nip46", "Connect Remote Signer")
+                        .icon(Lucide::Smartphone)
+                        .full_width(true)
+                        .on_click(move |_, _, cx| {
+                            store_btn.update(cx, |st, cx| {
+                                let input = st.bunker_uri_input.read(cx).content.trim().to_owned();
+                                if input.is_empty() {
+                                    toast_error(
+                                        "Missing bunker address",
+                                        Some("Enter bunker://... or user@domain, or scan the QR"),
+                                        cx,
+                                    );
+                                    return;
+                                }
+                                st.dispatch(
+                                    Action::StaircaseStart(StaircaseStart::LoginNip46 { input }),
+                                    cx,
+                                );
+                            });
+                        }),
+                )
+                .when_some(inline_qr, |d, uri| {
+                    d.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .justify_center()
+                            .pt_1()
+                            .child(QrCode::new(uri).size(144.0)),
+                    )
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(
+                                    connect_status
+                                        .clone()
+                                        .unwrap_or_else(|| "QR ready for nostrconnect://".into()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .when_some(uri_copy, |d, uri| {
+                                    d.child(
+                                        Button::new("btn-copy-nostrconnect", "Copy URI")
+                                            .size(ButtonSize::Xs)
+                                            .variant(ButtonVariant::Secondary)
+                                            .icon(Lucide::Copy)
+                                            .on_click(move |_, _, cx| {
+                                                copy_with_toast("nostrconnect:// URI", uri.clone(), cx);
+                                            }),
+                                    )
+                                })
+                                .child(
+                                    Button::new("btn-refresh-nostrconnect", "Refresh QR")
+                                        .size(ButtonSize::Xs)
+                                        .variant(ButtonVariant::Ghost)
+                                        .icon(Lucide::RefreshCw)
+                                        .on_click(move |_, _, cx| {
+                                            store_refresh.update(cx, |st, cx| {
+                                                st.start_nostrconnect_qr(cx);
+                                            });
+                                        }),
+                                ),
+                        ),
+                )
+                .into_any_element()
+        }
+
         #[cfg(any(feature = "matrix", feature = "discord"))]
         _ => div()
             .text_xs()
@@ -323,6 +464,7 @@ pub fn render_sign_in(
         SignInTab::NewIdentity => 0,
         SignInTab::SecretKey => 1,
         SignInTab::RestoreBackup => 2,
+        SignInTab::RemoteSigner => 3,
         #[cfg(any(feature = "matrix", feature = "discord"))]
         _ => 0,
     };
@@ -431,6 +573,8 @@ pub fn render_sign_in(
                             .icon(Lucide::Key),
                         SegmentedTab::new("tab-backup", "Restore Backup", active_tab_idx == 2)
                             .icon(Lucide::Upload),
+                        SegmentedTab::new("tab-remote", "Remote", active_tab_idx == 3)
+                            .icon(Lucide::Smartphone),
                     ],
                     &p,
                     move |idx, _, cx| {
@@ -438,8 +582,16 @@ pub fn render_sign_in(
                             st.sign_in_tab = match idx {
                                 0 => SignInTab::NewIdentity,
                                 1 => SignInTab::SecretKey,
-                                _ => SignInTab::RestoreBackup,
+                                2 => SignInTab::RestoreBackup,
+                                _ => SignInTab::RemoteSigner,
                             };
+                            if st.sign_in_tab == SignInTab::RemoteSigner {
+                                if st.nip46_connect_uri.is_none() {
+                                    st.start_nostrconnect_qr(cx);
+                                }
+                            } else {
+                                st.stop_nostrconnect_qr();
+                            }
                             cx.notify();
                         });
                     },
@@ -495,31 +647,59 @@ pub fn render_sign_in(
             .flex_col()
             .justify_between()
             .gap_4()
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_2p5()
-                    .child(QrCode::new("https://staircase.chat/app/").size(136.0))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.foreground)
-                            .child("Interoperable with Staircase Web & Mobile"),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_center()
-                            .line_height(px(17.0))
-                            .text_color(theme.muted_foreground)
-                            .child("Share cordn1... invite links and exchange messages bidirectionally across Staircase and Umbra."),
-                    ),
-            )
+            .child({
+                if tab == SignInTab::RemoteSigner
+                    && let Some(uri) = connect_uri.clone()
+                {
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2p5()
+                        .child(QrCode::new(uri).size(152.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.foreground)
+                                .child("Scan with NIP-46 Signer"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_center()
+                                .line_height(px(17.0))
+                                .text_color(theme.muted_foreground)
+                                .child("Approve the connection in Amber, Primal, or Nsec.app. Your private key never leaves your signer."),
+                        )
+                } else {
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2p5()
+                        .child(QrCode::new("https://staircase.chat/app/").size(136.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.foreground)
+                                .child("Interoperable with Staircase Web & Mobile"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_center()
+                                .line_height(px(17.0))
+                                .text_color(theme.muted_foreground)
+                                .child("Share cordn1... invite links and exchange messages bidirectionally across Staircase and Umbra."),
+                        )
+                }
+            })
             .child(Separator::horizontal())
             .child(
                 DescriptionList::vertical()

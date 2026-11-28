@@ -195,6 +195,38 @@ impl Tip {
         .map_err(|e| MdError::Invalid(e.to_string()))
     }
 
+    pub async fn build_outer_dek_tip_with_signer(
+        owner: &crate::nostr::signer::AccountSigner,
+        ephemeral_keys: &NostrKeys,
+        d_tag: &str,
+        dek_private_key_hex: &str,
+        servers: &[String],
+        now_secs: i64,
+    ) -> Result<NostrEvent, MdError> {
+        let mut tags = vec![vec!["dek".into(), dek_private_key_hex.to_string()]];
+        for s in servers {
+            tags.push(vec!["server".into(), s.clone()]);
+        }
+        tags.push(vec!["alt".into(), SIGNING_ALT.to_string()]);
+        let inner = owner
+            .sign_event(now_secs, TIP_INNER_KIND, tags, "")
+            .await
+            .map_err(|e| MdError::Invalid(e.to_string()))?;
+        let owner_pk32 = owner.pubkey_bytes();
+        let sealed = owner
+            .nip44_encrypt(&owner_pk32, &inner.serialize_for_client())
+            .await
+            .map_err(|e| MdError::Invalid(e.to_string()))?;
+        NostrEvent::build_signed(
+            ephemeral_keys,
+            now_secs,
+            TIP_OUTER_KIND,
+            vec![vec!["d".into(), d_tag.to_string()]],
+            sealed,
+        )
+        .map_err(|e| MdError::Invalid(e.to_string()))
+    }
+
     /// Decrypts outer tip event with `owner`, verifies inner author/signature, and extracts the DEK.
     pub fn parse_dek_from_outer(outer: &NostrEvent, owner: &NostrKeys) -> Option<ParsedTipDek> {
         if outer.kind != TIP_OUTER_KIND {
@@ -207,6 +239,26 @@ impl Tip {
         if !inner.pubkey.eq_ignore_ascii_case(owner.public_key_hex()) {
             return None;
         }
+        Self::extract_dek_from_inner(&inner)
+    }
+
+    pub async fn parse_dek_from_outer_with_signer(
+        outer: &NostrEvent,
+        owner: &crate::nostr::signer::AccountSigner,
+    ) -> Option<ParsedTipDek> {
+        if outer.kind != TIP_OUTER_KIND {
+            return None;
+        }
+        let owner_pk32 = owner.pubkey_bytes();
+        let inner_json = owner.nip44_decrypt(&owner_pk32, &outer.content).await.ok()?;
+        let inner = NostrEvent::parse_and_verify(&inner_json).ok()?;
+        if !inner.pubkey.eq_ignore_ascii_case(owner.pubkey_hex()) {
+            return None;
+        }
+        Self::extract_dek_from_inner(&inner)
+    }
+
+    fn extract_dek_from_inner(inner: &NostrEvent) -> Option<ParsedTipDek> {
         let mut dek = None;
         let mut servers = Vec::new();
         for t in &inner.tags {

@@ -872,7 +872,10 @@ fn render_sidebar_and_dock(
                                 .child(cat.name.to_uppercase()),
                         );
                     let hdr_el = if let Some(fid) = cat.id.strip_prefix("staircase:folder:").map(str::to_owned) {
+                        let has_cat_unread = !store.read(cx).app.unread_in_category(&cat.id).is_empty();
+                        let cat_id_mark = cat.id.clone();
                         let cat_id_edit = cat.id.clone();
+                        let st_mark = store.clone();
                         let st_new_c = store.clone();
                         let sid_new_c = sid.clone();
                         let st_ren = store.clone();
@@ -884,7 +887,24 @@ fn render_sidebar_and_dock(
                         let fid_del = fid.clone();
                         let mut cmenu = ContextMenu::new(SharedString::from(format!("cat-ctx-{cix}")))
                             .full_width(true)
-                            .trigger(hdr_row)
+                            .trigger(hdr_row);
+                        if has_cat_unread {
+                            cmenu = cmenu
+                                .item(
+                                    DropdownMenuItem::new("Mark Category Read")
+                                        .icon(Lucide::CheckCheck)
+                                        .on_click(move |_, cx| {
+                                            st_mark.update(cx, |st, cx| {
+                                                st.dispatch(
+                                                    Action::MarkRead(cat_id_mark.clone()),
+                                                    cx,
+                                                );
+                                            });
+                                        }),
+                                )
+                                .separator();
+                        }
+                        let mut cmenu = cmenu
                             .item(
                                 DropdownMenuItem::new("Rename Category")
                                     .icon(Lucide::Pencil)

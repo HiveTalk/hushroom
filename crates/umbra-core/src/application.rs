@@ -4918,6 +4918,8 @@ impl Application {
                 return effects;
             }
             #[cfg(feature = "staircase")]
+            Event::AuthUrl(url) => return vec![Effect::OpenPage(url)],
+            #[cfg(feature = "staircase")]
             Event::ChessNip64Received { .. } => {}
             Event::LoggedOut => {
                 self.reset();

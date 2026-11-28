@@ -9,6 +9,7 @@ use crate::contextvm::{
 use crate::nostr::event::{Filter, NostrEvent};
 use crate::nostr::keys::NostrKeys;
 use crate::nostr::relay::{now_unix_millis, now_unix_secs, RelayPool, SubscriptionItem};
+use crate::nostr::signer::AccountSigner;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
@@ -233,7 +234,7 @@ impl SharedState {
 #[derive(Clone)]
 pub struct ContextVmClient {
     pub coordinator_pubkey: String,
-    pub keys: Arc<NostrKeys>,
+    pub signer: AccountSigner,
     transport: Arc<dyn ContextVmTransport>,
     config: ContextVmConfig,
     seq: Arc<AtomicU64>,
@@ -250,10 +251,24 @@ impl ContextVmClient {
         transport: Arc<dyn ContextVmTransport>,
         config: ContextVmConfig,
     ) -> Self {
+        Self::with_signer(
+            coordinator_pubkey,
+            AccountSigner::from(keys),
+            transport,
+            config,
+        )
+    }
+
+    pub fn with_signer(
+        coordinator_pubkey: impl Into<String>,
+        signer: AccountSigner,
+        transport: Arc<dyn ContextVmTransport>,
+        config: ContextVmConfig,
+    ) -> Self {
         let (subscribed_tx, _) = watch::channel(false);
         Self {
             coordinator_pubkey: coordinator_pubkey.into().trim().to_ascii_lowercase(),
-            keys,
+            signer,
             transport,
             config,
             seq: Arc::new(AtomicU64::new(1)),
@@ -303,7 +318,7 @@ impl ContextVmClient {
             let since = now_unix_secs() - 60;
             let mut rx = self
                 .transport
-                .subscribe_to(self.keys.public_key_hex(), since)
+                .subscribe_to(self.signer.pubkey_hex(), since)
                 .await;
             if !first {
                 let mut st = self.state.lock().await;
@@ -326,7 +341,7 @@ impl ContextVmClient {
     async fn on_inbound_event(&self, outer: NostrEvent) {
         let was_wrapped = is_wrap_kind(outer.kind);
         let inner = if was_wrapped {
-            let Some(u) = giftwrap::unwrap_event(&outer, &self.keys) else {
+            let Some(u) = giftwrap::unwrap_event_with_signer(&outer, &self.signer).await else {
                 return;
             };
             u.inner
@@ -343,7 +358,7 @@ impl ContextVmClient {
             && !inner
                 .tags
                 .iter()
-                .any(|t| t.len() >= 2 && t[0] == "p" && t[1] == self.keys.public_key_hex())
+                .any(|t| t.len() >= 2 && t[0] == "p" && t[1] == self.signer.pubkey_hex())
         {
             return;
         }
@@ -469,12 +484,14 @@ impl ContextVmClient {
         format!("cvm-{ms}-{n}")
     }
 
-    fn build_request_event(&self, content: String) -> Result<NostrEvent, ContextVmError> {
+    async fn build_request_event(&self, content: String) -> Result<NostrEvent, ContextVmError> {
         let mut tags = Vec::with_capacity(6);
         tags.push(vec!["p".into(), self.coordinator_pubkey.clone()]);
         tags.extend(default_capability_tags());
         tags.push(vec!["alt".into(), SIGNING_ALT.to_string()]);
-        NostrEvent::build_signed(&self.keys, now_unix_secs(), KIND_RPC, tags, content)
+        self.signer
+            .sign_event(now_unix_secs(), KIND_RPC, tags, content)
+            .await
             .map_err(|e| ContextVmError::Protocol(format!("sign failed: {e}")))
     }
 
@@ -501,7 +518,7 @@ impl ContextVmClient {
                         now_unix_secs(),
                     )
                     .map_err(ContextVmError::Protocol)?,
-                    WrapMode::Plain => self.build_request_event(inner.content.clone())?,
+                    WrapMode::Plain => self.build_request_event(inner.content.clone()).await?,
                 };
                 self.transport
                     .publish(resent, timeout)
@@ -549,7 +566,7 @@ impl ContextVmClient {
             let mut first_ev: Option<NostrEvent> = None;
             let mut rest_evs = Vec::with_capacity(frames.len().saturating_sub(1));
             for f in frames {
-                let ev = self.build_request_event(jsonrpc_progress_notification(f))?;
+                let ev = self.build_request_event(jsonrpc_progress_notification(f)).await?;
                 if first_ev.is_none() {
                     first_ev = Some(ev);
                 } else {
@@ -582,7 +599,7 @@ impl ContextVmClient {
             }
             (rx, primary_id)
         } else {
-            let ev = self.build_request_event(req_json)?;
+            let ev = self.build_request_event(req_json).await?;
             let ev_id = ev.id.clone();
             let (tx, rx) = oneshot::channel();
             {
@@ -635,7 +652,7 @@ impl ContextVmClient {
         self.ensure_subscribed().await;
         let rpc_id = self.next_rpc_id();
         let req_json = jsonrpc_tools_call(&rpc_id, tool, arguments, Some(&rpc_id));
-        let ev = self.build_request_event(req_json)?;
+        let ev = self.build_request_event(req_json).await?;
         let ev_id = ev.id.clone();
 
         let (in_tx, mut in_rx) = mpsc::unbounded_channel();
@@ -728,7 +745,7 @@ impl ContextVmClient {
                             "progress": 0,
                             "cvm": { "type": "open-stream", "frameType": "abort", "reason": reason }
                         });
-                        if let Ok(a_ev) = client.build_request_event(jsonrpc_progress_notification(abort_params)) {
+                        if let Ok(a_ev) = client.build_request_event(jsonrpc_progress_notification(abort_params)).await {
                             let _ = client.publish_event(&a_ev, Duration::from_secs(5)).await;
                         }
                         let _ = out_tx.send(StreamItem::Error(format!("Stream aborted: {reason}")));
@@ -745,7 +762,7 @@ impl ContextVmClient {
                                         "progress": 0,
                                         "cvm": { "type": "open-stream", "frameType": "ping", "nonce": nonce }
                                     });
-                                    if let Ok(p_ev) = client.build_request_event(jsonrpc_progress_notification(ping_params))
+                                    if let Ok(p_ev) = client.build_request_event(jsonrpc_progress_notification(ping_params)).await
                                         && client.publish_event(&p_ev, Duration::from_secs(5)).await.is_ok()
                                     {
                                         pending_probe = Some(nonce);
@@ -820,7 +837,7 @@ impl ContextVmClient {
                                                 "progress": 0,
                                                 "cvm": { "type": "open-stream", "frameType": "pong", "nonce": nonce }
                                             });
-                                            if let Ok(p_ev) = client.build_request_event(jsonrpc_progress_notification(pong_params)) {
+                                            if let Ok(p_ev) = client.build_request_event(jsonrpc_progress_notification(pong_params)).await {
                                                 let _ = client.publish_event(&p_ev, Duration::from_secs(5)).await;
                                             }
                                         }

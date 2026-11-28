@@ -2,6 +2,7 @@
 
 use crate::nostr::event::{ClientMessage, Filter, NostrEvent, RelayMessage};
 use crate::nostr::keys::NostrKeys;
+use crate::nostr::signer::AccountSigner;
 use crate::store::normalize_relays;
 use futures_util::{SinkExt, StreamExt};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -94,6 +95,10 @@ pub struct RelayPeer {
 
 impl RelayPeer {
     pub fn connect(url: impl Into<String>, auth_keys: Option<Arc<NostrKeys>>) -> Self {
+        Self::connect_with_signer(url, auth_keys.map(AccountSigner::from))
+    }
+
+    pub fn connect_with_signer(url: impl Into<String>, auth_signer: Option<AccountSigner>) -> Self {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let url = normalize_relay_url(&url.into()).unwrap_or_default();
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -101,7 +106,7 @@ impl RelayPeer {
         let peer_url = url.clone();
         let peer_state = state.clone();
         tokio::spawn(async move {
-            run_peer_loop(peer_url, auth_keys, peer_state, cmd_rx).await;
+            run_peer_loop(peer_url, auth_signer, peer_state, cmd_rx).await;
         });
         Self { url, cmd_tx, state }
     }
@@ -167,7 +172,7 @@ impl Drop for SubscriptionHandle {
 
 async fn run_peer_loop(
     url: String,
-    auth_keys: Option<Arc<NostrKeys>>,
+    auth_signer: Option<AccountSigner>,
     state: Arc<RwLock<PeerHealthState>>,
     mut cmd_rx: mpsc::UnboundedReceiver<PeerCmd>,
 ) {
@@ -300,7 +305,7 @@ async fn run_peer_loop(
                             RelayMessage::Closed { sub_id, message } => {
                                 let auth_required = message.to_ascii_lowercase().starts_with("auth-required")
                                     || message.to_ascii_lowercase().starts_with("restricted");
-                                if auth_required && auth_keys.is_some() {
+                                if auth_required && auth_signer.is_some() {
                                     if let Some(sub) = subs.get_mut(&sub_id) {
                                         sub.auth_held = true;
                                         continue;
@@ -349,17 +354,19 @@ async fn run_peer_loop(
                                 }
                             }
                             RelayMessage::Auth { challenge } => {
-                                if let Some(keys) = &auth_keys {
-                                    if let Ok(auth_ev) = NostrEvent::build_signed(
-                                        keys,
-                                        now_unix_secs(),
-                                        22242,
-                                        vec![
-                                            vec!["relay".into(), url.clone()],
-                                            vec!["challenge".into(), challenge],
-                                        ],
-                                        "",
-                                    ) {
+                                if let Some(signer) = &auth_signer {
+                                    if let Ok(auth_ev) = signer
+                                        .sign_event(
+                                            now_unix_secs(),
+                                            22242,
+                                            vec![
+                                                vec!["relay".into(), url.clone()],
+                                                vec!["challenge".into(), challenge],
+                                            ],
+                                            "",
+                                        )
+                                        .await
+                                    {
                                         auth_pending_id = Some(auth_ev.id.clone());
                                         let _ = ws_tx.send(Message::Text(ClientMessage::Auth(auth_ev).encode().into())).await;
                                     }
@@ -404,14 +411,18 @@ async fn run_peer_loop(
 /// Manages a pool of shared `RelayPeer` connections keyed by URL + auth identity.
 #[derive(Clone)]
 pub struct RelayPool {
-    auth_keys: Option<Arc<NostrKeys>>,
+    auth_signer: Option<AccountSigner>,
     peers: Arc<Mutex<HashMap<String, RelayPeer>>>,
 }
 
 impl RelayPool {
     pub fn new(auth_keys: Option<Arc<NostrKeys>>) -> Self {
+        Self::with_signer(auth_keys.map(AccountSigner::from))
+    }
+
+    pub fn with_signer(auth_signer: Option<AccountSigner>) -> Self {
         Self {
-            auth_keys,
+            auth_signer,
             peers: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -422,7 +433,7 @@ impl RelayPool {
         if let Some(existing) = guard.get(&norm) {
             return Some(existing.clone());
         }
-        let peer = RelayPeer::connect(norm.clone(), self.auth_keys.clone());
+        let peer = RelayPeer::connect_with_signer(norm.clone(), self.auth_signer.clone());
         guard.insert(norm, peer.clone());
         Some(peer)
     }

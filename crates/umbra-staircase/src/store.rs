@@ -1,6 +1,7 @@
 //! Encrypted SQLite local store under `<data_dir>/staircase/`.
 
 use crate::chat::folders::FolderDoc;
+use crate::chat::read_marks::{self, ReadMarkRow, ReadMarksDoc};
 use crate::codec::backup::{
     BackupAccount, BackupCoordinator, BackupDocument, BackupGroup, BackupManifest, BackupMessage,
     StaircaseExtension, StaircaseGroupExtension, BACKUP_MAGIC, SCHEMA_VERSION,
@@ -9,6 +10,7 @@ use crate::defaults::{
     all_default_coordinators, DEFAULT_BLOSSOM_SERVERS, DEFAULT_PROFILE_RELAYS,
     DEFAULT_SEARCH_RELAYS,
 };
+use crate::nostr::nip46::Nip46SessionConfig;
 use crate::nostr::relay::normalize_relay_url;
 use crate::mls::codecs::{
     decode_state_envelope, encode_state_envelope, CordnGroup, GroupMetadata,
@@ -66,6 +68,13 @@ pub struct CoordinatorRecord {
     pub last_error: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StoredAccountAuth {
+    Local { secret: [u8; 32] },
+    Nip46(Nip46SessionConfig),
+}
+
 #[derive(Clone, Debug)]
 pub struct GroupRecord {
     pub gid: String,
@@ -80,6 +89,7 @@ pub struct GroupRecord {
     pub created_at: i64,
     pub unread_count: u32,
     pub mention_count: u32,
+    pub last_read_cursor: i64,
     pub member_count: usize,
     pub other_member: Option<String>,
     pub behind_cursor: Option<i64>,
@@ -196,7 +206,13 @@ pub fn can_restore(dir: &Path) -> bool {
     match res {
         Ok(enc) => open_with_key(&master_key, &enc)
             .ok()
-            .and_then(|sec| <[u8; 32]>::try_from(sec).ok())
+            .and_then(|plain| {
+                if <[u8; 32]>::try_from(plain.as_slice()).is_ok() {
+                    Some(())
+                } else {
+                    serde_json::from_slice::<StoredAccountAuth>(&plain).ok().map(|_| ())
+                }
+            })
             .is_some(),
         Err(_) => false,
     }
@@ -254,6 +270,7 @@ impl StaircaseStore {
                  created_at INTEGER NOT NULL,
                  unread_count INTEGER NOT NULL DEFAULT 0,
                  mention_count INTEGER NOT NULL DEFAULT 0,
+                 last_read_cursor INTEGER NOT NULL DEFAULT 0,
                  member_count INTEGER NOT NULL DEFAULT 1,
                  other_member TEXT,
                  behind_cursor INTEGER,
@@ -343,6 +360,8 @@ impl StaircaseStore {
             "ALTER TABLE coordinators ADD COLUMN relays_pinned INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE coordinators ADD COLUMN last_ok_at INTEGER",
             "ALTER TABLE coordinators ADD COLUMN last_error TEXT",
+            "ALTER TABLE groups ADD COLUMN last_read_cursor INTEGER NOT NULL DEFAULT 0",
+            "UPDATE groups SET last_read_cursor = last_cursor WHERE last_read_cursor = 0 AND unread_count = 0 AND last_cursor > 0",
         ] {
             let _ = conn.execute(ddl, []);
         }
@@ -391,7 +410,24 @@ impl StaircaseStore {
         Ok(())
     }
 
-    pub fn load_account(&self) -> Result<Option<NostrKeys>, StoreError> {
+    pub fn set_nip46_account(
+        &self,
+        cfg: &Nip46SessionConfig,
+        created_at: i64,
+    ) -> Result<(), StoreError> {
+        let mut payload = serde_json::to_vec(&StoredAccountAuth::Nip46(cfg.clone()))
+            .map_err(|e| StoreError::Crypto(e.to_string()))?;
+        let enc = self.seal(&payload)?;
+        payload.zeroize();
+        self.conn.execute("DELETE FROM accounts", [])?;
+        self.conn.execute(
+            "INSERT INTO accounts (id, pubkey, secret_enc, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params!["primary", cfg.user_pubkey.to_ascii_lowercase(), enc, created_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_account_auth(&self) -> Result<Option<StoredAccountAuth>, StoreError> {
         let row: Option<Vec<u8>> = self
             .conn
             .query_row("SELECT secret_enc FROM accounts LIMIT 1", [], |r| r.get(0))
@@ -399,16 +435,29 @@ impl StaircaseStore {
         match row {
             Some(enc) => {
                 let mut plain = self.open_blob(&enc)?;
-                let sec: [u8; 32] = plain
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| StoreError::Crypto("invalid key length".into()))?;
+                if let Ok(sec) = <[u8; 32]>::try_from(plain.as_slice()) {
+                    plain.zeroize();
+                    return Ok(Some(StoredAccountAuth::Local { secret: sec }));
+                }
+                let auth = serde_json::from_slice::<StoredAccountAuth>(&plain)
+                    .map_err(|e| StoreError::Crypto(format!("invalid auth record: {e}")))?;
                 plain.zeroize();
-                NostrKeys::from_secret_bytes(sec)
-                    .map(Some)
-                    .map_err(|e| StoreError::Crypto(e.to_string()))
+                Ok(Some(auth))
             }
             None => Ok(None),
+        }
+    }
+
+    pub fn load_account(&self) -> Result<Option<NostrKeys>, StoreError> {
+        match self.load_account_auth()? {
+            Some(StoredAccountAuth::Local { mut secret }) => {
+                let res = NostrKeys::from_secret_bytes(secret)
+                    .map(Some)
+                    .map_err(|e| StoreError::Crypto(e.to_string()));
+                secret.zeroize();
+                res
+            }
+            Some(StoredAccountAuth::Nip46(_)) | None => Ok(None),
         }
     }
 
@@ -607,8 +656,8 @@ impl StaircaseStore {
             "INSERT INTO groups (
                 gid, coordinator_pubkey, epoch, last_cursor, fetch_cursor, join_epoch,
                 status, metadata_json, state_enc, created_at, unread_count, mention_count,
-                member_count, other_member, behind_cursor, branch
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                last_read_cursor, member_count, other_member, behind_cursor, branch
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
              ON CONFLICT(gid) DO UPDATE SET
                 coordinator_pubkey = excluded.coordinator_pubkey,
                 epoch = excluded.epoch,
@@ -619,6 +668,7 @@ impl StaircaseStore {
                 state_enc = excluded.state_enc,
                 unread_count = excluded.unread_count,
                 mention_count = excluded.mention_count,
+                last_read_cursor = MAX(groups.last_read_cursor, excluded.last_read_cursor),
                 member_count = excluded.member_count,
                 other_member = excluded.other_member,
                 behind_cursor = excluded.behind_cursor,
@@ -636,6 +686,7 @@ impl StaircaseStore {
                 g.created_at,
                 g.unread_count as i64,
                 g.mention_count as i64,
+                g.last_read_cursor,
                 g.member_count as i64,
                 g.other_member,
                 g.behind_cursor,
@@ -651,7 +702,7 @@ impl StaircaseStore {
             .query_row(
                 "SELECT gid, coordinator_pubkey, epoch, last_cursor, fetch_cursor, join_epoch,
                         status, metadata_json, state_enc, created_at, unread_count, mention_count,
-                        member_count, other_member, behind_cursor, branch
+                        last_read_cursor, member_count, other_member, behind_cursor, branch
                  FROM groups WHERE gid = ?1",
                 params![gid],
                 |r| {
@@ -669,9 +720,10 @@ impl StaircaseStore {
                         r.get::<_, i64>(10)?,
                         r.get::<_, i64>(11)?,
                         r.get::<_, i64>(12)?,
-                        r.get::<_, Option<String>>(13)?,
-                        r.get::<_, Option<i64>>(14)?,
-                        r.get::<_, Option<String>>(15)?,
+                        r.get::<_, i64>(13)?,
+                        r.get::<_, Option<String>>(14)?,
+                        r.get::<_, Option<i64>>(15)?,
+                        r.get::<_, Option<String>>(16)?,
                     ))
                 },
             )
@@ -690,6 +742,7 @@ impl StaircaseStore {
                 created_at,
                 unread_count,
                 mention_count,
+                last_read_cursor,
                 member_count,
                 other_member,
                 behind_cursor,
@@ -709,6 +762,7 @@ impl StaircaseStore {
                     created_at,
                     unread_count: unread_count.max(0) as u32,
                     mention_count: mention_count.max(0) as u32,
+                    last_read_cursor,
                     member_count: member_count.max(0) as usize,
                     other_member,
                     behind_cursor,
@@ -737,10 +791,87 @@ impl StaircaseStore {
 
     pub fn mark_group_read(&self, gid: &str) -> Result<(), StoreError> {
         self.conn.execute(
-            "UPDATE groups SET unread_count = 0, mention_count = 0 WHERE gid = ?1",
+            "UPDATE groups
+             SET unread_count = 0,
+                 mention_count = 0,
+                 last_read_cursor = MAX(last_read_cursor, last_cursor)
+             WHERE gid = ?1",
             params![gid],
         )?;
         Ok(())
+    }
+
+    /// Reads local `last_read_cursor` state across all known groups (including removed chats
+    /// so read markers carry across sessions and devices, matching Staircase `ReadMarkerSync`).
+    pub fn read_mark_rows(&self) -> Result<Vec<ReadMarkRow>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT g.gid,
+                    g.last_read_cursor,
+                    COALESCE(
+                        (SELECT MAX(m.at_ms) FROM messages m WHERE m.gid = g.gid),
+                        CASE WHEN g.created_at < 100000000000 THEN g.created_at * 1000 ELSE g.created_at END
+                    ) AS updated_at
+             FROM groups g",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ReadMarkRow {
+                gid: r.get(0)?,
+                last_read_cursor: r.get(1)?,
+                updated_at: r.get(2)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Advances `last_read_cursor` (and clears or trims `unread_count`) for any local group
+    /// whose 16-hex key in `doc` has a higher remote cursor. Returns updated group IDs.
+    pub fn raise_read_marks(&self, doc: &ReadMarksDoc) -> Result<Vec<String>, StoreError> {
+        if doc.marks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT gid, last_cursor, last_read_cursor, unread_count FROM groups",
+        )?;
+        let existing: Vec<(String, i64, i64, i64)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut changed = Vec::new();
+        for (gid, last_cursor, cur_read, cur_unread) in existing {
+            let Some(mark) = doc.marks.get(&read_marks::key(&gid)) else {
+                continue;
+            };
+            if mark.cursor <= cur_read {
+                continue;
+            }
+            if mark.cursor >= last_cursor || cur_unread <= 0 {
+                self.conn.execute(
+                    "UPDATE groups
+                     SET last_read_cursor = MAX(last_read_cursor, ?1),
+                         unread_count = 0,
+                         mention_count = 0
+                     WHERE gid = ?2",
+                    params![mark.cursor, gid],
+                )?;
+            } else {
+                let remaining_unread: i64 = self.conn.query_row(
+                    "SELECT COUNT(*) FROM messages WHERE gid = ?1 AND cursor > ?2 AND direction = 'in'",
+                    params![gid, mark.cursor],
+                    |r| r.get(0),
+                )?;
+                let capped = remaining_unread.min(cur_unread).max(0);
+                self.conn.execute(
+                    "UPDATE groups
+                     SET last_read_cursor = MAX(last_read_cursor, ?1),
+                         unread_count = ?2,
+                         mention_count = CASE WHEN ?2 = 0 THEN 0 ELSE mention_count END
+                     WHERE gid = ?3",
+                    params![mark.cursor, capped, gid],
+                )?;
+            }
+            changed.push(gid);
+        }
+        Ok(changed)
     }
 
     pub fn set_group_status(&self, gid: &str, status: &str) -> Result<(), StoreError> {
@@ -1127,6 +1258,22 @@ impl StaircaseStore {
         Ok(())
     }
 
+    pub fn answered_join_requests_count(&self) -> Result<usize, StoreError> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM join_requests WHERE status != 'pending'",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as usize)
+    }
+
+    pub fn dismiss_answered_join_requests(&self) -> Result<usize, StoreError> {
+        let deleted = self
+            .conn
+            .execute("DELETE FROM join_requests WHERE status != 'pending'", [])?;
+        Ok(deleted)
+    }
+
     pub fn pending_join_requests(&self) -> Result<Vec<JoinRequestRecord>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT coordinator_pubkey, gid, requester_pk, at_ms, kp_ref, status
@@ -1354,16 +1501,32 @@ impl StaircaseStore {
         app_version: &str,
         now_ms: i64,
     ) -> Result<BackupDocument, StoreError> {
-        let keys = self
-            .load_account()?
+        let auth = self
+            .load_account_auth()?
             .ok_or_else(|| StoreError::Invalid("No active account to export".into()))?;
-        let owner_pk = keys.public_key_hex();
+        let (owner_pk, acct_kind, signer_json) = match &auth {
+            StoredAccountAuth::Local { secret } => {
+                let keys = NostrKeys::from_secret_bytes(*secret)
+                    .map_err(|e| StoreError::Crypto(e.to_string()))?;
+                let pk = keys.public_key_hex().to_string();
+                let sig = json!({ "key": keys.secret_hex() });
+                (pk, "nsec".to_string(), sig)
+            }
+            StoredAccountAuth::Nip46(cfg) => {
+                let sig = json!({
+                    "kind": "nip46",
+                    "signerPubkey": cfg.signer_pubkey,
+                    "relays": cfg.relays,
+                });
+                (cfg.user_pubkey.clone(), "nip46".to_string(), sig)
+            }
+        };
         let account_id = format!("staircase-{}", &owner_pk[..12.min(owner_pk.len())]);
         let mut acct_raw = Map::new();
         acct_raw.insert("id".into(), Value::String(account_id.clone()));
-        acct_raw.insert("type".into(), Value::String("nsec".into()));
-        acct_raw.insert("pubkey".into(), Value::String(owner_pk.to_string()));
-        acct_raw.insert("signer".into(), json!({ "key": keys.secret_hex() }));
+        acct_raw.insert("type".into(), Value::String(acct_kind.clone()));
+        acct_raw.insert("pubkey".into(), Value::String(owner_pk.clone()));
+        acct_raw.insert("signer".into(), signer_json);
 
         let coordinators: Vec<BackupCoordinator> = self
             .coordinators()?
@@ -1472,8 +1635,8 @@ impl StaircaseStore {
             },
             accounts: vec![BackupAccount {
                 id: account_id.clone(),
-                kind: "nsec".into(),
-                pubkey: keys.public_key_hex().to_string(),
+                kind: acct_kind,
+                pubkey: owner_pk.clone(),
                 raw: acct_raw,
             }],
             active_account_id: Some(account_id),
@@ -1591,6 +1754,7 @@ impl StaircaseStore {
                 created_at: g.created_at,
                 unread_count: 0,
                 mention_count: 0,
+                last_read_cursor: 0,
                 member_count: members.len(),
                 other_member: other,
                 behind_cursor: None,
@@ -1801,5 +1965,84 @@ mod tests {
             .set_blossom_servers(&["blossom.example/".into()])
             .unwrap();
         assert_eq!(store.blossom_servers().unwrap(), vec!["https://blossom.example"]);
+    }
+
+    #[test]
+    fn store_persists_nip46_auth_read_marks_and_dismisses_answered_joins() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let store = StaircaseStore::open(dir.path()).unwrap();
+            let cfg = Nip46SessionConfig {
+                signer_pubkey: "11".repeat(32),
+                user_pubkey: "22".repeat(32),
+                relays: vec!["wss://relay.nsec.app".into()],
+                client_secret: [7u8; 32],
+            };
+            store.set_nip46_account(&cfg, 1_700_000_000).unwrap();
+            assert!(matches!(
+                store.load_account_auth().unwrap(),
+                Some(StoredAccountAuth::Nip46(loaded)) if loaded == cfg
+            ));
+            assert!(store.load_account().unwrap().is_none());
+
+            // Group read-mark tracking & raise_read_marks
+            let g1 = "0123456789abcdef0123456789abcdef".to_string();
+            let group = CordnGroup::create(&g1, &"22".repeat(32), None).unwrap();
+            store
+                .save_group(&GroupRecord {
+                    gid: g1.clone(),
+                    coordinator_pubkey: "33".repeat(32),
+                    epoch: group.epoch(),
+                    last_cursor: 10,
+                    fetch_cursor: 10,
+                    join_epoch: group.epoch(),
+                    status: "active".into(),
+                    metadata: None,
+                    state_bytes: group.snapshot().unwrap(),
+                    created_at: 1_700_000_000_000,
+                    unread_count: 3,
+                    mention_count: 1,
+                    last_read_cursor: 4,
+                    member_count: 1,
+                    other_member: None,
+                    behind_cursor: None,
+                    branch: None,
+                })
+                .unwrap();
+
+            let mut marks = BTreeMap::new();
+            marks.insert(
+                read_marks::key(&g1),
+                read_marks::ReadMark {
+                    cursor: 10,
+                    day: read_marks::day_of(1_700_000_000_000),
+                },
+            );
+            let raised = store.raise_read_marks(&ReadMarksDoc { marks }).unwrap();
+            assert_eq!(raised, vec![g1.clone()]);
+            let reloaded = store.load_group(&g1).unwrap().unwrap();
+            assert_eq!(reloaded.last_read_cursor, 10);
+            assert_eq!(reloaded.unread_count, 0);
+            assert_eq!(reloaded.mention_count, 0);
+
+            // Join request answered count + bulk dismissal
+            for (i, status) in ["pending", "approved", "declined"].iter().enumerate() {
+                store
+                    .upsert_join_request(&JoinRequestRecord {
+                        coordinator: "33".repeat(32),
+                        gid: g1.clone(),
+                        requester_pk: format!("{i:064x}"),
+                        at_ms: 100 + i as i64,
+                        kp_ref: None,
+                        status: (*status).into(),
+                    })
+                    .unwrap();
+            }
+            assert_eq!(store.answered_join_requests_count().unwrap(), 2);
+            assert_eq!(store.dismiss_answered_join_requests().unwrap(), 2);
+            assert_eq!(store.answered_join_requests_count().unwrap(), 0);
+            assert_eq!(store.pending_join_requests().unwrap().len(), 1);
+        }
+        assert!(can_restore(dir.path()));
     }
 }
