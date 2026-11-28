@@ -109,12 +109,19 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
+          extra_pkgs=()
+          if grep -qE '24\.(04|10)' /etc/os-release; then
+            extra_pkgs+=(libstdc++-14-dev)
+          fi
           sudo apt-get install -y --no-install-recommends \
-            clang cmake pkg-config protobuf-compiler \
+            build-essential clang lld cmake pkg-config protobuf-compiler \
+            libfontconfig1-dev libfreetype-dev libglib2.0-dev libva-dev libzstd-dev \
             libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxkbcommon-dev libxkbcommon-x11-dev \
-            libpulse-dev libasound2-dev libvulkan-dev libssl-dev \
-            libfuse2 file
+            libpulse-dev libasound2-dev libvulkan-dev libvulkan1 \
+            libssl-dev libsqlite3-dev libdbus-1-dev \
+            libfuse2 file "${extra_pkgs[@]}"
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
@@ -161,10 +168,11 @@ jobs:
           EOF
           chmod +x AppDir/AppRun
 
+          ln -sf chat.umbra.Umbra.svg AppDir/.DirIcon
           curl -fsSL -o appimagetool.AppImage \
             "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
           chmod +x appimagetool.AppImage
-          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run AppDir "dist/Umbra-${ver}-x86_64.AppImage"
+          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run --no-appstream AppDir "dist/Umbra-${ver}-x86_64.AppImage"
           chmod +x "dist/Umbra-${ver}-x86_64.AppImage"
 
       - name: Package macOS Umbra.app archive

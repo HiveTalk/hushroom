@@ -46,11 +46,19 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
+          extra_pkgs=()
+          if grep -qE '24\.(04|10)' /etc/os-release; then
+            extra_pkgs+=(libstdc++-14-dev)
+          fi
           sudo apt-get install -y --no-install-recommends \
-            clang cmake pkg-config protobuf-compiler \
+            build-essential clang lld cmake pkg-config protobuf-compiler \
+            libfontconfig1-dev libfreetype-dev libglib2.0-dev libva-dev libzstd-dev \
             libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libxkbcommon-dev libxkbcommon-x11-dev \
-            libpulse-dev libasound2-dev libvulkan-dev libssl-dev
+            libpulse-dev libasound2-dev libvulkan-dev libvulkan1 \
+            libssl-dev libsqlite3-dev libdbus-1-dev \
+            "${extra_pkgs[@]}"
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
