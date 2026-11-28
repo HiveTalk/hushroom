@@ -343,16 +343,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "anthos-desktop"
-version = "0.0.1"
-dependencies = [
- "anthos-core",
- "gpui",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "anthos-graph"
 version = "0.0.1"
 dependencies = [
@@ -372,9 +362,7 @@ name = "anthos-kit"
 version = "0.0.1"
 dependencies = [
  "anthos-base",
- "anthos-charts",
  "anthos-core",
- "anthos-desktop",
  "anthos-icons",
  "anthos-primitives",
  "anthos-scroll",
@@ -382,7 +370,6 @@ dependencies = [
  "anthos-text",
  "anthos-ui",
  "anthos-ui-ai",
- "anthos-ui-verticals",
  "gpui",
  "gpui_platform",
 ]
@@ -452,19 +439,6 @@ dependencies = [
  "anthos-primitives",
  "anthos-scroll",
  "anthos-syntax",
- "anthos-text",
- "anthos-ui",
- "gpui",
-]
-
-[[package]]
-name = "anthos-ui-verticals"
-version = "0.0.1"
-dependencies = [
- "anthos-core",
- "anthos-icons",
- "anthos-primitives",
- "anthos-scroll",
  "anthos-text",
  "anthos-ui",
  "gpui",
@@ -12926,3 +12900,19 @@ dependencies = [
 name = "calloop"
 version = "0.14.3"
 source = "git+https://github.com/zed-industries/calloop?rev=3759371fee14c40066d64777e2a36b6ffcc22590#3759371fee14c40066d64777e2a36b6ffcc22590"
+
+[[patch.unused]]
+name = "griffin-delta"
+version = "0.0.0"
+
+[[patch.unused]]
+name = "griffin-mercury"
+version = "0.0.0"
+
+[[patch.unused]]
+name = "fuzzy"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "path"
+version = "0.1.0"

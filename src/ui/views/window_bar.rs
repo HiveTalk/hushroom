@@ -39,6 +39,8 @@ pub fn render_window_bar(
     let vp = resolve_viewport(window, cx);
     let is_narrow = vp.width_px < 720.0;
     let is_medium = vp.width_px < 1040.0;
+    let is_macos = cfg!(target_os = "macos");
+    let macos_traffic_inset = is_macos && !window.is_fullscreen();
 
     let signed_in = s.app.state.account.is_some() || s.app.state.preview;
     let can_back = s.app.state.can_go_back();
@@ -108,7 +110,8 @@ pub fn render_window_bar(
         .items_center()
         .justify_between()
         .gap_2()
-        .px_2p5()
+        .when(macos_traffic_inset, |d| d.pl(px(76.0)).pr_2p5())
+        .when(!macos_traffic_inset, |d| d.px_2p5())
         .bg(p.rail)
         .border_b_1()
         .border_color(p.edge)
@@ -274,7 +277,9 @@ pub fn render_window_bar(
                                             }),
                                     ),
                             )
-                            .when(!is_narrow, |el| el.child(Kbd::xs("Ctrl+K"))),
+                            .when(!is_narrow, |el| {
+                                el.child(Kbd::xs(if is_macos { "⌘K" } else { "Ctrl+K" }))
+                            }),
                     )
                 }),
         )
@@ -325,13 +330,21 @@ pub fn render_window_bar(
                                 el.child(unread_pill(inbox_count, true, &p))
                             }),
                         "title-inbox-tip",
-                        "Inbox: Unreads, Mentions & Invites (Ctrl+I)",
+                        if is_macos {
+                            "Inbox: Unreads, Mentions & Invites (⌘I)"
+                        } else {
+                            "Inbox: Unreads, Mentions & Invites (Ctrl+I)"
+                        },
                     ))
                 })
                 .child(icon_btn(
                     "title-settings-btn",
                     Lucide::SlidersHorizontal,
-                    "Settings (Ctrl+,)",
+                    if is_macos {
+                        "Settings (⌘,)"
+                    } else {
+                        "Settings (Ctrl+,)"
+                    },
                     s.settings_open,
                     Side::Bottom,
                     &p,
@@ -357,70 +370,72 @@ pub fn render_window_bar(
                         },
                     ))
                 })
-                .child(div().w(px(1.0)).h(px(15.0)).mx_1().bg(p.line))
-                .child(
-                    div()
-                        .id("win-min")
-                        .w(px(32.0))
-                        .h(px(26.0))
-                        .rounded(theme.radius_xs())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .window_control_area(WindowControlArea::Min)
-                        .hover(move |st| st.bg(p.hover))
-                        .on_mouse_down(MouseButton::Left, |_, window, _| {
-                            window.minimize_window();
-                        })
-                        .child(Icon::new(Lucide::Minus).size(px(13.5)).color(p.secondary)),
-                )
-                .child(
-                    div()
-                        .id("win-max")
-                        .w(px(32.0))
-                        .h(px(26.0))
-                        .rounded(theme.radius_xs())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .window_control_area(WindowControlArea::Max)
-                        .hover(move |st| st.bg(p.hover))
-                        .on_mouse_down(MouseButton::Left, |_, window, _| {
-                            window.zoom_window();
-                        })
+                .when(!is_macos, |d| {
+                    d.child(div().w(px(1.0)).h(px(15.0)).mx_1().bg(p.line))
                         .child(
-                            Icon::new(if maximized {
-                                Lucide::Minimize2
-                            } else {
-                                Lucide::Maximize2
-                            })
-                            .size(px(12.5))
-                            .color(p.secondary),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("win-close")
-                        .w(px(34.0))
-                        .h(px(26.0))
-                        .rounded(theme.radius_xs())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .window_control_area(WindowControlArea::Close)
-                        .hover(move |st| st.bg(p.danger))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            if close_to_tray {
-                                window.minimize_window();
-                            } else {
-                                store_close.update(cx, |st, _| {
-                                    st.exit_reason.set(Some(Exit::Closed));
-                                });
-                                cx.quit();
-                            }
-                        })
-                        .child(Icon::new(Lucide::X).size(px(13.5)).color(p.secondary)),
-                ),
+                            div()
+                                .id("win-min")
+                                .w(px(32.0))
+                                .h(px(26.0))
+                                .rounded(theme.radius_xs())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .window_control_area(WindowControlArea::Min)
+                                .hover(move |st| st.bg(p.hover))
+                                .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                    window.minimize_window();
+                                })
+                                .child(Icon::new(Lucide::Minus).size(px(13.5)).color(p.secondary)),
+                        )
+                        .child(
+                            div()
+                                .id("win-max")
+                                .w(px(32.0))
+                                .h(px(26.0))
+                                .rounded(theme.radius_xs())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .window_control_area(WindowControlArea::Max)
+                                .hover(move |st| st.bg(p.hover))
+                                .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                    window.zoom_window();
+                                })
+                                .child(
+                                    Icon::new(if maximized {
+                                        Lucide::Minimize2
+                                    } else {
+                                        Lucide::Maximize2
+                                    })
+                                    .size(px(12.5))
+                                    .color(p.secondary),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("win-close")
+                                .w(px(34.0))
+                                .h(px(26.0))
+                                .rounded(theme.radius_xs())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .window_control_area(WindowControlArea::Close)
+                                .hover(move |st| st.bg(p.danger))
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    if close_to_tray {
+                                        window.minimize_window();
+                                    } else {
+                                        store_close.update(cx, |st, _| {
+                                            st.exit_reason.set(Some(Exit::Closed));
+                                        });
+                                        cx.quit();
+                                    }
+                                })
+                                .child(Icon::new(Lucide::X).size(px(13.5)).color(p.secondary)),
+                        )
+                }),
         )
         .into_any_element()
 }

@@ -593,7 +593,7 @@ pub fn render_inbox_popout(
                             .child(popout),
                     ),
             )
-            .with_priority(55),
+            .with_priority(65),
         )
         .into_any_element()
 }

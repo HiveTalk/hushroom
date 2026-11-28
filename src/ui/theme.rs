@@ -879,7 +879,16 @@ pub fn to_anthos_theme(
     t.destructive = p.danger;
     t.destructive_foreground = p.on_danger;
     t.border = p.line;
-    t.input = p.field;
+    t.input = if p.dark {
+        Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 1.0,
+            a: 0.16,
+        }
+    } else {
+        p.outline_field
+    };
     t.ring = p.accent;
     t.chart = [p.accent, p.live, p.link, p.loud, p.danger];
     t.sidebar = p.sidebar;

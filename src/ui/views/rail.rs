@@ -180,10 +180,19 @@ pub fn render_rail(
                         .id(SharedString::from(format!("{id_base}-btn")))
                         .w(px(44.0))
                         .h(px(44.0))
-                        .p(px(2.0))
-                        .rounded(px(13.0))
+                        .p(px(1.0))
+                        .rounded(px(if active { 13.0 } else { 12.0 }))
                         .border_2()
-                        .border_color(gpui::transparent_black())
+                        .border_color(if active {
+                            p.accent
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .bg(if active {
+                            p.active
+                        } else {
+                            gpui::transparent_black()
+                        })
                         .hover(move |st| st.border_color(p.accent))
                         .flex()
                         .items_center()
@@ -207,7 +216,7 @@ pub fn render_rail(
                             icon_img,
                             &srv_name,
                             38.0,
-                            Some(10.0),
+                            Some(9.5),
                             None,
                             p.rail,
                             &p,
@@ -226,6 +235,7 @@ pub fn render_rail(
                 });
 
             let mut menu = ContextMenu::new(SharedString::from(format!("{id_base}-ctx")))
+                .full_width(true)
                 .trigger(tile)
                 .item(
                     DropdownMenuItem::new("Mark Coordinator Read")
@@ -338,9 +348,13 @@ pub fn render_rail(
                         .w(px(42.0))
                         .h(px(42.0))
                         .rounded(px(12.0))
-                        .bg(p.raised)
+                        .bg(if nav_is_dm { p.active } else { p.raised })
                         .border_2()
-                        .border_color(gpui::transparent_black())
+                        .border_color(if nav_is_dm {
+                            p.accent
+                        } else {
+                            gpui::transparent_black()
+                        })
                         .hover(move |st| st.border_color(p.accent).bg(p.hover))
                         .flex()
                         .items_center()
@@ -395,7 +409,6 @@ pub fn render_rail(
                             .w_full()
                             .flex()
                             .flex_col()
-                            .items_center()
                             .gap_1()
                             .children(server_tiles),
                     ),
@@ -463,9 +476,13 @@ pub fn render_rail(
                         .w(px(42.0))
                         .h(px(42.0))
                         .rounded(px(12.0))
-                        .bg(p.raised)
+                        .bg(if inbox_open { p.active } else { p.raised })
                         .border_2()
-                        .border_color(gpui::transparent_black())
+                        .border_color(if inbox_open {
+                            p.accent
+                        } else {
+                            gpui::transparent_black()
+                        })
                         .hover(move |st| st.border_color(p.accent).bg(p.hover))
                         .flex()
                         .items_center()

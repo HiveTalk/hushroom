@@ -100,7 +100,11 @@ pub fn run(
                     titlebar: Some(TitlebarOptions {
                         title: Some("Umbra — Sovereign Staircase & MLS Messenger".into()),
                         appears_transparent: !system_title_bar,
-                        traffic_light_position: None,
+                        traffic_light_position: if cfg!(target_os = "macos") && !system_title_bar {
+                            Some(gpui::point(px(12.0), px(10.0)))
+                        } else {
+                            None
+                        },
                     }),
                     ..Default::default()
                 },

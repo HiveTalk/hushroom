@@ -6,7 +6,6 @@
 use std::time::Duration;
 
 use kit::base::resolve_viewport;
-use kit::core::motion;
 use kit::icons::{Icon, Lucide};
 use kit::primitives::{DragAxis, PointerDrag, Side, TransitionExt};
 use kit::scroll::SmoothScrollViewport;
@@ -638,6 +637,7 @@ fn render_member_row(
         );
 
     let mut ctx = ContextMenu::new(SharedString::from(format!("member-ctx-{ix}")))
+        .full_width(true)
         .trigger(row)
         .item(
             DropdownMenuItem::new("Start 1-on-1 DM")

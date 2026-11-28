@@ -11,7 +11,7 @@
       "origin": "Anthos kit (GPUI) + Yapfast UX",
       "license": "GPL-3.0-or-later",
       "key_types": "ui::views::{sidebar, timeline, composer, inbox, right_panels, call_stage, activities}",
-      "purpose": "Lightweight GPUI desktop messaging interface consuming unified kit (charts, desktop, ui-ai, ui-verticals), responsive compact (<760px) drawer, hierarchical overlay raise(), R0 call-drawer transitions, and anthos-chess."
+      "purpose": "Lightweight GPUI desktop messaging interface consuming kit (core, icons, primitives, scroll, text, syntax, ui-ai, base, ui), responsive compact (<760px) drawer, hierarchical overlay raise(), R0 call-drawer transitions, and anthos-chess."
     },
     {
       "name": "umbra-staircase",

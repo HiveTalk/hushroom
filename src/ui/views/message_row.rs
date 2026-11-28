@@ -1484,8 +1484,9 @@ pub fn render_message_row(
     };
 
     // Right-click context menu
-    let mut ctx_menu =
-        ContextMenu::new(SharedString::from(format!("msg-ctx-{ix}"))).trigger(row_body);
+    let mut ctx_menu = ContextMenu::new(SharedString::from(format!("msg-ctx-{ix}")))
+        .full_width(true)
+        .trigger(row_body);
 
     if msg.can_reply {
         let st = store.clone();

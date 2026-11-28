@@ -38,7 +38,6 @@ pub fn render(store: &Entity<UmbraStore>, window: &mut Window, cx: &App) -> gpui
     let draft_opt = s.editing_theme_draft.clone();
     let name_input = s.custom_theme_name_input.clone();
     let filter_cat = s.theme_filter_cat;
-    let want_dark = p.dark;
 
     let style = s.layout.client_style;
     let density = s.layout.message_density;

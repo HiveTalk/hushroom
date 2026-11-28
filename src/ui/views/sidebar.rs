@@ -883,6 +883,7 @@ fn render_sidebar_and_dock(
                         let fid_dn = fid.clone();
                         let fid_del = fid.clone();
                         let mut cmenu = ContextMenu::new(SharedString::from(format!("cat-ctx-{cix}")))
+                            .full_width(true)
                             .trigger(hdr_row)
                             .item(
                                 DropdownMenuItem::new("Rename Category")
@@ -1283,6 +1284,7 @@ fn render_sidebar_and_dock(
                     .child(
                         div().flex_1().min_w_0().child(
                             Popover::new("voice-dock-link-pop")
+                                .full_width(true)
                                 .open(call_link_open)
                                 .side(Side::Top)
                                 .align(Align::Start)
@@ -1613,7 +1615,9 @@ fn render_sidebar_and_dock(
         },
     );
 
-    let mut account_ctx = ContextMenu::new("account-card-ctx").trigger(account_with_tip);
+    let mut account_ctx = ContextMenu::new("account-card-ctx")
+        .full_width(sidebar_open)
+        .trigger(account_with_tip);
     if !npub_ctx_copy.is_empty() {
         account_ctx = account_ctx.item(
             DropdownMenuItem::new("Copy npub1 Identity")
@@ -2110,6 +2114,7 @@ fn render_dm_row(
         .id(SharedString::from(format!("dm-row-{ix}")))
         .group(group_id.clone())
         .relative()
+        .min_w_0()
         .mx_2()
         .my(px(1.0))
         .px_2()
@@ -2136,7 +2141,7 @@ fn render_dm_row(
             d.child(
                 div()
                     .absolute()
-                    .left(px(0.0))
+                    .left(px(-8.0))
                     .w(px(3.0))
                     .h(px(18.0))
                     .rounded_r_full()
@@ -2147,7 +2152,7 @@ fn render_dm_row(
             d.child(
                 div()
                     .absolute()
-                    .left(px(0.0))
+                    .left(px(-8.0))
                     .w(px(3.0))
                     .h(px(8.0))
                     .rounded_r_full()
@@ -2172,7 +2177,6 @@ fn render_dm_row(
                 .gap_1()
                 .child(
                     div()
-                        .flex_1()
                         .min_w_0()
                         .text_size(px(13.0))
                         .font_weight(if active || unread > 0 || mentions > 0 {
@@ -2198,26 +2202,31 @@ fn render_dm_row(
         )
         .when(mentions > 0 || unread > 0, |d| {
             d.child(
-                div().flex_shrink_0().child(unread_pill(
-                    if mentions > 0 { mentions } else { unread },
-                    mentions > 0,
-                    p,
-                )),
+                div()
+                    .flex_shrink_0()
+                    .group_hover(group_id.clone(), |st| st.invisible())
+                    .child(unread_pill(
+                        if mentions > 0 { mentions } else { unread },
+                        mentions > 0,
+                        p,
+                    )),
             )
         })
         .child(
             div()
                 .id(SharedString::from(format!("dm-close-{ix}")))
-                .w(px(20.0))
-                .h(px(20.0))
-                .flex_shrink_0()
+                .absolute()
+                .right(px(6.0))
+                .w(px(22.0))
+                .h(px(22.0))
                 .rounded_sm()
+                .bg(if active { p.active } else { p_hover })
                 .flex()
                 .invisible()
                 .group_hover(group_id, |st| st.visible())
                 .items_center()
                 .justify_center()
-                .hover(move |st| st.bg(p_hover))
+                .hover(move |st| st.bg(p.active))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
@@ -2229,6 +2238,7 @@ fn render_dm_row(
         );
 
     ContextMenu::new(SharedString::from(format!("dm-ctx-{ix}")))
+        .full_width(true)
         .trigger(row)
         .item(
             DropdownMenuItem::new(if is_pinned { "Unpin DM" } else { "Pin DM" })
@@ -2453,6 +2463,7 @@ fn render_channel_row(
         .id(SharedString::from(format!("ch-row-{ix}")))
         .group(group_id.clone())
         .relative()
+        .min_w_0()
         .mx_2()
         .my(px(1.0))
         .px_2()
@@ -2482,7 +2493,7 @@ fn render_channel_row(
             d.child(
                 div()
                     .absolute()
-                    .left(px(0.0))
+                    .left(px(-8.0))
                     .w(px(3.0))
                     .h(px(16.0))
                     .rounded_r_full()
@@ -2493,7 +2504,7 @@ fn render_channel_row(
             d.child(
                 div()
                     .absolute()
-                    .left(px(0.0))
+                    .left(px(-8.0))
                     .w(px(3.0))
                     .h(px(8.0))
                     .rounded_r_full()
@@ -2559,11 +2570,11 @@ fn render_channel_row(
         .child(
             div()
                 .absolute()
-                .right(px(6.0))
-                .top_0()
-                .bottom_0()
-                .pl_1p5()
-                .rounded_r_md()
+                .right(px(4.0))
+                .top(px(2.0))
+                .bottom(px(2.0))
+                .px_1()
+                .rounded_sm()
                 .bg(if active { p.active } else { p_hover })
                 .invisible()
                 .group_hover(group_id, |st| st.visible())
@@ -2583,6 +2594,7 @@ fn render_channel_row(
     let rid_edit_ctx = rid.clone();
 
     let mut ctx = ContextMenu::new(SharedString::from(format!("ch-ctx-{ix}")))
+        .full_width(true)
         .trigger(row)
         .item(
             DropdownMenuItem::new("Join Voice Call (LiveKit E2EE)")
@@ -2868,6 +2880,7 @@ fn render_channel_row(
 
                     let mut vp_ctx =
                         ContextMenu::new(SharedString::from(format!("ch-vp-ctx-{ix}-{pix}")))
+                            .full_width(true)
                             .trigger(row_el);
                     if in_this_voice && vp.streaming {
                         let st_w1 = store.clone();
