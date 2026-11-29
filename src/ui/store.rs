@@ -475,6 +475,10 @@ pub struct UmbraStore {
     pub create_group_show_advanced: bool,
     /// Coordinator pubkey (hex) chosen in the New Group dialog; `None` = default.
     pub create_group_coordinator: Option<String>,
+    /// Whether the New DM dialog's advanced coordinator picker is expanded.
+    pub new_dm_show_advanced: bool,
+    /// Coordinator pubkey (hex) chosen in the New DM dialog; `None` = default.
+    pub new_dm_coordinator: Option<String>,
     pub code_snippet_open: bool,
     pub composer_plus_open: bool,
     pub sign_in_tab: SignInTab,
@@ -966,6 +970,8 @@ impl UmbraStore {
             create_group_is_voice: false,
             create_group_show_advanced: false,
             create_group_coordinator: None,
+            new_dm_show_advanced: false,
+            new_dm_coordinator: None,
             code_snippet_open: false,
             composer_plus_open: false,
             sign_in_tab: SignInTab::NewIdentity,
@@ -1087,9 +1093,11 @@ impl UmbraStore {
 
     pub fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
         if matches!(&action, Action::CloseJoin) {
-            // A picked coordinator must never silently leak into later groups.
+            // A picked coordinator must never silently leak into later groups/DMs.
             self.create_group_coordinator = None;
             self.create_group_show_advanced = false;
+            self.new_dm_coordinator = None;
+            self.new_dm_show_advanced = false;
         }
         if matches!(
             &action,

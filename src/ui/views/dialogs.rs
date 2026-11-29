@@ -660,193 +660,16 @@ pub fn render_dialogs(
                             .state(&cg_topic)
                             .placeholder("Optional topic or description"),
                     )
-                    .child({
-                        let show_advanced = s.create_group_show_advanced;
-                        let selected_pk = s.create_group_coordinator.clone();
-                        let sel_label = selected_pk.as_ref().and_then(|pk| {
-                            coordinators.iter().find(|c| &c.pubkey == pk).map(|c| {
-                                if c.label.is_empty() { short_id(&c.npub) } else { c.label.clone() }
-                            })
-                        });
-                        let st_adv = store.clone();
-                        let toggle_label = match sel_label {
-                            Some(lbl) => format!("Advanced — coordinator: {lbl}"),
-                            None => "Advanced — coordinator".to_string(),
-                        };
-                        let mut rows: Vec<gpui::AnyElement> = Vec::new();
-                        {
-                            let sel = selected_pk.is_none();
-                            let st_row = store.clone();
-                            rows.push(
-                                Pressable::new("cg-coord-auto")
-                                    .role(Role::Button)
-                                    .aria_label("Automatic — default coordinator")
-                                    .w_full()
-                                    .px_2()
-                                    .py_1p5()
-                                    .rounded_md()
-                                    .bg(p.sunken)
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .on_click(move |_, _, cx| {
-                                        st_row.update(cx, |st, cx| {
-                                            st.create_group_coordinator = None;
-                                            cx.notify();
-                                        });
-                                    })
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_0p5()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(if sel {
-                                                        FontWeight::BOLD
-                                                    } else {
-                                                        FontWeight::MEDIUM
-                                                    })
-                                                    .text_color(if sel { p.accent } else { p.text })
-                                                    .child("Automatic"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(10.5))
-                                                    .text_color(p.muted)
-                                                    .child("Uses your default coordinator"),
-                                            ),
-                                    )
-                                    .when(sel, |d| {
-                                        d.child(
-                                            Icon::new(Lucide::Check)
-                                                .size(px(12.0))
-                                                .color(p.accent),
-                                        )
-                                    })
-                                    .into_any_element(),
-                            );
-                        }
-                        for (cix, c) in coordinators.iter().enumerate() {
-                            let sel = selected_pk.as_deref() == Some(c.pubkey.as_str());
-                            let st_row = store.clone();
-                            let pk = c.pubkey.clone();
-                            let name = if c.label.is_empty() {
-                                short_id(&c.npub)
-                            } else {
-                                c.label.clone()
-                            };
-                            rows.push(
-                                Pressable::new(SharedString::from(format!("cg-coord-{cix}")))
-                                    .role(Role::Button)
-                                    .aria_label(name.clone())
-                                    .w_full()
-                                    .px_2()
-                                    .py_1p5()
-                                    .rounded_md()
-                                    .bg(p.sunken)
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .on_click(move |_, _, cx| {
-                                        st_row.update(cx, |st, cx| {
-                                            st.create_group_coordinator = Some(pk.clone());
-                                            cx.notify();
-                                        });
-                                    })
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_0p5()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(if sel {
-                                                        FontWeight::BOLD
-                                                    } else {
-                                                        FontWeight::MEDIUM
-                                                    })
-                                                    .text_color(if sel { p.accent } else { p.text })
-                                                    .child(name),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(10.5))
-                                                    .text_color(p.muted)
-                                                    .child(format!(
-                                                        "{} · {} relay(s){}",
-                                                        short_id(&c.npub),
-                                                        c.relays.len(),
-                                                        if c.is_default { " · default" } else { "" }
-                                                    )),
-                                            ),
-                                    )
-                                    .when(sel, |d| {
-                                        d.child(
-                                            Icon::new(Lucide::Check)
-                                                .size(px(12.0))
-                                                .color(p.accent),
-                                        )
-                                    })
-                                    .into_any_element(),
-                            );
-                        }
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                Pressable::new("cg-advanced-toggle")
-                                    .role(Role::Button)
-                                    .aria_label("Toggle advanced options")
-                                    .w_full()
-                                    .px_2()
-                                    .py_1p5()
-                                    .rounded_md()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .on_click(move |_, _, cx| {
-                                        st_adv.update(cx, |st, cx| {
-                                            st.create_group_show_advanced =
-                                                !st.create_group_show_advanced;
-                                            cx.notify();
-                                        });
-                                    })
-                                    .child(
-                                        Icon::new(if show_advanced {
-                                            Lucide::ChevronDown
-                                        } else {
-                                            Lucide::ChevronRight
-                                        })
-                                        .size(px(12.0))
-                                        .color(p.muted),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(p.muted)
-                                            .child(toggle_label),
-                                    ),
-                            )
-                            .when(show_advanced, |d| {
-                                d.child(
-                                    div()
-                                        .w_full()
-                                        .rounded_md()
-                                        .border_1()
-                                        .border_color(p.line)
-                                        .p_1()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .children(rows),
-                                )
-                            })
-                    })
+                    .child(coordinator_disclosure(
+                        "cg",
+                        s.create_group_show_advanced,
+                        s.create_group_coordinator.as_deref(),
+                        &coordinators,
+                        store,
+                        &p,
+                        |st: &mut UmbraStore, v: Option<String>| st.create_group_coordinator = v,
+                        |st: &mut UmbraStore, v: bool| st.create_group_show_advanced = v,
+                    ))
                     .into_any_element()
             }
 
@@ -906,7 +729,7 @@ pub fn render_dialogs(
                                             s.staircase_cmd(
                                                 StaircaseCommand::StartDm {
                                                     target: pk.clone(),
-                                                    coordinator: None,
+                                                    coordinator: s.new_dm_coordinator.clone(),
                                                 },
                                                 cx,
                                             );
@@ -925,6 +748,16 @@ pub fn render_dialogs(
                             ),
                     )
                 })
+                .child(coordinator_disclosure(
+                    "dm",
+                    s.new_dm_show_advanced,
+                    s.new_dm_coordinator.as_deref(),
+                    &coordinators,
+                    store,
+                    &p,
+                    |st: &mut UmbraStore, v: Option<String>| st.new_dm_coordinator = v,
+                    |st: &mut UmbraStore, v: bool| st.new_dm_show_advanced = v,
+                ))
                 .into_any_element(),
 
             JoinTab::AddCoordinator => div()
@@ -1024,7 +857,7 @@ pub fn render_dialogs(
                                 st.staircase_cmd(
                                     StaircaseCommand::StartDm {
                                         target,
-                                        coordinator: None,
+                                        coordinator: st.new_dm_coordinator.clone(),
                                     },
                                     cx,
                                 );
@@ -2317,6 +2150,177 @@ pub fn render_dialogs(
     }
 
     div().children(nodes).into_any_element()
+}
+
+/// Advanced coordinator picker shared by the New Group and New DM tabs of the
+/// unified join dialog: a collapsed disclosure that expands into an "Automatic"
+/// (default coordinator) row plus one row per configured coordinator. The
+/// setter fn pointers write the caller's per-tab store fields so both tabs can
+/// hold independent selections.
+fn coordinator_disclosure(
+    id_prefix: &str,
+    show: bool,
+    selected: Option<&str>,
+    coordinators: &[umbra_core::staircase_chat::StaircaseCoordinator],
+    store: &Entity<UmbraStore>,
+    p: &UmbraPalette,
+    set_selected: fn(&mut UmbraStore, Option<String>),
+    set_show: fn(&mut UmbraStore, bool),
+) -> gpui::AnyElement {
+    let sel_label = selected.and_then(|pk| {
+        coordinators.iter().find(|c| c.pubkey == pk).map(|c| {
+            if c.label.is_empty() { short_id(&c.npub) } else { c.label.clone() }
+        })
+    });
+    let toggle_label = match sel_label {
+        Some(lbl) => format!("Advanced — coordinator: {lbl}"),
+        None => "Advanced — coordinator".to_string(),
+    };
+    let mut rows: Vec<gpui::AnyElement> = Vec::new();
+    {
+        let sel = selected.is_none();
+        let st_row = store.clone();
+        rows.push(
+            Pressable::new(SharedString::from(format!("{id_prefix}-coord-auto")))
+                .role(Role::Button)
+                .aria_label("Automatic — default coordinator")
+                .w_full()
+                .px_2()
+                .py_1p5()
+                .rounded_md()
+                .bg(p.sunken)
+                .flex()
+                .items_center()
+                .justify_between()
+                .on_click(move |_, _, cx| {
+                    st_row.update(cx, |st, cx| {
+                        set_selected(st, None);
+                        cx.notify();
+                    });
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(if sel { FontWeight::BOLD } else { FontWeight::MEDIUM })
+                                .text_color(if sel { p.accent } else { p.text })
+                                .child("Automatic"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(p.muted)
+                                .child("Uses your default coordinator"),
+                        ),
+                )
+                .when(sel, |d| {
+                    d.child(Icon::new(Lucide::Check).size(px(12.0)).color(p.accent))
+                })
+                .into_any_element(),
+        );
+    }
+    for (cix, c) in coordinators.iter().enumerate() {
+        let sel = selected == Some(c.pubkey.as_str());
+        let st_row = store.clone();
+        let pk = c.pubkey.clone();
+        let name = if c.label.is_empty() { short_id(&c.npub) } else { c.label.clone() };
+        rows.push(
+            Pressable::new(SharedString::from(format!("{id_prefix}-coord-{cix}")))
+                .role(Role::Button)
+                .aria_label(name.clone())
+                .w_full()
+                .px_2()
+                .py_1p5()
+                .rounded_md()
+                .bg(p.sunken)
+                .flex()
+                .items_center()
+                .justify_between()
+                .on_click(move |_, _, cx| {
+                    st_row.update(cx, |st, cx| {
+                        set_selected(st, Some(pk.clone()));
+                        cx.notify();
+                    });
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(if sel { FontWeight::BOLD } else { FontWeight::MEDIUM })
+                                .text_color(if sel { p.accent } else { p.text })
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(p.muted)
+                                .child(format!(
+                                    "{} · {} relay(s){}",
+                                    short_id(&c.npub),
+                                    c.relays.len(),
+                                    if c.is_default { " · default" } else { "" }
+                                )),
+                        ),
+                )
+                .when(sel, |d| {
+                    d.child(Icon::new(Lucide::Check).size(px(12.0)).color(p.accent))
+                })
+                .into_any_element(),
+        );
+    }
+    let st_adv = store.clone();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            Pressable::new(SharedString::from(format!("{id_prefix}-adv-toggle")))
+                .role(Role::Button)
+                .aria_label("Toggle advanced options")
+                .w_full()
+                .px_2()
+                .py_1p5()
+                .rounded_md()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .on_click(move |_, _, cx| {
+                    st_adv.update(cx, |st, cx| {
+                        set_show(st, !show);
+                        cx.notify();
+                    });
+                })
+                .child(
+                    Icon::new(if show { Lucide::ChevronDown } else { Lucide::ChevronRight })
+                        .size(px(12.0))
+                        .color(p.muted),
+                )
+                .child(div().text_xs().text_color(p.muted).child(toggle_label)),
+        )
+        .when(show, |d| {
+            d.child(
+                div()
+                    .w_full()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.line)
+                    .p_1()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(rows),
+            )
+        })
+        .into_any_element()
 }
 
 fn submit_universal_invite(store: &Entity<UmbraStore>, rid: &str, cx: &mut App) {
