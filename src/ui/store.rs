@@ -549,6 +549,7 @@ pub struct UmbraStore {
     pub poll_question_input: Entity<InputState>,
     pub poll_option_inputs: Vec<Entity<InputState>>,
     pub forward_note_input: Entity<InputState>,
+    pub invite_custom_origin_input: Entity<InputState>,
     pub profile_display_input: Entity<InputState>,
     pub profile_name_input: Entity<InputState>,
     pub profile_about_input: Entity<InputState>,
@@ -778,6 +779,23 @@ impl UmbraStore {
         let add_coord_label_input = single_input("Display label (optional)", cx);
         let add_coord_relay_input = single_input("wss://relay.example.com", cx);
         let invite_member_input = single_input("npub1... or hex pubkey", cx);
+        let invite_custom_origin_input = {
+            let e = single_input("https://your-client.example/app/", cx);
+            let store_weak = cx.weak_entity();
+            e.update(cx, |s, _| {
+                s.on_change = Some(Arc::new(move |text, _, cx| {
+                    let _ = store_weak.update(cx, |st, cx| {
+                        st.layout.invite_link_custom = text.trim().to_owned();
+                        st.schedule_save_layout(cx);
+                    });
+                }));
+            });
+            if !layout.invite_link_custom.is_empty() {
+                let initial = layout.invite_link_custom.clone();
+                e.update(cx, |s, cx| s.set_content(initial, cx));
+            }
+            e
+        };
         let channel_name_input = single_input("Group name", cx);
         let channel_topic_input = single_input("Optional description", cx);
         let poll_question_input = single_input("Ask a question...", cx);
@@ -1007,6 +1025,7 @@ impl UmbraStore {
             add_coord_label_input,
             add_coord_relay_input,
             invite_member_input,
+            invite_custom_origin_input,
             channel_name_input,
             channel_topic_input,
             poll_question_input,
@@ -1276,11 +1295,24 @@ impl UmbraStore {
                                         store.pending_invite_copy = None;
                                         match result {
                                             Ok(url) => {
+                                                // Web invite links follow the
+                                                // configured host/style; an explicit
+                                                // "copy cordn1 code" copy is already
+                                                // raw and passes through untouched.
+                                                let url = if url.starts_with("http") {
+                                                    chat::restyle_group_link(
+                                                        &url,
+                                                        store.layout.invite_link_style,
+                                                        Some(store.layout.invite_link_custom.as_str()),
+                                                    )
+                                                } else {
+                                                    url.clone()
+                                                };
                                                 cx.write_to_clipboard(
                                                     gpui::ClipboardItem::new_string(url.clone()),
                                                 );
                                                 let title = if url.starts_with("http") {
-                                                    "Copied Staircase invite link"
+                                                    "Copied invite link"
                                                 } else {
                                                     "Copied cordn1 invite code"
                                                 };

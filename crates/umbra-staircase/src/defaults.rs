@@ -33,6 +33,10 @@ pub const EXTRA_COORDINATORS: &[DefaultCoordinator] = &[
 
 pub const WEB_ORIGIN: &str = "https://staircase.chat/app/";
 
+/// `cordn-web` deployment hosted on cordn.net; consumes the same `#cordn1...`
+/// fragment links as the staircase.chat origin.
+pub const CORDN_WEB_ORIGIN: &str = "https://cordn.net/app/";
+
 /// Default welcome group share link shown to new Staircase users.
 pub const DEFAULT_GROUP_LINK: &str = "https://staircase.chat/app/#cordn1qgwhwumn8ghj7cm0wfjxutnxv4jkguewwfjkccte9e6x7mmvwvqjqs8q8exe2f7vx7yu36czgajdktxveysseldw3xqhx4tp7y7wk9hpqqjrjvtxxcmk2ce395ckvepe956rgdps943rvcnr94nrgdnp8qer2vesvy6k2jv4wzt?m=eyJuYW1lIjoiV2VsY29tZSBDb3JkbiBTdGFpcmNhc2UifQ";
 

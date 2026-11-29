@@ -68,6 +68,7 @@ pub const FOLDER_PREFIX: &str = "staircase:folder:";
 pub const ITEM_PREFIX: &str = "s:";
 
 pub use umbra_staircase::defaults::DEFAULT_GROUP_LINK;
+pub use umbra_staircase::links::{InviteLinkStyle, restyle_group_link};
 
 /// Canonical Nostr `npub1` identity of Umbra's author.
 pub const UMBRA_AUTHOR_NPUB: &str =

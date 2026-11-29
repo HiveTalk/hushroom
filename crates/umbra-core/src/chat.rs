@@ -2182,8 +2182,9 @@ pub enum Direction {
 
 #[cfg(feature = "staircase")]
 pub use crate::staircase_chat::{
-    new_nostr_connect, wait_nostr_connect, StaircaseCommand, StaircaseCoordinator,
-    StaircaseJoinRequest, StaircaseSnapshot, StaircaseStart, StaircaseWelcome,
+    InviteLinkStyle, new_nostr_connect, restyle_group_link, wait_nostr_connect, StaircaseCommand,
+    StaircaseCoordinator, StaircaseJoinRequest, StaircaseSnapshot, StaircaseStart,
+    StaircaseWelcome,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
