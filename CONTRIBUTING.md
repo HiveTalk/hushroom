@@ -9,10 +9,10 @@ don't build the same thing. A small fix can go straight to a pull request.
 
 [Development](docs/development.md) covers running the app, and
 [Architecture](docs/architecture.md) shows where code lives and how a UI change
-flows from `ui/*.slint` to `application/`.
+flows from `src/ui/` to `application/`.
 
 Nix is optional. `nix develop path:./nix` gives you the pinned toolchain and
-libraries. Without it, [Without Nix](README.md#without-nix) lists what Linux
+libraries. Without it, [Building](docs/building.md) lists what Linux
 needs, and [Building](docs/building.md#windows) covers a native Windows build.
 Build with the `fast` profile, and format before you check:
 
@@ -30,13 +30,12 @@ scripts/test-fake-discord
 
 `scripts/check` runs formatting, doc links, Clippy, the tests and a smoke run of
 the default build. It enters the dev shell when Nix is installed, and uses your
-own tools otherwise. Each compile of the UI crate takes 6–8 GiB of memory, which
-is why its steps run one after another. Add `--matrix` when you change code that
-Matrix shares.
+own tools otherwise. Compiles are heavy, which is why its steps run one
+after another. Add `--matrix` when you change code that Matrix shares.
 
 `scripts/test-fake-discord` runs the Discord service tests against
 `testing/fake_discord.ts`, and needs Bun, Python and curl. Run it when you change
-`crates/yapfast-discord`, `discord_text` or the fake; while you work, name the
+`crates/umbra-discord`, `discord_text` or the fake; while you work, name the
 area you changed, as `scripts/test-fake-discord forum`.
 
 If you can't run a script (on Windows, say), run what you can of its steps by hand
@@ -58,7 +57,7 @@ terminal and Yapfast in another:
 
 ```sh
 bun testing/fake_discord.ts --port 18400
-YAPFAST_DISCORD_TEST_SERVER=http://127.0.0.1:18400 cargo run --locked --profile fast -- --data-dir .local/fake-discord
+YAPFAST_DISCORD_TEST_SERVER=http://127.0.0.1:18400 cargo run --locked --profile fast --features discord -- --data-dir .local/fake-discord
 ```
 
 `YAPFAST_DISCORD_TEST_SERVER` makes Yapfast use a test token kept in memory and
@@ -72,8 +71,7 @@ linking an account against the fake. The comment at the top of
 With Nix, `scripts/ui-session` does the same on a private display, and adds
 screenshots and scripted input; run it with `--help`.
 
-A coding agent is fine. `CLAUDE.md` gives it these commands and rules, and
-assumes Nix, so tell it if you don't use it. Read what it wrote and run the result
+A coding agent is fine. `CLAUDE.md` gives it these commands and rules. Read what it wrote and run the result
 before you open the pull request.
 
 ## Memory and CPU

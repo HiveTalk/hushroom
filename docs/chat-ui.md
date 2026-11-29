@@ -1,7 +1,9 @@
+> **Stale:** this documents the retired Slint interface. Umbra's UI is now GPUI; see [architecture](architecture.md).
+
 # Chat UI
 
 A refined presentation of these widgets is the default; see
-[Yapfast UI](yapfast-ui.md) for its metrics and the switch back to
+[Umbra UI](umbra-ui.md) for its metrics and the switch back to
 the earlier look.
 
 The chat window for Matrix and Discord, laid out after Discord's client.
@@ -528,7 +530,7 @@ desktop's title bar menu isn't offered: winit can't show it on Linux. In
 full screen, as a call's stage is, the bar goes. The earlier
 presentation on Windows keeps its own frame. The refined presentation
 defaults to an integrated Windows bar, with the same saved system-frame
-setting; see [Yapfast UI](yapfast-ui.md).
+setting; see [Umbra UI](umbra-ui.md).
 
 The window follows Discord's arrangement:
 
