@@ -50,7 +50,13 @@ jobs:
           if [[ "$version" == *-* ]]; then
             prerelease=true
           fi
-          commit=$(git rev-parse "${tag}^{commit}" 2>/dev/null || git rev-parse HEAD)
+          # checkout doesn't fetch tag refs on workflow_dispatch, and a bare
+          # rev-parse failure echoes its argument, so fetch the tag and verify.
+          git fetch --depth=1 origin "+refs/tags/${tag}:refs/tags/${tag}"
+          commit=$(git rev-parse --verify --quiet "${tag}^{commit}") || {
+            echo "Tag '$tag' does not resolve to a commit" >&2
+            exit 1
+          }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
@@ -215,6 +221,11 @@ jobs:
           EOF
           codesign --force --deep --sign - Umbra.app
           tar -czf "dist/Umbra-${ver}-macos-arm64.tar.gz" Umbra.app
+          rm -rf dmg-stage
+          mkdir dmg-stage
+          cp -R Umbra.app dmg-stage/
+          ln -s /Applications dmg-stage/Applications
+          hdiutil create -volname "Umbra ${ver}" -srcfolder dmg-stage -ov -format UDZO "dist/Umbra-${ver}-macos-arm64.dmg"
 
       - name: Package Windows ZIP and Inno Setup installer
         if: runner.os == 'Windows'
