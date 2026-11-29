@@ -83,6 +83,10 @@ fn build_voice_shims() {
             println!("cargo:rustc-link-lib=dylib=glib-2.0");
         }
     }
+    if target_os == "macos" {
+        // Ensure umbra-core's own unit test binaries force-load libwebrtc Objective-C categories.
+        println!("cargo:rustc-link-arg=-Wl,-ObjC");
+    }
     println!("cargo::rustc-check-cfg=cfg(hwenc)");
     println!("cargo::rustc-check-cfg=cfg(hevcdec)");
     if std::env::var_os("CARGO_FEATURE_DISCORD").is_none() {
