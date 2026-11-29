@@ -2655,7 +2655,7 @@ fn render_channel_row(
         .full_width(true)
         .trigger(row)
         .item(
-            DropdownMenuItem::new("Join Voice Call (LiveKit E2EE)")
+            DropdownMenuItem::new("Join Voice Call (Hushwire E2EE)")
                 .icon(Lucide::Phone)
                 .on_click(move |_, cx| {
                     store_voice_ctx.update(cx, |st, cx| {
@@ -2665,7 +2665,7 @@ fn render_channel_row(
                 }),
         )
         .item(
-            DropdownMenuItem::new("Join Video Call (LiveKit E2EE)")
+            DropdownMenuItem::new("Join Video Call (Hushwire E2EE)")
                 .icon(Lucide::Video)
                 .on_click(move |_, cx| {
                     store_video_ctx.update(cx, |st, cx| {

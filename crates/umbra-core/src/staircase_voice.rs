@@ -774,7 +774,10 @@ pub(crate) async fn call(
     // Check if there is already an open call announcement in the group's timeline.
     let stored_msgs = runtime.store_messages(&gid).unwrap_or_default();
     let (existing_live, _) = CallAnnouncement::active_in_messages(&stored_msgs);
-    let (announcement, started_by_us) = match existing_live {
+    // When starting, the announcement is only sent after a token probe
+    // succeeds: the winning Hushwire instance is written into the `service`
+    // tag joiners follow, so probing must precede publishing.
+    let (mut announcement, started_by_us) = match existing_live {
         Some(ann) => (ann, false),
         None => {
             let service = call_relay_override().unwrap_or_else(|| {
@@ -784,10 +787,6 @@ pub(crate) async fn call(
             });
             let ann =
                 CallAnnouncement::new_open(Some(&service), Some(room_title.clone()), now_unix_secs());
-            runtime
-                .send_call_announcement(&gid, &ann)
-                .await
-                .map_err(|e| anyhow::anyhow!("Could not announce call in MLS group: {e}"))?;
             (ann, true)
         }
     };
@@ -837,22 +836,77 @@ pub(crate) async fn call(
     let ephemeral_signer = CallKeys::ephemeral_keys(&exporter, &announcement.call_id, &own_pk)
         .ok_or_else(|| anyhow::anyhow!("Could not derive ephemeral call signer."))?;
 
-    let grant = match request_hushwire_token(
-        &announcement.service,
-        &announcement.call_id,
-        &own_identity,
-        &ephemeral_signer,
-    )
-    .await
-    {
-        Ok(grant) => grant,
-        Err(err) => {
-            if started_by_us {
-                let _ = runtime
-                    .send_call_announcement(&gid, &announcement.ended(now_unix_secs()))
-                    .await;
+    // Token acquisition. Joining is strict: the room physically exists on
+    // the media server behind the announced instance, and a token from any
+    // other instance would land in an empty room on foreign infrastructure.
+    // Starting probes the configured list in order (active first); the first
+    // instance to grant a token hosts the call and is written into the
+    // announcement, so joiners converge on working infrastructure.
+    let grant = if started_by_us {
+        let mut candidates: Vec<String> = Vec::new();
+        let mut push_unique = |svc: String| {
+            let key = svc.trim_end_matches('/').to_owned();
+            if !key.is_empty()
+                && !candidates.iter().any(|c| c.trim_end_matches('/') == key)
+            {
+                candidates.push(key);
             }
-            bail!("{err}");
+        };
+        push_unique(announcement.service.clone());
+        if call_relay_override().is_none() {
+            for svc in runtime.store_call_servers().unwrap_or_default() {
+                push_unique(svc);
+            }
+        }
+        let tried = candidates.len();
+        let mut winner = None;
+        let mut last_err = String::new();
+        for svc in &candidates {
+            match request_hushwire_token(
+                svc,
+                &announcement.call_id,
+                &own_identity,
+                &ephemeral_signer,
+            )
+            .await
+            {
+                Ok(grant) => {
+                    winner = Some((svc.clone(), grant));
+                    break;
+                }
+                Err(err) => {
+                    tracing::warn!(service = %svc, "Hushwire token probe failed, trying next");
+                    last_err = err;
+                }
+            }
+        }
+        match winner {
+            Some((svc, grant)) => {
+                announcement.service = svc;
+                if let Err(e) = runtime.send_call_announcement(&gid, &announcement).await {
+                    bail!("Could not announce call in MLS group: {e}");
+                }
+                grant
+            }
+            None => {
+                bail!(
+                    "No Hushwire call server is reachable — tried {tried} configured server(s). Last error: {last_err}"
+                );
+            }
+        }
+    } else {
+        match request_hushwire_token(
+            &announcement.service,
+            &announcement.call_id,
+            &own_identity,
+            &ephemeral_signer,
+        )
+        .await
+        {
+            Ok(grant) => grant,
+            Err(err) => {
+                bail!("{err}");
+            }
         }
     };
 

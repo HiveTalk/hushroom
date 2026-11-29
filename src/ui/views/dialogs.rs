@@ -2032,7 +2032,7 @@ pub fn render_dialogs(
                                 .child(dialog_kv_row(
                                     "Channel Type",
                                     if ov_voice {
-                                        "Voice & Video Channel (LiveKit)"
+                                        "Voice & Video Channel (Hushwire LiveKit)"
                                     } else {
                                         "Text Channel"
                                     },
