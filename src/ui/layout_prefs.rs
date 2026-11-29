@@ -16,7 +16,6 @@ use umbra_core::{
     clock,
     sounds::{Sound, SoundSet},
 };
-#[cfg(feature = "staircase")]
 use umbra_core::staircase_chat::InviteLinkStyle;
 
 use super::theme::{self, ClientStyle, CustomTheme};
@@ -229,8 +228,9 @@ pub struct Layout {
     pub strip_tracking: Option<bool>,
     /// How copied group invite links are presented: staircase.chat web link,
     /// cordn.net web link, or the bare `cordn1` code.
-    #[cfg(feature = "staircase")]
     pub invite_link_style: InviteLinkStyle,
+    /// Operator-supplied `cordn-web` prefix used when `invite_link_style` is `Custom`.
+    pub invite_link_custom: String,
     pub nameplates: Option<bool>,
     pub collapse_long: bool,
     pub animate: Animate,
