@@ -110,22 +110,43 @@ pub fn render_avatar(
     p: &UmbraPalette,
 ) -> gpui::AnyElement {
     let bg = fallback_avatar_color(name, p);
+    // GPUI content masks are rectangular, so rounding a wrapper with
+    // overflow_hidden cannot curve the corners of what's inside. The corner
+    // radius has to ride on the painted element itself: sprites and quads
+    // rasterize their radii in the shader, exactly like zed's own Avatar.
+    let round_image = |element: gpui::Div| match rounded_px {
+        Some(r) => element.rounded(px(r)),
+        None => element.rounded_full(),
+    };
     let inner = match img_opt {
-        Some(render_img) => img(render_img)
-            .size_full()
-            .object_fit(gpui::ObjectFit::Cover)
-            .into_any_element(),
-        None => div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(bg)
-            .text_color(gpui::rgb(0xffffff))
-            .font_weight(FontWeight::BOLD)
-            .text_size(px((size_px * 0.38).clamp(10.0, 22.0)))
-            .child(initials(name))
-            .into_any_element(),
+        Some(render_img) => {
+            // Without an explicit aspect ratio taffy lays the image out at
+            // its intrinsic ratio, so portrait sources stretch vertically out
+            // of the square frame. aspect_square pins the layout to the
+            // frame; object_fit Cover then crops inside it (GPUI's own
+            // explicit_aspect_ratio test documents exactly this pairing).
+            let image = img(render_img)
+                .size_full()
+                .aspect_square()
+                .object_fit(gpui::ObjectFit::Cover);
+            match rounded_px {
+                Some(r) => image.rounded(px(r)).into_any_element(),
+                None => image.rounded_full().into_any_element(),
+            }
+        }
+        None => round_image(
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(bg)
+                .text_color(gpui::rgb(0xffffff))
+                .font_weight(FontWeight::BOLD)
+                .text_size(px((size_px * 0.38).clamp(10.0, 22.0)))
+                .child(initials(name)),
+        )
+        .into_any_element(),
     };
 
     let mut frame = div()
@@ -134,16 +155,7 @@ pub fn render_avatar(
         .w(px(size_px))
         .h(px(size_px));
 
-    let body = if let Some(r) = rounded_px {
-        div()
-            .size_full()
-            .rounded(px(r))
-            .overflow_hidden()
-            .child(inner)
-    } else {
-        div().size_full().rounded_full().overflow_hidden().child(inner)
-    };
-    frame = frame.child(body);
+    frame = frame.child(div().size_full().child(inner));
 
     if let Some(pres) = presence {
         let dot_sz = (size_px * 0.32).clamp(8.0, 14.0);
