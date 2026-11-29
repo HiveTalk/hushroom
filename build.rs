@@ -14,6 +14,14 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         windows_icon();
     }
+    // webrtc-sys asks for -ObjC so ld64 loads libwebrtc.a's Objective-C
+    // classes and categories (NSString+StdString among them), but its
+    // rustc-link-arg stops at the umbra-core rlib and never reaches this
+    // binary's link; without it the app crashes on launch looking up
+    // +[NSString stringForAbslStringView:]. Re-emit it here, where it does.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-link-arg=-Wl,-ObjC");
+    }
 }
 
 /// Captures git commit and commit date for build_info and `--version`.

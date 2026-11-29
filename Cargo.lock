@@ -274,6 +274,7 @@ dependencies = [
 [[package]]
 name = "anthos-base"
 version = "0.0.1"
+source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
 dependencies = [
  "anthos-core",
  "anthos-icons",
@@ -289,6 +290,7 @@ dependencies = [
 [[package]]
 name = "anthos-buffer"
 version = "0.0.1"
+source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
 dependencies = [
  "anthos-contracts",
  "clock",
@@ -301,6 +303,7 @@ dependencies = [
 [[package]]
 name = "anthos-charts"
 version = "0.0.1"
+source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
 dependencies = [
  "anthos-core",
  "anthos-primitives",
@@ -310,6 +313,7 @@ dependencies = [
 [[package]]
 name = "anthos-chess"
 version = "0.1.0"
+source = "git+https://github.com/TekkadanPlays/chess.git#29481613c8e32d83a0f593d5d7245571e90a24dd"
 dependencies = [
  "anthos-core",
  "anthos-icons",
@@ -326,6 +330,7 @@ dependencies = [
 [[package]]
 name = "anthos-contracts"
 version = "0.0.1"
+source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
 dependencies = [
  "anthos-graph",
  "serde",
@@ -335,6 +340,7 @@ dependencies = [
 [[package]]
 name = "anthos-core"
 version = "0.0.1"
+source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
 dependencies = [
  "gpui",
  "refineable",
@@ -345,6 +351,7 @@ dependencies = [
 [[package]]
 name = "anthos-graph"
 version = "0.0.1"
+source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
 dependencies = [
  "web-time",
 ]
@@ -352,6 +359,7 @@ dependencies = [
 [[package]]
 name = "anthos-icons"
 version = "0.0.1"
+source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
 dependencies = [
  "anthos-core",
  "gpui",
@@ -360,6 +368,7 @@ dependencies = [
 [[package]]
 name = "anthos-kit"
 version = "0.0.1"
+source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
 dependencies = [
  "anthos-base",
  "anthos-core",
@@ -377,6 +386,7 @@ dependencies = [
 [[package]]
 name = "anthos-primitives"
 version = "0.0.1"
+source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
 dependencies = [
  "anthos-core",
  "gpui",
@@ -385,6 +395,7 @@ dependencies = [
 [[package]]
 name = "anthos-scroll"
 version = "0.0.1"
+source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
 dependencies = [
  "anthos-core",
  "gpui",
@@ -393,6 +404,7 @@ dependencies = [
 [[package]]
 name = "anthos-syntax"
 version = "0.0.1"
+source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
 dependencies = [
  "anthos-buffer",
  "anthos-core",
@@ -403,6 +415,7 @@ dependencies = [
 [[package]]
 name = "anthos-text"
 version = "0.0.1"
+source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
 dependencies = [
  "anthos-buffer",
  "anthos-core",
@@ -417,6 +430,7 @@ dependencies = [
 [[package]]
 name = "anthos-ui"
 version = "0.0.1"
+source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
 dependencies = [
  "anthos-base",
  "anthos-charts",
@@ -433,6 +447,7 @@ dependencies = [
 [[package]]
 name = "anthos-ui-ai"
 version = "0.0.1"
+source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
 dependencies = [
  "anthos-core",
  "anthos-icons",
@@ -1374,6 +1389,7 @@ dependencies = [
 [[package]]
 name = "chess-core"
 version = "0.1.0"
+source = "git+https://github.com/TekkadanPlays/chess.git#29481613c8e32d83a0f593d5d7245571e90a24dd"
 dependencies = [
  "cozy-chess",
  "serde",
@@ -1479,6 +1495,7 @@ dependencies = [
 [[package]]
 name = "clock"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "serde",
  "smallvec",
@@ -1513,6 +1530,7 @@ dependencies = [
 [[package]]
 name = "collections"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "gpui_util",
  "indexmap",
@@ -1766,6 +1784,8 @@ dependencies = [
 [[package]]
 name = "cozy-chess"
 version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27029a361056fc4f85ee27c02c8b3d219be061cb5ee95392541d4d5fc8aaff68"
 dependencies = [
  "cozy-chess-types",
 ]
@@ -1773,6 +1793,8 @@ dependencies = [
 [[package]]
 name = "cozy-chess-types"
 version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "276b4804775347af35852c80665ad23d62a9ee742a14656e7da6a7b1cee74ee9"
 
 [[package]]
 name = "cpubits"
@@ -2280,6 +2302,7 @@ dependencies = [
 [[package]]
 name = "derive_refineable"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3399,6 +3422,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.2.2"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3464,6 +3488,7 @@ dependencies = [
 [[package]]
 name = "gpui_apple"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "anyhow",
  "async-task",
@@ -3502,6 +3527,7 @@ dependencies = [
 [[package]]
 name = "gpui_ios"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -3522,6 +3548,7 @@ dependencies = [
 [[package]]
 name = "gpui_linux"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3565,6 +3592,7 @@ dependencies = [
 [[package]]
 name = "gpui_macos"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -3605,6 +3633,7 @@ dependencies = [
 [[package]]
 name = "gpui_macros"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -3615,6 +3644,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -3629,6 +3659,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "schemars",
  "serde",
@@ -3638,6 +3669,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "anyhow",
  "log",
@@ -3647,6 +3679,7 @@ dependencies = [
 [[package]]
 name = "gpui_web"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3675,6 +3708,7 @@ dependencies = [
 [[package]]
 name = "gpui_wgpu"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3701,6 +3735,7 @@ dependencies = [
 [[package]]
 name = "gpui_windows"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -4095,6 +4130,7 @@ dependencies = [
 [[package]]
 name = "http_client"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "anyhow",
  "bytes",
@@ -8256,6 +8292,7 @@ dependencies = [
 [[package]]
 name = "refineable"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "derive_refineable",
 ]
@@ -8488,6 +8525,7 @@ dependencies = [
 [[package]]
 name = "rope"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "gpui_util",
  "heapless",
@@ -8931,6 +8969,7 @@ dependencies = [
 [[package]]
 name = "scheduler"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "async-task",
  "backtrace",
@@ -9554,6 +9593,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "streaming_diff"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "ordered-float",
  "rope",
@@ -9651,6 +9691,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "sum_tree"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "heapless",
  "rayon",
@@ -9857,6 +9898,7 @@ dependencies = [
 [[package]]
 name = "text"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "anyhow",
  "clock",
@@ -12821,6 +12863,7 @@ dependencies = [
 [[package]]
 name = "ztracing"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 dependencies = [
  "tracing",
  "ztracing_macro",
@@ -12829,6 +12872,7 @@ dependencies = [
 [[package]]
 name = "ztracing_macro"
 version = "0.1.0"
+source = "git+https://github.com/zed-industries/zed.git?rev=f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec#f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec"
 
 [[package]]
 name = "zune-core"
@@ -12900,19 +12944,3 @@ dependencies = [
 name = "calloop"
 version = "0.14.3"
 source = "git+https://github.com/zed-industries/calloop?rev=3759371fee14c40066d64777e2a36b6ffcc22590#3759371fee14c40066d64777e2a36b6ffcc22590"
-
-[[patch.unused]]
-name = "griffin-delta"
-version = "0.0.0"
-
-[[patch.unused]]
-name = "griffin-mercury"
-version = "0.0.0"
-
-[[patch.unused]]
-name = "fuzzy"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "path"
-version = "0.1.0"
