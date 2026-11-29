@@ -1,0 +1,11 @@
+[package]
+name = "anthos-charts"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Pure-Rust GPU-tessellated charts (Area, Bar, Line, Pie/Donut, Radar, Radial) for Anthos."
+
+[dependencies]
+anthos-core = { path = "../anthos-core" }
+anthos-primitives = { path = "../anthos-primitives" }
+gpui = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec" }

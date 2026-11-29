@@ -1,0 +1,16 @@
+[package]
+name = "anthos-ui-ai"
+description = "Anthos AI, Agentic, Generative & Multiplayer UI Kit (shadcn/ui v4)."
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+gpui = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec" }
+anthos-core = { path = "../anthos-core" }
+anthos-icons = { path = "../anthos-icons" }
+anthos-primitives = { path = "../anthos-primitives" }
+anthos-scroll = { path = "../anthos-scroll" }
+anthos-syntax = { path = "../anthos-syntax" }
+anthos-text = { path = "../anthos-text" }
+anthos-ui = { path = "../anthos-ui" }

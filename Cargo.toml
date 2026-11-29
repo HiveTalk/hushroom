@@ -7,9 +7,29 @@ publish = false
 license = "GPL-3.0-or-later"
 
 [workspace]
-members = ["crates/feature-union", "crates/umbra-core", "crates/umbra-discord", "crates/umbra-staircase"]
+members = ["crates/feature-union", "crates/umbra-core", "crates/umbra-discord", "crates/umbra-staircase", "crates/chess-core", "crates/anthos-chess"]
 default-members = ["."]
-exclude = ["vendor/matrix-rtc-livekit", "vendor/webrtc-sys", "vendor/davey", "vendor/x264-src", "vendor/ffmpeg-src"]
+exclude = [
+    "vendor/matrix-rtc-livekit",
+    "vendor/webrtc-sys",
+    "vendor/davey",
+    "vendor/x264-src",
+    "vendor/ffmpeg-src",
+    "vendor/anthos/anthos-base",
+    "vendor/anthos/anthos-buffer",
+    "vendor/anthos/anthos-charts",
+    "vendor/anthos/anthos-contracts",
+    "vendor/anthos/anthos-core",
+    "vendor/anthos/anthos-graph",
+    "vendor/anthos/anthos-icons",
+    "vendor/anthos/anthos-kit",
+    "vendor/anthos/anthos-primitives",
+    "vendor/anthos/anthos-scroll",
+    "vendor/anthos/anthos-syntax",
+    "vendor/anthos/anthos-text",
+    "vendor/anthos/anthos-ui",
+    "vendor/anthos/anthos-ui-ai",
+]
 resolver = "3"
 
 [features]
@@ -52,9 +72,9 @@ serde.workspace = true
 serde_json.workspace = true
 gpui = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec", optional = true }
 gpui_platform = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec", optional = true }
-kit = { git = "https://github.com/TekkadanPlays/anthos.git", package = "anthos-kit", features = ["ui-ai"], optional = true }
-chess-core = { git = "https://github.com/TekkadanPlays/chess.git" }
-anthos-chess = { git = "https://github.com/TekkadanPlays/chess.git", optional = true }
+kit = { path = "vendor/anthos/anthos-kit", package = "anthos-kit", features = ["ui-ai"], optional = true }
+chess-core = { path = "crates/chess-core" }
+anthos-chess = { path = "crates/anthos-chess", optional = true }
 smallvec = { version = "1.6", features = ["union", "const_new"], optional = true }
 tokio = { workspace = true, optional = true }
 # Native open and save dialogs: XDG portals on Linux, common dialogs on Windows.

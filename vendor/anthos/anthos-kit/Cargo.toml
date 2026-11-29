@@ -1,0 +1,30 @@
+[package]
+name = "anthos-kit"
+description = "Clean, multiplatform pure-Rust GPUI UI component framework umbrella (`shadcn/ui` v4 + responsive foundation + optional studio kits), zero workstation/agent/database dependencies."
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = ["syntax", "text"]
+syntax = ["dep:anthos-syntax"]
+text = ["dep:anthos-text"]
+charts = ["dep:anthos-charts"]
+ui-ai = ["dep:anthos-ui-ai"]
+
+[dependencies]
+gpui = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec" }
+anthos-core = { path = "../anthos-core" }
+anthos-base = { path = "../anthos-base" }
+anthos-icons = { path = "../anthos-icons" }
+anthos-primitives = { path = "../anthos-primitives" }
+anthos-scroll = { path = "../anthos-scroll" }
+anthos-ui = { path = "../anthos-ui" }
+
+anthos-syntax = { path = "../anthos-syntax", optional = true }
+anthos-text = { path = "../anthos-text", optional = true }
+anthos-charts = { path = "../anthos-charts", optional = true }
+anthos-ui-ai = { path = "../anthos-ui-ai", optional = true }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+gpui_platform = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec", features = ["font-kit", "wayland", "x11"] }

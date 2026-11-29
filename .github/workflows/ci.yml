@@ -77,7 +77,7 @@ jobs:
         run: cargo build --release --target ${{ matrix.target }} --bin umbra
 
       - name: Run core and staircase unit tests
-        run: cargo test --target ${{ matrix.target }} -p umbra-core -p umbra-staircase
+        run: cargo test --target ${{ matrix.target }} -p umbra-core -p umbra-staircase -p chess-core
 
       - name: Run desktop binary unit tests
         run: cargo test --target ${{ matrix.target }} --bin umbra

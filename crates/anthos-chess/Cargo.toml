@@ -1,0 +1,18 @@
+[package]
+name = "anthos-chess"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Reusable GPUI chess board, Staunton SVG piece assets, drag-and-drop / click-to-move interaction, clocks, SAN move list, and Umbra Activity widget."
+
+[dependencies]
+chess-core = { path = "../chess-core" }
+gpui = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec" }
+anthos-core = { path = "../../vendor/anthos/anthos-core" }
+anthos-icons = { path = "../../vendor/anthos/anthos-icons" }
+anthos-primitives = { path = "../../vendor/anthos/anthos-primitives" }
+anthos-scroll = { path = "../../vendor/anthos/anthos-scroll" }
+anthos-ui = { path = "../../vendor/anthos/anthos-ui" }
+image = { version = "0.25", default-features = false }
+resvg = { version = "0.46", default-features = false }
+smallvec = "1.6"

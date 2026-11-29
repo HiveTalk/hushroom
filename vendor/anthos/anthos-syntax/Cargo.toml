@@ -1,0 +1,12 @@
+[package]
+name = "anthos-syntax"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Zero-dependency lossless Rust, TOML, and CLI syntax highlighter for Anthos / GPUI."
+
+[dependencies]
+anthos-buffer = { path = "../anthos-buffer" }
+anthos-core = { path = "../anthos-core" }
+clock = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec" }
+gpui = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec" }

@@ -37,12 +37,11 @@ use umbra_staircase::runtime::{AccountRuntime, TransportOverride};
 use umbra_staircase::store::{can_restore, StaircaseStore};
 
 fn gen_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../staircase/conformance/fixtures/gen")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/conformance/gen")
 }
 
 fn backup_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../staircase/cordn-core/src/commonTest/resources/backup")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/backup")
 }
 
 #[test]

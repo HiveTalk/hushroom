@@ -1,14 +1,14 @@
-//! Yapfast's icon in the system tray, which keeps Yapfast running with its window
-//! closed: a StatusNotifierItem on Linux, on the session bus Yapfast is given,
+//! Umbra's icon in the system tray, which keeps Umbra running with its window
+//! closed: a StatusNotifierItem on Linux, on the session bus Umbra is given,
 //! and a notification-area icon on Windows. Clicking it opens the window; its
-//! menu opens Yapfast, leaves a call and quits.
+//! menu opens Umbra, leaves a call and quits.
 
 use std::{cell::Cell, sync::Arc};
 
 /// Callback invoked when a tray menu item or click chooses an action.
 pub type ChosenCallback = Arc<dyn Fn(Choice) + Send + Sync>;
 
-/// The xdg-activation token of the tray click or Open Yapfast that is
+/// The xdg-activation token of the tray click or Open Umbra that is
 /// opening the window, which lets a Wayland window come to the front.
 #[cfg(target_os = "linux")]
 static TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -106,82 +106,14 @@ impl LogoPixels {
     }
 }
 
-/// Exact vertices of Yapfast's burst polygon in `ui/icons/logo.svg` (`viewBox="12 12 78 78"`).
-const BURST_POLY: [(f32, f32); 19] = [
-    (50.0, 14.0),
-    (58.0, 27.0),
-    (73.0, 19.0),
-    (72.0, 35.0),
-    (88.0, 38.0),
-    (77.0, 50.0),
-    (87.0, 62.0),
-    (71.0, 64.0),
-    (69.0, 78.0),
-    (56.0, 71.0),
-    (38.0, 88.0),
-    (40.0, 71.0),
-    (26.0, 74.0),
-    (30.0, 60.0),
-    (14.0, 52.0),
-    (27.0, 43.0),
-    (18.0, 29.0),
-    (35.0, 31.0),
-    (37.0, 17.0),
-];
-
-fn point_in_polygon(px: f32, py: f32, poly: &[(f32, f32)]) -> bool {
-    let mut inside = false;
-    let mut j = poly.len() - 1;
-    for i in 0..poly.len() {
-        let (xi, yi) = poly[i];
-        let (xj, yj) = poly[j];
-        let intersect = ((yi > py) != (yj > py))
-            && (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
-        if intersect {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
-fn dist_sq_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
-    let dx = bx - ax;
-    let dy = by - ay;
-    let len_sq = dx * dx + dy * dy;
-    if len_sq == 0.0 {
-        return (px - ax) * (px - ax) + (py - ay) * (py - ay);
-    }
-    let t = (((px - ax) * dx + (py - ay) * dy) / len_sq).clamp(0.0, 1.0);
-    let cx = ax + t * dx;
-    let cy = ay + t * dy;
-    (px - cx) * (px - cx) + (py - cy) * (py - cy)
-}
-
-fn in_burst_outline(vx: f32, vy: f32) -> bool {
-    if point_in_polygon(vx, vy, &BURST_POLY) {
-        return true;
-    }
-    // `stroke-width="3" stroke-linejoin="round"` => radius 1.5 around every edge.
-    let r_sq = 1.5_f32 * 1.5_f32;
-    for i in 0..BURST_POLY.len() {
-        let (ax, ay) = BURST_POLY[i];
-        let (bx, by) = BURST_POLY[(i + 1) % BURST_POLY.len()];
-        if dist_sq_segment(vx, vy, ax, ay, bx, by) <= r_sq {
-            return true;
-        }
-    }
-    false
-}
-
 fn in_circle(vx: f32, vy: f32, cx: f32, cy: f32, r: f32) -> bool {
     let dx = vx - cx;
     let dy = vy - cy;
     dx * dx + dy * dy <= r * r
 }
 
-/// Yapfast's logo in Yap's marigold (`#ffbf47`), `size` pixels square, with a
-/// red dot (`#f0545e`) for unread messages cut into its corner.
+/// Umbra's eclipse crescent in Umbra violet (`#8b5cf6`), `size` pixels square,
+/// with a red dot (`#f0545e`) for unread messages cut into its corner.
 fn logo(size: u32, unread: bool) -> Option<LogoPixels> {
     if size == 0 {
         return None;
@@ -191,27 +123,25 @@ fn logo(size: u32, unread: bool) -> Option<LogoPixels> {
     let mut pixels = Vec::with_capacity((size * size) as usize);
     for y in 0..size {
         for x in 0..size {
-            let mut marigold = 0usize;
+            let mut violet = 0usize;
             let mut red = 0usize;
             for sy in 0..SUB {
                 let fy = y as f32 + (sy as f32 + 0.5) / SUB as f32;
-                let vy = 12.0 + (fy / size as f32) * 78.0;
+                let vy = (fy / size as f32) * 108.0;
                 for sx in 0..SUB {
                     let fx = x as f32 + (sx as f32 + 0.5) / SUB as f32;
-                    let vx = 12.0 + (fx / size as f32) * 78.0;
-                    if unread && in_circle(vx, vy, 74.0, 74.0, 15.0) {
+                    let vx = (fx / size as f32) * 108.0;
+                    if unread && in_circle(vx, vy, 82.0, 82.0, 16.0) {
                         red += 1;
-                    } else if !(unread && in_circle(vx, vy, 74.0, 74.0, 21.0))
-                        && in_burst_outline(vx, vy)
-                        && !in_circle(vx, vy, 38.0, 51.0, 5.0)
-                        && !in_circle(vx, vy, 51.0, 51.0, 5.0)
-                        && !in_circle(vx, vy, 64.0, 51.0, 5.0)
+                    } else if !(unread && in_circle(vx, vy, 82.0, 82.0, 22.0))
+                        && in_circle(vx, vy, 54.0, 54.0, 38.0)
+                        && !in_circle(vx, vy, 65.0, 44.0, 27.0)
                     {
-                        marigold += 1;
+                        violet += 1;
                     }
                 }
             }
-            let total = marigold + red;
+            let total = violet + red;
             if total == 0 {
                 pixels.push(RgbaPixel {
                     r: 0,
@@ -220,12 +150,12 @@ fn logo(size: u32, unread: bool) -> Option<LogoPixels> {
                     a: 0,
                 });
             } else {
-                let mw = marigold as f32;
+                let vw = violet as f32;
                 let rw = red as f32;
                 let denom = total as f32;
-                let r = ((0xff as f32 * mw + 0xf0 as f32 * rw) / denom).round() as u8;
-                let g = ((0xbf as f32 * mw + 0x54 as f32 * rw) / denom).round() as u8;
-                let b = ((0x47 as f32 * mw + 0x5e as f32 * rw) / denom).round() as u8;
+                let r = ((0x8b as f32 * vw + 0xf0 as f32 * rw) / denom).round() as u8;
+                let g = ((0x5c as f32 * vw + 0x54 as f32 * rw) / denom).round() as u8;
+                let b = ((0xf6 as f32 * vw + 0x5e as f32 * rw) / denom).round() as u8;
                 let a = (total as f32 * inv * 255.0).round() as u8;
                 pixels.push(RgbaPixel { r, g, b, a });
             }
@@ -294,7 +224,7 @@ mod linux {
             let (updates, shown) = mpsc::channel();
             // Registering waits on the bus, and so does each update.
             let started = std::thread::Builder::new()
-                .name("yapfast-tray".into())
+                .name("umbra-tray".into())
                 .spawn(move || run(item, shown));
             if let Err(error) = started {
                 tracing::warn!(%error, "could not start the tray icon");
@@ -321,7 +251,7 @@ mod linux {
             Ok(handle) => handle,
             Err(error) => {
                 online.store(false, Ordering::Relaxed);
-                tracing::info!(%error, "no tray icon; closing the window quits Yapfast");
+                tracing::info!(%error, "no tray icon; closing the window quits Umbra");
                 return;
             }
         };
@@ -355,7 +285,7 @@ mod linux {
 
     impl ksni::Tray for Item {
         fn id(&self) -> String {
-            "yapfast".into()
+            "umbra".into()
         }
 
         fn title(&self) -> String {
@@ -704,17 +634,17 @@ mod tests {
     use super::RgbaPixel;
 
     #[test]
-    fn the_logo_is_marigold_and_unread_adds_a_red_dot() {
+    fn the_logo_is_umbra_violet_and_unread_adds_a_red_dot() {
         let plain = super::logo(32, false).unwrap();
         let unread = super::logo(32, true).unwrap();
         assert_eq!((plain.width(), plain.height()), (32, 32));
-        let marigold =
-            |pixel: &RgbaPixel| pixel.a == 255 && (pixel.r, pixel.g, pixel.b) == (0xff, 0xbf, 0x47);
+        let violet =
+            |pixel: &RgbaPixel| pixel.a == 255 && (pixel.r, pixel.g, pixel.b) == (0x8b, 0x5c, 0xf6);
         let red =
             |pixel: &RgbaPixel| pixel.a == 255 && (pixel.r, pixel.g, pixel.b) == (0xf0, 0x54, 0x5e);
-        assert!(plain.as_slice().iter().any(marigold));
+        assert!(plain.as_slice().iter().any(violet));
         assert!(!plain.as_slice().iter().any(red));
-        assert!(unread.as_slice().iter().any(marigold));
+        assert!(unread.as_slice().iter().any(violet));
         // The dot is in the bottom-right corner.
         let corner = (24 * 32 + 24) as usize;
         assert!(red(&unread.as_slice()[corner]));

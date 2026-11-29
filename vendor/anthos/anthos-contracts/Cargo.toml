@@ -1,0 +1,11 @@
+[package]
+name = "anthos-contracts"
+description = "GPU-free shared contracts: capability scopes & trajectory leases, RFC 6901/6902 JSON Patch, sans-I/O reconcile controllers, and the per-workspace append-only event ledger."
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+anthos-graph = { path = "../anthos-graph" }
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = "1"

@@ -22,12 +22,11 @@ use umbra_staircase::mls::tree::RatchetTree;
 use umbra_staircase::mls::{generate_cordn_key_package, inspect_key_package, tree_math, MlsGroup, ProposalSummary};
 
 fn mls_vectors_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../staircase/mls-quartz/src/commonTest/resources/mls")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mls")
 }
 
 fn gen_fixtures_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../staircase/conformance/fixtures/gen")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/conformance/gen")
 }
 
 fn load_json(name: &str) -> Vec<Value> {

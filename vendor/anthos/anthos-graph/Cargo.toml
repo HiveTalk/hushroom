@@ -1,0 +1,11 @@
+[package]
+name = "anthos-graph"
+description = "Logseq-style DB graph (pages, blocks, tags, properties, tasks, journals) and compact binary WireCodec in pure Rust."
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-time = "1"

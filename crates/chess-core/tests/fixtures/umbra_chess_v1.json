@@ -1,0 +1,44 @@
+[
+  {
+    "name": "invite_untimed",
+    "variant": "Invite",
+    "expected_game_id": "g-100",
+    "encoded": "umbra-chess:v1:{\"Invite\":{\"game_id\":\"g-100\",\"host_color\":\"w\",\"time_control\":\"Untimed\",\"initial_fen\":\"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1\"}}"
+  },
+  {
+    "name": "invite_fischer_3_2",
+    "variant": "Invite",
+    "expected_game_id": "g-101",
+    "encoded": "umbra-chess:v1:{\"Invite\":{\"game_id\":\"g-101\",\"host_color\":\"b\",\"time_control\":{\"Fischer\":{\"initial_secs\":180,\"increment_secs\":2}},\"initial_fen\":\"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1\"}}"
+  },
+  {
+    "name": "move_played_e2e4",
+    "variant": "MovePlayed",
+    "expected_game_id": "g-101",
+    "encoded": "umbra-chess:v1:{\"MovePlayed\":{\"game_id\":\"g-101\",\"ply\":1,\"uci\":\"e2e4\",\"white_ms\":180000,\"black_ms\":180000}}"
+  },
+  {
+    "name": "offer_draw",
+    "variant": "OfferDraw",
+    "expected_game_id": "g-101",
+    "encoded": "umbra-chess:v1:{\"OfferDraw\":{\"game_id\":\"g-101\",\"by\":\"w\"}}"
+  },
+  {
+    "name": "accept_draw",
+    "variant": "AcceptDraw",
+    "expected_game_id": "g-101",
+    "encoded": "umbra-chess:v1:{\"AcceptDraw\":{\"game_id\":\"g-101\"}}"
+  },
+  {
+    "name": "resign_black",
+    "variant": "Resign",
+    "expected_game_id": "g-101",
+    "encoded": "umbra-chess:v1:{\"Resign\":{\"game_id\":\"g-101\",\"by\":\"b\"}}"
+  },
+  {
+    "name": "sync_pgn",
+    "variant": "SyncPgn",
+    "expected_game_id": "g-100",
+    "encoded": "umbra-chess:v1:{\"SyncPgn\":{\"game_id\":\"g-100\",\"pgn\":\"[Event \\\"Umbra Room\\\"]\\n\\n1. e4 e5 *\"}}"
+  }
+]

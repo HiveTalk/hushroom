@@ -11,7 +11,7 @@
 
 <p align="center">
   <b>Native GPUI desktop messenger for sovereign Cordn MLS, Staircase coordinators, and E2EE LiveKit calls.</b><br>
-  Pure Rust UI rendered with <a href="https://www.gpui.rs/">GPUI</a> + <a href="https://github.com/TekkadanPlays/anthos"><code>anthos-kit</code></a> &mdash; zero browser engine, instant startup, native desktop performance across macOS, Linux, and Windows.
+  Pure Rust UI rendered with <a href="https://www.gpui.rs/">GPUI</a> and vendored <code>anthos-kit</code> &mdash; zero browser engine, instant startup, native desktop performance across macOS, Linux, and Windows.
 </p>
 
 ---
@@ -32,11 +32,12 @@
 | `crates/umbra-core` | Multi-network state machine (`Application`), audio/video shims, noise suppression, media cache |
 | `crates/umbra-staircase` | Pure-Rust Cordn MLS, ContextVM RPC, Coordinator discovery, Blossom media, LiveKit call bridge |
 | `crates/umbra-discord` | Optional Discord gateway/voice adapter (`--features discord`) |
+| `crates/chess-core` | Pure-Rust chess rules, FIDE draw detection, NIP-64 PGN, wire protocol, and Alpha-Beta CPU |
+| `crates/anthos-chess` | Interactive GPUI chess board, clocks, move list, and room activity UI |
+| `vendor/anthos/*` | Vendored `anthos-kit` GPUI component framework crates |
 
-External companion repositories:
+Upstream UI foundation:
 - [`zed-industries/zed`](https://github.com/zed-industries/zed) (`gpui`, `gpui_platform`)
-- [`TekkadanPlays/anthos`](https://github.com/TekkadanPlays/anthos) (`anthos-kit`)
-- [`TekkadanPlays/chess`](https://github.com/TekkadanPlays/chess) (`chess-core`, `anthos-chess`)
 
 ## Build from Source
 
@@ -94,7 +95,8 @@ cargo run --bin umbra --features desktop,staircase,matrix,discord
 ### Tests
 
 ```sh
-cargo test -p umbra-core -p umbra-staircase --bin umbra
+cargo test -p umbra-core -p umbra-staircase -p chess-core
+cargo test --bin umbra
 ```
 
 ## Documentation

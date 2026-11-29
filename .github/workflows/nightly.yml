@@ -184,6 +184,13 @@ jobs:
             <key>NSHighResolutionCapable</key><true/>
             <key>NSMicrophoneUsageDescription</key><string>Umbra uses the microphone for encrypted voice calls.</string>
             <key>NSCameraUsageDescription</key><string>Umbra uses the camera for encrypted video calls.</string>
+            <key>CFBundleURLTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleURLName</key><string>Umbra URL</string>
+                <key>CFBundleURLSchemes</key><array><string>umbra</string></array>
+              </dict>
+            </array>
           </dict>
           </plist>
           EOF

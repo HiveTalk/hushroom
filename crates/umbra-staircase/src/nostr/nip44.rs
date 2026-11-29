@@ -250,7 +250,7 @@ mod tests {
     fn paulmillr_nip44_vectors() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../staircase/nostr-crypto/src/jvmTest/resources/nip44.vectors.json"
+            "/tests/fixtures/nip44.vectors.json"
         );
         let text = std::fs::read_to_string(path).expect("nip44.vectors.json missing");
         let root: Value = serde_json::from_str(&text).unwrap();
