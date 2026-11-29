@@ -574,6 +574,7 @@ pub fn render_dialogs(
         let cg_topic = s.create_group_topic_input.clone();
         let dm_pk = s.new_dm_pubkey_input.clone();
         let dm_scroll = s.dm_contacts_scroll.clone();
+        let dm_target_now = s.new_dm_pubkey_input.read(cx).content.trim().to_owned();
         let ac_pk = s.add_coord_pubkey_input.clone();
         let ac_label = s.add_coord_label_input.clone();
         let ac_relay = s.add_coord_relay_input.clone();
@@ -683,7 +684,7 @@ pub fn render_dialogs(
                     div()
                         .text_xs()
                         .text_color(p.muted)
-                        .child("Enter recipient npub1... or 64-hex pubkey to open a 2-party encrypted DM."),
+                        .child("Enter recipient npub1... or 64-hex pubkey — or tap a contact below — then Start DM opens the 2-party encrypted DM."),
                 )
                 .child(
                     Input::new("dlg-dm-target")
@@ -713,6 +714,8 @@ pub fn render_dialogs(
                                         .children(contacts.into_iter().enumerate().map(|(cix, c)| {
                                 let st_dm = store.clone();
                                 let pk = c.id.clone();
+                                let sel =
+                                    !dm_target_now.is_empty() && dm_target_now == c.id;
                                 Pressable::new(SharedString::from(format!("dlg-dm-c-{cix}")))
                                     .role(Role::Button)
                                     .aria_label(c.name.clone())
@@ -726,22 +729,40 @@ pub fn render_dialogs(
                                     .justify_between()
                                     .on_click(move |_, _, cx| {
                                         st_dm.update(cx, |s, cx| {
-                                            s.staircase_cmd(
-                                                StaircaseCommand::StartDm {
-                                                    target: pk.clone(),
-                                                    coordinator: s.new_dm_coordinator.clone(),
-                                                },
-                                                cx,
-                                            );
-                                            s.dispatch(Action::CloseJoin, cx);
+                                            s.new_dm_pubkey_input.update(cx, |i, cx| {
+                                                i.set_content(pk.clone(), cx);
+                                            });
                                         });
                                     })
-                                    .child(div().text_xs().text_color(p.text).child(c.name))
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
-                                            .text_color(p.muted)
-                                            .child(short_id(&c.detail)),
+                                            .text_xs()
+                                            .font_weight(if sel {
+                                                FontWeight::BOLD
+                                            } else {
+                                                FontWeight::MEDIUM
+                                            })
+                                            .text_color(if sel { p.accent } else { p.text })
+                                            .child(c.name),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .when(sel, |d| {
+                                                d.child(
+                                                    Icon::new(Lucide::Check)
+                                                        .size(px(12.0))
+                                                        .color(p.accent),
+                                                )
+                                            })
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .text_color(p.muted)
+                                                    .child(short_id(&c.detail)),
+                                            ),
                                     )
                             })),
                                         ),
