@@ -2314,7 +2314,10 @@ fn wrap_participant_context_menu(
         if is_thumb { "-th" } else { "" }
     ));
 
-    let mut menu = ContextMenu::new(menu_id).size_full().trigger(trigger);
+    let mut menu = ContextMenu::new(menu_id)
+        .full_width(true)
+        .size_full()
+        .trigger(trigger);
 
     if tile.is_screen || tile.streaming {
         let scr_key = format!("screen:{}", tile.participant_id);
