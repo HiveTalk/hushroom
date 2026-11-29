@@ -25,7 +25,7 @@ use crate::ui::{
     theme::UmbraPalette,
     views::{
         call_stage,
-        common::{SegmentedTab, copy_with_toast, render_avatar, segmented_tabs, short_id},
+        common::{invite_copy_label, SegmentedTab, copy_with_toast, render_avatar, segmented_tabs, short_id},
     },
 };
 
@@ -527,7 +527,7 @@ pub fn render_dialogs(
                     .gap_2()
                     .child(
                         div().flex_1().child(
-                            Button::new("sec-modal-copy-link", "Copy Staircase Invite Link")
+                            Button::new("sec-modal-copy-link", invite_copy_label(store.read(cx).layout.invite_link_style, &store.read(cx).layout.invite_link_custom))
                                 .size(ButtonSize::Sm)
                                 .variant(ButtonVariant::Default)
                                 .icon(Lucide::Link)
@@ -1932,7 +1932,7 @@ pub fn render_dialogs(
                                 .gap_2()
                                 .child(
                                     div().flex_1().child(
-                                        Button::new("uni-inv-copy-link", "Copy Invite Link")
+                                        Button::new("uni-inv-copy-link", invite_copy_label(store.read(cx).layout.invite_link_style, &store.read(cx).layout.invite_link_custom))
                                             .size(ButtonSize::Sm)
                                             .variant(ButtonVariant::Secondary)
                                             .icon(Lucide::Link)
