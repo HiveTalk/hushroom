@@ -100,6 +100,35 @@ pub fn presence_color(presence: Presence, p: &UmbraPalette) -> Hsla {
 
 /// Renders an avatar circle/squircle from an optional preloaded `RenderImage`,
 /// with initials fallback and optional presence status dot.
+/// Label for the primary copy-invite action, reflecting the user's invite
+/// link style so the menu never promises a staircase.chat link while copying
+/// a cordn.net or raw one. The explicit "Copy cordn1 Code" item is separate
+/// and unchanged.
+pub fn invite_copy_label(
+    style: umbra_core::chat::InviteLinkStyle,
+    custom_origin: &str,
+) -> String {
+    use umbra_core::chat::InviteLinkStyle as S;
+    match style {
+        S::Raw => "Copy cordn1 Invite Code".to_owned(),
+        S::StaircaseWeb => "Copy Staircase Invite Link".to_owned(),
+        S::CordnWeb => "Copy cordn.net Invite Link".to_owned(),
+        S::Custom => {
+            let trimmed = custom_origin.trim();
+            let after_scheme = trimmed
+                .split_once("://")
+                .map(|(_, rest)| rest)
+                .unwrap_or(trimmed);
+            let host = after_scheme.split('/').next().unwrap_or("").trim();
+            if host.is_empty() {
+                "Copy Custom Invite Link".to_owned()
+            } else {
+                format!("Copy {host} Invite Link")
+            }
+        }
+    }
+}
+
 pub fn render_avatar(
     img_opt: Option<Arc<RenderImage>>,
     name: &str,

@@ -26,6 +26,7 @@ use crate::ui::{
     views::{
         call_stage,
         common::{
+            invite_copy_label,
             attach_tooltip, copy_with_toast, icon_btn, render_avatar, short_id, unread_pill,
         },
     },
@@ -392,7 +393,7 @@ fn render_sidebar_and_dock(
             let p_muted = p.muted;
 
             let make_menu_item = |id: &'static str,
-                                  label: &'static str,
+                                  label: SharedString,
                                   icon: Lucide,
                                   accent_icon: bool,
                                   on_select: std::rc::Rc<dyn Fn(&mut App)>|
@@ -401,7 +402,7 @@ fn render_sidebar_and_dock(
                 let icon_col = if accent_icon { p.accent } else { p_muted };
                 Pressable::new(id)
                     .role(Role::MenuItem)
-                    .aria_label(label)
+                    .aria_label(label.clone())
                     .w_full()
                     .h(px(30.0))
                     .px_2p5()
@@ -423,7 +424,7 @@ fn render_sidebar_and_dock(
 
             let mut menu_rows: Vec<gpui::AnyElement> = vec![make_menu_item(
                 "coord-hdr-sec",
-                "Security & Invite QR",
+                "Security & Invite QR".into(),
                 Lucide::Shield,
                 true,
                 std::rc::Rc::new(move |cx| {
@@ -436,7 +437,7 @@ fn render_sidebar_and_dock(
             if let Some(sel_rid) = selected_for_inv {
                 menu_rows.push(make_menu_item(
                     "coord-hdr-invite",
-                    "Invite Members",
+                    "Invite Members".into(),
                     Lucide::UserPlus,
                     false,
                     std::rc::Rc::new(move |cx| {
@@ -447,7 +448,7 @@ fn render_sidebar_and_dock(
             if let Some(sel_rid) = selected_for_share {
                 menu_rows.push(make_menu_item(
                     "coord-hdr-share",
-                    "Copy Group Invite Link",
+                    invite_copy_label(store.read(cx).layout.invite_link_style, &store.read(cx).layout.invite_link_custom).into(),
                     Lucide::Link,
                     false,
                     std::rc::Rc::new(move |cx| {
@@ -471,7 +472,7 @@ fn render_sidebar_and_dock(
             );
             menu_rows.push(make_menu_item(
                 "coord-hdr-new-text",
-                "Create Text Channel",
+                "Create Text Channel".into(),
                 Lucide::Plus,
                 false,
                 std::rc::Rc::new(move |cx| {
@@ -484,7 +485,7 @@ fn render_sidebar_and_dock(
             ));
             menu_rows.push(make_menu_item(
                 "coord-hdr-new-voice",
-                "Create Live Voice / Video Channel",
+                "Create Live Voice / Video Channel".into(),
                 Lucide::Volume2,
                 false,
                 std::rc::Rc::new(move |cx| {
@@ -497,7 +498,7 @@ fn render_sidebar_and_dock(
             ));
             menu_rows.push(make_menu_item(
                 "coord-hdr-new-cat",
-                "Create Category",
+                "Create Category".into(),
                 Lucide::FolderPlus,
                 false,
                 std::rc::Rc::new(move |cx| {
@@ -518,7 +519,7 @@ fn render_sidebar_and_dock(
                 let pk_rediscover = coord_pk_red.unwrap_or_else(|| pk.clone());
                 menu_rows.push(make_menu_item(
                     "coord-hdr-reconcile",
-                    "Reconcile Groups",
+                    "Reconcile Groups".into(),
                     Lucide::RefreshCw,
                     false,
                     std::rc::Rc::new(move |cx| {
@@ -534,7 +535,7 @@ fn render_sidebar_and_dock(
                 ));
                 menu_rows.push(make_menu_item(
                     "coord-hdr-rediscover",
-                    "Rediscover Relays",
+                    "Rediscover Relays".into(),
                     Lucide::Globe,
                     false,
                     std::rc::Rc::new(move |cx| {
@@ -558,7 +559,7 @@ fn render_sidebar_and_dock(
                 );
                 menu_rows.push(make_menu_item(
                     "coord-hdr-settings",
-                    "Coordinator Settings",
+                    "Coordinator Settings".into(),
                     Lucide::SlidersHorizontal,
                     false,
                     std::rc::Rc::new(move |cx| {
@@ -1163,7 +1164,7 @@ fn render_sidebar_and_dock(
 
         let pill_btn = |id: &'static str,
                         icon: Lucide,
-                        tip: &'static str,
+                        tip: SharedString,
                         active: bool,
                         p: &UmbraPalette,
                         on_click: Box<dyn Fn(&mut Window, &mut App) + 'static>| {
@@ -1198,7 +1199,7 @@ fn render_sidebar_and_dock(
             pill_btn(
                 "voice-dock-share",
                 Lucide::ScreenShareOff,
-                "Stop Screen Share",
+                "Stop Screen Share".into(),
                 true,
                 &p,
                 Box::new(move |_, cx| {
@@ -1438,9 +1439,9 @@ fn render_sidebar_and_dock(
                             Lucide::VideoOff
                         },
                         if cam_on {
-                            "Turn Off Camera"
+                            "Turn Off Camera".into()
                         } else {
-                            "Turn On Camera"
+                            "Turn On Camera".into()
                         },
                         cam_on,
                         &p,
@@ -1454,7 +1455,7 @@ fn render_sidebar_and_dock(
                     .child(pill_btn(
                         "voice-dock-activities",
                         Lucide::Rocket,
-                        "Start an Activity",
+                        "Start an Activity".into(),
                         activities_active,
                         &p,
                         Box::new(move |_, cx| {
@@ -1466,7 +1467,7 @@ fn render_sidebar_and_dock(
                     .child(pill_btn(
                         "voice-dock-invite",
                         Lucide::Link,
-                        "Copy Voice Channel Invite Link",
+                        invite_copy_label(store.read(cx).layout.invite_link_style, &store.read(cx).layout.invite_link_custom).into(),
                         false,
                         &p,
                         Box::new(move |_, cx| {
@@ -2324,7 +2325,7 @@ fn render_dm_row(
                 }),
         )
         .item(
-            DropdownMenuItem::new("Copy Invite Link")
+            DropdownMenuItem::new(invite_copy_label(store.read(cx).layout.invite_link_style, &store.read(cx).layout.invite_link_custom))
                 .icon(Lucide::Link)
                 .on_click(move |_, cx| {
                     store_link.update(cx, |st, cx| {
@@ -2784,7 +2785,7 @@ fn render_channel_row(
                 }),
         )
         .item(
-            DropdownMenuItem::new("Copy Group Invite Link")
+            DropdownMenuItem::new(invite_copy_label(store.read(cx).layout.invite_link_style, &store.read(cx).layout.invite_link_custom))
                 .icon(Lucide::Link)
                 .on_click(move |_, cx| {
                     store_share.update(cx, |st, cx| {
