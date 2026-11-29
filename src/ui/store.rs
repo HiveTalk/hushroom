@@ -560,6 +560,7 @@ pub struct UmbraStore {
     pub add_relay_input: Entity<InputState>,
     pub add_search_relay_input: Entity<InputState>,
     pub add_blossom_input: Entity<InputState>,
+    pub add_hushwire_input: Entity<InputState>,
     pub custom_theme_name_input: Entity<InputState>,
     pub custom_emoji_shortcode_input: Entity<InputState>,
     pub custom_emoji_url_input: Entity<InputState>,
@@ -778,6 +779,7 @@ impl UmbraStore {
         let add_coord_pubkey_input = single_input("Coordinator npub1... or hex pubkey", cx);
         let add_coord_label_input = single_input("Display label (optional)", cx);
         let add_coord_relay_input = single_input("wss://relay.example.com", cx);
+        let add_hushwire_input = single_input("https://hushwire.example.com", cx);
         let invite_member_input = single_input("npub1... or hex pubkey", cx);
         let invite_custom_origin_input = {
             let e = single_input("https://your-client.example/app/", cx);
@@ -1041,6 +1043,7 @@ impl UmbraStore {
             add_relay_input,
             add_search_relay_input,
             add_blossom_input,
+            add_hushwire_input,
             custom_theme_name_input,
             custom_emoji_shortcode_input,
             custom_emoji_url_input,

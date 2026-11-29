@@ -350,6 +350,30 @@ impl AccountRuntime {
         Ok(store.blossom_servers()?)
     }
 
+    pub fn store_call_servers(&self) -> Result<Vec<String>, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.call_servers()?)
+    }
+
+    pub fn store_call_service_active(&self) -> Result<String, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.call_service_active()?)
+    }
+
+    pub fn set_call_settings(
+        &self,
+        servers: &[String],
+        active: &str,
+    ) -> Result<(), RuntimeError> {
+        {
+            let store = self.store.lock().unwrap();
+            store.set_call_servers(servers)?;
+            store.set_call_service_active(active)?;
+        }
+        let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
+        Ok(())
+    }
+
     pub fn set_relay_settings(
         &self,
         discovery_relays: &[String],
