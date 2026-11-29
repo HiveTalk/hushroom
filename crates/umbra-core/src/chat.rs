@@ -4419,6 +4419,11 @@ pub enum Event {
         server: Option<String>,
         result: Result<(), String>,
     },
+    /// A Cordn backup merge into the live session finished; the counts are
+    /// (coordinators, groups, messages) merged, or why it failed.
+    BackupImported {
+        result: Result<(usize, usize, usize), String>,
+    },
     /// Discord holds a request back until this account confirms with
     /// two-factor authentication, by one of `methods` in Discord's order;
     /// [`DiscordCommand::FinishMfa`] or [`DiscordCommand::CancelMfa`]

@@ -4573,6 +4573,8 @@ impl Application {
                 self.profile_picture_read(kind, path, result);
             }
             Event::ProfileSaved { server, result } => return self.profile_saved(server, result),
+            // The harness has no backup-import surface; the desktop store toasts it.
+            Event::BackupImported { .. } => {}
             Event::MfaRequired { id, methods } => return self.mfa_required(id, methods),
             Event::MfaFinished { id, result } => return self.mfa_finished(id, result),
             Event::MfaTexted { id, result } => self.mfa_texted(id, result),

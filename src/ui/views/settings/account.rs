@@ -6,7 +6,7 @@ use kit::primitives::{ControlSize, Sizable};
 use kit::text::Input;
 use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity,
-    DescriptionList, DescriptionText, QrCode, Tag, Textarea,
+    DescriptionList, DescriptionText, QrCode, Tag, Textarea, toast_error,
 };
 use gpui::{App, Entity, FontWeight, div, prelude::*, px};
 use umbra_core::chat::{InviteLinkStyle, StaircaseCommand};
@@ -15,7 +15,10 @@ use crate::ui::{
     store::UmbraStore,
     theme::UmbraPalette,
     views::{
-        common::{SegmentedTab, copy_with_toast, render_avatar, save_file_async, segmented_tabs},
+        common::{
+            SegmentedTab, copy_with_toast, pick_file_async, render_avatar, save_file_async,
+            segmented_tabs,
+        },
         settings::labeled_field,
     },
 };
@@ -32,6 +35,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
         nip_in,
         exp_in,
         md_in,
+        imp_path_in,
+        imp_pass_in,
     ) = {
         let s = store.read(cx);
         let Some(ref snap) = s.app.state.staircase else {
@@ -50,6 +55,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
             s.profile_nip05_input.clone(),
             s.export_passphrase_input.clone(),
             s.md_conn_input.clone(),
+            s.backup_path_input.clone(),
+            s.backup_passphrase_input.clone(),
         )
     };
 
@@ -624,6 +631,102 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                             );
                         }),
                 ),
+        )
+        // Backup import card: merge a backup into the live session. Unlike the
+        // sign-in restore (which rebuilds the account from scratch), this keeps
+        // the current identity and upserts coordinators, groups, and messages.
+        .child(
+            Card::new()
+                .density(CardDensity::Compact)
+                .title("Import Cordn Backup")
+                .description("Merge groups and messages from a Cordn JSON backup into this account. The backup must belong to this identity; already-present messages are skipped.")
+                .child(labeled_field(
+                    "Backup File (.json)",
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Input::new("acct-import-path")
+                                    .state(&imp_path_in)
+                                    .placeholder("Path to backup .json"),
+                            ),
+                        )
+                        .child({
+                            let st_browse = store.clone();
+                            Button::new("acct-import-browse", "Browse")
+                                .size(ButtonSize::Sm)
+                                .variant(ButtonVariant::Secondary)
+                                .icon(Lucide::Folder)
+                                .on_click(move |_, _, cx| {
+                                    pick_file_async(
+                                        "Select Cordn Backup JSON",
+                                        &st_browse,
+                                        cx,
+                                        |path, st, cx| {
+                                            let p_str = path.to_string_lossy().into_owned();
+                                            st.backup_path_input.update(cx, |inp, cx| {
+                                                inp.set_content(p_str, cx);
+                                            });
+                                        },
+                                    );
+                                })
+                        }),
+                    &p,
+                ))
+                .child(labeled_field(
+                    "Backup Passphrase (if encrypted)",
+                    Input::new("acct-import-pass")
+                        .state(&imp_pass_in)
+                        .password(true)
+                        .placeholder("Leave blank if unencrypted"),
+                    &p,
+                ))
+                .footer({
+                    let st_import = store.clone();
+                    Button::new("acct-import-btn", "Import Backup")
+                        .icon(Lucide::Upload)
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(move |_, _, cx| {
+                            let (path_str, pass) = {
+                                let st = st_import.read(cx);
+                                (
+                                    st.backup_path_input.read(cx).content.trim().to_owned(),
+                                    st.backup_passphrase_input
+                                        .read(cx)
+                                        .content
+                                        .trim()
+                                        .to_owned(),
+                                )
+                            };
+                            if path_str.is_empty() {
+                                toast_error("Select a backup file first", None::<&str>, cx);
+                                return;
+                            }
+                            match std::fs::read_to_string(&path_str) {
+                                Ok(backup_json) => {
+                                    st_import.update(cx, |st, cx| {
+                                        st.staircase_cmd(
+                                            StaircaseCommand::ImportBackup {
+                                                backup_json,
+                                                passphrase: (!pass.is_empty()).then_some(pass),
+                                            },
+                                            cx,
+                                        );
+                                    });
+                                }
+                                Err(e) => {
+                                    toast_error(
+                                        "Couldn't read backup file",
+                                        Some(format!("{e}")),
+                                        cx,
+                                    );
+                                }
+                            }
+                        })
+                }),
         )
         .into_any_element()
 }

@@ -1290,6 +1290,20 @@ impl UmbraStore {
                                     }
                                     toast_error("Connection notice", Some(msg.clone()), cx);
                                 }
+                                Event::BackupImported { result } => match result {
+                                    Ok((coordinators, groups, messages)) => {
+                                        toast_success(
+                                            "Backup imported",
+                                            Some(format!(
+                                                "{groups} groups, {messages} messages, {coordinators} coordinators merged"
+                                            )),
+                                            cx,
+                                        );
+                                    }
+                                    Err(msg) => {
+                                        toast_error("Backup import failed", Some(msg.clone()), cx);
+                                    }
+                                },
                                 Event::InviteMade { room, result } => {
                                     if store.pending_invite_copy.as_deref() == Some(room.as_str()) {
                                         store.pending_invite_copy = None;

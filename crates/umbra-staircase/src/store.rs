@@ -1662,9 +1662,24 @@ impl StaircaseStore {
             Some(k) => k.clone(),
             None => extract_keys_from_backup(doc)?,
         };
-        let own_pk = keys.public_key_hex();
         self.set_account(&keys, now_ms / 1000)?;
+        self.merge_backup(doc, &keys.public_key_hex(), now_ms)?;
+        Ok(keys)
+    }
 
+    /// Merges coordinators, groups, and messages from a backup document into
+    /// the existing store without touching the account identity. Message
+    /// insertion is `INSERT OR IGNORE`, so re-importing the same backup is
+    /// idempotent; group rows are upserted and cursors keep the furthest
+    /// progress. Returns counts for user-facing confirmation.
+    pub fn merge_backup(
+        &self,
+        doc: &BackupDocument,
+        own_pk: &str,
+        now_ms: i64,
+    ) -> Result<BackupMergeStats, StoreError> {
+        let own_pk = own_pk.to_ascii_lowercase();
+        let mut stats = BackupMergeStats::default();
         for c in &doc.coordinators {
             self.upsert_coordinator(&CoordinatorRecord {
                 pubkey: c.pubkey.clone(),
@@ -1676,6 +1691,7 @@ impl StaircaseStore {
                 last_ok_at: None,
                 last_error: None,
             })?;
+            stats.coordinators += 1;
         }
         self.ensure_default_coordinators(now_ms)?;
 
@@ -1761,6 +1777,7 @@ impl StaircaseStore {
                 branch: None,
             })?;
 
+            stats.groups += 1;
             let msgs: Vec<MessageRecord> = g
                 .messages
                 .iter()
@@ -1789,7 +1806,7 @@ impl StaircaseStore {
                         .and_then(|s| B64.decode(s).ok()),
                 })
                 .collect();
-            self.insert_messages(&msgs)?;
+            stats.messages += self.insert_messages(&msgs)?;
         }
 
         if let Some(md) = doc.staircase.as_ref().and_then(|s| s.multi_device.as_ref()) {
@@ -1815,8 +1832,16 @@ impl StaircaseStore {
             self.save_md_config(&cfg)?;
         }
 
-        Ok(keys)
+        Ok(stats)
     }
+}
+
+/// Counts of records merged from a backup document, for user-facing confirmation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BackupMergeStats {
+    pub coordinators: usize,
+    pub groups: usize,
+    pub messages: usize,
 }
 
 fn extract_keys_from_backup(doc: &BackupDocument) -> Result<NostrKeys, StoreError> {
