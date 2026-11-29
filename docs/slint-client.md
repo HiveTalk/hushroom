@@ -1,3 +1,5 @@
+> **Stale:** this documents the retired Slint interface. Umbra's UI is now GPUI; see [architecture](architecture.md).
+
 # Slint desktop client
 
 Yapfast's desktop UI is Slint 1.18.1. The Matrix/session/voice services and
