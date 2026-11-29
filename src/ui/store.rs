@@ -1276,11 +1276,23 @@ impl UmbraStore {
                                         store.pending_invite_copy = None;
                                         match result {
                                             Ok(url) => {
+                                                // Web invite links follow the
+                                                // configured host/style; an explicit
+                                                // "copy cordn1 code" copy is already
+                                                // raw and passes through untouched.
+                                                let url = if url.starts_with("http") {
+                                                    chat::restyle_group_link(
+                                                        &url,
+                                                        store.layout.invite_link_style,
+                                                    )
+                                                } else {
+                                                    url.clone()
+                                                };
                                                 cx.write_to_clipboard(
                                                     gpui::ClipboardItem::new_string(url.clone()),
                                                 );
                                                 let title = if url.starts_with("http") {
-                                                    "Copied Staircase invite link"
+                                                    "Copied invite link"
                                                 } else {
                                                     "Copied cordn1 invite code"
                                                 };

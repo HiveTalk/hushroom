@@ -9,13 +9,13 @@ use kit::ui::{
     DescriptionList, DescriptionText, QrCode, Tag, Textarea,
 };
 use gpui::{App, Entity, FontWeight, div, prelude::*, px};
-use umbra_core::chat::StaircaseCommand;
+use umbra_core::chat::{InviteLinkStyle, StaircaseCommand};
 
 use crate::ui::{
     store::UmbraStore,
     theme::UmbraPalette,
     views::{
-        common::{copy_with_toast, render_avatar, save_file_async},
+        common::{SegmentedTab, copy_with_toast, render_avatar, save_file_async, segmented_tabs},
         settings::labeled_field,
     },
 };
@@ -83,6 +83,7 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
     let md_last_synced = snap.multi_device_last_synced;
     let live_folder_count = snap.folders.live_folders().len();
 
+    let st_inv_style = store.clone();
     let st_reveal = store.clone();
     let st_export = store.clone();
     let is_revealed = revealed_nsec.is_some();
@@ -384,6 +385,33 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                 .into_any_element()
                         }),
                 ),
+        )
+        // Invite link presentation style
+        .child(
+            Card::new()
+                .density(CardDensity::Compact)
+                .title("Invite Links")
+                .description("How copied group invite links are presented. The cordn1 payload is identical either way; web links open in the hosted web app, the raw code suits pasting into clients directly.")
+                .child({
+                    let style = store.read(cx).layout.invite_link_style;
+                    segmented_tabs(
+                        "invite-link-style-tabs",
+                        vec![
+                            SegmentedTab::new("inv-staircase", "staircase.chat", style == InviteLinkStyle::StaircaseWeb),
+                            SegmentedTab::new("inv-cordn", "cordn.net", style == InviteLinkStyle::CordnWeb),
+                            SegmentedTab::new("inv-raw", "Raw cordn1", style == InviteLinkStyle::Raw),
+                        ],
+                        &p,
+                        move |idx, _window, cx| {
+                            st_inv_style.update(cx, |st, cx| {
+                                if let Some(choice) = InviteLinkStyle::ALL.get(idx).copied() {
+                                    st.layout.invite_link_style = choice;
+                                    st.schedule_save_layout(cx);
+                                }
+                            });
+                        },
+                    )
+                }),
         )
         // Linked Devices & Staircase Folder Sync
         .child({
