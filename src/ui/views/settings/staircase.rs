@@ -307,6 +307,9 @@ pub fn render_relays(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
     let add_rel_in = s.add_relay_input.clone();
     let add_sr_in = s.add_search_relay_input.clone();
     let add_bl_in = s.add_blossom_input.clone();
+    let add_hw_in = s.add_hushwire_input.clone();
+    let call_servers = snap.call_servers.clone();
+    let call_active = snap.call_service_active.clone();
     let st_reset = store.clone();
 
     let relay_list_card = |title: &str,
@@ -460,6 +463,170 @@ pub fn render_relays(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
             add_bl_in,
             2,
         ))
+        .child({
+            // Hushwire token services: the active one is written into call
+            // announcements the user starts; joiners always follow the
+            // announcement, so any listed instance interoperates.
+            let hw_list = call_servers.clone();
+            let hw_active = call_active.clone();
+            Card::new()
+                .density(CardDensity::Compact)
+                .title("Hushwire Call Servers")
+                .description(
+                    "Token services for E2EE voice/video calls. The active server hosts calls you start; joining a call always uses the server named in its announcement."
+                        .to_owned(),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .children(hw_list.iter().enumerate().map(|(ix, url)| {
+                            let is_active = url.trim_end_matches('/') == hw_active.trim_end_matches('/');
+                            let st_row = store.clone();
+                            let mut rm_list = hw_list.clone();
+                            rm_list.remove(ix);
+                            let url_c = url.clone();
+                            let row_active = if is_active {
+                                hw_active.clone()
+                            } else {
+                                rm_list.first().cloned().unwrap_or_default()
+                            };
+                            div()
+                                .w_full()
+                                .px_2p5()
+                                .py_1p5()
+                                .rounded_md()
+                                .bg(p.sunken)
+                                .border_1()
+                                .border_color(p.line)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(p.text)
+                                                .truncate()
+                                                .child(url.clone()),
+                                        )
+                                        .when(is_active, |d| {
+                                            d.child(
+                                                Badge::new("Active").variant(BadgeVariant::Success),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .when(!is_active, |d| {
+                                            let st_use = st_row.clone();
+                                            let list_use = hw_list.clone();
+                                            let url_use = url_c.clone();
+                                            d.child(icon_btn(
+                                                SharedString::from(format!("hw-use-{ix}")),
+                                                Lucide::Check,
+                                                "Set active",
+                                                false,
+                                                Side::Left,
+                                                &p,
+                                                move |_, cx| {
+                                                    st_use.update(cx, |st, cx| {
+                                                        st.staircase_cmd(
+                                                            StaircaseCommand::SaveCallServers {
+                                                                servers: list_use.clone(),
+                                                                active: url_use.clone(),
+                                                            },
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            ))
+                                        })
+                                        .child(icon_btn(
+                                            SharedString::from(format!("hw-rm-{ix}")),
+                                            Lucide::Trash2,
+                                            "Remove",
+                                            false,
+                                            Side::Left,
+                                            &p,
+                                            move |_, cx| {
+                                                st_row.update(cx, |st, cx| {
+                                                    st.staircase_cmd(
+                                                        StaircaseCommand::SaveCallServers {
+                                                            servers: rm_list.clone(),
+                                                            active: row_active.clone(),
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )),
+                                )
+                        })),
+                )
+                .footer(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Input::new("hw-in")
+                                    .state(&add_hw_in)
+                                    .placeholder("https://hushwire.example.com"),
+                            ),
+                        )
+                        .child({
+                            let st_add_hw = store.clone();
+                            let list_add = hw_list.clone();
+                            let active_add = hw_active.clone();
+                            let input_add = add_hw_in.clone();
+                            Button::new("hw-add-btn", "Add")
+                                .size(ButtonSize::Sm)
+                                .icon(Lucide::Plus)
+                                .on_click(move |_, _, cx| {
+                                    let url = input_add.read(cx).content.trim().to_owned();
+                                    if url.is_empty() {
+                                        return;
+                                    }
+                                    if !url.starts_with("https://") && !url.starts_with("http://") {
+                                        toast_error(
+                                            "Hushwire servers are https URLs",
+                                            Some(format!("'{url}' is missing the scheme")),
+                                            cx,
+                                        );
+                                        return;
+                                    }
+                                    let mut next = list_add.clone();
+                                    if !next.iter().any(|u| u.trim_end_matches('/') == url.trim_end_matches('/')) {
+                                        next.push(url);
+                                    }
+                                    input_add.update(cx, |i, cx| i.set_content("", cx));
+                                    st_add_hw.update(cx, |st, cx| {
+                                        st.staircase_cmd(
+                                            StaircaseCommand::SaveCallServers {
+                                                servers: next,
+                                                active: active_add.clone(),
+                                            },
+                                            cx,
+                                        );
+                                    });
+                                })
+                        }),
+                )
+        })
         .child(
             div().flex().justify_end().child(
                 Button::new("relays-reset-btn", "Reset to Defaults")

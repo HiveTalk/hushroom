@@ -638,6 +638,41 @@ impl StaircaseStore {
         self.set_kv("blossom_servers", &json)
     }
 
+    /// Hushwire token-service instances the user can start calls on; seeded
+    /// with the known public instances when unset.
+    pub fn call_servers(&self) -> Result<Vec<String>, StoreError> {
+        self.kv_url_list("call_servers", crate::calls::DEFAULT_HUSHWIRE_SERVERS)
+    }
+
+    pub fn set_call_servers(&self, servers: &[String]) -> Result<(), StoreError> {
+        let norm = normalize_http_urls(servers);
+        let json = serde_json::to_vec(&norm).unwrap_or_else(|_| b"[]".to_vec());
+        self.set_kv("call_servers", &json)
+    }
+
+    /// The Hushwire instance new calls start on. Falls back to the first
+    /// configured server, then the hardcoded default, so a removed active
+    /// server never leaves calls unroutable.
+    pub fn call_service_active(&self) -> Result<String, StoreError> {
+        if let Some(raw) = self.get_kv("call_service_active")? {
+            if let Ok(text) = String::from_utf8(raw) {
+                let trimmed = text.trim().trim_end_matches('/').to_owned();
+                if !trimmed.is_empty() {
+                    return Ok(trimmed);
+                }
+            }
+        }
+        Ok(self
+            .call_servers()?
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| crate::calls::DEFAULT_CALL_SERVICE.to_owned()))
+    }
+
+    pub fn set_call_service_active(&self, service: &str) -> Result<(), StoreError> {
+        self.set_kv("call_service_active", service.trim().as_bytes())
+    }
+
     // ---- Groups
 
     pub fn save_group(&self, g: &GroupRecord) -> Result<(), StoreError> {
@@ -1941,6 +1976,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn store_persists_call_server_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = StaircaseStore::open(dir.path()).unwrap();
+        // defaults: seeded with the known public instances, active = first
+        let seeded = store.call_servers().unwrap();
+        assert!(seeded.iter().any(|u| u.contains("hushwire.exe.xyz")));
+        assert!(seeded.iter().any(|u| u.contains("hushwire.hivetalk.org")));
+        assert_eq!(store.call_service_active().unwrap(), seeded[0]);
+        // custom server round-trips and can become active
+        let mut list = seeded.clone();
+        list.push("https://hushwire.example.com".into());
+        store.set_call_servers(&list).unwrap();
+        store.set_call_service_active("https://hushwire.example.com/").unwrap();
+        // trailing slash is normalized off the active service
+        assert_eq!(
+            store.call_service_active().unwrap(),
+            "https://hushwire.example.com"
+        );
+        // clearing the active override falls back to the first configured server
+        store.set_call_service_active("").unwrap();
+        assert_eq!(store.call_service_active().unwrap(), list[0]);
+    }
+
     fn store_persists_coordinator_health_and_relay_settings() {
         let dir = tempfile::tempdir().unwrap();
         let store = StaircaseStore::open(dir.path()).unwrap();

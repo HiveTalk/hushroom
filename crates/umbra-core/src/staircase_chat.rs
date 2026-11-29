@@ -232,6 +232,10 @@ pub enum StaircaseCommand {
         search_relays: Vec<String>,
         blossom_servers: Vec<String>,
     },
+    SaveCallServers {
+        servers: Vec<String>,
+        active: String,
+    },
     ResetRelaySettings,
     UpdateGroupMetadata {
         room: String,
@@ -351,6 +355,8 @@ pub struct StaircaseSnapshot {
     pub discovery_relays: Vec<String>,
     pub search_relays: Vec<String>,
     pub blossom_servers: Vec<String>,
+    pub call_servers: Vec<String>,
+    pub call_service_active: String,
     pub admin_rooms: HashSet<String>,
     pub room_descriptions: HashMap<String, String>,
     pub contacts: Vec<Contact>,
@@ -2026,6 +2032,13 @@ impl Staircase {
                     self.publish_snapshot(events);
                 }
             }
+            StaircaseCommand::SaveCallServers { servers, active } => {
+                let res = self.runtime.set_call_settings(&servers, &active);
+                if let Err(e) = res {
+                    let _ = events.send(Event::Error(format!("Couldn't save call servers: {e}")));
+                }
+                self.publish_snapshot(events);
+            }
             StaircaseCommand::ResetRelaySettings => {
                 if let Err(e) = self.runtime.reset_relay_settings() {
                     let _ = events.send(Event::Error(format!(
@@ -2545,6 +2558,11 @@ impl Staircase {
             discovery_relays: self.runtime.store_discovery_relays().unwrap_or_default(),
             search_relays: self.runtime.store_search_relays().unwrap_or_default(),
             blossom_servers: self.runtime.store_blossom_servers().unwrap_or_default(),
+            call_servers: self.runtime.store_call_servers().unwrap_or_default(),
+            call_service_active: self
+                .runtime
+                .store_call_service_active()
+                .unwrap_or_else(|_| umbra_staircase::calls::DEFAULT_CALL_SERVICE.to_owned()),
             admin_rooms,
             room_descriptions,
             contacts,

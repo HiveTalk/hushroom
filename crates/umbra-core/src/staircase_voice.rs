@@ -777,7 +777,11 @@ pub(crate) async fn call(
     let (announcement, started_by_us) = match existing_live {
         Some(ann) => (ann, false),
         None => {
-            let service = call_relay_override().unwrap_or_else(|| DEFAULT_CALL_SERVICE.to_owned());
+            let service = call_relay_override().unwrap_or_else(|| {
+                runtime
+                    .store_call_service_active()
+                    .unwrap_or_else(|_| DEFAULT_CALL_SERVICE.to_owned())
+            });
             let ann =
                 CallAnnouncement::new_open(Some(&service), Some(room_title.clone()), now_unix_secs());
             runtime
