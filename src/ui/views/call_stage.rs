@@ -1338,7 +1338,7 @@ fn render_unjoined_banner(
                                         }),
                                 )
                                 .child(
-                                    Badge::new("LiveKit E2EE")
+                                    Badge::new("Hushwire E2EE")
                                         .variant(BadgeVariant::Success),
                                 ),
                         )
@@ -3410,7 +3410,7 @@ pub fn build_call_link_card_content(
                             div()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(p.live)
-                                .child("LiveKit SFU"),
+                                .child("Hushwire LiveKit SFU"),
                         ),
                 ),
         )

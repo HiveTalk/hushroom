@@ -898,7 +898,7 @@ pub fn render_header(
                     if in_call_here {
                         "Leave Voice / Video Call"
                     } else {
-                        "Start or Join Voice Call (LiveKit E2EE)"
+                        "Start or Join Voice Call (Hushwire LiveKit E2EE)"
                     },
                     in_call_here,
                     Side::Bottom,
@@ -928,7 +928,7 @@ pub fn render_header(
                     } else if in_call_here {
                         "Turn On Camera"
                     } else {
-                        "Start or Join Video Call (LiveKit E2EE)"
+                        "Start or Join Video Call (Hushwire LiveKit E2EE)"
                     },
                     cam_active,
                     Side::Bottom,
