@@ -394,12 +394,19 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                 .description("How copied group invite links are presented. The cordn1 payload is identical either way; web links open in the hosted web app, the raw code suits pasting into clients directly.")
                 .child({
                     let style = store.read(cx).layout.invite_link_style;
-                    segmented_tabs(
+                    let custom_input = store.read(cx).invite_custom_origin_input.clone();
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(segmented_tabs(
                         "invite-link-style-tabs",
                         vec![
+                            SegmentedTab::new("inv-raw", "Raw cordn1", style == InviteLinkStyle::Raw),
                             SegmentedTab::new("inv-staircase", "staircase.chat", style == InviteLinkStyle::StaircaseWeb),
                             SegmentedTab::new("inv-cordn", "cordn.net", style == InviteLinkStyle::CordnWeb),
-                            SegmentedTab::new("inv-raw", "Raw cordn1", style == InviteLinkStyle::Raw),
+                            SegmentedTab::new("inv-custom", "Custom", style == InviteLinkStyle::Custom),
                         ],
                         &p,
                         move |idx, _window, cx| {
@@ -410,7 +417,15 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                 }
                             });
                         },
-                    )
+                        ))
+                        .when(style == InviteLinkStyle::Custom, |d| {
+                            d.child(labeled_field(
+                                "Custom Web Origin",
+                                Input::new("invite-custom-origin")
+                                    .state(&custom_input),
+                                &p,
+                            ))
+                        })
                 }),
         )
         // Linked Devices & Staircase Folder Sync

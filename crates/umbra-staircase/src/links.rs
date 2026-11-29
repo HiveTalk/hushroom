@@ -243,13 +243,15 @@ pub fn group_share(reference: &GroupRef, name: Option<&str>, icon: Option<&str>)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InviteLinkStyle {
-    /// `https://staircase.chat/app/#cordn1...`
+    /// Bare `cordn1...` code, no web prefix.
     #[default]
+    Raw,
+    /// `https://staircase.chat/app/#cordn1...`
     StaircaseWeb,
     /// `https://cordn.net/app/#cordn1...`
     CordnWeb,
-    /// Bare `cordn1...` code, no web prefix.
-    Raw,
+    /// Operator-supplied `cordn-web` deployment prefix.
+    Custom,
 }
 
 impl InviteLinkStyle {
@@ -257,19 +259,40 @@ impl InviteLinkStyle {
         match self {
             Self::StaircaseWeb => Some(defaults::WEB_ORIGIN),
             Self::CordnWeb => Some(defaults::CORDN_WEB_ORIGIN),
-            Self::Raw => None,
+            Self::Raw | Self::Custom => None,
         }
     }
 
-    pub const ALL: [Self; 3] = [Self::StaircaseWeb, Self::CordnWeb, Self::Raw];
+    pub const ALL: [Self; 4] = [Self::Raw, Self::StaircaseWeb, Self::CordnWeb, Self::Custom];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Raw => "Raw cordn1 code",
             Self::StaircaseWeb => "staircase.chat",
             Self::CordnWeb => "cordn.net",
-            Self::Raw => "Raw cordn1 code",
+            Self::Custom => "Custom",
         }
     }
+}
+
+/// Normalizes an operator-supplied web origin into a link prefix: trims,
+/// prepends `https://` when the scheme is missing, and appends the trailing
+/// slash the `#cordn1...` fragment hangs off. Empty input yields nothing.
+pub fn normalize_custom_origin(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_owned()
+    } else {
+        format!("https://{trimmed}")
+    };
+    Some(if with_scheme.ends_with('/') {
+        with_scheme
+    } else {
+        format!("{with_scheme}/")
+    })
 }
 
 /// Extracts the invariant `cordn1...` payload (with any `?m=` metadata suffix)
@@ -286,11 +309,22 @@ pub fn extract_group_code(link: &str) -> Option<String> {
 }
 
 /// Re-presents an existing group invite in the given style. Links whose payload
-/// cannot be extracted are returned unchanged.
-pub fn restyle_group_link(link: &str, style: InviteLinkStyle) -> String {
+/// cannot be extracted are returned unchanged. `Custom` uses
+/// `custom_origin` when it normalizes, and degrades to the raw code otherwise.
+pub fn restyle_group_link(
+    link: &str,
+    style: InviteLinkStyle,
+    custom_origin: Option<&str>,
+) -> String {
     let Some(code) = extract_group_code(link) else {
         return link.to_owned();
     };
+    if style == InviteLinkStyle::Custom {
+        return match custom_origin.and_then(normalize_custom_origin) {
+            Some(origin) => format!("{origin}#{code}"),
+            None => code,
+        };
+    }
     match style.origin() {
         Some(origin) => format!("{origin}#{code}"),
         None => code,
@@ -1145,26 +1179,37 @@ mod tests {
 
         // web -> web swaps only the host prefix, metadata intact
         assert_eq!(
-            restyle_group_link(&staircase, InviteLinkStyle::CordnWeb),
+            restyle_group_link(&staircase, InviteLinkStyle::CordnWeb, None),
             cordn
         );
         assert_eq!(
-            restyle_group_link(&cordn, InviteLinkStyle::StaircaseWeb),
+            restyle_group_link(&cordn, InviteLinkStyle::StaircaseWeb, None),
             staircase
         );
         // web -> raw strips the prefix entirely
-        assert_eq!(restyle_group_link(&staircase, InviteLinkStyle::Raw), code);
+        assert_eq!(restyle_group_link(&staircase, InviteLinkStyle::Raw, None), code);
         // raw -> web prefixes the bare code
         assert_eq!(
-            restyle_group_link(&code, InviteLinkStyle::CordnWeb),
+            restyle_group_link(&code, InviteLinkStyle::CordnWeb, None),
             cordn
         );
         // unrecognized input passes through unchanged
         let other = "https://example.com/invite/abc";
         assert_eq!(
-            restyle_group_link(other, InviteLinkStyle::Raw),
+            restyle_group_link(other, InviteLinkStyle::Raw, None),
             other
         );
+        // custom origins normalize scheme and trailing slash
+        assert_eq!(
+            restyle_group_link(&code, InviteLinkStyle::Custom, Some("relay.example.com/app")),
+            format!("https://relay.example.com/app/#{code}")
+        );
+        // custom without a usable origin degrades to the raw code
+        assert_eq!(
+            restyle_group_link(&staircase, InviteLinkStyle::Custom, Some("   ")),
+            code
+        );
+        assert_eq!(normalize_custom_origin("cordn.net"), Some("https://cordn.net/".to_owned()));
         // serde names stay snake_case for the persisted preference
         assert_eq!(
             serde_json::to_string(&InviteLinkStyle::CordnWeb).unwrap(),
