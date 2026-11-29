@@ -338,13 +338,21 @@ impl ScreenSharing {
                     return;
                 };
                 let listed = capturer.get_source_list();
-                let picked = match quality.source {
-                    Some(ShareSource::Screen(id)) | Some(ShareSource::Window(id)) => {
-                        listed.into_iter().find(|s| s.id() == id)
-                    }
-                    None => listed.into_iter().next(),
+                let picked_idx = match quality.source {
+                    // Display ids are not stable across sessions (they shift
+                    // with display renegotiation and reboots), so a persisted
+                    // screen id often misses the current enumeration. With no
+                    // exact match, fall back to the first display rather than
+                    // failing the share outright.
+                    Some(ShareSource::Screen(id)) => listed
+                        .iter()
+                        .position(|s| s.id() == id)
+                        .or_else(|| (!listed.is_empty()).then_some(0)),
+                    Some(ShareSource::Window(id)) => listed.iter().position(|s| s.id() == id),
+                    None => (!listed.is_empty()).then_some(0),
                 };
-                let Some(capture_source) = picked else {
+                let Some(capture_source) = picked_idx.and_then(|idx| listed.into_iter().nth(idx))
+                else {
                     let _ = ready_tx.send(Err(anyhow::anyhow!(
                         "Selected screen or window is no longer available."
                     )));
