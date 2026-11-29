@@ -79,7 +79,39 @@ pub fn render_header(
             .as_ref()
             .filter(|r| r.direct)
             .and_then(|r| r.avatar.as_deref());
-        let (header_peers, total_peer_count): (Vec<HeaderPeer>, usize) = match s.app.state.members.as_ref() {
+        // When a call is live in the viewed room, the avatar stack shows who
+        // is actually in the call rather than the room's member list — the
+        // participants are resolved identities (name, pubkey, avatar) even
+        // though the media layer is pseudonymous.
+        let call_room_active = {
+            let v = &s.app.state.voice;
+            v.active()
+                && !v.participants.is_empty()
+                && room_opt
+                    .as_ref()
+                    .is_some_and(|r| v.room.as_deref() == Some(r.id.as_str()))
+        };
+        let (header_peers, total_peer_count): (Vec<HeaderPeer>, usize) = if call_room_active {
+            let v = &s.app.state.voice;
+            (
+                v.participants
+                    .iter()
+                    .take(4)
+                    .map(|pt| HeaderPeer {
+                        id: pt.person.clone(),
+                        name: pt.user.clone(),
+                        avatar_img: s.resolve_peer_avatar_image(
+                            &pt.person,
+                            pt.avatar.as_deref(),
+                            dm_avatar,
+                        ),
+                        presence: Some(umbra_core::chat::Presence::Online),
+                    })
+                    .collect(),
+                v.participants.len(),
+            )
+        } else {
+            match s.app.state.members.as_ref() {
             Some(Ok(list)) if !list.is_empty() => (
                 list.iter()
                     .take(4)
@@ -116,6 +148,7 @@ pub fn render_header(
                     )
                 })
                 .unwrap_or_default(),
+            }
         };
         let topic_text = room_opt
             .as_ref()
