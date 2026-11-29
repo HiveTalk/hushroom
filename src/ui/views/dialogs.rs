@@ -575,6 +575,7 @@ pub fn render_dialogs(
         let dm_pk = s.new_dm_pubkey_input.clone();
         let dm_scroll = s.dm_contacts_scroll.clone();
         let dm_target_now = s.new_dm_pubkey_input.read(cx).content.trim().to_owned();
+        let dm_pictures = s.app.state.pictures.clone();
         let ac_pk = s.add_coord_pubkey_input.clone();
         let ac_label = s.add_coord_label_input.clone();
         let ac_relay = s.add_coord_relay_input.clone();
@@ -716,6 +717,10 @@ pub fn render_dialogs(
                                 let pk = c.id.clone();
                                 let sel =
                                     !dm_target_now.is_empty() && dm_target_now == c.id;
+                                let av = c
+                                    .avatar
+                                    .as_deref()
+                                    .and_then(|u| s.images.get_or_queue(u, &dm_pictures));
                                 Pressable::new(SharedString::from(format!("dlg-dm-c-{cix}")))
                                     .role(Role::Button)
                                     .aria_label(c.name.clone())
@@ -726,7 +731,7 @@ pub fn render_dialogs(
                                     .bg(p.sunken)
                                     .flex()
                                     .items_center()
-                                    .justify_between()
+                                    .gap_2()
                                     .on_click(move |_, _, cx| {
                                         st_dm.update(cx, |s, cx| {
                                             s.new_dm_pubkey_input.update(cx, |i, cx| {
@@ -734,36 +739,40 @@ pub fn render_dialogs(
                                             });
                                         });
                                     })
+                                    .child(render_avatar(av, &c.name, 26.0, None, None, p.panel, &p))
                                     .child(
                                         div()
-                                            .text_xs()
-                                            .font_weight(if sel {
-                                                FontWeight::BOLD
-                                            } else {
-                                                FontWeight::MEDIUM
-                                            })
-                                            .text_color(if sel { p.accent } else { p.text })
-                                            .child(c.name),
-                                    )
-                                    .child(
-                                        div()
+                                            .flex_1()
+                                            .min_w_0()
                                             .flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .when(sel, |d| {
-                                                d.child(
-                                                    Icon::new(Lucide::Check)
-                                                        .size(px(12.0))
-                                                        .color(p.accent),
-                                                )
-                                            })
+                                            .flex_col()
                                             .child(
                                                 div()
-                                                    .text_size(px(10.5))
+                                                    .text_xs()
+                                                    .font_weight(if sel {
+                                                        FontWeight::BOLD
+                                                    } else {
+                                                        FontWeight::MEDIUM
+                                                    })
+                                                    .text_color(if sel { p.accent } else { p.text })
+                                                    .truncate()
+                                                    .child(c.name),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.0))
                                                     .text_color(p.muted)
+                                                    .truncate()
                                                     .child(short_id(&c.detail)),
                                             ),
                                     )
+                                    .when(sel, |d| {
+                                        d.child(
+                                            Icon::new(Lucide::Check)
+                                                .size(px(12.0))
+                                                .color(p.accent),
+                                        )
+                                    })
                             })),
                                         ),
                             ),
