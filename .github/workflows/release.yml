@@ -190,6 +190,7 @@ jobs:
           bin="target/${{ matrix.target }}/release/umbra"
           mkdir -p dist Umbra.app/Contents/MacOS Umbra.app/Contents/Resources
           install -m 755 "$bin" Umbra.app/Contents/MacOS/umbra
+          install -m 644 packaging/macos/umbra.icns Umbra.app/Contents/Resources/umbra.icns
           printf 'APPL????' > Umbra.app/Contents/PkgInfo
           cat > Umbra.app/Contents/Info.plist <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -199,6 +200,7 @@ jobs:
             <key>CFBundleDevelopmentRegion</key><string>en</string>
             <key>CFBundleDisplayName</key><string>Umbra</string>
             <key>CFBundleExecutable</key><string>umbra</string>
+            <key>CFBundleIconFile</key><string>umbra</string>
             <key>CFBundleIdentifier</key><string>chat.umbra.Umbra</string>
             <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
             <key>CFBundleName</key><string>Umbra</string>
