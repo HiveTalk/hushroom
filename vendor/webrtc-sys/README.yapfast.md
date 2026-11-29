@@ -1,7 +1,7 @@
 # Yapfast patches
 
 This is webrtc-sys 0.3.35 from crates.io under its original Apache-2.0 license.
-Four changes differ from it.
+Five changes differ from it.
 
 ## Windows link fix
 
@@ -40,6 +40,14 @@ which WebRTC reuses once the encoder lets go. libwebrtc's Rust
 calling thread; Yapfast asks for it right after making one. `release_buffers`
 empties the pool while the camera is off. Both are in
 src/video_track.cpp and include/livekit/video_track.h.
+
+## Linux glib link
+
+build.rs emits `cargo:rustc-link-lib=dylib=` for glib-2.0, gobject-2.0 and
+gio-2.0 on Linux. Upstream probes them only for headers, but libwebrtc's
+XDG portal screen-capture objects (screen_capture_portal_interface.cc,
+screencast_portal.cc) call GDBus and GVariant, so Linux links fail with
+undefined `g_dbus_*`/`g_variant_*` symbols without them.
 
 Otherwise the Rust API, media code, dependency versions and libwebrtc archive
 stay pinned.

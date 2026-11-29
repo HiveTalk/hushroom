@@ -178,6 +178,10 @@ fn main() {
 
             // Do not use pkg_config::probe_library, because we only require headers.
             for lib_name in ["glib-2.0", "gobject-2.0", "gio-2.0"] {
+                // libwebrtc's XDG portal screen-capture objects call GDBus and
+                // GVariant directly, so the final link needs these libraries,
+                // not just their headers.
+                println!("cargo:rustc-link-lib=dylib={lib_name}");
                 let lib = pkg_config::Config::new().cargo_metadata(false).probe(lib_name).unwrap();
                 for path in lib.include_paths {
                     builder.include(path);
