@@ -235,6 +235,68 @@ pub fn group_share(reference: &GroupRef, name: Option<&str>, icon: Option<&str>)
     group_code(reference, name, icon).map(|code| format!("{}#{code}", defaults::WEB_ORIGIN))
 }
 
+/// How a group invite is presented when copied or shared: a web link on one of
+/// the hosted `cordn-web` deployments, or the bare `cordn1...` code.
+///
+/// The `cordn1` payload is invariant across styles - web links are just the
+/// code behind a host prefix - so any invite can be restyled losslessly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InviteLinkStyle {
+    /// `https://staircase.chat/app/#cordn1...`
+    #[default]
+    StaircaseWeb,
+    /// `https://cordn.net/app/#cordn1...`
+    CordnWeb,
+    /// Bare `cordn1...` code, no web prefix.
+    Raw,
+}
+
+impl InviteLinkStyle {
+    pub fn origin(self) -> Option<&'static str> {
+        match self {
+            Self::StaircaseWeb => Some(defaults::WEB_ORIGIN),
+            Self::CordnWeb => Some(defaults::CORDN_WEB_ORIGIN),
+            Self::Raw => None,
+        }
+    }
+
+    pub const ALL: [Self; 3] = [Self::StaircaseWeb, Self::CordnWeb, Self::Raw];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::StaircaseWeb => "staircase.chat",
+            Self::CordnWeb => "cordn.net",
+            Self::Raw => "Raw cordn1 code",
+        }
+    }
+}
+
+/// Extracts the invariant `cordn1...` payload (with any `?m=` metadata suffix)
+/// from a bare code or a `#`-fragment web invite.
+pub fn extract_group_code(link: &str) -> Option<String> {
+    let trimmed = link.trim();
+    if trimmed.starts_with("cordn1") {
+        return Some(trimmed.to_owned());
+    }
+    let fragment = trimmed.split_once('#')?.1;
+    fragment
+        .starts_with("cordn1")
+        .then(|| fragment.to_owned())
+}
+
+/// Re-presents an existing group invite in the given style. Links whose payload
+/// cannot be extracted are returned unchanged.
+pub fn restyle_group_link(link: &str, style: InviteLinkStyle) -> String {
+    let Some(code) = extract_group_code(link) else {
+        return link.to_owned();
+    };
+    match style.origin() {
+        Some(origin) => format!("{origin}#{code}"),
+        None => code,
+    }
+}
+
 pub fn message_share(reference: &GroupRef, event_id: &str) -> Option<String> {
     let encoded = reference.encode()?;
     Some(format!(
@@ -1073,6 +1135,41 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(parse(&cs).link, Some(CordnLink::Connection { .. })));
+    }
+
+    #[test]
+    fn restyles_group_invite_links_across_hosts() {
+        let code = format!("{CORDN1_FULL}?m={META}");
+        let staircase = format!("{}#{code}", defaults::WEB_ORIGIN);
+        let cordn = format!("{}#{code}", defaults::CORDN_WEB_ORIGIN);
+
+        // web -> web swaps only the host prefix, metadata intact
+        assert_eq!(
+            restyle_group_link(&staircase, InviteLinkStyle::CordnWeb),
+            cordn
+        );
+        assert_eq!(
+            restyle_group_link(&cordn, InviteLinkStyle::StaircaseWeb),
+            staircase
+        );
+        // web -> raw strips the prefix entirely
+        assert_eq!(restyle_group_link(&staircase, InviteLinkStyle::Raw), code);
+        // raw -> web prefixes the bare code
+        assert_eq!(
+            restyle_group_link(&code, InviteLinkStyle::CordnWeb),
+            cordn
+        );
+        // unrecognized input passes through unchanged
+        let other = "https://example.com/invite/abc";
+        assert_eq!(
+            restyle_group_link(other, InviteLinkStyle::Raw),
+            other
+        );
+        // serde names stay snake_case for the persisted preference
+        assert_eq!(
+            serde_json::to_string(&InviteLinkStyle::CordnWeb).unwrap(),
+            "\"cordn_web\""
+        );
     }
 
     #[test]
