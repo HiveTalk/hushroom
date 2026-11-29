@@ -573,6 +573,7 @@ pub fn render_dialogs(
         let cg_name = s.create_group_name_input.clone();
         let cg_topic = s.create_group_topic_input.clone();
         let dm_pk = s.new_dm_pubkey_input.clone();
+        let dm_scroll = s.dm_contacts_scroll.clone();
         let ac_pk = s.add_coord_pubkey_input.clone();
         let ac_label = s.add_coord_label_input.clone();
         let ac_relay = s.add_coord_relay_input.clone();
@@ -583,6 +584,13 @@ pub fn render_dialogs(
             .staircase
             .as_ref()
             .map(|sc| sc.contacts.clone())
+            .unwrap_or_default();
+        let coordinators = s
+            .app
+            .state
+            .staircase
+            .as_ref()
+            .map(|sc| sc.coordinators.clone())
             .unwrap_or_default();
 
         let body: gpui::AnyElement = match jtab {
@@ -596,7 +604,7 @@ pub fn render_dialogs(
                     div()
                         .text_xs()
                         .text_color(p.muted)
-                        .child("Paste a cordn1... or https://staircase.chat/... invite link to request entry."),
+                        .child("Paste a cordn1... invite code or web invite link to request entry."),
                 )
                 .child(
                     Input::new("dlg-join-link")
@@ -618,7 +626,7 @@ pub fn render_dialogs(
                         div()
                             .text_xs()
                             .text_color(p.muted)
-                            .child("Create a new MLS encrypted group channel on your default Staircase coordinator."),
+                            .child("Create a new MLS encrypted group channel on your default Cordn coordinator."),
                     )
                     .child(segmented_tabs(
                         "create-group-type-tabs",
@@ -652,6 +660,193 @@ pub fn render_dialogs(
                             .state(&cg_topic)
                             .placeholder("Optional topic or description"),
                     )
+                    .child({
+                        let show_advanced = s.create_group_show_advanced;
+                        let selected_pk = s.create_group_coordinator.clone();
+                        let sel_label = selected_pk.as_ref().and_then(|pk| {
+                            coordinators.iter().find(|c| &c.pubkey == pk).map(|c| {
+                                if c.label.is_empty() { short_id(&c.npub) } else { c.label.clone() }
+                            })
+                        });
+                        let st_adv = store.clone();
+                        let toggle_label = match sel_label {
+                            Some(lbl) => format!("Advanced — coordinator: {lbl}"),
+                            None => "Advanced — coordinator".to_string(),
+                        };
+                        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+                        {
+                            let sel = selected_pk.is_none();
+                            let st_row = store.clone();
+                            rows.push(
+                                Pressable::new("cg-coord-auto")
+                                    .role(Role::Button)
+                                    .aria_label("Automatic — default coordinator")
+                                    .w_full()
+                                    .px_2()
+                                    .py_1p5()
+                                    .rounded_md()
+                                    .bg(p.sunken)
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .on_click(move |_, _, cx| {
+                                        st_row.update(cx, |st, cx| {
+                                            st.create_group_coordinator = None;
+                                            cx.notify();
+                                        });
+                                    })
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(if sel {
+                                                        FontWeight::BOLD
+                                                    } else {
+                                                        FontWeight::MEDIUM
+                                                    })
+                                                    .text_color(if sel { p.accent } else { p.text })
+                                                    .child("Automatic"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .text_color(p.muted)
+                                                    .child("Uses your default coordinator"),
+                                            ),
+                                    )
+                                    .when(sel, |d| {
+                                        d.child(
+                                            Icon::new(Lucide::Check)
+                                                .size(px(12.0))
+                                                .color(p.accent),
+                                        )
+                                    })
+                                    .into_any_element(),
+                            );
+                        }
+                        for (cix, c) in coordinators.iter().enumerate() {
+                            let sel = selected_pk.as_deref() == Some(c.pubkey.as_str());
+                            let st_row = store.clone();
+                            let pk = c.pubkey.clone();
+                            let name = if c.label.is_empty() {
+                                short_id(&c.npub)
+                            } else {
+                                c.label.clone()
+                            };
+                            rows.push(
+                                Pressable::new(SharedString::from(format!("cg-coord-{cix}")))
+                                    .role(Role::Button)
+                                    .aria_label(name.clone())
+                                    .w_full()
+                                    .px_2()
+                                    .py_1p5()
+                                    .rounded_md()
+                                    .bg(p.sunken)
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .on_click(move |_, _, cx| {
+                                        st_row.update(cx, |st, cx| {
+                                            st.create_group_coordinator = Some(pk.clone());
+                                            cx.notify();
+                                        });
+                                    })
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(if sel {
+                                                        FontWeight::BOLD
+                                                    } else {
+                                                        FontWeight::MEDIUM
+                                                    })
+                                                    .text_color(if sel { p.accent } else { p.text })
+                                                    .child(name),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .text_color(p.muted)
+                                                    .child(format!(
+                                                        "{} · {} relay(s){}",
+                                                        short_id(&c.npub),
+                                                        c.relays.len(),
+                                                        if c.is_default { " · default" } else { "" }
+                                                    )),
+                                            ),
+                                    )
+                                    .when(sel, |d| {
+                                        d.child(
+                                            Icon::new(Lucide::Check)
+                                                .size(px(12.0))
+                                                .color(p.accent),
+                                        )
+                                    })
+                                    .into_any_element(),
+                            );
+                        }
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                Pressable::new("cg-advanced-toggle")
+                                    .role(Role::Button)
+                                    .aria_label("Toggle advanced options")
+                                    .w_full()
+                                    .px_2()
+                                    .py_1p5()
+                                    .rounded_md()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .on_click(move |_, _, cx| {
+                                        st_adv.update(cx, |st, cx| {
+                                            st.create_group_show_advanced =
+                                                !st.create_group_show_advanced;
+                                            cx.notify();
+                                        });
+                                    })
+                                    .child(
+                                        Icon::new(if show_advanced {
+                                            Lucide::ChevronDown
+                                        } else {
+                                            Lucide::ChevronRight
+                                        })
+                                        .size(px(12.0))
+                                        .color(p.muted),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.muted)
+                                            .child(toggle_label),
+                                    ),
+                            )
+                            .when(show_advanced, |d| {
+                                d.child(
+                                    div()
+                                        .w_full()
+                                        .rounded_md()
+                                        .border_1()
+                                        .border_color(p.line)
+                                        .p_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .children(rows),
+                                )
+                            })
+                    })
                     .into_any_element()
             }
 
@@ -673,14 +868,26 @@ pub fn render_dialogs(
                         .placeholder("npub1... or hex pubkey"),
                 )
                 .when(!contacts.is_empty(), |d| {
+                    let contact_count = contacts.len();
                     d.child(
                         div()
                             .w_full()
-                            .max_h(px(140.0))
+                            .h(px((contact_count as f32 * 30.0).clamp(60.0, 150.0)))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(p.line)
+                            .bg(p.sunken)
+                            .p_1()
                             .flex()
                             .flex_col()
-                            .gap_1()
-                            .children(contacts.into_iter().take(6).enumerate().map(|(cix, c)| {
+                            .child(
+                                SmoothScrollViewport::new("dlg-dm-contacts-vp", &dm_scroll).child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .children(contacts.into_iter().enumerate().map(|(cix, c)| {
                                 let st_dm = store.clone();
                                 let pk = c.id.clone();
                                 Pressable::new(SharedString::from(format!("dlg-dm-c-{cix}")))
@@ -714,6 +921,8 @@ pub fn render_dialogs(
                                             .child(short_id(&c.detail)),
                                     )
                             })),
+                                        ),
+                            ),
                     )
                 })
                 .into_any_element(),
@@ -728,7 +937,7 @@ pub fn render_dialogs(
                     div()
                         .text_xs()
                         .text_color(p.muted)
-                        .child("Connect to another Staircase Coordinator server (acts like a server in your rail)."),
+                        .child("Connect to another Cordn Coordinator (acts like a server in your rail)."),
                 )
                 .child(
                     Input::new("dlg-coord-pk")
@@ -760,7 +969,7 @@ pub fn render_dialogs(
         let st_open = store.clone();
 
         nodes.push(
-            Dialog::new("staircase-join-dialog", "Staircase Groups & Coordinators")
+            Dialog::new("staircase-join-dialog", "Cordn Groups & Coordinators")
                 .open(true)
                 .confirm_label(confirm_label)
                 .on_confirm(move |_, _, cx| {
@@ -774,7 +983,7 @@ pub fn render_dialogs(
                                 }
                                 if !st.open_staircase_link(&link, cx) {
                                     toast_error(
-                                        "Invalid Staircase invite link",
+                                        "Invalid Cordn invite link",
                                         Some("Expected https://staircase.chat/... or cordn1..."),
                                         cx,
                                     );
@@ -795,7 +1004,7 @@ pub fn render_dialogs(
                                     StaircaseCommand::CreateGroup {
                                         name,
                                         description,
-                                        coordinator: None,
+                                        coordinator: st.create_group_coordinator.clone(),
                                         voice: st.create_group_is_voice,
                                     },
                                     cx,

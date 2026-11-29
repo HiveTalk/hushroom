@@ -471,6 +471,10 @@ pub struct UmbraStore {
     pub add_custom_emoji_open: bool,
     pub frequent_custom_emojis: Vec<String>,
     pub create_group_is_voice: bool,
+    /// Whether the New Group dialog's advanced coordinator picker is expanded.
+    pub create_group_show_advanced: bool,
+    /// Coordinator pubkey (hex) chosen in the New Group dialog; `None` = default.
+    pub create_group_coordinator: Option<String>,
     pub code_snippet_open: bool,
     pub composer_plus_open: bool,
     pub sign_in_tab: SignInTab,
@@ -501,6 +505,7 @@ pub struct UmbraStore {
     pub settings_body_scroll: Entity<SmoothScrollState>,
     pub pins_scroll: Entity<SmoothScrollState>,
     pub invite_contacts_scroll: Entity<SmoothScrollState>,
+    pub dm_contacts_scroll: Entity<SmoothScrollState>,
     pub emoji_scroll: Entity<SmoothScrollState>,
     pub composer_scroll: Entity<SmoothScrollState>,
     pub switcher_scroll: Entity<SmoothScrollState>,
@@ -828,6 +833,7 @@ impl UmbraStore {
         let settings_body_scroll = observed_scroll(false, cx);
         let pins_scroll = observed_scroll(false, cx);
         let invite_contacts_scroll = observed_scroll(false, cx);
+        let dm_contacts_scroll = observed_scroll(false, cx);
         let emoji_scroll = observed_scroll(false, cx);
         let composer_scroll = observed_scroll(false, cx);
         let switcher_scroll = observed_scroll(false, cx);
@@ -958,6 +964,8 @@ impl UmbraStore {
                 "think".into(),
             ],
             create_group_is_voice: false,
+            create_group_show_advanced: false,
+            create_group_coordinator: None,
             code_snippet_open: false,
             composer_plus_open: false,
             sign_in_tab: SignInTab::NewIdentity,
@@ -987,6 +995,7 @@ impl UmbraStore {
             settings_body_scroll,
             pins_scroll,
             invite_contacts_scroll,
+            dm_contacts_scroll,
             emoji_scroll,
             composer_scroll,
             switcher_scroll,
@@ -1077,6 +1086,11 @@ impl UmbraStore {
     }
 
     pub fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
+        if matches!(&action, Action::CloseJoin) {
+            // A picked coordinator must never silently leak into later groups.
+            self.create_group_coordinator = None;
+            self.create_group_show_advanced = false;
+        }
         if matches!(
             &action,
             Action::Voice(voice::Command::Watch(_) | voice::Command::GoLive(_))
