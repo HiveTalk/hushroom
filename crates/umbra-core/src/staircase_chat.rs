@@ -269,6 +269,10 @@ pub enum StaircaseCommand {
         include_messages: bool,
         path: Option<PathBuf>,
     },
+    ImportBackup {
+        backup_json: String,
+        passphrase: Option<String>,
+    },
     FetchPictures {
         urls: Vec<String>,
     },
@@ -528,6 +532,9 @@ pub(crate) enum Done {
     BackupExported {
         json: Result<String, String>,
         path: Option<PathBuf>,
+    },
+    BackupImported {
+        result: Result<umbra_staircase::store::BackupMergeStats, String>,
     },
     PinsLoaded {
         room: String,
@@ -909,6 +916,11 @@ impl Staircase {
                         let _ = events.send(Event::Error(err));
                     }
                 },
+                Done::BackupImported { result } => {
+                    let _ = events.send(Event::BackupImported {
+                        result: result.map(|st| (st.coordinators, st.groups, st.messages)),
+                    });
+                }
                 Done::PinsLoaded { room, result } => {
                     let _ = events.send(Event::Pins { room, result });
                 }
@@ -2184,6 +2196,20 @@ impl Staircase {
                     )
                     .map_err(|e| format!("Couldn't export backup: {e}"));
                 let _ = self.done_tx.send(Done::BackupExported { json: res, path });
+            }
+            StaircaseCommand::ImportBackup {
+                backup_json,
+                passphrase,
+            } => {
+                let pass = passphrase.filter(|p| !p.trim().is_empty());
+                let result = self
+                    .runtime
+                    .merge_backup_json(&backup_json, pass.as_deref())
+                    .map_err(|e| format!("Couldn't import backup: {e}"));
+                if result.is_ok() {
+                    self.publish_snapshot(events);
+                }
+                let _ = self.done_tx.send(Done::BackupImported { result });
             }
             StaircaseCommand::FetchPictures { urls } => {
                 self.fetch_pictures(urls);

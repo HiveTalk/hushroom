@@ -668,6 +668,26 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
         .iter()
         .any(|m| m.content == "welcome charlie!"));
 
+    // 4b. Merge-import into a live session: a foreign identity's backup is
+    // refused, the owner's own backup merges idempotently (INSERT OR IGNORE),
+    // and a wrong passphrase fails cleanly.
+    let err = bob
+        .merge_backup_json(&exported, Some("passphrase-e2e"))
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("different identity"),
+        "unexpected error: {err}"
+    );
+    assert!(alice
+        .merge_backup_json(&exported, Some("wrong-pass"))
+        .is_err());
+    let before = alice.store_messages(&created.gid).unwrap().len();
+    let stats = alice
+        .merge_backup_json(&exported, Some("passphrase-e2e"))
+        .unwrap();
+    assert!(stats.groups >= 1);
+    assert_eq!(alice.store_messages(&created.gid).unwrap().len(), before);
+
     // 5. Alice removes Charlie (3 -> 2 members) and Bob & Alice continue chatting across epoch
     let after_rm = alice
         .remove_member(&created.gid, &charlie.npub())
