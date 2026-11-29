@@ -99,21 +99,41 @@ const LOG_FILE_SIZE: u64 = 4 << 20;
 
 // Dependency debug logs can contain tokens or message content. Keep them off,
 // while still capturing dependency `ERROR` diagnostics in `umbra.log`.
-// `UMBRA_LOG=debug` (or `YAPFAST_LOG=debug`) shows Umbra's own debug diagnostics.
+// `UMBRA_LOG=debug` (or `UMBRA_LOG=calls`, or legacy `YAPFAST_LOG=...`) enables
+// richer Umbra + LiveKit/RTC room diagnostics safely without exposing keys or tokens.
 fn filter() -> Targets {
-    let level = if std::env::var("UMBRA_LOG").is_ok_and(|level| level == "debug")
-        || std::env::var("YAPFAST_LOG").is_ok_and(|level| level == "debug")
-    {
-        LevelFilter::DEBUG
-    } else {
-        LevelFilter::INFO
-    };
-    Targets::new()
-        .with_default(LevelFilter::ERROR)
-        .with_target("umbra", level)
-        .with_target("yapfast", level)
-        .with_target("umbra_core", level)
-        .with_target("umbra_staircase", level)
+    let raw = std::env::var("UMBRA_LOG")
+        .or_else(|_| std::env::var("YAPFAST_LOG"))
+        .unwrap_or_default();
+    filter_for(raw.trim())
+}
+
+fn filter_for(mode: &str) -> Targets {
+    let mode = mode.to_ascii_lowercase();
+    let targets = Targets::new().with_default(LevelFilter::ERROR);
+    match mode.as_str() {
+        "debug" => targets
+            .with_target("umbra", LevelFilter::DEBUG)
+            .with_target("yapfast", LevelFilter::DEBUG)
+            .with_target("umbra_core", LevelFilter::DEBUG)
+            .with_target("umbra_staircase", LevelFilter::DEBUG)
+            .with_target("livekit::room", LevelFilter::WARN)
+            .with_target("livekit::rtc_engine", LevelFilter::WARN),
+        "calls" => targets
+            .with_target("umbra", LevelFilter::INFO)
+            .with_target("yapfast", LevelFilter::INFO)
+            .with_target("umbra_core", LevelFilter::INFO)
+            .with_target("umbra_core::staircase_voice", LevelFilter::DEBUG)
+            .with_target("umbra_core::staircase_chat", LevelFilter::DEBUG)
+            .with_target("umbra_staircase", LevelFilter::DEBUG)
+            .with_target("livekit::room", LevelFilter::WARN)
+            .with_target("livekit::rtc_engine", LevelFilter::WARN),
+        _ => targets
+            .with_target("umbra", LevelFilter::INFO)
+            .with_target("yapfast", LevelFilter::INFO)
+            .with_target("umbra_core", LevelFilter::INFO)
+            .with_target("umbra_staircase", LevelFilter::INFO),
+    }
 }
 
 #[cfg(test)]
@@ -122,11 +142,26 @@ mod tests {
 
     #[test]
     fn filter_captures_umbra_targets_and_dependency_errors() {
-        let targets = filter();
+        let targets = filter_for("");
         assert!(targets.would_enable("umbra", &tracing::Level::INFO));
         assert!(targets.would_enable("umbra_core", &tracing::Level::INFO));
         assert!(targets.would_enable("umbra_staircase", &tracing::Level::INFO));
         assert!(!targets.would_enable("reqwest", &tracing::Level::INFO));
         assert!(targets.would_enable("reqwest", &tracing::Level::ERROR));
+    }
+
+    #[test]
+    fn filter_presets_enable_livekit_warnings_for_calls_and_debug() {
+        let calls = filter_for("calls");
+        assert!(calls.would_enable("umbra_core::staircase_voice", &tracing::Level::DEBUG));
+        assert!(calls.would_enable("umbra_staircase", &tracing::Level::DEBUG));
+        assert!(calls.would_enable("livekit::room", &tracing::Level::WARN));
+        assert!(!calls.would_enable("livekit::room", &tracing::Level::DEBUG));
+        assert!(!calls.would_enable("reqwest", &tracing::Level::WARN));
+
+        let debug = filter_for("debug");
+        assert!(debug.would_enable("umbra", &tracing::Level::DEBUG));
+        assert!(debug.would_enable("umbra_core", &tracing::Level::DEBUG));
+        assert!(debug.would_enable("livekit::rtc_engine", &tracing::Level::WARN));
     }
 }

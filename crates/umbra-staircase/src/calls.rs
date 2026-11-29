@@ -1,8 +1,8 @@
 //! End-to-end encrypted calls over Cordn (Hushwire + LiveKit) matching `staircase/docs/calls.md`,
 //! `CallAnnouncement.kt`, `CallKeys.kt`, and `CallsRelayClient.kt`.
 
-use std::collections::HashMap;
-use std::time::Duration;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
@@ -43,6 +43,7 @@ const IDENTITY_SECRET_BYTES: usize = 32;
 const DEVICE_TAG_CHARS: usize = 8;
 const MAX_CALL_TAGS: usize = 32;
 const MAX_TITLE_BYTES: usize = 256;
+const MAX_STRAND_BYTES: usize = 128;
 
 /// secp256k1 curve order `n` (big-endian) for `reduce_to_scalar`.
 const CURVE_ORDER: [u8; 32] = [
@@ -87,6 +88,8 @@ pub struct CallAnnouncement {
     pub identity_secret: Option<String>,
     pub ends_at: Option<i64>,
     pub title: Option<String>,
+    #[serde(default)]
+    pub strand: Option<String>,
 }
 
 impl CallAnnouncement {
@@ -104,6 +107,7 @@ impl CallAnnouncement {
             identity_secret: Some(CallKeys::new_identity_secret()),
             ends_at: None,
             title: title.filter(|t| !t.trim().is_empty() && t.len() <= MAX_TITLE_BYTES),
+            strand: None,
         }
     }
 
@@ -116,6 +120,7 @@ impl CallAnnouncement {
             identity_secret: None,
             ends_at: Some(at),
             title: self.title.clone(),
+            strand: self.strand.clone(),
         }
     }
 
@@ -136,6 +141,9 @@ impl CallAnnouncement {
         }
         if let Some(ref title) = self.title {
             out.push(vec!["room".to_owned(), title.clone()]);
+        }
+        if let Some(ref strand) = self.strand {
+            out.push(vec!["strand".to_owned(), strand.clone()]);
         }
         out.push(vec![
             "alt".to_owned(),
@@ -182,6 +190,10 @@ impl CallAnnouncement {
             .map(str::trim)
             .filter(|s| !s.is_empty() && s.len() <= MAX_TITLE_BYTES)
             .map(str::to_owned);
+        let strand = first("strand")
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= MAX_STRAND_BYTES)
+            .map(str::to_owned);
         Some(Self {
             call_id: call_id.to_owned(),
             service: service.to_owned(),
@@ -190,6 +202,7 @@ impl CallAnnouncement {
             identity_secret,
             ends_at,
             title,
+            strand,
         })
     }
 
@@ -423,6 +436,7 @@ pub async fn request_hushwire_token(
         }
     });
 
+    let started = Instant::now();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
@@ -434,19 +448,35 @@ pub async fn request_hushwire_token(
         .body(body.to_string())
         .send()
         .await
-        .map_err(|e| format!("Call token service ({service_url}) is unreachable: {e}"))?;
+        .map_err(|e| {
+            let elapsed_ms = started.elapsed().as_millis();
+            tracing::warn!(service = service_url, elapsed_ms, error = %e, "Hushwire token request failed");
+            format!("Call token service ({service_url}) is unreachable: {e}")
+        })?;
 
     let status = resp.status().as_u16();
     let text = resp.text().await.unwrap_or_default();
+    let elapsed_ms = started.elapsed().as_millis();
     match status {
         200 => {}
-        402 => return Err("Call relay requires a subscription (HTTP 402).".into()),
-        403 => return Err("Call relay refused ephemeral room registration (HTTP 403).".into()),
-        code => return Err(format!("Call relay returned HTTP {code}: {text}")),
+        402 => {
+            tracing::warn!(service = service_url, status, elapsed_ms, "Hushwire token refused (subscription required)");
+            return Err("Call relay requires a subscription (HTTP 402).".into());
+        }
+        403 => {
+            tracing::warn!(service = service_url, status, elapsed_ms, "Hushwire token refused ephemeral registration");
+            return Err("Call relay refused ephemeral room registration (HTTP 403).".into());
+        }
+        code => {
+            tracing::warn!(service = service_url, status = code, elapsed_ms, "Hushwire token HTTP error");
+            return Err(format!("Call relay returned HTTP {code}: {text}"));
+        }
     }
 
-    let parsed: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|_| "Call relay returned malformed JSON.".to_owned())?;
+    let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|_| {
+        tracing::warn!(service = service_url, elapsed_ms, "Hushwire token returned malformed JSON");
+        "Call relay returned malformed JSON.".to_owned()
+    })?;
     let token = parsed
         .get("token")
         .and_then(|v| v.as_str())
@@ -460,7 +490,190 @@ pub async fn request_hushwire_token(
         .ok_or_else(|| "Call relay response missing `url`.".to_owned())?
         .to_owned();
 
+    tracing::info!(service = service_url, sfu_url = %url, elapsed_ms, "received Hushwire call grant");
     Ok(TokenGrant { token, url })
+}
+
+/// Cumulative RTP receive counters for a remote audio track.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioCounters {
+    pub participant: String,
+    pub track: String,
+    pub packets: u64,
+    pub emitted: u64,
+}
+
+/// Cumulative RTP receive counters for a remote video track.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoCounters {
+    pub participant: String,
+    pub track: String,
+    pub packets: u64,
+    pub frames_decoded: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Streak {
+    first: u64,
+    last: u64,
+}
+
+/// Tracks which remote call participants cannot currently be decrypted (mirroring Staircase's
+/// `DecryptWatch.kt`), requiring sustained failures over [`Self::DEFAULT_DWELL_MS`] before
+/// surfacing an error so transient MLS commit re-keys never false-alarm.
+#[derive(Clone, Debug)]
+pub struct DecryptWatch {
+    dwell_ms: u64,
+    stale_ms: u64,
+    streaks: HashMap<String, Streak>,
+    last_audio: HashMap<String, AudioCounters>,
+    last_video: HashMap<String, VideoCounters>,
+}
+
+impl Default for DecryptWatch {
+    fn default() -> Self {
+        Self::new(Self::DEFAULT_DWELL_MS, Self::DEFAULT_STALE_MS)
+    }
+}
+
+impl DecryptWatch {
+    pub const MIN_PACKETS: u64 = 10;
+    pub const DEFAULT_DWELL_MS: u64 = 4_000;
+    pub const DEFAULT_STALE_MS: u64 = 75_000;
+
+    pub fn new(dwell_ms: u64, stale_ms: u64) -> Self {
+        Self {
+            dwell_ms,
+            stale_ms,
+            streaks: HashMap::new(),
+            last_audio: HashMap::new(),
+            last_video: HashMap::new(),
+        }
+    }
+
+    pub fn failed(&mut self, participant: &str, now_ms: u64) {
+        if let Some(streak) = self.streaks.get_mut(participant)
+            && now_ms.saturating_sub(streak.last) <= self.stale_ms
+        {
+            streak.last = streak.last.max(now_ms);
+            return;
+        }
+        self.streaks.insert(
+            participant.to_owned(),
+            Streak {
+                first: now_ms,
+                last: now_ms,
+            },
+        );
+    }
+
+    pub fn recovered(&mut self, participant: &str) {
+        self.streaks.remove(participant);
+    }
+
+    pub fn retain(&mut self, present: &HashSet<String>) {
+        self.streaks.retain(|k, _| present.contains(k));
+    }
+
+    pub fn clear(&mut self) {
+        self.streaks.clear();
+        self.last_audio.clear();
+        self.last_video.clear();
+    }
+
+    pub fn audio_verdict(packets_delta: u64, emitted_delta: u64) -> Option<bool> {
+        if emitted_delta > 0 {
+            Some(false)
+        } else if packets_delta >= Self::MIN_PACKETS {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
+    pub fn video_verdict(packets_delta: u64, frames_decoded_delta: u64) -> Option<bool> {
+        if frames_decoded_delta > 0 {
+            Some(false)
+        } else if packets_delta >= Self::MIN_PACKETS {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
+    pub fn audio(&mut self, readings: &[AudioCounters], now_ms: u64) {
+        let mut heard = HashSet::new();
+        let mut deaf = HashSet::new();
+        let mut active_tracks = HashSet::with_capacity(readings.len());
+        for r in readings {
+            active_tracks.insert(r.track.clone());
+            let prev = self.last_audio.insert(r.track.clone(), r.clone());
+            let Some(before) = prev else {
+                continue;
+            };
+            match Self::audio_verdict(
+                r.packets.saturating_sub(before.packets),
+                r.emitted.saturating_sub(before.emitted),
+            ) {
+                Some(true) => {
+                    deaf.insert(r.participant.clone());
+                }
+                Some(false) => {
+                    heard.insert(r.participant.clone());
+                }
+                None => {}
+            }
+        }
+        self.last_audio.retain(|k, _| active_tracks.contains(k));
+        for p in &heard {
+            self.recovered(p);
+        }
+        for p in deaf.difference(&heard) {
+            self.failed(p, now_ms);
+        }
+    }
+
+    pub fn video(&mut self, readings: &[VideoCounters], now_ms: u64) {
+        let mut decoded = HashSet::new();
+        let mut black = HashSet::new();
+        let mut active_tracks = HashSet::with_capacity(readings.len());
+        for r in readings {
+            active_tracks.insert(r.track.clone());
+            let prev = self.last_video.insert(r.track.clone(), r.clone());
+            let Some(before) = prev else {
+                continue;
+            };
+            match Self::video_verdict(
+                r.packets.saturating_sub(before.packets),
+                r.frames_decoded.saturating_sub(before.frames_decoded),
+            ) {
+                Some(true) => {
+                    black.insert(r.participant.clone());
+                }
+                Some(false) => {
+                    decoded.insert(r.participant.clone());
+                }
+                None => {}
+            }
+        }
+        self.last_video.retain(|k, _| active_tracks.contains(k));
+        for p in &decoded {
+            self.recovered(p);
+        }
+        for p in black.difference(&decoded) {
+            self.failed(p, now_ms);
+        }
+    }
+
+    pub fn undecryptable(&mut self, now_ms: u64) -> HashSet<String> {
+        self.streaks
+            .retain(|_, streak| now_ms.saturating_sub(streak.last) <= self.stale_ms);
+        self.streaks
+            .iter()
+            .filter(|(_, streak)| streak.last.saturating_sub(streak.first) >= self.dwell_ms)
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -469,8 +682,14 @@ mod tests {
 
     #[test]
     fn call_announcement_round_trips_and_keys_derive_deterministically() {
-        let open = CallAnnouncement::new_open(Some(DEFAULT_CALL_SERVICE), Some("Builders Voice".into()), 1763390000);
-        let tags = open.tags();
+        let mut open = CallAnnouncement::new_open(
+            Some(DEFAULT_CALL_SERVICE),
+            Some("Builders Voice".into()),
+            1763390000,
+        );
+        open.strand = Some("ab".repeat(32));
+        let mut tags = open.tags();
+        tags.push(vec!["x-future-tag".to_owned(), "tolerated".to_owned()]);
         let decoded = CallAnnouncement::decode(KIND_CALL, &tags).expect("valid open call");
         assert_eq!(decoded, open);
 
@@ -480,6 +699,7 @@ mod tests {
         assert_eq!(closed_decoded.status, CallStatus::Ended);
         assert!(closed_decoded.identity_secret.is_none());
         assert_eq!(closed_decoded.ends_at, Some(1763390642));
+        assert_eq!(closed_decoded.strand, open.strand);
 
         let exporter = [7u8; 32];
         let fk = CallKeys::frame_key(&exporter, &open.call_id).expect("frame key");
@@ -502,5 +722,147 @@ mod tests {
         assert_eq!(sas.len(), 35); // "XXXXX XXXXX XXXXX XXXXX XXXXX XXXXX"
         assert_eq!(sas.split(' ').count(), 6);
         assert_ne!(sas, CallKeys::privacy_code(&exporter, &open.call_id, 19));
+    }
+
+    #[test]
+    fn staircase_v0144_call_keys_conformance_vectors() {
+        let exporter: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let call_id = "11".repeat(32);
+        let secret = "11".repeat(32);
+        let alice = "aa".repeat(32);
+
+        assert_eq!(
+            CallKeys::frame_key(&exporter, &call_id).as_deref(),
+            Some("b7f03da0468c3cf011fb964fe8192dd01a3db4cc60b2d3ae4a14ad06c90cef54"),
+        );
+        assert_eq!(
+            CallKeys::pseudonym(&secret, &alice).as_deref(),
+            Some("e5e4298b637a3ce1875bdbd27e72b64d884c2fb35fcf8a03a37c15a9a5439272"),
+        );
+        // Case-insensitive pubkey normalization must match Staircase.
+        assert_eq!(
+            CallKeys::pseudonym(&secret, &alice.to_ascii_uppercase()),
+            CallKeys::pseudonym(&secret, &alice),
+        );
+
+        let eph = CallKeys::ephemeral_keys(&exporter, &call_id, &alice).expect("ephemeral keys");
+        assert_eq!(
+            eph.secret_hex(),
+            "4cd2301782cca722ff96bba79e1e9955961350f98ec1ee7c7930123ee22ef7b4",
+        );
+
+        assert_eq!(CallKeys::key_index(0), 0);
+        assert_eq!(CallKeys::key_index(4), 4);
+        assert_eq!(CallKeys::key_index(15), 15);
+        assert_eq!(CallKeys::key_index(16), 0);
+        assert_eq!(CallKeys::key_index(31), 15);
+        assert_eq!(CallKeys::key_index(16_003), 3);
+        for epoch in 0u64..64 {
+            assert_ne!(CallKeys::key_index(epoch), CallKeys::key_index(epoch + 1));
+        }
+
+        // Scalar reduction boundary vectors from CallKeysTest.kt.
+        let one = format!("{}01", "00".repeat(31));
+        assert_eq!(hex::encode(reduce_to_scalar(CURVE_ORDER)), one);
+        let mut order_plus_one = CURVE_ORDER;
+        order_plus_one[31] = order_plus_one[31].wrapping_add(1);
+        assert_eq!(hex::encode(reduce_to_scalar(order_plus_one)), one);
+        assert_eq!(
+            hex::encode(reduce_to_scalar([0xFFu8; 32])),
+            "000000000000000000000000000000014551231950b75fc4402da1732fc9bebe",
+        );
+        assert_eq!(hex::encode(reduce_to_scalar([0u8; 32])), one);
+        let below = [0x7Fu8; 32];
+        assert_eq!(reduce_to_scalar(below), below);
+    }
+
+    #[test]
+    fn decrypt_watch_flags_sustained_failures_and_recovers_on_decoded_media() {
+        let mut watch = DecryptWatch::default();
+        watch.failed("alice:dev1", 1_000);
+        assert!(watch.undecryptable(2_000).is_empty(), "single event below dwell");
+
+        // Sustained video packets with zero decoded frames must flag after dwell_ms (4000ms).
+        watch.video(
+            &[VideoCounters {
+                participant: "bob:dev1".to_owned(),
+                track: "TR_V1".to_owned(),
+                packets: 10,
+                frames_decoded: 0,
+            }],
+            1_000,
+        );
+        watch.video(
+            &[VideoCounters {
+                participant: "bob:dev1".to_owned(),
+                track: "TR_V1".to_owned(),
+                packets: 30,
+                frames_decoded: 0,
+            }],
+            3_000,
+        );
+        assert!(watch.undecryptable(3_000).is_empty());
+
+        watch.video(
+            &[VideoCounters {
+                participant: "bob:dev1".to_owned(),
+                track: "TR_V1".to_owned(),
+                packets: 55,
+                frames_decoded: 0,
+            }],
+            7_500,
+        );
+        assert!(watch.undecryptable(7_500).contains("bob:dev1"));
+
+        // As soon as video frames decode, bob recovers immediately.
+        watch.video(
+            &[VideoCounters {
+                participant: "bob:dev1".to_owned(),
+                track: "TR_V1".to_owned(),
+                packets: 70,
+                frames_decoded: 5,
+            }],
+            9_000,
+        );
+        assert!(!watch.undecryptable(9_000).contains("bob:dev1"));
+
+        // Audio counters: packets +50, emitted 0 -> failure -> sustained -> audio decodes -> recover.
+        watch.audio(
+            &[AudioCounters {
+                participant: "carol:dev1".to_owned(),
+                track: "TR_A1".to_owned(),
+                packets: 100,
+                emitted: 1_000,
+            }],
+            10_000,
+        );
+        watch.audio(
+            &[AudioCounters {
+                participant: "carol:dev1".to_owned(),
+                track: "TR_A1".to_owned(),
+                packets: 150,
+                emitted: 1_000,
+            }],
+            11_000,
+        );
+        watch.audio(
+            &[AudioCounters {
+                participant: "carol:dev1".to_owned(),
+                track: "TR_A1".to_owned(),
+                packets: 200,
+                emitted: 1_000,
+            }],
+            15_500,
+        );
+        assert!(watch.undecryptable(15_500).contains("carol:dev1"));
+
+        // Retain drops departed peers; stale_ms expires quiet peers.
+        watch.retain(&HashSet::new());
+        assert!(watch.undecryptable(15_500).is_empty());
+
+        watch.failed("dave:dev1", 20_000);
+        watch.failed("dave:dev1", 25_000);
+        assert!(watch.undecryptable(25_000).contains("dave:dev1"));
+        assert!(watch.undecryptable(110_000).is_empty());
     }
 }

@@ -25,9 +25,9 @@ AppName=Umbra
 AppVersion={#AppVersion}
 AppVerName={#DisplayName} {#AppVersion}
 AppPublisher=Umbra
-AppPublisherURL=https://github.com/TekkadanPlays/umbra
-AppSupportURL=https://github.com/TekkadanPlays/umbra/issues
-AppUpdatesURL=https://github.com/TekkadanPlays/umbra/releases
+AppPublisherURL=https://github.com/mycelium-apps/umbra
+AppSupportURL=https://github.com/mycelium-apps/umbra/issues
+AppUpdatesURL=https://github.com/mycelium-apps/umbra/releases
 VersionInfoVersion={#VersionNumber}
 ; Per user: %LOCALAPPDATA%\Programs\Umbra, with no UAC prompt.
 PrivilegesRequired=lowest

@@ -104,11 +104,21 @@ impl ffi::RtcError {
     /// Backwards-compatible wrapper for callers that already trust the input
     /// is well-formed.
     ///
+    /// Falls back to [`ffi::RtcErrorType::InternalError`] carrying the raw
+    /// message string if a C++ exception crosses CXX FFI without the 22-byte
+    /// hex header so worker threads never panic.
+    ///
     /// # Safety
     /// Marked `unsafe` purely for source-compat with prior callers; the body
     /// no longer relies on caller-upheld invariants.
     pub unsafe fn from(value: &str) -> Self {
-        Self::parse(value).expect("malformed serialized RtcError")
+        Self::parse(value).unwrap_or_else(|| Self {
+            error_type: ffi::RtcErrorType::InternalError,
+            error_detail: ffi::RtcErrorDetailType::None,
+            sctp_cause_code: 0,
+            has_sctp_cause_code: false,
+            message: value.to_owned(),
+        })
     }
 
     pub fn ok(&self) -> bool {
@@ -181,5 +191,17 @@ mod tests {
         assert!(error.has_sctp_cause_code);
         assert_eq!(error.sctp_cause_code, 24);
         assert_eq!(error.message, "this is not a test, I repeat, this is not a test");
+    }
+
+    #[test]
+    fn plain_text_fallback_never_panics() {
+        for raw in ["SetRemoteDescription failed", "not-hex-0123456789abcdef", ""] {
+            let error = unsafe { RtcError::from(raw) };
+            assert_eq!(error.error_type, RtcErrorType::InternalError);
+            assert_eq!(error.error_detail, RtcErrorDetailType::None);
+            assert!(!error.has_sctp_cause_code);
+            assert_eq!(error.sctp_cause_code, 0);
+            assert_eq!(error.message, raw);
+        }
     }
 }

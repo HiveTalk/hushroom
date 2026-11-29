@@ -1236,10 +1236,28 @@ impl AccountRuntime {
             let kp_64 = B64.encode(&rec.kp_bytes);
             if api.kp_publish(&rec.kp_ref, &kp_64).await.is_ok() {
                 self.record_coordinator_result(&pk, Ok(()));
+                tracing::info!(
+                    coord = &pk[..pk.len().min(8)],
+                    uploaded = false,
+                    "reconciled coordinator key package"
+                );
                 return Ok(rec);
             }
         }
-        self.publish_key_package(&pk, true).await
+        let published = self.publish_key_package(&pk, true).await;
+        match &published {
+            Ok(_) => tracing::info!(
+                coord = &pk[..pk.len().min(8)],
+                uploaded = true,
+                "published replacement coordinator key package"
+            ),
+            Err(err) => tracing::warn!(
+                coord = &pk[..pk.len().min(8)],
+                error = %err,
+                "failed to reconcile coordinator key package"
+            ),
+        }
+        published
     }
 
     pub async fn reconcile_all_coordinators(&self) -> Vec<(String, Result<(), String>)> {
@@ -2303,6 +2321,12 @@ impl AccountRuntime {
         gid: &str,
         announcement: &crate::calls::CallAnnouncement,
     ) -> Result<MessageRecord, RuntimeError> {
+        tracing::info!(
+            gid = &gid[..gid.len().min(8)],
+            status = announcement.status.wire(),
+            has_strand = announcement.strand.is_some(),
+            "sending Cordn call announcement"
+        );
         self.send_envelope(
             gid,
             crate::chat::kinds::KIND_CALL,
@@ -2337,6 +2361,12 @@ impl AccountRuntime {
         {
             members.push(other);
         }
+        tracing::debug!(
+            gid = &gid[..gid.len().min(8)],
+            epoch = group.epoch(),
+            members = members.len(),
+            "derived Cordn group call exporter material"
+        );
         Ok((group.epoch(), exporter, members))
     }
 

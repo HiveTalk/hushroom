@@ -34,8 +34,9 @@ use livekit::{
     },
     rtc_engine::lk_runtime::LkRuntime,
     webrtc::{
-        native::yuv_helper,
+        native::{frame_cryptor::EncryptionState, yuv_helper},
         peer_connection_factory::native::PeerConnectionFactoryExt,
+        stats::RtcStats,
         video_frame::{I420Buffer, VideoBuffer, VideoFrame, VideoRotation},
         video_source::{RtcVideoSource, VideoResolution, native::NativeVideoSource},
         video_stream::native::NativeVideoStream,
@@ -44,12 +45,13 @@ use livekit::{
 use tokio::{
     sync::{Notify, mpsc, watch},
     task::JoinHandle,
-    time::Instant,
+    time::{Instant, MissedTickBehavior},
 };
 use umbra_staircase::{
     calls::{
-        CallAnnouncement, CallKeys, DEFAULT_CALL_SERVICE, FAILURE_TOLERANCE, KEY_RING_SLOTS,
-        RATCHET_WINDOW_SIZE, request_hushwire_token,
+        AudioCounters, CallAnnouncement, CallKeys, DEFAULT_CALL_SERVICE, DecryptWatch,
+        FAILURE_TOLERANCE, KEY_RING_SLOTS, RATCHET_WINDOW_SIZE, VideoCounters,
+        request_hushwire_token,
     },
     nostr::{bech32::encode_npub, relay::now_unix_secs},
     runtime::{AccountRuntime, RuntimeEvent},
@@ -68,6 +70,81 @@ use crate::{
 
 type Source = cxx::SharedPtr<webrtc_sys::video_track::ffi::VideoTrackSource>;
 
+fn short_id(value: &str) -> &str {
+    let end = value
+        .char_indices()
+        .nth(8)
+        .map_or(value.len(), |(idx, _)| idx);
+    &value[..end]
+}
+
+fn call_relay_override() -> Option<String> {
+    std::env::var("UMBRA_CALL_RELAY")
+        .or_else(|_| std::env::var("YAPFAST_CALL_RELAY"))
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+#[cfg(windows)]
+mod win32_msg {
+    use core::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[repr(C)]
+    struct Msg {
+        hwnd: *mut c_void,
+        message: u32,
+        w_param: usize,
+        l_param: isize,
+        time: u32,
+        pt: Point,
+        l_private: u32,
+    }
+
+    const PM_REMOVE: u32 = 0x0001;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn PeekMessageW(
+            lp_msg: *mut Msg,
+            hwnd: *mut c_void,
+            w_msg_filter_min: u32,
+            w_msg_filter_max: u32,
+            w_remove_msg: u32,
+        ) -> i32;
+        fn TranslateMessage(lp_msg: *const Msg) -> i32;
+        fn DispatchMessageW(lp_msg: *const Msg) -> isize;
+    }
+
+    /// Drains any pending thread window/COM messages so WGC/DXGI callbacks on
+    /// the dedicated screen-capture thread cannot stall waiting on a message pump.
+    pub fn pump_pending() {
+        let mut msg = Msg {
+            hwnd: core::ptr::null_mut(),
+            message: 0,
+            w_param: 0,
+            l_param: 0,
+            time: 0,
+            pt: Point { x: 0, y: 0 },
+            l_private: 0,
+        };
+        // SAFETY: thread-local queue message structs are initialized and dispatched in-thread.
+        unsafe {
+            while PeekMessageW(&mut msg, core::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+}
+
 /// Local camera filming state for a Staircase LiveKit call.
 struct Filming {
     pub feed: Feed,
@@ -75,6 +152,7 @@ struct Filming {
     track: LocalVideoTrack,
     camera: Option<Camera>,
     published: bool,
+    armed: Arc<AtomicBool>,
     started: Instant,
 }
 
@@ -103,6 +181,7 @@ impl Filming {
             track,
             camera: None,
             published: false,
+            armed: Arc::new(AtomicBool::new(false)),
             started: Instant::now(),
         })
     }
@@ -114,15 +193,19 @@ impl Filming {
     async fn opened(&mut self, room: &Room, key_index: i32, camera: Camera) -> Result<()> {
         self.camera = Some(camera);
         if self.published {
+            reassert_key_index(room, key_index);
             self.track.unmute();
+            self.armed.store(true, Ordering::Release);
+            tracing::info!(key_index, "resumed published LiveKit camera track");
             return Ok(());
         }
-        room.local_participant()
+        let publication = room
+            .local_participant()
             .publish_track(
                 LocalTrack::Video(self.track.clone()),
                 TrackPublishOptions {
                     source: TrackSource::Camera,
-                    simulcast: true,
+                    simulcast: false,
                     ..Default::default()
                 },
             )
@@ -130,10 +213,17 @@ impl Filming {
             .context("Could not publish your camera video. Check your connection and retry.")?;
         self.published = true;
         reassert_key_index(room, key_index);
+        self.armed.store(true, Ordering::Release);
+        tracing::info!(
+            sid = %publication.sid(),
+            key_index,
+            "published local LiveKit camera track"
+        );
         Ok(())
     }
 
     fn pause(&mut self) {
+        self.armed.store(false, Ordering::Release);
         self.track.mute();
         self.camera = None;
         self.feed.release();
@@ -142,9 +232,13 @@ impl Filming {
 
     fn sink(&self) -> camera::Sink {
         let mut view = self.feed.mirrored_sink();
-        let (source, started) = (self.source.clone(), self.started);
+        let (source, armed, started) =
+            (self.source.clone(), self.armed.clone(), self.started);
         Box::new(move |picture: &I420<'_>| {
             view(picture);
+            if !armed.load(Ordering::Acquire) {
+                return;
+            }
             let [stride_y, stride_u, stride_v] = picture.strides.map(|stride| stride as i32);
             // SAFETY: the planes hold the picture's rows at these strides, and the source copies them before returning.
             unsafe {
@@ -172,18 +266,85 @@ struct Watching {
 }
 
 impl Watching {
-    fn subscribed(&mut self, identity: String, is_screen: bool, track: &RemoteVideoTrack) {
+    fn subscribed(
+        &mut self,
+        identity: String,
+        is_screen: bool,
+        track_sid: &TrackSid,
+        track: &RemoteVideoTrack,
+    ) {
         let feed = Feed::watched(self.shown.clone());
         let mut sink = feed.sink();
         let mut frames = NativeVideoStream::new(track.rtc_track());
+        let peer_log = short_id(&identity).to_owned();
+        let sid_log = track_sid.to_string();
+        tracing::info!(
+            peer = %peer_log,
+            is_screen,
+            sid = %sid_log,
+            "subscribed to remote LiveKit video track"
+        );
         let receiving = tokio::spawn(async move {
-            while let Some(frame) = frames.next().await {
+            let started = Instant::now();
+            let mut last_dims: Option<(u32, u32)> = None;
+            let mut warned_stall = false;
+            loop {
+                let maybe_frame = if last_dims.is_none() && !warned_stall {
+                    let deadline = tokio::time::sleep(Duration::from_secs(5));
+                    tokio::pin!(deadline);
+                    tokio::select! {
+                        frame = frames.next() => Some(frame),
+                        _ = &mut deadline => {
+                            warned_stall = true;
+                            tracing::warn!(
+                                peer = %peer_log,
+                                is_screen,
+                                sid = %sid_log,
+                                elapsed_ms = started.elapsed().as_millis(),
+                                "no decoded video frames arrived within 5s of TrackSubscribed (check E2EE key/slot or sender)"
+                            );
+                            None
+                        }
+                    }
+                } else {
+                    Some(frames.next().await)
+                };
+                let Some(next) = maybe_frame else {
+                    continue;
+                };
+                let Some(frame) = next else {
+                    break;
+                };
                 let buffer = frame.buffer.to_i420();
+                let dims = (buffer.width(), buffer.height());
+                if last_dims != Some(dims) {
+                    if last_dims.is_none() {
+                        tracing::info!(
+                            peer = %peer_log,
+                            is_screen,
+                            sid = %sid_log,
+                            width = dims.0,
+                            height = dims.1,
+                            elapsed_ms = started.elapsed().as_millis(),
+                            "decoded first remote video frame"
+                        );
+                    } else {
+                        tracing::debug!(
+                            peer = %peer_log,
+                            is_screen,
+                            sid = %sid_log,
+                            width = dims.0,
+                            height = dims.1,
+                            "remote video resolution changed"
+                        );
+                    }
+                    last_dims = Some(dims);
+                }
                 let (y, u, v) = buffer.data();
                 let (stride_y, stride_u, stride_v) = buffer.strides();
                 sink(&I420 {
-                    width: buffer.width(),
-                    height: buffer.height(),
+                    width: dims.0,
+                    height: dims.1,
                     y,
                     u,
                     v,
@@ -275,7 +436,7 @@ impl ScreenSharing {
                         max_bitrate: u64::from(target_kbps) * 1_000,
                         max_framerate: f64::from(fps),
                     }),
-                    simulcast: !quality.high_quality,
+                    simulcast: false,
                     ..Default::default()
                 },
             )
@@ -283,6 +444,8 @@ impl ScreenSharing {
             .context("Could not publish screen share track to LiveKit.")?;
         reassert_key_index(room, key_index);
         tracing::info!(
+            sid = %publication.sid(),
+            key_index,
             ?quality.resolution,
             fps,
             codec = codec_label,
@@ -338,16 +501,21 @@ impl ScreenSharing {
                     return;
                 };
                 let listed = capturer.get_source_list();
+                let mut fell_back_to_primary = false;
                 let picked_idx = match quality.source {
                     // Display ids are not stable across sessions (they shift
                     // with display renegotiation and reboots), so a persisted
                     // screen id often misses the current enumeration. With no
                     // exact match, fall back to the first display rather than
                     // failing the share outright.
-                    Some(ShareSource::Screen(id)) => listed
-                        .iter()
-                        .position(|s| s.id() == id)
-                        .or_else(|| (!listed.is_empty()).then_some(0)),
+                    Some(ShareSource::Screen(id)) => listed.iter().position(|s| s.id() == id).or_else(|| {
+                        if listed.is_empty() {
+                            None
+                        } else {
+                            fell_back_to_primary = true;
+                            Some(0)
+                        }
+                    }),
                     Some(ShareSource::Window(id)) => listed.iter().position(|s| s.id() == id),
                     None => (!listed.is_empty()).then_some(0),
                 };
@@ -358,12 +526,29 @@ impl ScreenSharing {
                     )));
                     return;
                 };
+                if fell_back_to_primary {
+                    tracing::info!(
+                        selected_id = capture_source.id(),
+                        ?kind,
+                        "persisted screen id shifted; falling back to primary display"
+                    );
+                } else {
+                    tracing::debug!(
+                        selected_id = capture_source.id(),
+                        ?kind,
+                        "opened screen share capture source"
+                    );
+                }
 
                 let _ = ready_tx.send(Ok(()));
                 let started = std::time::Instant::now();
                 let mut feed_sink = feed_cb.bgra_sink();
                 let link_for_cb = link_state.clone();
                 let vid_for_cb = video_source.clone();
+                let frame_count = Arc::new(std::sync::atomic::AtomicU64::new(0));
+                let temp_errors = Arc::new(std::sync::atomic::AtomicU64::new(0));
+                let frame_count_cb = frame_count.clone();
+                let temp_errors_cb = temp_errors.clone();
 
                 capturer.start_capture(Some(capture_source), move |result| {
                     let frame = match result {
@@ -372,10 +557,16 @@ impl ScreenSharing {
                             permanent_err_cb.store(true, Ordering::Release);
                             return;
                         }
-                        Err(CaptureError::Temporary) => return,
+                        Err(CaptureError::Temporary) => {
+                            temp_errors_cb.fetch_add(1, Ordering::Relaxed);
+                            return;
+                        }
                     };
-                    let src_w = frame.width().max(2) as u32;
-                    let src_h = frame.height().max(2) as u32;
+                    let raw_w = frame.width().max(2) as u32;
+                    let raw_h = frame.height().max(2) as u32;
+                    // WebRTC I420 chroma planes and hardware/VP8 encoders require even frame dimensions.
+                    let src_w = (raw_w & !1).max(2);
+                    let src_h = (raw_h & !1).max(2);
                     let stride = frame.stride();
                     let min_stride = src_w.saturating_mul(4);
                     let data = frame.data();
@@ -409,7 +600,20 @@ impl ScreenSharing {
                         i420
                     };
                     let (w, h) = (scaled.width(), scaled.height());
+                    if frame_count_cb.fetch_add(1, Ordering::Relaxed) == 0 {
+                        tracing::info!(
+                            src_w,
+                            src_h,
+                            out_w = w,
+                            out_h = h,
+                            codec = codec_label,
+                            fps,
+                            elapsed_ms = started.elapsed().as_millis(),
+                            "captured first screen share frame"
+                        );
+                    }
                     if let Ok(mut ls) = link_for_cb.write() {
+                        let prev = ls.stream.as_ref();
                         ls.stream = Some(StreamStats {
                             engine: "WebRTC".to_owned(),
                             codec: format!("{codec_label} / OpenMLS E2EE"),
@@ -417,9 +621,9 @@ impl ScreenSharing {
                             height: h,
                             fps,
                             target_kbps,
-                            sent_kbps: 0,
-                            keyframe_requests: 0,
-                            resent: 0,
+                            sent_kbps: prev.map_or(0, |s| s.sent_kbps),
+                            keyframe_requests: prev.map_or(0, |s| s.keyframe_requests),
+                            resent: prev.map_or(0, |s| s.resent),
                         });
                     }
                     vid_for_cb.capture_frame(&VideoFrame {
@@ -431,12 +635,26 @@ impl ScreenSharing {
                 });
 
                 let interval = Duration::from_millis((1000 / fps.max(1)).into());
+                let mut warned_no_frames = false;
                 while !stop_thread.load(Ordering::Relaxed) {
                     if permanent_err.load(Ordering::Acquire) {
                         tracing::warn!("screen share capture ended: selected screen or window closed");
                         break;
                     }
+                    #[cfg(windows)]
+                    win32_msg::pump_pending();
                     capturer.capture_frame();
+                    if !warned_no_frames
+                        && started.elapsed() >= Duration::from_secs(3)
+                        && frame_count.load(Ordering::Relaxed) == 0
+                    {
+                        warned_no_frames = true;
+                        tracing::warn!(
+                            temp_errors = temp_errors.load(Ordering::Relaxed),
+                            elapsed_ms = started.elapsed().as_millis(),
+                            "screen share produced 0 captured frames after 3s"
+                        );
+                    }
                     std::thread::sleep(interval);
                 }
             })
@@ -559,10 +777,7 @@ pub(crate) async fn call(
     let (announcement, started_by_us) = match existing_live {
         Some(ann) => (ann, false),
         None => {
-            let service = std::env::var("YAPFAST_CALL_RELAY")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| DEFAULT_CALL_SERVICE.to_owned());
+            let service = call_relay_override().unwrap_or_else(|| DEFAULT_CALL_SERVICE.to_owned());
             let ann =
                 CallAnnouncement::new_open(Some(&service), Some(room_title.clone()), now_unix_secs());
             runtime
@@ -578,8 +793,33 @@ pub(crate) async fn call(
         .clone()
         .ok_or_else(|| anyhow::anyhow!("Call announcement is missing identity-secret."))?;
 
+    let keying_gid = announcement
+        .strand
+        .as_deref()
+        .unwrap_or(&gid)
+        .to_owned();
+    if keying_gid != gid {
+        let valid_strand = runtime
+            .store_group(&keying_gid)
+            .map_err(|e| anyhow::anyhow!("{e}"))?
+            .is_some_and(|g| g.status == "active");
+        if !valid_strand {
+            tracing::warn!(
+                chat_gid = short_id(&gid),
+                strand_gid = short_id(&keying_gid),
+                "call announcement names an unknown or inactive coordinator strand"
+            );
+            bail!("This call is keyed to another coordinator strand that this client has not joined yet.");
+        }
+        tracing::info!(
+            chat_gid = short_id(&gid),
+            keying_gid = short_id(&keying_gid),
+            "using multi-coordinator strand exporter for call"
+        );
+    }
+
     let (mut current_epoch, exporter, mut member_pks) = runtime
-        .group_call_material(&gid)
+        .group_call_material(&keying_gid)
         .map_err(|e| anyhow::anyhow!("Could not read MLS call key exporter: {e}"))?;
 
     let frame_key = CallKeys::frame_key(&exporter, &announcement.call_id)
@@ -623,14 +863,28 @@ pub(crate) async fn call(
     let key_provider = KeyProvider::with_shared_key(kp_opts, frame_key.as_bytes().to_vec());
     key_provider.set_shared_key(frame_key.as_bytes().to_vec(), current_key_index);
 
+    // Match Staircase Android/Web (`adaptiveStream = false`, `dynacast = false`, dual PC)
+    // so livekit-rs never drops remote video tracks on single-PC MID races or stalls dynacast layers.
     let mut room_opts = RoomOptions::default();
     room_opts.encryption = Some(E2eeOptions {
         encryption_type: EncryptionType::Gcm,
         key_provider: key_provider.clone(),
     });
     room_opts.auto_subscribe = true;
-    room_opts.dynacast = true;
-    room_opts.single_peer_connection = true;
+    room_opts.adaptive_stream = false;
+    room_opts.dynacast = false;
+    room_opts.single_peer_connection = false;
+
+    tracing::info!(
+        chat_gid = short_id(&gid),
+        keying_gid = short_id(&keying_gid),
+        sfu_url = %grant.url,
+        epoch = current_epoch,
+        key_index = current_key_index,
+        started_by_us,
+        members = member_pks.len(),
+        "connecting to LiveKit SFU for Staircase call"
+    );
 
     let (lk_room, mut lk_events) = match Room::connect(&grant.url, &grant.token, room_opts).await {
         Ok(pair) => pair,
@@ -645,6 +899,12 @@ pub(crate) async fn call(
     };
 
     reassert_key_index(&lk_room, current_key_index);
+    tracing::info!(
+        remote_participants = lk_room.remote_participants().len(),
+        single_pc_active = lk_room.is_single_peer_connection_active(),
+        key_index = current_key_index,
+        "connected to LiveKit SFU"
+    );
 
     if let Some(id) = &state.microphone
         && let Err(error) = use_microphone(&audio, id)
@@ -707,6 +967,12 @@ pub(crate) async fn call(
     }
 
     let mut closed_remotely = false;
+    let call_clock = Instant::now();
+    let mut decrypt_watch = DecryptWatch::default();
+    let mut undecryptable_peers: HashSet<String> = HashSet::new();
+    let mut last_outbound_video_bytes: Option<(u64, Instant)> = None;
+    let mut health_tick = tokio::time::interval(Duration::from_secs(3));
+    health_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     let loop_result: Result<()> = async {
         loop {
@@ -757,7 +1023,7 @@ pub(crate) async fn call(
                 let id_str = lk_id.to_string();
                 let pseudo = CallKeys::pseudonym_of(&id_str);
                 let member_pk = pseudonym_map.get(pseudo).cloned();
-                let (user_name, person_key, avatar, problem) = match member_pk {
+                let (user_name, person_key, avatar, mut problem) = match member_pk {
                     Some(pk) => {
                         let name = member_display_name(&pk, &profiles);
                         let av = profiles
@@ -774,6 +1040,9 @@ pub(crate) async fn call(
                         Some("Pseudonym does not match any known group member.".to_owned()),
                     ),
                 };
+                if problem.is_none() && undecryptable_peers.contains(&id_str) {
+                    problem = Some("Cannot decrypt media from this participant (epoch or frame key mismatch).".to_owned());
+                }
 
                 let mut mic_muted = true;
                 let mut cam_active = false;
@@ -1006,23 +1275,66 @@ pub(crate) async fn call(
                 }
 
                 ev = lk_events.recv() => match ev {
-                    Some(RoomEvent::TrackSubscribed { track: RemoteTrack::Audio(track), .. }) => {
+                    Some(RoomEvent::ParticipantConnected(participant)) => {
+                        tracing::info!(
+                            peer = short_id(participant.identity().as_str()),
+                            "remote participant joined LiveKit room"
+                        );
+                    }
+                    Some(RoomEvent::ParticipantDisconnected(participant)) => {
+                        tracing::info!(
+                            peer = short_id(participant.identity().as_str()),
+                            "remote participant left LiveKit room"
+                        );
+                    }
+                    Some(RoomEvent::TrackPublished { publication, participant }) => {
+                        tracing::info!(
+                            peer = short_id(participant.identity().as_str()),
+                            sid = %publication.sid(),
+                            source = ?publication.source(),
+                            kind = ?publication.kind(),
+                            muted = publication.is_muted(),
+                            encrypted = ?publication.encryption_type(),
+                            "remote track published"
+                        );
+                    }
+                    Some(RoomEvent::TrackSubscribed { track: RemoteTrack::Audio(track), publication, participant }) => {
+                        tracing::info!(
+                            peer = short_id(participant.identity().as_str()),
+                            sid = %publication.sid(),
+                            encrypted = ?publication.encryption_type(),
+                            "subscribed to remote LiveKit audio track"
+                        );
                         if state.deafened {
                             track.disable();
                         }
                     }
                     Some(RoomEvent::TrackSubscribed { track: RemoteTrack::Video(track), publication, participant }) => {
+                        let sid = publication.sid();
                         match publication.source() {
                             TrackSource::Camera => {
-                                watching.subscribed(participant.identity().to_string(), false, &track);
+                                watching.subscribed(participant.identity().to_string(), false, &sid, &track);
                             }
                             TrackSource::Screenshare => {
-                                watching.subscribed(participant.identity().to_string(), true, &track);
+                                watching.subscribed(participant.identity().to_string(), true, &sid, &track);
                             }
-                            _ => {}
+                            other => {
+                                tracing::debug!(
+                                    peer = short_id(participant.identity().as_str()),
+                                    sid = %sid,
+                                    ?other,
+                                    "ignoring video track with unhandled source"
+                                );
+                            }
                         }
                     }
                     Some(RoomEvent::TrackUnsubscribed { publication, participant, .. }) => {
+                        tracing::info!(
+                            peer = short_id(participant.identity().as_str()),
+                            sid = %publication.sid(),
+                            source = ?publication.source(),
+                            "unsubscribed from remote LiveKit track"
+                        );
                         match publication.source() {
                             TrackSource::Camera => {
                                 watching.unsubscribed(participant.identity().as_str(), false);
@@ -1036,58 +1348,126 @@ pub(crate) async fn call(
                             _ => {}
                         }
                     }
+                    Some(RoomEvent::TrackSubscriptionFailed { participant, track_sid, error }) => {
+                        tracing::warn!(
+                            peer = short_id(participant.identity().as_str()),
+                            sid = %track_sid,
+                            %error,
+                            "LiveKit track subscription failed"
+                        );
+                    }
+                    Some(RoomEvent::TrackMuted { participant, publication }) => {
+                        tracing::debug!(
+                            peer = short_id(participant.identity().as_str()),
+                            sid = %publication.sid(),
+                            source = ?publication.source(),
+                            "LiveKit track muted"
+                        );
+                    }
+                    Some(RoomEvent::TrackUnmuted { participant, publication }) => {
+                        tracing::debug!(
+                            peer = short_id(participant.identity().as_str()),
+                            sid = %publication.sid(),
+                            source = ?publication.source(),
+                            "LiveKit track unmuted"
+                        );
+                    }
+                    Some(RoomEvent::E2eeStateChanged { participant, state: e2ee_state }) => {
+                        let id_str = participant.identity().to_string();
+                        tracing::info!(
+                            peer = short_id(&id_str),
+                            ?e2ee_state,
+                            "LiveKit E2EE frame cryptor state changed"
+                        );
+                        if !matches!(
+                            e2ee_state,
+                            EncryptionState::Ok | EncryptionState::New | EncryptionState::KeyRatcheted
+                        ) && id_str != own_identity
+                        {
+                            decrypt_watch.failed(&id_str, call_clock.elapsed().as_millis() as u64);
+                        }
+                    }
                     Some(RoomEvent::ActiveSpeakersChanged { speakers }) => {
                         speaking_identities = speakers.into_iter().map(|p| p.identity().to_string()).collect();
                     }
                     Some(RoomEvent::Reconnecting) => {
+                        tracing::warn!("LiveKit room reconnecting");
                         state.phase = Phase::Reconnecting;
                         reconnect_deadline.get_or_insert(Instant::now() + Duration::from_secs(30));
                     }
                     Some(RoomEvent::Reconnected) => {
+                        tracing::info!(key_index = current_key_index, "LiveKit room reconnected");
                         state.phase = Phase::Connected;
                         reconnect_deadline = None;
                         reassert_key_index(&lk_room, current_key_index);
                     }
-                    Some(RoomEvent::LocalTrackRepublished { .. }) => {
+                    Some(RoomEvent::LocalTrackPublished { publication, .. }) => {
                         reassert_key_index(&lk_room, current_key_index);
+                        tracing::info!(
+                            sid = %publication.sid(),
+                            source = ?publication.source(),
+                            key_index = current_key_index,
+                            "local LiveKit track published; asserted E2EE key index"
+                        );
                     }
-                    Some(RoomEvent::Disconnected { .. }) | None => {
+                    Some(RoomEvent::LocalTrackRepublished { publication, .. }) => {
+                        reassert_key_index(&lk_room, current_key_index);
+                        tracing::info!(
+                            sid = %publication.sid(),
+                            source = ?publication.source(),
+                            key_index = current_key_index,
+                            "local LiveKit track republished; asserted E2EE key index"
+                        );
+                    }
+                    Some(RoomEvent::Disconnected { reason }) => {
+                        tracing::warn!(?reason, "LiveKit room disconnected");
+                        bail!("Call disconnected from LiveKit SFU ({reason:?}).");
+                    }
+                    None => {
+                        tracing::warn!("LiveKit room event stream closed");
                         bail!("Call disconnected from LiveKit SFU.");
                     }
                     _ => {}
                 },
 
                 rt_ev = rt_events.recv() => match rt_ev {
-                    Ok(RuntimeEvent::GroupUpdated { gid: ev_gid }) if ev_gid == gid => {
-                        match runtime.group_call_material(&gid) {
-                            Ok((new_epoch, new_exporter, new_members)) => {
-                                let added_members = new_members.len() > member_pks.len();
-                                for (k, v) in CallKeys::pseudonym_map(&identity_secret, &new_members) {
-                                    pseudonym_map.insert(k, v);
-                                }
-                                member_pks = new_members;
-                                if new_epoch != current_epoch {
-                                    current_epoch = new_epoch;
-                                    if let Some(new_fk) = CallKeys::frame_key(&new_exporter, &announcement.call_id) {
-                                        current_key_index = CallKeys::key_index(new_epoch);
-                                        key_provider.set_shared_key(new_fk.as_bytes().to_vec(), current_key_index);
-                                        reassert_key_index(&lk_room, current_key_index);
+                    Ok(RuntimeEvent::GroupUpdated { gid: ev_gid }) if ev_gid == keying_gid || ev_gid == gid => {
+                        if ev_gid == keying_gid {
+                            match runtime.group_call_material(&keying_gid) {
+                                Ok((new_epoch, new_exporter, new_members)) => {
+                                    let added_members = new_members.len() > member_pks.len();
+                                    for (k, v) in CallKeys::pseudonym_map(&identity_secret, &new_members) {
+                                        pseudonym_map.insert(k, v);
                                     }
-                                    if let Ok(mut ls) = link_state.write() {
-                                        ls.privacy_code = Some(CallKeys::privacy_code(
-                                            &new_exporter,
-                                            &announcement.call_id,
-                                            new_epoch,
-                                        ));
+                                    member_pks = new_members;
+                                    if new_epoch != current_epoch {
+                                        current_epoch = new_epoch;
+                                        if let Some(new_fk) = CallKeys::frame_key(&new_exporter, &announcement.call_id) {
+                                            current_key_index = CallKeys::key_index(new_epoch);
+                                            key_provider.set_shared_key(new_fk.as_bytes().to_vec(), current_key_index);
+                                            reassert_key_index(&lk_room, current_key_index);
+                                            tracing::info!(
+                                                epoch = current_epoch,
+                                                key_index = current_key_index,
+                                                "rotated Staircase LiveKit E2EE frame key on MLS commit"
+                                            );
+                                        }
+                                        if let Ok(mut ls) = link_state.write() {
+                                            ls.privacy_code = Some(CallKeys::privacy_code(
+                                                &new_exporter,
+                                                &announcement.call_id,
+                                                new_epoch,
+                                            ));
+                                        }
+                                    }
+                                    // Per `docs/calls.md` Section 7: starter re-announces open call when members are added mid-call.
+                                    if started_by_us && added_members {
+                                        let _ = runtime.send_call_announcement(&gid, &announcement).await;
                                     }
                                 }
-                                // Per `docs/calls.md` Section 7: starter re-announces open call when members are added mid-call.
-                                if started_by_us && added_members {
-                                    let _ = runtime.send_call_announcement(&gid, &announcement).await;
+                                Err(_) => {
+                                    bail!("Left call because group membership is no longer active.");
                                 }
-                            }
-                            Err(_) => {
-                                bail!("Left call because group membership is no longer active.");
                             }
                         }
                     }
@@ -1105,6 +1485,22 @@ pub(crate) async fn call(
                     }
                     _ => {}
                 },
+
+                _ = health_tick.tick() => {
+                    let now_ms = call_clock.elapsed().as_millis() as u64;
+                    sample_call_health(
+                        &lk_room,
+                        current_epoch,
+                        current_key_index,
+                        now_ms,
+                        &mut decrypt_watch,
+                        &mut undecryptable_peers,
+                        &mut last_outbound_video_bytes,
+                        &link_state,
+                        &mut state.link_quality,
+                    )
+                    .await;
+                }
 
                 () = crate::push_to_talk::changed(&mut talk) => {}
                 Ok(()) = volumes.changed() => {}
@@ -1155,6 +1551,188 @@ async fn reconnect_timeout(deadline: Option<Instant>) {
     match deadline {
         Some(deadline) => tokio::time::sleep_until(deadline).await,
         None => std::future::pending().await,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn sample_call_health(
+    room: &Room,
+    epoch: u64,
+    key_index: i32,
+    now_ms: u64,
+    decrypt_watch: &mut DecryptWatch,
+    undecryptable_peers: &mut HashSet<String>,
+    last_outbound_video_bytes: &mut Option<(u64, Instant)>,
+    link_state: &Arc<RwLock<LinkStats>>,
+    link_quality: &mut Quality,
+) {
+    let mut audio_readings = Vec::new();
+    let mut video_readings = Vec::new();
+    let mut present = HashSet::new();
+
+    for (lk_id, remote) in room.remote_participants() {
+        let id_str = lk_id.to_string();
+        present.insert(id_str.clone());
+        for pub_track in remote.track_publications().values() {
+            let Some(track) = pub_track.track() else {
+                continue;
+            };
+            let Ok(stats) = track.get_stats().await else {
+                continue;
+            };
+            for stat in stats {
+                let RtcStats::InboundRtp(inbound) = stat else {
+                    continue;
+                };
+                match inbound.stream.kind.as_str() {
+                    "audio" => audio_readings.push(AudioCounters {
+                        participant: id_str.clone(),
+                        track: pub_track.sid().to_string(),
+                        packets: inbound.received.packets_received,
+                        emitted: inbound.inbound.jitter_buffer_emitted_count,
+                    }),
+                    "video" => {
+                        if inbound.received.packets_received > 20
+                            && inbound.inbound.frames_decoded == 0
+                        {
+                            tracing::warn!(
+                                peer = short_id(&id_str),
+                                sid = %pub_track.sid(),
+                                packets_received = inbound.received.packets_received,
+                                frames_received = inbound.inbound.frames_received,
+                                frames_decoded = inbound.inbound.frames_decoded,
+                                frames_dropped = inbound.inbound.frames_dropped,
+                                pli_count = inbound.inbound.pli_count,
+                                epoch,
+                                key_index,
+                                "remote video receiving encrypted packets with 0 decoded frames"
+                            );
+                        }
+                        video_readings.push(VideoCounters {
+                            participant: id_str.clone(),
+                            track: pub_track.sid().to_string(),
+                            packets: inbound.received.packets_received,
+                            frames_decoded: u64::from(inbound.inbound.frames_decoded),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    decrypt_watch.retain(&present);
+    decrypt_watch.audio(&audio_readings, now_ms);
+    decrypt_watch.video(&video_readings, now_ms);
+    let next_undecryptable = decrypt_watch.undecryptable(now_ms);
+    if next_undecryptable != *undecryptable_peers {
+        let summary: Vec<&str> = next_undecryptable.iter().map(|s| short_id(s)).collect();
+        tracing::warn!(
+            peers = ?summary,
+            epoch,
+            key_index,
+            "LiveKit E2EE undecryptable peer set changed"
+        );
+        *undecryptable_peers = next_undecryptable;
+    }
+
+    let mut total_screen_bytes = 0u64;
+    let mut total_screen_kfr = 0u64;
+    let mut total_screen_resent = 0u64;
+    let mut screen_frames_sent = 0u64;
+    let mut rtt_ms: Option<u16> = None;
+    let mut frac_loss: Option<f32> = None;
+
+    for pub_track in room.local_participant().track_publications().values() {
+        let Some(track) = pub_track.track() else {
+            continue;
+        };
+        let Ok(stats) = track.get_stats().await else {
+            continue;
+        };
+        let is_screen = pub_track.source() == TrackSource::Screenshare;
+        for stat in stats {
+            match stat {
+                RtcStats::OutboundRtp(out) if is_screen => {
+                    total_screen_bytes = total_screen_bytes.saturating_add(out.sent.bytes_sent);
+                    total_screen_kfr = total_screen_kfr
+                        .saturating_add(u64::from(out.outbound.pli_count))
+                        .saturating_add(u64::from(out.outbound.fir_count));
+                    total_screen_resent =
+                        total_screen_resent.saturating_add(out.outbound.retransmitted_packets_sent);
+                    screen_frames_sent =
+                        screen_frames_sent.saturating_add(u64::from(out.outbound.frames_sent));
+                }
+                RtcStats::RemoteInboundRtp(rin) => {
+                    if rin.remote_inbound.round_trip_time > 0.0 {
+                        rtt_ms = Some((rin.remote_inbound.round_trip_time * 1000.0).round() as u16);
+                    }
+                    if rin.remote_inbound.fraction_lost >= 0.0 {
+                        frac_loss = Some((rin.remote_inbound.fraction_lost * 100.0) as f32);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let now = Instant::now();
+    let sent_kbps = if total_screen_bytes > 0 {
+        let kbps = if let Some((prev_bytes, prev_at)) = *last_outbound_video_bytes {
+            let dt = now.saturating_duration_since(prev_at).as_secs_f64();
+            if dt > 0.25 && total_screen_bytes >= prev_bytes {
+                (((total_screen_bytes - prev_bytes) as f64 * 8.0) / (dt * 1000.0)).round() as u32
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        *last_outbound_video_bytes = Some((total_screen_bytes, now));
+        Some(kbps)
+    } else {
+        *last_outbound_video_bytes = None;
+        None
+    };
+
+    if let Ok(mut ls) = link_state.write() {
+        if let Some(rtt) = rtt_ms {
+            ls.pings.push(rtt);
+            if ls.pings.len() > 40 {
+                let excess = ls.pings.len() - 40;
+                ls.pings.drain(..excess);
+            }
+        }
+        if let Some(loss) = frac_loss {
+            ls.loss = Some(loss);
+        }
+        if let Some(stream) = ls.stream.as_mut() {
+            if let Some(kbps) = sent_kbps {
+                stream.sent_kbps = kbps;
+            }
+            stream.keyframe_requests = total_screen_kfr;
+            stream.resent = total_screen_resent;
+        }
+    }
+    let ping = rtt_ms.or_else(|| link_state.read().ok().and_then(|ls| ls.pings.last().copied()));
+    let loss = frac_loss.or_else(|| link_state.read().ok().and_then(|ls| ls.loss));
+    let q = Quality::of(ping, loss);
+    if q != Quality::Unknown {
+        *link_quality = q;
+    }
+    if sent_kbps.is_some() || !video_readings.is_empty() {
+        tracing::debug!(
+            epoch,
+            key_index,
+            screen_frames_sent,
+            sent_kbps = sent_kbps.unwrap_or(0),
+            keyframe_requests = total_screen_kfr,
+            resent = total_screen_resent,
+            remote_video_tracks = video_readings.len(),
+            remote_audio_tracks = audio_readings.len(),
+            rtt_ms,
+            "LiveKit call media health sample"
+        );
     }
 }
 
@@ -1314,5 +1892,30 @@ fn member_display_name(
         npub
     } else {
         format!("{}…{}", &npub[..10], &npub[npub.len() - 6..])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_id;
+    use webrtc_sys::rtc_error::ffi::{RtcError, RtcErrorDetailType, RtcErrorType};
+
+    #[test]
+    fn webrtc_rtc_error_plain_text_never_panics() {
+        for raw in ["SetRemoteDescription failed", "not-hex-0123456789abcdef", ""] {
+            // SAFETY: testing our non-panicking fallback when WebRTC throws plain text.
+            let err = unsafe { RtcError::from(raw) };
+            assert_eq!(err.error_type, RtcErrorType::InternalError);
+            assert_eq!(err.error_detail, RtcErrorDetailType::None);
+            assert!(!err.has_sctp_cause_code);
+            assert_eq!(err.sctp_cause_code, 0);
+            assert_eq!(err.message, raw);
+        }
+    }
+
+    #[test]
+    fn short_id_caps_log_identifiers() {
+        assert_eq!(short_id("0123456789abcdef"), "01234567");
+        assert_eq!(short_id("abc"), "abc");
     }
 }
