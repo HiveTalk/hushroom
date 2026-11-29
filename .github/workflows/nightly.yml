@@ -196,6 +196,11 @@ jobs:
           EOF
           codesign --force --deep --sign - Umbra.app
           tar -czf "dist/Umbra-${ver}-macos-arm64.tar.gz" Umbra.app
+          rm -rf dmg-stage
+          mkdir dmg-stage
+          cp -R Umbra.app dmg-stage/
+          ln -s /Applications dmg-stage/Applications
+          hdiutil create -volname "Umbra ${ver}" -srcfolder dmg-stage -ov -format UDZO "dist/Umbra-${ver}-macos-arm64.dmg"
 
       - name: Package Windows ZIP and Inno Setup installer
         if: runner.os == 'Windows'

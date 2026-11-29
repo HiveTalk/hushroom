@@ -12,8 +12,14 @@ def anchor(heading):
     return re.sub(r'[^\w\- ]', '', heading.strip().lower()).replace(' ', '-')
 
 
-documents = [ROOT / name for name in ('README.md', 'CLAUDE.md', 'CONTRIBUTING.md')]
-documents += sorted((ROOT / 'docs').rglob('*.md'))
+IGNORED_DOC_DIRS = {'specs', 'archive', 'experiments'}
+
+documents = [ROOT / name for name in ('README.md', 'AGENTS.md', 'CONTRIBUTING.md')]
+documents += [
+    doc
+    for doc in sorted((ROOT / 'docs').rglob('*.md'))
+    if doc.relative_to(ROOT / 'docs').parts[0] not in IGNORED_DOC_DIRS
+]
 broken = []
 for document in documents:
     if not document.exists():

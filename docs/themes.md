@@ -1,3 +1,5 @@
+> **Stale:** this documents the retired Slint interface. Umbra's UI is now GPUI; see [architecture](architecture.md).
+
 # Themes
 
 Settings → Appearance shows the window in one of the themes Yapfast comes with,

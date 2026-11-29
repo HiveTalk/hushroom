@@ -1086,6 +1086,7 @@ fn peer_avatar_url_resolves_across_member_account_messages_contacts_and_dm() {
 }
 
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "gpui_macos::MacPlatform requires AppKit's OS main thread, which libtest worker threads aren't")]
 fn chess_umbra_room_mode_defers_wire_emit_without_double_lease_panic() {
     use std::sync::{Arc, Mutex};
     use chess_core::ChessWireMessage;
