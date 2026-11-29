@@ -13,6 +13,7 @@ __pycache__/
 # them into new worktrees.
 /docs/archive/
 /docs/experiments/
+/docs/specs/
 /docs/measurements/*
 !/docs/measurements/README.md
 /experiments/

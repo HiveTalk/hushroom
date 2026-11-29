@@ -274,7 +274,7 @@ dependencies = [
 [[package]]
 name = "anthos-base"
 version = "0.0.1"
-source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
+source = "git+https://github.com/TekkadanPlays/anthos.git#c1af1a77849112f11f6d945229e3a481a76f2709"
 dependencies = [
  "anthos-core",
  "anthos-icons",
@@ -290,7 +290,7 @@ dependencies = [
 [[package]]
 name = "anthos-buffer"
 version = "0.0.1"
-source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
+source = "git+https://github.com/TekkadanPlays/anthos.git#c1af1a77849112f11f6d945229e3a481a76f2709"
 dependencies = [
  "anthos-contracts",
  "clock",
@@ -303,7 +303,7 @@ dependencies = [
 [[package]]
 name = "anthos-charts"
 version = "0.0.1"
-source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
+source = "git+https://github.com/TekkadanPlays/anthos.git#c1af1a77849112f11f6d945229e3a481a76f2709"
 dependencies = [
  "anthos-core",
  "anthos-primitives",
@@ -313,7 +313,7 @@ dependencies = [
 [[package]]
 name = "anthos-chess"
 version = "0.1.0"
-source = "git+https://github.com/TekkadanPlays/chess.git#29481613c8e32d83a0f593d5d7245571e90a24dd"
+source = "git+https://github.com/TekkadanPlays/chess.git#fa326cf3506389acde546ad407ea51b803b43093"
 dependencies = [
  "anthos-core",
  "anthos-icons",
@@ -330,7 +330,7 @@ dependencies = [
 [[package]]
 name = "anthos-contracts"
 version = "0.0.1"
-source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
+source = "git+https://github.com/TekkadanPlays/anthos.git#c1af1a77849112f11f6d945229e3a481a76f2709"
 dependencies = [
  "anthos-graph",
  "serde",
@@ -340,7 +340,7 @@ dependencies = [
 [[package]]
 name = "anthos-core"
 version = "0.0.1"
-source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
+source = "git+https://github.com/TekkadanPlays/anthos.git#c1af1a77849112f11f6d945229e3a481a76f2709"
 dependencies = [
  "gpui",
  "refineable",
@@ -351,7 +351,7 @@ dependencies = [
 [[package]]
 name = "anthos-graph"
 version = "0.0.1"
-source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
+source = "git+https://github.com/TekkadanPlays/anthos.git#c1af1a77849112f11f6d945229e3a481a76f2709"
 dependencies = [
  "web-time",
 ]
@@ -359,7 +359,7 @@ dependencies = [
 [[package]]
 name = "anthos-icons"
 version = "0.0.1"
-source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
+source = "git+https://github.com/TekkadanPlays/anthos.git#c1af1a77849112f11f6d945229e3a481a76f2709"
 dependencies = [
  "anthos-core",
  "gpui",
@@ -368,7 +368,7 @@ dependencies = [
 [[package]]
 name = "anthos-kit"
 version = "0.0.1"
-source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
+source = "git+https://github.com/TekkadanPlays/anthos.git#c1af1a77849112f11f6d945229e3a481a76f2709"
 dependencies = [
  "anthos-base",
  "anthos-core",
@@ -386,7 +386,7 @@ dependencies = [
 [[package]]
 name = "anthos-primitives"
 version = "0.0.1"
-source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
+source = "git+https://github.com/TekkadanPlays/anthos.git#c1af1a77849112f11f6d945229e3a481a76f2709"
 dependencies = [
  "anthos-core",
  "gpui",
@@ -395,7 +395,7 @@ dependencies = [
 [[package]]
 name = "anthos-scroll"
 version = "0.0.1"
-source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
+source = "git+https://github.com/TekkadanPlays/anthos.git#c1af1a77849112f11f6d945229e3a481a76f2709"
 dependencies = [
  "anthos-core",
  "gpui",
@@ -404,7 +404,7 @@ dependencies = [
 [[package]]
 name = "anthos-syntax"
 version = "0.0.1"
-source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
+source = "git+https://github.com/TekkadanPlays/anthos.git#c1af1a77849112f11f6d945229e3a481a76f2709"
 dependencies = [
  "anthos-buffer",
  "anthos-core",
@@ -415,7 +415,7 @@ dependencies = [
 [[package]]
 name = "anthos-text"
 version = "0.0.1"
-source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
+source = "git+https://github.com/TekkadanPlays/anthos.git#c1af1a77849112f11f6d945229e3a481a76f2709"
 dependencies = [
  "anthos-buffer",
  "anthos-core",
@@ -430,7 +430,7 @@ dependencies = [
 [[package]]
 name = "anthos-ui"
 version = "0.0.1"
-source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
+source = "git+https://github.com/TekkadanPlays/anthos.git#c1af1a77849112f11f6d945229e3a481a76f2709"
 dependencies = [
  "anthos-base",
  "anthos-charts",
@@ -447,7 +447,7 @@ dependencies = [
 [[package]]
 name = "anthos-ui-ai"
 version = "0.0.1"
-source = "git+https://github.com/TekkadanPlays/anthos.git#e97f3d7994750a4b5a86115c3fedde260ad6977c"
+source = "git+https://github.com/TekkadanPlays/anthos.git#c1af1a77849112f11f6d945229e3a481a76f2709"
 dependencies = [
  "anthos-core",
  "anthos-icons",
@@ -1389,7 +1389,7 @@ dependencies = [
 [[package]]
 name = "chess-core"
 version = "0.1.0"
-source = "git+https://github.com/TekkadanPlays/chess.git#29481613c8e32d83a0f593d5d7245571e90a24dd"
+source = "git+https://github.com/TekkadanPlays/chess.git#fa326cf3506389acde546ad407ea51b803b43093"
 dependencies = [
  "cozy-chess",
  "serde",

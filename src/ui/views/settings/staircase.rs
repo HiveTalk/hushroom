@@ -211,10 +211,10 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
                         .flex_col()
                         .gap_2p5()
                         .child(labeled_field(
-                            "Coordinator npub or hex pubkey",
+                            "Coordinator cordn1 / nprofile1 / npub1 / URL",
                             Input::new("set-coord-pk")
                                 .state(&pk_in)
-                                .placeholder("npub1..."),
+                                .placeholder("cordn1…, nprofile1…, npub1…, or invite URL"),
                             &p,
                         ))
                         .child(
@@ -244,17 +244,32 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
                         .icon(Lucide::Plus)
                         .on_click(move |_, _, cx| {
                             st_add.update(cx, |st, cx| {
-                                let pubkey =
+                                let raw_input =
                                     st.add_coord_pubkey_input.read(cx).content.trim().to_owned();
-                                let label =
+                                let manual_label =
                                     st.add_coord_label_input.read(cx).content.trim().to_owned();
                                 let relay =
                                     st.add_coord_relay_input.read(cx).content.trim().to_owned();
-                                if pubkey.is_empty() {
-                                    toast_error("Enter coordinator pubkey", None::<&str>, cx);
+                                let Some((pubkey, mut relays, parsed_label)) =
+                                    umbra_core::umbra_staircase::links::parse_coordinator_target(
+                                        &raw_input,
+                                    )
+                                else {
+                                    toast_error(
+                                        "Enter valid cordn1, nprofile1, npub1, hex, or invite URL",
+                                        None::<&str>,
+                                        cx,
+                                    );
                                     return;
+                                };
+                                if !relay.is_empty() && !relays.iter().any(|r| r == &relay) {
+                                    relays.push(relay);
                                 }
-                                let relays = if relay.is_empty() { vec![] } else { vec![relay] };
+                                let label = if manual_label.is_empty() {
+                                    parsed_label.unwrap_or_default()
+                                } else {
+                                    manual_label
+                                };
                                 st.staircase_cmd(
                                     StaircaseCommand::AddCoordinator {
                                         pubkey,

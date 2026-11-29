@@ -98,6 +98,8 @@ const KNOWN_HOSTS: &[&str] = &[
     "cordn.relay.tools",
     "staircase.chat",
     "www.staircase.chat",
+    "mycelium.social",
+    "www.mycelium.social",
 ];
 
 fn is_known_host(host: &str) -> bool {
@@ -912,8 +914,8 @@ pub fn parse_user_target(input: &str) -> Option<(String, Vec<String>)> {
     }
 }
 
-/// Parses a coordinator target (`npub1`, `nprofile1`, `nostr:...`, `64-hex`, or
-/// `/chat/coordinators?c=...` URL) into `(pubkey_hex, relay_hints, optional_label)`.
+/// Parses a coordinator target (`cordn1`, `npub1`, `nprofile1`, `nostr:...`, `64-hex`,
+/// `/#cordn1...?m=...`, or `/#/chat/coordinators?c=...` URL) into `(pubkey_hex, relay_hints, optional_label)`.
 pub fn parse_coordinator_target(input: &str) -> Option<(String, Vec<String>, Option<String>)> {
     if let Some((pk, rels)) = parse_pubkey_or_nprofile(input) {
         return Some((pk, rels, None));
@@ -925,6 +927,18 @@ pub fn parse_coordinator_target(input: &str) -> Option<(String, Vec<String>, Opt
             label,
             ..
         } => Some((pubkey, relays, label)),
+        CordnLink::Group {
+            reference,
+            metadata,
+            ..
+        } => {
+            let pk = reference.coordinator_pubkey?;
+            Some((pk, reference.relays, metadata.and_then(|m| m.name)))
+        }
+        CordnLink::Profile {
+            coordinator: Some(coord),
+            ..
+        } => Some((coord.pubkey, coord.relays, None)),
         CordnLink::Identity { pubkey, relays } => Some((pubkey, relays, None)),
         _ => None,
     }
@@ -1059,5 +1073,29 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(parse(&cs).link, Some(CordnLink::Connection { .. })));
+    }
+
+    #[test]
+    fn parses_cordn1_and_mycelium_coordinator_inputs() {
+        let (pk1, rel1, lbl1) = parse_coordinator_target(CORDN1_FULL).unwrap();
+        assert_eq!(pk1, COORD);
+        assert!(!rel1.is_empty());
+        assert!(lbl1.is_none());
+
+        let myc_group = format!("https://mycelium.social/#{CORDN1_FULL}?m={META}");
+        let (pk2, rel2, lbl2) = parse_coordinator_target(&myc_group).unwrap();
+        assert_eq!(pk2, COORD);
+        assert!(!rel2.is_empty());
+        assert_eq!(lbl2.as_deref(), Some("Cordn"));
+
+        let myc_coord = format!(
+            "https://mycelium.social/#/chat/coordinators?c={NPROFILE_COORD}&label=Mycelium"
+        );
+        let (pk3, rel3, lbl3) = parse_coordinator_target(&myc_coord).unwrap();
+        assert_eq!(pk3, COORD);
+        assert!(!rel3.is_empty());
+        assert_eq!(lbl3.as_deref(), Some("Mycelium"));
+
+        assert!(parse_coordinator_target(CORDN1_BARE).is_none());
     }
 }
