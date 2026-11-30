@@ -27,7 +27,7 @@ use umbra_core::{
 use crate::ui::{
     store::{UmbraStore, lookup_room_invite_link},
     theme::UmbraPalette,
-    views::common::{attach_tooltip, icon_btn, popover_icon_trigger, render_avatar},
+    views::common::{attach_tooltip, icon_btn, invite_copy_label, popover_icon_trigger, render_avatar},
 };
 
 #[derive(Clone)]
@@ -79,7 +79,39 @@ pub fn render_header(
             .as_ref()
             .filter(|r| r.direct)
             .and_then(|r| r.avatar.as_deref());
-        let (header_peers, total_peer_count): (Vec<HeaderPeer>, usize) = match s.app.state.members.as_ref() {
+        // When a call is live in the viewed room, the avatar stack shows who
+        // is actually in the call rather than the room's member list — the
+        // participants are resolved identities (name, pubkey, avatar) even
+        // though the media layer is pseudonymous.
+        let call_room_active = {
+            let v = &s.app.state.voice;
+            v.active()
+                && !v.participants.is_empty()
+                && room_opt
+                    .as_ref()
+                    .is_some_and(|r| v.room.as_deref() == Some(r.id.as_str()))
+        };
+        let (header_peers, total_peer_count): (Vec<HeaderPeer>, usize) = if call_room_active {
+            let v = &s.app.state.voice;
+            (
+                v.participants
+                    .iter()
+                    .take(4)
+                    .map(|pt| HeaderPeer {
+                        id: pt.person.clone(),
+                        name: pt.user.clone(),
+                        avatar_img: s.resolve_peer_avatar_image(
+                            &pt.person,
+                            pt.avatar.as_deref(),
+                            dm_avatar,
+                        ),
+                        presence: Some(umbra_core::chat::Presence::Online),
+                    })
+                    .collect(),
+                v.participants.len(),
+            )
+        } else {
+            match s.app.state.members.as_ref() {
             Some(Ok(list)) if !list.is_empty() => (
                 list.iter()
                     .take(4)
@@ -116,6 +148,7 @@ pub fn render_header(
                     )
                 })
                 .unwrap_or_default(),
+            }
         };
         let topic_text = room_opt
             .as_ref()
@@ -188,6 +221,11 @@ pub fn render_header(
             s.invite_contacts_scroll.clone(),
         )
     };
+
+    let invite_label = invite_copy_label(
+        store.read(cx).layout.invite_link_style,
+        &store.read(cx).layout.invite_link_custom.clone(),
+    );
 
     let mut wrapper = div().w_full().min_w_0().flex().flex_col().flex_shrink_0();
 
@@ -542,7 +580,7 @@ pub fn render_header(
                                     .text_size(px(11.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.secondary)
-                                    .child("Or Share Staircase Invite Link"),
+                                    .child("Or Share an Invite Link"),
                             )
                             .when(current_group_link.is_some(), |d| {
                                 let st_qr = store.clone();
@@ -604,7 +642,7 @@ pub fn render_header(
                             .items_center()
                             .gap_1p5()
                             .child(
-                                Button::new("inv-copy-web-link", "Copy Invite Link")
+                                Button::new("inv-copy-web-link", invite_label.clone())
                                     .size(ButtonSize::Xs)
                                     .variant(ButtonVariant::Secondary)
                                     .icon(Lucide::Link)
@@ -898,7 +936,7 @@ pub fn render_header(
                     if in_call_here {
                         "Leave Voice / Video Call"
                     } else {
-                        "Start or Join Voice Call (LiveKit E2EE)"
+                        "Start or Join Voice Call (Hushwire LiveKit E2EE)"
                     },
                     in_call_here,
                     Side::Bottom,
@@ -928,7 +966,7 @@ pub fn render_header(
                     } else if in_call_here {
                         "Turn On Camera"
                     } else {
-                        "Start or Join Video Call (LiveKit E2EE)"
+                        "Start or Join Video Call (Hushwire LiveKit E2EE)"
                     },
                     cam_active,
                     Side::Bottom,
@@ -1025,7 +1063,7 @@ pub fn render_header(
                 d.child(icon_btn(
                     "hdr-share-link-btn",
                     Lucide::Link,
-                    "Copy Group Invite Link",
+                    &invite_label,
                     false,
                     Side::Bottom,
                     &p,
@@ -1117,7 +1155,7 @@ pub fn render_header(
                 let rid_sh = rid_share.clone();
                 d.child(
                     menu.item(
-                        DropdownMenuItem::new("Copy Group Invite Link")
+                        DropdownMenuItem::new(invite_label.clone())
                             .icon(Lucide::Link)
                             .on_click(move |_, cx| {
                                 st_sh.update(cx, |st, cx| {

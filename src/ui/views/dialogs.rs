@@ -25,7 +25,7 @@ use crate::ui::{
     theme::UmbraPalette,
     views::{
         call_stage,
-        common::{SegmentedTab, copy_with_toast, render_avatar, segmented_tabs, short_id},
+        common::{invite_copy_label, SegmentedTab, copy_with_toast, render_avatar, segmented_tabs, short_id},
     },
 };
 
@@ -527,7 +527,7 @@ pub fn render_dialogs(
                     .gap_2()
                     .child(
                         div().flex_1().child(
-                            Button::new("sec-modal-copy-link", "Copy Staircase Invite Link")
+                            Button::new("sec-modal-copy-link", invite_copy_label(store.read(cx).layout.invite_link_style, &store.read(cx).layout.invite_link_custom))
                                 .size(ButtonSize::Sm)
                                 .variant(ButtonVariant::Default)
                                 .icon(Lucide::Link)
@@ -573,6 +573,9 @@ pub fn render_dialogs(
         let cg_name = s.create_group_name_input.clone();
         let cg_topic = s.create_group_topic_input.clone();
         let dm_pk = s.new_dm_pubkey_input.clone();
+        let dm_scroll = s.dm_contacts_scroll.clone();
+        let dm_target_now = s.new_dm_pubkey_input.read(cx).content.trim().to_owned();
+        let dm_pictures = s.app.state.pictures.clone();
         let ac_pk = s.add_coord_pubkey_input.clone();
         let ac_label = s.add_coord_label_input.clone();
         let ac_relay = s.add_coord_relay_input.clone();
@@ -583,6 +586,13 @@ pub fn render_dialogs(
             .staircase
             .as_ref()
             .map(|sc| sc.contacts.clone())
+            .unwrap_or_default();
+        let coordinators = s
+            .app
+            .state
+            .staircase
+            .as_ref()
+            .map(|sc| sc.coordinators.clone())
             .unwrap_or_default();
 
         let body: gpui::AnyElement = match jtab {
@@ -596,7 +606,7 @@ pub fn render_dialogs(
                     div()
                         .text_xs()
                         .text_color(p.muted)
-                        .child("Paste a cordn1... or https://staircase.chat/... invite link to request entry."),
+                        .child("Paste a cordn1... invite code or web invite link to request entry."),
                 )
                 .child(
                     Input::new("dlg-join-link")
@@ -618,7 +628,7 @@ pub fn render_dialogs(
                         div()
                             .text_xs()
                             .text_color(p.muted)
-                            .child("Create a new MLS encrypted group channel on your default Staircase coordinator."),
+                            .child("Create a new MLS encrypted group channel on your default Cordn coordinator."),
                     )
                     .child(segmented_tabs(
                         "create-group-type-tabs",
@@ -652,6 +662,16 @@ pub fn render_dialogs(
                             .state(&cg_topic)
                             .placeholder("Optional topic or description"),
                     )
+                    .child(coordinator_disclosure(
+                        "cg",
+                        s.create_group_show_advanced,
+                        s.create_group_coordinator.as_deref(),
+                        &coordinators,
+                        store,
+                        &p,
+                        |st: &mut UmbraStore, v: Option<String>| st.create_group_coordinator = v,
+                        |st: &mut UmbraStore, v: bool| st.create_group_show_advanced = v,
+                    ))
                     .into_any_element()
             }
 
@@ -665,7 +685,7 @@ pub fn render_dialogs(
                     div()
                         .text_xs()
                         .text_color(p.muted)
-                        .child("Enter recipient npub1... or 64-hex pubkey to open a 2-party encrypted DM."),
+                        .child("Enter recipient npub1... or 64-hex pubkey — or tap a contact below — then Start DM opens the 2-party encrypted DM."),
                 )
                 .child(
                     Input::new("dlg-dm-target")
@@ -673,16 +693,34 @@ pub fn render_dialogs(
                         .placeholder("npub1... or hex pubkey"),
                 )
                 .when(!contacts.is_empty(), |d| {
+                    let contact_count = contacts.len();
                     d.child(
                         div()
                             .w_full()
-                            .max_h(px(140.0))
+                            .h(px((contact_count as f32 * 30.0).clamp(60.0, 150.0)))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(p.line)
+                            .bg(p.sunken)
+                            .p_1()
                             .flex()
                             .flex_col()
-                            .gap_1()
-                            .children(contacts.into_iter().take(6).enumerate().map(|(cix, c)| {
+                            .child(
+                                SmoothScrollViewport::new("dlg-dm-contacts-vp", &dm_scroll).child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .children(contacts.into_iter().enumerate().map(|(cix, c)| {
                                 let st_dm = store.clone();
                                 let pk = c.id.clone();
+                                let sel =
+                                    !dm_target_now.is_empty() && dm_target_now == c.id;
+                                let av = c
+                                    .avatar
+                                    .as_deref()
+                                    .and_then(|u| s.images.get_or_queue(u, &dm_pictures));
                                 Pressable::new(SharedString::from(format!("dlg-dm-c-{cix}")))
                                     .role(Role::Button)
                                     .aria_label(c.name.clone())
@@ -693,29 +731,63 @@ pub fn render_dialogs(
                                     .bg(p.sunken)
                                     .flex()
                                     .items_center()
-                                    .justify_between()
+                                    .gap_2()
                                     .on_click(move |_, _, cx| {
                                         st_dm.update(cx, |s, cx| {
-                                            s.staircase_cmd(
-                                                StaircaseCommand::StartDm {
-                                                    target: pk.clone(),
-                                                    coordinator: None,
-                                                },
-                                                cx,
-                                            );
-                                            s.dispatch(Action::CloseJoin, cx);
+                                            s.new_dm_pubkey_input.update(cx, |i, cx| {
+                                                i.set_content(pk.clone(), cx);
+                                            });
                                         });
                                     })
-                                    .child(div().text_xs().text_color(p.text).child(c.name))
+                                    .child(render_avatar(av, &c.name, 26.0, None, None, p.panel, &p))
                                     .child(
                                         div()
-                                            .text_size(px(10.5))
-                                            .text_color(p.muted)
-                                            .child(short_id(&c.detail)),
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(if sel {
+                                                        FontWeight::BOLD
+                                                    } else {
+                                                        FontWeight::MEDIUM
+                                                    })
+                                                    .text_color(if sel { p.accent } else { p.text })
+                                                    .truncate()
+                                                    .child(c.name),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.0))
+                                                    .text_color(p.muted)
+                                                    .truncate()
+                                                    .child(short_id(&c.detail)),
+                                            ),
                                     )
+                                    .when(sel, |d| {
+                                        d.child(
+                                            Icon::new(Lucide::Check)
+                                                .size(px(12.0))
+                                                .color(p.accent),
+                                        )
+                                    })
                             })),
+                                        ),
+                            ),
                     )
                 })
+                .child(coordinator_disclosure(
+                    "dm",
+                    s.new_dm_show_advanced,
+                    s.new_dm_coordinator.as_deref(),
+                    &coordinators,
+                    store,
+                    &p,
+                    |st: &mut UmbraStore, v: Option<String>| st.new_dm_coordinator = v,
+                    |st: &mut UmbraStore, v: bool| st.new_dm_show_advanced = v,
+                ))
                 .into_any_element(),
 
             JoinTab::AddCoordinator => div()
@@ -728,7 +800,7 @@ pub fn render_dialogs(
                     div()
                         .text_xs()
                         .text_color(p.muted)
-                        .child("Connect to another Staircase Coordinator server (acts like a server in your rail)."),
+                        .child("Connect to another Cordn Coordinator (acts like a server in your rail)."),
                 )
                 .child(
                     Input::new("dlg-coord-pk")
@@ -760,7 +832,7 @@ pub fn render_dialogs(
         let st_open = store.clone();
 
         nodes.push(
-            Dialog::new("staircase-join-dialog", "Staircase Groups & Coordinators")
+            Dialog::new("staircase-join-dialog", "Cordn Groups & Coordinators")
                 .open(true)
                 .confirm_label(confirm_label)
                 .on_confirm(move |_, _, cx| {
@@ -774,7 +846,7 @@ pub fn render_dialogs(
                                 }
                                 if !st.open_staircase_link(&link, cx) {
                                     toast_error(
-                                        "Invalid Staircase invite link",
+                                        "Invalid Cordn invite link",
                                         Some("Expected https://staircase.chat/... or cordn1..."),
                                         cx,
                                     );
@@ -795,7 +867,7 @@ pub fn render_dialogs(
                                     StaircaseCommand::CreateGroup {
                                         name,
                                         description,
-                                        coordinator: None,
+                                        coordinator: st.create_group_coordinator.clone(),
                                         voice: st.create_group_is_voice,
                                     },
                                     cx,
@@ -815,7 +887,7 @@ pub fn render_dialogs(
                                 st.staircase_cmd(
                                     StaircaseCommand::StartDm {
                                         target,
-                                        coordinator: None,
+                                        coordinator: st.new_dm_coordinator.clone(),
                                     },
                                     cx,
                                 );
@@ -1932,7 +2004,7 @@ pub fn render_dialogs(
                                 .gap_2()
                                 .child(
                                     div().flex_1().child(
-                                        Button::new("uni-inv-copy-link", "Copy Invite Link")
+                                        Button::new("uni-inv-copy-link", invite_copy_label(store.read(cx).layout.invite_link_style, &store.read(cx).layout.invite_link_custom))
                                             .size(ButtonSize::Sm)
                                             .variant(ButtonVariant::Secondary)
                                             .icon(Lucide::Link)
@@ -2032,7 +2104,7 @@ pub fn render_dialogs(
                                 .child(dialog_kv_row(
                                     "Channel Type",
                                     if ov_voice {
-                                        "Voice & Video Channel (LiveKit)"
+                                        "Voice & Video Channel (Hushwire LiveKit)"
                                     } else {
                                         "Text Channel"
                                     },
@@ -2108,6 +2180,177 @@ pub fn render_dialogs(
     }
 
     div().children(nodes).into_any_element()
+}
+
+/// Advanced coordinator picker shared by the New Group and New DM tabs of the
+/// unified join dialog: a collapsed disclosure that expands into an "Automatic"
+/// (default coordinator) row plus one row per configured coordinator. The
+/// setter fn pointers write the caller's per-tab store fields so both tabs can
+/// hold independent selections.
+fn coordinator_disclosure(
+    id_prefix: &str,
+    show: bool,
+    selected: Option<&str>,
+    coordinators: &[umbra_core::staircase_chat::StaircaseCoordinator],
+    store: &Entity<UmbraStore>,
+    p: &UmbraPalette,
+    set_selected: fn(&mut UmbraStore, Option<String>),
+    set_show: fn(&mut UmbraStore, bool),
+) -> gpui::AnyElement {
+    let sel_label = selected.and_then(|pk| {
+        coordinators.iter().find(|c| c.pubkey == pk).map(|c| {
+            if c.label.is_empty() { short_id(&c.npub) } else { c.label.clone() }
+        })
+    });
+    let toggle_label = match sel_label {
+        Some(lbl) => format!("Advanced — coordinator: {lbl}"),
+        None => "Advanced — coordinator".to_string(),
+    };
+    let mut rows: Vec<gpui::AnyElement> = Vec::new();
+    {
+        let sel = selected.is_none();
+        let st_row = store.clone();
+        rows.push(
+            Pressable::new(SharedString::from(format!("{id_prefix}-coord-auto")))
+                .role(Role::Button)
+                .aria_label("Automatic — default coordinator")
+                .w_full()
+                .px_2()
+                .py_1p5()
+                .rounded_md()
+                .bg(p.sunken)
+                .flex()
+                .items_center()
+                .justify_between()
+                .on_click(move |_, _, cx| {
+                    st_row.update(cx, |st, cx| {
+                        set_selected(st, None);
+                        cx.notify();
+                    });
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(if sel { FontWeight::BOLD } else { FontWeight::MEDIUM })
+                                .text_color(if sel { p.accent } else { p.text })
+                                .child("Automatic"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(p.muted)
+                                .child("Uses your default coordinator"),
+                        ),
+                )
+                .when(sel, |d| {
+                    d.child(Icon::new(Lucide::Check).size(px(12.0)).color(p.accent))
+                })
+                .into_any_element(),
+        );
+    }
+    for (cix, c) in coordinators.iter().enumerate() {
+        let sel = selected == Some(c.pubkey.as_str());
+        let st_row = store.clone();
+        let pk = c.pubkey.clone();
+        let name = if c.label.is_empty() { short_id(&c.npub) } else { c.label.clone() };
+        rows.push(
+            Pressable::new(SharedString::from(format!("{id_prefix}-coord-{cix}")))
+                .role(Role::Button)
+                .aria_label(name.clone())
+                .w_full()
+                .px_2()
+                .py_1p5()
+                .rounded_md()
+                .bg(p.sunken)
+                .flex()
+                .items_center()
+                .justify_between()
+                .on_click(move |_, _, cx| {
+                    st_row.update(cx, |st, cx| {
+                        set_selected(st, Some(pk.clone()));
+                        cx.notify();
+                    });
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(if sel { FontWeight::BOLD } else { FontWeight::MEDIUM })
+                                .text_color(if sel { p.accent } else { p.text })
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(p.muted)
+                                .child(format!(
+                                    "{} · {} relay(s){}",
+                                    short_id(&c.npub),
+                                    c.relays.len(),
+                                    if c.is_default { " · default" } else { "" }
+                                )),
+                        ),
+                )
+                .when(sel, |d| {
+                    d.child(Icon::new(Lucide::Check).size(px(12.0)).color(p.accent))
+                })
+                .into_any_element(),
+        );
+    }
+    let st_adv = store.clone();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            Pressable::new(SharedString::from(format!("{id_prefix}-adv-toggle")))
+                .role(Role::Button)
+                .aria_label("Toggle advanced options")
+                .w_full()
+                .px_2()
+                .py_1p5()
+                .rounded_md()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .on_click(move |_, _, cx| {
+                    st_adv.update(cx, |st, cx| {
+                        set_show(st, !show);
+                        cx.notify();
+                    });
+                })
+                .child(
+                    Icon::new(if show { Lucide::ChevronDown } else { Lucide::ChevronRight })
+                        .size(px(12.0))
+                        .color(p.muted),
+                )
+                .child(div().text_xs().text_color(p.muted).child(toggle_label)),
+        )
+        .when(show, |d| {
+            d.child(
+                div()
+                    .w_full()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.line)
+                    .p_1()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(rows),
+            )
+        })
+        .into_any_element()
 }
 
 fn submit_universal_invite(store: &Entity<UmbraStore>, rid: &str, cx: &mut App) {

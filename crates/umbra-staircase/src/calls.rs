@@ -23,6 +23,16 @@ type HmacSha256 = Hmac<Sha256>;
 /// Default Hushwire token service URL (`CallSettings.DEFAULT_RELAY` in Staircase).
 pub const DEFAULT_CALL_SERVICE: &str = "https://hushwire.exe.xyz";
 
+/// Known public Hushwire token-service instances, used to seed the
+/// user-configurable server list. Calls advertise their service in the
+/// announcement, so any instance interoperates — this list only decides
+/// which infrastructure the local user's *own* calls start on.
+pub const DEFAULT_HUSHWIRE_SERVERS: &[&str] = &[
+    "https://hushwire.exe.xyz",
+    "https://hushwire.hivetalk.org",
+    "https://hushwire-dev.exe.xyz",
+];
+
 /// NIP-98 HTTP Auth event kind.
 pub const HTTP_AUTH_KIND: u16 = 27235;
 
