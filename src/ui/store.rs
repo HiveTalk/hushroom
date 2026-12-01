@@ -18,6 +18,7 @@ use kit::ui::{toast_error, toast_info, toast_success};
 use gpui::{
     App, AppContext, Bounds, Context, Entity, RenderImage, SharedString, Size, Task,
     TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, px,
+    FollowMode, ListAlignment, ListState,
 };
 use tokio::sync::mpsc::{self, UnboundedSender};
 use umbra_core::{
@@ -499,8 +500,13 @@ pub struct UmbraStore {
     pub author_fetching: bool,
 
     // Scroll & drag tracking (Anthos Handbook persistent SmoothScrollState entities)
-    pub timeline_scroll: Entity<SmoothScrollState>,
-    pub timeline_item_tops: Rc<RefCell<Vec<f32>>>,
+    /// Virtualized timeline list state (gpui `list` element): item-anchored
+    /// scrolling with bottom alignment — structurally immune to the blanking
+    /// and position drift of pixel-estimated spacer windowing.
+    pub timeline_list: ListState,
+    /// Sync tracker for splicing message-count changes into the list:
+    /// `(count, first item id, last item id)` from the previous render.
+    pub timeline_list_sync: (usize, Option<String>, Option<String>),
     pub rail_scroll: Entity<SmoothScrollState>,
     pub sidebar_scroll: Entity<SmoothScrollState>,
     pub right_panel_scroll: Entity<SmoothScrollState>,
@@ -516,7 +522,6 @@ pub struct UmbraStore {
     pub forward_scroll: Entity<SmoothScrollState>,
     pub share_sources_scroll: Entity<SmoothScrollState>,
 
-    pub timeline_scrolled_up: bool,
     pub active_timeline_len: usize,
     pub synced_room_id: Option<String>,
     pub synced_reset_version: u64,
@@ -604,6 +609,15 @@ fn multi_input(placeholder: &str, cx: &mut App) -> Entity<InputState> {
         s.placeholder = ph;
         s
     })
+}
+
+/// Fresh bottom-aligned timeline list following the tail (sticky-bottom chat
+/// semantics): user scroll-up disengages following, scrolling back to the end
+/// re-engages it — all handled inside the gpui list element.
+fn new_timeline_list() -> ListState {
+    let state = ListState::new(0, ListAlignment::Bottom, px(400.0));
+    state.set_follow_mode(FollowMode::Tail);
+    state
 }
 
 fn observed_scroll(sticky: bool, cx: &mut Context<UmbraStore>) -> Entity<SmoothScrollState> {
@@ -828,7 +842,7 @@ impl UmbraStore {
         let custom_emoji_shortcode_input = single_input("Shortcode (e.g. pepejam)", cx);
         let custom_emoji_url_input = single_input("Image or GIF URL (https://...)", cx);
 
-        let timeline_scroll = observed_scroll(true, cx);
+
         let rail_scroll = observed_scroll(false, cx);
         let sidebar_scroll = observed_scroll(false, cx);
         let right_panel_scroll = observed_scroll(false, cx);
@@ -991,8 +1005,8 @@ impl UmbraStore {
             author_avatar: None,
             author_fetching: false,
 
-            timeline_scroll,
-            timeline_item_tops: Rc::new(RefCell::new(Vec::new())),
+            timeline_list: new_timeline_list(),
+            timeline_list_sync: (0, None, None),
             rail_scroll,
             sidebar_scroll,
             right_panel_scroll,
@@ -1008,7 +1022,6 @@ impl UmbraStore {
             forward_scroll,
             share_sources_scroll,
 
-            timeline_scrolled_up: false,
             active_timeline_len: 0,
             synced_room_id: None,
             synced_reset_version: 0,
@@ -1116,8 +1129,7 @@ impl UmbraStore {
             });
             self.composer_scroll
                 .update(cx, |sc, _| sc.set_scroll_y_synced(0.0));
-            self.timeline_scroll
-                .update(cx, |sc, _| sc.reset_user_scrolled_up());
+            self.timeline_list.scroll_to_end();
         }
         self.after_state_change(cx);
         cx.notify();
@@ -1564,9 +1576,8 @@ impl UmbraStore {
                 s.placeholder = ph;
                 s.set_content(draft, cx);
             });
-            self.timeline_scrolled_up = false;
-            self.timeline_item_tops.borrow_mut().clear();
-            self.timeline_scroll = observed_scroll(true, cx);
+            self.timeline_list = new_timeline_list();
+            self.timeline_list_sync = (0, None, None);
             self.right_panel_scroll.update(cx, |s, _| s.set_scroll_y_synced(0.0));
         }
 

@@ -467,32 +467,29 @@ pub fn render_message_row(
                         .h(px(disp_h))
                         .child(img(render_img).size_full().object_fit(gpui::ObjectFit::Cover))
                         .into_any_element(),
-                    None => Attachment::new(
-                        SharedString::from(format!("att-img-card-{ix}-{aix}")),
-                        att.name.clone(),
-                    )
-                    .icon(Lucide::Image)
-                    .meta(att.size.map(chat::file_size).unwrap_or_else(|| {
-                        if att.preview_failed {
-                            "Preview unavailable · Click to save".to_owned()
-                        } else {
-                            "Loading preview...".to_owned()
-                        }
-                    }))
-                    .on_click(move |_, _, cx| {
-                        let item_cb = save_item.clone();
-                        save_file_async("Save Image", save_name.clone(), &st_save, cx, move |path, s, cx| {
-                            s.dispatch(
-                                Action::SaveAttachment {
-                                    item: item_cb,
-                                    index: aix,
-                                    path,
-                                },
-                                cx,
-                            );
-                        });
-                    })
-                    .into_any_element(),
+                    // No preview yet: reserve the full dimensioned box so the
+                    // row's height never changes when the preview decodes —
+                    // unstable row heights defeat the list's scroll anchoring.
+                    None => box_el
+                        .w(px(disp_w))
+                        .h(px(disp_h))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
+                        .child(Icon::new(Lucide::Image).size(px(20.0)).color(p.muted))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .child(if att.preview_failed {
+                                    "Preview unavailable"
+                                } else {
+                                    "Loading…"
+                                }),
+                        )
+                        .into_any_element(),
                 };
             }
 
