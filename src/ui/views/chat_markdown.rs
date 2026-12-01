@@ -710,6 +710,86 @@ fn is_pure_custom_emoji_row(
     })
 }
 
+/// Renders an inline text segment, splitting bare `http(s)://` URLs out into
+/// interactive spans: left-click opens the link in the system browser,
+/// right-click copies it. Non-URL parts flow through the usual inline-markdown
+/// styling, so formatting composes with linkification.
+fn render_segment_with_links(
+    seg: &str,
+    theme: &Theme,
+    italic: bool,
+    out: &mut Vec<AnyElement>,
+) {
+    let bytes = seg.as_bytes();
+    let mut pos = 0usize;
+    let mut text_start = 0usize;
+    let mut found_any = false;
+    while pos + 8 < bytes.len() {
+        let is_url_start = (seg[pos..].starts_with("https://") || seg[pos..].starts_with("http://"))
+            && (pos == 0 || !matches!(bytes[pos - 1], b'/' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'(' | b']' | b'='));
+        if is_url_start {
+            let mut end = pos;
+            while end < bytes.len() && !bytes[end].is_ascii_whitespace() && bytes[end] != b'<' && bytes[end] != b'>' {
+                end += 1;
+            }
+            // Trim trailing punctuation that is virtually never part of the
+            // intended URL when written in prose.
+            let mut url_end = end;
+            while url_end > pos && matches!(bytes[url_end - 1], b'.' | b',' | b';' | b':' | b'!' | b'?' | b')' | b']' | b'"' | b'\'') {
+                url_end -= 1;
+            }
+            if url_end > pos + 8 {
+                found_any = true;
+                if pos > text_start {
+                    let head = &seg[text_start..pos];
+                    if !head.is_empty() {
+                        out.push(styled_inline_markdown(head, theme, italic).into_any_element());
+                    }
+                }
+                let url = seg[pos..url_end].to_owned();
+                let url_open = url.clone();
+                let url_copy = url.clone();
+                out.push(
+                    div()
+                        .id(SharedString::from(format!("link-{pos}-{url_end}")))
+                        .text_color(theme.primary)
+                        .cursor_pointer()
+                        .child(url.clone())
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            crate::ui::browser::open(&url_open);
+                        })
+                        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            copy_with_toast("link", url_copy.clone(), cx);
+                        })
+                        .into_any_element(),
+                );
+                if url_end < end {
+                    // Trailing punctuation stays as plain text.
+                    out.push(styled_inline_markdown(&seg[url_end..end], theme, italic).into_any_element());
+                }
+                pos = end;
+                text_start = end;
+                continue;
+            }
+        }
+        pos += 1;
+    }
+    if !found_any {
+        out.push(styled_inline_markdown(seg, theme, italic).into_any_element());
+        return;
+    }
+    if text_start < seg.len() {
+        let tail = &seg[text_start..];
+        if !tail.is_empty() {
+            out.push(styled_inline_markdown(tail, theme, italic).into_any_element());
+        }
+    }
+}
+
 fn render_inline_line_with_emojis(
     line: &str,
     emoji_images: &HashMap<String, Arc<RenderImage>>,
@@ -717,7 +797,20 @@ fn render_inline_line_with_emojis(
     italic: bool,
 ) -> AnyElement {
     if emoji_images.is_empty() || !line.contains(':') {
-        return styled_inline_markdown(line, theme, italic).into_any_element();
+        let mut parts = Vec::new();
+        render_segment_with_links(line, theme, italic, &mut parts);
+        if parts.len() == 1 {
+            return parts.pop().unwrap();
+        }
+        return div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .children(parts)
+            .into_any_element();
     }
     let mut parts: Vec<AnyElement> = Vec::new();
     let mut text_start = 0usize;
@@ -738,7 +831,7 @@ fn render_inline_line_with_emojis(
                 if i > text_start {
                     let seg = &line[text_start..i];
                     if !seg.is_empty() {
-                        parts.push(styled_inline_markdown(seg, theme, italic).into_any_element());
+                        render_segment_with_links(seg, theme, italic, &mut parts);
                     }
                 }
                 parts.push(
@@ -757,12 +850,25 @@ fn render_inline_line_with_emojis(
     }
 
     if !matched_any {
-        return styled_inline_markdown(line, theme, italic).into_any_element();
+        let mut parts = Vec::new();
+        render_segment_with_links(line, theme, italic, &mut parts);
+        if parts.len() == 1 {
+            return parts.pop().unwrap();
+        }
+        return div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .children(parts)
+            .into_any_element();
     }
     if text_start < line.len() {
         let tail = &line[text_start..];
         if !tail.is_empty() {
-            parts.push(styled_inline_markdown(tail, theme, italic).into_any_element());
+            render_segment_with_links(tail, theme, italic, &mut parts);
         }
     }
     div()
