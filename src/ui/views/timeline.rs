@@ -5,10 +5,9 @@
 //! history pagination, unread banner, exact row-measured Jump-to-Message gliding, and Jump-to-Present pill.
 
 use kit::icons::{Icon, Lucide};
-use kit::scroll::SmoothScrollViewport;
 use kit::ui::{Button, ButtonSize, ButtonVariant};
 use gpui::{
-    App, Bounds, Entity, FontWeight, MouseButton, Pixels, Window, div, prelude::*, px, svg,
+    App, Entity, FontWeight, MouseButton, Window, div, list, prelude::*, px, svg,
 };
 use umbra_core::application::Action;
 
@@ -17,11 +16,6 @@ use crate::ui::{
     theme::UmbraPalette,
     views::{call_stage::render_in_room_call_stage, message_row::render_message_row},
 };
-
-/// Maximum message rows mounted simultaneously in the timeline viewport to prevent
-/// text re-shaping spikes when sidebars collapse or re-expand.
-const MAX_MOUNTED_MESSAGES: usize = 36;
-const ESTIMATED_ROW_HEIGHT: f32 = 54.0;
 
 pub fn render_timeline(
     store: &Entity<UmbraStore>,
@@ -49,8 +43,8 @@ pub fn render_timeline_with_options(
         unread_jump,
         jump,
         caught_up,
-        timeline_scroll,
-        timeline_item_tops,
+        timeline_list,
+        list_sync,
         synced_jump_seq,
         synced_unread_seq,
         voice_state,
@@ -76,8 +70,8 @@ pub fn render_timeline_with_options(
             s.app.state.unread_jump,
             s.app.state.jump.clone(),
             s.app.state.caught_up,
-            s.timeline_scroll.clone(),
-            s.timeline_item_tops.clone(),
+            s.timeline_list.clone(),
+            s.timeline_list_sync.clone(),
             s.synced_jump_seq,
             s.synced_unread_seq,
             s.app.state.voice.clone(),
@@ -91,7 +85,38 @@ pub fn render_timeline_with_options(
 
     let count = messages.len();
 
-    // Handle programmatic Jump-to-Message or Jump-to-Unread requests with smooth scroll glide
+    // Synchronize the virtualized list's item count with the message stream.
+    // Appends extend the tail; history prepends splice at the front — the list
+    // shifts its item-anchored scroll position forward automatically, so the
+    // viewport never moves when earlier history arrives. Anything else (gaps
+    // backfilled, redactions, reordering) falls back to a full reset.
+    {
+        let first_id = messages.first().map(|m| m.item.clone());
+        let last_id = messages.last().map(|m| m.item.clone());
+        let (prev_count, prev_first, prev_last) = list_sync;
+        let mut tracker = (count, first_id.clone(), last_id.clone());
+        if prev_count != count || prev_first != first_id || prev_last != last_id {
+            if count > prev_count && prev_first == first_id && prev_last != last_id {
+                // Pure append at the tail.
+                timeline_list.splice(prev_count..prev_count, count - prev_count);
+            } else if count > prev_count && prev_last == last_id && prev_first != first_id {
+                // Pure prepend of earlier history.
+                timeline_list.splice(0..0, count - prev_count);
+            } else {
+                // Full resync: uniform 54px hints pre-populate every row so the
+                // whole history is scrollable from the first frame; real
+                // measurements replace the hints as rows render.
+                timeline_list.reset_with_uniform_height(count, px(54.0));
+            }
+        } else {
+            tracker = (prev_count, prev_first, prev_last);
+        }
+        store.update(cx, |s, _| {
+            s.timeline_list_sync = tracker;
+        });
+    }
+
+    // Handle programmatic Jump-to-Message or Jump-to-Unread requests
     let mut jump_target_idx: Option<usize> = None;
     let mut next_jump_seq = synced_jump_seq;
     let mut next_unread_seq = synced_unread_seq;
@@ -116,31 +141,19 @@ pub fn render_timeline_with_options(
             s.synced_unread_seq = next_unread_seq;
         });
         if let Some(pos) = jump_target_idx {
-            let measured_top = timeline_item_tops.borrow().get(pos).copied();
-            timeline_scroll.update(cx, |sc, cx| {
-                let target_y = measured_top.unwrap_or_else(|| {
-                    let frac = pos as f32 / count.max(1) as f32;
-                    frac * sc.max_offset_y()
-                });
-                sc.scroll_to_offset((target_y - 24.0).max(0.0), window, cx);
-            });
+            timeline_list.scroll_to_reveal_item(pos);
         }
     }
 
-    let (scrolled_up, scroll_y, max_scroll_y) = {
-        let sc = timeline_scroll.read(cx);
-        (
-            !sc.is_near_bottom(32.0),
-            sc.scroll_y(),
-            sc.max_offset_y().max(1.0),
-        )
-    };
+    // Tail-following disengages when the user scrolls up and re-engages at
+    // the bottom — the inverse is exactly "scrolled up".
+    let scrolled_up = !timeline_list.is_following_tail();
     let highlighted_item = jump.as_ref().map(|(id, _)| id.clone());
 
     let store_earlier = store.clone();
     let store_unread_bar = store.clone();
     let store_present = store.clone();
-    let scroll_for_present = timeline_scroll.clone();
+    let list_for_present = timeline_list.clone();
 
     let in_call_here =
         voice_state.active() && voice_state.room.as_deref() == Some(room.id.as_str());
@@ -163,101 +176,71 @@ pub fn render_timeline_with_options(
     let timeline_body: gpui::AnyElement = if count == 0 {
         render_room_welcome(&room.name, room.direct, room.encrypted, &p)
     } else {
-        // Window-cull mounted message rows so sidebar collapse/re-expansion never has to
-        // re-shape hundreds of offscreen message paragraphs at once.
-        let (start_ix, end_ix, top_spacer_h, bottom_spacer_h) = if count <= MAX_MOUNTED_MESSAGES {
-            (0, count, 0.0, 0.0)
-        } else if !scrolled_up {
-            let start = count.saturating_sub(MAX_MOUNTED_MESSAGES);
-            (start, count, start as f32 * ESTIMATED_ROW_HEIGHT, 0.0)
-        } else {
-            let frac = (scroll_y / max_scroll_y).clamp(0.0, 1.0);
-            let approx_center = ((frac * count as f32) as usize).min(count.saturating_sub(1));
-            let half = MAX_MOUNTED_MESSAGES / 2;
-            let start = approx_center
-                .saturating_sub(half)
-                .min(count.saturating_sub(MAX_MOUNTED_MESSAGES));
-            let end = (start + MAX_MOUNTED_MESSAGES).min(count);
-            (
-                start,
-                end,
-                start as f32 * ESTIMATED_ROW_HEIGHT,
-                count.saturating_sub(end) as f32 * ESTIMATED_ROW_HEIGHT,
-            )
-        };
-
-        let mut rows: Vec<gpui::AnyElement> =
-            Vec::with_capacity((end_ix - start_ix) + 2);
-        if top_spacer_h > 0.0 {
-            rows.push(
-                div()
-                    .w_full()
-                    .h(px(top_spacer_h))
-                    .flex_shrink_0()
-                    .into_any_element(),
-            );
-        }
-        for ix in start_ix..end_ix {
-            let msg = &messages[ix];
+        // The list element virtualizes rows natively: it measures real row
+        // heights as they render, anchors the scroll position to items rather
+        // than pixels, and lays out only the visible range plus overdraw —
+        // no spacers, no estimated heights, no positional drift.
+        let rows_messages = messages.clone();
+        let rows_store = store.clone();
+        let rows_unread = first_unread.clone();
+        let rows_highlight = highlighted_item.clone();
+        let list_el = list(timeline_list.clone(), move |ix, window, cx| {
+            let msg = &rows_messages[ix];
             let prev = ix
                 .checked_sub(1)
-                .and_then(|p_ix| messages.get(p_ix))
+                .and_then(|p_ix| rows_messages.get(p_ix))
                 .map(|m| m.as_ref());
-            rows.push(render_message_row(
-                store,
+            render_message_row(
+                &rows_store,
                 ix,
                 msg.as_ref(),
                 prev,
-                first_unread.as_deref(),
-                highlighted_item.as_deref(),
+                rows_unread.as_deref(),
+                rows_highlight.as_deref(),
                 window,
                 cx,
-            ));
-        }
-        if bottom_spacer_h > 0.0 {
-            rows.push(
-                div()
-                    .w_full()
-                    .h(px(bottom_spacer_h))
-                    .flex_shrink_0()
-                    .into_any_element(),
-            );
-        }
+            )
+        })
+        .size_full()
+        .pt_2()
+        .pb(px(18.0));
 
-        let tops_writer = timeline_item_tops;
+        // Proportional scrollbar indicator — the list element draws no
+        // scrollbar of its own. Thumb length and position derive from the
+        // list's own measured-content scroll math.
+        let scrollbar_el = {
+            let viewport_h = f32::from(timeline_list.viewport_bounds().size.height);
+            let max_scroll = f32::from(timeline_list.max_offset_for_scrollbar().y);
+            let scrolled = -f32::from(timeline_list.scroll_px_offset_for_scrollbar().y);
+            if viewport_h > 1.0 && max_scroll > 1.0 {
+                let content_h = viewport_h + max_scroll;
+                let thumb_len = (viewport_h * viewport_h / content_h).max(28.0);
+                let travel = (viewport_h - thumb_len).max(0.0);
+                let thumb_top = (scrolled / max_scroll).clamp(0.0, 1.0) * travel;
+                Some(
+                    div()
+                        .absolute()
+                        .top(px(thumb_top))
+                        .right(px(2.0))
+                        .w(px(5.0))
+                        .h(px(thumb_len))
+                        .rounded_full()
+                        .bg(p.muted.opacity(0.55))
+                        .into_any_element(),
+                )
+            } else {
+                None
+            }
+        };
+
         div()
+            .relative()
             .flex_1()
             .w_full()
             .min_w_0()
             .min_h_0()
-            .flex()
-            .flex_col()
-            .child(
-                SmoothScrollViewport::new("chat-timeline-scroll-vp", &timeline_scroll).child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .pt_2()
-                        .pb(px(18.0))
-                        .children(rows)
-                        .on_children_prepainted(move |bounds: Vec<Bounds<Pixels>>, _, _| {
-                            if start_ix == 0 {
-                                let mut tops = tops_writer.borrow_mut();
-                                tops.clear();
-                                if let Some(first) = bounds.first() {
-                                    let base_y = f32::from(first.origin.y);
-                                    tops.extend(
-                                        bounds
-                                            .iter()
-                                            .map(|b| (f32::from(b.origin.y) - base_y).max(0.0)),
-                                    );
-                                }
-                            }
-                        }),
-                ),
-            )
+            .child(list_el)
+            .children(scrollbar_el)
             .into_any_element()
     };
 
@@ -363,9 +346,7 @@ pub fn render_timeline_with_options(
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
-                        scroll_for_present.update(cx, |sc, cx| {
-                            sc.scroll_to_bottom(window, cx);
-                        });
+                        list_for_present.scroll_to_end();
                         store_present.update(cx, |s, cx| {
                             s.dispatch(Action::JumpToPresent, cx);
                         });
