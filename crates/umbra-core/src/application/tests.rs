@@ -201,8 +201,10 @@ fn notifications_name_the_place_and_open_it() {
             mention: false,
         }));
         match effects.as_slice() {
-            [Effect::Notify(alert)] => (alert.room.clone(), alert.title.clone()),
-            _ => panic!("expected one notification"),
+            [Effect::Notify(alert), Effect::Sound(Sound::Message)] => {
+                (alert.room.clone(), alert.title.clone())
+            }
+            _ => panic!("expected one notification and its message sound"),
         }
     };
     assert_eq!(
@@ -3040,7 +3042,49 @@ fn notifications_say_whether_they_mention_this_account() {
         avatar: None,
         mention: true,
     }));
-    assert!(matches!(effects.as_slice(), [Effect::Notify(alert)] if alert.mention && !alert.call));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Notify(alert), Effect::Sound(Sound::Mention)]
+            if alert.mention && !alert.call
+    ));
+}
+
+#[test]
+fn message_notifications_sound_unless_their_conversation_is_in_front() {
+    let mut app = connected();
+    let notify = |app: &mut Application, room: &str, mention: bool| {
+        app.apply(Event::Notify(chat::Notification {
+            room: room.into(),
+            author: "Sam".into(),
+            body: "Thinking co-op".into(),
+            avatar: None,
+            mention,
+        }))
+    };
+
+    assert!(
+        notify(&mut app, "dm", false).is_empty(),
+        "the selected conversation is in front while the window is focused"
+    );
+    assert!(matches!(
+        notify(&mut app, "games", false).as_slice(),
+        [Effect::Notify(_), Effect::Sound(Sound::Message)]
+    ));
+    assert!(matches!(
+        notify(&mut app, "games", true).as_slice(),
+        [Effect::Notify(_), Effect::Sound(Sound::Mention)]
+    ));
+
+    app.dispatch(Action::WindowFocused(false));
+    assert!(matches!(
+        notify(&mut app, "dm", false).as_slice(),
+        [Effect::Notify(_), Effect::Sound(Sound::Message)]
+    ));
+    app.dispatch(Action::WindowFocused(true));
+    assert!(
+        notify(&mut app, "dm", true).is_empty(),
+        "focusing the window puts its selected conversation in front again"
+    );
 }
 
 #[test]
@@ -5313,6 +5357,10 @@ fn discord_dm_calls_start_ring_and_are_answered() {
         })
         .collect();
     assert_eq!(alerts, [(true, dm.as_str(), "Ann")]);
+    assert!(
+        sounds(&effects).is_empty(),
+        "a ringing call is not a message or mention sound"
+    );
     let room = app.state.rooms.iter().find(|room| room.id == dm).unwrap();
     assert!(room.incoming && room.ringing.is_empty());
     assert_eq!(room.people[0].name, "Ann");
@@ -5748,7 +5796,10 @@ fn sets_the_status_and_holds_notifications_while_busy() {
         "Do Not Disturb holds them back"
     );
     app.apply(discord_event(snapshot("idle")));
-    assert_eq!(notify(&mut app).len(), 1);
+    assert!(matches!(
+        notify(&mut app).as_slice(),
+        [Effect::Notify(_), Effect::Sound(Sound::Message)]
+    ));
     app.apply(Event::StatusSet(Err("Discord said no.".into())));
     assert_eq!(
         app.state.notice.as_deref(),

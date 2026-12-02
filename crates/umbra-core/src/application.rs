@@ -2522,6 +2522,7 @@ pub struct DiscordEmojiLists {
 pub struct Application {
     pub state: AppState,
     feed_asks: activity_panel::FeedAsks,
+    window_unfocused: bool,
     /// The lists from Matrix; `state` shows them with Discord's.
     matrix_rooms: Vec<Arc<ChatRoom>>,
     matrix_servers: Vec<Arc<ChatServer>>,
@@ -4382,7 +4383,20 @@ impl Application {
             }
             // Do Not Disturb holds back message notifications, as in Discord.
             Event::Notify(_) if self.state.do_not_disturb() => {}
-            Event::Notify(notification) => return vec![Effect::Notify(self.alert(notification))],
+            Event::Notify(notification) => {
+                if !self.window_unfocused && self.state.shows_room(&notification.room) {
+                    return vec![];
+                }
+                let sound = if notification.mention {
+                    crate::sounds::Sound::Mention
+                } else {
+                    crate::sounds::Sound::Message
+                };
+                return vec![
+                    Effect::Notify(self.alert(notification)),
+                    Effect::Sound(sound),
+                ];
+            }
             Event::Typing { room, names } => {
                 if names.is_empty() {
                     self.state.typing.remove(&room);

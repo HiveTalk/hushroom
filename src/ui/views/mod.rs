@@ -40,10 +40,22 @@ pub struct UmbraRootView {
 }
 
 impl UmbraRootView {
-    pub fn new(store: Entity<UmbraStore>, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<UmbraStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         ensure_focus_keybindings(cx);
         ensure_input_keybindings(cx);
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        let focused = window.is_window_active();
+        store.update(cx, |store, cx| {
+            store.dispatch(Action::WindowFocused(focused), cx);
+        });
+        let store_for_activation = store.clone();
+        cx.observe_window_activation(window, move |_, window, cx| {
+            let focused = window.is_window_active();
+            store_for_activation.update(cx, |store, cx| {
+                store.dispatch(Action::WindowFocused(focused), cx);
+            });
+        })
+        .detach();
         Self { store }
     }
 }

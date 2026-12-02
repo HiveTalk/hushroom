@@ -116,7 +116,7 @@ pub fn run(
                         cx.quit();
                         true
                     });
-                    views::UmbraRootView::new(store.clone(), cx)
+                    views::UmbraRootView::new(store.clone(), window, cx)
                 },
             ) {
                 tracing::error!(%error, "could not open GPUI Umbra window");
