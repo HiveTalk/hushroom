@@ -195,6 +195,8 @@ fn render_sidebar_and_dock(
         own_avatar_img,
         own_status,
         voice_state,
+        join_muted,
+        join_deafened,
         mics,
         speakers,
         sidebar_filter_input,
@@ -264,6 +266,7 @@ fn render_sidebar_and_dock(
                     short_id(&own_npub)
                 }
             });
+        let (join_muted, join_deafened) = UmbraStore::join_voice_state(&s.layout);
         (
             s.sidebar_scroll.clone(),
             s.layout.sidebar_px(),
@@ -280,6 +283,8 @@ fn render_sidebar_and_dock(
             own_avatar_img,
             own_status,
             s.app.state.voice.clone(),
+            join_muted,
+            join_deafened,
             s.devices.microphones.clone(),
             s.devices.speakers.clone(),
             sidebar_filter_input,
@@ -1084,6 +1089,27 @@ fn render_sidebar_and_dock(
         }
     }
 
+    let in_call = voice_state.active();
+    let shown_muted = if in_call { voice_state.muted } else { join_muted };
+    let shown_deafened = if in_call {
+        voice_state.deafened
+    } else {
+        join_deafened
+    };
+    let mute_tooltip: &'static str = if in_call {
+        if shown_muted { "Unmute Microphone" } else { "Mute Microphone" }
+    } else if shown_muted {
+        "Start Calls Unmuted"
+    } else {
+        "Start Calls Muted"
+    };
+    let deafen_tooltip: &'static str = if in_call {
+        if shown_deafened { "Undeafen" } else { "Deafen" }
+    } else if shown_deafened {
+        "Start Calls Undeafened"
+    } else {
+        "Start Calls Deafened"
+    };
     let mic_options = device_rows(&mics, voice_state.microphone.as_deref());
     let spk_options = device_rows(&speakers, voice_state.speaker.as_deref());
     let mic_idx = voice_state
@@ -1869,35 +1895,25 @@ fn render_sidebar_and_dock(
                                             .flex()
                                             .items_center()
                                             .rounded_md()
-                                            .bg(if voice_state.muted {
+                                            .bg(if shown_muted {
                                                 p.danger.opacity(0.14)
                                             } else {
                                                 gpui::transparent_black()
                                             })
                                             .child(icon_btn(
                                                 "account-mute",
-                                                if voice_state.muted {
+                                                if shown_muted {
                                                     Lucide::MicOff
                                                 } else {
                                                     Lucide::Mic
                                                 },
-                                                if voice_state.muted {
-                                                    "Unmute Microphone"
-                                                } else {
-                                                    "Mute Microphone"
-                                                },
-                                                voice_state.muted,
+                                                mute_tooltip,
+                                                shown_muted,
                                                 Side::Top,
                                                 &p,
                                                 move |_, cx| {
                                                     store_mute.update(cx, |st, cx| {
-                                                        let muted = !st.app.state.voice.muted;
-                                                        st.dispatch(
-                                                            Action::Voice(voice::Command::Mute(
-                                                                muted,
-                                                            )),
-                                                            cx,
-                                                        );
+                                                        st.toggle_mute_control(cx);
                                                     });
                                                 },
                                             ))
@@ -1941,7 +1957,7 @@ fn render_sidebar_and_dock(
                                             .flex()
                                             .items_center()
                                             .rounded_md()
-                                            .bg(if voice_state.deafened {
+                                            .bg(if shown_deafened {
                                                 p.danger.opacity(0.14)
                                             } else {
                                                 gpui::transparent_black()
@@ -1949,24 +1965,14 @@ fn render_sidebar_and_dock(
                                             .child(icon_btn(
                                                 "account-deafen",
                                                 Lucide::Headphones,
-                                                if voice_state.deafened {
-                                                    "Undeafen"
-                                                } else {
-                                                    "Deafen"
-                                                },
-                                                voice_state.deafened,
+                                                deafen_tooltip,
+                                                shown_deafened,
                                                 Side::Top,
                                                 &p,
                                                 move |_, cx| {
                                                     let _ = &dev_ear_toggle;
                                                     store_deaf.update(cx, |st, cx| {
-                                                        let deafened = !st.app.state.voice.deafened;
-                                                        st.dispatch(
-                                                            Action::Voice(voice::Command::Deafen(
-                                                                deafened,
-                                                            )),
-                                                            cx,
-                                                        );
+                                                        st.toggle_deafen_control(cx);
                                                     });
                                                 },
                                             ))
@@ -2053,42 +2059,32 @@ fn render_sidebar_and_dock(
                     .children(collapsed_voice)
                     .child(icon_btn(
                         "account-mute",
-                        if voice_state.muted {
+                        if shown_muted {
                             Lucide::MicOff
                         } else {
                             Lucide::Mic
                         },
-                        if voice_state.muted {
-                            "Unmute Microphone"
-                        } else {
-                            "Mute Microphone"
-                        },
-                        voice_state.muted,
+                        mute_tooltip,
+                        shown_muted,
                         Side::Right,
                         &p,
                         move |_, cx| {
                             store_mute.update(cx, |st, cx| {
-                                let muted = !st.app.state.voice.muted;
-                                st.dispatch(Action::Voice(voice::Command::Mute(muted)), cx);
+                                st.toggle_mute_control(cx);
                             });
                         },
                     ))
                     .child(icon_btn(
                         "account-deafen",
                         Lucide::Headphones,
-                        if voice_state.deafened {
-                            "Undeafen"
-                        } else {
-                            "Deafen"
-                        },
-                        voice_state.deafened,
+                        deafen_tooltip,
+                        shown_deafened,
                         Side::Right,
                         &p,
                         move |_, cx| {
                             let _ = (&dev_btn_toggle, &dev_ear_toggle);
                             store_deaf.update(cx, |st, cx| {
-                                let deafened = !st.app.state.voice.deafened;
-                                st.dispatch(Action::Voice(voice::Command::Deafen(deafened)), cx);
+                                st.toggle_deafen_control(cx);
                             });
                         },
                     ))

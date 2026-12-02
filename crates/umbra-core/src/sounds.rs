@@ -476,6 +476,15 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
+    fn every_sound_plays_on_the_default_speakers() {
+        for sound in Sound::ALL {
+            let samples = render(SoundSet::NewKalimba, sound);
+            play_samples(&samples, None).expect("every sound plays");
+        }
+    }
+
+    #[test]
     fn volume_follows_the_square_of_the_slider() {
         assert_eq!(gain(0), 0.0);
         assert_eq!(gain(100), 1.0);

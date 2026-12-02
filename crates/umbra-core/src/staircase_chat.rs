@@ -764,7 +764,8 @@ impl Staircase {
                                 let _ = rt.sync_read_marks().await;
                             });
                         }
-                    } else if let Some(last) = messages.iter().rfind(|m| {
+                    }
+                    if let Some(last) = messages.iter().rfind(|m| {
                         m.direction != "out"
                             && m.sender != self.runtime.pubkey_hex()
                             && kinds::is_primary(m.kind)

@@ -14,6 +14,7 @@ use umbra_core::{
         StaircaseSnapshot, StaircaseWelcome,
     },
     network::Network,
+    sounds::Sound,
     staircase_chat,
     voice::Device,
     umbra_staircase::{links, nostr::nip19::GroupRef},
@@ -786,6 +787,67 @@ fn layout_persists_non_video_filter_and_call_chat_width() {
     let decoded: Layout = serde_json::from_str(&json).expect("deserialize layout");
     assert!(!decoded.effective_show_non_video_participants());
     assert_eq!(decoded.effective_call_chat_px(), 420.0);
+}
+
+#[test]
+fn account_voice_toggles_outside_calls_set_how_the_next_call_starts() {
+    let mut layout = Layout::default();
+    assert_eq!(UmbraStore::join_voice_state(&layout), (false, false));
+
+    assert_eq!(UmbraStore::toggle_join_mute(&mut layout), Sound::Mute);
+    assert_eq!(UmbraStore::join_voice_state(&layout), (true, false));
+    assert_eq!(UmbraStore::toggle_join_mute(&mut layout), Sound::Unmute);
+    assert_eq!(UmbraStore::join_voice_state(&layout), (false, false));
+
+    assert_eq!(UmbraStore::toggle_join_deafen(&mut layout), Sound::Deafen);
+    assert_eq!(UmbraStore::join_voice_state(&layout), (true, true));
+    assert_eq!(UmbraStore::toggle_join_mute(&mut layout), Sound::Undeafen);
+    assert_eq!(
+        UmbraStore::join_voice_state(&layout),
+        (false, false),
+        "unmuting a deafened join undeafens it too"
+    );
+
+    layout.deafen_on_join = true;
+    assert_eq!(UmbraStore::toggle_join_deafen(&mut layout), Sound::Undeafen);
+    assert_eq!(UmbraStore::join_voice_state(&layout), (false, false));
+}
+
+#[test]
+fn sound_effects_are_quiet_while_deafened_except_undeafening() {
+    let mut voice = umbra_core::voice::State::default();
+    assert!(UmbraStore::sound_effect_audible(&voice, Sound::Message));
+    voice.phase = umbra_core::voice::Phase::Connected;
+    voice.deafened = true;
+    assert!(!UmbraStore::sound_effect_audible(&voice, Sound::Message));
+    assert!(!UmbraStore::sound_effect_audible(&voice, Sound::Join));
+    assert!(UmbraStore::sound_effect_audible(&voice, Sound::Deafen));
+    assert!(UmbraStore::sound_effect_audible(&voice, Sound::Undeafen));
+    voice.deafened = false;
+    assert!(UmbraStore::sound_effect_audible(&voice, Sound::Message));
+}
+
+#[test]
+fn sound_gain_follows_the_master_slider_and_per_sound_share() {
+    let mut layout = Layout::default();
+    assert_eq!(UmbraStore::sound_gain(&layout, Sound::Message), 1.0);
+
+    layout.sound_volume = Some(50);
+    assert_eq!(UmbraStore::sound_gain(&layout, Sound::Message), 0.25);
+    layout.sound_volume = Some(200);
+    assert_eq!(UmbraStore::sound_gain(&layout, Sound::Message), 4.0);
+
+    layout.sound_volume = Some(100);
+    layout.each_sound.insert(Sound::Message, 50);
+    assert_eq!(
+        UmbraStore::sound_gain(&layout, Sound::Message),
+        1.0,
+        "per-sound volumes wait for their adjustment setting"
+    );
+    layout.adjust_each_sound = true;
+    assert_eq!(UmbraStore::sound_gain(&layout, Sound::Message), 0.5);
+    layout.each_sound.insert(Sound::Message, 0);
+    assert_eq!(UmbraStore::sound_gain(&layout, Sound::Message), 0.0);
 }
 
 #[test]

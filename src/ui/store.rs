@@ -1287,7 +1287,11 @@ impl UmbraStore {
                         );
                     }
                 }
-                Effect::Sound(sound) => self.play_sound(sound),
+                Effect::Sound(sound) => {
+                    if Self::sound_effect_audible(&self.app.state.voice, sound) {
+                        self.play_sound(sound);
+                    }
+                }
                 Effect::ListDevices => self.refresh_devices(cx),
                 Effect::OpenPage(url) => browser::open(&url),
                 Effect::CopyPicture(bytes) => copy::picture(bytes),
@@ -1513,14 +1517,8 @@ impl UmbraStore {
                 }
             },
             UiWakeEvent::KeybindAction(act) => match act {
-                keybinds::Action::ToggleMute => {
-                    let muted = !self.app.state.voice.muted;
-                    self.dispatch(Action::Voice(voice::Command::Mute(muted)), cx);
-                }
-                keybinds::Action::ToggleDeafen => {
-                    let deafened = !self.app.state.voice.deafened;
-                    self.dispatch(Action::Voice(voice::Command::Deafen(deafened)), cx);
-                }
+                keybinds::Action::ToggleMute => self.toggle_mute_control(cx),
+                keybinds::Action::ToggleDeafen => self.toggle_deafen_control(cx),
                 keybinds::Action::ToggleVoiceMode => {
                     self.layout.input_mode = match self.layout.input_mode {
                         InputMode::VoiceActivity => InputMode::PushToTalk,
@@ -2416,26 +2414,77 @@ impl UmbraStore {
         }
     }
 
-    pub fn play_sound(&self, sound: Sound) {
-        let base = f32::from(self.layout.sound_vol()) / 100.0;
-        let per = self
-            .layout
-            .each_sound
-            .get(&sound)
-            .copied()
-            .unwrap_or(100);
-        let mult = if self.layout.adjust_each_sound {
-            f32::from(per) / 100.0
+    pub fn toggle_mute_control(&mut self, cx: &mut Context<Self>) {
+        if self.app.state.voice.active() {
+            let muted = !self.app.state.voice.muted;
+            self.dispatch(Action::Voice(voice::Command::Mute(muted)), cx);
+            return;
+        }
+        let sound = Self::toggle_join_mute(&mut self.layout);
+        self.play_sound(sound);
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_deafen_control(&mut self, cx: &mut Context<Self>) {
+        if self.app.state.voice.active() {
+            let deafened = !self.app.state.voice.deafened;
+            self.dispatch(Action::Voice(voice::Command::Deafen(deafened)), cx);
+            return;
+        }
+        let sound = Self::toggle_join_deafen(&mut self.layout);
+        self.play_sound(sound);
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn join_voice_state(layout: &Layout) -> (bool, bool) {
+        let deafened = layout.deafen_on_join;
+        let muted = !layout.unmute_on_join.unwrap_or(true) || deafened;
+        (muted, deafened)
+    }
+
+    pub(crate) fn toggle_join_mute(layout: &mut Layout) -> Sound {
+        if layout.deafen_on_join {
+            layout.deafen_on_join = false;
+            layout.unmute_on_join = Some(true);
+            return Sound::Undeafen;
+        }
+        let unmuted = !layout.unmute_on_join.unwrap_or(true);
+        layout.unmute_on_join = Some(unmuted);
+        if unmuted { Sound::Unmute } else { Sound::Mute }
+    }
+
+    pub(crate) fn toggle_join_deafen(layout: &mut Layout) -> Sound {
+        layout.deafen_on_join = !layout.deafen_on_join;
+        if layout.deafen_on_join {
+            Sound::Deafen
         } else {
-            1.0
-        };
-        let vol = (base * mult * 0.25).clamp(0.0, 1.0);
+            Sound::Undeafen
+        }
+    }
+
+    pub(crate) fn sound_effect_audible(voice: &voice::State, sound: Sound) -> bool {
+        !voice.active() || !voice.deafened || matches!(sound, Sound::Deafen | Sound::Undeafen)
+    }
+
+    pub fn play_sound(&self, sound: Sound) {
         sounds::play(
             self.layout.sound_set,
             sound,
-            vol,
+            Self::sound_gain(&self.layout, sound),
             self.app.state.voice.speaker.as_deref(),
         );
+    }
+
+    pub(crate) fn sound_gain(layout: &Layout, sound: Sound) -> f32 {
+        let per = layout.each_sound.get(&sound).copied().unwrap_or(100);
+        let mult = if layout.adjust_each_sound {
+            f32::from(per.min(100)) / 100.0
+        } else {
+            1.0
+        };
+        sounds::gain(layout.sound_vol()) * mult
     }
 
     pub fn restart_keybinds_watcher(&mut self) {

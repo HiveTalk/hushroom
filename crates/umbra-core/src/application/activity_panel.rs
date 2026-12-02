@@ -122,6 +122,7 @@ impl Application {
     }
 
     pub(super) fn window_focused(&mut self, focused: bool) -> Vec<Effect> {
+        self.window_unfocused = !focused;
         self.feed_asks.focused = focused;
         if focused { self.ask_activity() } else { vec![] }
     }
