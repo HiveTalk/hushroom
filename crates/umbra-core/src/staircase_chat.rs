@@ -22,7 +22,7 @@ use umbra_staircase::{
     calls::{CallAnnouncement, CallStatus},
     chat::{
         annotations::{AnnotationIndex, ChatMessageLike},
-        folders::FolderDoc,
+        folders::{FolderDoc, MUTE_FOREVER, MUTE_NONE},
         kinds::{self, KIND_CALL, KIND_CHESS, KIND_POLL},
         mentions as nostr_mentions,
         polls::{self, PollDraft, PollType},
@@ -248,6 +248,10 @@ pub enum StaircaseCommand {
     },
     LeaveGroup {
         room: String,
+    },
+    MuteChannel {
+        room: String,
+        muted: bool,
     },
     SaveFolders {
         folders: FolderDoc,
@@ -1732,6 +1736,24 @@ impl Staircase {
         true
     }
 
+    fn persist_folders(&mut self, folders: FolderDoc, events: &UnboundedSender<Event>) {
+        if let Err(e) = self.runtime.save_folders(&folders) {
+            let _ = events.send(Event::Error(format!("Couldn't save folders: {e}")));
+            return;
+        }
+        self.publish_lists(events);
+        self.publish_snapshot(events);
+        if self.runtime.md_config().map(|c| c.enabled).unwrap_or(false) {
+            let rt = self.runtime.clone();
+            let done_tx = self.done_tx.clone();
+            self.tasks.spawn(async move {
+                if rt.sync_folders().await.unwrap_or(false) {
+                    let _ = done_tx.send(Done::RefreshSnapshot);
+                }
+            });
+        }
+    }
+
     async fn handle_staircase_command(
         &mut self,
         sc: StaircaseCommand,
@@ -2104,20 +2126,27 @@ impl Staircase {
                     });
                 });
             }
-            StaircaseCommand::SaveFolders { folders } => {
-                if let Err(e) = self.runtime.save_folders(&folders) {
-                    let _ = events.send(Event::Error(format!("Couldn't save folders: {e}")));
-                } else {
-                    self.publish_lists(events);
-                    self.publish_snapshot(events);
-                    if self.runtime.md_config().map(|c| c.enabled).unwrap_or(false) {
-                        self.tasks.spawn(async move {
-                            if rt.sync_folders().await.unwrap_or(false) {
-                                let _ = done_tx.send(Done::RefreshSnapshot);
-                            }
-                        });
+            StaircaseCommand::MuteChannel { room, muted } => {
+                let Some(gid) = parse_room(&room).map(str::to_owned) else {
+                    return;
+                };
+                match self.runtime.store_folders() {
+                    Ok(folders) => {
+                        let stamp = (crate::clock::now_ms() / 1000) as i64;
+                        let pubkey = self.runtime.pubkey_hex();
+                        let by = pubkey.get(..8).unwrap_or(&pubkey);
+                        let until = if muted { MUTE_FOREVER } else { MUTE_NONE };
+                        self.persist_folders(folders.mute_chat(&gid, until, stamp, by), events);
+                    }
+                    Err(e) => {
+                        let _ = events.send(Event::Error(format!(
+                            "Couldn't load folder settings: {e}"
+                        )));
                     }
                 }
+            }
+            StaircaseCommand::SaveFolders { folders } => {
+                self.persist_folders(folders, events);
             }
             StaircaseCommand::EnableMultiDevice => {
                 self.tasks.spawn(async move {
@@ -2607,7 +2636,7 @@ impl Staircase {
         let profiles = self.profile_map();
         let folders = self.runtime.store_folders().unwrap_or_default();
         let now_secs = (crate::clock::now_ms() / 1000) as i64;
-        let live_folders: HashMap<&str, (ServerFolder, bool)> = folders
+        let live_folders: HashMap<&str, ServerFolder> = folders
             .live_folders()
             .into_iter()
             .map(|folder| {
@@ -2616,25 +2645,19 @@ impl Staircase {
                     name: Some(folder.name.value.clone()).filter(|n| !n.is_empty()),
                     color: None,
                 };
-                let folder_muted = folder.mute_until.value > now_secs;
-                (folder.id.as_str(), (sf, folder_muted))
+                (folder.id.as_str(), sf)
             })
             .collect();
 
         let mut folder_by_group: HashMap<String, ServerFolder> = HashMap::new();
         let mut muted_groups: HashSet<String> = HashSet::new();
         for entry in &folders.chats {
-            let folder_muted = entry
-                .folder_id
-                .value
-                .as_deref()
-                .and_then(|fid| live_folders.get(fid))
-                .map(|(sf, fmuted)| {
-                    folder_by_group.insert(entry.gid.clone(), sf.clone());
-                    *fmuted
-                })
-                .unwrap_or(false);
-            if entry.mute_until.value > now_secs || folder_muted {
+            if let Some(fid) = entry.folder_id.value.as_deref()
+                && let Some(sf) = live_folders.get(fid)
+            {
+                folder_by_group.insert(entry.gid.clone(), sf.clone());
+            }
+            if folders.mute_of(&entry.gid, now_secs) > MUTE_NONE {
                 muted_groups.insert(entry.gid.clone());
             }
         }
@@ -2704,6 +2727,7 @@ impl Staircase {
                 }
             }
 
+            let muted = muted_groups.contains(&g.gid);
             rooms.push(ChatRoom {
                 id: rid.clone(),
                 network: Network::Staircase,
@@ -2715,7 +2739,7 @@ impl Staircase {
                 members: g.member_count as u64,
                 unread: u64::from(g.unread_count),
                 mentions: u64::from(g.mention_count),
-                muted: muted_groups.contains(&g.gid),
+                muted,
                 last_read: None,
                 locked: false,
                 join_locked: false,

@@ -2124,8 +2124,9 @@ fn render_dm_row(
 ) -> gpui::AnyElement {
     let rid = room.id.clone();
     let rname = room.name.clone();
-    let unread = room.unread;
-    let mentions = room.mentions;
+    let unread = if room.unread_badge() { room.unread } else { 0 };
+    let mentions = if room.mention_badge() { room.mentions } else { 0 };
+    let muted = room.muted;
     let presence = room.presence;
     let avatar_img = room
         .avatar
@@ -2136,6 +2137,7 @@ fn render_dm_row(
     let store_close = store.clone();
     let store_pin = store.clone();
     let store_read = store.clone();
+    let store_mute = store.clone();
     let store_inv = store.clone();
     let store_link = store.clone();
     let store_leave = store.clone();
@@ -2144,6 +2146,7 @@ fn render_dm_row(
     let rid_close = rid.clone();
     let rid_pin = rid.clone();
     let rid_read = rid.clone();
+    let rid_mute = rid.clone();
     let rid_inv = rid.clone();
     let rid_link = rid.clone();
     let rid_copy = rid.clone();
@@ -2233,6 +2236,8 @@ fn render_dm_row(
                                 })
                                 .text_color(if active || unread > 0 || mentions > 0 {
                                     p.text
+                                } else if muted {
+                                    p.faint
                                 } else {
                                     p.secondary
                                 })
@@ -2244,6 +2249,15 @@ fn render_dm_row(
                                 div()
                                     .flex_shrink_0()
                                     .child(Icon::new(Lucide::Pin).size(px(11.0)).color(p.accent)),
+                            )
+                        })
+                        .when(muted, |d| {
+                            d.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(
+                                        Icon::new(Lucide::BellOff).size(px(11.0)).color(p.faint),
+                                    ),
                             )
                         }),
                 )
@@ -2286,7 +2300,7 @@ fn render_dm_row(
                 .child(Icon::new(Lucide::X).size(px(12.0)).color(p.muted)),
         );
 
-    ContextMenu::new(SharedString::from(format!("dm-ctx-{ix}")))
+    let mut ctx = ContextMenu::new(SharedString::from(format!("dm-ctx-{ix}")))
         .full_width(true)
         .trigger(row)
         .item(
@@ -2312,14 +2326,35 @@ fn render_dm_row(
                         st.dispatch(Action::MarkRead(rid_read.clone()), cx);
                     });
                 }),
-        )
-        .item(
-            DropdownMenuItem::new("Invite Members")
-                .icon(Lucide::UserPlus)
-                .on_click(move |_, cx| {
-                    open_room_invite_popover(&store_inv, &rid_inv, cx);
-                }),
-        )
+        );
+    if room.network == umbra_core::network::Network::Staircase {
+        ctx = ctx.item(
+            DropdownMenuItem::new(if muted {
+                "Unmute Conversation"
+            } else {
+                "Mute Conversation"
+            })
+            .icon(if muted { Lucide::Bell } else { Lucide::BellOff })
+            .on_click(move |_, cx| {
+                store_mute.update(cx, |st, cx| {
+                    st.staircase_cmd(
+                        StaircaseCommand::MuteChannel {
+                            room: rid_mute.clone(),
+                            muted: !muted,
+                        },
+                        cx,
+                    );
+                });
+            }),
+        );
+    }
+    ctx.item(
+        DropdownMenuItem::new("Invite Members")
+            .icon(Lucide::UserPlus)
+            .on_click(move |_, cx| {
+                open_room_invite_popover(&store_inv, &rid_inv, cx);
+            }),
+    )
         .item(
             DropdownMenuItem::new(invite_copy_label(store.read(cx).layout.invite_link_style, &store.read(cx).layout.invite_link_custom))
                 .icon(Lucide::Link)
@@ -2376,8 +2411,9 @@ fn render_channel_row(
 ) -> gpui::AnyElement {
     let rid = room.id.clone();
     let rname = room.name.clone();
-    let unread = room.unread;
-    let mentions = room.mentions;
+    let unread = if room.unread_badge() { room.unread } else { 0 };
+    let mentions = if room.mention_badge() { room.mentions } else { 0 };
+    let muted = room.muted;
     let is_voice = room.voice;
     let in_this_voice = voice_state.room.as_deref() == Some(rid.as_str());
     let call_timer = store.read(cx).room_call_elapsed_text(&rid);
@@ -2389,6 +2425,7 @@ fn render_channel_row(
     let store_inv_h = store.clone();
     let store_edit_h = store.clone();
     let store_read = store.clone();
+    let store_mute = store.clone();
     let store_inv = store.clone();
     let store_share = store.clone();
     let store_code = store.clone();
@@ -2399,6 +2436,7 @@ fn render_channel_row(
     let rid_inv_h = rid.clone();
     let rid_edit_h = rid.clone();
     let rid_read = rid.clone();
+    let rid_mute = rid.clone();
     let rid_inv = rid.clone();
     let rid_share = rid.clone();
     let rid_code = rid.clone();
@@ -2506,7 +2544,8 @@ fn render_channel_row(
 
     let show_live_fallback =
         call_timer.is_none() && (in_this_voice || (is_voice && !room.people.is_empty()));
-    let has_trailing_idle = call_timer.is_some() || show_live_fallback || mentions > 0 || unread > 0;
+    let has_trailing_idle =
+        call_timer.is_some() || show_live_fallback || mentions > 0 || unread > 0 || muted;
 
     let row = div()
         .id(SharedString::from(format!("ch-row-wrap-{ix}")))
@@ -2587,6 +2626,8 @@ fn render_channel_row(
                         })
                         .text_color(if active || unread > 0 || mentions > 0 {
                             p.text
+                        } else if muted {
+                            p.faint
                         } else {
                             p.secondary
                         })
@@ -2611,6 +2652,9 @@ fn render_channel_row(
                             })
                             .when(show_live_fallback, |dd| {
                                 dd.child(Badge::mono("LIVE").variant(BadgeVariant::Success))
+                            })
+                            .when(muted, |dd| {
+                                dd.child(Icon::new(Lucide::BellOff).size(px(12.0)).color(p.faint))
                             })
                             .when(mentions > 0 || unread > 0, |dd| {
                                 dd.child(unread_pill(
@@ -2694,6 +2738,23 @@ fn render_channel_row(
                     });
                 }),
         );
+    if room.network == umbra_core::network::Network::Staircase {
+        ctx = ctx.item(
+            DropdownMenuItem::new(if muted { "Unmute Channel" } else { "Mute Channel" })
+                .icon(if muted { Lucide::Bell } else { Lucide::BellOff })
+                .on_click(move |_, cx| {
+                    store_mute.update(cx, |st, cx| {
+                        st.staircase_cmd(
+                            StaircaseCommand::MuteChannel {
+                                room: rid_mute.clone(),
+                                muted: !muted,
+                            },
+                            cx,
+                        );
+                    });
+                }),
+        );
+    }
     if room.network == umbra_core::network::Network::Staircase && !room.direct {
         let (live_cats, cur_cat_id): (Vec<(String, String)>, Option<String>) = {
             let s = store.read(cx);

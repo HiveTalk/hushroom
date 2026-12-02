@@ -1544,7 +1544,7 @@ impl UmbraStore {
                 .state
                 .rooms
                 .iter()
-                .any(|r| r.mentions > 0 || (r.direct && r.unread > 0));
+                .any(|r| r.mention_badge() || (r.direct && r.unread_badge()));
             let call = self.app.state.voice.room.is_some();
             tray.show(TrayShown { unread, call });
         }
@@ -2886,8 +2886,14 @@ impl UmbraStore {
 
     /// Computes which Inbox tab should be active when opening the popout.
     pub fn preferred_inbox_tab(&self) -> InboxTab {
-        let unreads = self.app.state.rooms.iter().filter(|r| r.unread > 0).count();
-        let mentions = self.app.state.rooms.iter().filter(|r| r.mentions > 0).count();
+        let unreads = self.app.state.rooms.iter().filter(|r| r.unread_badge()).count();
+        let mentions = self
+            .app
+            .state
+            .rooms
+            .iter()
+            .filter(|r| r.mention_badge())
+            .count();
         let invites = self.pending_invite_count();
         resolve_preferred_inbox_tab(self.inbox_tab, unreads, mentions, invites)
     }
