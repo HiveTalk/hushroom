@@ -1404,7 +1404,7 @@ impl UmbraStore {
                                 Event::SendResult {
                                     result: Err(msg), ..
                                 } => {
-                                    toast_error("Message failed to send", Some(*msg), cx);
+                                    toast_error("Message failed to send", Some(msg.clone()), cx);
                                 }
                                 Event::RoomError { message, .. } => {
                                     toast_error("Chat error", Some(message.clone()), cx);
