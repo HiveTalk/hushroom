@@ -21,7 +21,7 @@ use umbra_core::{
 };
 
 use super::{
-    images::{ImageCache, picture_to_render_image},
+    images::{CACHED_URL_IMAGES, ImageCache, picture_to_render_image},
     layout_prefs::{AnthosBaseChoice, InputMode, Layout, MessageDensity, RadiusChoice},
     store::{
         InboxTab, RightInspectorTab, SettingsSection, SwitcherFilter, UmbraStore, device_rows,
@@ -465,6 +465,65 @@ fn image_cache_supports_readonly_render_lookups_and_queues_missing_urls() {
     let inline1 = cache.get_picture(&pic).expect("inline picture");
     let inline2 = cache.get_picture(&pic).expect("cached inline picture");
     assert!(std::sync::Arc::ptr_eq(&inline1, &inline2));
+}
+
+#[test]
+fn image_cache_evicts_least_recently_shown_urls_past_capacity() {
+    let cache = ImageCache::default();
+    let mut pictures = std::collections::HashMap::new();
+    let picture = || {
+        std::sync::Arc::new(Picture {
+            width: 1,
+            height: 1,
+            rgba: Pixels::new(1, 1, vec![10, 20, 30, 255]),
+            animation: None,
+        })
+    };
+    let url = |i: usize| format!("https://example.com/{i}.png");
+
+    // Fill to capacity in order, keeping the oldest entry's conversion: nothing retires yet.
+    let mut oldest_first = None;
+    for i in 0..CACHED_URL_IMAGES {
+        pictures.insert(url(i), picture());
+        let img = cache
+            .get_or_queue(&url(i), &pictures)
+            .expect("inserts convert");
+        if i == 0 {
+            oldest_first = Some(img);
+        }
+    }
+    let oldest_first = oldest_first.expect("first entry captured");
+    assert_eq!(cache.pending_drop_count(), 0);
+
+    // Touch one middle entry so it outranks its neighbors.
+    let survivor = cache
+        .get_or_queue(&url(3), &pictures)
+        .expect("survivor cached");
+
+    // One insert past capacity retires the least recently shown, down to three quarters of it.
+    pictures.insert(url(CACHED_URL_IMAGES), picture());
+    assert!(
+        cache
+            .get_or_queue(&url(CACHED_URL_IMAGES), &pictures)
+            .is_some()
+    );
+    let retired = CACHED_URL_IMAGES + 1 - (CACHED_URL_IMAGES * 3 / 4);
+    assert_eq!(cache.pending_drop_count(), retired);
+
+    // The touched entry still serves the same conversion; the untouched oldest
+    // was evicted, so it converts afresh when asked for again.
+    assert!(std::sync::Arc::ptr_eq(
+        &survivor,
+        &cache
+            .get_or_queue(&url(3), &pictures)
+            .expect("survivor still cached")
+    ));
+    assert!(!std::sync::Arc::ptr_eq(
+        &oldest_first,
+        &cache
+            .get_or_queue(&url(0), &pictures)
+            .expect("oldest converts afresh after eviction")
+    ));
 }
 
 #[test]

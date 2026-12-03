@@ -55,10 +55,26 @@ pub fn path_to_thumbnail(path: &Path, max_dim: u32) -> Option<Arc<RenderImage>> 
     Some(Arc::new(RenderImage::new(smallvec![image::Frame::new(bgra)])))
 }
 
+/// The most URL-keyed images held converted at once. Entries still on screen
+/// are asked for every frame, so they stay recent; past this many, the least
+/// recently shown go to `stale_images` for GPU atlas eviction. Sized with the
+/// backing store's own horizon (umbra-core's `KEPT_PICTURES` of 400) plus room
+/// for the hundreds of small pictures the emoji picker shows.
+pub(crate) const CACHED_URL_IMAGES: usize = 512;
+
+/// A URL-keyed cache entry: the source `Arc<Picture>` address so updates
+/// invalidate automatically, and the last-used tick so the least recently
+/// shown are evicted first.
+struct UrlImage {
+    ptr: usize,
+    tick: u64,
+    image: Arc<RenderImage>,
+}
+
 #[derive(Default)]
 struct ImageCacheInner {
-    /// Cached by URL / cache-key along with source `Arc<Picture>` address so updates invalidate automatically.
-    by_url: HashMap<String, (usize, Arc<RenderImage>)>,
+    /// Cached by URL / cache-key, evicting the least recently shown past [`CACHED_URL_IMAGES`].
+    by_url: HashMap<String, UrlImage>,
     /// Cached direct-picture uploads (message attachments with decoded `Picture` without a separate URL).
     by_ptr: HashMap<usize, Arc<RenderImage>>,
     /// Cached local staged thumbnails by path string.
@@ -70,6 +86,38 @@ struct ImageCacheInner {
     /// Pending URLs queued during UI render to fetch asynchronously on the next store tick.
     requested: HashSet<String>,
     pending_fetch: Vec<String>,
+    /// Monotonic clock for least-recently-used ordering of `by_url`.
+    lru_tick: u64,
+}
+
+impl ImageCacheInner {
+    /// The next least-recently-used tick.
+    fn tick(&mut self) -> u64 {
+        self.lru_tick += 1;
+        self.lru_tick
+    }
+
+    /// Evicts the least recently shown URL images down to three quarters of
+    /// [`CACHED_URL_IMAGES`], retiring them for GPU atlas eviction. Runs only
+    /// past capacity, so its scan is amortized across many inserts.
+    fn evict_stale_urls(&mut self) {
+        if self.by_url.len() <= CACHED_URL_IMAGES {
+            return;
+        }
+        let keep = CACHED_URL_IMAGES * 3 / 4;
+        let evict = self.by_url.len() - keep;
+        let mut oldest: Vec<(u64, String)> = self
+            .by_url
+            .iter()
+            .map(|(url, entry)| (entry.tick, url.clone()))
+            .collect();
+        oldest.sort_unstable_by_key(|(tick, _)| *tick);
+        for (_, url) in oldest.into_iter().take(evict) {
+            if let Some(entry) = self.by_url.remove(&url) {
+                self.stale_images.push(entry.image);
+            }
+        }
+    }
 }
 
 /// Caches converted [`RenderImage`] handles and tracks uncached URLs to request
@@ -93,15 +141,25 @@ impl ImageCache {
         let mut inner = self.inner.borrow_mut();
         if let Some(pic) = pictures.get(url) {
             let ptr = Arc::as_ptr(pic) as usize;
-            if let Some((cached_ptr, img)) = inner.by_url.get(url)
-                && *cached_ptr == ptr
+            let tick = inner.tick();
+            if let Some(entry) = inner.by_url.get_mut(url)
+                && entry.ptr == ptr
             {
-                return Some(img.clone());
+                entry.tick = tick;
+                return Some(entry.image.clone());
             }
             if let Some(render) = picture_to_render_image(pic) {
-                if let Some((_, old_img)) = inner.by_url.insert(url.to_owned(), (ptr, render.clone())) {
-                    inner.stale_images.push(old_img);
+                if let Some(old) = inner.by_url.insert(
+                    url.to_owned(),
+                    UrlImage {
+                        ptr,
+                        tick,
+                        image: render.clone(),
+                    },
+                ) {
+                    inner.stale_images.push(old.image);
                 }
+                inner.evict_stale_urls();
                 return Some(render);
             }
             return None;
