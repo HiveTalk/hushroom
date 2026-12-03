@@ -529,6 +529,8 @@ pub struct UmbraStore {
     pub synced_jump_seq: u64,
     pub synced_unread_seq: u64,
     pub synced_edit_item: Option<String>,
+    pub synced_video_key: Option<(String, String, usize)>,
+    pub video_popout_open: bool,
 
     // Dedicated Anthos text InputState handles (typing updates locally without full root rebuild)
     pub composer_input: Entity<InputState>,
@@ -1029,6 +1031,8 @@ impl UmbraStore {
             synced_jump_seq: 0,
             synced_unread_seq: 0,
             synced_edit_item: None,
+            synced_video_key: None,
+            video_popout_open: false,
 
             composer_input,
             edit_input,
@@ -1577,6 +1581,20 @@ impl UmbraStore {
             self.timeline_list = new_timeline_list();
             self.timeline_list_sync = (0, None, None);
             self.right_panel_scroll.update(cx, |s, _| s.set_scroll_y_synced(0.0));
+        }
+
+        let video_key = self
+            .app
+            .state
+            .video
+            .as_ref()
+            .map(|v| (v.room.clone(), v.item.clone(), v.index));
+        if self.synced_video_key != video_key {
+            self.synced_video_key = video_key.clone();
+            self.images.release_feed_frame("message-video");
+            if video_key.is_none() {
+                self.video_popout_open = false;
+            }
         }
 
         self.ensure_call_timers(cx);
@@ -2356,13 +2374,13 @@ impl UmbraStore {
             self._call_clock_task = None;
         }
 
-        let message_video_playing = self
+        let message_video_open = self
             .app
             .state
             .video
             .as_ref()
-            .is_some_and(|v| v.frames.is_some() && v.playing);
-        let has_video = message_video_playing
+            .is_some_and(|v| v.frames.is_some());
+        let has_video = message_video_open
             || self.testing_camera
             || self.camera_preview_feed.is_some()
             || self.app.state.voice.camera_phase != voice::CameraPhase::Off
@@ -2384,13 +2402,13 @@ impl UmbraStore {
                         let keep = this
                             .update(cx, |store, cx| {
                                 let v = &store.app.state.voice;
-                                let message_video_playing = store
+                                let message_video_open = store
                                     .app
                                     .state
                                     .video
                                     .as_ref()
-                                    .is_some_and(|vid| vid.frames.is_some() && vid.playing);
-                                let still_needs_pump = message_video_playing
+                                    .is_some_and(|vid| vid.frames.is_some());
+                                let still_needs_pump = message_video_open
                                     || store.testing_camera
                                     || store.camera_preview_feed.is_some()
                                     || v.camera_phase != voice::CameraPhase::Off
@@ -2402,15 +2420,17 @@ impl UmbraStore {
                                     store._video_pump_task = None;
                                     return false;
                                 }
-                                // A playing video file repaints every tick; its
-                                // frames carry no freshness flag of their own.
-                                if message_video_playing {
-                                    cx.notify();
-                                }
                                 let any_fresh = store
-                                    .camera_preview_feed
+                                    .app
+                                    .state
+                                    .video
                                     .as_ref()
+                                    .and_then(|vid| vid.frames.as_ref())
                                     .is_some_and(|f| f.has_fresh())
+                                    || store
+                                        .camera_preview_feed
+                                        .as_ref()
+                                        .is_some_and(|f| f.has_fresh())
                                     || v.local_stream_feed.as_ref().is_some_and(|f| f.has_fresh())
                                     || v.participants.iter().any(|p| {
                                         p.video.as_ref().is_some_and(|f| f.has_fresh())
@@ -2431,6 +2451,24 @@ impl UmbraStore {
         } else {
             self._video_pump_task = None;
         }
+    }
+
+    /// Expands or collapses the active chat video pop-out modal and updates the
+    /// decoder's target resolution to match.
+    pub fn set_video_popout(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.video_popout_open = open && self.app.state.video.is_some();
+        if self.app.state.video.is_some() {
+            let (width, height) = if self.video_popout_open {
+                (1920, 1080)
+            } else {
+                (840, 560)
+            };
+            self.dispatch(
+                Action::Video(umbra_core::chat::VideoCommand::Size { width, height }),
+                cx,
+            );
+        }
+        cx.notify();
     }
 
     pub fn toggle_mute_control(&mut self, cx: &mut Context<Self>) {

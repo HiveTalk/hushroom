@@ -20,6 +20,7 @@ fn build_voice_shims() {
         "decode.c",
         "av1.c",
         "video.c",
+        "video_macos.m",
         "picture.c",
         "camera.cc",
         "hwenc.c",
@@ -86,6 +87,20 @@ fn build_voice_shims() {
     if target_os == "macos" {
         // Ensure umbra-core's own unit test binaries force-load libwebrtc Objective-C categories.
         println!("cargo:rustc-link-arg=-Wl,-ObjC");
+        if std::env::var_os("CARGO_FEATURE_STAIRCASE").is_some()
+            || std::env::var_os("CARGO_FEATURE_DISCORD").is_some()
+        {
+            let mut mac_video = cc::Build::new();
+            mac_video
+                .file("native/video_macos.m")
+                .include(third_party.join("libyuv/include"))
+                .flag("-Wno-deprecated-declarations")
+                .warnings(true);
+            mac_video.compile("umbra_video_macos");
+            println!("cargo:rustc-link-lib=framework=AVFoundation");
+            println!("cargo:rustc-link-lib=framework=CoreMedia");
+            println!("cargo:rustc-link-lib=framework=CoreVideo");
+        }
     }
     println!("cargo::rustc-check-cfg=cfg(hwenc)");
     println!("cargo::rustc-check-cfg=cfg(hevcdec)");

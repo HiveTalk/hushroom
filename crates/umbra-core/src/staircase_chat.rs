@@ -734,6 +734,7 @@ impl Staircase {
     }
 
     pub(crate) async fn handle(&mut self, wake: Wake, events: &UnboundedSender<Event>) {
+        while self.tasks.try_join_next().is_some() {}
         match wake {
             Wake::Runtime(Ok(ev)) => match ev {
                 RuntimeEvent::GroupUpdated { gid } => {
@@ -997,6 +998,9 @@ impl Staircase {
     ) -> bool {
         match command {
             Command::Open(room) => {
+                if self.open_room.as_deref() != Some(room.as_str()) && self.video.take().is_some() {
+                    let _ = events.send(Event::Video(None));
+                }
                 if let Some(gid) = parse_room(&room).map(str::to_owned) {
                     self.open_room = Some(room.clone());
                     let _ = self.runtime.mark_group_read(&gid);
@@ -1032,6 +1036,9 @@ impl Staircase {
                 }
             }
             Command::CloseRoom => {
+                if self.video.take().is_some() {
+                    let _ = events.send(Event::Video(None));
+                }
                 self.open_room = None;
             }
             Command::MarkRead { room, .. } => {
@@ -3441,7 +3448,9 @@ impl Staircase {
             let _ = events.send(Event::Video(Some(video)));
             return;
         };
-        let frames = match crate::frames::Frames::create(frame.0.max(2), frame.1.max(2)) {
+        // Allocate up to 1080p so popping the video out to a larger viewer can
+        // step up decode resolution via `VideoCommand::Size` without reopening.
+        let frames = match crate::frames::Frames::create(1920, 1080) {
             Ok(frames) => Arc::new(frames),
             Err(error) => {
                 tracing::warn!(error = format!("{error:#}"), "could not map video frames");
@@ -4092,8 +4101,9 @@ pub(crate) enum VideoNote {
 pub(crate) struct StaircaseVideo {
     pub video: Video,
     controls: std::sync::mpsc::Sender<crate::video_player::Control>,
-    notes: tokio::sync::mpsc::UnboundedReceiver<VideoNote>,
+    notes: Option<tokio::sync::mpsc::UnboundedReceiver<VideoNote>>,
     stop: Arc<std::sync::atomic::AtomicBool>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 impl StaircaseVideo {
@@ -4113,7 +4123,7 @@ impl StaircaseVideo {
         let volume = video_gain(&video);
         let worker_stop = stop.clone();
         let worker_controls = controls.clone();
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let bytes = match runtime.download_media(&mref, &media_key).await {
                 Ok(bytes) => bytes,
                 Err(error) => {
@@ -4123,86 +4133,98 @@ impl StaircaseVideo {
                     return;
                 }
             };
+            if worker_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
             let size = bytes.len() as u64;
             // Decoding blocks its thread for the video's length.
             let _ = tokio::task::spawn_blocking(move || {
-            let suffix = if mref.filename.to_ascii_lowercase().ends_with(".mov") {
-                ".mov"
-            } else {
-                ".mp4"
-            };
-            let mut file = match tempfile::Builder::new()
-                .prefix("staircase-video-")
-                .suffix(suffix)
-                .tempfile()
-            {
-                Ok(file) => file,
-                Err(error) => {
+                if worker_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                let suffix = if mref.filename.to_ascii_lowercase().ends_with(".mov") {
+                    ".mov"
+                } else {
+                    ".mp4"
+                };
+                let mut file = match tempfile::Builder::new()
+                    .prefix("staircase-video-")
+                    .suffix(suffix)
+                    .tempfile()
+                {
+                    Ok(file) => file,
+                    Err(error) => {
+                        let _ = notes_tx.send(VideoNote::Ended(Some(format!(
+                            "Umbra couldn't keep the video: {error}"
+                        ))));
+                        return;
+                    }
+                };
+                use std::io::Write as _;
+                if let Err(error) = file.write_all(&bytes).and_then(|()| file.flush()) {
                     let _ = notes_tx.send(VideoNote::Ended(Some(format!(
                         "Umbra couldn't keep the video: {error}"
                     ))));
                     return;
                 }
-            };
-            use std::io::Write as _;
-            if let Err(error) = file.write_all(&bytes).and_then(|()| file.flush()) {
-                let _ = notes_tx.send(VideoNote::Ended(Some(format!(
-                    "Umbra couldn't keep the video: {error}"
-                ))));
-                return;
-            }
-            drop(bytes);
-            let Some(frames_path) = frames.path() else {
-                let _ = notes_tx.send(VideoNote::Ended(Some(
-                    "Umbra couldn't play this video.".into(),
-                )));
-                return;
-            };
-            let writer = match crate::frames::Writer::open(&frames_path) {
-                Ok(writer) => writer,
-                Err(error) => {
-                    let _ = notes_tx.send(VideoNote::Ended(Some(format!(
-                        "Umbra couldn't play this video: {error:#}"
-                    ))));
+                drop(bytes);
+                let Some(frames_path) = frames.path() else {
+                    let _ = notes_tx.send(VideoNote::Ended(Some(
+                        "Umbra couldn't play this video.".into(),
+                    )));
                     return;
-                }
-            };
-            // The file is complete, so the player's reads never wait.
-            let _ = worker_controls.send(crate::video_player::Control::Downloaded { size: Some(size) });
-            let report_notes = notes_tx.clone();
-            let play_result = crate::video_player::play(
-                crate::video_player::Playing {
-                    path: file.path().to_path_buf(),
-                    size: Some(size),
-                    width,
-                    height,
-                    sound: true,
-                    speakers,
-                    volume,
-                },
-                writer,
-                control_rx,
-                &worker_stop,
-                &mut |report| {
-                    let _ = report_notes.send(VideoNote::Report(report));
-                },
-            );
-            let error = play_result.err().map(|error| format!("{error:#}"));
-            let _ = notes_tx.send(VideoNote::Ended(error));
+                };
+                let writer = match crate::frames::Writer::open(&frames_path) {
+                    Ok(writer) => writer,
+                    Err(error) => {
+                        let _ = notes_tx.send(VideoNote::Ended(Some(format!(
+                            "Umbra couldn't play this video: {error:#}"
+                        ))));
+                        return;
+                    }
+                };
+                frames.unlink();
+                // The file is complete, so the player's reads never wait.
+                let _ = worker_controls
+                    .send(crate::video_player::Control::Downloaded { size: Some(size) });
+                let report_notes = notes_tx.clone();
+                let play_result = crate::video_player::play(
+                    crate::video_player::Playing {
+                        path: file.path().to_path_buf(),
+                        size: Some(size),
+                        width,
+                        height,
+                        sound: true,
+                        speakers,
+                        volume,
+                    },
+                    writer,
+                    control_rx,
+                    &worker_stop,
+                    &mut |report| {
+                        let _ = report_notes.send(VideoNote::Report(report));
+                    },
+                );
+                let error = play_result.err().map(|error| format!("{error:#}"));
+                let _ = notes_tx.send(VideoNote::Ended(error));
             })
             .await;
         });
         Self {
             video,
             controls,
-            notes,
+            notes: Some(notes),
             stop,
+            task,
         }
     }
 
-    /// What the video next tells, or its end once the channel closes.
+    /// What the video next tells, or never once it has ended.
     async fn next(&mut self) -> VideoNote {
-        self.notes.recv().await.unwrap_or(VideoNote::Ended(None))
+        let Some(notes) = &mut self.notes else {
+            return std::future::pending().await;
+        };
+        notes.recv().await.unwrap_or(VideoNote::Ended(None))
     }
 
     /// Applies what the player reports to the video the UI shows.
@@ -4225,6 +4247,7 @@ impl StaircaseVideo {
             }
             VideoNote::Report(crate::video_player::Report::Needs { .. }) => {}
             VideoNote::Ended(error) => {
+                self.notes = None;
                 self.video.playing = false;
                 self.video.loading = false;
                 self.video.frames = None;
@@ -4275,6 +4298,7 @@ impl StaircaseVideo {
 impl Drop for StaircaseVideo {
     fn drop(&mut self) {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.task.abort();
     }
 }
 
@@ -4442,5 +4466,55 @@ mod tests {
         assert_eq!(parsed.alt.as_deref(), Some("Chess · 1... e5 (*)"));
         assert_eq!(parsed.game_id.as_deref(), Some("chess-room-1"));
         assert!(parsed.wire_json.as_deref().is_some_and(|w| w.contains("e7e5")));
+    }
+
+    #[tokio::test]
+    async fn staircase_video_stops_polling_after_end_and_keeps_error() {
+        let (controls, _control_rx) = std::sync::mpsc::channel();
+        let (notes_tx, notes) = tokio::sync::mpsc::unbounded_channel();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let task = tokio::spawn(async {});
+        let mut playback = StaircaseVideo {
+            video: Video {
+                room: "staircase:room".into(),
+                item: "msg:1".into(),
+                index: 0,
+                frames: None,
+                duration_ms: None,
+                size: None,
+                loading: true,
+                playing: true,
+                ended: false,
+                sound: false,
+                muted: false,
+                volume: 1.0,
+                error: None,
+            },
+            controls,
+            notes: Some(notes),
+            stop,
+            task,
+        };
+
+        notes_tx
+            .send(VideoNote::Ended(Some("unsupported codec".into())))
+            .unwrap();
+        drop(notes_tx);
+
+        let note = playback.next().await;
+        playback.handle(note);
+        assert_eq!(playback.video.error.as_deref(), Some("unsupported codec"));
+        assert!(!playback.video.playing);
+        assert!(!playback.video.loading);
+
+        // Once ended and the sender dropped, next() must pend rather than spin
+        // and overwrite the error.
+        let again = tokio::time::timeout(
+            std::time::Duration::from_millis(20),
+            playback.next(),
+        )
+        .await;
+        assert!(again.is_err(), "ended video must not wake in a tight loop");
+        assert_eq!(playback.video.error.as_deref(), Some("unsupported codec"));
     }
 }

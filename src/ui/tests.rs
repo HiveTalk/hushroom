@@ -21,7 +21,7 @@ use umbra_core::{
 };
 
 use super::{
-    images::{ImageCache, picture_to_render_image},
+    images::{CACHED_URL_IMAGES, ImageCache, picture_to_render_image},
     layout_prefs::{AnthosBaseChoice, InputMode, Layout, MessageDensity, RadiusChoice},
     store::{
         InboxTab, RightInspectorTab, SettingsSection, SwitcherFilter, UmbraStore, device_rows,
@@ -465,6 +465,65 @@ fn image_cache_supports_readonly_render_lookups_and_queues_missing_urls() {
     let inline1 = cache.get_picture(&pic).expect("inline picture");
     let inline2 = cache.get_picture(&pic).expect("cached inline picture");
     assert!(std::sync::Arc::ptr_eq(&inline1, &inline2));
+}
+
+#[test]
+fn image_cache_evicts_least_recently_shown_urls_past_capacity() {
+    let cache = ImageCache::default();
+    let mut pictures = std::collections::HashMap::new();
+    let picture = || {
+        std::sync::Arc::new(Picture {
+            width: 1,
+            height: 1,
+            rgba: Pixels::new(1, 1, vec![10, 20, 30, 255]),
+            animation: None,
+        })
+    };
+    let url = |i: usize| format!("https://example.com/{i}.png");
+
+    // Fill to capacity in order, keeping the oldest entry's conversion: nothing retires yet.
+    let mut oldest_first = None;
+    for i in 0..CACHED_URL_IMAGES {
+        pictures.insert(url(i), picture());
+        let img = cache
+            .get_or_queue(&url(i), &pictures)
+            .expect("inserts convert");
+        if i == 0 {
+            oldest_first = Some(img);
+        }
+    }
+    let oldest_first = oldest_first.expect("first entry captured");
+    assert_eq!(cache.pending_drop_count(), 0);
+
+    // Touch one middle entry so it outranks its neighbors.
+    let survivor = cache
+        .get_or_queue(&url(3), &pictures)
+        .expect("survivor cached");
+
+    // One insert past capacity retires the least recently shown, down to three quarters of it.
+    pictures.insert(url(CACHED_URL_IMAGES), picture());
+    assert!(
+        cache
+            .get_or_queue(&url(CACHED_URL_IMAGES), &pictures)
+            .is_some()
+    );
+    let retired = CACHED_URL_IMAGES + 1 - (CACHED_URL_IMAGES * 3 / 4);
+    assert_eq!(cache.pending_drop_count(), retired);
+
+    // The touched entry still serves the same conversion; the untouched oldest
+    // was evicted, so it converts afresh when asked for again.
+    assert!(std::sync::Arc::ptr_eq(
+        &survivor,
+        &cache
+            .get_or_queue(&url(3), &pictures)
+            .expect("survivor still cached")
+    ));
+    assert!(!std::sync::Arc::ptr_eq(
+        &oldest_first,
+        &cache
+            .get_or_queue(&url(0), &pictures)
+            .expect("oldest converts afresh after eviction")
+    ));
 }
 
 #[test]
@@ -1325,6 +1384,46 @@ fn wcag_contrast_invariants_hold_across_built_in_and_anthos_themes() {
             assert!((wcag_contrast(pal.text, pal.chat) - fg_ratio).abs() < 1e-3);
         }
     }
+}
+
+#[test]
+fn video_time_formatting_and_timed_frame_cache_work() {
+    use super::views::message_row::format_video_time;
+
+    assert_eq!(format_video_time(0), "0:00");
+    assert_eq!(format_video_time(5_400), "0:05");
+    assert_eq!(format_video_time(65_000), "1:05");
+    assert_eq!(format_video_time(3_723_000), "1:02:03");
+
+    let frames = umbra_core::frames::Frames::create(4, 2).expect("frames");
+    let path = frames.path().expect("frames path");
+    let mut writer = umbra_core::frames::Writer::open(&path).expect("writer");
+    frames.unlink();
+
+    let cache = ImageCache::default();
+    let (img0, t0) = cache.get_video_file_frame_timed("message-video", &frames);
+    assert!(img0.is_none());
+    assert_eq!(t0, 0);
+
+    writer.write_timed(2, 1, 12_340, |px| px.fill(255));
+    let (img1, t1) = cache.get_video_file_frame_timed("message-video", &frames);
+    assert!(img1.is_some());
+    assert_eq!(t1, 12_340);
+
+    // Without a newer frame, the cached frame and timestamp persist.
+    let (img2, t2) = cache.get_video_file_frame_timed("message-video", &frames);
+    assert!(std::sync::Arc::ptr_eq(img1.as_ref().unwrap(), img2.as_ref().unwrap()));
+    assert_eq!(t2, 12_340);
+
+    // Manual scrub updates cached time immediately; release resets it.
+    cache.set_feed_frame_time("message-video", 30_000);
+    let (_, t3) = cache.get_video_file_frame_timed("message-video", &frames);
+    assert_eq!(t3, 30_000);
+
+    cache.release_feed_frame("message-video");
+    let (img4, t4) = cache.get_video_file_frame_timed("message-video", &frames);
+    assert!(img4.is_none());
+    assert_eq!(t4, 0);
 }
 
 
