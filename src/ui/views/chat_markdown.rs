@@ -20,12 +20,12 @@ use kit::core::{ActiveTheme, Theme};
 use kit::icons::{Icon, Lucide};
 use kit::syntax::SyntaxLang;
 use kit::ui::{
-    Button, ButtonSize, ButtonVariant, Card, CodeBlock, MarkdownListKind, Separator,
-    styled_inline_markdown,
+    Button, ButtonSize, ButtonVariant, Card, CodeBlock, InlineMarkdownPalette, MarkdownListKind,
+    Separator, parse_inline_markdown_spans, styled_inline_markdown,
 };
 use gpui::{
-    AnyElement, App, Entity, FontWeight, Hsla, MouseButton, RenderImage, SharedString, div, img,
-    prelude::*, px,
+    AnyElement, App, Entity, FontWeight, HighlightStyle, Hsla, MouseButton, RenderImage,
+    SharedString, StyledText, div, img, prelude::*, px,
 };
 use umbra_core::{
     chat::{Embed, Picture},
@@ -747,6 +747,91 @@ fn link_ranges(seg: &str) -> Vec<Range<usize>> {
     ranges
 }
 
+/// The longest run of characters one wrap token keeps before it is split, so
+/// flex-wrap can move the rest of it onto the next line. Long unbroken tokens
+/// (URLs, pasted keys) would otherwise overflow the message column no matter
+/// how narrow the window is; ordinary words are far shorter than this.
+const WORD_WRAP_CHARS: usize = 24;
+
+/// Byte ranges of wrap tokens in `plain`: every word carries the whitespace
+/// run after it, so the tokens flow in a zero-gap flex-wrap row with natural
+/// spacing, and the row can break lines at the same places a typesetter would.
+fn wrap_token_ranges(plain: &str) -> Vec<Range<usize>> {
+    let mut tokens = Vec::new();
+    let mut start = 0usize;
+    let mut trailing_ws = false;
+    for (index, ch) in plain.char_indices() {
+        if ch.is_whitespace() {
+            trailing_ws = true;
+        } else {
+            if trailing_ws {
+                tokens.push(start..index);
+                start = index;
+            }
+            trailing_ws = false;
+        }
+    }
+    if start < plain.len() {
+        tokens.push(start..plain.len());
+    }
+    tokens
+}
+
+/// One piece of inline markdown as a [`StyledText`] element, carrying the
+/// highlight spans of the whole line that intersect its byte range, rebased
+/// to the piece.
+fn styled_text_piece(
+    plain: &str,
+    highlights: &[(Range<usize>, HighlightStyle)],
+    start: usize,
+    end: usize,
+) -> AnyElement {
+    let piece = &plain[start..end];
+    let spans: Vec<(Range<usize>, HighlightStyle)> = highlights
+        .iter()
+        .filter_map(|(range, style)| {
+            let from = range.start.max(start);
+            let to = range.end.min(end);
+            (from < to).then(|| (from - start..to - start, style.clone()))
+        })
+        .collect();
+    let styled = StyledText::new(SharedString::from(piece.to_owned()));
+    if spans.is_empty() {
+        styled.into_any_element()
+    } else {
+        styled.with_highlights(spans).into_any_element()
+    }
+}
+
+/// Pushes inline markdown text into `out` as word-level elements for a
+/// zero-gap flex-wrap row. Unlike one large text element, words are laid out
+/// as flex items, so the row wraps them once the window narrows even where
+/// text measurement alone wouldn't; words longer than [`WORD_WRAP_CHARS`]
+/// split so unbroken strings can't overflow either.
+fn push_word_elements(text: &str, theme: &Theme, italic: bool, out: &mut Vec<AnyElement>) {
+    let (plain, highlights) =
+        parse_inline_markdown_spans(text, InlineMarkdownPalette::from_theme(theme, italic));
+    for range in wrap_token_ranges(&plain) {
+        let token = &plain[range.clone()];
+        let mut piece_start = range.start;
+        let mut chars = 0usize;
+        for (offset, _) in token.char_indices() {
+            if chars == WORD_WRAP_CHARS {
+                out.push(styled_text_piece(
+                    &plain,
+                    &highlights,
+                    piece_start,
+                    range.start + offset,
+                ));
+                piece_start = range.start + offset;
+                chars = 0;
+            }
+            chars += 1;
+        }
+        out.push(styled_text_piece(&plain, &highlights, piece_start, range.end));
+    }
+}
+
 /// Renders an inline text segment, splitting bare `http(s)://` URLs out into
 /// interactive spans: left-click opens the link in the system browser,
 /// right-click copies it. Non-URL parts flow through the usual inline-markdown
@@ -759,7 +844,7 @@ fn render_segment_with_links(
 ) {
     let ranges = link_ranges(seg);
     if ranges.is_empty() {
-        out.push(styled_inline_markdown(seg, theme, italic).into_any_element());
+        push_word_elements(seg, theme, italic, out);
         return;
     }
     let mut text_start = 0usize;
@@ -767,36 +852,57 @@ fn render_segment_with_links(
         if range.start > text_start {
             let head = &seg[text_start..range.start];
             if !head.is_empty() {
-                out.push(styled_inline_markdown(head, theme, italic).into_any_element());
+                push_word_elements(head, theme, italic, out);
             }
         }
         let url = seg[range.clone()].to_owned();
-        let url_open = url.clone();
-        let url_copy = url.clone();
-        out.push(
-            div()
-                .id(SharedString::from(format!("link-{}-{}", range.start, range.end)))
-                .text_color(theme.primary)
-                .cursor_pointer()
-                .child(url.clone())
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    crate::ui::browser::open(&url_open);
-                })
-                .on_mouse_down(MouseButton::Right, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    copy_with_toast("link", url_copy.clone(), cx);
-                })
-                .into_any_element(),
-        );
+        // A long URL splits into pieces of its own so the wrap row can break
+        // inside it; every piece opens or copies the whole address.
+        let mut chunks: Vec<(usize, &str)> = Vec::new();
+        let mut piece_start = 0usize;
+        let mut chars = 0usize;
+        for (offset, _) in url.char_indices() {
+            if chars == WORD_WRAP_CHARS {
+                chunks.push((piece_start, &url[piece_start..offset]));
+                piece_start = offset;
+                chars = 0;
+            }
+            chars += 1;
+        }
+        chunks.push((piece_start, &url[piece_start..]));
+        for (chunk_index, (piece_start, piece)) in chunks.into_iter().enumerate() {
+            let url_open = url.clone();
+            let url_copy = url.clone();
+            out.push(
+                div()
+                    .id(SharedString::from(format!(
+                        "link-{}-{}-{}",
+                        range.start + piece_start,
+                        range.end,
+                        chunk_index
+                    )))
+                    .text_color(theme.primary)
+                    .cursor_pointer()
+                    .child(piece.to_owned())
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        crate::ui::browser::open(&url_open);
+                    })
+                    .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        copy_with_toast("link", url_copy.clone(), cx);
+                    })
+                    .into_any_element(),
+            );
+        }
         text_start = range.end;
     }
     if text_start < seg.len() {
         let tail = &seg[text_start..];
         if !tail.is_empty() {
-            out.push(styled_inline_markdown(tail, theme, italic).into_any_element());
+            push_word_elements(tail, theme, italic, out);
         }
     }
 }
@@ -806,22 +912,11 @@ fn render_inline_line_with_emojis(
     emoji_images: &HashMap<String, Arc<RenderImage>>,
     theme: &Theme,
     italic: bool,
-) -> AnyElement {
+) -> Vec<AnyElement> {
     if emoji_images.is_empty() || !line.contains(':') {
         let mut parts = Vec::new();
         render_segment_with_links(line, theme, italic, &mut parts);
-        if parts.len() == 1 {
-            return parts.pop().unwrap();
-        }
-        return div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .children(parts)
-            .into_any_element();
+        return parts;
     }
     let mut parts: Vec<AnyElement> = Vec::new();
     let mut text_start = 0usize;
@@ -863,18 +958,7 @@ fn render_inline_line_with_emojis(
     if !matched_any {
         let mut parts = Vec::new();
         render_segment_with_links(line, theme, italic, &mut parts);
-        if parts.len() == 1 {
-            return parts.pop().unwrap();
-        }
-        return div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .children(parts)
-            .into_any_element();
+        return parts;
     }
     if text_start < line.len() {
         let tail = &line[text_start..];
@@ -882,15 +966,7 @@ fn render_inline_line_with_emojis(
             render_segment_with_links(tail, theme, italic, &mut parts);
         }
     }
-    div()
-        .w_full()
-        .min_w_0()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_1()
-        .children(parts)
-        .into_any_element()
+    parts
 }
 
 fn render_blocks_into(
@@ -919,10 +995,13 @@ fn render_blocks_into(
                         div()
                             .w_full()
                             .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
                             .text_sm()
                             .line_height(px(21.0))
                             .text_color(base_fg)
-                            .child(render_inline_line_with_emojis(
+                            .children(render_inline_line_with_emojis(
                                 &line,
                                 emoji_images,
                                 theme,
@@ -942,10 +1021,13 @@ fn render_blocks_into(
                         div()
                             .w_full()
                             .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
                             .text_sm()
                             .line_height(px(20.0))
                             .text_color(theme.muted_foreground)
-                            .child(render_inline_line_with_emojis(
+                            .children(render_inline_line_with_emojis(
                                 &line,
                                 emoji_images,
                                 theme,
@@ -1006,16 +1088,20 @@ fn render_blocks_into(
 }
 
 fn render_heading_block(level: u8, text: &str, theme: &Theme) -> AnyElement {
-    let inline = styled_inline_markdown(text, theme, false);
+    let mut parts = Vec::new();
+    push_word_elements(text, theme, false, &mut parts);
     match level {
         1 => div()
             .w_full()
             .min_w_0()
             .pt_1()
+            .flex()
+            .flex_wrap()
+            .items_center()
             .text_lg()
             .font_weight(FontWeight::BOLD)
             .text_color(theme.foreground)
-            .child(inline)
+            .children(parts)
             .into_any_element(),
         2 => div()
             .w_full()
@@ -1024,19 +1110,25 @@ fn render_heading_block(level: u8, text: &str, theme: &Theme) -> AnyElement {
             .pb_0p5()
             .border_b_1()
             .border_color(theme.border.opacity(0.6))
+            .flex()
+            .flex_wrap()
+            .items_center()
             .text_base()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.foreground)
-            .child(inline)
+            .children(parts)
             .into_any_element(),
         _ => div()
             .w_full()
             .min_w_0()
             .pt_0p5()
+            .flex()
+            .flex_wrap()
+            .items_center()
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.foreground)
-            .child(inline)
+            .children(parts)
             .into_any_element(),
     }
 }
@@ -1063,14 +1155,19 @@ fn render_callout_block(kind: String, lines: &[String], theme: &Theme) -> AnyEle
     };
     let mut lines_col = div().w_full().min_w_0().flex().flex_col().gap_0p5();
     for line in lines {
+        let mut parts = Vec::new();
+        push_word_elements(line, theme, false, &mut parts);
         lines_col = lines_col.child(
             div()
                 .w_full()
                 .min_w_0()
+                .flex()
+                .flex_wrap()
+                .items_center()
                 .text_xs()
                 .line_height(px(18.0))
                 .text_color(theme.foreground)
-                .child(styled_inline_markdown(line, theme, false)),
+                .children(parts),
         );
     }
     div()
@@ -1692,13 +1789,18 @@ fn render_list_block(
                 )
                 .into_any_element(),
         };
+        let mut item_parts = Vec::new();
+        push_word_elements(&item_text, theme, false, &mut item_parts);
         let text_col = div()
             .flex_1()
             .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
             .text_sm()
             .line_height(px(21.0))
             .text_color(base_fg)
-            .child(styled_inline_markdown(&item_text, theme, false));
+            .children(item_parts);
         list = list.child(
             div()
                 .w_full()
@@ -1757,7 +1859,49 @@ pub fn extract_staircase_link(body: &str) -> Option<(String, String, &'static st
 
 #[cfg(test)]
 mod tests {
-    use super::link_ranges;
+    use super::{WORD_WRAP_CHARS, link_ranges, wrap_token_ranges};
+
+    fn tokens(text: &str) -> Vec<String> {
+        wrap_token_ranges(text)
+            .into_iter()
+            .map(|range| text[range].to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn wrap_tokens_keep_words_with_their_trailing_whitespace() {
+        assert_eq!(tokens("hello wide world"), ["hello ", "wide ", "world"]);
+        assert_eq!(tokens("  spaced   out "), ["  ", "spaced   ", "out "]);
+        assert_eq!(tokens("one"), ["one"]);
+        assert!(tokens("").is_empty());
+    }
+
+    #[test]
+    fn wrap_tokens_cover_the_whole_line_without_loss() {
+        for text in [
+            "a  b\t c\n",
+            "₿ unicode ₇ text",
+            "https://example.com/some/long/path then words",
+        ] {
+            let joined: String = tokens(text).concat();
+            assert_eq!(joined, text);
+        }
+    }
+
+    #[test]
+    fn long_unbroken_tokens_split_into_wrap_pieces() {
+        // The chunking in `push_word_elements` and `render_segment_with_links`
+        // uses this constant: a token longer than it must not survive whole,
+        // or it would overflow a narrow window instead of wrapping.
+        let long = "x".repeat(WORD_WRAP_CHARS * 2 + 5);
+        let ranges = wrap_token_ranges(&long);
+        assert_eq!(ranges.len(), 1, "one unbroken token");
+        assert!(
+            ranges[0].len() > WORD_WRAP_CHARS,
+            "the tokenizer leaves splitting to the renderer, which chunks at WORD_WRAP_CHARS"
+        );
+        assert_eq!(WORD_WRAP_CHARS, 24);
+    }
 
     fn urls(text: &str) -> Vec<String> {
         link_ranges(text)

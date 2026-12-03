@@ -2356,7 +2356,14 @@ impl UmbraStore {
             self._call_clock_task = None;
         }
 
-        let has_video = self.testing_camera
+        let message_video_playing = self
+            .app
+            .state
+            .video
+            .as_ref()
+            .is_some_and(|v| v.frames.is_some() && v.playing);
+        let has_video = message_video_playing
+            || self.testing_camera
             || self.camera_preview_feed.is_some()
             || self.app.state.voice.camera_phase != voice::CameraPhase::Off
             || self.app.state.voice.local_stream_feed.is_some()
@@ -2377,7 +2384,14 @@ impl UmbraStore {
                         let keep = this
                             .update(cx, |store, cx| {
                                 let v = &store.app.state.voice;
-                                let still_needs_pump = store.testing_camera
+                                let message_video_playing = store
+                                    .app
+                                    .state
+                                    .video
+                                    .as_ref()
+                                    .is_some_and(|vid| vid.frames.is_some() && vid.playing);
+                                let still_needs_pump = message_video_playing
+                                    || store.testing_camera
                                     || store.camera_preview_feed.is_some()
                                     || v.camera_phase != voice::CameraPhase::Off
                                     || v.local_stream_feed.is_some()
@@ -2387,6 +2401,11 @@ impl UmbraStore {
                                 if !still_needs_pump {
                                     store._video_pump_task = None;
                                     return false;
+                                }
+                                // A playing video file repaints every tick; its
+                                // frames carry no freshness flag of their own.
+                                if message_video_playing {
+                                    cx.notify();
                                 }
                                 let any_fresh = store
                                     .camera_preview_feed
