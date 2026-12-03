@@ -479,7 +479,54 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 speakers,
                 volume,
             };
-            crate::video_player::play(job, writer, received, &stop, report)
+            // The player's own control and report types carry only its
+            // variants; the stream protocol's others don't reach it.
+            let (player_controls, player_received) = channel::mpsc();
+            std::thread::Builder::new()
+                .name("yapfast-video-controls".into())
+                .spawn(move || {
+                    while let Ok(control) = received.recv() {
+                        let mapped = match control {
+                            Control::Play => crate::video_player::Control::Play,
+                            Control::Pause => crate::video_player::Control::Pause,
+                            Control::Seek(at) => crate::video_player::Control::Seek(at),
+                            Control::Volume(volume) => {
+                                crate::video_player::Control::Volume(volume)
+                            }
+                            Control::Size { width, height } => {
+                                crate::video_player::Control::Size { width, height }
+                            }
+                            Control::Arrived { from, to, size } => {
+                                crate::video_player::Control::Arrived { from, to, size }
+                            }
+                            Control::Downloaded { size } => {
+                                crate::video_player::Control::Downloaded { size }
+                            }
+                            Control::Send(_) | Control::Switch(_) | Control::Hear(_) => continue,
+                        };
+                        if player_controls.send(mapped).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .context("could not forward the video's controls")?;
+            crate::video_player::play(job, writer, player_received, &stop, &mut |player_report| {
+                report(match player_report {
+                    crate::video_player::Report::Opened {
+                        duration_ms,
+                        width,
+                        height,
+                        sound,
+                    } => Report::Opened {
+                        duration_ms,
+                        width,
+                        height,
+                        sound,
+                    },
+                    crate::video_player::Report::Needs { at } => Report::Needs { at },
+                    crate::video_player::Report::Finished => Report::Finished,
+                });
+            })
         }
         Job::Glance {
             screens,

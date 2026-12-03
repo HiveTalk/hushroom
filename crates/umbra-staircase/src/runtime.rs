@@ -29,7 +29,7 @@ use crate::contextvm::contracts::{
     ConsumedJoinRequest, ConsumedWelcome, GroupCursor, GroupMessageRecord,
 };
 use crate::contextvm::coordinator::{verify_taken_key_package, CordnCoordinatorApi};
-use crate::defaults::{DEFAULT_COORDINATOR, DEFAULT_COORDINATOR_RELAYS};
+use crate::defaults::{DEFAULT_BLOSSOM_SERVERS, DEFAULT_COORDINATOR, DEFAULT_COORDINATOR_RELAYS};
 use crate::links::{self, CordnLink};
 use crate::mls::codecs::{
     generate_cordn_key_package, inspect_key_package, CordnGroup, GroupMetadata, ProcessOutcome,
@@ -2361,11 +2361,11 @@ impl AccountRuntime {
         let servers = {
             let store = self.store.lock().unwrap();
             let _ = store.save_media_cache(&enc.plaintext_hash_hex(), plaintext);
-            store.blossom_servers()?
+            Self::media_upload_servers(store.blossom_servers()?)
         };
         let uploaded = self
             .blossom
-            .upload_with_fallback(&servers, &enc.blob, None, true)
+            .upload_with_fallback(&servers, &enc.blob, Some(&self.signer), true)
             .await
             .map_err(|e| RuntimeError::Blossom(e.to_string()))?;
         let mref = MediaReference {
@@ -2553,6 +2553,23 @@ impl AccountRuntime {
         .await
     }
 
+    /// Blossom servers for uploads: the user's configured servers first,
+    /// then any missing defaults as a safety net. Blossom blobs are
+    /// encrypted, content-addressed ciphertext, so a fallback server learns
+    /// nothing beyond size; configured servers keep priority for everything
+    /// they can actually accept, and large media no longer fails outright
+    /// when a stale or trimmed server list caps out below video sizes.
+    fn media_upload_servers(configured: Vec<String>) -> Vec<String> {
+        let mut out = configured;
+        for server in DEFAULT_BLOSSOM_SERVERS {
+            let trimmed = server.trim_end_matches('/');
+            if !out.iter().any(|s| s.trim_end_matches('/') == trimmed) {
+                out.push(server.to_string());
+            }
+        }
+        out
+    }
+
     pub async fn send_media(
         &self,
         gid: &str,
@@ -2580,11 +2597,11 @@ impl AccountRuntime {
         let servers = {
             let store = self.store.lock().unwrap();
             let _ = store.save_media_cache(&enc.plaintext_hash_hex(), plaintext);
-            store.blossom_servers()?
+            Self::media_upload_servers(store.blossom_servers()?)
         };
         let uploaded = self
             .blossom
-            .upload_with_fallback(&servers, &enc.blob, None, true)
+            .upload_with_fallback(&servers, &enc.blob, Some(&self.signer), true)
             .await
             .map_err(|e| RuntimeError::Blossom(e.to_string()))?;
         let mref = MediaReference {

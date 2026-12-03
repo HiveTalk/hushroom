@@ -77,6 +77,7 @@ pub fn render_message_row(
         pictures,
         author_avatar,
         voice_playback,
+        video_state,
         client_style,
     ) = {
         let s = store.read(cx);
@@ -100,6 +101,7 @@ pub fn render_message_row(
             s.app.state.pictures.clone(),
             author_avatar,
             s.app.state.voice_message.clone(),
+            s.app.state.video.clone(),
             s.layout.client_style,
         )
     };
@@ -382,6 +384,147 @@ pub fn render_message_row(
         .map(|(aix, att)| {
             let spoiler_key = (msg.item.clone(), aix + 10_000);
             let is_spoiler_revealed = !att.spoiler || revealed_spoilers.contains(&spoiler_key);
+            if att.video {
+                let (w, h) = att.dimensions.unwrap_or((480, 270));
+                let scale = (420.0 / w.max(1) as f32).min(280.0 / h.max(1) as f32).min(1.0);
+                let disp_w = (w as f32 * scale).clamp(160.0, 420.0);
+                let disp_h = (h as f32 * scale).clamp(90.0, 280.0);
+                let this_video = video_state
+                    .as_ref()
+                    .filter(|v| v.item == msg.item && v.index == aix)
+                    .cloned();
+
+                if let Some(vid) = this_video {
+                    let frame_img = vid.frames.as_ref().and_then(|frames| {
+                        store
+                            .read(cx)
+                            .images
+                            .get_video_file_frame("message-video", frames)
+                    });
+                    let st_toggle = store.clone();
+                    let playing = vid.playing;
+                    let st_stop = store.clone();
+                    let mut body = div()
+                        .id(SharedString::from(format!("att-vid-play-{ix}-{aix}")))
+                        .size_full()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            st_toggle.update(cx, |s, cx| {
+                                s.dispatch(
+                                    Action::Video(if playing {
+                                        chat::VideoCommand::Pause
+                                    } else {
+                                        chat::VideoCommand::Play
+                                    }),
+                                    cx,
+                                );
+                            });
+                        });
+                    body = match (frame_img, vid.error.clone()) {
+                        (Some(ri), _) => body.child(
+                            img(ri).size_full().object_fit(gpui::ObjectFit::Contain),
+                        ),
+                        (None, Some(error)) => body.flex().items_center().justify_center().child(
+                            div().text_xs().text_color(p.muted).px_2().child(error),
+                        ),
+                        (None, None) => body.flex().items_center().justify_center().child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .child(if vid.loading { "Loading video..." } else { "Opening..." }),
+                        ),
+                    };
+                    return div()
+                        .relative()
+                        .mt_1()
+                        .w(px(disp_w))
+                        .h(px(disp_h))
+                        .rounded_lg()
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(gpui::black())
+                        .child(body)
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(6.0))
+                                .right(px(6.0))
+                                .id(SharedString::from(format!("att-vid-stop-{ix}-{aix}")))
+                                .w(px(22.0))
+                                .h(px(22.0))
+                                .rounded_full()
+                                .bg(gpui::black().opacity(0.6))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    st_stop.update(cx, |s, cx| {
+                                        s.dispatch(Action::Video(chat::VideoCommand::Stop), cx);
+                                    });
+                                })
+                                .child(Icon::new(Lucide::X).size(px(12.0)).color(gpui::white())),
+                        )
+                        .into_any_element();
+                }
+
+                let st_play = store.clone();
+                let play_item = msg.item.clone();
+                let (pw, ph) = (disp_w as u32, disp_h as u32);
+                return div()
+                    .id(SharedString::from(format!("att-vid-{ix}-{aix}")))
+                    .relative()
+                    .mt_1()
+                    .w(px(disp_w))
+                    .h(px(disp_h))
+                    .rounded_lg()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(p.line)
+                    .bg(gpui::black())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        st_play.update(cx, |s, cx| {
+                            s.dispatch(
+                                Action::PlayVideo {
+                                    item: play_item.clone(),
+                                    index: aix,
+                                    width: pw * 2,
+                                    height: ph * 2,
+                                },
+                                cx,
+                            );
+                        });
+                    })
+                    .child(
+                        div()
+                            .w(px(44.0))
+                            .h(px(44.0))
+                            .rounded_full()
+                            .bg(gpui::white().opacity(0.18))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Icon::new(Lucide::Play).size(px(22.0)).color(gpui::white())),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom(px(6.0))
+                            .left(px(8.0))
+                            .text_xs()
+                            .text_color(gpui::white().opacity(0.8))
+                            .child(att.name.clone()),
+                    )
+                    .into_any_element();
+            }
             if att.image {
                 let preview_img = if is_spoiler_revealed {
                     let s = store.read(cx);

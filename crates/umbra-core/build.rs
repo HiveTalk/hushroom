@@ -90,6 +90,31 @@ fn build_voice_shims() {
     println!("cargo::rustc-check-cfg=cfg(hwenc)");
     println!("cargo::rustc-check-cfg=cfg(hevcdec)");
     if std::env::var_os("CARGO_FEATURE_DISCORD").is_none() {
+        // Staircase plays video files in process; its decoder needs only
+        // video.c, against the FFmpeg, libvpx, dav1d and libyuv in the
+        // libwebrtc archive. The stream codecs stay Discord's.
+        if std::env::var_os("CARGO_FEATURE_STAIRCASE").is_some() {
+            let os = match target_os.as_str() {
+                "windows" => "win",
+                "macos" => "mac",
+                _ => "linux",
+            };
+            let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+                Ok("aarch64") => "arm64",
+                _ => "x64",
+            };
+            let mut video = cc::Build::new();
+            video
+                .file("native/video.c")
+                .include(third_party.join("libvpx/source/libvpx"))
+                .include(third_party.join("ffmpeg"))
+                .include(third_party.join("dav1d/libdav1d/include"))
+                .include(third_party.join("libyuv/include"))
+                .include(third_party.join(format!("ffmpeg/chromium/config/Chrome/{os}/{arch}")))
+                .warnings(true);
+            use_clang_cl(&mut video);
+            video.compile("umbra_video");
+        }
         return;
     }
     // FFmpeg's hardware encoders and HEVC decoder, where ffmpeg-src builds

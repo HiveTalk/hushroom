@@ -11,6 +11,7 @@ use std::{
 use anyhow::{Result, bail};
 
 pub use crate::chat::fit;
+#[cfg(feature = "discord")]
 use crate::chat::{Animation, AnimationReader, Picture, Pixels};
 
 #[repr(C)]
@@ -86,6 +87,7 @@ impl<T: AsRef<[u8]> + Send> Source for std::io::Cursor<T> {
     }
 }
 
+#[cfg(feature = "discord")]
 impl Source for AnimationReader {
     fn size(&mut self) -> Option<u64> {
         match self {
@@ -311,12 +313,14 @@ impl Drop for Video<'_> {
 /// next one's time, and the last until the video's end, as a GIF's often
 /// lingers; any without a time, and a last the file gives no end, as long as
 /// the one before. A video that fails partway shows what came before.
+#[cfg(feature = "discord")]
 pub fn decode_animation(data: &[u8], width: u32, height: u32) -> Option<Picture> {
     decode_kept_animation(data, width, height, None)
 }
 
 /// [`decode_animation`], reading the frames from `kept` when it's `data`'s
 /// file, rather than from a copy of `data`.
+#[cfg(feature = "discord")]
 pub(crate) fn decode_kept_animation(
     data: &[u8],
     width: u32,
@@ -383,6 +387,7 @@ pub(crate) fn decode_kept_animation(
 /// A video animation's pictures from the first, at `width` by `height`, each
 /// decoded as it's taken. One thread decodes them: they're small, and come
 /// one at a time.
+#[cfg(feature = "discord")]
 pub(crate) fn frames(
     file: AnimationReader,
     width: u32,
@@ -406,7 +411,7 @@ pub(crate) fn frames(
     }))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "discord"))]
 mod tests {
     use super::*;
 

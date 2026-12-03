@@ -182,6 +182,38 @@ impl ImageCache {
         inner.feed_frames.get(feed_key).cloned()
     }
 
+    /// Takes the newest frame of a playing video file ([`umbra_core::frames::Frames`]),
+    /// caching it under `feed_key` like a live feed frame. Returns the cached frame
+    /// when none arrived since the last call.
+    pub fn get_video_file_frame(
+        &self,
+        feed_key: &str,
+        frames: &umbra_core::frames::Frames,
+    ) -> Option<Arc<RenderImage>> {
+        let fresh = frames.take(|w, h, src| {
+            let expected = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+            if src.len() < expected || w == 0 || h == 0 {
+                return None;
+            }
+            let mut bgra = src[..expected].to_vec();
+            for px in bgra.chunks_exact_mut(4) {
+                px.swap(0, 2);
+            }
+            let frame_buf = image::RgbaImage::from_raw(w, h, bgra)?;
+            Some(Arc::new(RenderImage::new(smallvec![image::Frame::new(
+                frame_buf
+            )])))
+        });
+        let mut inner = self.inner.borrow_mut();
+        if let Some(Some(img)) = fresh {
+            if let Some(prev) = inner.feed_frames.insert(feed_key.to_owned(), img.clone()) {
+                inner.stale_images.push(prev);
+            }
+            return Some(img);
+        }
+        inner.feed_frames.get(feed_key).cloned()
+    }
+
     /// Retires the cached live frame for `feed_key` so its GPU atlas slot is released.
     pub fn release_feed_frame(&self, feed_key: &str) {
         let mut inner = self.inner.borrow_mut();

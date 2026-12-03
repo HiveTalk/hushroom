@@ -1,6 +1,7 @@
 //! Minimal Blossom client (BUD-01/02/06/11/12) compatible with `BlossomClient.kt` and `cordn-web`.
 
 use crate::nostr::event::NostrEvent;
+use crate::nostr::signer::AccountSigner;
 use crate::nostr::NostrKeys;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
@@ -51,6 +52,31 @@ impl BlossomClient {
         Ok(Self { http })
     }
 
+    /// The largest byte limit any server advertised in a failure message,
+    /// when one phrased its rejection as "exceed the N-byte limit" the way
+    /// cordn's Blossom server does. Best effort: servers that stay silent
+    /// about their limit simply contribute nothing.
+    pub fn advertised_size_limit(message: &str) -> Option<u64> {
+        let mut best = None;
+        let bytes = message.as_bytes();
+        for (idx, window) in bytes.windows(b"-byte limit".len()).enumerate() {
+            if window != b"-byte limit" {
+                continue;
+            }
+            let mut start = idx;
+            while start > 0 && bytes[start - 1].is_ascii_digit() {
+                start -= 1;
+            }
+            if start < idx
+                && let Ok(text) = std::str::from_utf8(&bytes[start..idx])
+                && let Ok(limit) = text.parse::<u64>()
+            {
+                best = Some(best.map_or(limit, |known: u64| known.max(limit)));
+            }
+        }
+        best
+    }
+
     pub fn host_of(server_url: &str) -> String {
         Url::parse(server_url)
             .ok()
@@ -83,6 +109,37 @@ impl BlossomClient {
         })
     }
 
+    /// Auth event signed by the account's signer, which may be a remote
+    /// (NIP-46) signer, so uploads authenticate as the user rather than a
+    /// throwaway key. Servers use that identity for member upload quotas.
+    pub async fn auth_event_for(
+        signer: &AccountSigner,
+        action: &str,
+        server_url: &str,
+        sha256_hex: Option<&str>,
+        content: &str,
+    ) -> Result<NostrEvent, BlossomError> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let mut tags = vec![
+            vec!["t".to_string(), action.to_string()],
+            vec!["expiration".to_string(), (now + AUTH_TTL_SECS).to_string()],
+            vec!["server".to_string(), Self::host_of(server_url)],
+        ];
+        if let Some(x) = sha256_hex {
+            tags.push(vec!["x".to_string(), x.to_string()]);
+        }
+        signer
+            .sign_event(now, 24242, tags, content.to_string())
+            .await
+            .map_err(|e| BlossomError::Failed {
+                message: format!("Failed to sign Blossom auth event: {e}"),
+                status: None,
+            })
+    }
+
     pub fn auth_header(event: &NostrEvent) -> String {
         let json = serde_json::to_string(event).unwrap_or_default();
         format!("Nostr {}", B64.encode(json.as_bytes()))
@@ -92,19 +149,20 @@ impl BlossomClient {
         &self,
         server_url: &str,
         blob: &[u8],
-        signer: Option<&NostrKeys>,
+        signer: Option<&AccountSigner>,
     ) -> Result<UploadedBlob, BlossomError> {
-        let owned_keys;
-        let keys = match signer {
-            Some(k) => k,
-            None => {
-                owned_keys = NostrKeys::generate();
-                &owned_keys
-            }
-        };
         let server = server_url.trim_end_matches('/');
         let hash = hex::encode(Sha256::digest(blob));
-        let auth = Self::auth_event(keys, "upload", server, Some(&hash), "Upload encrypted media")?;
+        let auth = match signer {
+            Some(s) => {
+                Self::auth_event_for(s, "upload", server, Some(&hash), "Upload encrypted media")
+                    .await?
+            }
+            None => {
+                let keys = NostrKeys::generate();
+                Self::auth_event(&keys, "upload", server, Some(&hash), "Upload encrypted media")?
+            }
+        };
         let auth_hdr = Self::auth_header(&auth);
 
         // BUD-06 preflight check: honor explicit 413 rejections before sending body.
@@ -249,7 +307,7 @@ impl BlossomClient {
         &self,
         servers: &[String],
         blob: &[u8],
-        signer: Option<&NostrKeys>,
+        signer: Option<&AccountSigner>,
         verify: bool,
     ) -> Result<UploadedBlob, BlossomError> {
         if servers.is_empty() {
@@ -279,5 +337,36 @@ impl BlossomClient {
             message: errors.join("; "),
             status: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BlossomClient;
+
+    #[test]
+    fn reads_the_byte_limit_servers_advertise() {
+        let detail = "cordn.feeds.relay.tools: cordn.feeds.relay.tools will not take a file this big: blob would exceed the 8388608-byte limit; newlay.relay.tools: Could not reach server";
+        assert_eq!(
+            BlossomClient::advertised_size_limit(detail),
+            Some(8_388_608)
+        );
+    }
+
+    #[test]
+    fn keeps_the_largest_limit_when_several_servers_answer() {
+        let detail = "a: blob would exceed the 8388608-byte limit; b: blob would exceed the 52428800-byte limit";
+        assert_eq!(
+            BlossomClient::advertised_size_limit(detail),
+            Some(52_428_800)
+        );
+    }
+
+    #[test]
+    fn says_nothing_when_servers_stay_silent_about_limits() {
+        assert_eq!(
+            BlossomClient::advertised_size_limit("upload failed (500)"),
+            None
+        );
     }
 }

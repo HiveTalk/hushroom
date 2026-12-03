@@ -253,7 +253,7 @@ pub fn command(
             Command::Send { room, body, .. } => events.send(Event::SendResult {
                 room,
                 body,
-                result: Err(again),
+                result: Err(again.into()),
             }),
             Command::Edit { room, item, .. } => events.send(Event::EditResult {
                 room,
@@ -287,7 +287,11 @@ pub fn command(
         } => {
             let result = channel.send(discord, done, body.clone(), reply, options, files);
             publish(channel, discord, done, events);
-            let _ = events.send(Event::SendResult { room, body, result });
+            let _ = events.send(Event::SendResult {
+                room,
+                body,
+                result: result.map_err(str::to_string),
+            });
         }
         Command::Edit { room, item, body } => {
             if let Err(error) = channel.edit(discord, done, item.clone(), body) {

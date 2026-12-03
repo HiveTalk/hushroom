@@ -52,8 +52,8 @@ use crate::{
         Attachment, ChatMember, ChatMessage, ChatRoom, ChatServer, ChessNip64, Command, Contact,
         Delivery, Direction, Embed, Event, ForwardFailure, History, NewPoll, Notice, NoticeKind,
         Notification, Picture, Placement, Poll, PollAnswer, Reaction, Reacts, Reply, Role,
-        RoomIndex, ServerFolder, Start, decode_preview, decode_view, notification_text,
-        plain_snippet, sort_members,
+        RoomIndex, ServerFolder, Start, Video, VideoCommand, decode_preview, decode_view,
+        notification_text, plain_snippet, sort_members,
     },
     mention::{Mentioned, Target as MentionTarget},
     network::{Network, STAIRCASE_PREFIX},
@@ -507,6 +507,7 @@ pub(crate) async fn open(
 pub(crate) enum Wake {
     Runtime(Result<RuntimeEvent, RecvError>),
     Done(Done),
+    Video(VideoNote),
 }
 
 pub(crate) enum Done {
@@ -586,6 +587,10 @@ pub(crate) struct Staircase {
     custom_emoji_bytes: Arc<std::sync::Mutex<HashMap<String, (String, Vec<u8>)>>>,
     emoji_inflight: HashSet<String>,
     tasks: JoinSet<()>,
+    /// The video playing in the open room, if any; see [`StaircaseVideo`].
+    video: Option<StaircaseVideo>,
+    /// How loud videos play, and whether muted, kept from one video to the next.
+    video_sound: (f32, bool),
 }
 
 impl Staircase {
@@ -659,6 +664,8 @@ impl Staircase {
             custom_emoji_bytes: Arc::new(std::sync::Mutex::new(initial_bytes)),
             emoji_inflight: HashSet::new(),
             tasks: JoinSet::new(),
+            video: None,
+            video_sound: (1.0, false),
         };
 
         this.harvest_stored_expressions();
@@ -722,6 +729,7 @@ impl Staircase {
                     None => std::future::pending().await,
                 }
             }
+            wake = next_video(&mut self.video) => Wake::Video(wake),
         }
     }
 
@@ -834,6 +842,12 @@ impl Staircase {
             }
             Wake::Runtime(Err(RecvError::Closed)) => {
                 self.runtime_events = self.runtime.subscribe();
+            }
+            Wake::Video(note) => {
+                if let Some(playback) = &mut self.video {
+                    playback.handle(note);
+                    let _ = events.send(Event::Video(Some(playback.video.clone())));
+                }
             }
             Wake::Done(done) => match done {
                 Done::PreviewReady {
@@ -1129,7 +1143,7 @@ impl Staircase {
                     let _ = events.send(Event::SendResult {
                         room,
                         body,
-                        result: Err("That isn't a Staircase room."),
+                        result: Err("That isn't a Staircase room.".to_string()),
                     });
                     return true;
                 };
@@ -1159,7 +1173,7 @@ impl Staircase {
                     }
                 }
                 self.tasks.spawn(async move {
-                    let mut send_err: Option<&'static str> = None;
+                    let mut send_err: Option<String> = None;
                     let mut final_body = body.clone();
                     let mut extra_tags: Vec<Vec<String>> = Vec::new();
                     let mut attached_shortcodes: HashSet<String> = HashSet::new();
@@ -1206,7 +1220,7 @@ impl Staircase {
                                     Err(err) => {
                                         tracing::warn!(%err, "failed to upload shrunk inline media");
                                         send_err = Some(
-                                            "Couldn't upload inline emoji/GIF. Check Blossom connection.",
+                                            "Couldn't upload inline emoji/GIF. Check Blossom connection.".to_string(),
                                         );
                                         break;
                                     }
@@ -1214,7 +1228,7 @@ impl Staircase {
                             }
                             Err(err) => {
                                 tracing::warn!(%err, "failed to read outgoing inline file");
-                                send_err = Some("Couldn't read the selected file.");
+                                send_err = Some("Couldn't read the selected file.".to_string());
                                 break;
                             }
                         }
@@ -1325,15 +1339,23 @@ impl Staircase {
                                         .await
                                     {
                                         tracing::warn!(%err, "failed to upload Staircase media");
-                                        send_err = Some(
-                                            "Couldn't send attachment. Check Blossom/relay connection.",
-                                        );
+                                        send_err = Some(match &err {
+                                            RuntimeError::Blossom(detail) => {
+                                                attachment_failure_message(
+                                                    &filename,
+                                                    bytes.len() as u64,
+                                                    detail,
+                                                )
+                                            }
+                                            _ => "Couldn't send attachment. Check Blossom/relay connection."
+                                                .to_string(),
+                                        });
                                         break;
                                     }
                                 }
                                 Err(err) => {
                                     tracing::warn!(%err, "failed to read outgoing Staircase file");
-                                    send_err = Some("Couldn't read the selected file.");
+                                    send_err = Some("Couldn't read the selected file.".to_string());
                                     break;
                                 }
                             }
@@ -1354,7 +1376,7 @@ impl Staircase {
                             .await
                     {
                         tracing::warn!(%err, "failed to send Staircase message");
-                        send_err = Some("Couldn't send message. Check your connection and retry.");
+                        send_err = Some("Couldn't send message. Check your connection and retry.".to_string());
                     }
                     let _ = ev.send(Event::SendResult {
                         room,
@@ -1694,6 +1716,28 @@ impl Staircase {
                         picture,
                     });
                 });
+            }
+            Command::PlayVideo {
+                room,
+                item,
+                index,
+                width,
+                height,
+                speakers,
+            } => {
+                self.play_video(room, item, index, (width, height), speakers, events);
+            }
+            Command::Video(VideoCommand::Stop) => {
+                if self.video.take().is_some() {
+                    let _ = events.send(Event::Video(None));
+                }
+            }
+            Command::Video(command) => {
+                if let Some(playback) = &mut self.video {
+                    playback.command(command);
+                    self.video_sound = (playback.video.volume, playback.video.muted);
+                    let _ = events.send(Event::Video(Some(playback.video.clone())));
+                }
             }
             Command::RetrySync => {
                 let rt = self.runtime.clone();
@@ -3164,7 +3208,7 @@ impl Staircase {
                     preview_failed: false,
                     placement: Placement::Message,
                     spoiler: false,
-                    video: false,
+                    video: im.is_video(),
                     gif: None,
                     url: Some(im.url.into()),
                     description: im.alt,
@@ -3357,6 +3401,69 @@ impl Staircase {
         all.retain(|m| m.pinned);
         all.reverse();
         all
+    }
+
+    /// Plays an attachment's video in place of its poster, in place of any
+    /// other. Staircase media is encrypted as one blob, so the whole video
+    /// downloads and decrypts before its first frame, then plays from the
+    /// plaintext cache; the fetch answers the worker's range reads from it.
+    fn play_video(
+        &mut self,
+        room: String,
+        item: String,
+        index: usize,
+        frame: (u32, u32),
+        speakers: Option<String>,
+        events: &UnboundedSender<Event>,
+    ) {
+        self.video = None;
+        let mut video = Video {
+            room: room.clone(),
+            item: item.clone(),
+            index,
+            frames: None,
+            duration_ms: None,
+            size: None,
+            loading: true,
+            playing: true,
+            ended: false,
+            sound: false,
+            muted: self.video_sound.1,
+            volume: self.video_sound.0,
+            error: None,
+        };
+        let found = self.attachment_ref(&room, &item, index);
+        let Some((_, mref, Some(media_key))) = found.filter(|(_, mref, key)| {
+            key.is_some() && (mref.is_video() || mref.mime.is_empty())
+        }) else {
+            video.loading = false;
+            video.error = Some("This video is no longer available.".into());
+            let _ = events.send(Event::Video(Some(video)));
+            return;
+        };
+        let frames = match crate::frames::Frames::create(frame.0.max(2), frame.1.max(2)) {
+            Ok(frames) => Arc::new(frames),
+            Err(error) => {
+                tracing::warn!(error = format!("{error:#}"), "could not map video frames");
+                video.loading = false;
+                video.error = Some("Umbra couldn't play this video.".into());
+                let _ = events.send(Event::Video(Some(video)));
+                return;
+            }
+        };
+        video.frames = Some(frames.clone());
+        let playback = StaircaseVideo::start(
+            video,
+            frames,
+            frame.0.max(2),
+            frame.1.max(2),
+            self.runtime.clone(),
+            mref,
+            media_key,
+            speakers,
+        );
+        let _ = events.send(Event::Video(Some(playback.video.clone())));
+        self.video = Some(playback);
     }
 
     fn attachment_ref(
@@ -3970,6 +4077,244 @@ fn new_poll_to_draft(poll: &NewPoll) -> PollDraft {
     }
 }
 
+/// What a playing video tells the actor: the player's reports, and the end
+/// of its thread or a download failure.
+pub(crate) enum VideoNote {
+    Report(crate::video_player::Report),
+    Ended(Option<String>),
+}
+
+/// A video playing in process on [`crate::video_player`]'s threads. Staircase
+/// media decrypts as one blob, so the file is complete before decoding starts
+/// and the player's download tracking is satisfied once, at the start. Where
+/// Discord isolates decoding in a worker process, a chat video's decode here
+/// is bounded by the player's small picture and sound queues.
+pub(crate) struct StaircaseVideo {
+    pub video: Video,
+    controls: std::sync::mpsc::Sender<crate::video_player::Control>,
+    notes: tokio::sync::mpsc::UnboundedReceiver<VideoNote>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl StaircaseVideo {
+    fn start(
+        video: Video,
+        frames: Arc<crate::frames::Frames>,
+        width: u32,
+        height: u32,
+        runtime: Arc<AccountRuntime>,
+        mref: MediaReference,
+        media_key: Vec<u8>,
+        speakers: Option<String>,
+    ) -> Self {
+        let (controls, control_rx) = std::sync::mpsc::channel();
+        let (notes_tx, notes) = tokio::sync::mpsc::unbounded_channel();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let volume = video_gain(&video);
+        let worker_stop = stop.clone();
+        let worker_controls = controls.clone();
+        tokio::spawn(async move {
+            let bytes = match runtime.download_media(&mref, &media_key).await {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    let _ = notes_tx.send(VideoNote::Ended(Some(format!(
+                        "Umbra couldn't download and decrypt this video: {error}"
+                    ))));
+                    return;
+                }
+            };
+            let size = bytes.len() as u64;
+            // Decoding blocks its thread for the video's length.
+            let _ = tokio::task::spawn_blocking(move || {
+            let suffix = if mref.filename.to_ascii_lowercase().ends_with(".mov") {
+                ".mov"
+            } else {
+                ".mp4"
+            };
+            let mut file = match tempfile::Builder::new()
+                .prefix("staircase-video-")
+                .suffix(suffix)
+                .tempfile()
+            {
+                Ok(file) => file,
+                Err(error) => {
+                    let _ = notes_tx.send(VideoNote::Ended(Some(format!(
+                        "Umbra couldn't keep the video: {error}"
+                    ))));
+                    return;
+                }
+            };
+            use std::io::Write as _;
+            if let Err(error) = file.write_all(&bytes).and_then(|()| file.flush()) {
+                let _ = notes_tx.send(VideoNote::Ended(Some(format!(
+                    "Umbra couldn't keep the video: {error}"
+                ))));
+                return;
+            }
+            drop(bytes);
+            let Some(frames_path) = frames.path() else {
+                let _ = notes_tx.send(VideoNote::Ended(Some(
+                    "Umbra couldn't play this video.".into(),
+                )));
+                return;
+            };
+            let writer = match crate::frames::Writer::open(&frames_path) {
+                Ok(writer) => writer,
+                Err(error) => {
+                    let _ = notes_tx.send(VideoNote::Ended(Some(format!(
+                        "Umbra couldn't play this video: {error:#}"
+                    ))));
+                    return;
+                }
+            };
+            // The file is complete, so the player's reads never wait.
+            let _ = worker_controls.send(crate::video_player::Control::Downloaded { size: Some(size) });
+            let report_notes = notes_tx.clone();
+            let play_result = crate::video_player::play(
+                crate::video_player::Playing {
+                    path: file.path().to_path_buf(),
+                    size: Some(size),
+                    width,
+                    height,
+                    sound: true,
+                    speakers,
+                    volume,
+                },
+                writer,
+                control_rx,
+                &worker_stop,
+                &mut |report| {
+                    let _ = report_notes.send(VideoNote::Report(report));
+                },
+            );
+            let error = play_result.err().map(|error| format!("{error:#}"));
+            let _ = notes_tx.send(VideoNote::Ended(error));
+            })
+            .await;
+        });
+        Self {
+            video,
+            controls,
+            notes,
+            stop,
+        }
+    }
+
+    /// What the video next tells, or its end once the channel closes.
+    async fn next(&mut self) -> VideoNote {
+        self.notes.recv().await.unwrap_or(VideoNote::Ended(None))
+    }
+
+    /// Applies what the player reports to the video the UI shows.
+    fn handle(&mut self, note: VideoNote) {
+        match note {
+            VideoNote::Report(crate::video_player::Report::Opened {
+                duration_ms,
+                width,
+                height,
+                sound,
+            }) => {
+                self.video.loading = false;
+                self.video.duration_ms = duration_ms;
+                self.video.size = Some((width, height));
+                self.video.sound = sound;
+            }
+            VideoNote::Report(crate::video_player::Report::Finished) => {
+                self.video.playing = false;
+                self.video.ended = true;
+            }
+            VideoNote::Report(crate::video_player::Report::Needs { .. }) => {}
+            VideoNote::Ended(error) => {
+                self.video.playing = false;
+                self.video.loading = false;
+                self.video.frames = None;
+                self.video.error = error;
+            }
+        }
+    }
+
+    /// Applies one of the person's controls.
+    fn command(&mut self, command: VideoCommand) {
+        let control = match command {
+            VideoCommand::Play => {
+                self.video.playing = true;
+                self.video.ended = false;
+                crate::video_player::Control::Play
+            }
+            VideoCommand::Pause => {
+                self.video.playing = false;
+                crate::video_player::Control::Pause
+            }
+            VideoCommand::Seek(time_ms) => {
+                self.video.ended = false;
+                crate::video_player::Control::Seek(time_ms)
+            }
+            // Pictures larger than the frames file holds wouldn't show.
+            VideoCommand::Size { width, height } => crate::video_player::Control::Size {
+                width: width.min(1920),
+                height: height.min(1080),
+            },
+            VideoCommand::Mute(muted) => {
+                self.video.muted = muted;
+                crate::video_player::Control::Volume(video_gain(&self.video))
+            }
+            VideoCommand::Volume(volume) => {
+                let volume = volume.clamp(0.0, 1.0);
+                self.video.muted = volume == 0.0;
+                if volume > 0.0 {
+                    self.video.volume = volume;
+                }
+                crate::video_player::Control::Volume(video_gain(&self.video))
+            }
+            VideoCommand::Stop => return,
+        };
+        let _ = self.controls.send(control);
+    }
+}
+
+impl Drop for StaircaseVideo {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// What the video's sound is multiplied by; loudness is heard roughly as the
+/// square of the slider's travel.
+fn video_gain(video: &Video) -> f32 {
+    if video.muted {
+        0.0
+    } else {
+        video.volume * video.volume
+    }
+}
+
+/// What the playing video next tells, or never without one.
+async fn next_video(video: &mut Option<StaircaseVideo>) -> VideoNote {
+    match video {
+        Some(playback) => playback.next().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Why an attachment could not go up, in words that say what happened:
+/// when every Blossom server refused it for size, how big it is against
+/// the largest limit any of them advertised.
+fn attachment_failure_message(filename: &str, bytes: u64, detail: &str) -> String {
+    let size = crate::chat::file_size(bytes);
+    if detail.contains("will not take a file this big") {
+        let hint = "Settings can point Umbra at a server that takes bigger files.";
+        if let Some(limit) = umbra_staircase::blossom::BlossomClient::advertised_size_limit(detail)
+        {
+            return format!(
+                "{filename} is {size}, over the {} the media servers here take. {hint}",
+                crate::chat::file_size(limit)
+            );
+        }
+        return format!("{filename} is {size}, too big for the media servers here. {hint}");
+    }
+    "Couldn't send attachment. Check Blossom/relay connection.".to_string()
+}
+
 fn mime_for_path(path: &Path) -> &'static str {
     let ext = path
         .extension()
@@ -3982,6 +4327,7 @@ fn mime_for_path(path: &Path) -> &'static str {
         Some("gif") => "image/gif",
         Some("svg") => "image/svg+xml",
         Some("mp4") => "video/mp4",
+        Some("mov") => "video/quicktime",
         Some("webm") => "video/webm",
         Some("mp3") => "audio/mpeg",
         Some("ogg" | "opus") => "audio/ogg",
@@ -4039,6 +4385,25 @@ pub fn parse_chess_nip64(content: &str, tags: &[Vec<String>]) -> ChessNip64 {
         alt: tag_val("alt"),
         game_id: tag_val("d"),
         wire_json: tag_val("umbra-chess"),
+    }
+}
+
+#[cfg(test)]
+mod attachment_failure_tests {
+    #[test]
+    fn oversized_uploads_say_the_size_against_the_limit() {
+        let detail = "cordn.feeds.relay.tools will not take a file this big: blob would exceed the 8388608-byte limit";
+        let message = super::attachment_failure_message("clip.mp4", 54_000_000, detail);
+        assert!(message.contains("clip.mp4"), "{message}");
+        assert!(message.contains("51.5 MB"), "{message}");
+        assert!(message.contains("8 MB"), "{message}");
+        assert!(!message.contains("Check Blossom/relay connection"), "{message}");
+    }
+
+    #[test]
+    fn network_failures_keep_the_connection_hint() {
+        let message = super::attachment_failure_message("clip.mp4", 54_000_000, "Could not reach server");
+        assert!(message.contains("Check Blossom/relay connection"), "{message}");
     }
 }
 

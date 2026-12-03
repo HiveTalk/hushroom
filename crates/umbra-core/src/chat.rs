@@ -4072,12 +4072,14 @@ impl Command {
             {
                 Route::Staircase
             }
-            // Only Discord's videos and voice messages play for now.
+            // Only Discord's voice messages play for now. Video controls go
+            // to every backend: they carry no room, one video plays at a
+            // time, and the backend that isn't playing it ignores them.
             Command::Discord(_)
-            | Command::Video(_)
             | Command::PauseVoiceMessage
             | Command::TuneVoiceMessage(_)
             | Command::Aside(_) => Route::Discord,
+            Command::Video(_) => Route::Every,
             Command::Open(_)
             | Command::CloseRoom
             | Command::FindPeople { .. }
@@ -4741,7 +4743,7 @@ pub enum Event {
     SendResult {
         room: String,
         body: String,
-        result: Result<(), &'static str>,
+        result: Result<(), String>,
     },
     EditResult {
         room: String,
