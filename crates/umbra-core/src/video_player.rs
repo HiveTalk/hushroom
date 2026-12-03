@@ -443,9 +443,16 @@ pub fn play(
     let decoder = {
         let shared = shared.clone();
         let sound = speaker.is_some();
+        #[cfg(target_os = "macos")]
+        let path = job.path.clone();
         std::thread::Builder::new()
             .name("yapfast-video-decoder".into())
-            .spawn(move || decode(download, sound, &shared))
+            .spawn(move || {
+                #[cfg(target_os = "macos")]
+                decode_with_path(download, Some(&path), sound, &shared);
+                #[cfg(not(target_os = "macos"))]
+                decode(download, sound, &shared);
+            })
             .context("could not start decoding the video")?
     };
     let speaker = match speaker {
@@ -613,8 +620,21 @@ fn move_to(shared: &Shared, state: &mut State, time_ms: u64) {
 }
 
 /// The decoder's thread: opens the file, then keeps the queues filled.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn decode(download: Download, sound: bool, shared: &Shared) {
-    let Some(mut video) = Video::open(download, sound) else {
+    decode_with_path(download, None, sound, shared);
+}
+
+fn decode_with_path(
+    download: Download,
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] path: Option<&std::path::Path>,
+    sound: bool,
+    shared: &Shared,
+) {
+    let opened = Video::open(download, sound);
+    #[cfg(target_os = "macos")]
+    let opened = opened.or_else(|| path.and_then(|p| Video::open_path(p, sound)));
+    let Some(mut video) = opened else {
         let mut state = shared.lock();
         if !state.stop {
             state.failed = Some("Yapfast can't play this video.".into());

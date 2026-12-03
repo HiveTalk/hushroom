@@ -58,6 +58,36 @@ unsafe extern "C" {
     fn yapfast_video_free(video: *mut Raw);
 }
 
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct MacOsRaw {
+    _private: [u8; 0],
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn umbra_macos_video_open(
+        path: *const std::ffi::c_char,
+        sound: c_int,
+        info: *mut Info,
+    ) -> *mut MacOsRaw;
+    fn umbra_macos_video_next(video: *mut MacOsRaw, time_ms: *mut i64, pictures: c_int) -> c_int;
+    fn umbra_macos_video_picture(
+        video: *mut MacOsRaw,
+        rgba: *mut c_uchar,
+        width: c_int,
+        height: c_int,
+    ) -> c_int;
+    fn umbra_macos_video_sound(
+        video: *const MacOsRaw,
+        frames: *mut c_int,
+        rate: *mut c_int,
+        channels: *mut c_int,
+    ) -> *const f32;
+    fn umbra_macos_video_seek(video: *mut MacOsRaw, time_ms: i64) -> c_int;
+    fn umbra_macos_video_free(video: *mut MacOsRaw);
+}
+
 /// FFmpeg's `AVSEEK_SIZE`: asks for the file's size rather than moving.
 const SEEK_SIZE: c_int = 0x10000;
 
@@ -150,11 +180,19 @@ pub enum Next {
     End,
 }
 
+enum Backend<'a> {
+    Ffmpeg {
+        raw: *mut Raw,
+        /// Boxed twice so FFmpeg holds a thin pointer that stays put.
+        _source: Box<Box<dyn Source + 'a>>,
+    },
+    #[cfg(target_os = "macos")]
+    MacOs(*mut MacOsRaw),
+}
+
 /// A video file being decoded.
 pub struct Video<'a> {
-    raw: *mut Raw,
-    /// Boxed twice so FFmpeg holds a thin pointer that stays put.
-    _source: Box<Box<dyn Source + 'a>>,
+    backend: Backend<'a>,
     pub width: u32,
     pub height: u32,
     /// How long it plays, when the file says.
@@ -174,6 +212,28 @@ impl<'a> Video<'a> {
     pub fn open(source: impl Source + 'a, sound: bool) -> Option<Self> {
         let threads = std::thread::available_parallelism().map_or(1, |cores| cores.get().min(4));
         Self::open_with(source, sound, threads)
+    }
+
+    /// Opens a local video file via macOS AVFoundation (H.264, HEVC, AAC, etc.)
+    /// when libwebrtc's open-source FFmpeg cannot decode its codec.
+    #[cfg(target_os = "macos")]
+    pub fn open_path(path: &std::path::Path, sound: bool) -> Option<Self> {
+        use std::os::unix::ffi::OsStrExt;
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        let mut info = Info::default();
+        // SAFETY: c_path is NUL-terminated and info is valid for writes.
+        let raw = unsafe { umbra_macos_video_open(c_path.as_ptr(), c_int::from(sound), &mut info) };
+        if raw.is_null() {
+            return None;
+        }
+        Some(Self {
+            backend: Backend::MacOs(raw),
+            width: info.width as u32,
+            height: info.height as u32,
+            duration_ms: u64::try_from(info.duration_ms).ok(),
+            sound: (info.sample_rate > 0 && info.channels > 0)
+                .then_some((info.sample_rate as u32, info.channels as usize)),
+        })
     }
 
     /// Opens only the sound of a file, which needn't have pictures, such as
@@ -206,8 +266,10 @@ impl<'a> Video<'a> {
             return None;
         }
         Some(Self {
-            raw,
-            _source: source,
+            backend: Backend::Ffmpeg {
+                raw,
+                _source: source,
+            },
             width: info.width as u32,
             height: info.height as u32,
             duration_ms: u64::try_from(info.duration_ms).ok(),
@@ -234,8 +296,16 @@ impl<'a> Video<'a> {
 
     fn next(&mut self, pictures: bool) -> Result<Option<Next>> {
         let mut time_ms = -1;
-        // SAFETY: raw is a live video.
-        let got = unsafe { yapfast_video_next(self.raw, &mut time_ms, c_int::from(pictures)) };
+        // SAFETY: the backend pointer is live for the lifetime of self.
+        let got = match self.backend {
+            Backend::Ffmpeg { raw, .. } => unsafe {
+                yapfast_video_next(raw, &mut time_ms, c_int::from(pictures))
+            },
+            #[cfg(target_os = "macos")]
+            Backend::MacOs(raw) => unsafe {
+                umbra_macos_video_next(raw, &mut time_ms, c_int::from(pictures))
+            },
+        };
         let time = u64::try_from(time_ms).ok();
         match got {
             1 => Ok(Some(Next::Picture(time))),
@@ -257,8 +327,14 @@ impl<'a> Video<'a> {
             );
         }
         // SAFETY: rgba holds `height` rows of `width * 4` bytes.
-        let done = unsafe {
-            yapfast_video_picture(self.raw, rgba.as_mut_ptr(), width as c_int, height as c_int)
+        let done = match self.backend {
+            Backend::Ffmpeg { raw, .. } => unsafe {
+                yapfast_video_picture(raw, rgba.as_mut_ptr(), width as c_int, height as c_int)
+            },
+            #[cfg(target_os = "macos")]
+            Backend::MacOs(raw) => unsafe {
+                umbra_macos_video_picture(raw, rgba.as_mut_ptr(), width as c_int, height as c_int)
+            },
         };
         if done < 0 {
             bail!("could not convert the video's picture");
@@ -274,7 +350,15 @@ impl<'a> Video<'a> {
         // which borrowing self forbids meanwhile, and hold `frames` of
         // `channels` each.
         unsafe {
-            let samples = yapfast_video_sound(self.raw, &mut frames, &mut rate, &mut channels);
+            let samples = match self.backend {
+                Backend::Ffmpeg { raw, .. } => {
+                    yapfast_video_sound(raw, &mut frames, &mut rate, &mut channels)
+                }
+                #[cfg(target_os = "macos")]
+                Backend::MacOs(raw) => {
+                    umbra_macos_video_sound(raw, &mut frames, &mut rate, &mut channels)
+                }
+            };
             if samples.is_null() || frames <= 0 || rate <= 0 || channels <= 0 {
                 return Sound {
                     rate: 0,
@@ -293,8 +377,13 @@ impl<'a> Video<'a> {
     /// Moves to the last keyframe at or before `time_ms`; what comes before
     /// that time is for the caller to skip.
     pub fn seek(&mut self, time_ms: u64) -> Result<()> {
-        // SAFETY: raw is a live video.
-        if unsafe { yapfast_video_seek(self.raw, time_ms as i64) } < 0 {
+        // SAFETY: the backend pointer is live for the lifetime of self.
+        let rc = match self.backend {
+            Backend::Ffmpeg { raw, .. } => unsafe { yapfast_video_seek(raw, time_ms as i64) },
+            #[cfg(target_os = "macos")]
+            Backend::MacOs(raw) => unsafe { umbra_macos_video_seek(raw, time_ms as i64) },
+        };
+        if rc < 0 {
             bail!("could not move to {time_ms} ms in the video");
         }
         Ok(())
@@ -303,8 +392,12 @@ impl<'a> Video<'a> {
 
 impl Drop for Video<'_> {
     fn drop(&mut self) {
-        // SAFETY: raw came from yapfast_video_open and is freed once, before its source.
-        unsafe { yapfast_video_free(self.raw) };
+        // SAFETY: each backend pointer is freed once, before its source.
+        match self.backend {
+            Backend::Ffmpeg { raw, .. } => unsafe { yapfast_video_free(raw) },
+            #[cfg(target_os = "macos")]
+            Backend::MacOs(raw) => unsafe { umbra_macos_video_free(raw) },
+        }
     }
 }
 
@@ -627,5 +720,95 @@ mod tests {
         let mut silent = Video::open(std::io::Cursor::new(&data[..]), false).unwrap();
         assert_eq!(silent.decode_sound().unwrap(), None);
         assert_eq!(timeline(&mut silent).0, pictures);
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_tests {
+    use super::*;
+
+    #[test]
+    fn avfoundation_decodes_h264_aac_mp4_with_rgba_order_and_seek() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("red-h264-aac.mp4");
+        let status = std::process::Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red:s=64x64:d=1:r=25",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+            ])
+            .arg(&path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        let Ok(status) = status else {
+            return;
+        };
+        assert!(status.success(), "ffmpeg failed to create test mp4");
+
+        let mut video = Video::open_path(&path, true).expect("AVFoundation should open H.264 MP4");
+        assert_eq!((video.width, video.height), (64, 64));
+        assert!(video.duration_ms.is_some_and(|ms| (800..=1200).contains(&ms)));
+        assert_eq!(video.sound, Some((48_000, 2)));
+
+        let (mut pictures, mut audio_frames) = (0usize, 0usize);
+        let mut checked_pixels = false;
+        loop {
+            match video.decode().unwrap() {
+                Next::Picture(_) => {
+                    pictures += 1;
+                    if !checked_pixels {
+                        // Native size RGBA check: pure red must have R high, G/B low, A=255.
+                        let mut rgba = vec![0u8; 64 * 64 * 4];
+                        video.picture(&mut rgba, 64, 64).unwrap();
+                        let center = (32 * 64 + 32) * 4;
+                        assert!(rgba[center] > 200, "R={}", rgba[center]);
+                        assert!(rgba[center + 1] < 40, "G={}", rgba[center + 1]);
+                        assert!(rgba[center + 2] < 40, "B={}", rgba[center + 2]);
+                        assert_eq!(rgba[center + 3], 255, "A={}", rgba[center + 3]);
+
+                        // Scaled down RGBA check.
+                        let mut small = vec![0u8; 32 * 32 * 4];
+                        video.picture(&mut small, 32, 32).unwrap();
+                        let sc = (16 * 32 + 16) * 4;
+                        assert!(small[sc] > 200 && small[sc + 2] < 40 && small[sc + 3] == 255);
+                        checked_pixels = true;
+                    }
+                }
+                Next::Sound(_) => {
+                    let s = video.sound();
+                    assert_eq!((s.rate, s.channels), (48_000, 2));
+                    audio_frames += s.samples.len() / s.channels;
+                }
+                Next::End => break,
+            }
+        }
+        assert!(pictures >= 20, "decoded {pictures} pictures");
+        assert!(audio_frames >= 40_000, "decoded {audio_frames} audio frames");
+
+        // Seek back to start and decode again.
+        video.seek(0).unwrap();
+        let mut again = 0usize;
+        while let Ok(next) = video.decode() {
+            match next {
+                Next::Picture(_) => again += 1,
+                Next::Sound(_) => {}
+                Next::End => break,
+            }
+        }
+        assert_eq!(again, pictures);
     }
 }
