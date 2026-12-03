@@ -86,7 +86,7 @@ pub fn render_window_bar(
             .state
             .rooms
             .iter()
-            .filter(|r| r.mentions > 0 || (r.direct && r.unread > 0))
+            .filter(|r| r.mention_badge() || (r.direct && r.unread_badge()))
             .count() as u64;
     let inbox_open = s.inbox_open;
     let maximized = window.is_maximized();

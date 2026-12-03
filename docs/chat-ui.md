@@ -601,8 +601,12 @@ The window follows Discord's arrangement:
   text channel offers "Mute channel", with the same times and the same
   click, or "Unmute channel", and "Notification settings", whose submenu
   picks which messages notify; a right click on a category's heading offers
-  the same for the category. A muted DM or Discord channel shows faint, and a
-  Discord server set to hide muted
+  the same for the category. A Staircase DM offers "Mute Conversation" and a
+  Staircase channel "Mute Channel", each lasting until unmuted and kept in
+  the account's folder state. A muted DM or channel shows faint with a
+  slashed bell. Its ordinary messages stay out of badges, the inbox and
+  notifications; a mention in a muted channel still badges and notifies,
+  while a muted DM stays quiet. A Discord server set to hide muted
   channels leaves them out, but for the open one and those that mention you.
   Removing a friend and blocking ask first. Matrix links go through
   matrix.to. Arrow keys, Home and End move through the menu, Right opens a

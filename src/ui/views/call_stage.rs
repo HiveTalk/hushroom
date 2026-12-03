@@ -700,7 +700,7 @@ pub fn render_full_call_stage_view(
                                 .size(px(16.0))
                                 .color(if call_chat_open { p.accent } else { p.text }),
                         )
-                        .when(!call_chat_open && room.unread > 0, |d| {
+                        .when(!call_chat_open && room.unread_badge(), |d| {
                             d.child(
                                 div()
                                     .absolute()

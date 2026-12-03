@@ -46,7 +46,7 @@ pub fn render_rail(
             .state
             .rooms
             .iter()
-            .filter(|r| r.direct)
+            .filter(|r| r.direct && r.unread_badge())
             .map(|r| r.unread)
             .sum();
         let dm_mentions: u64 = s
@@ -54,7 +54,7 @@ pub fn render_rail(
             .state
             .rooms
             .iter()
-            .filter(|r| r.direct)
+            .filter(|r| r.direct && r.mention_badge())
             .map(|r| r.mentions)
             .sum();
 
@@ -70,10 +70,12 @@ pub fn render_rail(
                 let mut mentions: u64 = 0;
                 for ch_id in &srv.channels {
                     if let Some(room) = s.app.state.rooms.iter().find(|r| r.id == *ch_id) {
-                        if room.unread > 0 {
+                        if room.unread_badge() {
                             unread_any = true;
                         }
-                        mentions = mentions.saturating_add(room.mentions);
+                        if room.mention_badge() {
+                            mentions = mentions.saturating_add(room.mentions);
+                        }
                     }
                 }
                 let share_link = s
@@ -109,7 +111,7 @@ pub fn render_rail(
                 .state
                 .rooms
                 .iter()
-                .filter(|r| r.mentions > 0 || (r.direct && r.unread > 0))
+                .filter(|r| r.mention_badge() || (r.direct && r.unread_badge()))
                 .count() as u64;
         (
             s.rail_scroll.clone(),

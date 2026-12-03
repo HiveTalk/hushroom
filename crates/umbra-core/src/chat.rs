@@ -158,6 +158,18 @@ pub struct ChatRoom {
 }
 
 impl ChatRoom {
+    /// Whether unread messages count toward badges and the inbox. A muted
+    /// room's ordinary unreads stay quiet, but one with a mention still shows.
+    pub fn unread_badge(&self) -> bool {
+        self.unread > 0 && (!self.muted || self.mention_badge())
+    }
+
+    /// Whether mention counts toward badges and the inbox. Muting a direct
+    /// conversation quiets it entirely, as Discord's muted DMs are.
+    pub fn mention_badge(&self) -> bool {
+        self.mentions > 0 && !(self.direct && self.muted)
+    }
+
     /// It has messages: every room but a Matrix voice room, as a Discord or Staircase
     /// voice channel has a chat beside its call.
     pub fn has_text(&self) -> bool {

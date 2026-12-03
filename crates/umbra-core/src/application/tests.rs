@@ -3088,6 +3088,92 @@ fn message_notifications_sound_unless_their_conversation_is_in_front() {
 }
 
 #[test]
+fn muted_room_badges_leave_only_channel_mentions() {
+    let mut channel = preview_room("channel", "channel", false, 3);
+    channel.unread = 3;
+    channel.muted = true;
+    assert!(!channel.unread_badge());
+    assert!(!channel.mention_badge());
+
+    channel.mentions = 1;
+    assert!(channel.unread_badge());
+    assert!(channel.mention_badge());
+
+    channel.muted = false;
+    assert!(channel.unread_badge());
+    assert!(channel.mention_badge());
+
+    let mut dm = preview_room("dm", "dm", true, 2);
+    dm.unread = 3;
+    dm.mentions = 1;
+    dm.muted = true;
+    assert!(!dm.unread_badge());
+    assert!(!dm.mention_badge());
+}
+
+#[test]
+fn muted_conversations_hold_back_notifications_except_channel_mentions() {
+    fn mute(app: &mut Application, room_id: &str) {
+        let at = app
+            .state
+            .rooms
+            .iter()
+            .position(|room| room.id == room_id)
+            .unwrap();
+        let mut room = (*app.state.rooms[at]).clone();
+        room.muted = true;
+        app.state.rooms[at] = Arc::new(room);
+    }
+
+    let mut app = connected();
+    app.dispatch(Action::WindowFocused(false));
+    let notify = |app: &mut Application, room: &str, mention: bool| {
+        app.apply(Event::Notify(chat::Notification {
+            room: room.into(),
+            author: "Sam".into(),
+            body: "Thinking co-op".into(),
+            avatar: None,
+            mention,
+        }))
+    };
+
+    assert!(matches!(
+        notify(&mut app, "dm", false).as_slice(),
+        [Effect::Notify(_), Effect::Sound(Sound::Message)]
+    ));
+    mute(&mut app, "dm");
+    assert!(notify(&mut app, "dm", false).is_empty());
+    assert!(
+        notify(&mut app, "dm", true).is_empty(),
+        "a muted direct conversation is quiet even for mentions"
+    );
+
+    mute(&mut app, "games");
+    assert!(notify(&mut app, "games", false).is_empty());
+    assert!(matches!(
+        notify(&mut app, "games", true).as_slice(),
+        [Effect::Notify(_), Effect::Sound(Sound::Mention)]
+    ));
+    let at = app
+        .state
+        .rooms
+        .iter()
+        .position(|room| room.id == "games")
+        .unwrap();
+    let mut thread = (*app.state.rooms[at]).clone();
+    thread.parent = Some("general".into());
+    app.state.rooms[at] = Arc::new(thread);
+    assert!(
+        notify(&mut app, "games", true).is_empty(),
+        "a muted thread is quiet even for mentions"
+    );
+    assert!(matches!(
+        notify(&mut app, "general", false).as_slice(),
+        [Effect::Notify(_), Effect::Sound(Sound::Message)]
+    ));
+}
+
+#[test]
 fn a_call_moved_to_another_channel_takes_its_view_along() {
     let mut app = connected();
     let call = |room: &str| {

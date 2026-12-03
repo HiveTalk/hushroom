@@ -4381,8 +4381,16 @@ impl Application {
                 self.state.voice_message =
                     playback.filter(|playback| self.state.shows_room(&playback.room));
             }
-            // Do Not Disturb holds back message notifications, as in Discord.
-            Event::Notify(_) if self.state.do_not_disturb() => {}
+            // Do Not Disturb holds back message notifications, as in Discord. A
+            // muted room does too: a channel mention still comes through, but a
+            // muted DM or thread stays quiet even then.
+            Event::Notify(notification)
+                if self.state.do_not_disturb()
+                    || self.state.rooms.iter().any(|room| {
+                        room.id == notification.room
+                            && room.muted
+                            && (!notification.mention || room.direct || room.parent.is_some())
+                    }) => {}
             Event::Notify(notification) => {
                 if !self.window_unfocused && self.state.shows_room(&notification.room) {
                     return vec![];

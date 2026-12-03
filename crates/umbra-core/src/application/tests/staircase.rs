@@ -1030,6 +1030,71 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
         "FolderDoc maps to coordinator server category",
     );
 
+    // Channel muting persists through FolderDoc and republishes the room as muted.
+    {
+        let store = umbra_staircase::store::StaircaseStore::open(&staircase_chat::data_dir(
+            alice_dir.path(),
+        ))
+        .unwrap();
+        let mut group = store
+            .groups()
+            .unwrap()
+            .into_iter()
+            .find(|group| group.gid == raw_gid)
+            .unwrap();
+        group.unread_count = 3;
+        group.mention_count = 1;
+        store.save_group(&group).unwrap();
+    }
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Staircase(StaircaseCommand::MuteChannel {
+            room: gid_room.clone(),
+            muted: true,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state.rooms.iter().any(|r| {
+                r.id == gid_room
+                    && r.muted
+                    && r.unread == 3
+                    && r.mentions == 1
+                    && r.unread_badge()
+                    && r.mention_badge()
+            })
+        },
+        "channel mute republishes the room muted, hiding only ordinary unreads",
+    );
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Staircase(StaircaseCommand::MuteChannel {
+            room: gid_room.clone(),
+            muted: false,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state.rooms.iter().any(|r| {
+                r.id == gid_room
+                    && !r.muted
+                    && r.unread == 3
+                    && r.mentions == 1
+                    && r.unread_badge()
+                    && r.mention_badge()
+            })
+        },
+        "channel unmute republishes the room with its unread counts restored",
+    );
+
     // Edit group metadata via OpenChannelSettings -> ChannelDialog (mixed case preserved!).
     alice.dispatch(Action::OpenChannelSettings(gid_room.clone()));
     assert!(matches!(

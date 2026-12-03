@@ -44,7 +44,7 @@ pub fn render_inbox_popout(
             .state
             .rooms
             .iter()
-            .filter(|r| r.unread > 0)
+            .filter(|r| r.unread_badge())
             .cloned()
             .collect();
         let mention_rooms: Vec<_> = s
@@ -52,7 +52,7 @@ pub fn render_inbox_popout(
             .state
             .rooms
             .iter()
-            .filter(|r| r.mentions > 0)
+            .filter(|r| r.mention_badge())
             .cloned()
             .collect();
         let (welcomes, join_requests, answered_join_requests) = s
