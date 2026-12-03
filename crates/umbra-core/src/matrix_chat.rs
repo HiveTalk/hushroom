@@ -539,7 +539,11 @@ impl Matrix {
                     let reply = reply.as_deref().map(|item| (item, !options.quiet_reply));
                     result = send(session, open.as_ref(), &room, &body, reply).await;
                 }
-                let _ = events.send(Event::SendResult { room, body, result });
+                let _ = events.send(Event::SendResult {
+                    room,
+                    body,
+                    result: result.map_err(str::to_string),
+                });
             }
             Command::Edit { room, item, body } => {
                 let result = edit(session, open.as_ref(), &room, &item, &body)

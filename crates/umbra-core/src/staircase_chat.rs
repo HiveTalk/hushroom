@@ -1143,7 +1143,7 @@ impl Staircase {
                     let _ = events.send(Event::SendResult {
                         room,
                         body,
-                        result: Err("That isn't a Staircase room."),
+                        result: Err("That isn't a Staircase room.".to_string()),
                     });
                     return true;
                 };
@@ -1173,7 +1173,7 @@ impl Staircase {
                     }
                 }
                 self.tasks.spawn(async move {
-                    let mut send_err: Option<&'static str> = None;
+                    let mut send_err: Option<String> = None;
                     let mut final_body = body.clone();
                     let mut extra_tags: Vec<Vec<String>> = Vec::new();
                     let mut attached_shortcodes: HashSet<String> = HashSet::new();
@@ -1220,7 +1220,7 @@ impl Staircase {
                                     Err(err) => {
                                         tracing::warn!(%err, "failed to upload shrunk inline media");
                                         send_err = Some(
-                                            "Couldn't upload inline emoji/GIF. Check Blossom connection.",
+                                            "Couldn't upload inline emoji/GIF. Check Blossom connection.".to_string(),
                                         );
                                         break;
                                     }
@@ -1228,7 +1228,7 @@ impl Staircase {
                             }
                             Err(err) => {
                                 tracing::warn!(%err, "failed to read outgoing inline file");
-                                send_err = Some("Couldn't read the selected file.");
+                                send_err = Some("Couldn't read the selected file.".to_string());
                                 break;
                             }
                         }
@@ -1339,18 +1339,23 @@ impl Staircase {
                                         .await
                                     {
                                         tracing::warn!(%err, "failed to upload Staircase media");
-                                        let hint = if matches!(err, RuntimeError::Blossom(_)) {
-                                            "Couldn't send attachment: the Blossom servers rejected the upload (it may be too big for them)."
-                                        } else {
-                                            "Couldn't send attachment. Check Blossom/relay connection."
-                                        };
-                                        send_err = Some(hint);
+                                        send_err = Some(match &err {
+                                            RuntimeError::Blossom(detail) => {
+                                                attachment_failure_message(
+                                                    &filename,
+                                                    bytes.len() as u64,
+                                                    detail,
+                                                )
+                                            }
+                                            _ => "Couldn't send attachment. Check Blossom/relay connection."
+                                                .to_string(),
+                                        });
                                         break;
                                     }
                                 }
                                 Err(err) => {
                                     tracing::warn!(%err, "failed to read outgoing Staircase file");
-                                    send_err = Some("Couldn't read the selected file.");
+                                    send_err = Some("Couldn't read the selected file.".to_string());
                                     break;
                                 }
                             }
@@ -1371,7 +1376,7 @@ impl Staircase {
                             .await
                     {
                         tracing::warn!(%err, "failed to send Staircase message");
-                        send_err = Some("Couldn't send message. Check your connection and retry.");
+                        send_err = Some("Couldn't send message. Check your connection and retry.".to_string());
                     }
                     let _ = ev.send(Event::SendResult {
                         room,
@@ -4291,6 +4296,25 @@ async fn next_video(video: &mut Option<StaircaseVideo>) -> VideoNote {
     }
 }
 
+/// Why an attachment could not go up, in words that say what happened:
+/// when every Blossom server refused it for size, how big it is against
+/// the largest limit any of them advertised.
+fn attachment_failure_message(filename: &str, bytes: u64, detail: &str) -> String {
+    let size = crate::chat::file_size(bytes);
+    if detail.contains("will not take a file this big") {
+        let hint = "Settings can point Umbra at a server that takes bigger files.";
+        if let Some(limit) = umbra_staircase::blossom::BlossomClient::advertised_size_limit(detail)
+        {
+            return format!(
+                "{filename} is {size}, over the {} the media servers here take. {hint}",
+                crate::chat::file_size(limit)
+            );
+        }
+        return format!("{filename} is {size}, too big for the media servers here. {hint}");
+    }
+    "Couldn't send attachment. Check Blossom/relay connection.".to_string()
+}
+
 fn mime_for_path(path: &Path) -> &'static str {
     let ext = path
         .extension()
@@ -4361,6 +4385,25 @@ pub fn parse_chess_nip64(content: &str, tags: &[Vec<String>]) -> ChessNip64 {
         alt: tag_val("alt"),
         game_id: tag_val("d"),
         wire_json: tag_val("umbra-chess"),
+    }
+}
+
+#[cfg(test)]
+mod attachment_failure_tests {
+    #[test]
+    fn oversized_uploads_say_the_size_against_the_limit() {
+        let detail = "cordn.feeds.relay.tools will not take a file this big: blob would exceed the 8388608-byte limit";
+        let message = super::attachment_failure_message("clip.mp4", 54_000_000, detail);
+        assert!(message.contains("clip.mp4"), "{message}");
+        assert!(message.contains("51.5 MB"), "{message}");
+        assert!(message.contains("8 MB"), "{message}");
+        assert!(!message.contains("Check Blossom/relay connection"), "{message}");
+    }
+
+    #[test]
+    fn network_failures_keep_the_connection_hint() {
+        let message = super::attachment_failure_message("clip.mp4", 54_000_000, "Could not reach server");
+        assert!(message.contains("Check Blossom/relay connection"), "{message}");
     }
 }
 

@@ -4743,7 +4743,7 @@ pub enum Event {
     SendResult {
         room: String,
         body: String,
-        result: Result<(), &'static str>,
+        result: Result<(), String>,
     },
     EditResult {
         room: String,

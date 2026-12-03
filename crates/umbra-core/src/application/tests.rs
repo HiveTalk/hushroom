@@ -813,7 +813,7 @@ fn failed_sends_keep_the_draft_and_newer_drafts_survive_confirmation() {
     app.apply(Event::SendResult {
         room: "dm".into(),
         body: "First".into(),
-        result: Err("offline"),
+        result: Err("offline".to_string()),
     });
     assert_eq!(app.state.draft(), "First");
     assert_eq!(app.state.notice.as_deref(), Some("offline"));

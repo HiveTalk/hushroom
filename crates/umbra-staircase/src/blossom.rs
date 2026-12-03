@@ -52,6 +52,31 @@ impl BlossomClient {
         Ok(Self { http })
     }
 
+    /// The largest byte limit any server advertised in a failure message,
+    /// when one phrased its rejection as "exceed the N-byte limit" the way
+    /// cordn's Blossom server does. Best effort: servers that stay silent
+    /// about their limit simply contribute nothing.
+    pub fn advertised_size_limit(message: &str) -> Option<u64> {
+        let mut best = None;
+        let bytes = message.as_bytes();
+        for (idx, window) in bytes.windows(b"-byte limit".len()).enumerate() {
+            if window != b"-byte limit" {
+                continue;
+            }
+            let mut start = idx;
+            while start > 0 && bytes[start - 1].is_ascii_digit() {
+                start -= 1;
+            }
+            if start < idx
+                && let Ok(text) = std::str::from_utf8(&bytes[start..idx])
+                && let Ok(limit) = text.parse::<u64>()
+            {
+                best = Some(best.map_or(limit, |known: u64| known.max(limit)));
+            }
+        }
+        best
+    }
+
     pub fn host_of(server_url: &str) -> String {
         Url::parse(server_url)
             .ok()
@@ -312,5 +337,36 @@ impl BlossomClient {
             message: errors.join("; "),
             status: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BlossomClient;
+
+    #[test]
+    fn reads_the_byte_limit_servers_advertise() {
+        let detail = "cordn.feeds.relay.tools: cordn.feeds.relay.tools will not take a file this big: blob would exceed the 8388608-byte limit; newlay.relay.tools: Could not reach server";
+        assert_eq!(
+            BlossomClient::advertised_size_limit(detail),
+            Some(8_388_608)
+        );
+    }
+
+    #[test]
+    fn keeps_the_largest_limit_when_several_servers_answer() {
+        let detail = "a: blob would exceed the 8388608-byte limit; b: blob would exceed the 52428800-byte limit";
+        assert_eq!(
+            BlossomClient::advertised_size_limit(detail),
+            Some(52_428_800)
+        );
+    }
+
+    #[test]
+    fn says_nothing_when_servers_stay_silent_about_limits() {
+        assert_eq!(
+            BlossomClient::advertised_size_limit("upload failed (500)"),
+            None
+        );
     }
 }
