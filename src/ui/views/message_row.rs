@@ -15,7 +15,7 @@ use kit::primitives::{Align, Side};
 use kit::ui::{
     Attachment, Badge, BadgeVariant, Bubble, BubbleReaction, BubbleReactions, BubbleVariant,
     Button, ButtonSize, ButtonVariant, Card, ContextMenu, DropdownMenu, DropdownMenuItem, Marker,
-    MarkerVariant, Message, MessageAlign,
+    MarkerVariant, Message, MessageAlign, Slider,
 };
 use kit::ui_ai::{VoiceState, VoiceWaveform};
 use gpui::{
@@ -78,6 +78,7 @@ pub fn render_message_row(
         author_avatar,
         voice_playback,
         video_state,
+        video_popout_open,
         client_style,
     ) = {
         let s = store.read(cx);
@@ -102,6 +103,7 @@ pub fn render_message_row(
             author_avatar,
             s.app.state.voice_message.clone(),
             s.app.state.video.clone(),
+            s.video_popout_open,
             s.layout.client_style,
         )
     };
@@ -395,15 +397,50 @@ pub fn render_message_row(
                     .cloned();
 
                 if let Some(vid) = this_video {
-                    let frame_img = vid.frames.as_ref().and_then(|frames| {
-                        store
-                            .read(cx)
-                            .images
-                            .get_video_file_frame("message-video", frames)
-                    });
+                    if video_popout_open {
+                        let st_return = store.clone();
+                        return div()
+                            .id(SharedString::from(format!("att-vid-popped-{ix}-{aix}")))
+                            .mt_1()
+                            .w(px(disp_w))
+                            .h(px(disp_h))
+                            .rounded_lg()
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(p.line)
+                            .bg(gpui::black())
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap_1p5()
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                st_return.update(cx, |s, cx| s.set_video_popout(false, cx));
+                            })
+                            .child(Icon::new(Lucide::Minimize2).size(px(18.0)).color(gpui::white().opacity(0.85)))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(gpui::white().opacity(0.8))
+                                    .child("Playing in expanded viewer · Click to return"),
+                            )
+                            .into_any_element();
+                    }
+                    let (frame_img, pos_ms) = vid
+                        .frames
+                        .as_ref()
+                        .map(|frames| {
+                            store
+                                .read(cx)
+                                .images
+                                .get_video_file_frame_timed("message-video", frames)
+                        })
+                        .unwrap_or((None, 0));
                     let st_toggle = store.clone();
                     let playing = vid.playing;
-                    let st_stop = store.clone();
+                    let has_controls = vid.frames.is_some() && vid.error.is_none();
                     let mut body = div()
                         .id(SharedString::from(format!("att-vid-play-{ix}-{aix}")))
                         .size_full()
@@ -435,6 +472,7 @@ pub fn render_message_row(
                                 .child(if vid.loading { "Loading video..." } else { "Opening..." }),
                         ),
                     };
+                    let st_stop = store.clone();
                     return div()
                         .relative()
                         .mt_1()
@@ -446,28 +484,47 @@ pub fn render_message_row(
                         .border_color(p.line)
                         .bg(gpui::black())
                         .child(body)
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(6.0))
-                                .right(px(6.0))
-                                .id(SharedString::from(format!("att-vid-stop-{ix}-{aix}")))
-                                .w(px(22.0))
-                                .h(px(22.0))
-                                .rounded_full()
-                                .bg(gpui::black().opacity(0.6))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                    st_stop.update(cx, |s, cx| {
-                                        s.dispatch(Action::Video(chat::VideoCommand::Stop), cx);
-                                    });
-                                })
-                                .child(Icon::new(Lucide::X).size(px(12.0)).color(gpui::white())),
-                        )
+                        .when(!has_controls, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top(px(6.0))
+                                    .right(px(6.0))
+                                    .id(SharedString::from(format!("att-vid-stop-{ix}-{aix}")))
+                                    .w(px(22.0))
+                                    .h(px(22.0))
+                                    .rounded_full()
+                                    .bg(gpui::black().opacity(0.6))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                        st_stop.update(cx, |s, cx| {
+                                            s.dispatch(Action::Video(chat::VideoCommand::Stop), cx);
+                                        });
+                                    })
+                                    .child(Icon::new(Lucide::X).size(px(12.0)).color(gpui::white())),
+                            )
+                        })
+                        .when(has_controls, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .child(render_video_controls_bar(
+                                        store,
+                                        &format!("vid-inline-{ix}-{aix}"),
+                                        &vid,
+                                        pos_ms,
+                                        false,
+                                        &p,
+                                    )),
+                            )
+                        })
                         .into_any_element();
                 }
 
@@ -1725,5 +1782,214 @@ pub fn render_message_row(
             d.child(Marker::new("NEW").variant(MarkerVariant::Separator))
         })
         .child(ctx_menu)
+        .into_any_element()
+}
+
+pub(crate) fn format_video_time(ms: u64) -> String {
+    let total_secs = ms / 1000;
+    let hours = total_secs / 3600;
+    let mins = (total_secs % 3600) / 60;
+    let secs = total_secs % 60;
+    if hours > 0 {
+        format!("{hours}:{mins:02}:{secs:02}")
+    } else {
+        format!("{mins}:{secs:02}")
+    }
+}
+
+pub(crate) fn render_video_controls_bar(
+    store: &Entity<UmbraStore>,
+    id_prefix: &str,
+    vid: &chat::Video,
+    pos_ms: u64,
+    popped_out: bool,
+    p: &UmbraPalette,
+) -> gpui::AnyElement {
+    let duration_ms = vid.duration_ms;
+    let shown_ms = match duration_ms {
+        Some(dur) if vid.ended => dur,
+        Some(dur) => pos_ms.min(dur),
+        None => pos_ms,
+    };
+    let time_label = match duration_ms {
+        Some(dur) => format!("{} / {}", format_video_time(shown_ms), format_video_time(dur)),
+        None => format_video_time(shown_ms),
+    };
+
+    let playing = vid.playing;
+    let muted = vid.muted;
+    let st_play = store.clone();
+    let st_mute = store.clone();
+    let st_pop = store.clone();
+    let st_stop = store.clone();
+
+    let slider_el = duration_ms.filter(|&d| d > 0).map(|dur| {
+        let st_seek = store.clone();
+        Slider::new(SharedString::from(format!("{id_prefix}-seek")), shown_ms as f32)
+            .min(0.0)
+            .max(dur as f32)
+            .step(100.0)
+            .height(px(14.0))
+            .accent_color(p.accent)
+            .track_color(gpui::white().opacity(0.28))
+            .thumb_fill(gpui::white())
+            .on_change(move |val, _, cx| {
+                let target_ms = val.round().max(0.0) as u64;
+                st_seek.update(cx, |s, cx| {
+                    s.images.set_feed_frame_time("message-video", target_ms);
+                    s.dispatch(Action::Video(chat::VideoCommand::Seek(target_ms)), cx);
+                });
+            })
+    });
+
+    div()
+        .id(SharedString::from(format!("{id_prefix}-bar")))
+        .w_full()
+        .px_2p5()
+        .py_1p5()
+        .bg(gpui::black().opacity(0.76))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .when_some(slider_el, |d, slider| d.child(slider))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("{id_prefix}-toggle")))
+                                .w(px(24.0))
+                                .h(px(24.0))
+                                .rounded_md()
+                                .hover(|s| s.bg(gpui::white().opacity(0.16)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    st_play.update(cx, |s, cx| {
+                                        s.dispatch(
+                                            Action::Video(if playing {
+                                                chat::VideoCommand::Pause
+                                            } else {
+                                                chat::VideoCommand::Play
+                                            }),
+                                            cx,
+                                        );
+                                    });
+                                })
+                                .child(
+                                    Icon::new(if playing { Lucide::Pause } else { Lucide::Play })
+                                        .size(px(13.0))
+                                        .color(gpui::white()),
+                                ),
+                        )
+                        .when(vid.sound, |d| {
+                            d.child(
+                                div()
+                                    .id(SharedString::from(format!("{id_prefix}-mute")))
+                                    .w(px(24.0))
+                                    .h(px(24.0))
+                                    .rounded_md()
+                                    .hover(|s| s.bg(gpui::white().opacity(0.16)))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                        st_mute.update(cx, |s, cx| {
+                                            s.dispatch(
+                                                Action::Video(chat::VideoCommand::Mute(!muted)),
+                                                cx,
+                                            );
+                                        });
+                                    })
+                                    .child(
+                                        Icon::new(if muted {
+                                            Lucide::VolumeX
+                                        } else {
+                                            Lucide::Volume2
+                                        })
+                                        .size(px(13.0))
+                                        .color(gpui::white()),
+                                    ),
+                            )
+                        })
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(gpui::white().opacity(0.88))
+                                .child(time_label),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("{id_prefix}-popout")))
+                                .w(px(24.0))
+                                .h(px(24.0))
+                                .rounded_md()
+                                .hover(|s| s.bg(gpui::white().opacity(0.16)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    st_pop.update(cx, |s, cx| {
+                                        s.set_video_popout(!popped_out, cx);
+                                    });
+                                })
+                                .child(
+                                    Icon::new(if popped_out {
+                                        Lucide::Minimize2
+                                    } else {
+                                        Lucide::Maximize2
+                                    })
+                                    .size(px(13.0))
+                                    .color(gpui::white()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("{id_prefix}-stop")))
+                                .w(px(24.0))
+                                .h(px(24.0))
+                                .rounded_md()
+                                .hover(|s| s.bg(gpui::white().opacity(0.16)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    st_stop.update(cx, |s, cx| {
+                                        s.video_popout_open = false;
+                                        s.dispatch(Action::Video(chat::VideoCommand::Stop), cx);
+                                    });
+                                })
+                                .child(Icon::new(Lucide::X).size(px(13.0)).color(gpui::white())),
+                        ),
+                ),
+        )
         .into_any_element()
 }

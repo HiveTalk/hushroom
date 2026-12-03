@@ -283,7 +283,10 @@ impl Render for UmbraRootView {
                 }
                 if ev.keystroke.key == "escape" {
                     let handled = store_kd.update(cx, |s, cx| {
-                        if s.activities_modal_open {
+                        if s.video_popout_open {
+                            s.set_video_popout(false, cx);
+                            true
+                        } else if s.activities_modal_open {
                             s.activities_modal_open = false;
                             cx.notify();
                             true
@@ -369,6 +372,7 @@ impl Render for UmbraRootView {
             .when_some(compact_drawer_portal, |d, portal| d.child(portal))
             .child(inbox::render_inbox_popout(&self.store, window, cx))
             .child(dialogs::render_dialogs(&self.store, window, cx))
+            .child(dialogs::render_video_popout(&self.store, window, cx))
             .child(activities::render_activities_modal(&self.store, window, cx))
             .child(settings::render_settings_modal(&self.store, window, cx))
             .child(call_stage::render_stream_pip(&self.store, window, cx))

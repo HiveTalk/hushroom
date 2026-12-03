@@ -81,6 +81,8 @@ struct ImageCacheInner {
     staged_thumbs: HashMap<String, Option<Arc<RenderImage>>>,
     /// Latest live video/camera frame per feed key.
     feed_frames: HashMap<String, Arc<RenderImage>>,
+    /// Latest playback timestamp in milliseconds per video feed key.
+    feed_frame_times: HashMap<String, u64>,
     /// Retired `RenderImage` handles waiting for `window.drop_image(...)` to free GPU atlas memory.
     stale_images: Vec<Arc<RenderImage>>,
     /// Pending URLs queued during UI render to fetch asynchronously on the next store tick.
@@ -241,14 +243,15 @@ impl ImageCache {
     }
 
     /// Takes the newest frame of a playing video file ([`umbra_core::frames::Frames`]),
-    /// caching it under `feed_key` like a live feed frame. Returns the cached frame
-    /// when none arrived since the last call.
-    pub fn get_video_file_frame(
+    /// caching it under `feed_key` like a live feed frame and returning both the
+    /// image and its playback position in milliseconds. Returns the cached frame
+    /// and timestamp when none arrived since the last call.
+    pub fn get_video_file_frame_timed(
         &self,
         feed_key: &str,
         frames: &umbra_core::frames::Frames,
-    ) -> Option<Arc<RenderImage>> {
-        let fresh = frames.take(|w, h, src| {
+    ) -> (Option<Arc<RenderImage>>, u64) {
+        let fresh = frames.take_timed(|w, h, src| {
             let expected = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
             if src.len() < expected || w == 0 || h == 0 {
                 return None;
@@ -263,13 +266,25 @@ impl ImageCache {
             )])))
         });
         let mut inner = self.inner.borrow_mut();
-        if let Some(Some(img)) = fresh {
+        if let Some((Some(img), time_ms)) = fresh {
             if let Some(prev) = inner.feed_frames.insert(feed_key.to_owned(), img.clone()) {
                 inner.stale_images.push(prev);
             }
-            return Some(img);
+            inner.feed_frame_times.insert(feed_key.to_owned(), time_ms);
+            return (Some(img), time_ms);
         }
-        inner.feed_frames.get(feed_key).cloned()
+        let img = inner.feed_frames.get(feed_key).cloned();
+        let time_ms = inner.feed_frame_times.get(feed_key).copied().unwrap_or(0);
+        (img, time_ms)
+    }
+
+    /// Updates the displayed playback timestamp for `feed_key` (e.g. immediately
+    /// on user scrub before the seeked frame finishes decoding).
+    pub fn set_feed_frame_time(&self, feed_key: &str, time_ms: u64) {
+        self.inner
+            .borrow_mut()
+            .feed_frame_times
+            .insert(feed_key.to_owned(), time_ms);
     }
 
     /// Retires the cached live frame for `feed_key` so its GPU atlas slot is released.
@@ -278,6 +293,7 @@ impl ImageCache {
         if let Some(prev) = inner.feed_frames.remove(feed_key) {
             inner.stale_images.push(prev);
         }
+        inner.feed_frame_times.remove(feed_key);
     }
 
     /// Retires all cached live video/camera/screen-share frames when leaving a call.
@@ -285,6 +301,7 @@ impl ImageCache {
         let mut inner = self.inner.borrow_mut();
         let drained: Vec<_> = inner.feed_frames.drain().map(|(_, v)| v).collect();
         inner.stale_images.extend(drained);
+        inner.feed_frame_times.clear();
     }
 
     /// Returns how many retired `RenderImage` handles are queued for GPU atlas eviction.

@@ -2,7 +2,7 @@
 //! dialog, Edit Group Channel dialog, Create Poll dialog, Forward Message dialog,
 //! User Profile card modal, Image Lightbox, and AlertDialog confirmations.
 
-use kit::base::StateStyle;
+use kit::base::{StateStyle, resolve_viewport};
 use kit::icons::{Icon, Lucide};
 use kit::primitives::{ControlSize, Sizable};
 use kit::scroll::SmoothScrollViewport;
@@ -13,7 +13,8 @@ use kit::ui::{
     toast_info,
 };
 use gpui::{
-    App, Entity, FontWeight, KeyDownEvent, Role, SharedString, Window, div, img, prelude::*, px,
+    App, Entity, FontWeight, KeyDownEvent, MouseButton, Role, SharedString, Window, div, img,
+    prelude::*, px,
 };
 use umbra_core::{
     application::{Action, ChannelAsk, Place, PollEdit},
@@ -26,6 +27,7 @@ use crate::ui::{
     views::{
         call_stage,
         common::{invite_copy_label, SegmentedTab, copy_with_toast, render_avatar, segmented_tabs, short_id},
+        message_row::render_video_controls_bar,
     },
 };
 
@@ -2414,6 +2416,202 @@ fn dialog_kv_row(
                 .text_color(p.text)
                 .truncate()
                 .child(val.into()),
+        )
+        .into_any_element()
+}
+
+/// Expanded pop-out viewer for the active inline chat video, with scrubbable
+/// progress bar, play/pause, mute, and Esc / click-outside dismissal.
+pub fn render_video_popout(
+    store: &Entity<UmbraStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let (vid, title) = {
+        let s = store.read(cx);
+        if !s.video_popout_open {
+            return div().into_any_element();
+        }
+        let Some(vid) = s.app.state.video.clone() else {
+            return div().into_any_element();
+        };
+        let title = s
+            .app
+            .state
+            .messages
+            .iter()
+            .find(|m| m.item == vid.item)
+            .and_then(|m| m.attachments.get(vid.index))
+            .map(|a| a.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "Video".to_owned());
+        (vid, title)
+    };
+
+    let p = cx.global::<UmbraPalette>().clone();
+    let vp = resolve_viewport(window, cx);
+    let modal_w = (vp.width_px * 0.88).clamp(520.0, 1440.0);
+    let modal_h = (vp.height_px * 0.84).clamp(340.0, 920.0);
+
+    let (frame_img, pos_ms) = vid
+        .frames
+        .as_ref()
+        .map(|frames| {
+            store
+                .read(cx)
+                .images
+                .get_video_file_frame_timed("message-video", frames)
+        })
+        .unwrap_or((None, 0));
+
+    let playing = vid.playing;
+    let st_backdrop = store.clone();
+    let st_toggle = store.clone();
+    let st_collapse = store.clone();
+    let st_stop = store.clone();
+
+    let stage_body: gpui::AnyElement = match (frame_img, vid.error.clone()) {
+        (Some(ri), _) => div()
+            .id("video-popout-surface")
+            .size_full()
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                st_toggle.update(cx, |s, cx| {
+                    s.dispatch(
+                        Action::Video(if playing {
+                            umbra_core::chat::VideoCommand::Pause
+                        } else {
+                            umbra_core::chat::VideoCommand::Play
+                        }),
+                        cx,
+                    );
+                });
+            })
+            .child(img(ri).size_full().object_fit(gpui::ObjectFit::Contain))
+            .into_any_element(),
+        (None, Some(error)) => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .px_4()
+            .child(div().text_sm().text_color(p.muted).child(error))
+            .into_any_element(),
+        (None, None) => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(p.muted)
+                    .child(if vid.loading { "Loading video..." } else { "Opening..." }),
+            )
+            .into_any_element(),
+    };
+
+    div()
+        .id("video-popout-backdrop")
+        .occlude()
+        .absolute()
+        .inset_0()
+        .bg(gpui::black().opacity(0.86))
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+            st_backdrop.update(cx, |s, cx| s.set_video_popout(false, cx));
+        })
+        .child(
+            div()
+                .id("video-popout-shell")
+                .w(px(modal_w))
+                .h(px(modal_h))
+                .rounded_xl()
+                .overflow_hidden()
+                .border_1()
+                .border_color(gpui::white().opacity(0.14))
+                .bg(gpui::black())
+                .flex()
+                .flex_col()
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .bg(gpui::black().opacity(0.82))
+                        .border_b_1()
+                        .border_color(gpui::white().opacity(0.1))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(gpui::white())
+                                .truncate()
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    Button::new("video-popout-return", "Return to chat (Esc)")
+                                        .size(ButtonSize::Xs)
+                                        .variant(ButtonVariant::Secondary)
+                                        .icon(Lucide::Minimize2)
+                                        .on_click(move |_, _, cx| {
+                                            st_collapse
+                                                .update(cx, |s, cx| s.set_video_popout(false, cx));
+                                        }),
+                                )
+                                .child(
+                                    Button::new("video-popout-close", "Stop")
+                                        .size(ButtonSize::Xs)
+                                        .variant(ButtonVariant::Ghost)
+                                        .icon(Lucide::X)
+                                        .on_click(move |_, _, cx| {
+                                            st_stop.update(cx, |s, cx| {
+                                                s.video_popout_open = false;
+                                                s.dispatch(
+                                                    Action::Video(
+                                                        umbra_core::chat::VideoCommand::Stop,
+                                                    ),
+                                                    cx,
+                                                );
+                                            });
+                                        }),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .w_full()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(stage_body),
+                )
+                .child(render_video_controls_bar(
+                    store,
+                    "vid-popout",
+                    &vid,
+                    pos_ms,
+                    true,
+                    &p,
+                )),
         )
         .into_any_element()
 }

@@ -1386,6 +1386,46 @@ fn wcag_contrast_invariants_hold_across_built_in_and_anthos_themes() {
     }
 }
 
+#[test]
+fn video_time_formatting_and_timed_frame_cache_work() {
+    use super::views::message_row::format_video_time;
+
+    assert_eq!(format_video_time(0), "0:00");
+    assert_eq!(format_video_time(5_400), "0:05");
+    assert_eq!(format_video_time(65_000), "1:05");
+    assert_eq!(format_video_time(3_723_000), "1:02:03");
+
+    let frames = umbra_core::frames::Frames::create(4, 2).expect("frames");
+    let path = frames.path().expect("frames path");
+    let mut writer = umbra_core::frames::Writer::open(&path).expect("writer");
+    frames.unlink();
+
+    let cache = ImageCache::default();
+    let (img0, t0) = cache.get_video_file_frame_timed("message-video", &frames);
+    assert!(img0.is_none());
+    assert_eq!(t0, 0);
+
+    writer.write_timed(2, 1, 12_340, |px| px.fill(255));
+    let (img1, t1) = cache.get_video_file_frame_timed("message-video", &frames);
+    assert!(img1.is_some());
+    assert_eq!(t1, 12_340);
+
+    // Without a newer frame, the cached frame and timestamp persist.
+    let (img2, t2) = cache.get_video_file_frame_timed("message-video", &frames);
+    assert!(std::sync::Arc::ptr_eq(img1.as_ref().unwrap(), img2.as_ref().unwrap()));
+    assert_eq!(t2, 12_340);
+
+    // Manual scrub updates cached time immediately; release resets it.
+    cache.set_feed_frame_time("message-video", 30_000);
+    let (_, t3) = cache.get_video_file_frame_timed("message-video", &frames);
+    assert_eq!(t3, 30_000);
+
+    cache.release_feed_frame("message-video");
+    let (img4, t4) = cache.get_video_file_frame_timed("message-video", &frames);
+    assert!(img4.is_none());
+    assert_eq!(t4, 0);
+}
+
 
 
 

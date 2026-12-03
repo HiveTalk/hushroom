@@ -3448,7 +3448,9 @@ impl Staircase {
             let _ = events.send(Event::Video(Some(video)));
             return;
         };
-        let frames = match crate::frames::Frames::create(frame.0.max(2), frame.1.max(2)) {
+        // Allocate up to 1080p so popping the video out to a larger viewer can
+        // step up decode resolution via `VideoCommand::Size` without reopening.
+        let frames = match crate::frames::Frames::create(1920, 1080) {
             Ok(frames) => Arc::new(frames),
             Err(error) => {
                 tracing::warn!(error = format!("{error:#}"), "could not map video frames");
