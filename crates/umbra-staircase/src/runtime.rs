@@ -2628,24 +2628,34 @@ impl AccountRuntime {
         media_ref: &MediaReference,
         media_key: &[u8],
     ) -> Result<Vec<u8>, RuntimeError> {
-        {
-            let store = self.store.lock().unwrap();
-            if let Some(cached) = store.load_media_cache(&media_ref.plaintext_hash_hex)? {
-                return Ok(cached);
-            }
+        let cache = self.store.lock().unwrap().media_cache();
+        let hash_hex = media_ref.plaintext_hash_hex.clone();
+        let cached = tokio::task::spawn_blocking(move || {
+            let res = cache.load(&hash_hex);
+            (cache, res)
+        })
+        .await
+        .map_err(|e| RuntimeError::Blossom(format!("media cache task failed: {e}")))?;
+        let (cache, cached_res) = cached;
+        if let Some(bytes) = cached_res? {
+            return Ok(bytes);
         }
         let blob = self
             .blossom
             .fetch(&media_ref.url)
             .await
             .map_err(|e| RuntimeError::Blossom(e.to_string()))?;
-        let plain = decrypt_media_ref(media_key, &blob, media_ref)
-            .map_err(|e| RuntimeError::Blossom(e.to_string()))?;
-        {
-            let store = self.store.lock().unwrap();
-            let _ = store.save_media_cache(&media_ref.plaintext_hash_hex, &plain);
-        }
-        Ok(plain)
+        let key_owned = media_key.to_vec();
+        let mref_owned = media_ref.clone();
+        tokio::task::spawn_blocking(move || {
+            let plain = decrypt_media_ref(&key_owned, &blob, &mref_owned)
+                .map_err(|e| RuntimeError::Blossom(e.to_string()))?;
+            drop(blob);
+            let _ = cache.save(&mref_owned.plaintext_hash_hex, &plain);
+            Ok(plain)
+        })
+        .await
+        .map_err(|e| RuntimeError::Blossom(format!("media decrypt task failed: {e}")))?
     }
 
     pub async fn send_envelope(

@@ -215,6 +215,11 @@ impl Frames {
             .take();
     }
 
+    /// True if a newly decoded frame is waiting to be taken by the UI.
+    pub fn has_fresh(&self) -> bool {
+        self.mapping.header().middle.load(Ordering::Acquire) & FRESH != 0
+    }
+
     /// Calls `show` with the newest frame's width, height and RGBA pixels,
     /// if one arrived since the last call.
     pub fn take<T>(&self, show: impl FnOnce(u32, u32, &[u8]) -> T) -> Option<T> {
@@ -312,13 +317,16 @@ mod tests {
         if cfg!(not(windows)) {
             assert!(!path.exists());
         }
+        assert!(!frames.has_fresh(), "nothing fresh yet");
         assert!(frames.take(|_, _, _| ()).is_none(), "nothing yet");
         assert!(writer.fits(2, 4) && !writer.fits(5, 2));
 
         writer.write(2, 1, |pixels| pixels.fill(1));
+        assert!(frames.has_fresh(), "fresh frame waiting");
         writer.write(4, 2, |pixels| pixels.fill(2));
         let newest = frames.take(|width, height, pixels| (width, height, pixels.to_vec()));
         assert_eq!(newest, Some((4, 2, vec![2; 32])), "only the newest");
+        assert!(!frames.has_fresh(), "cleared once taken");
         assert!(frames.take(|_, _, _| ()).is_none(), "taken once");
 
         // Many frames while the UI holds one: it never sees a partial frame.

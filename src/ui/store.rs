@@ -529,6 +529,7 @@ pub struct UmbraStore {
     pub synced_jump_seq: u64,
     pub synced_unread_seq: u64,
     pub synced_edit_item: Option<String>,
+    pub synced_video_key: Option<(String, String, usize)>,
 
     // Dedicated Anthos text InputState handles (typing updates locally without full root rebuild)
     pub composer_input: Entity<InputState>,
@@ -1029,6 +1030,7 @@ impl UmbraStore {
             synced_jump_seq: 0,
             synced_unread_seq: 0,
             synced_edit_item: None,
+            synced_video_key: None,
 
             composer_input,
             edit_input,
@@ -1577,6 +1579,17 @@ impl UmbraStore {
             self.timeline_list = new_timeline_list();
             self.timeline_list_sync = (0, None, None);
             self.right_panel_scroll.update(cx, |s, _| s.set_scroll_y_synced(0.0));
+        }
+
+        let video_key = self
+            .app
+            .state
+            .video
+            .as_ref()
+            .map(|v| (v.room.clone(), v.item.clone(), v.index));
+        if self.synced_video_key != video_key {
+            self.synced_video_key = video_key;
+            self.images.release_feed_frame("message-video");
         }
 
         self.ensure_call_timers(cx);
@@ -2402,15 +2415,18 @@ impl UmbraStore {
                                     store._video_pump_task = None;
                                     return false;
                                 }
-                                // A playing video file repaints every tick; its
-                                // frames carry no freshness flag of their own.
-                                if message_video_playing {
-                                    cx.notify();
-                                }
                                 let any_fresh = store
-                                    .camera_preview_feed
+                                    .app
+                                    .state
+                                    .video
                                     .as_ref()
+                                    .filter(|vid| vid.playing)
+                                    .and_then(|vid| vid.frames.as_ref())
                                     .is_some_and(|f| f.has_fresh())
+                                    || store
+                                        .camera_preview_feed
+                                        .as_ref()
+                                        .is_some_and(|f| f.has_fresh())
                                     || v.local_stream_feed.as_ref().is_some_and(|f| f.has_fresh())
                                     || v.participants.iter().any(|p| {
                                         p.video.as_ref().is_some_and(|f| f.has_fresh())

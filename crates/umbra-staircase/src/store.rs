@@ -378,21 +378,20 @@ impl StaircaseStore {
     }
 
     fn seal(&self, plain: &[u8]) -> Result<Vec<u8>, StoreError> {
-        let cipher = Aes256Gcm::new_from_slice(&self.master_key)
-            .map_err(|e| StoreError::Crypto(e.to_string()))?;
-        let mut nonce_bytes = [0u8; 12];
-        rand::rng().fill_bytes(&mut nonce_bytes);
-        let ct = cipher
-            .encrypt(Nonce::from_slice(&nonce_bytes), plain)
-            .map_err(|e| StoreError::Crypto(e.to_string()))?;
-        let mut out = Vec::with_capacity(12 + ct.len());
-        out.extend_from_slice(&nonce_bytes);
-        out.extend_from_slice(&ct);
-        Ok(out)
+        seal_with_key(&self.master_key, plain)
     }
 
     fn open_blob(&self, sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
         open_with_key(&self.master_key, sealed)
+    }
+
+    /// Standalone handle for encrypted media-cache files on disk, usable off
+    /// the main store lock and on blocking threads.
+    pub fn media_cache(&self) -> MediaCache {
+        MediaCache {
+            root: self.root.clone(),
+            master_key: self.master_key,
+        }
     }
 
     // ---- Accounts
@@ -1484,27 +1483,11 @@ impl StaircaseStore {
     }
 
     pub fn save_media_cache(&self, key_hex: &str, bytes: &[u8]) -> Result<PathBuf, StoreError> {
-        let safe = key_hex
-            .chars()
-            .filter(|c| c.is_ascii_hexdigit())
-            .collect::<String>();
-        let path = self.root.join("media").join(safe);
-        let sealed = self.seal(bytes)?;
-        fs::write(&path, sealed)?;
-        Ok(path)
+        self.media_cache().save(key_hex, bytes)
     }
 
     pub fn load_media_cache(&self, key_hex: &str) -> Result<Option<Vec<u8>>, StoreError> {
-        let safe = key_hex
-            .chars()
-            .filter(|c| c.is_ascii_hexdigit())
-            .collect::<String>();
-        let path = self.root.join("media").join(safe);
-        if !path.is_file() {
-            return Ok(None);
-        }
-        let sealed = fs::read(&path)?;
-        self.open_blob(&sealed).map(Some)
+        self.media_cache().load(key_hex)
     }
 
     fn set_kv(&self, key: &str, val: &[u8]) -> Result<(), StoreError> {
@@ -1926,6 +1909,57 @@ fn parse_metadata_json(s: &str) -> Option<GroupMetadata> {
             .and_then(Value::as_str)
             .map(str::to_string),
     })
+}
+
+pub struct MediaCache {
+    root: PathBuf,
+    master_key: [u8; 32],
+}
+
+impl Drop for MediaCache {
+    fn drop(&mut self) {
+        self.master_key.zeroize();
+    }
+}
+
+impl MediaCache {
+    fn path_for(&self, key_hex: &str) -> PathBuf {
+        let safe = key_hex
+            .chars()
+            .filter(|c| c.is_ascii_hexdigit())
+            .collect::<String>();
+        self.root.join("media").join(safe)
+    }
+
+    pub fn save(&self, key_hex: &str, bytes: &[u8]) -> Result<PathBuf, StoreError> {
+        let path = self.path_for(key_hex);
+        let sealed = seal_with_key(&self.master_key, bytes)?;
+        fs::write(&path, sealed)?;
+        Ok(path)
+    }
+
+    pub fn load(&self, key_hex: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        let path = self.path_for(key_hex);
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let sealed = fs::read(&path)?;
+        open_with_key(&self.master_key, &sealed).map(Some)
+    }
+}
+
+fn seal_with_key(master_key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, StoreError> {
+    let cipher =
+        Aes256Gcm::new_from_slice(master_key).map_err(|e| StoreError::Crypto(e.to_string()))?;
+    let mut nonce_bytes = [0u8; 12];
+    rand::rng().fill_bytes(&mut nonce_bytes);
+    let ct = cipher
+        .encrypt(Nonce::from_slice(&nonce_bytes), plain)
+        .map_err(|e| StoreError::Crypto(e.to_string()))?;
+    let mut out = Vec::with_capacity(12 + ct.len());
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&ct);
+    Ok(out)
 }
 
 fn open_with_key(master_key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
