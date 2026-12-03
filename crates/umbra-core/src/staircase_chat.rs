@@ -1339,9 +1339,12 @@ impl Staircase {
                                         .await
                                     {
                                         tracing::warn!(%err, "failed to upload Staircase media");
-                                        send_err = Some(
-                                            "Couldn't send attachment. Check Blossom/relay connection.",
-                                        );
+                                        let hint = if matches!(err, RuntimeError::Blossom(_)) {
+                                            "Couldn't send attachment: the Blossom servers rejected the upload (it may be too big for them)."
+                                        } else {
+                                            "Couldn't send attachment. Check Blossom/relay connection."
+                                        };
+                                        send_err = Some(hint);
                                         break;
                                     }
                                 }

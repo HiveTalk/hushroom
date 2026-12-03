@@ -1,6 +1,7 @@
 //! Minimal Blossom client (BUD-01/02/06/11/12) compatible with `BlossomClient.kt` and `cordn-web`.
 
 use crate::nostr::event::NostrEvent;
+use crate::nostr::signer::AccountSigner;
 use crate::nostr::NostrKeys;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
@@ -83,6 +84,37 @@ impl BlossomClient {
         })
     }
 
+    /// Auth event signed by the account's signer, which may be a remote
+    /// (NIP-46) signer, so uploads authenticate as the user rather than a
+    /// throwaway key. Servers use that identity for member upload quotas.
+    pub async fn auth_event_for(
+        signer: &AccountSigner,
+        action: &str,
+        server_url: &str,
+        sha256_hex: Option<&str>,
+        content: &str,
+    ) -> Result<NostrEvent, BlossomError> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let mut tags = vec![
+            vec!["t".to_string(), action.to_string()],
+            vec!["expiration".to_string(), (now + AUTH_TTL_SECS).to_string()],
+            vec!["server".to_string(), Self::host_of(server_url)],
+        ];
+        if let Some(x) = sha256_hex {
+            tags.push(vec!["x".to_string(), x.to_string()]);
+        }
+        signer
+            .sign_event(now, 24242, tags, content.to_string())
+            .await
+            .map_err(|e| BlossomError::Failed {
+                message: format!("Failed to sign Blossom auth event: {e}"),
+                status: None,
+            })
+    }
+
     pub fn auth_header(event: &NostrEvent) -> String {
         let json = serde_json::to_string(event).unwrap_or_default();
         format!("Nostr {}", B64.encode(json.as_bytes()))
@@ -92,19 +124,20 @@ impl BlossomClient {
         &self,
         server_url: &str,
         blob: &[u8],
-        signer: Option<&NostrKeys>,
+        signer: Option<&AccountSigner>,
     ) -> Result<UploadedBlob, BlossomError> {
-        let owned_keys;
-        let keys = match signer {
-            Some(k) => k,
-            None => {
-                owned_keys = NostrKeys::generate();
-                &owned_keys
-            }
-        };
         let server = server_url.trim_end_matches('/');
         let hash = hex::encode(Sha256::digest(blob));
-        let auth = Self::auth_event(keys, "upload", server, Some(&hash), "Upload encrypted media")?;
+        let auth = match signer {
+            Some(s) => {
+                Self::auth_event_for(s, "upload", server, Some(&hash), "Upload encrypted media")
+                    .await?
+            }
+            None => {
+                let keys = NostrKeys::generate();
+                Self::auth_event(&keys, "upload", server, Some(&hash), "Upload encrypted media")?
+            }
+        };
         let auth_hdr = Self::auth_header(&auth);
 
         // BUD-06 preflight check: honor explicit 413 rejections before sending body.
@@ -249,7 +282,7 @@ impl BlossomClient {
         &self,
         servers: &[String],
         blob: &[u8],
-        signer: Option<&NostrKeys>,
+        signer: Option<&AccountSigner>,
         verify: bool,
     ) -> Result<UploadedBlob, BlossomError> {
         if servers.is_empty() {

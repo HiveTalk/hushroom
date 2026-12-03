@@ -459,7 +459,6 @@ pub fn render_message_row(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .cursor_pointer()
                                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                     window.prevent_default();
                                     cx.stop_propagation();
@@ -489,7 +488,6 @@ pub fn render_message_row(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
