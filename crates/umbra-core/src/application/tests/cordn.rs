@@ -1,0 +1,1415 @@
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use super::*;
+use crate::{
+    backend::Backend,
+    chat::{Direction, History, RoomIndex, CordnCommand, CordnStart, Start},
+    runtime::BackgroundRuntime,
+    cordn_chat,
+};
+use tokio::sync::mpsc::UnboundedReceiver;
+use umbra_cordn::{
+    contextvm::client::test_support::{FakeCordnServer, InMemoryRelay},
+    instance,
+    runtime::TransportOverride,
+};
+
+fn pump_until(
+    app: &mut Application,
+    backend: &Backend,
+    events: &mut UnboundedReceiver<Event>,
+    predicate: impl Fn(&Application) -> bool,
+    what: &str,
+) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !predicate(app) {
+        if Instant::now() >= deadline {
+            panic!("timed out waiting for: {what}");
+        }
+        while let Ok(ev) = events.try_recv() {
+            let effects = app.apply(ev);
+            for effect in effects {
+                if let Effect::Backend(cmd) = effect {
+                    let _ = backend.send(cmd);
+                }
+            }
+        }
+        if !predicate(app) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn dispatch_to_backend(app: &mut Application, backend: &Backend, action: Action) {
+    let effects = app.dispatch(action);
+    for effect in effects {
+        if let Effect::Backend(cmd) = effect {
+            let _ = backend.send(cmd);
+        }
+    }
+}
+
+fn start_with_app(
+    runtime: Arc<BackgroundRuntime>,
+    dir: &std::path::Path,
+    start_action: Action,
+    relay: Arc<InMemoryRelay>,
+) -> (Application, Backend, UnboundedReceiver<Event>) {
+    let mut app = Application::default();
+    let effects = app.dispatch(start_action);
+    let start = effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::Start(s) => Some(s),
+            _ => None,
+        })
+        .expect("Action::CordnStart emits Effect::Start");
+    let (backend, mut events) = Backend::start_with_cordn_transport(
+        runtime,
+        dir.to_path_buf(),
+        start,
+        TransportOverride::Fixed(relay),
+    );
+    pump_until(
+        &mut app,
+        &backend,
+        &mut events,
+        |a| a.state.cordn.is_some() && a.state.account.is_some(),
+        "initial staircase connection",
+    );
+    (app, backend, events)
+}
+
+#[test]
+fn cordn_application_dispatch_and_events() {
+    let mut app = Application::default();
+    let effects = app.dispatch(Action::CordnStart(CordnStart::CreateIdentity {
+        display_name: "Alice".into(),
+    }));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Connecting to Cordn...")
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Start(Start::Cordn(
+            CordnStart::CreateIdentity { display_name }
+        ))] if display_name == "Alice"
+    ));
+
+    let npub = "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6";
+    let pk_hex = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
+    let bob_pk = "e4b2c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
+    let bob_npub = umbra_cordn::nostr::bech32::encode_npub(bob_pk).unwrap();
+    app.apply(Event::Connected {
+        user: npub.into(),
+        trusted: true,
+        storage: "encrypted",
+    });
+    app.apply(Event::Sync(true));
+    app.apply(Event::Cordn(chat::CordnSnapshot {
+        pubkey_hex: pk_hex.into(),
+        npub: npub.into(),
+        own_display_name: "Alice".into(),
+        default_group_link: instance::active().welcome_group_link.into(),
+        ..Default::default()
+    }));
+    assert_eq!(app.state.account_name.as_deref(), Some("Alice"));
+    assert!(!app.state.can_message(npub));
+    assert!(!app.state.can_message(pk_hex));
+    assert!(app.state.can_message(&bob_npub));
+    assert!(app.state.can_message(&format!("NOSTR:{bob_npub}")));
+    assert!(app.state.can_message(bob_pk));
+
+    let room_id = cordn_chat::room_id("0011223344556677");
+    let coord_pk = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff";
+    let server_id = cordn_chat::server_id(coord_pk);
+    app.apply(Event::Rooms(RoomIndex {
+        rooms: vec![ChatRoom {
+            id: room_id.clone(),
+            network: Network::Cordn,
+            capabilities: Network::Cordn.capabilities(),
+            name: "Builders".into(),
+            direct: false,
+            encrypted: true,
+            reacts: Reacts::Any,
+            ..preview::preview_room(&room_id, "Builders", false, 3)
+        }],
+        servers: vec![ChatServer {
+            id: server_id.clone(),
+            name: "Relay Coord".into(),
+            channels: vec![room_id.clone()],
+            discord: false,
+            ..Default::default()
+        }],
+    }));
+    app.dispatch(Action::Navigate(Navigation::Server(server_id)));
+    app.dispatch(Action::SelectRoom(room_id.clone()));
+    app.apply(Event::HistoryLoaded {
+        room: room_id.clone(),
+        direction: Direction::Latest,
+        history: History::Loaded {
+            start: true,
+            present: true,
+        },
+    });
+    app.apply(Event::Timeline {
+        room: room_id.clone(),
+        messages: Vec::new(),
+    });
+    assert!(app.can_create_polls());
+
+    let pin_effects = app.dispatch(Action::ShowPins(true));
+    assert!(matches!(
+        pin_effects.as_slice(),
+        [Effect::Backend(Command::Cordn(CordnCommand::Pins { room }))] if *room == room_id
+    ));
+
+    app.dispatch(Action::OpenJoinServer);
+    assert!(app.state.join.is_some());
+    let join_effects = app.dispatch(Action::FindInvite(instance::active().welcome_group_link.into()));
+    assert!(app.state.join.is_none());
+    assert!(matches!(
+        join_effects.as_slice(),
+        [Effect::Backend(Command::Cordn(CordnCommand::JoinByLink { link }))] if link == instance::active().welcome_group_link
+    ));
+
+    app.apply(Event::LoggedOut);
+    assert!(app.state.cordn.is_none());
+    assert!(app.state.account.is_none());
+}
+
+#[test]
+fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let relay = Arc::new(InMemoryRelay::new());
+    let server = runtime.block_on(async { FakeCordnServer::start(relay.clone()) });
+    let coord_pk = server.keys.public_key_hex().to_string();
+
+    let alice_dir = tempfile::tempdir().unwrap();
+    let bob_dir = tempfile::tempdir().unwrap();
+
+    let (mut alice, alice_backend, mut alice_events) = start_with_app(
+        runtime.clone(),
+        alice_dir.path(),
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Alice".into(),
+        }),
+        relay.clone(),
+    );
+    let (mut bob, bob_backend, mut bob_events) = start_with_app(
+        runtime.clone(),
+        bob_dir.path(),
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Bob".into(),
+        }),
+        relay.clone(),
+    );
+
+    // Add coordinator on both sides and publish KeyPackages.
+    for (app, backend, ev, who) in [
+        (&mut alice, &alice_backend, &mut alice_events, "alice"),
+        (&mut bob, &bob_backend, &mut bob_events, "bob"),
+    ] {
+        dispatch_to_backend(
+            app,
+            backend,
+            Action::Cordn(CordnCommand::AddCoordinator {
+                pubkey: coord_pk.clone(),
+                label: "Fake Coordinator".into(),
+                relays: vec!["wss://relay.local".into()],
+                is_default: true,
+            }),
+        );
+        pump_until(
+            app,
+            backend,
+            ev,
+            |a| {
+                a.state
+                    .cordn
+                    .as_ref()
+                    .is_some_and(|s| s.coordinators.len() == 1)
+            },
+            &format!("{who} coordinator added"),
+        );
+        dispatch_to_backend(app, backend, Action::RetrySync);
+    }
+
+    let coord_server = cordn_chat::server_id(&coord_pk);
+    assert!(
+        alice.state.servers.iter().any(|s| s.id == coord_server && s.channels.is_empty()),
+        "empty coordinator appears as a server on the rail"
+    );
+
+    // Seed each side's Nostr kind-0 profile in the peer's local SQLite cache.
+    {
+        use umbra_cordn::{nostr::profiles::ProfileDetails, store::CordnStore};
+        let alice_pk = alice.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+        let bob_pk = bob.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+        CordnStore::open(&cordn_chat::data_dir(alice_dir.path()))
+            .unwrap()
+            .upsert_profile(
+                &bob_pk,
+                &ProfileDetails {
+                    display_name: Some("Bob".into()),
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+        CordnStore::open(&cordn_chat::data_dir(bob_dir.path()))
+            .unwrap()
+            .upsert_profile(
+                &alice_pk,
+                &ProfileDetails {
+                    display_name: Some("Alice".into()),
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+    }
+
+    // Ensure Bob's key package reached FakeCordnServer before Alice approves later.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while runtime.block_on(async { server.key_packages.lock().await.len() }) < 2 {
+        assert!(Instant::now() < deadline, "timed out waiting for KeyPackages");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+
+    // Alice creates group & generates cordn1... link.
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Cordn(CordnCommand::CreateGroup {
+            name: "Builders".into(),
+            description: "MLS test group".into(),
+            coordinator: Some(coord_pk.clone()),
+            voice: false,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.rooms.iter().any(|r| r.name == "Builders"),
+        "alice group created",
+    );
+    let alice_room = alice
+        .state
+        .rooms
+        .iter()
+        .find(|r| r.name == "Builders")
+        .unwrap()
+        .id
+        .clone();
+
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Cordn(CordnCommand::ShareInviteLink {
+            room: alice_room.clone(),
+            web_link: false,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state
+                .cordn
+                .as_ref()
+                .and_then(|s| s.group_links.get(&alice_room))
+                .is_some()
+        },
+        "alice invite link generated",
+    );
+    let invite_link = alice
+        .state
+        .cordn
+        .as_ref()
+        .unwrap()
+        .group_links
+        .get(&alice_room)
+        .unwrap()
+        .clone();
+    assert!(invite_link.starts_with("cordn1"));
+
+    // Bob requests join via JoinDialog (`Action::FindInvite`).
+    bob.dispatch(Action::OpenJoinServer);
+    dispatch_to_backend(&mut bob, &bob_backend, Action::FindInvite(invite_link));
+
+    // Wait for JoinRecord to hit coordinator, then Alice polls inbox & approves.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while runtime.block_on(async { server.joins.lock().await.is_empty() }) {
+        assert!(Instant::now() < deadline, "timed out waiting for join request at coordinator");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Cordn(CordnCommand::PollInbox),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state
+                .cordn
+                .as_ref()
+                .is_some_and(|s| !s.join_requests.is_empty())
+        },
+        "alice receives bob join request",
+    );
+    let req = alice.state.cordn.as_ref().unwrap().join_requests[0].clone();
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Cordn(CordnCommand::ApproveJoinRequest {
+            gid: req.gid,
+            requester_pk: req.requester_pk,
+        }),
+    );
+
+    // Wait for Welcome at coordinator, then Bob polls inbox and accepts welcome.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while runtime.block_on(async { server.welcomes.lock().await.is_empty() }) {
+        assert!(Instant::now() < deadline, "timed out waiting for welcome at coordinator");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+
+    dispatch_to_backend(
+        &mut bob,
+        &bob_backend,
+        Action::Cordn(CordnCommand::PollInbox),
+    );
+    pump_until(
+        &mut bob,
+        &bob_backend,
+        &mut bob_events,
+        |b| {
+            b.state
+                .cordn
+                .as_ref()
+                .is_some_and(|s| !s.welcomes.is_empty())
+        },
+        "bob receives welcome",
+    );
+    let kp_ref = bob.state.cordn.as_ref().unwrap().welcomes[0]
+        .kp_ref
+        .clone();
+    dispatch_to_backend(
+        &mut bob,
+        &bob_backend,
+        Action::Cordn(CordnCommand::AcceptWelcome { kp_ref }),
+    );
+    pump_until(
+        &mut bob,
+        &bob_backend,
+        &mut bob_events,
+        |b| b.state.rooms.iter().any(|r| r.direct && r.name == "Alice"),
+        "bob joined 2-member DM named after Alice",
+    );
+    let bob_room = bob
+        .state
+        .rooms
+        .iter()
+        .find(|r| r.id == alice_room)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(alice_room, bob_room);
+
+    // Wait for Alice to see Bob join (now 2-member DM named "Bob"), then open DM on both.
+    dispatch_to_backend(&mut alice, &alice_backend, Action::RetrySync);
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.rooms.iter().any(|r| r.id == alice_room && r.direct && r.name == "Bob"),
+        "alice sees 2-member DM named after Bob",
+    );
+    alice.dispatch(Action::Navigate(Navigation::DirectMessages));
+    dispatch_to_backend(&mut alice, &alice_backend, Action::SelectRoom(alice_room.clone()));
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.room_ready && a.state.selected.as_deref() == Some(&alice_room),
+        "alice room ready",
+    );
+    bob.dispatch(Action::Navigate(Navigation::DirectMessages));
+    dispatch_to_backend(&mut bob, &bob_backend, Action::SelectRoom(bob_room.clone()));
+    pump_until(
+        &mut bob,
+        &bob_backend,
+        &mut bob_events,
+        |b| b.state.room_ready && b.state.selected.as_deref() == Some(&bob_room),
+        "bob room ready",
+    );
+
+    // Alice sends a message, edits, reacts, pins, and creates a poll.
+    alice.dispatch(Action::SetDraft("Hello Bob".into()));
+    dispatch_to_backend(&mut alice, &alice_backend, Action::Send);
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.messages.iter().any(|m| m.body == "Hello Bob"),
+        "alice sees Hello Bob",
+    );
+    // It shows at once, as sending; the coordinator's answer confirms it, and
+    // only then does the model take another send or an edit.
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state.sending.is_empty()
+                && a.state.messages.iter().any(|m| {
+                    m.body == "Hello Bob" && m.delivery == crate::chat::Delivery::Sent
+                })
+        },
+        "alice's Hello Bob is confirmed",
+    );
+    let msg_item = alice
+        .state
+        .messages
+        .iter()
+        .find(|m| m.body == "Hello Bob")
+        .unwrap()
+        .item
+        .clone();
+
+    alice.dispatch(Action::Edit(msg_item.clone()));
+    alice.dispatch(Action::SetEditText("Hello Bob edited".into()));
+    dispatch_to_backend(&mut alice, &alice_backend, Action::SaveEdit);
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.messages.iter().any(|m| m.body == "Hello Bob edited" && m.edited),
+        "alice sees edit",
+    );
+
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::React {
+            item: msg_item.clone(),
+            key: "🎉".into(),
+        },
+    );
+    dispatch_to_backend(&mut alice, &alice_backend, Action::PinMessage(msg_item.clone()));
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state
+                .messages
+                .iter()
+                .any(|m| m.item == msg_item && m.pinned && m.reactions.iter().any(|r| r.key == "🎉"))
+        },
+        "alice sees reaction and pin",
+    );
+
+    // Poll + vote.
+    alice.dispatch(Action::OpenPollDraft);
+    alice.dispatch(Action::EditPoll(PollEdit::Question("Lunch?".into())));
+    alice.dispatch(Action::EditPoll(PollEdit::Answer {
+        index: 0,
+        text: "Tacos".into(),
+    }));
+    alice.dispatch(Action::EditPoll(PollEdit::Answer {
+        index: 1,
+        text: "Pizza".into(),
+    }));
+    dispatch_to_backend(&mut alice, &alice_backend, Action::PostPoll);
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.messages.iter().any(|m| m.poll.is_some()),
+        "alice sees poll",
+    );
+
+    // Bob syncs and verifies edited message, pin, reaction, and votes on poll!
+    dispatch_to_backend(&mut bob, &bob_backend, Action::RetrySync);
+    pump_until(
+        &mut bob,
+        &bob_backend,
+        &mut bob_events,
+        |b| {
+            b.state.messages.iter().any(|m| {
+                m.body == "Hello Bob edited"
+                    && m.edited
+                    && m.pinned
+                    && m.reactions.iter().any(|r| r.key == "🎉")
+            }) && b.state.messages.iter().any(|m| m.poll.is_some())
+        },
+        "bob receives edited msg, reaction, pin, and poll",
+    );
+
+    let poll_item = bob
+        .state
+        .messages
+        .iter()
+        .find(|m| m.poll.is_some())
+        .unwrap()
+        .item
+        .clone();
+    dispatch_to_backend(
+        &mut bob,
+        &bob_backend,
+        Action::Vote {
+            item: poll_item.clone(),
+            answers: vec![0],
+        },
+    );
+    pump_until(
+        &mut bob,
+        &bob_backend,
+        &mut bob_events,
+        |b| {
+            b.state
+                .messages
+                .iter()
+                .find(|m| m.item == poll_item)
+                .and_then(|m| m.poll.as_ref())
+                .is_some_and(|p| p.answers[0].mine && p.answers[0].votes == 1)
+        },
+        "bob vote tallied",
+    );
+
+    // Bob checks pins panel.
+    dispatch_to_backend(&mut bob, &bob_backend, Action::ShowPins(true));
+    pump_until(
+        &mut bob,
+        &bob_backend,
+        &mut bob_events,
+        |b| {
+            b.state
+                .pins
+                .as_ref()
+                .and_then(|p| p.messages.as_ref())
+                .is_some_and(|res| res.as_ref().is_ok_and(|msgs| msgs.len() == 1))
+        },
+        "bob pins loaded",
+    );
+
+    // The secret key comes once, on request, into its own field; the
+    // snapshot never holds it, and hiding it clears it.
+    assert!(alice.state.revealed_secret_key.is_none());
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Cordn(CordnCommand::RevealSecretKey { reveal: true }),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.revealed_secret_key.is_some(),
+        "alice secret key revealed",
+    );
+    let revealed = alice.state.revealed_secret_key.clone().unwrap();
+    assert!(revealed.expose().starts_with("nsec1"));
+    assert!(!format!("{:?}", alice.state.cordn).contains(revealed.expose()));
+    assert!(!format!("{revealed:?}").contains("nsec1"));
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Cordn(CordnCommand::RevealSecretKey { reveal: false }),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.revealed_secret_key.is_none(),
+        "alice secret key hidden",
+    );
+
+    // Backup export + restore into a fresh directory. The backup goes to the
+    // file it was asked for and to no state.
+    let backup_dir = tempfile::tempdir().unwrap();
+    let backup_path = backup_dir.path().join("exports").join("backup.json");
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Cordn(CordnCommand::ExportBackup {
+            passphrase: Some("hunter2".into()),
+            include_messages: true,
+            path: backup_path.clone(),
+        }),
+    );
+    // A file still being written doesn't parse yet.
+    let read_backup = || {
+        std::fs::read_to_string(&backup_path)
+            .ok()
+            .filter(|json| serde_json::from_str::<serde_json::Value>(json).is_ok())
+    };
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |_| read_backup().is_some(),
+        "alice backup exported",
+    );
+    let backup_json = read_backup().unwrap();
+    let expected_npub = alice.state.cordn.as_ref().unwrap().npub.clone();
+
+    let restored_dir = tempfile::tempdir().unwrap();
+    assert!(!cordn_chat::can_restore(restored_dir.path()));
+    let (mut restored, restored_backend, mut restored_events) = start_with_app(
+        runtime.clone(),
+        restored_dir.path(),
+        Action::CordnStart(CordnStart::RestoreBackup {
+            backup_json,
+            passphrase: Some("hunter2".into()),
+            secret_override: None,
+        }),
+        relay,
+    );
+    assert!(cordn_chat::can_restore(restored_dir.path()));
+    assert_eq!(
+        restored.state.cordn.as_ref().unwrap().npub,
+        expected_npub
+    );
+    pump_until(
+        &mut restored,
+        &restored_backend,
+        &mut restored_events,
+        |r| r.state.rooms.iter().any(|rm| rm.id == alice_room && rm.direct),
+        "restored app has Bob DM room",
+    );
+}
+
+#[test]
+fn cordn_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
+    use std::collections::HashMap;
+    use umbra_cordn::chat::folders::FolderDoc;
+    use umbra_cordn::nostr::nip19::Nprofile;
+    use umbra_cordn::store::ProfileRecord;
+
+    // 1. Unit check: NIP-27 incoming mention rendering with nostr:npub1 and nostr:nprofile1.
+    let bob_pk = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
+    let bob_npub = umbra_cordn::nostr::bech32::encode_npub(bob_pk).unwrap();
+    let bob_nprofile = Nprofile {
+        pubkey_hex: bob_pk.into(),
+        relays: vec!["wss://relay.damus.io".into()],
+    }
+    .encode()
+    .unwrap();
+    let mut profiles = HashMap::new();
+    profiles.insert(
+        bob_pk.to_owned(),
+        ProfileRecord {
+            pubkey: bob_pk.to_owned(),
+            details: umbra_cordn::nostr::profiles::ProfileDetails {
+                display_name: Some("Bob".into()),
+                ..Default::default()
+            },
+            updated_at: 1,
+        },
+    );
+    let raw_msg = format!("Hi nostr:{bob_npub} and NOSTR:{bob_nprofile}!");
+    let (rendered, mentions) = cordn_chat::render_nostr_mentions(&raw_msg, &profiles);
+    assert_eq!(rendered, "Hi @Bob and @Bob!");
+    assert_eq!(mentions.len(), 1);
+    assert_eq!(mentions[0].text, "@Bob");
+    assert_eq!(mentions[0].target, crate::mention::Target::User(bob_pk.into()));
+    assert_eq!(mentions[0].at, vec![3, 12]);
+
+    // 2. Unit check: Coordinator channel management, ChannelAsk::Edit casing, Folders -> ListedCategory, Kick -> RemoveMember, LeaveGroup.
+    let mut app = Application::default();
+    let self_pk = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let self_npub = umbra_cordn::nostr::bech32::encode_npub(self_pk).unwrap();
+    let carol_pk = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let carol_npub = umbra_cordn::nostr::bech32::encode_npub(carol_pk).unwrap();
+    let coord_pk = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    let coord_server = cordn_chat::server_id(coord_pk);
+    let room_id = cordn_chat::room_id("g-group-1");
+
+    app.apply(Event::Connected {
+        user: self_npub.clone(),
+        trusted: true,
+        storage: "encrypted",
+    });
+    app.apply(Event::Sync(true));
+    let mut admin_rooms = std::collections::HashSet::new();
+    admin_rooms.insert(room_id.clone());
+    let mut room_descriptions = HashMap::new();
+    room_descriptions.insert(room_id.clone(), "Initial Desc".into());
+    app.apply(Event::Cordn(chat::CordnSnapshot {
+        pubkey_hex: self_pk.into(),
+        npub: self_npub,
+        admin_rooms,
+        room_descriptions,
+        contacts: vec![chat::Contact {
+            name: "Carol".into(),
+            detail: carol_npub.clone(),
+            id: carol_pk.into(),
+            avatar: None,
+            discord: false,
+        }],
+        ..Default::default()
+    }));
+
+    // Create channel on empty coordinator preserves mixed case + dispatches CreateGroup.
+    app.apply(Event::Rooms(RoomIndex {
+        rooms: vec![],
+        servers: vec![ChatServer {
+            id: coord_server.clone(),
+            name: "Main Coord".into(),
+            channels: vec![],
+            discord: false,
+            ..Default::default()
+        }],
+    }));
+    app.dispatch(Action::NewChannel {
+        place: coord_server.clone(),
+        kind: chat::ChannelKind::Text,
+    });
+    let save_create = app.dispatch(Action::SaveChannel {
+        kind: chat::ChannelKind::Text,
+        settings: chat::ChannelSettings {
+            name: "My Mixed Case Group".into(),
+            topic: "Group Purpose".into(),
+            ..Default::default()
+        },
+    });
+    assert!(matches!(
+        save_create.as_slice(),
+        [Effect::Backend(Command::Cordn(CordnCommand::CreateGroup {
+            name,
+            description,
+            coordinator: Some(c),
+            ..
+        }))] if name == "My Mixed Case Group" && description == "Group Purpose" && c == coord_pk
+    ));
+    app.apply(Event::ChannelSaved(Ok(Some(room_id.clone()))));
+    assert!(app.state.channel_dialog.is_none());
+
+    // Now test 3-party upgrade & 2-party DM switch on a real FakeCordnServer.
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let relay = Arc::new(InMemoryRelay::new());
+    let server = runtime.block_on(async { FakeCordnServer::start(relay.clone()) });
+    let srv_coord = server.keys.public_key_hex().to_string();
+    let srv_server_id = cordn_chat::server_id(&srv_coord);
+
+    let alice_dir = tempfile::tempdir().unwrap();
+    let bob_dir = tempfile::tempdir().unwrap();
+    let carol_dir = tempfile::tempdir().unwrap();
+
+    let (mut alice, alice_backend, mut alice_events) = start_with_app(
+        runtime.clone(),
+        alice_dir.path(),
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Alice".into(),
+        }),
+        relay.clone(),
+    );
+    let (mut bob, bob_backend, mut bob_events) = start_with_app(
+        runtime.clone(),
+        bob_dir.path(),
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Bob".into(),
+        }),
+        relay.clone(),
+    );
+    let (mut carol, carol_backend, mut carol_events) = start_with_app(
+        runtime.clone(),
+        carol_dir.path(),
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Carol".into(),
+        }),
+        relay.clone(),
+    );
+
+    for (a, b, e) in [
+        (&mut alice, &alice_backend, &mut alice_events),
+        (&mut bob, &bob_backend, &mut bob_events),
+        (&mut carol, &carol_backend, &mut carol_events),
+    ] {
+        dispatch_to_backend(
+            a,
+            b,
+            Action::Cordn(CordnCommand::AddCoordinator {
+                pubkey: srv_coord.clone(),
+                label: "Srv Coord".into(),
+                relays: vec!["wss://relay.local".into()],
+                is_default: true,
+            }),
+        );
+        pump_until(
+            a,
+            b,
+            e,
+            |st| st.state.cordn.as_ref().is_some_and(|s| s.coordinators.len() == 1),
+            "coordinator registered",
+        );
+        dispatch_to_backend(a, b, Action::RetrySync);
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while runtime.block_on(async { server.key_packages.lock().await.len() }) < 3 {
+        assert!(Instant::now() < deadline, "timed out waiting for 3 key packages");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+
+    let alice_pk_hex = alice.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+    let bob_pk_hex = bob.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+    let bob_npub_live = bob.state.cordn.as_ref().unwrap().npub.clone();
+    let carol_pk_hex = carol.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+    let carol_npub_live = carol.state.cordn.as_ref().unwrap().npub.clone();
+    {
+        use umbra_cordn::{nostr::profiles::ProfileDetails, store::CordnStore};
+        for (dir, entries) in [
+            (
+                alice_dir.path(),
+                vec![(bob_pk_hex.as_str(), "Bob"), (carol_pk_hex.as_str(), "Carol")],
+            ),
+            (
+                bob_dir.path(),
+                vec![(alice_pk_hex.as_str(), "Alice"), (carol_pk_hex.as_str(), "Carol")],
+            ),
+            (
+                carol_dir.path(),
+                vec![(alice_pk_hex.as_str(), "Alice"), (bob_pk_hex.as_str(), "Bob")],
+            ),
+        ] {
+            let store = CordnStore::open(&cordn_chat::data_dir(dir)).unwrap();
+            for (pk, name) in entries {
+                store
+                    .upsert_profile(
+                        pk,
+                        &ProfileDetails {
+                            display_name: Some(name.into()),
+                            ..Default::default()
+                        },
+                        1,
+                    )
+                    .unwrap();
+            }
+        }
+        // Reload cached profiles into CordnSnapshot.contacts for AddPeople lookup.
+        dispatch_to_backend(&mut alice, &alice_backend, Action::RetrySync);
+        pump_until(
+            &mut alice,
+            &alice_backend,
+            &mut alice_events,
+            |a| a.state.cordn.as_ref().is_some_and(|s| s.contacts.len() >= 2),
+            "alice loaded contacts",
+        );
+    }
+
+    // Alice creates group named "Group 32f32g", then invites Bob -> strict 2-member DM named "Bob".
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Cordn(CordnCommand::CreateGroup {
+            name: "Group 32f32g".into(),
+            description: "Named MLS room".into(),
+            coordinator: Some(srv_coord.clone()),
+            voice: false,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.rooms.iter().any(|r| r.name == "Group 32f32g"),
+        "alice sees 1-member Group 32f32g",
+    );
+    let gid_room = alice
+        .state
+        .rooms
+        .iter()
+        .find(|r| r.name == "Group 32f32g")
+        .unwrap()
+        .id
+        .clone();
+
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Cordn(CordnCommand::InviteMembers {
+            room: gid_room.clone(),
+            targets: vec![bob_npub_live.clone()],
+        }),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while runtime.block_on(async { server.welcomes.lock().await.is_empty() }) {
+        assert!(Instant::now() < deadline, "timed out waiting for Bob welcome at coordinator");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    dispatch_to_backend(&mut bob, &bob_backend, Action::Cordn(CordnCommand::PollInbox));
+    pump_until(
+        &mut bob,
+        &bob_backend,
+        &mut bob_events,
+        |b| b.state.cordn.as_ref().is_some_and(|s| !s.welcomes.is_empty()),
+        "bob receives invite welcome",
+    );
+    let bob_kp = bob.state.cordn.as_ref().unwrap().welcomes[0].kp_ref.clone();
+    dispatch_to_backend(
+        &mut bob,
+        &bob_backend,
+        Action::Cordn(CordnCommand::AcceptWelcome { kp_ref: bob_kp }),
+    );
+    pump_until(
+        &mut bob,
+        &bob_backend,
+        &mut bob_events,
+        |b| b.state.rooms.iter().any(|r| r.id == gid_room && r.direct && r.name == "Alice"),
+        "bob sees strict 2-party DM named Alice despite Group 32f32g metadata",
+    );
+
+    dispatch_to_backend(&mut alice, &alice_backend, Action::RetrySync);
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.rooms.iter().any(|r| r.id == gid_room && r.direct && r.name == "Bob"),
+        "alice sees strict 2-party DM named Bob",
+    );
+    assert!(
+        !alice
+            .state
+            .servers
+            .iter()
+            .find(|s| s.id == srv_server_id)
+            .unwrap()
+            .channels
+            .contains(&gid_room),
+        "2-member DM must not appear in coordinator server channels"
+    );
+
+    // Open Bob's DM on Alice, verify composer @mention produces nostr:npub1...
+    alice.dispatch(Action::Navigate(Navigation::DirectMessages));
+    dispatch_to_backend(&mut alice, &alice_backend, Action::SelectRoom(gid_room.clone()));
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.room_ready && a.state.members.is_some(),
+        "alice opened DM and loaded members",
+    );
+    assert!(!alice.state.lists_members());
+    let outgoing = crate::mention::wire("Hello @Bob", &alice.state.mention_candidates());
+    assert_eq!(outgoing, format!("Hello nostr:{bob_npub_live}"));
+
+    // Upgrade 2 -> 3 members via AddPeople popover while DM is open!
+    alice.dispatch(Action::OpenAddPeople);
+    alice.dispatch(Action::AddPeopleQuery(carol_npub_live.clone()));
+    let addable = alice.state.addable_cordn_contacts();
+    assert!(addable.iter().any(|c| c.id.eq_ignore_ascii_case(&carol_pk_hex)));
+    alice.dispatch(Action::ChoosePerson(carol_npub_live));
+    dispatch_to_backend(&mut alice, &alice_backend, Action::AddPeople);
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.add_people.is_none(),
+        "add_people closes after InviteMembers",
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while runtime.block_on(async { server.welcomes.lock().await.len() }) < 2 {
+        assert!(Instant::now() < deadline, "timed out waiting for Carol welcome at coordinator");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    dispatch_to_backend(&mut carol, &carol_backend, Action::Cordn(CordnCommand::PollInbox));
+    pump_until(
+        &mut carol,
+        &carol_backend,
+        &mut carol_events,
+        |c| c.state.cordn.as_ref().is_some_and(|s| !s.welcomes.is_empty()),
+        "carol receives welcome",
+    );
+    let carol_kp = carol.state.cordn.as_ref().unwrap().welcomes[0].kp_ref.clone();
+    dispatch_to_backend(
+        &mut carol,
+        &carol_backend,
+        Action::Cordn(CordnCommand::AcceptWelcome { kp_ref: carol_kp }),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state
+                .rooms
+                .iter()
+                .any(|r| r.id == gid_room && !r.direct && r.members == 3 && r.name == "Group 32f32g")
+        },
+        "alice upgrades 2->3 into Group 32f32g",
+    );
+    assert_eq!(alice.state.navigation, Navigation::Server(srv_server_id.clone()));
+    assert_eq!(alice.state.selected.as_deref(), Some(gid_room.as_str()));
+    assert!(alice.state.lists_members());
+
+    // Test FolderDoc -> ListedCategory mapping on Coordinator server.
+    let raw_gid = cordn_chat::parse_room(&gid_room).unwrap();
+    let (folder_doc, fid) = FolderDoc::default().create("Work", 1, "alice").unwrap();
+    let folder_doc = folder_doc.move_chat(raw_gid, Some(&fid), 2, "alice");
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Cordn(CordnCommand::SaveFolders { folders: folder_doc }),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.categories(&srv_server_id).iter().any(|c| c.name == "Work"),
+        "FolderDoc maps to coordinator server category",
+    );
+
+    // Channel muting persists through FolderDoc and republishes the room as muted.
+    {
+        let store = umbra_cordn::store::CordnStore::open(&cordn_chat::data_dir(
+            alice_dir.path(),
+        ))
+        .unwrap();
+        let mut group = store
+            .groups()
+            .unwrap()
+            .into_iter()
+            .find(|group| group.gid == raw_gid)
+            .unwrap();
+        group.unread_count = 3;
+        group.mention_count = 1;
+        store.save_group(&group).unwrap();
+    }
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Cordn(CordnCommand::MuteChannel {
+            room: gid_room.clone(),
+            muted: true,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state.rooms.iter().any(|r| {
+                r.id == gid_room
+                    && r.muted
+                    && r.unread == 3
+                    && r.mentions == 1
+                    && r.unread_badge()
+                    && r.mention_badge()
+            })
+        },
+        "channel mute republishes the room muted, hiding only ordinary unreads",
+    );
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Cordn(CordnCommand::MuteChannel {
+            room: gid_room.clone(),
+            muted: false,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state.rooms.iter().any(|r| {
+                r.id == gid_room
+                    && !r.muted
+                    && r.unread == 3
+                    && r.mentions == 1
+                    && r.unread_badge()
+                    && r.mention_badge()
+            })
+        },
+        "channel unmute republishes the room with its unread counts restored",
+    );
+
+    // Edit group metadata via OpenChannelSettings -> ChannelDialog (mixed case preserved!).
+    alice.dispatch(Action::OpenChannelSettings(gid_room.clone()));
+    assert!(matches!(
+        alice.state.channel_dialog.as_ref().map(|d| &d.ask),
+        Some(ChannelAsk::Edit(r)) if r == &gid_room
+    ));
+    let edit_fx = alice.dispatch(Action::SaveChannel {
+        kind: chat::ChannelKind::Text,
+        settings: chat::ChannelSettings {
+            name: "Design Ops".into(),
+            topic: "Daily standups".into(),
+            ..Default::default()
+        },
+    });
+    for fx in edit_fx {
+        if let Effect::Backend(cmd) = fx {
+            let _ = alice_backend.send(cmd);
+        }
+    }
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state.channel_dialog.is_none()
+                && a.state.rooms.iter().any(|r| r.id == gid_room && r.name == "Design Ops")
+        },
+        "group metadata updated with preserved case",
+    );
+
+    // Remove Carol -> 3->2 downgrade back to Bob DM while staying selected!
+    assert!(alice.person_choices(&carol_pk_hex).contains(&MenuChoice::Kick));
+    alice.dispatch(Action::AskMember {
+        place: gid_room.clone(),
+        user: carol_pk_hex,
+        ask: PersonAsk::Kick,
+    });
+    assert!(alice.state.person_dialog.is_some());
+    let kick_fx = alice.dispatch(Action::AnswerPerson(String::new()));
+    for fx in kick_fx {
+        if let Effect::Backend(cmd) = fx {
+            let _ = alice_backend.send(cmd);
+        }
+    }
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state.person_dialog.is_none()
+                && a.state
+                    .rooms
+                    .iter()
+                    .any(|r| r.id == gid_room && r.direct && r.members == 2 && r.name == "Bob")
+        },
+        "removing 3rd member downgrades channel back to 2-member DM named Bob",
+    );
+    assert_eq!(alice.state.navigation, Navigation::DirectMessages);
+    assert_eq!(alice.state.selected.as_deref(), Some(gid_room.as_str()));
+
+    // Leave group removes it from active rooms.
+    alice.dispatch(Action::AskLeaveGroup(gid_room.clone()));
+    assert!(alice.state.leave.is_some());
+    let leave_fx = alice.dispatch(Action::Leave);
+    for fx in leave_fx {
+        if let Effect::Backend(cmd) = fx {
+            let _ = alice_backend.send(cmd);
+        }
+    }
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.leave.is_none() && !a.state.rooms.iter().any(|r| r.id == gid_room),
+        "leaving group removes it from active room list",
+    );
+}
+
+#[test]
+fn cordn_categories_preserve_folder_position_order_and_empty_folders() {
+    let mut app = Application::default();
+    let srv_id = crate::cordn_chat::server_id("coord_pk");
+    let g1 = crate::cordn_chat::room_id("g1");
+    let mut folders = umbra_cordn::chat::folders::FolderDoc::default();
+    let (folders_a, id_b) = folders.create("Beta Ops", 100, "dev1").unwrap();
+    let (folders_b, id_a) = folders_a.create("Alpha Eng", 101, "dev1").unwrap();
+    let reordered = folders_b.reorder(&[id_a.clone(), id_b.clone()], 102, "dev1");
+    folders = reordered.move_chat("g1", Some(&id_b), 103, "dev1");
+
+    app.state.servers.push(Arc::new(ChatServer {
+        id: srv_id.clone(),
+        name: "Coord".into(),
+        channels: vec![g1.clone()],
+        discord: false,
+        muted: false,
+        unavailable: false,
+        icon: None,
+        tag: None,
+        folder: None,
+        hide_muted: false,
+        community: false,
+        pinned: vec![],
+        banner: None,
+        verified: false,
+        boosts: None,
+        events: vec![],
+    }));
+    app.state.cordn = Some(Arc::new(crate::cordn_chat::CordnSnapshot {
+        pubkey_hex: "dev1".into(),
+        folders,
+        ..Default::default()
+    }));
+
+    let cats = app.categories(&srv_id);
+    assert_eq!(cats.len(), 2);
+    assert_eq!(cats[0].name, "Alpha Eng");
+    assert!(cats[0].empty, "Alpha Eng has no channels yet");
+    assert_eq!(cats[1].name, "Beta Ops");
+    assert!(!cats[1].empty, "Beta Ops contains g1");
+    assert!(app.state.is_category(&cats[0].id));
+
+    // Opening and saving NewChannel with Category produces SaveFolders with the new category.
+    app.dispatch(Action::NewChannel {
+        place: srv_id,
+        kind: chat::ChannelKind::Category,
+    });
+    assert!(app.state.channel_dialog.is_some());
+    let fx = app.dispatch(Action::SaveChannel {
+        kind: chat::ChannelKind::Category,
+        settings: chat::ChannelSettings {
+            name: "Design".into(),
+            ..Default::default()
+        },
+    });
+    assert!(app.state.channel_dialog.is_none());
+    match fx.as_slice() {
+        [Effect::Backend(Command::Cordn(CordnCommand::SaveFolders { folders }))] => {
+            let names: Vec<_> = folders
+                .live_folders()
+                .into_iter()
+                .map(|f| f.name.value.as_str())
+                .collect();
+            assert_eq!(names, vec!["Alpha Eng", "Beta Ops", "Design"]);
+        }
+        other => panic!("expected SaveFolders command, got {} effects", other.len()),
+    }
+}
+
+#[test]
+fn nip46_start_folder_mark_read_and_dismiss_answered_work() {
+    let mut app = Application::default();
+    let effects = app.dispatch(Action::CordnStart(CordnStart::LoginNip46 {
+        input: "alice@nsec.app".into(),
+    }));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Start(Start::Cordn(CordnStart::LoginNip46 { input }))]
+            if input == "alice@nsec.app"
+    ));
+    let auth_fx = app.apply(Event::AuthUrl("https://nsec.app/approve".into()));
+    assert!(matches!(
+        auth_fx.as_slice(),
+        [Effect::OpenPage(url)] if url == "https://nsec.app/approve"
+    ));
+
+    let srv_id = crate::cordn_chat::server_id("coord-a");
+    let g1_hex = "11".repeat(32);
+    let g2_hex = "22".repeat(32);
+    let r1 = crate::cordn_chat::room_id(&g1_hex);
+    let r2 = crate::cordn_chat::room_id(&g2_hex);
+
+    let folder_doc = umbra_cordn::chat::folders::FolderDoc::default();
+    let (folder_doc, fid) = folder_doc.create("Work", 100, "dev1").unwrap();
+    let folder_doc = folder_doc.move_chat(&g1_hex, Some(&fid), 101, "dev1");
+    let cat_id = crate::cordn_chat::folder_room_id(&fid);
+
+    app.state.account = Some("self".into());
+    app.apply(Event::Rooms(RoomIndex {
+        rooms: vec![
+            ChatRoom {
+                unread: 2,
+                ..super::super::preview::preview_room(&r1, "work-room", false, 3)
+            },
+            ChatRoom {
+                unread: 5,
+                ..super::super::preview::preview_room(&r2, "other-room", false, 3)
+            },
+        ],
+        servers: vec![ChatServer {
+            id: srv_id,
+            name: "Coord A".into(),
+            channels: vec![r1.clone(), r2],
+            discord: false,
+            muted: false,
+            unavailable: false,
+            icon: None,
+            tag: None,
+            folder: None,
+            hide_muted: false,
+            community: false,
+            pinned: vec![],
+            banner: None,
+            verified: false,
+            boosts: None,
+            events: vec![],
+        }],
+    }));
+    app.state.cordn = Some(Arc::new(crate::cordn_chat::CordnSnapshot {
+        pubkey_hex: "self".into(),
+        folders: folder_doc,
+        is_remote_signer: true,
+        answered_join_requests: 3,
+        ..Default::default()
+    }));
+
+    assert_eq!(app.unread_in_category(&cat_id), vec![r1.clone()]);
+    assert!(app.menu_choices(&cat_id).contains(&MenuChoice::MarkRead));
+    let mark_fx = app.dispatch(Action::MarkRead(cat_id));
+    assert!(matches!(
+        mark_fx.as_slice(),
+        [Effect::Backend(Command::MarkRead { room, .. })] if *room == r1
+    ));
+
+    let dismiss_fx = app.dispatch(Action::Cordn(
+        CordnCommand::DismissAnsweredJoinRequests,
+    ));
+    assert!(matches!(
+        dismiss_fx.as_slice(),
+        [Effect::Backend(Command::Cordn(
+            CordnCommand::DismissAnsweredJoinRequests
+        ))]
+    ));
+}
+
+#[test]
+fn secrets_stay_out_of_the_snapshot_and_go_when_hidden_or_signed_out() {
+    use umbra_cordn::secret::SecretString;
+
+    let mut app = Application::default();
+    app.apply(Event::SecretKey(Some(SecretString::new(
+        "nsec1zzkeymarker".into(),
+    ))));
+    app.apply(Event::PairingUri(Some(SecretString::new(
+        "nostr+md://zzurimarker".into(),
+    ))));
+    // A snapshot arriving afterwards replaces neither.
+    app.apply(Event::Cordn(chat::CordnSnapshot {
+        multi_device_enabled: true,
+        ..Default::default()
+    }));
+    assert_eq!(
+        app.state.revealed_secret_key.as_ref().map(|key| key.expose()),
+        Some("nsec1zzkeymarker")
+    );
+    assert_eq!(
+        app.state.revealed_pairing_uri.as_ref().map(|uri| uri.expose()),
+        Some("nostr+md://zzurimarker")
+    );
+    let printed = format!(
+        "{:?} {:?} {:?}",
+        app.state.cordn, app.state.revealed_secret_key, app.state.revealed_pairing_uri
+    );
+    assert!(!printed.contains("zzkeymarker") && !printed.contains("zzurimarker"));
+
+    app.apply(Event::PairingUri(None));
+    assert!(app.state.revealed_pairing_uri.is_none());
+    assert!(app.state.revealed_secret_key.is_some());
+
+    app.apply(Event::PairingUri(Some(SecretString::new(
+        "nostr+md://zzurimarker".into(),
+    ))));
+    app.apply(Event::LoggedOut);
+    assert!(app.state.revealed_secret_key.is_none());
+    assert!(app.state.revealed_pairing_uri.is_none());
+}

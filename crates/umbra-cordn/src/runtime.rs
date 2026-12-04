@@ -1,0 +1,562 @@
+//! Native Rust Staircase/Cordn account runtime:
+//! KeyPackage reconciliation, MLS group creation/DMs, inbox/join-requests,
+//! outbound sealing + self-echo correlation, inbound ingestion, Blossom encrypted media,
+//! profile sync, backups, and live ContextVM streaming.
+
+use crate::blossom::BlossomClient;
+use crate::chat::folders::{FolderDoc, FOLDER_EVENT_KIND};
+use crate::chat::read_marks::{self, READ_EVENT_KIND, READ_SALT};
+use crate::md::{
+    decode_connection_string, encode_connection_string, DekSeal, Naddr, Tip, TipDocKeys,
+    FOLDER_SALT, TIP_OUTER_KIND,
+};
+use crate::chat::kinds::KIND_SYSTEM;
+use crate::chat::mentions;
+use crate::chat::polls::{self, PollDefinition, PollDraft};
+use crate::chat::references::{
+    delete_tags, edit_tags, mention_tags, parse_mentions, pin_tags, reaction_tags, text_outbound,
+    MessageTarget, PinOp,
+};
+use crate::codec::backup::{BackupCodec, BackupDocument, BackupEnvelope, BackupLock};
+use crate::codec::imeta::{carries_encrypted_media, Imeta, MediaReference};
+use crate::codec::media::{encrypt as encrypt_media, decrypt_ref as decrypt_media_ref, MEDIA_VERSION};
+use crate::codec::sealed::{SealedPayload, UnsealedPayload};
+use crate::codec::Envelope;
+use crate::contextvm::client::{
+    ContextVmClient, ContextVmConfig, ContextVmTransport, RelayTransport, StreamItem,
+};
+use crate::contextvm::contracts::{
+    ConsumedJoinRequest, ConsumedWelcome, GroupCursor, GroupMessageRecord,
+};
+use crate::contextvm::coordinator::{verify_taken_key_package, CordnCoordinatorApi};
+use crate::instance;
+use crate::links::{self, CordnLink};
+use crate::mls::codecs::{
+    generate_cordn_key_package, inspect_key_package, CordnGroup, GroupMetadata, ProcessOutcome,
+};
+use crate::mls::messages::ProposalSummary;
+use crate::nostr::bech32::normalize_pubkey;
+use crate::nostr::event::Filter;
+use crate::group_ref::GroupRef;
+use crate::nostr::nip19::EventRef;
+use crate::nostr::nip46::{
+    parse_bunker_or_nip05, AuthUrlCallback, Nip46Client, Nip46SessionConfig,
+};
+use crate::nostr::profiles::{self, NotePreviewRecord, ProfileDetails, ProfileRow};
+use crate::nostr::relay::{
+    normalize_relays, now_unix_millis, now_unix_secs, RelayPool, SubscriptionItem,
+};
+use crate::nostr::signer::AccountSigner;
+use crate::nostr::NostrKeys;
+use crate::secret::SecretString;
+use crate::store::{
+    AckRecord, CoordinatorRecord, GroupRecord, JoinRequestRecord,
+    KeyPackageRecord, MessageRecord, OutboundEchoRecord, ProfileRecord, CordnStore,
+    StoredAccountAuth, StoredMdConfig, WelcomeRecord,
+};
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
+use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex as StdMutex};
+use thiserror::Error;
+use tokio::sync::{broadcast, Mutex as AsyncMutex};
+
+mod multi_device;
+mod backup;
+mod coordinators;
+mod groups;
+mod inbox;
+mod messaging;
+mod catch_up;
+mod people;
+
+#[derive(Debug, Error)]
+pub enum RuntimeError {
+    #[error("store error: {0}")]
+    Store(#[from] crate::store::StoreError),
+    #[error("key error: {0}")]
+    Key(String),
+    #[error("MLS error: {0}")]
+    Mls(String),
+    #[error("ContextVM error: {0}")]
+    Coordinator(String),
+    #[error("Blossom error: {0}")]
+    Blossom(String),
+    #[error("backup error: {0}")]
+    Backup(String),
+    #[error("{0}")]
+    Invalid(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum RuntimeEvent {
+    GroupUpdated { gid: String },
+    MessagesAdded { gid: String, messages: Vec<MessageRecord> },
+    /// A message of this account's is on its way to the coordinator, which
+    /// hasn't answered yet. `MessagesAdded` follows with the same event id
+    /// when it has, or `MessageFailed` when it couldn't be posted.
+    MessagePending { gid: String, message: MessageRecord },
+    MessageFailed { gid: String, event_id: String },
+    TimelineUpdated { gid: String },
+    WelcomesUpdated,
+    JoinRequestsUpdated,
+    CoordinatorsChanged,
+    SettingsChanged,
+    ProfilesUpdated(Vec<String>),
+    Notice(String),
+}
+
+#[derive(Clone)]
+pub enum TransportOverride {
+    RealRelays,
+    Fixed(Arc<dyn ContextVmTransport>),
+}
+
+#[derive(Clone)]
+enum CachedNote {
+    Hit(NotePreviewRecord),
+    Miss { at_ms: i64 },
+}
+
+const NOTE_MISS_TTL_MS: i64 = 60_000;
+
+pub struct AccountRuntime {
+    store: Arc<StdMutex<CordnStore>>,
+    signer: AccountSigner,
+    ephemeral: Arc<NostrKeys>,
+    relays: Arc<RelayPool>,
+    blossom: BlossomClient,
+    transport_override: TransportOverride,
+    sessions: AsyncMutex<HashMap<String, CordnCoordinatorApi>>,
+    group_locks: AsyncMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    note_cache: Arc<StdMutex<HashMap<String, CachedNote>>>,
+    note_inflight: Arc<StdMutex<HashSet<String>>>,
+    events_tx: broadcast::Sender<RuntimeEvent>,
+}
+
+impl AccountRuntime {
+    pub fn open_existing(
+        dir: impl AsRef<Path>,
+        transport: TransportOverride,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        let store = CordnStore::open(dir)?;
+        let keys = store
+            .load_account()?
+            .ok_or_else(|| RuntimeError::Invalid("No active Staircase account found".into()))?;
+        Self::from_store_and_keys(store, keys, transport)
+    }
+
+    pub async fn open_existing_async(
+        dir: impl AsRef<Path>,
+        transport: TransportOverride,
+        auth_url_cb: Option<AuthUrlCallback>,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        let store = CordnStore::open(dir)?;
+        let auth = store
+            .load_account_auth()?
+            .ok_or_else(|| RuntimeError::Invalid("No active Staircase account found".into()))?;
+        match auth {
+            StoredAccountAuth::Local { secret } => {
+                let keys = NostrKeys::from_secret_bytes(secret)
+                    .map_err(|e| RuntimeError::Key(e.to_string()))?;
+                Self::from_store_and_keys(store, keys, transport)
+            }
+            StoredAccountAuth::Nip46(cfg) => {
+                let client = Nip46Client::from_saved(cfg, auth_url_cb)
+                    .await
+                    .map_err(|e| RuntimeError::Key(e.to_string()))?;
+                Self::from_store_and_signer(store, AccountSigner::from(client), transport)
+            }
+        }
+    }
+
+    pub fn login_secret(
+        dir: impl AsRef<Path>,
+        secret: &str,
+        transport: TransportOverride,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        let keys = NostrKeys::parse_secret(secret).map_err(|e| RuntimeError::Key(e.to_string()))?;
+        let store = CordnStore::open(dir)?;
+        store.set_account(&keys, now_unix_secs())?;
+        Self::from_store_and_keys(store, keys, transport)
+    }
+
+    pub async fn login_nip46_bunker(
+        dir: impl AsRef<Path>,
+        input: &str,
+        transport: TransportOverride,
+        auth_url_cb: Option<AuthUrlCallback>,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        let target = parse_bunker_or_nip05(input)
+            .await
+            .map_err(|e| RuntimeError::Key(e.to_string()))?;
+        let client = Nip46Client::connect_bunker(target, auth_url_cb)
+            .await
+            .map_err(|e| RuntimeError::Key(e.to_string()))?;
+        Self::login_nip46_client(dir, client, transport)
+    }
+
+    pub fn login_nip46_client(
+        dir: impl AsRef<Path>,
+        client: Arc<Nip46Client>,
+        transport: TransportOverride,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        let store = CordnStore::open(dir)?;
+        let cfg: Nip46SessionConfig = client.session_config();
+        store.set_nip46_account(&cfg, now_unix_secs())?;
+        Self::from_store_and_signer(store, AccountSigner::from(client), transport)
+    }
+
+    pub fn create_identity(
+        dir: impl AsRef<Path>,
+        display_name: Option<&str>,
+        transport: TransportOverride,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        let keys = NostrKeys::generate();
+        let store = CordnStore::open(dir)?;
+        store.set_account(&keys, now_unix_secs())?;
+        if let Some(name) = display_name.map(str::trim).filter(|s| !s.is_empty()) {
+            store.upsert_profile(
+                &keys.public_key_hex(),
+                &ProfileDetails {
+                    name: Some(name.to_string()),
+                    display_name: Some(name.to_string()),
+                    ..Default::default()
+                },
+                now_unix_secs(),
+            )?;
+        }
+        Self::from_store_and_keys(store, keys, transport)
+    }
+
+    pub fn restore_backup(
+        dir: impl AsRef<Path>,
+        backup_json: &str,
+        passphrase: Option<&str>,
+        secret_override: Option<&str>,
+        transport: TransportOverride,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        let override_keys = secret_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| NostrKeys::parse_secret(s).map_err(|e| RuntimeError::Key(e.to_string())))
+            .transpose()?;
+
+        let plain_json = match BackupEnvelope::lock_kind(backup_json) {
+            BackupLock::None => backup_json.to_string(),
+            BackupLock::Passphrase => {
+                let pass = passphrase
+                    .filter(|p| !p.is_empty())
+                    .ok_or_else(|| RuntimeError::Backup("This backup requires a passphrase".into()))?;
+                BackupEnvelope::open_with_passphrase(backup_json, pass)
+                    .map_err(|e| RuntimeError::Backup(e.to_string()))?
+            }
+            BackupLock::Nip44 { .. } => {
+                let k = override_keys.as_ref().ok_or_else(|| {
+                    RuntimeError::Backup(
+                        "This backup is locked to your Nostr key; enter your nsec to open it".into(),
+                    )
+                })?;
+                BackupEnvelope::open_with_signer(backup_json, k)
+                    .map_err(|e| RuntimeError::Backup(e.to_string()))?
+            }
+        };
+
+        let doc =
+            BackupCodec::decode(&plain_json).map_err(|e| RuntimeError::Backup(e.to_string()))?;
+        // A secret key given with the backup signs the account in as that
+        // key, so it has to be the backup's own: another account's would
+        // get this one's groups and messages.
+        if let Some(given) = override_keys.as_ref() {
+            let owner = doc.manifest.owner_pubkey.to_ascii_lowercase();
+            if !owner.is_empty() && owner != given.public_key_hex().to_ascii_lowercase() {
+                let prefix: String = owner.chars().take(8).collect();
+                return Err(RuntimeError::Backup(format!(
+                    "That secret key is for another identity than this backup's ({prefix}…)"
+                )));
+            }
+        }
+        let store = CordnStore::open(dir)?;
+        let keys = store.import_backup(&doc, override_keys.as_ref(), now_unix_millis())?;
+        Self::from_store_and_keys(store, keys, transport)
+    }
+
+    fn from_store_and_keys(
+        store: CordnStore,
+        keys: NostrKeys,
+        transport_override: TransportOverride,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        Self::from_store_and_signer(store, AccountSigner::from(Arc::new(keys)), transport_override)
+    }
+
+    fn from_store_and_signer(
+        store: CordnStore,
+        signer: AccountSigner,
+        transport_override: TransportOverride,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        if matches!(transport_override, TransportOverride::RealRelays) {
+            store.ensure_default_coordinators(now_unix_millis())?;
+        }
+        let ephemeral = Arc::new(NostrKeys::generate());
+        let relays = Arc::new(RelayPool::with_signer(Some(signer.clone())));
+        let blossom =
+            BlossomClient::new().map_err(|e| RuntimeError::Blossom(e.to_string()))?;
+        let (events_tx, _) = broadcast::channel(256);
+        Ok(Arc::new(Self {
+            store: Arc::new(StdMutex::new(store)),
+            signer,
+            ephemeral,
+            relays,
+            blossom,
+            transport_override,
+            sessions: AsyncMutex::new(HashMap::new()),
+            group_locks: AsyncMutex::new(HashMap::new()),
+            note_cache: Arc::new(StdMutex::new(HashMap::new())),
+            note_inflight: Arc::new(StdMutex::new(HashSet::new())),
+            events_tx,
+        }))
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<RuntimeEvent> {
+        self.events_tx.subscribe()
+    }
+
+    /// How each relay this account has used is doing, by its address.
+    pub fn relay_statuses(&self) -> HashMap<String, crate::nostr::relay::RelayStatus> {
+        self.relays.statuses()
+    }
+
+    /// Changes whenever [`Self::relay_statuses`] would say something else.
+    pub fn relay_status_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.relays.status_changes()
+    }
+
+    /// Tries a relay that couldn't be reached again.
+    pub async fn reconnect_relay(&self, url: &str) {
+        self.relays.reconnect(url).await;
+    }
+
+    pub fn signer(&self) -> &AccountSigner {
+        &self.signer
+    }
+
+    pub fn is_remote_signer(&self) -> bool {
+        self.signer.is_remote()
+    }
+
+    pub fn nip46_relays(&self) -> Vec<String> {
+        self.signer.nip46_relays().unwrap_or_default()
+    }
+
+    pub fn pubkey_hex(&self) -> String {
+        self.signer.pubkey_hex().to_string()
+    }
+
+    pub fn npub(&self) -> String {
+        self.signer.npub()
+    }
+
+    /// This account's secret key, when this device holds it rather than a
+    /// remote signer.
+    pub fn nsec(&self) -> Option<SecretString> {
+        self.signer
+            .local_keys()
+            .map(|k| SecretString::new(k.nsec()))
+    }
+
+    pub fn keys(&self) -> &Arc<NostrKeys> {
+        self.signer.local_keys().unwrap_or(&self.ephemeral)
+    }
+
+    pub fn blossom_client(&self) -> &BlossomClient {
+        &self.blossom
+    }
+
+    pub fn store_snapshot_groups(&self) -> Result<Vec<GroupRecord>, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store
+            .groups()?
+            .into_iter()
+            .filter(|g| g.status == "active")
+            .collect())
+    }
+
+    pub fn store_discovery_relays(&self) -> Result<Vec<String>, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.discovery_relays()?)
+    }
+
+    pub fn store_search_relays(&self) -> Result<Vec<String>, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.search_relays()?)
+    }
+
+    pub fn store_blossom_servers(&self) -> Result<Vec<String>, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.blossom_servers()?)
+    }
+
+    pub fn store_call_servers(&self) -> Result<Vec<String>, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.call_servers()?)
+    }
+
+    pub fn store_call_service_active(&self) -> Result<String, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.call_service_active()?)
+    }
+
+    pub fn set_call_settings(
+        &self,
+        servers: &[String],
+        active: &str,
+    ) -> Result<(), RuntimeError> {
+        {
+            let store = self.store.lock().unwrap();
+            store.set_call_servers(servers)?;
+            store.set_call_service_active(active)?;
+        }
+        let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
+        Ok(())
+    }
+
+    pub fn set_relay_settings(
+        &self,
+        discovery_relays: &[String],
+        search_relays: &[String],
+        blossom_servers: &[String],
+    ) -> Result<(), RuntimeError> {
+        {
+            let store = self.store.lock().unwrap();
+            store.set_discovery_relays(discovery_relays)?;
+            store.set_search_relays(search_relays)?;
+            store.set_blossom_servers(blossom_servers)?;
+        }
+        let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
+        Ok(())
+    }
+
+    pub fn reset_relay_settings(&self) -> Result<(), RuntimeError> {
+        {
+            let store = self.store.lock().unwrap();
+            store.set_discovery_relays(&[])?;
+            store.set_search_relays(&[])?;
+            store.set_blossom_servers(&[])?;
+        }
+        let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
+        Ok(())
+    }
+
+    pub fn store_group(&self, gid: &str) -> Result<Option<GroupRecord>, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.load_group(gid)?)
+    }
+
+    pub fn store_messages(&self, gid: &str) -> Result<Vec<MessageRecord>, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.messages(gid)?)
+    }
+
+    pub fn store_coordinators(&self) -> Result<Vec<CoordinatorRecord>, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.coordinators()?)
+    }
+
+    pub fn store_profiles(&self) -> Result<HashMap<String, ProfileRecord>, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.profiles()?)
+    }
+
+    pub fn store_pending_welcomes(&self) -> Result<Vec<WelcomeRecord>, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.pending_welcomes()?)
+    }
+
+    pub fn store_pending_join_requests(&self) -> Result<Vec<JoinRequestRecord>, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.pending_join_requests()?)
+    }
+
+    async fn group_lock(&self, gid: &str) -> Arc<AsyncMutex<()>> {
+        let mut locks = self.group_locks.lock().await;
+        locks
+            .entry(gid.to_string())
+            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+            .clone()
+    }
+
+    // ---- KeyPackages
+}
+
+fn unseal_with_fallback(group: &CordnGroup, msg_64: &str) -> Option<Vec<u8>> {
+    if let Ok(key) = group.exporter_group_payload() {
+        match SealedPayload::unseal_or_plain(&key, msg_64) {
+            UnsealedPayload::Sealed(bytes) | UnsealedPayload::Plain(bytes) => return Some(bytes),
+            UnsealedPayload::Failed(_) => {}
+        }
+    }
+    for (_, former_key) in group.former_group_payload_keys() {
+        if let UnsealedPayload::Sealed(bytes) = SealedPayload::unseal_or_plain(&former_key, msg_64) {
+            return Some(bytes);
+        }
+    }
+    None
+}
+
+fn summarize_commit(
+    sender_pk: Option<&str>,
+    proposals: &[ProposalSummary],
+    members_before: &[(u32, String)],
+    members_after: &[(u32, String)],
+) -> String {
+    let mut parts = Vec::new();
+    let before_set: HashSet<&str> = members_before.iter().map(|(_, s)| s.as_str()).collect();
+    let after_set: HashSet<&str> = members_after.iter().map(|(_, s)| s.as_str()).collect();
+    for (_, id) in members_after {
+        if !before_set.contains(id.as_str()) {
+            let label = crate::nostr::bech32::encode_npub(id)
+                .map(|n| n[..12.min(n.len())].to_string())
+                .unwrap_or_else(|| id[..8.min(id.len())].to_string());
+            parts.push(format!("{label} joined"));
+        }
+    }
+    for (_, id) in members_before {
+        if !after_set.contains(id.as_str()) {
+            let label = crate::nostr::bech32::encode_npub(id)
+                .map(|n| n[..12.min(n.len())].to_string())
+                .unwrap_or_else(|| id[..8.min(id.len())].to_string());
+            parts.push(format!("{label} left"));
+        }
+    }
+    if parts.is_empty() {
+        for p in proposals {
+            if let ProposalSummary::GroupContextExtensions { .. } = p {
+                let actor = sender_pk
+                    .and_then(|s| s.get(..8))
+                    .unwrap_or("Someone");
+                parts.push(format!("{actor} updated group settings"));
+                break;
+            }
+        }
+    }
+    parts.join("; ")
+}
+
+fn new_random_gid() -> String {
+    let mut bytes = [0u8; 16];
+    rand::RngCore::fill_bytes(&mut rand::rng(), &mut bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let h = hex::encode(bytes);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &h[0..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..32]
+    )
+}

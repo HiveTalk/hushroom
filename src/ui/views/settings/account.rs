@@ -9,7 +9,7 @@ use kit::ui::{
     DescriptionList, DescriptionText, QrCode, Tag, Textarea, toast_error,
 };
 use gpui::{App, Entity, FontWeight, div, prelude::*, px};
-use umbra_core::chat::{InviteLinkStyle, StaircaseCommand};
+use umbra_core::chat::{InviteLinkStyle, CordnCommand};
 
 use crate::ui::{
     store::UmbraStore,
@@ -39,10 +39,10 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
         imp_pass_in,
     ) = {
         let s = store.read(cx);
-        let Some(ref snap) = s.app.state.staircase else {
+        let Some(ref snap) = s.app.state.cordn else {
             return Alert::default_variant()
                 .title("Preview or Signed Out")
-                .description("Sign in with a Staircase Nostr identity to manage your profile, keys, and backups.")
+                .description("Sign in with a Nostr identity to manage your profile, keys, and backups.")
                 .into_any_element();
         };
         (
@@ -69,7 +69,15 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
     };
     let npub = snap.npub.clone();
     let pubkey_hex = snap.pubkey_hex.clone();
-    let revealed_nsec = snap.revealed_nsec.clone();
+    // The key is in the state only while the person asked to see it. This
+    // copy lives as long as the frame that draws it.
+    let revealed_nsec = store
+        .read(cx)
+        .app
+        .state
+        .revealed_secret_key
+        .as_ref()
+        .map(|key| key.expose().to_owned());
     let own_avatar = account_avatar_url
         .as_deref()
         .and_then(|u| {
@@ -86,7 +94,16 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
     let st_md_sync = store.clone();
     let st_md_disable = store.clone();
     let md_enabled = snap.multi_device_enabled;
-    let md_conn_uri = snap.multi_device_connection_string.clone();
+    // The pairing URI holds a private key, so it is in the state only while
+    // the person asked to see it, as the secret key is.
+    let md_conn_uri = store
+        .read(cx)
+        .app
+        .state
+        .revealed_pairing_uri
+        .as_ref()
+        .map(|uri| uri.expose().to_owned());
+    let st_md_reveal = store.clone();
     let md_last_synced = snap.multi_device_last_synced;
     let live_folder_count = snap.folders.live_folders().len();
 
@@ -154,8 +171,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                 let about = st.profile_about_input.read(cx).content.trim().to_owned();
                                 let av = st.profile_avatar_input.read(cx).content.trim().to_owned();
                                 let nip = st.profile_nip05_input.read(cx).content.trim().to_owned();
-                                st.staircase_cmd(
-                                    StaircaseCommand::SaveProfile {
+                                st.cordn_cmd(
+                                    CordnCommand::SaveProfile {
                                         display_name,
                                         name,
                                         about,
@@ -368,8 +385,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                             .icon(if is_revealed { Lucide::EyeOff } else { Lucide::Eye })
                                             .on_click(move |_, _, cx| {
                                                 st_reveal.update(cx, |s, cx| {
-                                                    s.staircase_cmd(
-                                                        StaircaseCommand::RevealSecretKey {
+                                                    s.cordn_cmd(
+                                                        CordnCommand::RevealSecretKey {
                                                             reveal: !is_revealed,
                                                         },
                                                         cx,
@@ -435,7 +452,7 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                         })
                 }),
         )
-        // Linked Devices & Staircase Folder Sync
+        // Linked devices and Cordn sync: folders and read marks
         .child({
             let md_status = if md_enabled {
                 let synced_lbl = md_last_synced
@@ -448,8 +465,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
             };
             Card::new()
                 .density(CardDensity::Compact)
-                .title("Linked Devices & Staircase Sync")
-                .description("Sync channel categories and unread read-markers (Staircase NIP-78 encrypted) end-to-end across desktop and mobile.")
+                .title("Linked Devices & Cordn Sync")
+                .description("Sync channel categories and unread read-markers, end-to-end encrypted (NIP-78), across your desktop and mobile devices.")
                 .child(
                     div()
                         .w_full()
@@ -477,7 +494,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                         .child(md_status),
                                 ),
                         )
-                        .when_some(md_conn_uri.clone(), |d, uri| {
+                        .when(md_enabled, |d| {
+                            let shown = md_conn_uri.is_some();
                             d.child(
                                 div()
                                     .p_2p5()
@@ -494,30 +512,54 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                             .flex_1()
                                             .min_w_0()
                                             .text_xs()
-                                            .text_color(p.text)
+                                            .text_color(if shown { p.text } else { p.muted })
                                             .truncate()
-                                            .child(uri.clone()),
+                                            .child(md_conn_uri.clone().unwrap_or_else(|| {
+                                                "Pairing code hidden: it holds a private key."
+                                                    .to_owned()
+                                            })),
                                     )
                                     .child(
-                                        Button::new("acct-md-copy-uri", "Copy Pairing URI")
-                                            .size(ButtonSize::Xs)
-                                            .variant(ButtonVariant::Secondary)
-                                            .icon(Lucide::Copy)
-                                            .on_click(move |_, _, cx| {
-                                                copy_with_toast(
-                                                    "pairing URI",
-                                                    uri.clone(),
+                                        Button::new(
+                                            "acct-md-reveal-uri",
+                                            if shown { "Hide" } else { "Show Pairing Code" },
+                                        )
+                                        .size(ButtonSize::Xs)
+                                        .variant(ButtonVariant::Secondary)
+                                        .icon(if shown { Lucide::EyeOff } else { Lucide::Eye })
+                                        .on_click(move |_, _, cx| {
+                                            st_md_reveal.update(cx, |s, cx| {
+                                                s.cordn_cmd(
+                                                    CordnCommand::RevealPairingUri {
+                                                        reveal: !shown,
+                                                    },
                                                     cx,
                                                 );
-                                            }),
-                                    ),
+                                            });
+                                        }),
+                                    )
+                                    .when_some(md_conn_uri.clone(), |d, uri| {
+                                        d.child(
+                                            Button::new("acct-md-copy-uri", "Copy Pairing Code")
+                                                .size(ButtonSize::Xs)
+                                                .variant(ButtonVariant::Secondary)
+                                                .icon(Lucide::Copy)
+                                                .on_click(move |_, _, cx| {
+                                                    copy_with_toast(
+                                                        "pairing code",
+                                                        uri.clone(),
+                                                        cx,
+                                                    );
+                                                }),
+                                        )
+                                    }),
                             )
                         })
                         .child(labeled_field(
-                            "Pair With Existing Device (nostr+md://...)",
+                            "Pair With Existing Device",
                             Input::new("acct-md-conn-in")
                                 .state(&md_in)
-                                .placeholder("Paste pairing URI from another Umbra or Staircase device"),
+                                .placeholder("Paste the pairing code from another Umbra or Staircase device"),
                             &p,
                         )),
                 )
@@ -535,13 +577,13 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                     .icon(Lucide::Shield)
                                     .on_click(move |_, _, cx| {
                                         st_md_enable.update(cx, |s, cx| {
-                                            s.staircase_cmd(StaircaseCommand::EnableMultiDevice, cx);
+                                            s.cordn_cmd(CordnCommand::EnableMultiDevice, cx);
                                         });
                                     }),
                             )
                         })
                         .child(
-                            Button::new("acct-md-pair", "Pair URI")
+                            Button::new("acct-md-pair", "Pair")
                                 .size(ButtonSize::Sm)
                                 .variant(ButtonVariant::Secondary)
                                 .icon(Lucide::Link)
@@ -549,8 +591,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                     st_md_pair.update(cx, |s, cx| {
                                         let uri = s.md_conn_input.read(cx).content.trim().to_owned();
                                         if !uri.is_empty() {
-                                            s.staircase_cmd(
-                                                StaircaseCommand::PairMultiDevice {
+                                            s.cordn_cmd(
+                                                CordnCommand::PairMultiDevice {
                                                     connection_string: uri,
                                                 },
                                                 cx,
@@ -570,7 +612,7 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                     .icon(Lucide::RefreshCw)
                                     .on_click(move |_, _, cx| {
                                         st_md_sync.update(cx, |s, cx| {
-                                            s.staircase_cmd(StaircaseCommand::SyncFoldersNow, cx);
+                                            s.cordn_cmd(CordnCommand::SyncFoldersNow, cx);
                                         });
                                     }),
                             )
@@ -581,7 +623,7 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                     .icon(Lucide::X)
                                     .on_click(move |_, _, cx| {
                                         st_md_disable.update(cx, |s, cx| {
-                                            s.staircase_cmd(StaircaseCommand::DisableMultiDevice, cx);
+                                            s.cordn_cmd(CordnCommand::DisableMultiDevice, cx);
                                         });
                                     }),
                             )
@@ -593,23 +635,29 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
             Card::new()
                 .density(CardDensity::Compact)
                 .title("Export Cordn Backup")
-                .description("Save an encrypted (or plaintext if passphrase is blank) JSON snapshot of your identity and groups.")
+                .description("Save a JSON snapshot of your identity, groups and messages, encrypted with a passphrase.")
                 .child(labeled_field(
-                    "Backup Passphrase (recommended)",
+                    "Backup Passphrase",
                     Input::new("acct-export-pass")
                         .state(&exp_in)
                         .password(true)
-                        .placeholder("Leave blank for unencrypted JSON"),
+                        .placeholder("Passphrase for this backup"),
                     &p,
                 ))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child("Without a passphrase the file is not encrypted and holds your secret key as plain text: anyone who gets the file has your account."),
+                )
                 .footer(
                     Button::new("acct-export-btn", "Export Backup File...")
                         .icon(Lucide::Download)
                         .variant(ButtonVariant::Secondary)
                         .on_click(move |_, _, cx| {
                             save_file_async(
-                                "Export Staircase Cordn Backup",
-                                "staircase-backup.json".to_owned(),
+                                "Export Cordn Backup",
+                                "cordn-backup.json".to_owned(),
                                 &st_export,
                                 cx,
                                 |path, st, cx| {
@@ -619,11 +667,11 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                         .content
                                         .trim()
                                         .to_owned();
-                                    st.staircase_cmd(
-                                        StaircaseCommand::ExportBackup {
+                                    st.cordn_cmd(
+                                        CordnCommand::ExportBackup {
                                             passphrase: (!pass.is_empty()).then_some(pass),
                                             include_messages: true,
-                                            path: Some(path),
+                                            path,
                                         },
                                         cx,
                                     );
@@ -708,8 +756,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                             match std::fs::read_to_string(&path_str) {
                                 Ok(backup_json) => {
                                     st_import.update(cx, |st, cx| {
-                                        st.staircase_cmd(
-                                            StaircaseCommand::ImportBackup {
+                                        st.cordn_cmd(
+                                            CordnCommand::ImportBackup {
                                                 backup_json,
                                                 passphrase: (!pass.is_empty()).then_some(pass),
                                             },

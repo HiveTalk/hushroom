@@ -1,4 +1,4 @@
-/* Cameras through libwebrtc's video capture module, inside Yapfast's libwebrtc
+/* Cameras through libwebrtc's video capture module, inside Umbra's libwebrtc
  * archive: V4L2 on Linux, and DirectShow on Windows. Frames arrive raw from
  * the device (YUY2, MJPEG, NV12 and so on), on the module's own capture
  * thread, and come out as I420 planes in buffers this camera reuses for every
@@ -19,7 +19,7 @@
 extern "C" {
 
 /* The same layout as decode.c's: planes valid until the callback returns. */
-struct yapfast_picture {
+struct umbra_picture {
   int width;
   int height;
   const unsigned char *y;
@@ -30,7 +30,7 @@ struct yapfast_picture {
   int v_stride;
 };
 
-typedef void (*yapfast_camera_frame)(void *user, const struct yapfast_picture *picture);
+typedef void (*umbra_camera_frame)(void *user, const struct umbra_picture *picture);
 
 }  // extern "C"
 
@@ -53,14 +53,14 @@ struct Planes {
   uint8_t *v() { return u() + (size_t)((width + 1) / 2) * ((height + 1) / 2); }
   int chroma_stride() const { return (width + 1) / 2; }
 
-  yapfast_picture picture() {
-    return yapfast_picture{width, height, y(), u(), v(), width, chroma_stride(), chroma_stride()};
+  umbra_picture picture() {
+    return umbra_picture{width, height, y(), u(), v(), width, chroma_stride(), chroma_stride()};
   }
 };
 
 class Sink : public webrtc::RawVideoSinkInterface {
  public:
-  Sink(int max_width, int max_height, yapfast_camera_frame frame, void *user)
+  Sink(int max_width, int max_height, umbra_camera_frame frame, void *user)
       : max_width_(max_width), max_height_(max_height), frame_(frame), user_(user) {}
 
   int32_t OnRawFrame(uint8_t *data, size_t length,
@@ -82,7 +82,7 @@ class Sink : public webrtc::RawVideoSinkInterface {
     double scale = std::min({1.0, (double)max_width_ / width, (double)max_height_ / height});
     int fit_width = std::max(2, (int)(width * scale) & ~1);
     int fit_height = std::max(2, (int)(height * scale) & ~1);
-    yapfast_picture picture;
+    umbra_picture picture;
     if (fit_width == width && fit_height == height) {
       picture = converted_.picture();
     } else {
@@ -102,7 +102,7 @@ class Sink : public webrtc::RawVideoSinkInterface {
  private:
   int max_width_;
   int max_height_;
-  yapfast_camera_frame frame_;
+  umbra_camera_frame frame_;
   void *user_;
   Planes converted_;
   Planes scaled_;
@@ -110,18 +110,18 @@ class Sink : public webrtc::RawVideoSinkInterface {
 
 }  // namespace
 
-struct yapfast_camera {
+struct umbra_camera {
   webrtc::scoped_refptr<webrtc::VideoCaptureModule> module;
   std::unique_ptr<Sink> sink;
 };
 
 extern "C" {
 
-typedef void (*yapfast_camera_each)(void *user, const char *name, const char *id);
+typedef void (*umbra_camera_each)(void *user, const char *name, const char *id);
 
 /* Calls `each` with the name and the id that opens it of each camera on this
  * system, from one look at the devices. */
-void yapfast_camera_list(yapfast_camera_each each, void *user) {
+void umbra_camera_list(umbra_camera_each each, void *user) {
   std::unique_ptr<webrtc::VideoCaptureModule::DeviceInfo> info(
       webrtc::VideoCaptureFactory::CreateDeviceInfo());
   if (!info) return;
@@ -136,9 +136,9 @@ void yapfast_camera_list(yapfast_camera_each each, void *user) {
 }
 
 /* Opens the camera with `id` and calls `frame` with each picture, at most
- * `width` by `height` and `fps` a second, until yapfast_camera_close. */
-struct yapfast_camera *yapfast_camera_open(const char *id, int width, int height, int fps,
-                                     yapfast_camera_frame frame, void *user) {
+ * `width` by `height` and `fps` a second, until umbra_camera_close. */
+struct umbra_camera *umbra_camera_open(const char *id, int width, int height, int fps,
+                                     umbra_camera_frame frame, void *user) {
   std::unique_ptr<webrtc::VideoCaptureModule::DeviceInfo> info(
       webrtc::VideoCaptureFactory::CreateDeviceInfo());
   if (!info) return nullptr;
@@ -151,7 +151,7 @@ struct yapfast_camera *yapfast_camera_open(const char *id, int width, int height
   if (info->GetBestMatchedCapability(id, wanted, chosen) < 0) chosen = wanted;
   chosen.maxFPS = std::min(chosen.maxFPS > 0 ? chosen.maxFPS : fps, fps);
 
-  auto camera = std::make_unique<yapfast_camera>();
+  auto camera = std::make_unique<umbra_camera>();
   camera->module = webrtc::VideoCaptureFactory::Create(id);
   if (!camera->module) return nullptr;
   camera->sink = std::make_unique<Sink>(width, height, frame, user);
@@ -164,7 +164,7 @@ struct yapfast_camera *yapfast_camera_open(const char *id, int width, int height
 }
 
 /* Stops capturing: no frame arrives once this returns. */
-void yapfast_camera_close(struct yapfast_camera *camera) {
+void umbra_camera_close(struct umbra_camera *camera) {
   if (!camera) return;
   camera->module->StopCapture();
   camera->module->DeRegisterCaptureDataCallback();

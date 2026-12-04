@@ -1,11 +1,10 @@
-//! What a conversation's header opens: its pinned messages, a search of a
-//! DM's messages or a whole server's, and the picker that adds friends to a
-//! DM.
+//! What a conversation's header opens: its pinned messages, a search of
+//! its messages, and the picker that adds people to it.
 
 use super::*;
 
-/// How many messages a page of search results holds, as Discord sends them.
-const SEARCH_PAGE: u32 = 25;
+/// The most people the picker invites at once.
+const ADD_PEOPLE_LIMIT: usize = 100;
 
 impl Application {
     pub(super) fn show_pins(&mut self, shown: bool) -> Vec<Effect> {
@@ -20,17 +19,20 @@ impl Application {
             return vec![];
         };
         self.state.add_people = None;
-        let mut effects = self.close_threads();
         self.state.pins = Some(Pins {
             room: room.clone(),
             messages: None,
         });
-        effects.push(Effect::Backend(match Network::of(&room) {
-            #[cfg(feature = "staircase")]
-            Network::Staircase => Command::Staircase(crate::chat::StaircaseCommand::Pins { room }),
-            _ => Command::Discord(DiscordCommand::Pins { room }),
-        }));
-        effects
+        #[cfg(feature = "cordn")]
+        {
+            vec![Effect::Backend(Command::Cordn(
+                crate::chat::CordnCommand::Pins { room },
+            ))]
+        }
+        #[cfg(not(feature = "cordn"))]
+        {
+            vec![]
+        }
     }
 
     pub(super) fn pins_came(&mut self, room: String, result: Result<Vec<ChatMessage>, String>) {
@@ -45,94 +47,22 @@ impl Application {
             self.state.search = None;
             return vec![];
         };
+        // No backend searches yet: the panel opens, and nothing fills it.
         self.state.search = Some(Search {
-            place: place.clone(),
-            query: query.clone(),
+            place,
+            query,
             loading: true,
             ..Search::default()
         });
-        vec![Effect::Backend(Command::Discord(DiscordCommand::Search {
-            place,
-            query,
-            offset: 0,
-        }))]
-    }
-
-    pub(super) fn more_results(&mut self) -> Vec<Effect> {
-        let Some(search) = self
-            .state
-            .search
-            .as_mut()
-            .filter(|search| !search.loading && search.more())
-        else {
-            return vec![];
-        };
-        search.loading = true;
-        search.error = None;
-        vec![Effect::Backend(Command::Discord(DiscordCommand::Search {
-            place: search.place.clone(),
-            query: search.query.clone(),
-            offset: search.next,
-        }))]
-    }
-
-    /// Takes a page of results for the search on screen, if it's the page
-    /// it asked for.
-    pub(super) fn found(
-        &mut self,
-        place: String,
-        query: String,
-        offset: u32,
-        result: Result<(u32, Vec<chat::SearchHit>), String>,
-    ) {
-        let Some(search) = self.state.search.as_mut().filter(|search| {
-            search.loading
-                && search.place == place
-                && search.query == query
-                && search.next == offset
-        }) else {
-            return;
-        };
-        search.loading = false;
-        match result {
-            Ok((total, page)) => {
-                // Messages sent since the last page move the rest along.
-                for hit in page {
-                    if !search
-                        .results
-                        .iter()
-                        .any(|known| known.message.item == hit.message.item)
-                    {
-                        search.results.push(hit);
-                    }
-                }
-                search.total = total;
-                search.next = offset + SEARCH_PAGE;
-            }
-            Err(error) => search.error = Some(error),
-        }
+        vec![]
     }
 
     pub(super) fn open_add_people(&mut self) -> Vec<Effect> {
-        let staircase_room = {
-            #[cfg(feature = "staircase")]
-            {
-                self.state
-                    .selected_room()
-                    .filter(|room| room.network == Network::Staircase && !self.state.preview)
-                    .map(|room| room.id.clone())
-            }
-            #[cfg(not(feature = "staircase"))]
-            {
-                None
-            }
-        };
-        let room = staircase_room.or_else(|| {
-            self.state
-                .dm_that(|can| can.group_dms)
-                .filter(|_| self.state.discord_online)
-                .map(|room| room.id.clone())
-        });
+        let room = self
+            .state
+            .selected_room()
+            .filter(|_| !self.state.preview)
+            .map(|room| room.id.clone());
         if let Some(room) = room {
             self.state.pins = None;
             self.state.add_people = Some(AddPeople {
@@ -144,13 +74,6 @@ impl Application {
     }
 
     pub(super) fn choose_person(&mut self, user: String) -> Vec<Effect> {
-        let limit = self
-            .state
-            .add_people
-            .as_ref()
-            .filter(|picker| Network::of(&picker.room) == Network::Staircase)
-            .map(|_| 100usize)
-            .unwrap_or_else(|| self.state.group_room());
         let Some(picker) = self
             .state
             .add_people
@@ -161,18 +84,15 @@ impl Application {
         };
         if let Some(index) = picker.chosen.iter().position(|chosen| chosen == &user) {
             picker.chosen.remove(index);
-        } else if picker.chosen.len() < limit {
+        } else if picker.chosen.len() < ADD_PEOPLE_LIMIT {
             picker.chosen.push(user);
         }
         picker.error = None;
         vec![]
     }
 
-    /// Adds those chosen to the group DM, or with a one-to-one DM, makes a
-    /// group of them and its other person, as Discord's client does; the
-    /// DM itself stays as it was.
+    /// Invites those chosen to the room.
     pub(super) fn add_people(&mut self) -> Vec<Effect> {
-        let person = self.state.one_to_one().and_then(|room| room.person.clone());
         let Some(picker) = self
             .state
             .add_people
@@ -183,28 +103,19 @@ impl Application {
         };
         picker.adding = true;
         picker.error = None;
-        #[cfg(feature = "staircase")]
-        if Network::of(&picker.room) == Network::Staircase {
-            return vec![Effect::Backend(Command::Staircase(
-                crate::chat::StaircaseCommand::InviteMembers {
+        #[cfg(feature = "cordn")]
+        {
+            vec![Effect::Backend(Command::Cordn(
+                crate::chat::CordnCommand::InviteMembers {
                     room: picker.room.clone(),
                     targets: picker.chosen.clone(),
                 },
-            ))];
+            ))]
         }
-        let command = match person {
-            Some(person) => DiscordCommand::AddToGroup {
-                room: None,
-                users: std::iter::once(person)
-                    .chain(picker.chosen.iter().cloned())
-                    .collect(),
-            },
-            None => DiscordCommand::AddToGroup {
-                room: Some(picker.room.clone()),
-                users: picker.chosen.clone(),
-            },
-        };
-        vec![Effect::Backend(Command::Discord(command))]
+        #[cfg(not(feature = "cordn"))]
+        {
+            vec![]
+        }
     }
 
     /// A group made opens once the DM list has it.

@@ -1,4 +1,4 @@
-//! Which build of Yapfast this is: its version, its channel, and the commit
+//! Which build of Umbra this is: its version, its channel, and the commit
 //! it was built from. Settings shows it under the sections, and
 //! `yapfast --version` prints it, so a report says at once whether it comes
 //! from a stable release, a nightly or a build from source.
@@ -15,7 +15,7 @@ const COMMIT: Option<&str> = option_env!("UMBRA_BUILD_COMMIT");
 const DATE: Option<&str> = option_env!("UMBRA_BUILD_DATE");
 const RELEASE: bool = option_env!("UMBRA_BUILD_RELEASE").is_some();
 
-/// How many characters of a commit's hash Yapfast shows.
+/// How many characters of a commit's hash Umbra shows.
 const SHORT_COMMIT: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

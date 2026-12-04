@@ -1,0 +1,1566 @@
+//! Cordn (MLS over Nostr / ContextVM) backend for Umbra.
+//!
+//! Bridges `umbra_cordn::runtime::AccountRuntime` into `crate::chat`
+//! (`Event`, `Command`, `RoomIndex`, `ChatMessage`) using non-secret
+//! `staircase:<group_id>` room ids, `staircase:coord:<coordinator_pubkey>` server ids,
+//! and `s:<rumor_id>` item ids.
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use tokio::{
+    sync::{
+        broadcast::{self, error::RecvError},
+        mpsc::{UnboundedReceiver, UnboundedSender},
+    },
+    task::JoinSet,
+};
+use umbra_cordn::{
+    calls::{CallAnnouncement, CallStatus},
+    chat::{
+        annotations::{AnnotationIndex, ChatMessageLike},
+        folders::{FolderDoc, MUTE_FOREVER, MUTE_NONE},
+        kinds::{self, KIND_CALL, KIND_CHESS, KIND_POLL},
+        mentions as nostr_mentions,
+        polls::{self, PollDraft, PollType},
+        references::{self, MessageTarget},
+    },
+    codec::{
+        imeta::{EmojiMedia, Imeta, MediaReference},
+        nip30::{BuiltInPack, EmojiPack, Nip30, PackEmoji, UserGif, sanitize_shortcode},
+    },
+    instance,
+    links,
+    mls::codecs::CordnGroup,
+    nostr::{
+        bech32::encode_npub,
+        nip46::{AuthUrlCallback, Nip46Client, Nip46SessionConfig, NostrConnectPending},
+        profiles::{self, ProfileDetails},
+    },
+    runtime::{AccountRuntime, RuntimeError, RuntimeEvent, TransportOverride},
+    secret::SecretString,
+    store::{
+        CoordinatorRecord, GroupRecord, JoinRequestRecord, MessageRecord, ProfileRecord,
+        WelcomeRecord,
+    },
+};
+
+use crate::{
+    chat::{
+        Attachment, ChatMember, ChatMessage, ChatRoom, ChatServer, ChessNip64, Command, Contact,
+        Delivery, Direction, Embed, Event, ForwardFailure, History, NewPoll, Notice, NoticeKind,
+        Notification, Picture, Placement, Poll, PollAnswer, Reaction, Reacts, Reply, Role,
+        RoomIndex, ServerFolder, Start, Video, VideoCommand, decode_preview, decode_view,
+        notification_text, plain_snippet, sort_members,
+    },
+    mention::{Mentioned, Target as MentionTarget},
+    network::{Network, CORDN_PREFIX},
+};
+
+mod account_commands;
+mod commands;
+mod expressions;
+mod rooms;
+mod snapshot;
+mod timeline;
+mod video;
+
+use video::next_video;
+pub(crate) use video::{CordnVideo, VideoNote};
+
+/// Server ID prefix (`"staircase:coord:<coord_pubkey_hex>"`) so `Network::of` identifies
+/// Cordn coordinator servers uniformly with Cordn rooms.
+pub const SERVER_PREFIX: &str = "staircase:coord:";
+/// Folder ID prefix (`"staircase:folder:<folder_id>"`).
+pub const FOLDER_PREFIX: &str = "staircase:folder:";
+/// Message item prefix (`"s:<rumor_event_id>"`).
+pub const ITEM_PREFIX: &str = "s:";
+
+pub use umbra_cordn::links::{InviteLinkStyle, restyle_group_link};
+
+/// Canonical Nostr `npub1` identity of Umbra's author.
+pub const UMBRA_AUTHOR_NPUB: &str =
+    "npub12zqf55l7l9vsg5f6ssx5pq4f9dzu6hcmnepkm8ftj25fecy379jqkq99h8";
+
+/// Upstream Staircase repository URL on GitWorkshop (NIP-34).
+pub const STAIRCASE_GITWORKSHOP_URL: &str =
+    "https://gitworkshop.dev/npub1sht0nuy83g6gu0dae0nkmh5n2r68kyvvat6r3hrdc0y2c5y8latsk2jm0v/cordn.feeds.relay.tools/staircase";
+
+/// Queries Nostr discovery/profile relays for the Umbra author's (`UMBRA_AUTHOR_NPUB`)
+/// `kind 0` metadata and downloads their avatar picture if available.
+pub async fn fetch_umbra_author_profile() -> Option<(String, Option<String>, Option<Arc<Picture>>)> {
+    let (author_pk, _) = parse_user_target(UMBRA_AUTHOR_NPUB)?;
+    let pool = umbra_cordn::nostr::relay::RelayPool::new(None);
+    let relays = vec![
+        "wss://purplepag.es".to_owned(),
+        "wss://relay.damus.io".to_owned(),
+        "wss://nos.lol".to_owned(),
+        "wss://relay.primal.net".to_owned(),
+    ];
+    let (rows, _) = profiles::fetch_profiles(&pool, std::slice::from_ref(&author_pk), &relays, true).await;
+    let row = rows.into_iter().next()?;
+    let details = row.details();
+    let display_name = details
+        .display_name
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| details.name.filter(|s| !s.trim().is_empty()))?;
+    let about = details.about.filter(|s| !s.trim().is_empty());
+    let picture = if let Some(url) = details.picture.filter(|s| s.starts_with("http")) {
+        if let Ok(client) = umbra_cordn::blossom::BlossomClient::new()
+            && let Ok(bytes) = client.fetch(&url).await
+            && bytes.len() <= PREVIEW_MAX_BYTES
+        {
+            tokio::task::spawn_blocking(move || decode_preview(&bytes))
+                .await
+                .ok()
+                .flatten()
+                .map(Arc::new)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    Some((display_name, about, picture))
+}
+
+pub fn is_invite_link(link: &str) -> bool {
+    umbra_cordn::links::parse(link).link.is_some()
+}
+
+const DEFAULT_UPLOAD_LIMIT: u64 = 100 * 1024 * 1024;
+const PREVIEW_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+/// How Umbra signs into or creates a Cordn identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CordnStart {
+    /// Sign in with an existing `nsec1...` or 64-character hex secret key.
+    LoginSecret { secret: String },
+    /// Sign in via a NIP-46 bunker URI (`bunker://...`) or NIP-05 identifier (`user@domain`).
+    LoginNip46 { input: String },
+    /// Complete sign-in from an already handshaken `nostrconnect://` session config.
+    LoginNip46Session { session: Nip46SessionConfig },
+    /// Generate a new Nostr identity and set an optional initial display name.
+    CreateIdentity { display_name: String },
+    /// Restore a Cordn backup JSON (`plain` or `passphrase`-encrypted).
+    RestoreBackup {
+        backup_json: String,
+        passphrase: Option<String>,
+        secret_override: Option<String>,
+    },
+}
+
+/// Create a pending `nostrconnect://` QR handshake session.
+pub fn new_nostr_connect() -> NostrConnectPending {
+    NostrConnectPending::new(None)
+}
+
+/// Await a pending `nostrconnect://` mobile signer scan and return the persistable NIP-46 session.
+pub async fn wait_nostr_connect(
+    pending: NostrConnectPending,
+    timeout_secs: u64,
+    on_auth_url: impl Fn(String) + Send + Sync + 'static,
+) -> Result<Nip46SessionConfig, String> {
+    let cb: AuthUrlCallback = Arc::new(on_auth_url);
+    pending
+        .wait_connected(timeout_secs, Some(cb))
+        .await
+        .map(|client| client.session_config())
+        .map_err(|e| e.to_string())
+}
+
+/// Cordn-specific commands dispatched from the application layer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CordnCommand {
+    CreateGroup {
+        name: String,
+        description: String,
+        coordinator: Option<String>,
+        voice: bool,
+    },
+    StartDm {
+        target: String,
+        coordinator: Option<String>,
+    },
+    InviteMembers {
+        room: String,
+        targets: Vec<String>,
+    },
+    ShareInviteLink {
+        room: String,
+        web_link: bool,
+    },
+    JoinByLink {
+        link: String,
+    },
+    AcceptWelcome {
+        kp_ref: String,
+    },
+    DeclineWelcome {
+        kp_ref: String,
+    },
+    ApproveJoinRequest {
+        gid: String,
+        requester_pk: String,
+    },
+    DeclineJoinRequest {
+        gid: String,
+        requester_pk: String,
+    },
+    PollInbox,
+    DismissAnsweredJoinRequests,
+    Pins {
+        room: String,
+    },
+    AddCoordinator {
+        pubkey: String,
+        label: String,
+        relays: Vec<String>,
+        is_default: bool,
+    },
+    RemoveCoordinator {
+        pubkey: String,
+    },
+    SetDefaultCoordinator {
+        pubkey: String,
+    },
+    UpdateCoordinatorRelays {
+        pubkey: String,
+        relays: Vec<String>,
+        pinned: bool,
+    },
+    RediscoverCoordinatorRelays {
+        pubkey: String,
+    },
+    /// Try a relay again that [`CordnSnapshot::relay_health`] says couldn't
+    /// be reached: Umbra leaves such a relay alone until asked.
+    ReconnectRelay {
+        url: String,
+    },
+    ReconcileCoordinator {
+        pubkey: String,
+    },
+    SaveRelaySettings {
+        discovery_relays: Vec<String>,
+        search_relays: Vec<String>,
+        blossom_servers: Vec<String>,
+    },
+    SaveCallServers {
+        servers: Vec<String>,
+        active: String,
+    },
+    ResetRelaySettings,
+    UpdateGroupMetadata {
+        room: String,
+        name: Option<String>,
+        description: Option<String>,
+    },
+    RemoveMember {
+        room: String,
+        member: String,
+    },
+    LeaveGroup {
+        room: String,
+    },
+    MuteChannel {
+        room: String,
+        muted: bool,
+    },
+    SaveFolders {
+        folders: FolderDoc,
+    },
+    EnableMultiDevice,
+    PairMultiDevice {
+        connection_string: String,
+    },
+    DisableMultiDevice,
+    /// Show the URI another device pairs with, or stop showing it. It holds
+    /// a private key, so it is answered with [`Event::PairingUri`], once,
+    /// and is in no snapshot. Enabling linked devices answers the same way.
+    RevealPairingUri {
+        reveal: bool,
+    },
+    SyncFoldersNow,
+    SaveProfile {
+        display_name: String,
+        name: String,
+        about: String,
+        picture: Option<String>,
+        nip05: Option<String>,
+    },
+    /// Show the account's secret key, or stop showing it. Answered with
+    /// [`Event::SecretKey`], once; the key is in no snapshot.
+    RevealSecretKey {
+        reveal: bool,
+    },
+    /// Write a backup to `path`. Answered with [`Event::BackupExported`];
+    /// the backup's contents go to the file and nowhere else.
+    ExportBackup {
+        passphrase: Option<String>,
+        include_messages: bool,
+        path: PathBuf,
+    },
+    ImportBackup {
+        backup_json: String,
+        passphrase: Option<String>,
+    },
+    FetchPictures {
+        urls: Vec<String>,
+    },
+    AddCustomEmoji {
+        shortcode: String,
+        url: String,
+    },
+    AddUserGif {
+        shortcode: String,
+        title: String,
+        url: String,
+    },
+    SendInlineGif {
+        room: String,
+        shortcode: String,
+        url: String,
+        shrink_inline: bool,
+    },
+    /// Publish a NIP-64 (`kind: 64`) Chess PGN event into an encrypted Cordn MLS room.
+    SendChessNip64 {
+        room: String,
+        pgn: String,
+        alt: String,
+        game_id: String,
+        wire_json: Option<String>,
+    },
+}
+
+/// How a relay is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelayState {
+    Connecting,
+    Connected,
+    /// It dropped, or no relay can be reached, and it is tried again by itself.
+    Reconnecting,
+    /// It couldn't be reached while other relays could, and is left alone
+    /// until [`CordnCommand::ReconnectRelay`].
+    Unreachable,
+}
+
+/// How a relay is doing, and the last reason it couldn't be reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayHealth {
+    pub state: RelayState,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CordnCoordinator {
+    pub pubkey: String,
+    pub npub: String,
+    pub label: String,
+    pub relays: Vec<String>,
+    pub is_default: bool,
+    pub relays_pinned: bool,
+    pub last_ok_at: Option<i64>,
+    pub last_error: Option<String>,
+    pub share_link: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CordnWelcome {
+    pub kp_ref: String,
+    pub coordinator: String,
+    pub group_id: Option<String>,
+    pub group_name: String,
+    pub inviter_pubkey: String,
+    pub inviter_name: String,
+    pub at_ms: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CordnJoinRequest {
+    pub gid: String,
+    pub group_name: String,
+    pub requester_pk: String,
+    pub requester_name: String,
+    pub coordinator: String,
+    pub kp_ref: Option<String>,
+    pub at_ms: i64,
+}
+
+/// Non-sensitive Cordn account & inbox state synchronized to `AppState`.
+/// It is cloned on every publish and prints with `Debug`, so the secret key
+/// a backup's contents and the device pairing URI never go in it: see
+/// [`Event::SecretKey`], [`Event::BackupExported`] and [`Event::PairingUri`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CordnSnapshot {
+    pub pubkey_hex: String,
+    pub npub: String,
+    /// `true` when signing is delegated to an external NIP-46 bunker signer.
+    pub is_remote_signer: bool,
+    pub nip46_relays: Vec<String>,
+    pub default_group_link: String,
+    pub coordinators: Vec<CordnCoordinator>,
+    pub discovery_relays: Vec<String>,
+    pub search_relays: Vec<String>,
+    /// How each relay used since sign-in is doing, by its address without a
+    /// trailing slash. A relay that wasn't needed yet has no entry.
+    pub relay_health: HashMap<String, RelayHealth>,
+    pub blossom_servers: Vec<String>,
+    pub call_servers: Vec<String>,
+    pub call_service_active: String,
+    pub admin_rooms: HashSet<String>,
+    pub room_descriptions: HashMap<String, String>,
+    pub contacts: Vec<Contact>,
+    pub welcomes: Vec<CordnWelcome>,
+    pub join_requests: Vec<CordnJoinRequest>,
+    pub answered_join_requests: usize,
+    pub group_links: HashMap<String, String>,
+    pub folders: FolderDoc,
+    pub multi_device_enabled: bool,
+    pub multi_device_last_synced: Option<i64>,
+    pub own_name: String,
+    pub own_display_name: String,
+    pub own_about: String,
+    pub own_picture: Option<String>,
+    pub own_nip05: Option<String>,
+    pub emoji_packs: Vec<EmojiPack>,
+    pub user_gifs: Vec<UserGif>,
+    pub custom_emoji_pictures: HashMap<String, Arc<Picture>>,
+    pub active_calls: HashMap<String, CallAnnouncement>,
+}
+
+pub fn room_id(group_id_hex: &str) -> String {
+    format!("{CORDN_PREFIX}{group_id_hex}")
+}
+
+pub fn parse_room(room: &str) -> Option<&str> {
+    room.strip_prefix(CORDN_PREFIX).filter(|rest| {
+        !rest.is_empty()
+            && !rest.starts_with("coord:")
+            && !rest.starts_with("server:")
+            && !rest.starts_with("folder:")
+    })
+}
+
+pub fn server_id(coord_pubkey_hex: &str) -> String {
+    format!("{SERVER_PREFIX}{coord_pubkey_hex}")
+}
+
+pub fn parse_server(server: &str) -> Option<&str> {
+    server.strip_prefix(SERVER_PREFIX).filter(|rest| !rest.is_empty())
+}
+
+pub fn folder_room_id(folder_id: &str) -> String {
+    format!("{FOLDER_PREFIX}{folder_id}")
+}
+
+pub fn parse_folder(room: &str) -> Option<&str> {
+    room.strip_prefix(FOLDER_PREFIX).filter(|rest| !rest.is_empty())
+}
+
+pub fn parse_user_target(input: &str) -> Option<(String, Vec<String>)> {
+    links::parse_user_target(input)
+}
+
+pub fn is_user_target(input: &str) -> bool {
+    parse_user_target(input).is_some()
+}
+
+pub fn user_mention_uri(id: &str, username: Option<&str>) -> String {
+    if let Some(u) = username
+        && let Some((pk, _)) = links::parse_user_target(u)
+        && let Some(npub) = encode_npub(&pk)
+    {
+        return format!("nostr:{npub}");
+    }
+    if let Some((pk, _)) = links::parse_user_target(id)
+        && let Some(npub) = encode_npub(&pk)
+    {
+        return format!("nostr:{npub}");
+    }
+    encode_npub(id)
+        .map(|npub| format!("nostr:{npub}"))
+        .unwrap_or_else(|| id.to_owned())
+}
+
+pub fn item_id(event_id: &str) -> String {
+    format!("{ITEM_PREFIX}{event_id}")
+}
+
+pub fn parse_item(item: &str) -> Option<&str> {
+    item.strip_prefix(ITEM_PREFIX).filter(|rest| !rest.is_empty())
+}
+
+pub fn data_dir(root: &Path) -> PathBuf {
+    root.join("staircase")
+}
+
+/// Returns whether a Cordn identity exists on disk under `root`.
+pub fn can_restore(root: &Path) -> bool {
+    umbra_cordn::can_restore(&data_dir(root))
+}
+
+/// Open or sign into the Cordn runtime for `start`.
+pub(crate) async fn open(
+    root: &Path,
+    start: &Start,
+    transport: TransportOverride,
+    events: &UnboundedSender<Event>,
+) -> Result<Arc<AccountRuntime>, RuntimeError> {
+    let dir = data_dir(root);
+    let ev_tx = events.clone();
+    let auth_cb: AuthUrlCallback = Arc::new(move |url| {
+        let _ = ev_tx.send(Event::AuthUrl(url));
+    });
+    match start {
+        Start::Restore => AccountRuntime::open_existing_async(dir, transport, Some(auth_cb)).await,
+        Start::Cordn(CordnStart::LoginSecret { secret }) => {
+            AccountRuntime::login_secret(dir, secret, transport)
+        }
+        Start::Cordn(CordnStart::LoginNip46 { input }) => {
+            AccountRuntime::login_nip46_bunker(dir, input, transport, Some(auth_cb)).await
+        }
+        Start::Cordn(CordnStart::LoginNip46Session { session }) => {
+            let client = Nip46Client::from_saved(session.clone(), Some(auth_cb))
+                .await
+                .map_err(|e| RuntimeError::Key(e.to_string()))?;
+            AccountRuntime::login_nip46_client(dir, client, transport)
+        }
+        Start::Cordn(CordnStart::CreateIdentity { display_name }) => {
+            let trimmed = display_name.trim();
+            AccountRuntime::create_identity(dir, (!trimmed.is_empty()).then_some(trimmed), transport)
+        }
+        Start::Cordn(CordnStart::RestoreBackup {
+            backup_json,
+            passphrase,
+            secret_override,
+        }) => AccountRuntime::restore_backup(
+            dir,
+            backup_json,
+            passphrase.as_deref(),
+            secret_override.as_deref(),
+            transport,
+        ),
+    }
+}
+
+pub(crate) enum Wake {
+    Runtime(Result<RuntimeEvent, RecvError>),
+    Done(Done),
+    Video(VideoNote),
+}
+
+pub(crate) enum Done {
+    PreviewReady {
+        room: String,
+        cache_key: String,
+        picture: Option<Arc<Picture>>,
+    },
+    PollPosted {
+        room: String,
+        result: Result<(), String>,
+    },
+    ImageLoaded {
+        room: String,
+        item: String,
+        index: usize,
+        picture: Result<Arc<Picture>, &'static str>,
+    },
+    Saved {
+        room: String,
+        name: String,
+        result: Result<(), &'static str>,
+    },
+    Copied(Result<Vec<u8>, &'static str>),
+    PictureFetched {
+        url: String,
+        picture: Option<Arc<Picture>>,
+    },
+    InviteLink {
+        room: String,
+        link: Result<String, String>,
+    },
+    BackupExported {
+        json: Result<SecretString, String>,
+        path: PathBuf,
+        encrypted: bool,
+    },
+    BackupImported {
+        result: Result<umbra_cordn::store::BackupMergeStats, String>,
+    },
+    PinsLoaded {
+        room: String,
+        result: Result<Vec<ChatMessage>, String>,
+    },
+    ExpressionsLoaded {
+        packs: Vec<EmojiPack>,
+        gifs: Vec<UserGif>,
+    },
+    EmojiLoaded {
+        shortcode: String,
+        mime: String,
+        bytes: Vec<u8>,
+        picture: Option<Arc<Picture>>,
+    },
+    RefreshSnapshot,
+    /// Linked devices were just enabled: the URI to pair the next one with.
+    PairingReady(SecretString),
+    OperationNotice(Option<String>),
+}
+
+/// Active Cordn chat backend inside Umbra's chat actor.
+pub(crate) struct Cordn {
+    runtime: Arc<AccountRuntime>,
+    runtime_events: broadcast::Receiver<RuntimeEvent>,
+    done_tx: UnboundedSender<Done>,
+    done_rx: UnboundedReceiver<Done>,
+    open_room: Option<String>,
+    group_links: HashMap<String, String>,
+    previews: HashMap<String, Option<Arc<Picture>>>,
+    preview_inflight: HashSet<String>,
+    avatar_inflight: HashSet<String>,
+    profile_inflight: HashSet<String>,
+    watched_coordinators: HashSet<String>,
+    emoji_packs: Vec<EmojiPack>,
+    user_gifs: Vec<UserGif>,
+    custom_emoji_pictures: HashMap<String, Arc<Picture>>,
+    custom_emoji_bytes: Arc<std::sync::Mutex<HashMap<String, (String, Vec<u8>)>>>,
+    emoji_inflight: HashSet<String>,
+    /// Messages sent and not yet answered by their coordinator, by group:
+    /// the timeline shows them as sending until the answer comes.
+    sending: HashMap<String, Vec<MessageRecord>>,
+    tasks: JoinSet<()>,
+    /// The video playing in the open room, if any; see [`CordnVideo`].
+    video: Option<CordnVideo>,
+    /// How loud videos play, and whether muted, kept from one video to the next.
+    video_sound: (f32, bool),
+}
+
+impl Cordn {
+    /// Drops messages from those shown as sending: they arrived, or failed.
+    fn forget_sending(&mut self, gid: &str, event_ids: &[String]) {
+        if let Some(waiting) = self.sending.get_mut(gid) {
+            waiting.retain(|message| !event_ids.contains(&message.event_id));
+            if waiting.is_empty() {
+                self.sending.remove(gid);
+            }
+        }
+    }
+
+    fn ensure_coordinator_watches(&mut self) {
+        let Ok(coords) = self.runtime.store_coordinators() else {
+            return;
+        };
+        for coord in coords {
+            let pk = coord.pubkey.trim().to_ascii_lowercase();
+            if !self.watched_coordinators.insert(pk.clone()) {
+                continue;
+            }
+            let rt = self.runtime.clone();
+            self.tasks.spawn(async move {
+                if let Ok(handle) = rt.start_stream_loop(pk).await {
+                    struct AbortOnDrop(tokio::task::JoinHandle<()>);
+                    impl Drop for AbortOnDrop {
+                        fn drop(&mut self) {
+                            self.0.abort();
+                        }
+                    }
+                    let mut guard = AbortOnDrop(handle);
+                    let _ = (&mut guard.0).await;
+                }
+            });
+        }
+    }
+
+    pub(crate) async fn connect(
+        runtime: Arc<AccountRuntime>,
+        events: &UnboundedSender<Event>,
+    ) -> Self {
+        let runtime_events = runtime.subscribe();
+        let (done_tx, done_rx) = tokio::sync::mpsc::unbounded_channel();
+        let _ = events.send(Event::Connected {
+            user: runtime.npub(),
+            trusted: true,
+            storage: "The Nostr key and SQLite state are encrypted on this device.",
+        });
+        let _ = events.send(Event::Sync(true));
+
+        let mut custom_emoji_pictures = HashMap::new();
+        let mut initial_bytes = HashMap::new();
+        for &sc in &BuiltInPack::NAMES {
+            if let Some(bytes) = BuiltInPack::bytes(sc) {
+                initial_bytes.insert(sc.to_owned(), ("image/webp".to_owned(), bytes.to_vec()));
+                if let Some(pic) = decode_preview(bytes) {
+                    custom_emoji_pictures.insert(sc.to_owned(), Arc::new(pic));
+                }
+            }
+        }
+
+        let mut this = Self {
+            runtime,
+            runtime_events,
+            done_tx,
+            done_rx,
+            open_room: None,
+            sending: HashMap::new(),
+            group_links: HashMap::new(),
+            previews: HashMap::new(),
+            preview_inflight: HashSet::new(),
+            avatar_inflight: HashSet::new(),
+            profile_inflight: HashSet::new(),
+            watched_coordinators: HashSet::new(),
+            emoji_packs: vec![BuiltInPack::pack()],
+            user_gifs: Vec::new(),
+            custom_emoji_pictures,
+            custom_emoji_bytes: Arc::new(std::sync::Mutex::new(initial_bytes)),
+            emoji_inflight: HashSet::new(),
+            tasks: JoinSet::new(),
+            video: None,
+            video_sound: (1.0, false),
+        };
+
+        this.harvest_stored_expressions();
+        this.fetch_missing_group_profiles();
+        this.publish_lists(events);
+        this.publish_snapshot(events);
+        this.ensure_coordinator_watches();
+
+        // Preload the user's NIP-30 custom emoji packs and NIP-94 GIFs from Nostr relays.
+        let rt_expr = this.runtime.clone();
+        let done_expr = this.done_tx.clone();
+        this.tasks.spawn(async move {
+            let (packs, gifs) = rt_expr.fetch_user_expressions().await;
+            let _ = done_expr.send(Done::ExpressionsLoaded { packs, gifs });
+        });
+
+        // Start live Multi-Device folder + read-marker follow loop.
+        let rt_md = this.runtime.clone();
+        this.tasks.spawn(async move {
+            let handle = rt_md.start_multi_device_follow();
+            let _ = handle.await;
+        });
+
+        // The settings show how each relay is doing, so a change in that
+        // sends the snapshot again; a burst of them, as at sign-in, once.
+        let mut relay_changes = this.runtime.relay_status_changes();
+        let done_relays = this.done_tx.clone();
+        this.tasks.spawn(async move {
+            while relay_changes.changed().await.is_ok() {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                relay_changes.borrow_and_update();
+                if done_relays.send(Done::RefreshSnapshot).is_err() {
+                    break;
+                }
+            }
+        });
+
+        // Kick off initial background sync + periodic inbox & group catch-up.
+        let rt = this.runtime.clone();
+        let done_sync = this.done_tx.clone();
+        this.tasks.spawn(async move {
+            let _ = rt.reconcile_all_coordinators().await;
+            let _ = rt.poll_inbox().await;
+            let _ = rt.catch_up_all_groups().await;
+            if rt.md_config().map(|c| c.enabled).unwrap_or(false) {
+                let _ = rt.sync_multi_device_all().await;
+                let _ = done_sync.send(Done::RefreshSnapshot);
+            }
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(15));
+            interval.tick().await;
+            let mut tick_count: u64 = 0;
+            loop {
+                interval.tick().await;
+                let _ = rt.poll_inbox().await;
+                let _ = rt.catch_up_all_groups().await;
+                tick_count = tick_count.wrapping_add(1);
+                if tick_count.is_multiple_of(3)
+                    && rt.md_config().map(|c| c.enabled).unwrap_or(false)
+                {
+                    let _ = rt.sync_multi_device_all().await;
+                    let _ = done_sync.send(Done::RefreshSnapshot);
+                }
+            }
+        });
+
+        this
+    }
+
+    pub(crate) async fn wait(&mut self) -> Wake {
+        tokio::select! {
+            ev = self.runtime_events.recv() => Wake::Runtime(ev),
+            done = self.done_rx.recv() => {
+                match done {
+                    Some(done) => Wake::Done(done),
+                    None => std::future::pending().await,
+                }
+            }
+            wake = next_video(&mut self.video) => Wake::Video(wake),
+        }
+    }
+
+    pub(crate) async fn handle(&mut self, wake: Wake, events: &UnboundedSender<Event>) {
+        while self.tasks.try_join_next().is_some() {}
+        match wake {
+            Wake::Runtime(Ok(ev)) => match ev {
+                RuntimeEvent::GroupUpdated { gid } => {
+                    self.ensure_coordinator_watches();
+                    self.fetch_missing_group_profiles();
+                    self.publish_lists(events);
+                    self.publish_snapshot(events);
+                    let rid = room_id(&gid);
+                    if self.open_room.as_deref() == Some(rid.as_str()) {
+                        self.publish_room(&rid, events);
+                    }
+                }
+                RuntimeEvent::MessagePending { gid, message } => {
+                    self.sending.entry(gid.clone()).or_default().push(message);
+                    let rid = room_id(&gid);
+                    if self.open_room.as_deref() == Some(rid.as_str()) {
+                        self.publish_timeline(&rid, events);
+                    }
+                }
+                RuntimeEvent::MessageFailed { gid, event_id } => {
+                    self.forget_sending(&gid, std::slice::from_ref(&event_id));
+                    let rid = room_id(&gid);
+                    if self.open_room.as_deref() == Some(rid.as_str()) {
+                        self.publish_timeline(&rid, events);
+                    }
+                }
+                RuntimeEvent::MessagesAdded { gid, messages } => {
+                    let arrived: Vec<String> =
+                        messages.iter().map(|m| m.event_id.clone()).collect();
+                    self.forget_sending(&gid, &arrived);
+                    self.publish_lists(events);
+                    let rid = room_id(&gid);
+                    let chess_msgs: Vec<_> = messages
+                        .iter()
+                        .filter(|m| m.kind == KIND_CHESS)
+                        .collect();
+                    if !chess_msgs.is_empty() {
+                        let profiles = self.profile_map();
+                        let own_pk = self.runtime.pubkey_hex();
+                        for m in chess_msgs {
+                            let _ = events.send(Event::ChessNip64Received {
+                                room: rid.clone(),
+                                item: item_id(&m.event_id),
+                                author: display_author(&m.sender, &profiles),
+                                own: m.sender.eq_ignore_ascii_case(&own_pk),
+                                chess: parse_chess_nip64(&m.content, &m.tags),
+                            });
+                        }
+                    }
+                    if self.open_room.as_deref() == Some(rid.as_str()) {
+                        let _ = self.runtime.mark_group_read(&gid);
+                        self.publish_lists(events);
+                        self.publish_room(&rid, events);
+                        if self.runtime.md_config().map(|c| c.enabled).unwrap_or(false) {
+                            let rt = self.runtime.clone();
+                            self.tasks.spawn(async move {
+                                let _ = rt.sync_read_marks().await;
+                            });
+                        }
+                    }
+                    if let Some(last) = messages.iter().rfind(|m| {
+                        m.direction != "out"
+                            && m.sender != self.runtime.pubkey_hex()
+                            && kinds::is_primary(m.kind)
+                    }) {
+                        let profiles = self.profile_map();
+                        let own_pk = self.runtime.pubkey_hex();
+                        let author = display_author(&last.sender, &profiles);
+                        let avatar = profiles
+                            .get(&last.sender)
+                            .and_then(|p| p.details.picture.clone())
+                            .filter(|s| !s.is_empty());
+                        let mention = references::parse_mentions(&last.tags, &last.content)
+                            .iter()
+                            .chain(nostr_mentions::pubkeys_in(&last.content).iter())
+                            .any(|pk| pk.eq_ignore_ascii_case(&own_pk));
+                        let body = if last.kind == KIND_CHESS {
+                            parse_chess_nip64(&last.content, &last.tags)
+                                .alt
+                                .unwrap_or_else(|| "Chess (NIP-64)".to_owned())
+                        } else {
+                            notification_text(&last.content)
+                        };
+                        let _ = events.send(Event::Notify(Notification {
+                            room: rid,
+                            author,
+                            body,
+                            avatar,
+                            mention,
+                        }));
+                    }
+                }
+                RuntimeEvent::TimelineUpdated { gid } => {
+                    let rid = room_id(&gid);
+                    if self.open_room.as_deref() == Some(rid.as_str()) {
+                        self.publish_timeline(&rid, events);
+                    }
+                }
+                RuntimeEvent::CoordinatorsChanged | RuntimeEvent::SettingsChanged => {
+                    self.ensure_coordinator_watches();
+                    self.publish_lists(events);
+                    self.publish_snapshot(events);
+                }
+                RuntimeEvent::WelcomesUpdated
+                | RuntimeEvent::JoinRequestsUpdated
+                | RuntimeEvent::ProfilesUpdated(_) => {
+                    self.publish_lists(events);
+                    self.publish_snapshot(events);
+                    if let Some(open) = self.open_room.clone() {
+                        self.publish_room(&open, events);
+                    }
+                }
+                RuntimeEvent::Notice(msg) => {
+                    let _ = events.send(Event::Error(msg));
+                }
+            },
+            Wake::Runtime(Err(RecvError::Lagged(_))) => {
+                self.publish_lists(events);
+                self.publish_snapshot(events);
+                if let Some(open) = self.open_room.clone() {
+                    self.publish_room(&open, events);
+                }
+            }
+            Wake::Runtime(Err(RecvError::Closed)) => {
+                self.runtime_events = self.runtime.subscribe();
+            }
+            Wake::Video(note) => {
+                if let Some(playback) = &mut self.video {
+                    playback.handle(note);
+                    let _ = events.send(Event::Video(Some(playback.video.clone())));
+                }
+            }
+            Wake::Done(done) => match done {
+                Done::PreviewReady {
+                    room,
+                    cache_key,
+                    picture,
+                } => {
+                    self.preview_inflight.remove(&cache_key);
+                    if let Some(rest) = cache_key.strip_prefix("emoji:")
+                        && let Some((sc, _)) = rest.split_once(':')
+                        && let Some(ref pic) = picture
+                    {
+                        self.custom_emoji_pictures
+                            .insert(sc.to_owned(), pic.clone());
+                        self.register_custom_emoji_shortcode(sc, "");
+                        self.publish_snapshot(events);
+                    }
+                    self.previews.insert(cache_key, picture);
+                    if self.open_room.as_deref() == Some(room.as_str()) {
+                        self.publish_timeline(&room, events);
+                    }
+                }
+                Done::PollPosted { room, result } => {
+                    let _ = events.send(Event::PollPosted { room, result });
+                }
+                Done::ImageLoaded {
+                    room,
+                    item,
+                    index,
+                    picture,
+                } => {
+                    let _ = events.send(Event::Image {
+                        room,
+                        item,
+                        index,
+                        picture,
+                    });
+                }
+                Done::Saved { room, name, result } => {
+                    let _ = events.send(Event::Saved { room, name, result });
+                }
+                Done::Copied(bytes) => {
+                    let _ = events.send(Event::Copied(bytes));
+                }
+                Done::PictureFetched { url, picture } => {
+                    self.avatar_inflight.remove(&url);
+                    if let Some(picture) = picture {
+                        let _ = events.send(Event::Picture { url, picture });
+                    }
+                }
+                Done::InviteLink { room, link } => match link {
+                    Ok(url) => {
+                        self.group_links.insert(room.clone(), url.clone());
+                        self.publish_snapshot(events);
+                        let _ = events.send(Event::InviteMade {
+                            room,
+                            result: Ok(url),
+                        });
+                    }
+                    Err(err) => {
+                        let _ = events.send(Event::InviteMade {
+                            room: room.clone(),
+                            result: Err(err.clone()),
+                        });
+                        let _ = events.send(Event::RoomError { room, message: err });
+                    }
+                },
+                Done::BackupExported {
+                    json,
+                    path,
+                    encrypted,
+                } => {
+                    let result = json.and_then(|content| {
+                        if let Some(parent) = path.parent() {
+                            std::fs::create_dir_all(parent)
+                                .map_err(|e| format!("Couldn't create backup folder: {e}"))?;
+                        }
+                        std::fs::write(&path, content.expose())
+                            .map_err(|e| format!("Couldn't write backup file: {e}"))?;
+                        Ok(crate::chat::BackupFile { path, encrypted })
+                    });
+                    let _ = events.send(Event::BackupExported { result });
+                }
+                Done::BackupImported { result } => {
+                    let _ = events.send(Event::BackupImported {
+                        result: result.map(|st| (st.coordinators, st.groups, st.messages)),
+                    });
+                }
+                Done::PinsLoaded { room, result } => {
+                    let _ = events.send(Event::Pins { room, result });
+                }
+                Done::ExpressionsLoaded { packs, gifs } => {
+                    self.merge_expressions(packs, gifs);
+                    self.publish_snapshot(events);
+                }
+                Done::EmojiLoaded {
+                    shortcode,
+                    mime,
+                    bytes,
+                    picture,
+                } => {
+                    self.emoji_inflight.remove(&shortcode);
+                    if !bytes.is_empty()
+                        && let Ok(mut guard) = self.custom_emoji_bytes.lock()
+                    {
+                        guard.insert(shortcode.clone(), (mime, bytes));
+                    }
+                    if let Some(pic) = picture {
+                        self.custom_emoji_pictures.insert(shortcode, pic);
+                        self.publish_snapshot(events);
+                        if let Some(open) = self.open_room.clone() {
+                            self.publish_timeline(&open, events);
+                        }
+                    }
+                }
+                Done::RefreshSnapshot => {
+                    self.publish_lists(events);
+                    self.publish_snapshot(events);
+                }
+                Done::PairingReady(uri) => {
+                    let _ = events.send(Event::PairingUri(Some(uri)));
+                }
+                Done::OperationNotice(Some(msg)) => {
+                    let _ = events.send(Event::Error(msg));
+                }
+                Done::OperationNotice(None) => {}
+            },
+        }
+    }
+
+    pub(crate) async fn stop(mut self) {
+        self.tasks.abort_all();
+    }
+
+    fn fetch_missing_group_profiles(&mut self) {
+        let profiles = self.profile_map();
+        let own_pk = self.runtime.pubkey_hex();
+        let groups = self.runtime.store_snapshot_groups().unwrap_or_default();
+        let mut missing = Vec::new();
+        for g in groups {
+            for pk in group_member_pubkeys(&g) {
+                let low = pk.to_ascii_lowercase();
+                if !low.eq_ignore_ascii_case(&own_pk)
+                    && !profiles.contains_key(&low)
+                    && !profiles.contains_key(&pk)
+                    && self.profile_inflight.insert(low.clone())
+                {
+                    missing.push(low);
+                }
+            }
+        }
+        if let Some((author_pk, _)) = parse_user_target(UMBRA_AUTHOR_NPUB) {
+            let low = author_pk.to_ascii_lowercase();
+            if let Some(rec) = profiles.get(&low).or_else(|| profiles.get(&author_pk)) {
+                if let Some(ref pic) = rec.details.picture
+                    && !pic.is_empty()
+                {
+                    self.fetch_pictures(vec![pic.clone()]);
+                }
+            } else if self.profile_inflight.insert(low.clone()) {
+                missing.push(low);
+            }
+        }
+        if !missing.is_empty() {
+            let rt = self.runtime.clone();
+            self.tasks.spawn(async move {
+                let _ = rt.fetch_profiles(&missing).await;
+            });
+        }
+    }
+
+    fn fetch_pictures(&mut self, urls: Vec<String>) {
+        for url in urls {
+            if !url.starts_with("http://") && !url.starts_with("https://") {
+                continue;
+            }
+            if !self.avatar_inflight.insert(url.clone()) {
+                continue;
+            }
+            let rt = self.runtime.clone();
+            let done_tx = self.done_tx.clone();
+            self.tasks.spawn(async move {
+                let picture = match rt.blossom_client().fetch(&url).await {
+                    Ok(bytes) if bytes.len() <= PREVIEW_MAX_BYTES => {
+                        tokio::task::spawn_blocking(move || decode_preview(&bytes))
+                            .await
+                            .ok()
+                            .flatten()
+                            .map(Arc::new)
+                    }
+                    _ => None,
+                };
+                let _ = done_tx.send(Done::PictureFetched { url, picture });
+            });
+        }
+    }
+
+    fn profile_map(&self) -> HashMap<String, ProfileRecord> {
+        self.runtime.store_profiles().unwrap_or_default()
+    }
+
+    fn default_blossom_base(&self) -> Option<String> {
+        self.runtime
+            .store_blossom_servers()
+            .ok()
+            .and_then(|v| v.into_iter().next())
+            .or_else(|| {
+                instance::active()
+                    .blossom_servers
+                    .first()
+                    .map(|s| (*s).to_owned())
+            })
+    }
+}
+
+fn search_people_in(runtime: &AccountRuntime, query: &str) -> Vec<Contact> {
+    let q = query.trim();
+    let q_lower = q.to_lowercase();
+    let own_pk = runtime.pubkey_hex();
+    let profiles = runtime.store_profiles().unwrap_or_default();
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+
+    // Direct `npub1...`, `nprofile1...`, `nostr:...`, or 64-hex lookup at the top.
+    if let Some((pk, _relays)) = links::parse_user_target(q)
+        && !pk.eq_ignore_ascii_case(&own_pk)
+    {
+        let npub = encode_npub(&pk).unwrap_or_else(|| pk.clone());
+        let found = profiles.get(&pk);
+        let name = found
+            .and_then(|p| {
+                p.details
+                    .display_name
+                    .clone()
+                    .or_else(|| p.details.name.clone())
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| short_npub(&npub));
+        seen.insert(pk.clone());
+        out.push(Contact {
+            name,
+            detail: npub,
+            id: pk,
+            avatar: found
+                .and_then(|p| p.details.picture.clone())
+                .filter(|s| !s.is_empty()),
+            discord: false,
+        });
+    }
+
+    for p in profiles.into_values() {
+        if p.pubkey.eq_ignore_ascii_case(&own_pk) || !seen.insert(p.pubkey.clone()) {
+            continue;
+        }
+        let npub = encode_npub(&p.pubkey).unwrap_or_else(|| p.pubkey.clone());
+        let name = p
+            .details
+            .display_name
+            .clone()
+            .or_else(|| p.details.name.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| short_npub(&npub));
+        let matches = q_lower.is_empty()
+            || name.to_lowercase().contains(&q_lower)
+            || npub.to_lowercase().contains(&q_lower)
+            || p.pubkey.to_lowercase().contains(&q_lower)
+            || p.details
+                .nip05
+                .as_deref()
+                .is_some_and(|n| n.to_lowercase().contains(&q_lower));
+        if matches {
+            out.push(Contact {
+                name,
+                detail: npub,
+                id: p.pubkey,
+                avatar: p.details.picture.filter(|s| !s.is_empty()),
+                discord: false,
+            });
+        }
+    }
+    out
+}
+
+const BECH32_DATA_CHARS: &str = "023456789acdefghjklmnpqrstuvwxyz";
+
+/// Replaces `nostr:npub1...` / `nostr:nprofile1...` references in an incoming message with
+/// `@DisplayName` and returns matching [`Mentioned`] ranges for clickable profile links.
+pub(crate) fn render_nostr_mentions(
+    raw: &str,
+    profiles: &HashMap<String, ProfileRecord>,
+) -> (String, Vec<Mentioned>) {
+    let mut out = String::with_capacity(raw.len());
+    let mut by_pk: HashMap<String, usize> = HashMap::new();
+    let mut mentions: Vec<Mentioned> = Vec::new();
+    let mut i = 0;
+    while i < raw.len() {
+        let rem = &raw[i..];
+        let boundary_ok = i == 0
+            || !raw[..i]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric());
+        if boundary_ok
+            && rem.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("nostr:"))
+        {
+            let after = &rem[6..];
+            let hrp_len = if after.get(..9).is_some_and(|p| p.eq_ignore_ascii_case("nprofile1")) {
+                Some(9)
+            } else if after.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("npub1")) {
+                Some(5)
+            } else {
+                None
+            };
+            if let Some(hrp_len) = hrp_len {
+                let data_len: usize = after[hrp_len..]
+                    .chars()
+                    .take_while(|c| BECH32_DATA_CHARS.contains(c.to_ascii_lowercase()))
+                    .map(char::len_utf8)
+                    .sum();
+                if data_len > 0 {
+                    let token = &rem[..6 + hrp_len + data_len];
+                    if let Some((pk, _relays)) = links::parse_user_target(token) {
+                        let disp = display_author(&pk, profiles);
+                        let text = format!("@{disp}");
+                        let offset = out.len();
+                        out.push_str(&text);
+                        if let Some(&idx) = by_pk.get(&pk) {
+                            mentions[idx].at.push(offset);
+                        } else {
+                            let idx = mentions.len();
+                            by_pk.insert(pk.clone(), idx);
+                            mentions.push(Mentioned {
+                                text,
+                                target: MentionTarget::User(pk),
+                                color: None,
+                                at: vec![offset],
+                            });
+                        }
+                        i += token.len();
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = rem.chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    (out, mentions)
+}
+
+fn group_member_pubkeys(g: &GroupRecord) -> Vec<String> {
+    let mut pks = CordnGroup::restore_snapshot(&g.state_bytes)
+        .ok()
+        .map(|cg| cg.members().into_iter().map(|(_, pk)| pk).collect::<Vec<_>>())
+        .unwrap_or_default();
+    if let Some(other) = g.other_member.as_ref()
+        && !pks.iter().any(|pk| pk.eq_ignore_ascii_case(other))
+    {
+        pks.push(other.clone());
+    }
+    pks
+}
+
+fn message_target(msg: &MessageRecord) -> MessageTarget {
+    MessageTarget {
+        id: msg.event_id.clone(),
+        pubkey: msg.sender.clone(),
+        kind: msg.kind,
+        tags: msg.tags.clone(),
+    }
+}
+
+fn coordinator_summary(c: &CoordinatorRecord) -> CordnCoordinator {
+    let lbl = c.label.trim();
+    CordnCoordinator {
+        pubkey: c.pubkey.clone(),
+        npub: encode_npub(&c.pubkey).unwrap_or_else(|| c.pubkey.clone()),
+        label: c.label.clone(),
+        relays: c.relays.clone(),
+        is_default: c.is_default,
+        relays_pinned: c.relays_pinned,
+        last_ok_at: c.last_ok_at,
+        last_error: c.last_error.clone(),
+        share_link: links::coordinator_invite(
+            &c.pubkey,
+            &c.relays,
+            (!lbl.is_empty()).then_some(lbl),
+        ),
+    }
+}
+
+fn welcome_summary(
+    w: &WelcomeRecord,
+    profiles: &HashMap<String, ProfileRecord>,
+) -> CordnWelcome {
+    let inviter_pk = w.sender_pk.clone().unwrap_or_default();
+    CordnWelcome {
+        kp_ref: w.kp_ref.clone(),
+        coordinator: w.coordinator.clone(),
+        group_id: w.gid.clone(),
+        group_name: w
+            .group_name
+            .clone()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Group Invitation".into()),
+        inviter_name: if inviter_pk.is_empty() {
+            "Coordinator Invite".into()
+        } else {
+            display_author(&inviter_pk, profiles)
+        },
+        inviter_pubkey: inviter_pk,
+        at_ms: w.at_ms,
+    }
+}
+
+fn join_request_summary(
+    r: &JoinRequestRecord,
+    group_names: &HashMap<String, String>,
+    profiles: &HashMap<String, ProfileRecord>,
+) -> CordnJoinRequest {
+    CordnJoinRequest {
+        gid: r.gid.clone(),
+        group_name: group_names
+            .get(&r.gid)
+            .cloned()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| r.gid.clone()),
+        requester_pk: r.requester_pk.clone(),
+        requester_name: display_author(&r.requester_pk, profiles),
+        coordinator: r.coordinator.clone(),
+        kp_ref: r.kp_ref.clone(),
+        at_ms: r.at_ms,
+    }
+}
+
+fn display_author(pubkey: &str, profiles: &HashMap<String, ProfileRecord>) -> String {
+    if let Some(p) = profiles.get(pubkey) {
+        if let Some(dn) = p.details.display_name.as_deref().filter(|s| !s.is_empty()) {
+            return dn.to_owned();
+        }
+        if let Some(n) = p.details.name.as_deref().filter(|s| !s.is_empty()) {
+            return n.to_owned();
+        }
+    }
+    let npub = encode_npub(pubkey).unwrap_or_else(|| pubkey.to_owned());
+    short_npub(&npub)
+}
+
+fn short_npub(npub: &str) -> String {
+    if npub.len() <= 16 {
+        npub.to_owned()
+    } else {
+        format!("{}…{}", &npub[..10], &npub[npub.len() - 6..])
+    }
+}
+
+fn new_poll_to_draft(poll: &NewPoll) -> PollDraft {
+    let now_secs = (crate::clock::now_ms() / 1000) as i64;
+    let ends_at = if poll.hours > 0 {
+        Some(now_secs + i64::from(poll.hours) * 3600)
+    } else {
+        None
+    };
+    PollDraft {
+        question: poll.question.clone(),
+        option_labels: poll
+            .answers
+            .iter()
+            .map(|a| match &a.emoji {
+                Some(emoji) if !emoji.is_empty() => format!("{emoji} {}", a.text),
+                _ => a.text.clone(),
+            })
+            .collect(),
+        poll_type: if poll.multiselect {
+            PollType::MultipleChoice
+        } else {
+            PollType::SingleChoice
+        },
+        ends_at,
+    }
+}
+
+/// Why an attachment could not go up, in words that say what happened:
+/// when every Blossom server refused it for size, how big it is against
+/// the largest limit any of them advertised.
+fn attachment_failure_message(filename: &str, bytes: u64, detail: &str) -> String {
+    let size = crate::chat::file_size(bytes);
+    if detail.contains("will not take a file this big") {
+        let hint = "Settings can point Umbra at a server that takes bigger files.";
+        if let Some(limit) = umbra_cordn::blossom::BlossomClient::advertised_size_limit(detail)
+        {
+            return format!(
+                "{filename} is {size}, over the {} the media servers here take. {hint}",
+                crate::chat::file_size(limit)
+            );
+        }
+        return format!("{filename} is {size}, too big for the media servers here. {hint}");
+    }
+    "Couldn't send attachment. Check Blossom/relay connection.".to_string()
+}
+
+fn mime_for_path(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("svg") => "image/svg+xml",
+        Some("mp4") => "video/mp4",
+        Some("mov") => "video/quicktime",
+        Some("webm") => "video/webm",
+        Some("mp3") => "audio/mpeg",
+        Some("ogg" | "opus") => "audio/ogg",
+        Some("wav") => "audio/wav",
+        Some("pdf") => "application/pdf",
+        Some("txt") => "text/plain",
+        Some("json") => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
+struct MsgRef<'a>(&'a MessageRecord);
+
+impl<'a> ChatMessageLike for MsgRef<'a> {
+    fn id(&self) -> &str {
+        &self.0.event_id
+    }
+    fn sender(&self) -> &str {
+        &self.0.sender
+    }
+    fn kind(&self) -> i32 {
+        self.0.kind
+    }
+    fn content(&self) -> &str {
+        &self.0.content
+    }
+    fn tags(&self) -> &[Vec<String>] {
+        &self.0.tags
+    }
+    fn created_at(&self) -> i64 {
+        self.0.created_at
+    }
+    fn at_ms(&self) -> i64 {
+        self.0.at_ms
+    }
+    fn cursor(&self) -> i64 {
+        self.0.cursor
+    }
+    fn media_key(&self) -> Option<&[u8]> {
+        self.0.media_key.as_deref()
+    }
+}
+
+/// Parses a NIP-64 (`kind: 64`) Chess PGN event and its optional Cordn metadata tags.
+pub fn parse_chess_nip64(content: &str, tags: &[Vec<String>]) -> ChessNip64 {
+    let tag_val = |key: &str| -> Option<String> {
+        tags.iter()
+            .find(|t| t.first().map(String::as_str) == Some(key))
+            .and_then(|t| t.get(1))
+            .cloned()
+            .filter(|s| !s.is_empty())
+    };
+    ChessNip64 {
+        pgn: content.to_owned(),
+        alt: tag_val("alt"),
+        game_id: tag_val("d"),
+        wire_json: tag_val("umbra-chess"),
+    }
+}
+
+#[cfg(test)]
+mod attachment_failure_tests {
+    #[test]
+    fn oversized_uploads_say_the_size_against_the_limit() {
+        let detail = "cordn.feeds.relay.tools will not take a file this big: blob would exceed the 8388608-byte limit";
+        let message = super::attachment_failure_message("clip.mp4", 54_000_000, detail);
+        assert!(message.contains("clip.mp4"), "{message}");
+        assert!(message.contains("51.5 MB"), "{message}");
+        assert!(message.contains("8 MB"), "{message}");
+        assert!(!message.contains("Check Blossom/relay connection"), "{message}");
+    }
+
+    #[test]
+    fn network_failures_keep_the_connection_hint() {
+        let message = super::attachment_failure_message("clip.mp4", 54_000_000, "Could not reach server");
+        assert!(message.contains("Check Blossom/relay connection"), "{message}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use umbra_cordn::codec::envelope::Envelope;
+
+    #[test]
+    fn nip64_chess_kind_and_envelope_roundtrip() {
+        assert_eq!(KIND_CHESS, 64);
+        assert!(kinds::is_primary(KIND_CHESS));
+        assert!(!kinds::is_stream_hidden(KIND_CHESS));
+
+        let pgn = "[Event \"Umbra Chess Activity\"]\n[White \"Alice\"]\n[Black \"Bob\"]\n[Result \"*\"]\n\n1. e4 e5 *\n";
+        let tags = vec![
+            vec!["alt".to_owned(), "Chess · 1... e5 (*)".to_owned()],
+            vec!["d".to_owned(), "chess-room-1".to_owned()],
+            vec![
+                "umbra-chess".to_owned(),
+                "{\"MovePlayed\":{\"game_id\":\"chess-room-1\",\"ply\":2,\"uci\":\"e7e5\",\"white_ms\":180000,\"black_ms\":179500}}".to_owned(),
+            ],
+        ];
+        let env = Envelope::build(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            KIND_CHESS as u16,
+            tags,
+            pgn,
+            1_760_000_000,
+        );
+        let bytes = env.encode();
+        let decoded = Envelope::decode(&bytes).expect("NIP-64 envelope should decode cleanly");
+        assert_eq!(decoded.kind, 64);
+        let parsed = parse_chess_nip64(&decoded.content, &decoded.tags);
+        assert_eq!(parsed.pgn, pgn);
+        assert_eq!(parsed.alt.as_deref(), Some("Chess · 1... e5 (*)"));
+        assert_eq!(parsed.game_id.as_deref(), Some("chess-room-1"));
+        assert!(parsed.wire_json.as_deref().is_some_and(|w| w.contains("e7e5")));
+    }
+}

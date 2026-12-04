@@ -16,7 +16,7 @@ use umbra_core::{
     clock,
     sounds::{Sound, SoundSet},
 };
-use umbra_core::staircase_chat::InviteLinkStyle;
+use umbra_core::cordn_chat::InviteLinkStyle;
 
 use super::theme::{self, ClientStyle, CustomTheme};
 
@@ -183,7 +183,7 @@ impl RadiusChoice {
     }
 }
 
-/// Complete Yapfast client configuration persisted in `<root>/layout.json`.
+/// Complete Umbra client configuration persisted in `<root>/layout.json`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
@@ -205,10 +205,8 @@ pub struct Layout {
     pub show_hidden_channels: bool,
     pub sync_discord_reads: Option<bool>,
     pub show_idle: Option<bool>,
-    pub hide_blocked: bool,
     pub skip_call_prompt: bool,
     pub activity_cards_hidden: bool,
-    pub flash_taskbar: Option<bool>,
     pub pinned: Vec<String>,
     pub twelve_hour_clock: bool,
     pub clock_seconds: bool,
@@ -222,9 +220,7 @@ pub struct Layout {
     pub radius_preset: RadiusChoice,
     #[serde(default)]
     pub style_profile: StyleProfile,
-    pub link_previews: Option<bool>,
     pub boost_gems: Option<bool>,
-    pub reply_ping: Option<bool>,
     pub strip_tracking: Option<bool>,
     /// How copied group invite links are presented: staircase.chat web link,
     /// cordn.net web link, or the bare `cordn1` code.
@@ -232,7 +228,6 @@ pub struct Layout {
     /// Operator-supplied `cordn-web` prefix used when `invite_link_style` is `Custom`.
     pub invite_link_custom: String,
     pub nameplates: Option<bool>,
-    pub collapse_long: bool,
     pub animate: Animate,
     pub profile_effects: Option<bool>,
     pub decorations: Option<bool>,
@@ -258,7 +253,6 @@ pub struct Layout {
     pub stream_volumes: BTreeMap<String, f32>,
     pub muted_people: BTreeSet<String>,
     pub soundboard_muted_people: BTreeSet<String>,
-    pub share_typing: Option<bool>,
     pub notifications: Option<bool>,
     pub notification_text: Option<bool>,
     pub sound_set: SoundSet,
@@ -266,12 +260,10 @@ pub struct Layout {
     pub adjust_each_sound: bool,
     pub each_sound: BTreeMap<Sound, u8>,
     pub gpu_rendering: bool,
-    pub gpu_encoding: Option<bool>,
     pub theme: Option<String>,
     pub custom_themes: Vec<CustomTheme>,
     pub close_to_tray: Option<bool>,
     pub multiple_windows: bool,
-    pub developer_mode: bool,
     pub check_for_updates: bool,
     pub update_nightlies: bool,
     pub skipped_update: Option<String>,

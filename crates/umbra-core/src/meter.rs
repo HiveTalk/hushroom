@@ -37,7 +37,7 @@ impl InputMeter {
         // Opening and reading the device block, so the meter has its own
         // thread. It is left to finish its last read after a drop.
         let spawned = std::thread::Builder::new()
-            .name("yapfast-meter".into())
+            .name("umbra-meter".into())
             .spawn(move || {
                 if let Err(error) = measure(microphone.as_deref(), &worker) {
                     tracing::warn!(%error, "could not measure the microphone");

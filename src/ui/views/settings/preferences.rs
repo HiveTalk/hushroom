@@ -21,7 +21,7 @@ use crate::{
         updates::UpdateStatus,
         views::{
             common::{copy_with_toast, render_avatar},
-            settings::toggle_row,
+            settings::{NOT_ON_THIS_SYSTEM, toggle_row, unavailable_row},
         },
     },
 };
@@ -30,51 +30,12 @@ pub fn render_messages(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement
     let p = cx.global::<UmbraPalette>().clone();
     let s = store.read(cx);
 
-    let reply_ping = s.layout.reply_ping.unwrap_or(true);
-    let link_previews = s.layout.link_previews.unwrap_or(true);
     let strip_tracking = s.layout.strip_tracking.unwrap_or(true);
-    let collapse_long = s.layout.collapse_long;
-    let hide_blocked = s.layout.hide_blocked;
-    let share_typing = s.layout.share_typing.unwrap_or(true);
-
-    let st1 = store.clone();
-    let st2 = store.clone();
-    let st3 = store.clone();
-    let st4 = store.clone();
-    let st5 = store.clone();
-    let st6 = store.clone();
+    let st = store.clone();
 
     Card::new()
         .density(CardDensity::Compact)
         .title("Messages, Privacy & Media")
-        .child(toggle_row(
-            "msg-reply-ping",
-            "Ping Authors When Replying",
-            "Default `@ON` when starting a new reply in the composer.",
-            reply_ping,
-            &p,
-            move |checked, _, cx| {
-                st1.update(cx, |st, cx| {
-                    st.layout.reply_ping = Some(checked);
-                    st.dispatch(Action::ReplyPing(checked), cx);
-                    st.schedule_save_layout(cx);
-                });
-            },
-        ))
-        .child(toggle_row(
-            "msg-link-prev",
-            "Show Embed & Link Previews",
-            "Display cards for image links and invite links inside messages.",
-            link_previews,
-            &p,
-            move |checked, _, cx| {
-                st2.update(cx, |st, cx| {
-                    st.layout.link_previews = Some(checked);
-                    st.schedule_save_layout(cx);
-                    cx.notify();
-                });
-            },
-        ))
         .child(toggle_row(
             "msg-strip-trk",
             "Strip Tracking Parameters from Links",
@@ -82,57 +43,19 @@ pub fn render_messages(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement
             strip_tracking,
             &p,
             move |checked, _, cx| {
-                st3.update(cx, |st, cx| {
+                st.update(cx, |st, cx| {
                     st.layout.strip_tracking = Some(checked);
                     st.dispatch(Action::StripTracking(checked), cx);
                     st.schedule_save_layout(cx);
                 });
             },
         ))
-        .child(toggle_row(
-            "msg-collapse-long",
-            "Collapse Very Long Messages",
-            "Truncate multi-paragraph walls of text with a Read More toggle.",
-            collapse_long,
-            &p,
-            move |checked, _, cx| {
-                st4.update(cx, |st, cx| {
-                    st.layout.collapse_long = checked;
-                    st.schedule_save_layout(cx);
-                    cx.notify();
-                });
-            },
-        ))
-        .child(toggle_row(
-            "msg-hide-blocked",
-            "Hide Blocked Messages Completely",
-            "Omit messages from blocked users instead of showing a collapsed stub.",
-            hide_blocked,
-            &p,
-            move |checked, _, cx| {
-                st5.update(cx, |st, cx| {
-                    st.layout.hide_blocked = checked;
-                    st.dispatch(Action::HideBlocked(checked), cx);
-                    st.schedule_save_layout(cx);
-                });
-            },
-        ))
-        .child(toggle_row(
-            "msg-typing",
-            "Share Typing Indicator",
-            "Let conversation members see when you are typing.",
-            share_typing,
-            &p,
-            move |checked, _, cx| {
-                st6.update(cx, |st, cx| {
-                    st.layout.share_typing = Some(checked);
-                    st.schedule_save_layout(cx);
-                    cx.notify();
-                });
-            },
-        ))
         .into_any_element()
 }
+
+/// Whether this system has desktop notifications and a tray: Linux and
+/// Windows do, as `notify` and `tray` are written for them alone.
+const DESKTOP_ALERTS: bool = cfg!(any(target_os = "linux", windows));
 
 pub fn render_notifications(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
     let p = cx.global::<UmbraPalette>().clone();
@@ -140,21 +63,33 @@ pub fn render_notifications(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEl
 
     let notifs = s.layout.notifications.unwrap_or(true);
     let notif_text = s.layout.notification_text.unwrap_or(true);
-    let flash = s.layout.flash_taskbar.unwrap_or(true);
     let close_tray = s.layout.close_to_tray.unwrap_or(false);
 
     let st1 = store.clone();
     let st2 = store.clone();
-    let st3 = store.clone();
     let st4 = store.clone();
 
-    Card::new()
+    const ALERTS: (&str, &str) = (
+        "Enable Desktop Notifications",
+        "Show native OS toast alerts when new messages or calls arrive.",
+    );
+    const TEXT: (&str, &str) = (
+        "Show Message Text Preview",
+        "Include message excerpts in desktop notification banners.",
+    );
+    const TRAY: (&str, &str) = (
+        "Minimize to System Tray on Close",
+        "Keep Cordn relays connected in the background when closing the window.",
+    );
+
+    let card = Card::new()
         .density(CardDensity::Compact)
-        .title("Desktop Notifications & Tray")
-        .child(toggle_row(
+        .title("Desktop Notifications & Tray");
+    let card = if DESKTOP_ALERTS {
+        card.child(toggle_row(
             "notif-en",
-            "Enable Desktop Notifications",
-            "Show native OS toast alerts when new messages or calls arrive.",
+            ALERTS.0,
+            ALERTS.1,
             notifs,
             &p,
             move |checked, _, cx| {
@@ -167,8 +102,8 @@ pub fn render_notifications(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEl
         ))
         .child(toggle_row(
             "notif-txt",
-            "Show Message Text Preview",
-            "Include message excerpts in desktop notification banners.",
+            TEXT.0,
+            TEXT.1,
             notif_text,
             &p,
             move |checked, _, cx| {
@@ -179,24 +114,27 @@ pub fn render_notifications(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEl
                 });
             },
         ))
-        .child(toggle_row(
-            "notif-flash",
-            "Flash Taskbar on Unread Mentions",
-            "Draw attention on Windows taskbar when pinged while unfocused.",
-            flash,
+    } else {
+        card.child(unavailable_row(
+            "notif-en",
+            ALERTS.0,
+            ALERTS.1,
+            NOT_ON_THIS_SYSTEM,
             &p,
-            move |checked, _, cx| {
-                st3.update(cx, |st, cx| {
-                    st.layout.flash_taskbar = Some(checked);
-                    st.schedule_save_layout(cx);
-                    cx.notify();
-                });
-            },
         ))
-        .child(toggle_row(
+        .child(unavailable_row(
+            "notif-txt",
+            TEXT.0,
+            TEXT.1,
+            NOT_ON_THIS_SYSTEM,
+            &p,
+        ))
+    };
+    let card = if DESKTOP_ALERTS {
+        card.child(toggle_row(
             "notif-tray",
-            "Minimize to System Tray on Close",
-            "Keep Staircase relays connected in the background when closing the window.",
+            TRAY.0,
+            TRAY.1,
             close_tray,
             &p,
             move |checked, _, cx| {
@@ -207,7 +145,16 @@ pub fn render_notifications(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEl
                 });
             },
         ))
-        .into_any_element()
+    } else {
+        card.child(unavailable_row(
+            "notif-tray",
+            TRAY.0,
+            TRAY.1,
+            NOT_ON_THIS_SYSTEM,
+            &p,
+        ))
+    };
+    card.into_any_element()
 }
 
 pub fn render_sounds(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
@@ -463,8 +410,8 @@ pub fn render_keybinds(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement
         .child(
             Card::new()
                 .density(CardDensity::Compact)
-                .title("Global Keybinds")
-                .description(format!("Backend hook status: {status:?}"))
+                .title("Keybinds")
+                .description(status.page_note())
                 .header_action(
                     Button::new("kb-add-btn", "Add Keybind")
                         .size(ButtonSize::Xs)
@@ -506,53 +453,19 @@ pub fn render_advanced(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement
     let p = cx.global::<UmbraPalette>().clone();
     let s = store.read(cx);
 
-    let gpu_render = s.layout.gpu_rendering;
-    let gpu_enc = s.layout.gpu_encoding.unwrap_or(true);
     let sys_bar = s.layout.system_title_bar.unwrap_or(false);
     let multi_win = s.layout.multiple_windows;
-    let dev_mode = s.layout.developer_mode;
     let root_path = s.root.clone();
     let auto_supported = autostart::SUPPORTED;
     let auto_on = autostart::enabled();
 
-    let st1 = store.clone();
-    let st2 = store.clone();
     let st3 = store.clone();
     let st4 = store.clone();
     let st5 = store.clone();
-    let st6 = store.clone();
 
     Card::new()
         .density(CardDensity::Compact)
         .title("System & Advanced")
-        .child(toggle_row(
-            "adv-gpu-rnd",
-            "Hardware GPU Acceleration",
-            "Use DirectX / Vulkan / Metal compositing for GPUI windows (requires restart).",
-            gpu_render,
-            &p,
-            move |checked, _, cx| {
-                st1.update(cx, |st, cx| {
-                    st.layout.gpu_rendering = checked;
-                    st.schedule_save_layout(cx);
-                    cx.notify();
-                });
-            },
-        ))
-        .child(toggle_row(
-            "adv-gpu-enc",
-            "Hardware Video Encoding",
-            "Prefer NVENC / AMF / QuickSync when screen sharing.",
-            gpu_enc,
-            &p,
-            move |checked, _, cx| {
-                st2.update(cx, |st, cx| {
-                    st.layout.gpu_encoding = Some(checked);
-                    st.schedule_save_layout(cx);
-                    cx.notify();
-                });
-            },
-        ))
         .child(toggle_row(
             "adv-sys-bar",
             "Use Native OS Title Bar",
@@ -594,20 +507,6 @@ pub fn render_advanced(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement
                 },
             ))
         })
-        .child(toggle_row(
-            "adv-dev-mode",
-            "Developer Mode",
-            "Show diagnostic IDs and inspection helpers in context menus.",
-            dev_mode,
-            &p,
-            move |checked, _, cx| {
-                st6.update(cx, |st, cx| {
-                    st.layout.developer_mode = checked;
-                    st.schedule_save_layout(cx);
-                    cx.notify();
-                });
-            },
-        ))
         .footer(
             div()
                 .w_full()
@@ -627,7 +526,7 @@ pub fn render_advanced(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement
                         .variant(ButtonVariant::Secondary)
                         .icon(Lucide::Folder)
                         .on_click(move |_, _, _| {
-                            browser::open(&format!("file:///{}", root_path.display()));
+                            browser::open_folder(&root_path);
                         }),
                 ),
         )
@@ -645,13 +544,13 @@ pub fn render_about(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
     let nightlies = s.layout.update_nightlies;
     let check_auto = s.layout.check_for_updates;
 
-    let author_npub = umbra_core::staircase_chat::UMBRA_AUTHOR_NPUB;
-    let staircase_repo_url = umbra_core::staircase_chat::STAIRCASE_GITWORKSHOP_URL;
+    let author_npub = umbra_core::cordn_chat::UMBRA_AUTHOR_NPUB;
+    let staircase_repo_url = umbra_core::cordn_chat::STAIRCASE_GITWORKSHOP_URL;
 
     let (session_author_name, session_author_avatar_url, session_author_about) = s
         .app
         .state
-        .staircase
+        .cordn
         .as_ref()
         .map(|snap| {
             if snap.npub.eq_ignore_ascii_case(author_npub) {

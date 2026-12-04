@@ -55,7 +55,7 @@ pub fn render_timeline_with_options(
         let active_ann = sel_room.as_ref().is_some_and(|r| {
             s.app
                 .state
-                .staircase
+                .cordn
                 .as_ref()
                 .is_some_and(|snap| snap.active_calls.contains_key(&r.id))
         });

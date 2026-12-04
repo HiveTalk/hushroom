@@ -1,4 +1,4 @@
-//! Yapfast's own short sounds for calls and messages: joining and leaving, mute and
+//! Umbra's own short sounds for calls and messages: joining and leaving, mute and
 //! deafen, a new message or mention, someone starting or stopping a stream,
 //! and someone starting or stopping watching one. They come in six sets with one
 //! character each, all in F major pentatonic so any two sound well together.
@@ -404,7 +404,7 @@ pub fn play(set: SoundSet, sound: Sound, volume: f32, speaker: Option<&str>) {
     }
     let speaker: Option<Arc<str>> = speaker.map(Into::into);
     let started = std::thread::Builder::new()
-        .name("yapfast-sound".into())
+        .name("umbra-sound".into())
         .spawn(move || {
             let mut samples = render(set, sound);
             samples.iter_mut().for_each(|sample| *sample *= volume);

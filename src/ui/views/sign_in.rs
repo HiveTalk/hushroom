@@ -1,4 +1,4 @@
-//! Staircase onboarding & sign-in view modeled after Anthos Handbook's
+//! Cordn onboarding & sign-in view modeled after Anthos Handbook's
 //! `routes/blocks/auth_blocks.rs` (`login-04` split-column enterprise card).
 
 use kit::base::resolve_viewport;
@@ -14,7 +14,7 @@ use kit::ui::{
 use gpui::{App, Entity, FontWeight, SharedString, Window, div, prelude::*, px, svg};
 use umbra_core::{
     application::Action,
-    chat::{self, StaircaseStart},
+    chat::{self, CordnStart},
 };
 
 use crate::ui::{
@@ -45,6 +45,7 @@ pub fn render_sign_in(
     let connect_status = s.nip46_connect_status.clone();
     let backup_path_input = s.backup_path_input.clone();
     let backup_pass_input = s.backup_passphrase_input.clone();
+    let backup_secret_input = s.backup_secret_input.clone();
 
     let store_restore_saved = store.clone();
     let store_preview = store.clone();
@@ -91,8 +92,8 @@ pub fn render_sign_in(
                                         .on_submit(move |val, _, cx| {
                                             store_create.update(cx, |st, cx| {
                                                 st.dispatch(
-                                                    Action::StaircaseStart(
-                                                        StaircaseStart::CreateIdentity {
+                                                    Action::CordnStart(
+                                                        CordnStart::CreateIdentity {
                                                             display_name: val,
                                                         },
                                                     ),
@@ -113,7 +114,7 @@ pub fn render_sign_in(
                         store_btn.update(cx, |st, cx| {
                             let name = st.display_name_input.read(cx).content.to_string();
                             st.dispatch(
-                                Action::StaircaseStart(StaircaseStart::CreateIdentity {
+                                Action::CordnStart(CordnStart::CreateIdentity {
                                     display_name: name,
                                 }),
                                 cx,
@@ -161,8 +162,8 @@ pub fn render_sign_in(
                                             }
                                             store_secret.update(cx, |st, cx| {
                                                 st.dispatch(
-                                                    Action::StaircaseStart(
-                                                        StaircaseStart::LoginSecret {
+                                                    Action::CordnStart(
+                                                        CordnStart::LoginSecret {
                                                             secret: trimmed,
                                                         },
                                                     ),
@@ -204,7 +205,7 @@ pub fn render_sign_in(
                                 return;
                             }
                             st.dispatch(
-                                Action::StaircaseStart(StaircaseStart::LoginSecret { secret }),
+                                Action::CordnStart(CordnStart::LoginSecret { secret }),
                                 cx,
                             );
                         });
@@ -278,16 +279,34 @@ pub fn render_sign_in(
                             .placeholder("Leave empty if unencrypted"),
                     ),
             )
+            // A backup made with a remote signer holds no secret key, and one
+            // locked to the account's key opens with it alone.
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(Label::new("Secret Key (only if the backup needs it)"))
+                    .child(
+                        Input::new("signin-backup-secret")
+                            .state(&backup_secret_input)
+                            .password(true)
+                            .placeholder("nsec1... for a backup without a key, or locked to your key"),
+                    ),
+            )
             .child(
                 Button::new("btn-restore-backup", "Restore Cordn Backup")
                     .icon(Lucide::Upload)
                     .full_width(true)
                     .on_click(move |_, _, cx| {
-                        let (path_str, pass) = {
+                        let (path_str, pass, secret) = {
                             let st = store_restore_file.read(cx);
                             (
                                 st.backup_path_input.read(cx).content.trim().to_owned(),
                                 st.backup_passphrase_input.read(cx).content.trim().to_owned(),
+                                st.backup_secret_input.read(cx).content.trim().to_owned(),
                             )
                         };
                         if path_str.is_empty() {
@@ -298,10 +317,11 @@ pub fn render_sign_in(
                             Ok(backup_json) => {
                                 store_restore_file.update(cx, |st, cx| {
                                     st.dispatch(
-                                        Action::StaircaseStart(StaircaseStart::RestoreBackup {
+                                        Action::CordnStart(CordnStart::RestoreBackup {
                                             backup_json,
                                             passphrase: (!pass.is_empty()).then_some(pass),
-                                            secret_override: None,
+                                            secret_override: (!secret.is_empty())
+                                                .then_some(secret),
                                         }),
                                         cx,
                                     );
@@ -357,8 +377,8 @@ pub fn render_sign_in(
                                                 }
                                                 store_bunker.update(cx, |st, cx| {
                                                     st.dispatch(
-                                                        Action::StaircaseStart(
-                                                            StaircaseStart::LoginNip46 {
+                                                        Action::CordnStart(
+                                                            CordnStart::LoginNip46 {
                                                                 input: trimmed,
                                                             },
                                                         ),
@@ -386,7 +406,7 @@ pub fn render_sign_in(
                                     return;
                                 }
                                 st.dispatch(
-                                    Action::StaircaseStart(StaircaseStart::LoginNip46 { input }),
+                                    Action::CordnStart(CordnStart::LoginNip46 { input }),
                                     cx,
                                 );
                             });
@@ -452,12 +472,6 @@ pub fn render_sign_in(
                 .into_any_element()
         }
 
-        #[cfg(any(feature = "matrix", feature = "discord"))]
-        _ => div()
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .child("Staircase onboarding is active.")
-            .into_any_element(),
     };
 
     let active_tab_idx = match tab {
@@ -465,8 +479,6 @@ pub fn render_sign_in(
         SignInTab::SecretKey => 1,
         SignInTab::RestoreBackup => 2,
         SignInTab::RemoteSigner => 3,
-        #[cfg(any(feature = "matrix", feature = "discord"))]
-        _ => 0,
     };
 
     // Left column: Auth & Identity provisioning
@@ -512,7 +524,7 @@ pub fn render_sign_in(
                                         .justify_center()
                                         .child(
                                             svg()
-                                                .path("yapfast/logo.svg")
+                                                .path("umbra/logo.svg")
                                                 .size(px(24.0))
                                                 .text_color(p.accent),
                                         ),
@@ -533,7 +545,7 @@ pub fn render_sign_in(
                                             div()
                                                 .text_xs()
                                                 .text_color(theme.muted_foreground)
-                                                .child("Sovereign Staircase & OpenMLS Desktop Client"),
+                                                .child("Sovereign Cordn & OpenMLS Desktop Client"),
                                         ),
                                 ),
                         )
@@ -551,7 +563,7 @@ pub fn render_sign_in(
                     d.child(
                         Item::new("signin-resume-item", "Saved Identity Available")
                             .icon(Lucide::Shield)
-                            .description("Resume your encrypted local Staircase session.")
+                            .description("Resume your encrypted local session.")
                             .trailing(
                                 Button::new("btn-resume-saved", "Resume Session")
                                     .size(ButtonSize::Sm)

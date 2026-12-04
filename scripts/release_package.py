@@ -80,7 +80,7 @@ def dependency_notices(metadata, package, licenses, skia_archive, skia_source, w
             shutil.copy2(path, font_notices / path.name)
     shutil.copy2(ROOT / "src/LICENSE-emojibase.txt", licenses / "LICENSE-emojibase.txt")
     for item in sorted(metadata["packages"], key=lambda value: (value["name"], value["version"])):
-        if item["name"] == "yapfast":
+        if item["name"] == "umbra":
             continue
         directory = Path(item["manifest_path"]).parent
         target = licenses / (item["name"] + "-" + item["version"])

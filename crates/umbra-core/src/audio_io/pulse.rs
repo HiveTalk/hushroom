@@ -16,14 +16,14 @@ use libpulse_simple_binding::Simple;
 use super::Format;
 use crate::voice::NAMED;
 
-/// Real-time priority for Yapfast's audio threads: above every ordinary
+/// Real-time priority for Umbra's audio threads: above every ordinary
 /// thread, and below PipeWire's own, which run at 88 or more. A
 /// microphone's thread runs a step below those that play.
-#[cfg_attr(not(feature = "discord"), allow(dead_code))]
+#[allow(dead_code)]
 const REALTIME: i32 = 10;
 
 /// Says how it raised the calling thread, or why it couldn't.
-#[cfg_attr(not(feature = "discord"), allow(dead_code))]
+#[allow(dead_code)]
 pub fn raise_priority(priority: super::Priority) -> Result<&'static str, String> {
     let (sched_priority, how) = match priority {
         super::Priority::Playback => (REALTIME, "SCHED_FIFO 10"),
@@ -40,11 +40,6 @@ pub fn raise_priority(priority: super::Priority) -> Result<&'static str, String>
     }
     Ok(how)
 }
-
-/// Linux neither throttles a background window's process nor needs a
-/// finer timer.
-#[cfg(feature = "discord")]
-pub fn full_speed(_: bool) {}
 
 pub struct Output(Simple);
 
@@ -146,7 +141,7 @@ fn open(
         rate: format.rate,
     };
     Simple::new(
-        None, "Yapfast", direction, device, name, &spec, None, attributes,
+        None, "Umbra", direction, device, name, &spec, None, attributes,
     )
     .map_err(|error| anyhow!("{error}"))
 }
@@ -178,41 +173,18 @@ fn device(id: Option<&str>, sink: bool) -> Result<Option<String>> {
         .context("device not found")
 }
 
-/// The sink or source a stream for `id` would open now, by its name and
-/// index, which a device gets anew each time it comes back: the server moves
-/// a stream to another device when its own goes away, and leaves it there
-/// when that returns. Empty for the default, which streams follow anyway.
-#[cfg(feature = "discord")]
-pub fn endpoint(id: Option<&str>, sink: bool) -> String {
-    let Some(description) = id
-        .and_then(|id| id.strip_prefix(NAMED))
-        .filter(|description| !description.starts_with("default: "))
-    else {
-        return String::new();
-    };
-    list(sink)
-        .ok()
-        .and_then(|devices| {
-            devices
-                .into_iter()
-                .find(|found| found.description == description)
-        })
-        .map(|found| format!("{}#{}", found.name, found.index))
-        .unwrap_or_default()
-}
-
 /// A sink or source as the server lists it.
 struct Listed {
     name: String,
     description: String,
-    #[cfg_attr(not(feature = "discord"), allow(dead_code))]
+    #[allow(dead_code)]
     index: u32,
 }
 
 /// Every sink, or every source that is not a monitor.
 fn list(sinks: bool) -> Result<Vec<Listed>> {
     let mut mainloop = Mainloop::new().context("no PulseAudio main loop")?;
-    let mut context = Context::new(&mainloop, "Yapfast").context("no PulseAudio context")?;
+    let mut context = Context::new(&mainloop, "Umbra").context("no PulseAudio context")?;
     context
         .connect(None, ContextFlags::NOFLAGS, None)
         .map_err(|error| anyhow!("{error}"))
@@ -222,7 +194,7 @@ fn list(sinks: bool) -> Result<Vec<Listed>> {
         match context.get_state() {
             context::State::Ready => break,
             context::State::Failed | context::State::Terminated => {
-                bail!("the sound server refused Yapfast")
+                bail!("the sound server refused Umbra")
             }
             _ => {}
         }
@@ -280,335 +252,3 @@ fn iterate(mainloop: &mut Mainloop) -> Result<()> {
     }
 }
 
-#[cfg(feature = "discord")]
-pub use others::others;
-
-/// What other applications play, for Go Live's sound.
-#[cfg(feature = "discord")]
-mod others {
-    use std::{
-        cell::RefCell,
-        collections::HashMap,
-        rc::Rc,
-        sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-            mpsc,
-        },
-        thread::JoinHandle,
-    };
-
-    use anyhow::{Context as _, Result, anyhow, bail};
-    use libpulse_binding::{
-        callbacks::ListResult,
-        context::{
-            self, Context, FlagSet as ContextFlags,
-            introspect::SinkInputInfo,
-            subscribe::{Facility, InterestMaskSet, Operation},
-        },
-        def::BufferAttr,
-        mainloop::standard::{IterateResult, Mainloop},
-        sample::{Format as PulseFormat, Spec},
-        stream::{FlagSet as StreamFlags, PeekResult, Stream},
-        time::MicroSeconds,
-    };
-
-    use super::super::{Hear, Heard, RATE};
-
-    /// Monitors each application's playback stream on its own
-    /// (`pa_stream_set_monitor_stream`, as pavucontrol's level meters do).
-    pub fn others(
-        skip: fn(&str) -> bool,
-        heard: Hear,
-        stop: Arc<AtomicBool>,
-    ) -> Result<JoinHandle<()>> {
-        let (ready, started) = mpsc::sync_channel(1);
-        let thread = std::thread::Builder::new()
-            .name("yapfast-stream-capture".into())
-            .spawn(move || {
-                if let Err(error) = run(skip, heard, &stop, &ready) {
-                    let _ = ready.try_send(Err(anyhow!("{error:#}")));
-                    tracing::warn!(error = format!("{error:#}"), "stopped capturing sound");
-                }
-            })
-            .context("could not start capturing sound")?;
-        started
-            .recv()
-            .context("sound capture stopped before it started")??;
-        Ok(thread)
-    }
-
-    /// What PulseAudio's callbacks found, handled after each dispatch so
-    /// no callback touches the context.
-    enum Change {
-        /// A playback stream appeared or changed: look it up.
-        Check(u32),
-        /// A playback stream, the sink it plays on, and its process.
-        Found {
-            input: u32,
-            sink: u32,
-            process: Option<u32>,
-            /// An application to leave out.
-            skipped: bool,
-        },
-        /// The monitor source of the sink a stream plays on.
-        Monitor {
-            input: u32,
-            sink: u32,
-            process: Option<u32>,
-            source: u32,
-        },
-        Gone(u32),
-    }
-
-    type Changes = Rc<RefCell<Vec<Change>>>;
-    type Shared = Rc<RefCell<Hear>>;
-    type Monitors = HashMap<u32, (u32, Rc<RefCell<Stream>>)>;
-
-    fn run(
-        skip: fn(&str) -> bool,
-        heard: Hear,
-        stop: &AtomicBool,
-        ready: &mpsc::SyncSender<Result<()>>,
-    ) -> Result<()> {
-        let heard: Shared = Rc::new(RefCell::new(heard));
-        let mut mainloop = Mainloop::new().context("no PulseAudio main loop")?;
-        let context = Rc::new(RefCell::new(
-            Context::new(&mainloop, "Yapfast").context("no PulseAudio context")?,
-        ));
-        context
-            .borrow_mut()
-            .connect(None, ContextFlags::NOFLAGS, None)
-            .context("could not reach PulseAudio")?;
-        loop {
-            if let IterateResult::Quit(_) | IterateResult::Err(_) = mainloop.iterate(true) {
-                bail!("PulseAudio's main loop failed");
-            }
-            match context.borrow().get_state() {
-                context::State::Ready => break,
-                context::State::Failed | context::State::Terminated => {
-                    bail!("could not reach PulseAudio")
-                }
-                _ => {}
-            }
-        }
-        let changes = Changes::default();
-        let found = changes.clone();
-        context.borrow_mut().set_subscribe_callback(Some(Box::new(
-            move |facility, operation, index| {
-                if facility != Some(Facility::SinkInput) {
-                    return;
-                }
-                found.borrow_mut().push(match operation {
-                    Some(Operation::Removed) => Change::Gone(index),
-                    _ => Change::Check(index),
-                });
-            },
-        )));
-        context
-            .borrow_mut()
-            .subscribe(InterestMaskSet::SINK_INPUT, |_| {});
-        let found = changes.clone();
-        context
-            .borrow()
-            .introspect()
-            .get_sink_input_info_list(move |result| {
-                if let ListResult::Item(info) = result {
-                    found.borrow_mut().push(found_change(info, skip));
-                }
-            });
-        let _ = ready.send(Ok(()));
-
-        // Yapfast's own processes: this worker and the Yapfast that started it.
-        let excluded = [std::process::id(), std::os::unix::process::parent_id()];
-        let mut streams = Monitors::new();
-        while !stop.load(Ordering::Relaxed) {
-            mainloop
-                .prepare(Some(MicroSeconds(50_000)))
-                .map_err(|error| anyhow!("{error}"))?;
-            mainloop.poll().map_err(|error| anyhow!("{error}"))?;
-            mainloop.dispatch().map_err(|error| anyhow!("{error}"))?;
-            if let context::State::Failed | context::State::Terminated =
-                context.borrow().get_state()
-            {
-                bail!("PulseAudio went away");
-            }
-            let pending = std::mem::take(&mut *changes.borrow_mut());
-            for change in pending {
-                match change {
-                    Change::Check(input) => {
-                        let found = changes.clone();
-                        context
-                            .borrow()
-                            .introspect()
-                            .get_sink_input_info(input, move |result| {
-                                if let ListResult::Item(info) = result {
-                                    found.borrow_mut().push(found_change(info, skip));
-                                }
-                            });
-                    }
-                    Change::Found {
-                        input,
-                        sink,
-                        process,
-                        skipped,
-                    } => {
-                        if skipped || process.is_some_and(|process| excluded.contains(&process)) {
-                            continue;
-                        }
-                        if streams.get(&input).is_some_and(|(on, _)| *on == sink) {
-                            continue;
-                        }
-                        let found = changes.clone();
-                        context
-                            .borrow()
-                            .introspect()
-                            .get_sink_info_by_index(sink, move |result| {
-                                if let ListResult::Item(info) = result {
-                                    found.borrow_mut().push(Change::Monitor {
-                                        input,
-                                        sink,
-                                        process,
-                                        source: info.monitor_source,
-                                    });
-                                }
-                            });
-                    }
-                    Change::Monitor {
-                        input,
-                        sink,
-                        process,
-                        source,
-                    } => {
-                        forget(&mut streams, &heard, input);
-                        match monitor(&mut context.borrow_mut(), &heard, input, process, source) {
-                            Ok(stream) => {
-                                streams.insert(input, (sink, stream));
-                            }
-                            Err(error) => {
-                                tracing::warn!(
-                                    error = format!("{error:#}"),
-                                    "could not capture an application's sound"
-                                )
-                            }
-                        }
-                    }
-                    Change::Gone(input) => forget(&mut streams, &heard, input),
-                }
-            }
-        }
-        for input in streams.keys().copied().collect::<Vec<_>>() {
-            forget(&mut streams, &heard, input);
-        }
-        context.borrow_mut().disconnect();
-        Ok(())
-    }
-
-    fn found_change(info: &SinkInputInfo, skip: fn(&str) -> bool) -> Change {
-        Change::Found {
-            input: info.index,
-            sink: info.sink,
-            process: info
-                .proplist
-                .get_str("application.process.id")
-                .and_then(|process| process.parse().ok()),
-            skipped: ["application.name", "application.process.binary"]
-                .into_iter()
-                .filter_map(|key| info.proplist.get_str(key))
-                .any(|name| skip(&name)),
-        }
-    }
-
-    /// Records one playback stream from the monitor source of its sink, as
-    /// 48 kHz stereo floats.
-    fn monitor(
-        context: &mut Context,
-        heard: &Shared,
-        input: u32,
-        process: Option<u32>,
-        source: u32,
-    ) -> Result<Rc<RefCell<Stream>>> {
-        let spec = Spec {
-            format: PulseFormat::FLOAT32NE,
-            rate: RATE,
-            channels: 2,
-        };
-        let stream = Stream::new(context, "Yapfast stream sound", &spec, None)
-            .context("PulseAudio refused a capture stream")?;
-        let stream = Rc::new(RefCell::new(stream));
-        stream
-            .borrow_mut()
-            .set_monitor_stream(input)
-            .map_err(|error| anyhow!("{error}"))?;
-        (heard.borrow_mut())(Heard::Started {
-            source: input,
-            process,
-        });
-        let weak = Rc::downgrade(&stream);
-        let into = heard.clone();
-        // For fragments that don't start on a float's alignment.
-        let mut unaligned: Vec<f32> = Vec::new();
-        stream
-            .borrow_mut()
-            .set_read_callback(Some(Box::new(move |_| {
-                let Some(stream) = weak.upgrade() else { return };
-                let mut stream = stream.borrow_mut();
-                while let Ok(peeked) = stream.peek() {
-                    match peeked {
-                        PeekResult::Data(bytes) => {
-                            // SAFETY: every bit pattern is a valid f32.
-                            let samples = match unsafe { bytes.align_to::<f32>() } {
-                                ([], samples, []) => samples,
-                                _ => {
-                                    unaligned.clear();
-                                    unaligned.extend(bytes.chunks_exact(4).map(|sample| {
-                                        f32::from_ne_bytes([
-                                            sample[0], sample[1], sample[2], sample[3],
-                                        ])
-                                    }));
-                                    &unaligned
-                                }
-                            };
-                            (into.borrow_mut())(Heard::Samples {
-                                source: input,
-                                samples,
-                            });
-                        }
-                        PeekResult::Hole(_) => {}
-                        PeekResult::Empty => break,
-                    }
-                    if stream.discard().is_err() {
-                        break;
-                    }
-                }
-            })));
-        // About 10 ms at a time.
-        let attributes = BufferAttr {
-            maxlength: u32::MAX,
-            tlength: u32::MAX,
-            prebuf: u32::MAX,
-            minreq: u32::MAX,
-            fragsize: RATE / 100 * 2 * 4,
-        };
-        stream
-            .borrow_mut()
-            .connect_record(
-                Some(&source.to_string()),
-                Some(&attributes),
-                StreamFlags::ADJUST_LATENCY | StreamFlags::DONT_MOVE,
-            )
-            .map_err(|error| anyhow!("{error}"))?;
-        tracing::debug!(?process, "capturing an application's sound");
-        Ok(stream)
-    }
-
-    /// Stops recording a playback stream.
-    fn forget(streams: &mut Monitors, heard: &Shared, input: u32) {
-        if let Some((_, stream)) = streams.remove(&input) {
-            let mut stream = stream.borrow_mut();
-            stream.set_read_callback(None);
-            let _ = stream.disconnect();
-        }
-        (heard.borrow_mut())(Heard::Stopped { source: input });
-    }
-}

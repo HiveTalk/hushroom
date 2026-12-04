@@ -11,11 +11,6 @@ use anyhow::{Context, Result};
 #[cfg(feature = "voice")]
 use livekit::PlatformAudio;
 use tokio::sync::{mpsc, watch};
-#[cfg(feature = "discord")]
-use umbra_discord::service::Discord;
-
-#[cfg(feature = "matrix")]
-use crate::session::SessionLease;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
@@ -42,7 +37,7 @@ pub struct Participant {
     pub person: String,
     pub local: bool,
     pub muted: bool,
-    /// Not hearing the call. MatrixRTC doesn't share this, so in Yapfast calls
+    /// Not hearing the call. MatrixRTC doesn't share this, so in Umbra calls
     /// only this account's own shows.
     pub deafened: bool,
     /// Muted or deafened by a Discord server, which shows in red; `muted`
@@ -54,7 +49,7 @@ pub struct Participant {
     /// example when their client crashed. Their membership stays listed until
     /// it expires. A participant who never unmuted shows no media connection.
     pub connected: bool,
-    /// Why audio may not flow with this participant, if Yapfast can tell.
+    /// Why audio may not flow with this participant, if Umbra can tell.
     pub problem: Option<String>,
     /// Sharing their screen.
     pub streaming: bool,
@@ -62,7 +57,7 @@ pub struct Participant {
     pub video: Option<crate::picture::Feed>,
     /// Their shared screen/window video feed, while streaming.
     pub stream_video: Option<crate::picture::Feed>,
-    /// The address of their avatar; see [`crate::chat::DiscordCommand::Pictures`].
+    /// The address of their avatar; see [`crate::chat::Command::Pictures`].
     pub avatar: Option<String>,
 }
 
@@ -376,16 +371,6 @@ pub struct State {
     pub soundboard: Option<Arc<[SoundGroup]>>,
 }
 
-/// A join sound the Discord account's settings give.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct JoinSound {
-    /// The server it plays in; none for every server without its own.
-    pub server: Option<String>,
-    pub sound: String,
-    /// The sound's own server; none for Discord's own.
-    pub guild: Option<String>,
-}
-
 /// A group of soundboard sounds: the account's favourites, a server's, or
 /// Discord's own.
 #[derive(Clone, Debug, PartialEq)]
@@ -494,53 +479,28 @@ pub enum Command {
     Watch(String),
     StopWatching,
     /// Remove memberships this device left in voice channels, for example
-    /// after Yapfast was killed. Ignored during a call.
+    /// after Umbra was killed. Ignored during a call.
     LeaveStale,
 }
 
 /// The networks whose voice channels can be joined, one call at a time.
 pub(crate) struct Calls {
-    /// The session lease holds the SDK store lock until native departure finishes.
-    #[cfg(feature = "matrix")]
-    pub session: SessionLease,
-    /// The linked Discord account, which linking or unlinking changes while
-    /// Yapfast runs.
-    #[cfg(feature = "discord")]
-    pub discord: watch::Receiver<Option<Discord>>,
-    /// The active Staircase runtime for Hushwire + LiveKit E2EE calls.
-    #[cfg(feature = "staircase")]
-    pub staircase: Option<Arc<umbra_staircase::runtime::AccountRuntime>>,
+    /// The active Cordn runtime for Hushwire + LiveKit E2EE calls.
+    #[cfg(feature = "cordn")]
+    pub cordn: Option<Arc<umbra_cordn::runtime::AccountRuntime>>,
 }
 
 pub struct Controller {
     commands: Option<mpsc::UnboundedSender<Command>>,
     pub states: watch::Receiver<State>,
     thread: Option<thread::JoinHandle<()>>,
-    // What `restart` starts again with.
-    #[cfg(feature = "matrix")]
-    devices: Option<PathBuf>,
-    #[cfg(all(feature = "matrix", feature = "discord"))]
-    discord: watch::Receiver<Option<Discord>>,
 }
 
 impl Controller {
-    #[cfg(all(test, feature = "matrix"))]
-    pub(crate) fn start(session: SessionLease) -> Result<Self> {
-        let calls = Calls {
-            session,
-            #[cfg(feature = "discord")]
-            discord: watch::channel(None).1,
-        };
-        Self::start_remembering(calls, None)
-    }
 
     /// Starts with the devices chosen earlier on this machine, and saves each
     /// new choice to `devices`, a file that never leaves it.
     pub(crate) fn start_remembering(calls: Calls, devices: Option<PathBuf>) -> Result<Self> {
-        #[cfg(all(feature = "matrix", feature = "discord"))]
-        let discord = calls.discord.clone();
-        #[cfg(feature = "matrix")]
-        let remembered = devices.clone();
         let (commands, receiver) = mpsc::unbounded_channel();
         let mut initial = State::default();
         if let Some(path) = &devices {
@@ -552,7 +512,7 @@ impl Controller {
         }
         let (states, snapshots) = watch::channel(initial.clone());
         let worker = thread::Builder::new()
-            .name("yapfast-voice".into())
+            .name("umbra-voice".into())
             .spawn(move || {
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -565,7 +525,7 @@ impl Controller {
                     Err(_) => {
                         states.send_modify(|state| {
                             state.error =
-                                Some("Could not start voice. Restart Yapfast and try again.".into())
+                                Some("Could not start voice. Restart Umbra and try again.".into())
                         });
                     }
                 }
@@ -575,24 +535,7 @@ impl Controller {
             commands: Some(commands),
             states: snapshots,
             thread: Some(worker),
-            #[cfg(feature = "matrix")]
-            devices: remembered,
-            #[cfg(all(feature = "matrix", feature = "discord"))]
-            discord,
         })
-    }
-
-    /// Starts the worker again after `stop`, as after a failed sign-out.
-    #[cfg(feature = "matrix")]
-    pub(crate) fn restart(&mut self, session: SessionLease) {
-        let calls = Calls {
-            session,
-            #[cfg(feature = "discord")]
-            discord: self.discord.clone(),
-        };
-        if let Ok(controller) = Self::start_remembering(calls, self.devices.clone()) {
-            *self = controller;
-        }
     }
 
     pub fn command(&self, command: Command) -> bool {
@@ -668,8 +611,6 @@ async fn worker(
                 state.camera = Some(id);
                 Chosen::write(remembered.as_deref(), &state);
             }
-            #[cfg(feature = "matrix")]
-            Command::LeaveStale => crate::matrix_voice::leave_stale(&calls.session).await,
             _ => {}
         }
         snapshots.send_replace(state.clone());
@@ -677,7 +618,7 @@ async fn worker(
 }
 
 /// glibc keeps the heap a call freed for reuse, 17-20 MiB in a fake Discord
-/// call with the microphone on, so Yapfast would stay at its size in the call.
+/// call with the microphone on, so Umbra would stay at its size in the call.
 /// Return it once the call has finished freeing it: its audio threads and
 /// connections close on their own after it ends, and a Discord call had freed
 /// everything 2 s after leaving. Turning a camera off frees its picture
@@ -694,7 +635,7 @@ pub(crate) fn trim_after_call() {
     });
 }
 
-/// One call, from joining until leaving, on the network the channel is from.
+/// One call, from joining until leaving.
 #[allow(unused_variables)]
 async fn join(
     calls: &Calls,
@@ -704,36 +645,20 @@ async fn join(
     snapshots: &watch::Sender<State>,
     remembered: Option<&Path>,
 ) -> Result<()> {
-    #[cfg(feature = "discord")]
-    if crate::network::Network::of(&id) == crate::network::Network::Discord {
-        let discord = calls.discord.borrow().clone();
-        return match (discord, crate::discord::parse_room(&id)) {
-            (Some(discord), Some((guild, channel))) => {
-                crate::discord_voice::call(
-                    &discord, guild, channel, state, commands, snapshots, remembered,
-                )
-                .await
-            }
-            _ => Err(anyhow::anyhow!("Discord isn't linked on this device.")),
+    #[cfg(feature = "cordn")]
+    {
+        let Some(ref rt) = calls.cordn else {
+            return Err(anyhow::anyhow!("Sign in to your Nostr identity before joining a call."));
         };
+        crate::cordn_voice::call(rt, id, state, commands, snapshots, remembered).await
     }
-    #[cfg(feature = "staircase")]
-    if crate::network::Network::of(&id) == crate::network::Network::Staircase {
-        let Some(ref rt) = calls.staircase else {
-            return Err(anyhow::anyhow!("Sign in to your Staircase identity before joining a call."));
-        };
-        return crate::staircase_voice::call(rt, id, state, commands, snapshots, remembered).await;
+    #[cfg(not(feature = "cordn"))]
+    {
+        Err(anyhow::anyhow!("This build has no calls."))
     }
-    #[cfg(feature = "matrix")]
-    return crate::matrix_voice::call(&calls.session, id, state, commands, snapshots, remembered)
-        .await;
-    #[cfg(not(feature = "matrix"))]
-    Err(anyhow::anyhow!(
-        "This build has no Matrix voice."
-    ))
 }
 
-/// The file in Yapfast's data folder that remembers the chosen devices.
+/// The file in Umbra's data folder that remembers the chosen devices.
 pub const DEVICES: &str = "devices.json";
 
 /// The devices and stream quality chosen on this machine, kept beside its
@@ -792,7 +717,6 @@ pub fn list_devices() -> Result<Devices> {
     })
 }
 
-#[cfg(all(not(feature = "matrix"), not(feature = "discord")))]
 #[allow(dead_code)]
 /// What voice calls carry without Matrix or Discord.
 pub(crate) fn _voice_placeholder() {}

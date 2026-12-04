@@ -4,11 +4,6 @@ use super::*;
 
 impl Application {
     pub(super) fn edit_last(&mut self) -> Vec<Effect> {
-        // Up in an empty option of a command being written, or in the `/`
-        // picker, is the command's.
-        if self.state.command_draft().is_some() || self.state.slash_query().is_some() {
-            return vec![];
-        }
         let last = self
             .state
             .messages
@@ -23,51 +18,19 @@ impl Application {
     }
 
     pub(super) fn mention_query(&mut self, query: Option<(char, String)>) -> Vec<Effect> {
-        self.state.mention_query = query.clone();
-        // Discord servers list only some members; ask for the rest by name.
-        let (Some(room), Some(('@', query))) = (self.state.selected.clone(), query) else {
-            return vec![];
-        };
-        let in_server =
-            discord::parse_room(&room).is_some_and(|(guild, _)| guild != discord::DM_GUILD);
-        if self.state.preview
-            || !in_server
-            || query.is_empty()
-            || self
-                .state
-                .mention_suggestions()
-                .iter()
-                .filter(|candidate| !candidate.group)
-                .count()
-                >= MENTION_SUGGESTIONS
-            || !self.searched.insert(query.to_lowercase())
-        {
-            return vec![];
-        }
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::SearchMembers { room, query },
-        ))]
+        self.state.mention_query = query;
+        vec![]
     }
 
     pub(super) fn set_draft(&mut self, body: String) -> Vec<Effect> {
-        let Some(id) = self.state.selected.clone() else {
-            return vec![];
-        };
-        // `/` opens the app command picker; with a command being written,
-        // the text is its focused option's. See application/slash.rs.
-        match self.slash_draft(&id, &body) {
-            Some(mut effects) if self.state.command_draft().is_none() => {
-                effects.extend(self.set_draft_in(id, body));
-                effects
-            }
-            Some(effects) => effects,
-            None => self.set_draft_in(id, body),
+        match self.state.selected.clone() {
+            Some(id) => self.set_draft_in(id, body),
+            None => vec![],
         }
     }
 
-    /// Changes the draft of a room on screen: the selected one, or the
-    /// thread beside it.
-    pub(super) fn set_draft_in(&mut self, id: String, body: String) -> Vec<Effect> {
+    /// Changes the draft of a room.
+    fn set_draft_in(&mut self, id: String, body: String) -> Vec<Effect> {
         if self
             .state
             .drafts
@@ -92,10 +55,8 @@ impl Application {
     }
 
     pub(super) fn reply(&mut self, item: String) -> Vec<Effect> {
-        let (Some(id), Some(message)) = (
-            self.state.room_of(&item).cloned(),
-            self.state.message(&item),
-        ) else {
+        let (Some(id), Some(message)) = (self.state.selected.clone(), self.state.message(&item))
+        else {
             return vec![];
         };
         if !message.can_reply || !self.state.can_write_in(&id) {
@@ -114,10 +75,8 @@ impl Application {
     /// Opens a message of this account's for editing in place, in a field of
     /// its own: the room's draft and any reply stay as they are.
     pub(super) fn begin_edit(&mut self, item: String) -> Vec<Effect> {
-        let (Some(room), Some(message)) = (
-            self.state.room_of(&item).cloned(),
-            self.state.message(&item),
-        ) else {
+        let (Some(room), Some(message)) = (self.state.selected.clone(), self.state.message(&item))
+        else {
             return vec![];
         };
         if !message.can_edit || !self.state.can_write_in(&room) {
@@ -152,13 +111,13 @@ impl Application {
     }
 
     /// Saves the edit. Text that didn't change closes it without asking
-    /// Discord; no text at all asks whether to delete the message, unless
+    /// the backend; no text at all asks whether to delete the message, unless
     /// files stay on it, which an empty text may be left with.
     pub(super) fn save_edit(&mut self) -> Vec<Effect> {
         let Some(edit) = self.state.edit.clone() else {
             return vec![];
         };
-        if self.state.sending.is_some() || !self.state.can_write_in(&edit.room) {
+        if self.state.sending.contains(&edit.room) || !self.state.can_write_in(&edit.room) {
             return vec![];
         }
         if edit.text.trim() == edit.original.trim() {
@@ -173,7 +132,7 @@ impl Application {
         {
             return self.request_delete(edit.item);
         }
-        let body = self.outgoing_body(&edit.room, &edit.text);
+        let body = self.outgoing_body(&edit.text);
         if body.len() > chat::MAX_MESSAGE_BYTES {
             self.state.notice = Some("Keep messages under 16 KB.".into());
             return vec![];
@@ -187,7 +146,7 @@ impl Application {
             self.state.edit = None;
             return vec![];
         }
-        self.state.sending = Some(edit.room.clone());
+        self.state.sending.insert(edit.room.clone());
         self.state.notice = None;
         self.state.mention_query = None;
         vec![Effect::Backend(Command::Edit {
@@ -197,9 +156,9 @@ impl Application {
         })]
     }
 
-    /// What a message carries on the wire for text as typed in a room: links
-    /// without tracking, mentions and custom emoji written as Discord has them.
-    fn outgoing_body(&self, room: &str, text: &str) -> String {
+    /// What a message carries on the wire for text as typed: links without
+    /// tracking, and mentions as the network writes them.
+    fn outgoing_body(&self, text: &str) -> String {
         let text = if self.state.strip_tracking {
             crate::links::without_tracking(text)
         } else {
@@ -208,17 +167,7 @@ impl Application {
         if self.state.preview {
             return text.into_owned();
         }
-        let wired = mention::wire(&text, &self.state.mention_candidates());
-        if Network::of(room) == Network::Discord {
-            let usable: Vec<chat::CustomEmoji> = self
-                .usable_emoji()
-                .into_iter()
-                .flat_map(|set| set.emoji)
-                .collect();
-            chat::wire_emoji(&wired, &usable)
-        } else {
-            wired
-        }
+        mention::wire(&text, &self.state.mention_candidates())
     }
 
     pub(super) fn unstage(&mut self, index: usize) -> Vec<Effect> {
@@ -284,56 +233,19 @@ impl Application {
 
     pub(super) fn send(&mut self) -> Vec<Effect> {
         match self.state.selected.clone() {
-            Some(id) if self.state.command_draft().is_some() => self.run_written_command(&id),
-            // Until the room's commands come, `/` and what follows may be one
-            // of them: it isn't sent as a message.
-            Some(id)
-                if self.state.slash_query().is_some() && self.state.app_commands.loading(&id) =>
-            {
-                vec![]
-            }
             Some(id) => self.send_in(id),
             None => vec![],
         }
     }
 
-    /// Sends `text` in a room as its composer would, leaving what the
-    /// composer holds as it was.
-    pub(super) fn send_text_in(&mut self, room: String, text: String) -> Vec<Effect> {
-        let draft = self.state.drafts.insert(room.clone(), text);
-        let compose = self.state.compose.remove(&room);
-        let staged = self.state.staged.remove(&room);
-        let effects = self.send_in(room.clone());
-        match draft {
-            Some(draft) => self.state.drafts.insert(room.clone(), draft),
-            None => self.state.drafts.remove(&room),
-        };
-        if let Some(compose) = compose {
-            self.state.compose.insert(room.clone(), compose);
-        }
-        if let Some(staged) = staged {
-            self.state.staged.insert(room, staged);
-        }
-        effects
-    }
-
-    /// Sends what the composer of a room on screen holds: the selected
-    /// room's, or the thread's beside it.
-    pub(super) fn send_in(&mut self, id: String) -> Vec<Effect> {
+    /// Sends what the composer of a room on screen holds.
+    fn send_in(&mut self, id: String) -> Vec<Effect> {
         if !self.state.can_send_in(&id) {
             return vec![];
         }
         let draft = self.state.drafts.get(&id).cloned().unwrap_or_default();
         let compose = self.state.compose.get(&id).cloned();
-        // Discord's `@silent` at the start sends a message that notifies
-        // nobody; Matrix has no such thing. An edit can't change it.
-        let silent_text = draft
-            .strip_prefix("@silent")
-            .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-            .filter(|_| Network::of(&id) == Network::Discord);
-        let silent = silent_text.is_some();
-        let text = silent_text.map_or(draft.as_str(), str::trim_start);
-        let body = self.outgoing_body(&id, text);
+        let body = self.outgoing_body(&draft);
         if body.len() > chat::MAX_MESSAGE_BYTES {
             self.state.notice = Some("Keep messages under 16 KB.".into());
             return vec![];
@@ -375,10 +287,10 @@ impl Application {
             self.state.compose.remove(&id);
             return vec![];
         }
-        self.state.sending = Some(id.clone());
+        self.state.sending.insert(id.clone());
         self.state.notice = None;
         self.state.mention_query = None;
-        self.sent_draft = Some(draft);
+        self.sent_draft.insert(id.clone(), draft);
         let files: Vec<chat::OutgoingFile> = self
             .state
             .staged
@@ -391,7 +303,8 @@ impl Application {
                 shrink_inline: file.shrink_inline,
             })
             .collect();
-        self.sent_files = files.iter().map(|file| file.path.clone()).collect();
+        self.sent_files
+            .insert(id.clone(), files.iter().map(|file| file.path.clone()).collect());
         // A message goes after the newest, which show again for it.
         let mut effects = if self.state.selected.as_ref() == Some(&id) {
             self.jump_to_present()
@@ -403,7 +316,6 @@ impl Application {
             body,
             options: chat::SendOptions {
                 quiet_reply: matches!(compose, Some(Compose::Reply { ping: false, .. })),
-                silent,
             },
             reply: match compose {
                 Some(Compose::Reply { item, .. }) => Some(item),
@@ -421,31 +333,9 @@ impl Application {
         if !self.state.can_write() || self.state.preview || paths.is_empty() {
             return;
         }
-        // A forum's files go with a post, whose form they open, as Discord's
-        // client opens it for files dropped on a forum.
-        if self.state.forum().is_some() {
-            if self.state.new_post().is_some_and(|post| post.posting) {
-                return;
-            }
-            self.open_new_post();
-            if self.state.new_post().is_none() {
-                return;
-            }
-        }
         if let Some(id) = self.state.selected.clone() {
             self.stage_in(id, paths);
         }
-    }
-
-    /// Adds files to the thread beside's next message, saying why any can't go.
-    pub(super) fn stage_aside(&mut self, paths: Vec<PathBuf>) {
-        let Some(id) = self.state.aside.as_ref().map(|aside| aside.room.clone()) else {
-            return;
-        };
-        if !self.state.can_write_in(&id) || self.state.preview || paths.is_empty() {
-            return;
-        }
-        self.stage_in(id, paths);
     }
 
     /// Adds files to a room's next message, up to as many and as large as

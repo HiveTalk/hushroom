@@ -1,9 +1,9 @@
-//! Full-window Settings modal (`ModalPortal`) housing all 11 Yapfast + Staircase sections.
+//! Full-window Settings modal (`ModalPortal`) housing all 11 Umbra + Cordn sections.
 
 pub mod account;
 pub mod appearance;
 pub mod preferences;
-pub mod staircase;
+pub mod cordn;
 pub mod voice;
 
 use kit::core::{ActiveTheme, Space};
@@ -48,7 +48,7 @@ pub fn render_settings_modal(
 
     // Left nav categories using Anthos SidebarGroup + SidebarMenuButton
     let mut nav_groups: Vec<gpui::AnyElement> = Vec::new();
-    for cat_name in ["USER & STAIRCASE", "APP SETTINGS", "SYSTEM"] {
+    for cat_name in ["USER & CORDN", "APP SETTINGS", "SYSTEM"] {
         let matching: Vec<SettingsSection> = SettingsSection::all_visible()
             .iter()
             .copied()
@@ -85,8 +85,8 @@ pub fn render_settings_modal(
 
     let body: gpui::AnyElement = match active {
         SettingsSection::Account => account::render(store, cx),
-        SettingsSection::Coordinators => staircase::render_coordinators(store, cx),
-        SettingsSection::Relays => staircase::render_relays(store, cx),
+        SettingsSection::Coordinators => cordn::render_coordinators(store, cx),
+        SettingsSection::Relays => cordn::render_relays(store, cx),
         SettingsSection::Voice => voice::render(store, cx),
         SettingsSection::Appearance => appearance::render(store, window, cx),
         SettingsSection::Messages => preferences::render_messages(store, cx),
@@ -389,6 +389,64 @@ pub fn toggle_row(
         )
         .into_any_element()
 }
+
+/// A preference this system has no way to act on, shown so people know it
+/// isn't theirs to turn on: its switch is off and stays off, and `why` says
+/// so, as [`NOT_ON_THIS_SYSTEM`] does.
+pub fn unavailable_row(
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    why: &'static str,
+    p: &UmbraPalette,
+) -> gpui::AnyElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .py_1p5()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.muted)
+                                .child(title.into()),
+                        )
+                        .child(Badge::new(why).variant(BadgeVariant::Outline)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(description.into()),
+                ),
+        )
+        .child(Switch::new(id.into()).checked(false).disabled(true))
+        .into_any_element()
+}
+
+/// Umbra does it on other systems and has no way to on this one yet.
+pub const NOT_ON_THIS_SYSTEM: &str = if cfg!(target_os = "macos") {
+    "Not on macOS yet"
+} else {
+    "Not on this system yet"
+};
 
 pub fn labeled_field(
     label: impl Into<SharedString>,

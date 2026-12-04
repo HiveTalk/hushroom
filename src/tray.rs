@@ -53,7 +53,7 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// Puts Yapfast's icon in the tray. `chosen` runs with what the person picked.
+    /// Puts Umbra's icon in the tray. `chosen` runs with what the person picked.
     /// Returns `None` where there's no tray to use.
     pub fn start(chosen: impl Fn(Choice) + Send + Sync + 'static) -> Option<Self> {
         let chosen: ChosenCallback = Arc::new(chosen);

@@ -1,4 +1,4 @@
-//! Matrix and voice task ownership shared by native UI adapters.
+//! Chat and voice task ownership shared by native UI adapters.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -39,17 +39,17 @@ impl Backend {
         )
     }
 
-    /// Start the backend with an overridden Staircase transport (used by integration tests).
-    #[cfg(feature = "staircase")]
-    pub fn start_with_staircase_transport(
+    /// Start the backend with an overridden Cordn transport (used by integration tests).
+    #[cfg(feature = "cordn")]
+    pub fn start_with_cordn_transport(
         runtime: Arc<BackgroundRuntime>,
         root: PathBuf,
         start: Start,
-        transport: umbra_staircase::runtime::TransportOverride,
+        transport: umbra_cordn::runtime::TransportOverride,
     ) -> (Self, UnboundedReceiver<Event>) {
         let (commands, receiver) = mpsc::unbounded_channel();
         let (sender, events) = mpsc::unbounded_channel();
-        let actor = runtime.spawn(chat::run_with_staircase_transport(
+        let actor = runtime.spawn(chat::run_with_cordn_transport(
             root,
             start,
             receiver,
@@ -86,27 +86,3 @@ impl Backend {
     }
 }
 
-// Without Matrix, restoring depends on this machine's saved Discord login.
-#[cfg(all(test, feature = "matrix"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn failed_restore_closes_the_event_stream_and_rejects_commands() {
-        let runtime = Arc::new(BackgroundRuntime::new().unwrap());
-        let directory = tempfile::tempdir().unwrap();
-        let (backend, mut events) =
-            Backend::start(runtime.clone(), directory.path().into(), Start::Restore);
-        runtime.block_on(async {
-            let event = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
-                .await
-                .unwrap();
-            assert!(matches!(event, Some(Event::Error(_))));
-            assert!(events.recv().await.is_none());
-        });
-        assert!(matches!(
-            backend.send(Command::Logout),
-            Err(Command::Logout)
-        ));
-    }
-}

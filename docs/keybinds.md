@@ -1,5 +1,9 @@
 # Keybinds
 
+> **Partly stale:** written for the earlier client. It still describes
+> closing to the tray, `yapfast` file names, Discord links or the Slint
+> window in places; see [open work](open-work.md#leftovers-found-and-not-fixed).
+
 Keys held together that do something in any app, as Discord's keybinds:
 push to talk, push to mute, toggling mute, deafen and the input mode. They
 work in Discord and Matrix calls alike.
@@ -16,7 +20,7 @@ as in Discord, and is watched only then.
 
 Settings → Voice & video records the push-to-talk keybind, as Discord's page
 does: it's watched beside the page's (see
-[Discord's microphone](discord/voice.md#push-to-talk) for what push to talk
+Discord's microphone for what push to talk
 sends).
 
 Recording takes the keys pressed together, up to four, and ends once they're
@@ -83,7 +87,7 @@ On Windows the hook names a key as winit does, so it matches what the window
 recorded: a key with a scan code of 0, as keyboard software and remappers
 send, takes it from its virtual key in the focused window's keyboard layout,
 and every code goes through winit's own mapping. Before this the hook missed
-such keys altogether, in other apps and in Yapfast. Windows' made-up Left
+such keys altogether, in other apps and in Umbra. Windows' made-up Left
 Ctrl that AltGr sends holds nothing.
 
 Windows may never send a key-up: the secure desktop (UAC, the lock screen)
@@ -99,7 +103,7 @@ scan code); other keys are never logged.
 
 Where none of these works, as on a wlroots desktop such as Sway, which has no
 GlobalShortcuts, the window's own key events stand in, so keybinds work while
-Yapfast is in front, and settings say so, as Discord's browser client does.
+Umbra is in front, and settings say so, as Discord's browser client does.
 The watcher runs while any keybind is set, in calls or not, and with the
 window closed to the tray: a thread blocked on the X server or in the hooks'
 message loop, or the portal's task on the network runtime. Changing a keybind

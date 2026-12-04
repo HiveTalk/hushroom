@@ -1,6 +1,6 @@
-//! Unit tests covering Yapfast's GPUI + Anthos UI presentation helpers,
+//! Unit tests covering Umbra's GPUI + Anthos UI presentation helpers,
 //! palette & theme mapping, Voice & Video device catalog, Layout serialization,
-//! and Staircase Coordinator vs 2-party DM state routing.
+//! and Cordn Coordinator vs 2-party DM state routing.
 
 use std::path::PathBuf;
 
@@ -10,14 +10,14 @@ use image::{Frame, RgbaImage};
 use umbra_core::{
     application::{Action, Application, Navigation},
     chat::{
-        ChatRoom, ChatServer, Event, Picture, Pixels, Reacts, RoomIndex, StaircaseJoinRequest,
-        StaircaseSnapshot, StaircaseWelcome,
+        ChatRoom, ChatServer, Event, Picture, Pixels, Reacts, RoomIndex, CordnJoinRequest,
+        CordnSnapshot, CordnWelcome,
     },
     network::Network,
     sounds::Sound,
-    staircase_chat,
+    cordn_chat,
     voice::Device,
-    umbra_staircase::{links, nostr::nip19::GroupRef},
+    cordn::{GroupRef, links},
 };
 
 use super::{
@@ -33,8 +33,8 @@ use super::{
 fn test_room(id: &str, name: &str, direct: bool, members: u64) -> ChatRoom {
     ChatRoom {
         id: id.to_owned(),
-        network: Network::Staircase,
-        capabilities: Network::Staircase.capabilities(),
+        network: Network::Cordn,
+        capabilities: Network::Cordn.capabilities(),
         name: name.to_owned(),
         direct,
         voice: false,
@@ -190,7 +190,7 @@ fn settings_sections_include_coordinators_relays_and_voice() {
 }
 
 #[test]
-fn layout_json_round_trip_preserves_anthos_and_yapfast_settings() {
+fn layout_json_round_trip_preserves_anthos_and_umbra_settings() {
     let mut layout = Layout::default();
     layout.theme = Some("bonfire".to_owned());
     layout.client_style = ClientStyle::Classic;
@@ -204,7 +204,7 @@ fn layout_json_round_trip_preserves_anthos_and_yapfast_settings() {
     layout.system_title_bar = Some(true);
 
     let dir = std::env::temp_dir().join(format!(
-        "yapfast-layout-test-{}",
+        "umbra-layout-test-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -227,28 +227,28 @@ fn layout_json_round_trip_preserves_anthos_and_yapfast_settings() {
 }
 
 #[test]
-fn staircase_routes_two_member_dm_vs_three_member_coordinator_channel_and_inbox() {
+fn cordn_routes_two_member_dm_vs_three_member_coordinator_channel_and_inbox() {
     let mut app = Application::default();
     let coord_pk = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff";
-    let srv_id = staircase_chat::server_id(coord_pk);
-    let dm_id = staircase_chat::room_id("aaaaaaaaaaaaaaaa");
-    let grp_id = staircase_chat::room_id("bbbbbbbbbbbbbbbb");
+    let srv_id = cordn_chat::server_id(coord_pk);
+    let dm_id = cordn_chat::room_id("aaaaaaaaaaaaaaaa");
+    let grp_id = cordn_chat::room_id("bbbbbbbbbbbbbbbb");
 
     app.apply(Event::Connected {
         user: "npub1alice".into(),
         trusted: true,
         storage: "encrypted",
     });
-    app.apply(Event::Staircase(StaircaseSnapshot {
+    app.apply(Event::Cordn(CordnSnapshot {
         pubkey_hex: "00".repeat(32),
         npub: "npub1alice".into(),
-        welcomes: vec![StaircaseWelcome {
+        welcomes: vec![CordnWelcome {
             kp_ref: "kp-1".into(),
             coordinator: coord_pk.into(),
             group_name: "Invite Chat".into(),
             ..Default::default()
         }],
-        join_requests: vec![StaircaseJoinRequest {
+        join_requests: vec![CordnJoinRequest {
             gid: "bbbbbbbbbbbbbbbb".into(),
             group_name: "Builders".into(),
             requester_pk: "ff".repeat(32),
@@ -284,7 +284,7 @@ fn staircase_routes_two_member_dm_vs_three_member_coordinator_channel_and_inbox(
     let ch_names: Vec<_> = app.state.scoped_rooms().map(|r| r.name.as_str()).collect();
     assert_eq!(ch_names, vec!["Builders"]);
 
-    let snap = app.state.staircase.as_ref().expect("staircase snapshot");
+    let snap = app.state.cordn.as_ref().expect("staircase snapshot");
     assert_eq!(snap.welcomes.len(), 1);
     assert_eq!(snap.join_requests.len(), 1);
     assert_eq!(snap.welcomes.len() + snap.join_requests.len(), 2);
@@ -311,10 +311,10 @@ fn staircase_routes_two_member_dm_vs_three_member_coordinator_channel_and_inbox(
 }
 
 #[test]
-fn staircase_invite_links_round_trip_and_lookup_resolves_prefixed_keys() {
+fn cordn_invite_links_round_trip_and_lookup_resolves_prefixed_keys() {
     let coord_pk = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff";
     let gid = "bbbbbbbbbbbbbbbb";
-    let room_key = staircase_chat::room_id(gid);
+    let room_key = cordn_chat::room_id(gid);
     let gref = GroupRef::new(
         gid,
         Some(coord_pk.to_owned()),
@@ -328,7 +328,7 @@ fn staircase_invite_links_round_trip_and_lookup_resolves_prefixed_keys() {
     assert!(code.starts_with("cordn1"));
 
     for raw in [&web_url, &code] {
-        let parsed = links::parse(raw).link.expect("valid Staircase group link");
+        let parsed = links::parse(raw).link.expect("valid Cordn group link");
         match parsed {
             links::CordnLink::Group {
                 reference,
@@ -350,7 +350,7 @@ fn staircase_invite_links_round_trip_and_lookup_resolves_prefixed_keys() {
         }
     }
 
-    let mut snap = StaircaseSnapshot::default();
+    let mut snap = CordnSnapshot::default();
     snap.group_links.insert(room_key.clone(), web_url.clone());
     assert_eq!(lookup_room_invite_link(&snap, &room_key), Some(web_url.as_str()));
     assert_eq!(
@@ -359,7 +359,7 @@ fn staircase_invite_links_round_trip_and_lookup_resolves_prefixed_keys() {
         "bare gid without staircase: entry shouldn't hit prefixed map unless fallback key exists"
     );
 
-    let mut bare_snap = StaircaseSnapshot::default();
+    let mut bare_snap = CordnSnapshot::default();
     bare_snap.group_links.insert(gid.to_owned(), code.clone());
     assert_eq!(lookup_room_invite_link(&bare_snap, &room_key), Some(code.as_str()));
 }
@@ -529,9 +529,9 @@ fn image_cache_evicts_least_recently_shown_urls_past_capacity() {
 #[test]
 fn chat_markdown_preserves_shift_enter_line_breaks_and_parses_git_blocks() {
     use super::views::chat_markdown::{
-        ChatBlock, extract_staircase_link, parse_chat_blocks,
+        ChatBlock, extract_cordn_link, parse_chat_blocks,
     };
-    use umbra_core::umbra_staircase::git::{
+    use umbra_core::git_links::{
         extract_git_links, is_unified_diff, normalize_unified_diff,
     };
 
@@ -625,7 +625,7 @@ fn chat_markdown_preserves_shift_enter_line_breaks_and_parses_git_blocks() {
     let code = links::group_code(&gref, Some("Builders"), None).unwrap();
     let backtick_body = format!("Join our group: `{code}`.");
     let (extracted, title, action) =
-        extract_staircase_link(&backtick_body).expect("backtick link should parse");
+        extract_cordn_link(&backtick_body).expect("backtick link should parse");
     assert_eq!(extracted, code);
     assert!(title.contains("Builders"));
     assert_eq!(action, "Join Group");
@@ -1138,7 +1138,7 @@ fn peer_avatar_url_resolves_across_member_account_messages_contacts_and_dm() {
     assert_eq!(url.as_deref(), Some("https://cdn.example/member.png"));
     assert!(!is_own);
 
-    // 3. Own account falls back to `account_avatar` (and `staircase.own_picture`) and ignores remote DM avatar.
+    // 3. Own account falls back to `account_avatar` (and `cordn.own_picture`) and ignores remote DM avatar.
     app.state.members = Some(Ok(Arc::new(vec![])));
     let (url, is_own) = UmbraStore::resolve_peer_avatar_url(
         &app.state,
@@ -1150,7 +1150,7 @@ fn peer_avatar_url_resolves_across_member_account_messages_contacts_and_dm() {
     assert!(is_own);
 
     app.state.account_avatar = None;
-    let mut snap = StaircaseSnapshot::default();
+    let mut snap = CordnSnapshot::default();
     snap.npub = "npub1staircase_own".into();
     snap.own_picture = Some("https://cdn.example/staircase-own.png".into());
     snap.contacts.push(Contact {
@@ -1160,7 +1160,7 @@ fn peer_avatar_url_resolves_across_member_account_messages_contacts_and_dm() {
         detail: String::new(),
         discord: false,
     });
-    app.state.staircase = Some(snap);
+    app.state.cordn = Some(std::sync::Arc::new(snap));
 
     let (url, is_own) = UmbraStore::resolve_peer_avatar_url(
         &app.state,
@@ -1172,7 +1172,7 @@ fn peer_avatar_url_resolves_across_member_account_messages_contacts_and_dm() {
     assert!(is_own);
 
     // Clear own_picture -> own account must NOT pick up DM room's remote avatar.
-    app.state.staircase.as_mut().unwrap().own_picture = None;
+    std::sync::Arc::make_mut(app.state.cordn.as_mut().unwrap()).own_picture = None;
     let (url, is_own) = UmbraStore::resolve_peer_avatar_url(
         &app.state,
         "npub1own",
@@ -1191,7 +1191,7 @@ fn peer_avatar_url_resolves_across_member_account_messages_contacts_and_dm() {
     let (url, _) = UmbraStore::resolve_peer_avatar_url(&app.state, "npub1author", None, None);
     assert_eq!(url.as_deref(), Some("https://cdn.example/msg-author.png"));
 
-    // 5. Staircase contacts fallback matches case-insensitively.
+    // 5. Cordn contacts fallback matches case-insensitively.
     let (url, _) = UmbraStore::resolve_peer_avatar_url(&app.state, "npub1contact", None, None);
     assert_eq!(url.as_deref(), Some("https://cdn.example/contact.png"));
 

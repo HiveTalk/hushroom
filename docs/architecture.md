@@ -1,34 +1,30 @@
 # Application core and client UI
 
-Umbra's Cargo workspace has six library members plus the root `umbra`
+Umbra's Cargo workspace has four library members plus the root `umbra`
 executable, all in one process. The root `umbra` package is the GPUI desktop
 shell and the command-line entry point.
 [`crates/umbra-core`](../crates/umbra-core) holds application behavior and the
-native Staircase, Matrix and Discord backends.
-[`crates/umbra-discord`](../crates/umbra-discord) holds the Discord protocol:
-login, the gateway, the HTTP API and voice. [`crates/umbra-staircase`](../crates/umbra-staircase)
-is the Staircase (Cordn) protocol: Nostr keys and relays, MLS `0x0001` groups,
+native Cordn backend. [`crates/umbra-cordn`](../crates/umbra-cordn)
+is the Cordn protocol: Nostr keys and relays, MLS `0x0001` groups,
 ContextVM RPC, Blossom media and call announcements.
 [`crates/chess-core`](../crates/chess-core) is the in-room chess engine —
 rules, session state, NIP-64 PGN and an Alpha-Beta bot — and
 [`crates/anthos-chess`](../crates/anthos-chess) its Anthos/GPUI widgets.
-[`crates/feature-union`](../crates/feature-union) holds no code; `scripts/check`
-uses it (see [building](building.md#checks)).
 
 ```mermaid
 flowchart LR
     UI[GPUI views and Anthos Kit widgets] -->|Actions| App[Application model]
     App -->|State| UI
     App -->|Effects| Store[UmbraStore event loop]
-    Store -->|Commands| Backend[Staircase, Matrix, Discord and voice backends]
+    Store -->|Commands| Backend[Cordn and voice backends]
     Backend -->|Events| Store
     Store -->|Apply events| App
 ```
 
-The default build is `desktop` + `staircase`. `matrix` and `discord` are
-optional cargo features on the root package and on `umbra-core`; a build
-without `desktop` is the headless backend — the `umbra session` commands are
-Matrix-only, and `umbra --smoke-test` checks whichever features a build has.
+The build is `desktop` + `cordn`, the two cargo features of the root
+package. Umbra once carried Matrix and Discord backends too; they were
+removed, and [what is still shaped by them](#what-matrix-and-discord-left-behind)
+is listed below.
 
 ## Where things live
 
@@ -58,37 +54,64 @@ platform integration, `protocol.rs` handles `umbra:`/`yapfast:`/`nostr:`/
 `update/` the minisign-verified self-updater, `build_info.rs` the version
 stamp.
 
-The Staircase backend is `crates/umbra-core/src/staircase_chat.rs` and
-`staircase_voice.rs`, bridging `umbra_staircase::runtime::AccountRuntime` into
+The Cordn backend is `crates/umbra-core/src/cordn_chat.rs` and
+`cordn_voice.rs`, bridging `umbra_cordn::runtime::AccountRuntime` into
 `chat`'s `Event`/`Command` with `staircase:<group_id>` room ids,
 `staircase:coord:<coordinator_pubkey>` server ids and `s:<rumor_id>` item ids.
-`crates/umbra-staircase` itself is organized by protocol layer:
+`cordn_chat.rs` holds the adapter's types and its event loop; its work is
+in `cordn_chat/` by area: `commands` (the shared `Command`s),
+`account_commands` (the ones only this network has), `snapshot`, `rooms`,
+`timeline`, `expressions` and `video`.
+`crates/umbra-cordn` itself is organized by protocol layer:
 `nostr/` (keys, Schnorr, NIP-44, NIP-19/42, relays, profiles), `mls/` (the
 `0x0001` Cordn group, mls-quartz compatible), `contextvm/` (RPC client,
 coordinator, CEP-22/41 contracts, giftwrap), `codec/` (sealed envelopes,
 IMeta, NIP-30, backups), `chat/` (kinds, mentions, polls, folders, read
-marks), `blossom/` (media), `calls/` (call announcements), plus `store.rs`
-(account persistence) and `defaults.rs` (coordinator endpoints).
+marks), `blossom/` (media), `calls/` (call announcements), `group_ref.rs` (the
+`cordn1` group reference), `links.rs` (share links), `md.rs` (multi-device
+tips and pairing), plus `store.rs` (account persistence) and `runtime.rs`
+(the account's operations, whose methods are in `runtime/` by area:
+`coordinators`, `groups`, `inbox`, `messaging`, `catch_up`, `people`,
+`multi_device` and `backup`).
 
-The Discord connection is `crates/umbra-discord`, behind the `discord`
-feature: `client.rs`/`gateway.rs`/`api.rs` for the protocol, `call_*`/`rtp`/
-`opus` for voice. `crates/umbra-core/src/discord.rs`, `discord_text/`,
-`discord_voice/`, `discord_audio.rs`, `discord_link.rs` and `discord_video.rs`
-adapt it into `chat`. The Matrix backend is `matrix_chat.rs`, `matrix_voice.rs`,
-`matrix_media.rs` and `matrix_video.rs` over the matrix-sdk crates, behind the
-`matrix` feature.
+The layers depend downwards only: `nostr/` knows nothing of the layers above
+it, and neither the store nor the protocol modules name a server. Cordn
+defines no servers of its own; a deployment supplies them, and
+`instance.rs` holds what one supplies as an `InstanceProfile`: coordinators,
+relays, media and call servers, and the web app its links open in.
+`instance::UMBRA` is the instance Umbra ships with, read through
+`instance::active()`.
 
-Media in `crates/umbra-core/src/`: `playback.rs`/`video_player.rs` video in
-the conversation view, `stream_worker.rs` runs Go Live and video playback in a
-child process (`umbra --stream-worker`) so their memory goes when they stop,
-`encode.rs`/`decode.rs` and the C/C++ in `native/` beside `src/` the codecs,
-`audio_io/` Umbra's own sound devices outside LiveKit's calls.
+```mermaid
+flowchart TB
+    Runtime["runtime/ and store.rs<br/>the account's operations and its database"]
+    Instance["instance.rs<br/>UMBRA: coordinators, relays, servers"]
+    App["Conventions shared with Staircase<br/>md, chat/folders, chat/read_marks, backup extension"]
+    Cordn["Cordn protocol<br/>mls, contextvm, codec, group_ref, links, calls"]
+    Nostr["Nostr substrate<br/>nostr/, blossom"]
+    Runtime --> Instance
+    Runtime --> App
+    Runtime --> Cordn
+    App --> Cordn
+    Cordn --> Nostr
+    App --> Nostr
+```
+
+A client doesn't depend on the protocol crate. `umbra-core` gives it
+`umbra_core::cordn` (share links, the `cordn1` group reference and the
+built-in emoji packs) and `umbra_core::git_links` (NIP-34 and forge links,
+commit headers and diffs, for the cards a message shows); everything else
+about an account goes through `chat`'s commands and events.
+
+Media in `crates/umbra-core/src/`: `video_player.rs` plays video in the
+conversation view, in process; the C/C++ in `native/` beside `src/` reads
+video files, converts pictures and opens cameras; `audio_io/` is Umbra's own
+sound devices outside LiveKit's calls.
 
 `vendor/` holds patched and vendored sources: `webrtc-sys` (see its
-`README.yapfast.md`), `davey`, `tungstenite`, `matrix-rtc-livekit`,
-`x264-src`, `ffmpeg-src`, `twemoji`, and `anthos/` — the `anthos-kit`
-component library and its crates as path dependencies. LiveKit itself comes
-from crates.io.
+`README.yapfast.md`), `twemoji`, and `anthos/` — the `anthos-kit` component
+library and its crates as path dependencies. LiveKit itself comes from
+crates.io.
 
 ## Shared application behavior
 
@@ -110,8 +133,8 @@ network's own lists. `dispatch` routes each action to a method in the module
 for its area, under
 [`application/`](../crates/umbra-core/src/application); the `mod` lines at the
 top of `application.rs` list them. For example, `compose` holds the composer,
-`aside` shows a Discord thread beside the open channel, and `places` builds
-the menus of servers, categories and channels.
+`members` the member list and what can be done to a member, and `places`
+builds the menus of servers, categories and channels.
 
 `UmbraStore::dispatch` in `src/ui/store.rs` flushes the live composer buffer
 into the draft, calls `Application::dispatch`, executes the returned effects
@@ -131,10 +154,13 @@ application can leave timelines meant for what showed before.
 message and its newest. `Command::Present` shows the newest again.
 
 Each `ChatRoom` carries its `network` and its `capabilities`, which its
-backend sets ([`network.rs`](../crates/umbra-core/src/network.rs)). The
-`Network` enum — `Staircase`, `Matrix`, `Discord` — is read from the room or
-server id's prefix (`staircase:`, the Discord prefix, otherwise Matrix), so
-the application and UI ask a room for these rather than reading its id.
+backend sets ([`network.rs`](../crates/umbra-core/src/network.rs)). `Network`
+has one variant, `Cordn`. What a room can do is a capability, not a question
+about its network: for example `room_calls` (every room has a call) and
+`call_beside_chat` (a voice room always shows its messages) are set for Cordn
+rooms and not for the offline preview's sample rooms. A Cordn room's id starts
+with `staircase:`; an id without that prefix still reaches the Cordn backend,
+which refuses it.
 
 ## How a UI change flows through the code
 
@@ -157,17 +183,13 @@ A visible change usually touches each of these steps:
    module for its area in `crates/umbra-core/src/application/`.
 5. **Backend.** An `Effect::Backend(Command)` goes through `Backend::send` to
    the chat actor in `crates/umbra-core/src/chat.rs`, which routes it to the
-   network its room id names, or to voice. Staircase lives in
-   `staircase_chat.rs`/`staircase_voice.rs`; Discord in `discord.rs`,
-   `discord_text/`, `discord_voice/`, `discord_audio.rs` and `discord_link.rs`;
-   Matrix in `matrix_chat.rs` and `matrix_voice.rs`. The Discord protocol
-   itself is in `crates/umbra-discord`, and `src/event.rs` there names the
-   gateway's events. Backend events come back through `Application::apply`.
+   network its room id names, or to voice. Cordn lives in
+   `cordn_chat.rs`/`cordn_voice.rs`. Backend events come back through
+   `Application::apply`.
 
 Umbra's own sound outside LiveKit's calls goes through
-[`audio_io.rs`](../crates/umbra-core/src/audio_io.rs): Discord voice, the input
-meter, ringing, Umbra's sounds, a watched stream's or a video's sound, and
-what other applications play for Go Live. It opens a microphone or speakers
+[`audio_io.rs`](../crates/umbra-core/src/audio_io.rs): the input meter,
+Umbra's sounds and a video's sound. It opens a microphone or speakers
 by the device id LiveKit lists, `None` being the system's default, and reads
 or writes on the caller's thread in the caller's own buffers. On Linux that's
 PulseAudio, or PipeWire's PulseAudio server; on Windows it's WASAPI in shared
@@ -187,9 +209,8 @@ the UI thread. No timer polls the network or redraws an idle window. The store
 retains one backend across navigation and cancels its event receiver before
 releasing the backend.
 
-The actor owns one session per enabled network. The voice controller leases
-the same client and encrypted store. Encryption and device trust checks remain
-authoritative in the backend. Explicit logout stops voice and sync before
+The actor owns the Cordn session, and the voice controller shares its
+runtime. Encryption stays authoritative in the backend. Explicit logout stops voice and sync before
 revoking the session; failed logout retains the account. Dropping the backend
 on the client thread cancels its work without revoking saved credentials.
 
@@ -217,8 +238,36 @@ lifecycle.
 
 ## Checks and packaging
 
-`scripts/check [--fast] [--matrix]` runs fmt, doc links, Clippy, tests, a build
-and `umbra --smoke-test` for the default features; `--matrix` adds the Matrix
-combinations. Library tests keep disposable fixtures under the workspace's
+`scripts/check [--fast]` runs fmt, doc links, Clippy, tests, a build and
+`umbra --smoke-test`. Library tests keep disposable fixtures under the workspace's
 ignored `.local` directory even though Cargo runs them from the crate
 directory. Windows runtime checks are in the [Windows guide](windows-beta.md).
+
+## What Matrix and Discord left behind
+
+The Matrix and Discord backends are gone, with their crates, features,
+commands, routes, network variants and the application modules only they
+used. What remains is smaller, and each item is its own change:
+
+- **Controls that do nothing.** They were wired for the removed networks and
+  the desktop still shows them: messaging a person with whom there is no DM
+  yet, search (its panel opens and no results come), declining a call,
+  closing a DM, mark unread and the reply's @ON / @OFF switch. The plan for
+  search, and what the others wait for, is in [open work](open-work.md).
+- **Pickers shaped for Discord.** `gifs.rs`, `stickers.rs`, `cosmetics.rs`
+  and `reactions.rs` under
+  [`application/`](../crates/umbra-core/src/application).
+- **State nothing sets.** `AppState` fields such as `account_status`,
+  `account_decoration`, `profile_effects` and `favorite_gifs`; the
+  `discord` flag on `ChatServer` and `Contact`; and branches on room and
+  message fields Cordn never sets (`forum`, `parent`, `request`, `locked`,
+  `thread`).
+- **Commands nothing sends**, though the Cordn backend would carry them out:
+  `Reactors`, `Voters`, `CopyAttachment`, `FindPeople`, `Later`.
+- **The desktop.** The incoming-call banner, and `discord:` link handling in
+  `src/protocol.rs` with the `--release-discord-links` option.
+- **Comments** in `chat.rs` and elsewhere that still describe Discord's
+  behaviour.
+- **Docs and rigs.** Six pages are marked partly stale, and packaging, nix
+  and the UI session rigs still name a `yapfast` binary; which ones, and how
+  each breaks, is in [open work](open-work.md#leftovers-found-and-not-fixed).

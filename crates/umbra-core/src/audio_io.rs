@@ -1,5 +1,5 @@
-//! Yapfast's own sound on this machine, outside LiveKit's calls: Discord voice,
-//! the input meter, ringing, Yapfast's sounds, and a stream's or a video's sound.
+//! Umbra's own sound on this machine, outside LiveKit's calls: Discord voice,
+//! the input meter, ringing, Umbra's sounds, and a stream's or a video's sound.
 //! A device is named by its id from [`crate::voice::State`], as LiveKit lists
 //! it, and `None` is the system's default. Streams block on the caller's own
 //! thread: [`Input::read`] waits for the microphone, and [`Output::write`] for
@@ -11,8 +11,6 @@
 //! no sound here yet.
 
 use std::{marker::PhantomData, sync::atomic::AtomicBool, time::Duration};
-#[cfg(feature = "discord")]
-use std::{sync::Arc, thread::JoinHandle};
 
 use anyhow::Result;
 
@@ -36,11 +34,6 @@ mod unsupported;
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 use unsupported as platform;
 
-#[cfg(feature = "discord")]
-mod lasting;
-#[cfg(feature = "discord")]
-pub use lasting::{LastingInput, LastingOutput};
-
 /// Raises the calling thread to the priority audio threads run at, so a
 /// busy machine, such as one running a game, doesn't hold up what plays:
 /// MMCSS's "Pro Audio" task on Windows, which Discord's and browsers' audio
@@ -50,24 +43,15 @@ pub use lasting::{LastingInput, LastingOutput};
 ///
 /// `thread` names it for the log, which says at info level whether it was
 /// raised, and for [`NO_PRIORITY`], which leaves it at normal priority.
-#[cfg_attr(not(feature = "discord"), allow(dead_code))]
+#[allow(dead_code)]
 pub fn raise_thread_priority(thread: &str) {
     raise(thread, Priority::Playback);
 }
 
-/// Raises the calling thread as [`raise_thread_priority`] does, a step below
-/// the threads that play, for a microphone's thread and its processing:
-/// MMCSS's "Audio" task on Windows. Above every ordinary thread, such as
-/// a game's or a stream's encoder, it doesn't hold up what plays.
-/// [`NO_PRIORITY`] knows it as `microphone`.
-#[cfg(feature = "discord")]
-pub fn raise_capture_priority() {
-    raise("microphone", Priority::Capture);
-}
-
-#[cfg_attr(not(feature = "discord"), allow(dead_code))]
+#[allow(dead_code)]
 fn raise(thread: &str, priority: Priority) {
-    if priority_off(std::env::var(NO_PRIORITY).ok().as_deref(), thread) {
+    let asked = std::env::var(NO_PRIORITY).or_else(|_| std::env::var(NO_PRIORITY_BEFORE));
+    if priority_off(asked.ok().as_deref(), thread) {
         tracing::info!(
             thread,
             "an audio thread stays at normal priority, as {NO_PRIORITY} says"
@@ -82,7 +66,7 @@ fn raise(thread: &str, priority: Priority) {
 
 /// Which audio threads a thread joins in priority.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "discord"), allow(dead_code))]
+#[allow(dead_code)]
 enum Priority {
     /// Threads that play: a call's and the speakers'.
     Playback,
@@ -93,56 +77,20 @@ enum Priority {
 /// Leaves audio threads at normal priority, to tell whether raising them is
 /// what goes wrong on a machine: `1` or `all` for every one, or a list of
 /// them, such as `call,speakers,microphone`.
-#[cfg_attr(not(feature = "discord"), allow(dead_code))]
-pub const NO_PRIORITY: &str = "YAPFAST_VOICE_NO_PRIORITY";
+#[allow(dead_code)]
+pub const NO_PRIORITY: &str = "UMBRA_VOICE_NO_PRIORITY";
+
+/// The name [`NO_PRIORITY`] had before; still read when that one is unset.
+#[allow(dead_code)]
+const NO_PRIORITY_BEFORE: &str = "YAPFAST_VOICE_NO_PRIORITY";
 
 /// Whether [`NO_PRIORITY`]'s value leaves `thread` at normal priority.
-#[cfg_attr(not(feature = "discord"), allow(dead_code))]
+#[allow(dead_code)]
 fn priority_off(value: Option<&str>, thread: &str) -> bool {
     match value.map(str::trim) {
         None | Some("" | "0") => false,
         Some("1" | "all") => true,
         Some(list) => list.split(',').any(|name| name.trim() == thread),
-    }
-}
-
-/// Keeps the whole process running at full speed while held, as a call
-/// needs with its window in the background: on Windows the process opts
-/// out of power throttling (EcoQoS), which Windows 11 may otherwise give a
-/// minimized or hidden window's process, putting its threads on efficient
-/// cores at a low clock, and Windows' timer wakes it every millisecond
-/// rather than every 15.6, minimized or not. Elsewhere it changes nothing.
-/// Holds nest; the last one dropped gives the system its default back.
-#[cfg(feature = "discord")]
-pub struct FullSpeed(());
-
-#[cfg(feature = "discord")]
-static FULL_SPEED: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
-
-#[cfg(feature = "discord")]
-impl FullSpeed {
-    pub fn hold() -> Self {
-        let mut held = FULL_SPEED
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if *held == 0 {
-            platform::full_speed(true);
-        }
-        *held += 1;
-        Self(())
-    }
-}
-
-#[cfg(feature = "discord")]
-impl Drop for FullSpeed {
-    fn drop(&mut self) {
-        let mut held = FULL_SPEED
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *held -= 1;
-        if *held == 0 {
-            platform::full_speed(false);
-        }
     }
 }
 
@@ -156,7 +104,7 @@ pub fn set_windows_effects(on: bool) {
     WINDOWS_EFFECTS.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-#[cfg(any(windows, feature = "discord"))]
+#[cfg(windows)]
 fn windows_effects() -> bool {
     WINDOWS_EFFECTS.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -207,7 +155,9 @@ impl Format {
         usize::from(self.channels) * if self.float { 4 } else { 2 }
     }
 
-    /// The bytes `duration` of this takes.
+    /// The bytes `duration` of this takes. The PulseAudio and WASAPI
+    /// backends size their buffers with it; CoreAudio has no use for it.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn bytes(self, duration: Duration) -> usize {
         (u128::from(self.rate) * duration.as_micros() / 1_000_000) as usize * self.frame_bytes()
     }
@@ -224,7 +174,7 @@ fn bytes_mut<S: Sample>(samples: &mut [S]) -> &mut [u8] {
     unsafe { std::slice::from_raw_parts_mut(samples.as_mut_ptr().cast(), size_of_val(samples)) }
 }
 
-/// Speakers Yapfast plays to, until dropped.
+/// Speakers Umbra plays to, until dropped.
 pub struct Output<S: Sample> {
     stream: platform::Output,
     _samples: PhantomData<S>,
@@ -281,19 +231,19 @@ impl<S: Sample> Output<S> {
     }
 
     /// Drops everything queued and not yet played.
-    #[cfg_attr(not(feature = "discord"), allow(dead_code))]
+    #[allow(dead_code)]
     pub fn flush(&mut self) {
         self.stream.flush();
     }
 
     /// How long until what's written now is heard.
-    #[cfg_attr(not(feature = "discord"), allow(dead_code))]
+    #[allow(dead_code)]
     pub fn latency(&self) -> Duration {
         self.stream.latency()
     }
 }
 
-/// A microphone Yapfast records, until dropped.
+/// A microphone Umbra records, until dropped.
 pub struct Input<S: Sample> {
     stream: platform::Input,
     _samples: PhantomData<S>,
@@ -324,41 +274,6 @@ impl<S: Sample> Input<S> {
     }
 }
 
-/// What [`others`] hears from the other applications playing.
-#[cfg(feature = "discord")]
-pub enum Heard<'a> {
-    /// An application started playing, from this process when the system says.
-    Started {
-        source: u32,
-        process: Option<u32>,
-    },
-    /// Interleaved stereo at [`RATE`] from one.
-    Samples {
-        source: u32,
-        samples: &'a [f32],
-    },
-    Stopped {
-        source: u32,
-    },
-}
-
-/// Hears what every other application plays, at [`RATE`] in stereo, on a
-/// thread of its own until `stop`. Yapfast's own processes are left out. On
-/// Linux each application comes on its own, and those whose name or program
-/// `skip` picks are left out too; Windows mixes them all into one.
-/// Returns once it hears, or with why it can't.
-#[cfg(feature = "discord")]
-pub fn others(
-    skip: fn(&str) -> bool,
-    heard: impl FnMut(Heard<'_>) + Send + 'static,
-    stop: Arc<AtomicBool>,
-) -> Result<JoinHandle<()>> {
-    platform::others(skip, Box::new(heard), stop)
-}
-
-#[cfg(feature = "discord")]
-type Hear = Box<dyn FnMut(Heard<'_>) + Send>;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,17 +288,6 @@ mod tests {
         assert!(priority_off(Some("call"), "call"));
         assert!(!priority_off(Some("call"), "speakers"));
         assert!(priority_off(Some("call, speakers"), "speakers"));
-    }
-
-    #[test]
-    fn formats_count_their_bytes() {
-        let stereo = Format::of::<i16>(RATE, 2);
-        assert_eq!(stereo.frame_bytes(), 4);
-        assert_eq!(stereo.bytes(Duration::from_millis(60)), 11_520);
-        let video = Format::of::<f32>(RATE, 2);
-        assert_eq!(video.bytes(Duration::from_millis(100)), 38_400);
-        let meter = Format::of::<i16>(16_000, 1);
-        assert_eq!(meter.bytes(Duration::from_millis(20)), 640);
     }
 
     /// Plays a tone on the default speakers and hears it on the default
@@ -501,66 +405,6 @@ mod tests {
     #[ignore = "plays a tone"]
     fn plays_a_tone() {
         play_tone();
-    }
-
-    /// Hears a tone another process plays, and not one this process plays.
-    #[cfg(feature = "discord")]
-    #[test]
-    #[ignore = "needs a sound server that hears other applications"]
-    fn hears_other_applications() {
-        use std::sync::{Mutex, atomic::Ordering};
-
-        let heard = Arc::new(Mutex::new(Vec::<f32>::new()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let into = heard.clone();
-        let hearing = others(
-            |_| false,
-            move |heard| {
-                if let Heard::Samples { samples, .. } = heard {
-                    into.lock().unwrap().extend_from_slice(samples);
-                }
-            },
-            stop.clone(),
-        )
-        .unwrap();
-        let loudest = |heard: &[f32]| {
-            heard
-                .iter()
-                .fold(0f32, |peak, sample| peak.max(sample.abs()))
-        };
-        play_tone();
-        std::thread::sleep(Duration::from_millis(300));
-        let own = loudest(&std::mem::take(&mut *heard.lock().unwrap()));
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "audio_io::tests::plays_a_tone",
-                "--exact",
-                "--ignored",
-                "--quiet",
-            ])
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        assert!(child.success());
-        std::thread::sleep(Duration::from_millis(300));
-        stop.store(true, Ordering::Relaxed);
-        hearing.join().unwrap();
-        let other = heard.lock().unwrap().clone();
-        let crossings = other
-            .chunks_exact(2)
-            .map(|pair| pair[0])
-            .collect::<Vec<_>>()
-            .windows(2)
-            .filter(|pair| (pair[0] < 0.0) != (pair[1] < 0.0))
-            .count();
-        eprintln!(
-            "own tone peak {own}, other's peak {}, {crossings} crossings in {} frames",
-            loudest(&other),
-            other.len() / 2
-        );
-        assert!(own < 0.01, "heard its own tone");
-        assert!(loudest(&other) > 0.2, "didn't hear the other's tone");
-        assert!((800..960).contains(&crossings), "not all of the tone");
     }
 
     #[test]

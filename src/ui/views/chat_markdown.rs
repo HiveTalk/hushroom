@@ -1,4 +1,4 @@
-//! Chat-native Markdown & Git/Developer component renderer for Yapfast (`chat_markdown.rs`):
+//! Chat-native Markdown & Git/Developer component renderer for Umbra (`chat_markdown.rs`):
 //! - Preserves single line breaks (`\n` from `Shift+Enter`) inside prose paragraphs and blockquotes
 //! - Renders headings, inline formatting (`**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[links](url)`),
 //!   clickable `||spoiler||` spans, bullet/numbered/task lists, GFM alert callouts (`> [!NOTE]`, etc.),
@@ -7,7 +7,7 @@
 //!   with `+added -removed` diff stats, file headers, and one-click Copy
 //! - Renders structured Git Commit cards (`commit <sha>`), NIP-34 / `gitworkshop.dev` & Git Forge
 //!   Repository / Issue / Pull Request / Commit / Compare cards (plus consolidated `GitWorkshopList` for >3 links),
-//!   Staircase invite cards (`cordn1...`), and Nostr note embeds.
+//!   Cordn invite cards (`cordn1...`), and Nostr note embeds.
 
 use std::{
     cell::RefCell,
@@ -29,13 +29,13 @@ use gpui::{
 };
 use umbra_core::{
     chat::{Embed, Picture},
-    umbra_staircase::{
-        codec::nip30::{BuiltInPack, Nip30},
-        git::{
-            self, GIT_CARDS_FULL, GitLinkKind, GitRef, GitStatus, ParsedCommitHeader,
-            is_unified_diff, normalize_unified_diff, parse_commit_header,
-        },
+    cordn::{
+        BuiltInPack, Nip30,
         links::{self, CordnLink},
+    },
+    git_links::{
+        self as git, GIT_CARDS_FULL, GitLinkKind, GitRef, GitStatus, ParsedCommitHeader,
+        is_unified_diff, normalize_unified_diff, parse_commit_header,
     },
 };
 
@@ -459,7 +459,7 @@ fn extract_links_cached(
         if let Some(cached) = map.get(body) {
             return cached.clone();
         }
-        let pair = (extract_staircase_link(body), git::extract_git_links(body));
+        let pair = (extract_cordn_link(body), git::extract_git_links(body));
         if map.len() > 512 {
             map.clear();
         }
@@ -470,7 +470,7 @@ fn extract_links_cached(
 
 /// Renders a full chat message body including multi-line Markdown, clickable `||spoilers||`,
 /// inline `:custom_emojis:`, shrunk inline GIFs, stickers, syntax-highlighted `CodeBlock`s,
-/// unified diffs (`+added -removed`), Git Commit / NIP-34 / Forge cards, Staircase invite cards,
+/// unified diffs (`+added -removed`), Git Commit / NIP-34 / Forge cards, Cordn invite cards,
 /// and Nostr note embeds.
 #[allow(clippy::too_many_arguments)]
 pub fn render_chat_message_content(
@@ -488,7 +488,7 @@ pub fn render_chat_message_content(
     let theme = cx.theme().clone();
     let (invite_link, git_links) = extract_links_cached(body);
 
-    // Resolve any `:shortcode:` tokens in `body` to GPU `RenderImage`s from `inline_emojis` or `StaircaseSnapshot`.
+    // Resolve any `:shortcode:` tokens in `body` to GPU `RenderImage`s from `inline_emojis` or `CordnSnapshot`.
     let mut emoji_images: HashMap<String, Arc<RenderImage>> = HashMap::new();
     let shortcodes = Nip30::extract_shortcodes(body);
     if !shortcodes.is_empty() {
@@ -497,7 +497,7 @@ pub fn render_chat_message_content(
             if let Some(pic) = inline_emojis.get(sc).or_else(|| {
                 s.app
                     .state
-                    .staircase
+                    .cordn
                     .as_ref()
                     .and_then(|snap| snap.custom_emoji_pictures.get(sc))
             }) && let Some(ri) = s.images.get_picture(pic)
@@ -635,7 +635,7 @@ pub fn render_chat_message_content(
         children.push(render_embed_card(ix, eix, emb, p));
     }
 
-    // Staircase Invite Card (`cordn1...`, `https://staircase.chat/...`, `https://cordn.net/...`)
+    // Cordn Invite Card (`cordn1...`, `https://staircase.chat/...`, `https://cordn.net/...`)
     if let Some((link, card_title, action_label)) = invite_link {
         let st_join = store.clone();
         let link_copy = link.clone();
@@ -661,7 +661,7 @@ pub fn render_chat_message_content(
                                     .icon(Lucide::ArrowRight)
                                     .on_click(move |_, _, cx| {
                                         st_join.update(cx, |s, cx| {
-                                            s.open_staircase_link(&link, cx);
+                                            s.open_cordn_link(&link, cx);
                                         });
                                     }),
                                 )
@@ -1815,41 +1815,41 @@ fn render_list_block(
     list.into_any_element()
 }
 
-/// Extracts an embedded Staircase invite link (`cordn1...`, `https://staircase.chat/...`, `https://cordn.net/...`),
+/// Extracts an embedded Cordn invite link (`cordn1...`, `https://staircase.chat/...`, `https://cordn.net/...`),
 /// including links wrapped in backticks or sentence punctuation.
-pub fn extract_staircase_link(body: &str) -> Option<(String, String, &'static str)> {
+pub fn extract_cordn_link(body: &str) -> Option<(String, String, &'static str)> {
     for token in body.split_whitespace() {
         let clean = git::trim_token(token);
         let lower = clean.to_ascii_lowercase();
-        let looks_like_staircase = lower.starts_with("cordn1")
-            || lower.starts_with("cordn:")
+        let looks_like_cordn = lower.starts_with("cordn1")
+            || lower.starts_with("staircase:")
             || lower.starts_with("nostr:cordn1")
             || lower.starts_with("https://staircase.chat/")
             || lower.starts_with("https://www.staircase.chat/")
             || lower.starts_with("https://cordn.net/")
             || lower.starts_with("https://www.cordn.net/")
             || lower.starts_with("https://cordn.relay.tools/");
-        if !looks_like_staircase {
+        if !looks_like_cordn {
             continue;
         }
         if let Some(parsed) = links::parse(clean).link {
             let (title, action) = match parsed {
                 CordnLink::Group { metadata, .. } => {
                     let title = match metadata.and_then(|m| m.name).filter(|n| !n.is_empty()) {
-                        Some(name) => format!("Staircase Group Invite · #{name}"),
-                        None => "Staircase Group Invite".to_owned(),
+                        Some(name) => format!("Cordn Group Invite · #{name}"),
+                        None => "Cordn Group Invite".to_owned(),
                     };
                     (title, "Join Group")
                 }
                 CordnLink::Coordinator { label, .. } => {
                     let title = match label.filter(|l| !l.is_empty()) {
-                        Some(l) => format!("Staircase Coordinator Invite · {l}"),
-                        None => "Staircase Coordinator Invite".to_owned(),
+                        Some(l) => format!("Cordn Coordinator Invite · {l}"),
+                        None => "Cordn Coordinator Invite".to_owned(),
                     };
                     (title, "Add Coordinator")
                 }
-                CordnLink::Profile { .. } => ("Staircase Profile Invite".to_owned(), "Start DM"),
-                _ => ("Staircase Link".to_owned(), "Open Link"),
+                CordnLink::Profile { .. } => ("Cordn Profile Invite".to_owned(), "Start DM"),
+                _ => ("Cordn Link".to_owned(), "Open Link"),
             };
             return Some((clean.to_owned(), title, action));
         }

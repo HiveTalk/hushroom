@@ -11,7 +11,7 @@
 //!   filesystem. The running copy keeps working from the file it has open.
 //! - **Windows' installer** put the program in a folder with its uninstaller
 //!   beside it. The release's installer is downloaded to the temporary folder
-//!   and checked; after Yapfast has quit, a hidden `cmd` runs it silently,
+//!   and checked; after Umbra has quit, a hidden `cmd` runs it silently,
 //!   waits, and starts the program again, as a silent Inno Setup run starts
 //!   nothing itself.
 //!
@@ -564,7 +564,7 @@ pub fn windows_command(
     ))
 }
 
-/// Runs the installer once Yapfast has quit, then starts the program again.
+/// Runs the installer once Umbra has quit, then starts the program again.
 /// The caller returns right after, so the files can be replaced.
 #[cfg(windows)]
 pub fn run_installer(installer: &Path, program: &Path, arguments: &[String]) -> Result<(), String> {

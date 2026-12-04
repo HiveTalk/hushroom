@@ -31,7 +31,7 @@ use crate::ui::{
 };
 
 gpui::actions!(
-    yapfast_composer,
+    umbra_composer,
     [
         ComposerSubmit,
         ComposerNewline,
@@ -73,8 +73,8 @@ enum ColonCandidate {
     },
 }
 
-/// Registers higher-precedence keybindings for the multiline chat composer (`YapfastChatComposer > AnthosInput`)
-/// and inline message editor (`YapfastEditInput > AnthosInput`) so bare `Enter` submits while `Shift+Enter`
+/// Registers higher-precedence keybindings for the multiline chat composer (`UmbraChatComposer > AnthosInput`)
+/// and inline message editor (`UmbraEditInput > AnthosInput`) so bare `Enter` submits while `Shift+Enter`
 /// inserts a newline (`\n`).
 pub fn ensure_composer_keybindings(cx: &mut App) {
     ensure_input_keybindings(cx);
@@ -87,53 +87,53 @@ pub fn ensure_composer_keybindings(cx: &mut App) {
         KeyBinding::new(
             "enter",
             ComposerSubmit,
-            Some("YapfastChatComposer > AnthosInput"),
+            Some("UmbraChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "shift-enter",
             ComposerNewline,
-            Some("YapfastChatComposer > AnthosInput"),
+            Some("UmbraChatComposer > AnthosInput"),
         ),
-        KeyBinding::new("up", ComposerUp, Some("YapfastChatComposer > AnthosInput")),
+        KeyBinding::new("up", ComposerUp, Some("UmbraChatComposer > AnthosInput")),
         KeyBinding::new(
             "down",
             ComposerDown,
-            Some("YapfastChatComposer > AnthosInput"),
+            Some("UmbraChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "tab",
             ComposerTab,
-            Some("YapfastChatComposer > AnthosInput"),
+            Some("UmbraChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "ctrl-v",
             ComposerPaste,
-            Some("YapfastChatComposer > AnthosInput"),
+            Some("UmbraChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "cmd-v",
             ComposerPaste,
-            Some("YapfastChatComposer > AnthosInput"),
+            Some("UmbraChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "escape",
             ComposerEscape,
-            Some("YapfastChatComposer > AnthosInput"),
+            Some("UmbraChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "enter",
             ComposerSubmit,
-            Some("YapfastEditInput > AnthosInput"),
+            Some("UmbraEditInput > AnthosInput"),
         ),
         KeyBinding::new(
             "shift-enter",
             ComposerNewline,
-            Some("YapfastEditInput > AnthosInput"),
+            Some("UmbraEditInput > AnthosInput"),
         ),
         KeyBinding::new(
             "escape",
             ComposerEscape,
-            Some("YapfastEditInput > AnthosInput"),
+            Some("UmbraEditInput > AnthosInput"),
         ),
     ]);
 }
@@ -550,7 +550,7 @@ pub fn render_composer(
                                 })
                                 .on_click(move |_, _, cx| {
                                     st_ping.update(cx, |s, cx| {
-                                        s.dispatch(Action::ToggleReplyPing { aside: false }, cx);
+                                        s.dispatch(Action::ToggleReplyPing, cx);
                                     });
                                 }),
                         )
@@ -992,19 +992,9 @@ pub fn render_composer(
                         cx.stop_propagation();
                         store_thread.update(cx, |s, cx| {
                             s.composer_plus_open = false;
-                            if s.app.state.discord_online {
-                                s.dispatch(
-                                    Action::NewThread {
-                                        message: None,
-                                        from: umbra_core::application::ThreadFrom::PlusButton,
-                                    },
-                                    cx,
-                                );
-                            } else {
-                                s.insert_composer_snippet("### 🧵 Thread: \n", 1, cx);
-                                let fh = s.composer_input.read(cx).focus_handle.clone();
-                                window.focus(&fh, cx);
-                            }
+                            s.insert_composer_snippet("### 🧵 Thread: \n", 1, cx);
+                            let fh = s.composer_input.read(cx).focus_handle.clone();
+                            window.focus(&fh, cx);
                         });
                     }),
             )
@@ -1234,7 +1224,7 @@ pub fn render_composer(
                         .child(
                             div()
                                 .id("composer-text-wrap")
-                                .key_context("YapfastChatComposer")
+                                .key_context("UmbraChatComposer")
                                 .role(Role::TextInput)
                                 .flex_1()
                                 .min_w_0()
@@ -1612,13 +1602,13 @@ fn build_expression_picker_popover(
         .trim_matches(':')
         .to_ascii_lowercase();
 
-    // Collect custom emojis, stickers, and user GIFs from StaircaseSnapshot
+    // Collect custom emojis, stickers, and user GIFs from CordnSnapshot
     let (custom_emojis, sticker_items, user_gifs, frequent_list, selected_room_id) = {
         let s = store.read(cx);
         let mut custom = Vec::new();
         let mut stickers = Vec::new();
         let mut gifs = Vec::new();
-        if let Some(ref snap) = s.app.state.staircase {
+        if let Some(ref snap) = s.app.state.cordn {
             for pack in &snap.emoji_packs {
                 let is_sticker = pack.is_sticker_pack();
                 for em in &pack.emoji {
@@ -1862,8 +1852,8 @@ fn build_expression_picker_popover(
                                 st_save_custom.update(cx, |s, cx| {
                                     s.add_custom_emoji_open = false;
                                     if is_gif_tab || url.to_ascii_lowercase().contains(".gif") {
-                                        s.staircase_cmd(
-                                            chat::StaircaseCommand::AddUserGif {
+                                        s.cordn_cmd(
+                                            chat::CordnCommand::AddUserGif {
                                                 shortcode: sc_final.clone(),
                                                 title: sc_final.clone(),
                                                 url,
@@ -1871,8 +1861,8 @@ fn build_expression_picker_popover(
                                             cx,
                                         );
                                     } else {
-                                        s.staircase_cmd(
-                                            chat::StaircaseCommand::AddCustomEmoji {
+                                        s.cordn_cmd(
+                                            chat::CordnCommand::AddCustomEmoji {
                                                 shortcode: sc_final.clone(),
                                                 url,
                                             },
@@ -2487,8 +2477,8 @@ fn build_expression_picker_popover(
                                                                     } else if let Some(ref rid) =
                                                                         room_click
                                                                     {
-                                                                        s.staircase_cmd(
-                                                                            chat::StaircaseCommand::SendInlineGif {
+                                                                        s.cordn_cmd(
+                                                                            chat::CordnCommand::SendInlineGif {
                                                                                 room: rid.clone(),
                                                                                 shortcode: sc_click.clone(),
                                                                                 url: url_click.clone(),
@@ -2635,9 +2625,9 @@ fn build_colon_candidates(
     let mut out = Vec::new();
     let mut seen_sc = std::collections::HashSet::new();
 
-    // 1. Collect custom emojis, stickers, and user GIFs from StaircaseSnapshot
+    // 1. Collect custom emojis, stickers, and user GIFs from CordnSnapshot
     let mut custom_pool: Vec<(String, Option<Arc<RenderImage>>, &'static str)> = Vec::new();
-    if let Some(ref snap) = store.app.state.staircase {
+    if let Some(ref snap) = store.app.state.cordn {
         for pack in &snap.emoji_packs {
             let label = if pack.is_sticker_pack() {
                 "Sticker"

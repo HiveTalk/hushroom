@@ -1,6 +1,6 @@
 // Matrix sync's encrypted-event futures exceed rustc's default trait depth.
 #![recursion_limit = "256"]
-// Opened from Explorer, Yapfast opens no console window beside its own; see
+// Opened from Explorer, Umbra opens no console window beside its own; see
 // `has_console`.
 #![cfg_attr(all(windows, feature = "desktop"), windows_subsystem = "windows")]
 
@@ -39,13 +39,11 @@ mod update;
 
 use anyhow::{Context, Result, bail};
 use umbra_core::{cli, logging, runtime::BackgroundRuntime};
-#[cfg(feature = "matrix")]
-use umbra_core::{experiment, voice_demo};
 
 /// glibc maps a block of 128 KiB or more on its own and unmaps it when freed,
 /// but each such free raises that threshold to the block's size, up to 32 MiB:
 /// after the first decoded picture, every later one stayed in the heap. With a
-/// fixed threshold and glibc's own count of arenas, Yapfast held 9.3 MiB less in
+/// fixed threshold and glibc's own count of arenas, Umbra held 9.3 MiB less in
 /// a call than with two arenas, and 5.1 MiB less after it; see
 /// docs/measurements/README.md. The environment's own setting wins.
 fn fix_mmap_threshold() {
@@ -58,33 +56,22 @@ fn fix_mmap_threshold() {
         unsafe extern "C" {
             fn mallopt(parameter: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
         }
-        // SAFETY: this runs first in main, before Yapfast starts any other thread.
+        // SAFETY: this runs first in main, before Umbra starts any other thread.
         unsafe { mallopt(M_MMAP_THRESHOLD, 128 * 1024) };
     }
 }
 
 fn main() -> Result<()> {
     fix_mmap_threshold();
-    // A stream worker starts nothing else: no UI, runtime or TLS.
-    #[cfg(feature = "discord")]
-    if std::env::args().nth(1).as_deref() == Some(umbra_core::stream_worker::ARGUMENT) {
-        logging::init_to_stderr();
-        return umbra_core::stream_worker::run();
-    }
     let mut arguments: Vec<_> = std::env::args().skip(1).collect();
     // First, so nothing a desktop handed over with the link is read as an option.
     let handed = handed_link(&mut arguments);
     let renderer = renderer_argument(&mut arguments)?;
     let background = flag_argument(&mut arguments, "--background");
     let mut links: Vec<String> = handed.clone().ok().flatten().into_iter().collect();
-    if !arguments
-        .first()
-        .is_some_and(|argument| argument == "session")
-    {
-        links.extend(link_arguments(&mut arguments));
-    }
+    links.extend(link_arguments(&mut arguments));
     if links.len() > 1 {
-        bail!("specify one Discord link");
+        bail!("specify one link");
     }
 
     let gui_session = !is_cli_subcommand(&arguments);
@@ -110,20 +97,13 @@ fn main() -> Result<()> {
     let open_link = links.pop().and_then(|link| {
         let written = written_link(&link);
         if written.is_none() {
-            tracing::info!("Yapfast has no place for the link it was handed; starting without it");
+            tracing::info!("Umbra has no place for the link it was handed; starting without it");
         }
         written
     });
     umbra_core::init_tls()?;
 
     let runtime = BackgroundRuntime::new().context("could not start background workers")?;
-    #[cfg(feature = "matrix")]
-    if arguments
-        .first()
-        .is_some_and(|argument| argument == "session")
-    {
-        return runtime.block_on(cli::session(&arguments[1..]));
-    }
     let start = Start {
         renderer,
         background,
@@ -147,49 +127,25 @@ fn main() -> Result<()> {
         [argument] if argument == "--smoke-test" => {
             runtime.block_on(runtime.spawn(umbra_core::check_build()))?;
             println!(
-                "Umbra {}: Tokio{}{}{}{} build check passed.",
+                "Umbra {}: Tokio{} build check passed.",
                 env!("CARGO_PKG_VERSION"),
-                if cfg!(feature = "staircase") {
-                    ", Staircase (Cordn MLS)"
-                } else {
-                    ""
-                },
-                if cfg!(feature = "matrix") || cfg!(feature = "discord") {
-                    ", LiveKit"
-                } else {
-                    ""
-                },
-                if cfg!(feature = "matrix") {
-                    ", Matrix SDK, MatrixRTC"
-                } else {
-                    ""
-                },
-                if cfg!(feature = "discord") {
-                    ", Discord voice"
+                // Cordn brings LiveKit with it, for calls.
+                if cfg!(feature = "cordn") {
+                    ", Cordn (MLS), LiveKit"
                 } else {
                     ""
                 },
             );
             Ok(())
         }
-        #[cfg(feature = "matrix")]
-        [argument] if argument == "--voice-demo" => {
-            runtime.block_on(voice_demo::provision()).map(|_| ())
-        }
         [argument] if argument == "--audio-devices" => cli::audio_devices(),
-        #[cfg(feature = "matrix")]
-        [argument] if argument == "--call-experiment" => runtime.block_on(experiment::run()),
-        #[cfg(feature = "matrix")]
-        [argument, resume, path] if argument == "--call-experiment" && resume == "--resume" => {
-            runtime.block_on(experiment::resume(path.into()))
-        }
         [argument] if argument == "--version" || argument == "-V" => {
             println!("{}", build_info::current().summary());
             Ok(())
         }
         [argument] if argument == "--help" || argument == "-h" => {
             println!(
-                "Usage: umbra [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [LINK]\n       umbra [--smoke-test | --version | --help | --release-discord-links]\n       umbra --call-experiment [--resume PATH]\n       umbra [--voice-demo | --audio-devices]\n       umbra session login --homeserver URL --user USER --password-stdin [--data-dir PATH]\n       umbra session status [--data-dir PATH]\n       umbra session recover --key-stdin [--data-dir PATH]\n       umbra session logout [--data-dir PATH]\n\nWithout arguments, opens Umbra and restores a saved session.\n--background starts in the system tray with a saved session, as starting at sign-in does.\nLINK opens a Staircase (cordn1 / staircase.chat / nostr:) or Discord link in Umbra.\n--release-discord-links gives discord:// links back to the app that had them, as uninstalling does.\n--preview opens local sample conversations without connecting to the network.\n--smoke-test checks the linked stack without signing in or opening audio devices.\n--version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n--audio-devices lists native audio devices and cameras without recording."
+                "Usage: umbra [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [LINK]\n       umbra [--smoke-test | --audio-devices | --version | --help]\n\nWithout arguments, opens Umbra and signs in to the identity saved on this device.\n--background is what starting at sign-in passes: if Umbra already runs, nothing more happens.\nLINK opens a Cordn link (cordn1..., nostr:, https://cordn.net/ or https://staircase.chat/) in Umbra.\n--preview opens local sample conversations without connecting to the network.\n--smoke-test checks the linked stack without signing in or opening audio devices.\n--version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n--audio-devices lists native audio devices and cameras without recording."
             );
             Ok(())
         }
@@ -204,15 +160,12 @@ fn is_cli_subcommand(arguments: &[String]) -> bool {
     };
     matches!(
         first,
-        "session"
-            | "--help"
+        "--help"
             | "-h"
             | "--version"
             | "-V"
             | "--smoke-test"
             | "--audio-devices"
-            | "--voice-demo"
-            | "--call-experiment"
             | "--release-discord-links"
     )
 }
@@ -247,7 +200,7 @@ fn install_panic_logging_hook() {
     }));
 }
 
-/// Whether Yapfast's output reaches someone: a file or pipe it was given, or
+/// Whether Umbra's output reaches someone: a file or pipe it was given, or
 /// the console it was started from, which it joins. A Windows program
 /// without a console of its own gets neither when opened from Explorer.
 #[cfg(all(windows, feature = "desktop"))]
@@ -256,7 +209,7 @@ fn has_console() -> bool {
         Foundation::INVALID_HANDLE_VALUE,
         System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE},
     };
-    // SAFETY: neither call takes a pointer; Yapfast's other threads haven't started.
+    // SAFETY: neither call takes a pointer; Umbra's other threads haven't started.
     unsafe {
         let output = GetStdHandle(STD_OUTPUT_HANDLE);
         (!output.is_null() && output != INVALID_HANDLE_VALUE)
@@ -264,7 +217,7 @@ fn has_console() -> bool {
     }
 }
 
-/// The folder Yapfast keeps its files in, which holds the log without a console.
+/// The folder Umbra keeps its files in, which holds the log without a console.
 #[cfg(all(windows, feature = "desktop"))]
 fn data_directory(arguments: &[String]) -> Option<std::path::PathBuf> {
     match arguments
@@ -280,7 +233,7 @@ fn data_directory(arguments: &[String]) -> Option<std::path::PathBuf> {
 #[cfg(feature = "desktop")]
 const GPU_FALLBACK_REASON: &str = "UMBRA_GPU_FALLBACK_REASON";
 
-/// How Yapfast starts its window, besides its folder and the preview.
+/// How Umbra starts its window, besides its folder and the preview.
 #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 struct Start<'a> {
     renderer: Option<&'static str>,
@@ -304,8 +257,6 @@ fn launch(
         _ => graphics::Renderer::Software,
     });
     let fallback = std::env::var(GPU_FALLBACK_REASON).ok();
-    #[cfg(feature = "discord")]
-    umbra_core::keep_discord_files(&root);
     match ui::run(
         runtime,
         root,
@@ -352,7 +303,7 @@ fn finish_update(prepared: update::install::Prepared, arguments: &[String]) -> R
 /// so a restart follows the setting, nor `--background`: the window shows.
 #[cfg(feature = "desktop")]
 fn relaunch(arguments: &[String], gpu_failure: Option<&str>, link: Option<&str>) -> Result<()> {
-    let program = std::env::current_exe().context("could not find Yapfast to restart it")?;
+    let program = std::env::current_exe().context("could not find Umbra to restart it")?;
     relaunch_program(&program, arguments, gpu_failure, link)
 }
 
@@ -380,13 +331,13 @@ fn relaunch_program(
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        Err(command.exec()).context("could not restart Yapfast")
+        Err(command.exec()).context("could not restart Umbra")
     }
     #[cfg(not(unix))]
     {
         // Waiting for the replacement would keep this process and its stopped
         // window alive until the new client closes.
-        command.spawn().context("could not restart Yapfast")?;
+        command.spawn().context("could not restart Umbra")?;
         std::process::exit(0);
     }
 }
@@ -405,7 +356,7 @@ fn flag_argument(arguments: &mut Vec<String>, flag: &str) -> bool {
     arguments.len() != before
 }
 
-/// Comes before the link a desktop hands Yapfast, as its registrations
+/// Comes before the link a desktop hands Umbra, as its registrations
 /// write it: `yapfast --open-link LINK`.
 const OPEN_LINK: &str = "--open-link";
 
@@ -433,7 +384,7 @@ fn handed_link(arguments: &mut Vec<String>) -> Result<Option<String>, usize> {
 
 /// Links given as arguments, taking them out of `arguments`: anything
 /// under `discord:`, `yapfast:`, or `nostr:`, bare `cordn1...` links,
-/// and Staircase or Discord web links that it has.
+/// and Cordn or Discord web links that it has.
 fn link_arguments(arguments: &mut Vec<String>) -> Vec<String> {
     arguments
         .extract_if(.., |argument| {
@@ -448,7 +399,7 @@ fn link_arguments(arguments: &mut Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// A link as one word, when it names a place this Yapfast can open.
+/// A link as one word, when it names a place this Umbra can open.
 fn written_link(link: &str) -> Option<String> {
     if link.starts_with("cordn1")
         || link.starts_with("nostr:")
@@ -457,9 +408,6 @@ fn written_link(link: &str) -> Option<String> {
     {
         return Some(link.to_owned());
     }
-    #[cfg(all(feature = "desktop", feature = "discord"))]
-    return umbra_core::discord::discord_link(link);
-    #[cfg(not(all(feature = "desktop", feature = "discord")))]
     {
         None
     }
@@ -538,16 +486,4 @@ mod tests {
         assert_eq!(arguments, ["session", "status"]);
     }
 
-    #[cfg(all(feature = "desktop", feature = "discord"))]
-    #[test]
-    fn a_discord_web_link_is_taken_out_and_written_as_one_word() {
-        let mut arguments = strings(&["https://discord.com/channels/10/11?a b"]);
-        let links = link_arguments(&mut arguments);
-        assert!(arguments.is_empty());
-        assert_eq!(
-            written_link(&links[0]).as_deref(),
-            Some("https://discord.com/channels/10/11?a%20b")
-        );
-        assert_eq!(written_link("discord://-/settings/account"), None);
-    }
 }

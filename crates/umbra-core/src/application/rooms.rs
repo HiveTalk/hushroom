@@ -1,7 +1,6 @@
 //! Moving between servers, DMs and rooms, and starting DMs.
 
 use super::*;
-use crate::chat::Muting;
 
 /// What a conversation's or server's menu offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,134 +11,74 @@ pub enum MenuChoice {
     OpenChat,
     /// The other person's profile, in a one-to-one DM.
     Profile,
-    /// Open the DM with someone, starting it if need be.
+    /// Open the DM with someone.
     Message,
-    /// Send someone a Discord friend request, accept theirs, or cancel
-    /// this account's.
-    AddFriend,
-    AcceptFriend,
-    CancelFriendRequest,
     /// Keep a DM at the top of the DM list on this device, or stop.
     Pin,
     Unpin,
     /// Start a DM's call, or join the one going on.
     Call,
-    /// Write this account's note on a Discord DM's other person, or the
-    /// nickname it gives them as a friend.
-    AddNote,
-    AddNickname,
-    EditNickname,
-    /// Close a one-to-one Discord DM.
-    CloseDm,
-    /// Leave a Discord group DM, asking first.
+    /// Leave a group, asking first.
     LeaveGroup,
-    /// Send someone an invite to one of this account's Discord servers, in
-    /// a submenu of them; see `places.rs`.
-    InviteToServer,
-    Unfriend,
-    Ignore,
-    Unignore,
-    Block,
-    Unblock,
-    /// Mute a Discord DM for one of [`MUTE_TIMES`], or unmute it.
-    Mute,
-    Unmute,
-    /// Run an app's user command on them, from a submenu of those the open
-    /// room's command index offers; see `commands.rs`.
-    Apps,
     /// Copy a link to it that its network's apps open.
     CopyLink,
     /// Copy its id as its network knows it.
     CopyId,
-    // A Discord server member's; see `members.rs`.
-    /// Mention them in the open channel's composer.
-    Mention,
-    /// Change their nickname in the server, or this account's own.
-    ServerNickname,
-    /// Give them roles or take them away, in a submenu of the server's.
-    Roles,
-    Timeout,
-    RemoveTimeout,
+    /// Remove a member from the group, for its admin.
     Kick,
-    Ban,
-    /// Give the server to them, from Members in its settings.
-    TransferOwnership,
-    // A member's in a voice channel, as its menu there offers them.
-    /// Mute someone for this account alone, as a box to tick.
-    LocalMute,
-    /// Mute the soundboard sounds someone plays, for this account alone,
-    /// as a box to tick.
-    SoundboardMute,
-    /// This account's own mute and deafen in the call it's in here.
-    SelfMute,
-    SelfDeafen,
-    /// Move them to another voice channel, in a submenu of those.
-    MoveTo,
-    /// Mute or deafen them for everyone, as boxes to tick, or take them
-    /// out of voice.
-    ServerMute,
-    ServerDeafen,
-    Disconnect,
-    // A Discord server channel's or category's notifications: muting it for
-    // one of [`MUTE_TIMES`], or unmuting it, and which of its messages notify.
-    ChannelMute,
-    ChannelNotifications,
-    // A Discord server's, category's and channel's own; see `places`.
-    /// Mute a Discord server for one of [`MUTE_TIMES`], or unmute it.
-    MuteServer,
-    UnmuteServer,
-    /// A Discord server's notification level and its switches, in a submenu.
-    ServerNotifications,
-    /// A box to tick that keeps a Discord server's muted channels out of
-    /// its channel list.
-    HideMuted,
-    /// Make an invite link to a Discord server or channel.
+    /// Make an invite link to a channel.
     Invite,
-    /// Pin a Discord server's channel to the top of its channel list, for
-    /// this account wherever it signs in, or unpin it.
-    PinChannel,
-    UnpinChannel,
-    /// Add a Discord server's channel or category to its channel list, or
-    /// remove it, while the list shows only those this account follows;
-    /// or stop following the category a channel is followed through.
-    AddToChannelList,
-    RemoveFromChannelList,
-    UnfollowCategory,
-    /// Show every channel of a Discord server, or only those this account
-    /// follows; a checkbox.
-    ShowAllChannels,
-    /// Make a channel in a Discord server, or one like a channel in its
-    /// category; make a category.
+    /// Make a channel in a server, or one like a channel in its category;
+    /// make a category.
     CreateChannel,
     CreateCategory,
-    /// Change a Discord channel or category, copy a channel, or delete one.
+    /// Change a channel or category, copy a channel, or delete one.
     EditChannel,
     DuplicateChannel,
     DeleteChannel,
-    /// Leave a Discord server this account doesn't own.
-    LeaveServer,
-    /// Join a Discord thread this account isn't in, or leave one it is.
-    JoinThread,
-    LeaveThread,
-    /// Change this account's nickname in a Discord server, through a
-    /// member's nickname dialog.
-    EditServerProfile,
-    /// Open a Discord server's settings, to the pages this account may
-    /// change.
+    /// Open a server's settings.
     ServerSettings,
 }
 
-/// How long [`MenuChoice::Mute`] mutes for, as Discord's client offers.
-pub const MUTE_TIMES: [Muting; 6] = [
-    Muting::Minutes(15),
-    Muting::Minutes(60),
-    Muting::Minutes(3 * 60),
-    Muting::Minutes(8 * 60),
-    Muting::Minutes(24 * 60),
-    Muting::Always,
-];
-
 impl AppState {
+    /// Whether a room's timeline is on screen: it's the selected one.
+    pub fn shows_room(&self, room: &str) -> bool {
+        self.selected.as_deref() == Some(room)
+    }
+
+    /// Whether this account can write in a room on screen, once its
+    /// timeline came.
+    pub fn can_write_in(&self, room: &str) -> bool {
+        !self.busy
+            && self.shows_room(room)
+            && self.room_ready
+            && self
+                .rooms
+                .iter()
+                .find(|listed| listed.id == room)
+                .is_some_and(|listed| self.writable(listed))
+    }
+
+    /// What reacting this account may do in a room on screen, once its
+    /// timeline came, as [`Self::can_write_in`] asks of writing.
+    pub fn reacts_in(&self, room: &str) -> Reacts {
+        let ready = self.shows_room(room) && self.room_ready;
+        match self.rooms.iter().find(|listed| listed.id == room) {
+            Some(listed) if ready && !self.busy => self.reactable(listed),
+            _ => Reacts::None,
+        }
+    }
+
+    /// Whether the composer of a room on screen can send what it holds.
+    pub fn can_send_in(&self, room: &str) -> bool {
+        let draft = self.drafts.get(room).map_or("", String::as_str);
+        let staged = self
+            .staged
+            .get(room)
+            .is_some_and(|staged| !staged.is_empty());
+        self.can_write_in(room) && !self.sending.contains(room) && (!draft.trim().is_empty() || staged)
+    }
+
     /// What the menu of a listed server or conversation offers, in order;
     /// nothing for one that isn't listed.
     pub fn menu_choices(&self, id: &str) -> Vec<MenuChoice> {
@@ -148,42 +87,30 @@ impl AppState {
         } else if self.is_folder(id) {
             self.folder_choices(id)
         } else if self.is_category(id) {
-            self.notification_choices()
+            // A category's heading has no menu of its own.
+            vec![]
         } else {
             self.room_choices(id)
         }
     }
 
-    /// Whether an id names a category of a listed Discord server: a room id
-    /// in the server that names none of its rooms. Only a category's heading
-    /// asks for a menu by one.
+    /// Whether an id names a category of a server's channels. Only a
+    /// category's heading asks for a menu by one.
     pub fn is_category(&self, id: &str) -> bool {
-        #[cfg(feature = "staircase")]
-        if crate::staircase_chat::parse_folder(id).is_some() {
-            return true;
+        #[cfg(feature = "cordn")]
+        {
+            crate::cordn_chat::parse_folder(id).is_some()
         }
-        discord::parse_room(id).is_some_and(|(guild, _)| {
-            guild != discord::DM_GUILD
-                && self
-                    .servers
-                    .iter()
-                    .any(|server| discord::parse_server(&server.id) == Some(guild))
-                && !self.rooms.iter().any(|room| room.id == id)
-        })
+        #[cfg(not(feature = "cordn"))]
+        {
+            let _ = id;
+            false
+        }
     }
 
-    /// A Discord server channel's or category's notification choices.
-    fn notification_choices(&self) -> Vec<MenuChoice> {
-        if self.preview || self.discord_user.is_none() {
-            return vec![];
-        }
-        vec![MenuChoice::ChannelMute, MenuChoice::ChannelNotifications]
-    }
-
-    /// What someone's menu offers, by Discord user id or Matrix ID: their
-    /// profile when Yapfast knows them, a DM, Discord friendship and
-    /// blocking, never for this account; in their DM, what the DM's menu
-    /// offers.
+    /// What someone's menu offers, by their user id: their profile when
+    /// Umbra knows them and a DM, never for this account; in their DM, what
+    /// the DM's menu offers.
     pub fn person_choices(&self, user: &str) -> Vec<MenuChoice> {
         // In their own DM, someone's menu is the DM's, less what's about it
         // as a conversation in the list; its ID is theirs.
@@ -195,35 +122,14 @@ impl AppState {
             choices.retain(|choice| !matches!(choice, MenuChoice::MarkRead | MenuChoice::CopyLink));
             return choices;
         }
-        let me =
-            self.discord_user.as_deref() == Some(user) || self.account.as_deref() == Some(user);
+        let me = self.account.as_deref() == Some(user);
         let mut choices = vec![];
-        // A profile comes from a conversation: the open one, or a friend's DM.
-        let listed = self.selected_room().is_some() && self.person(user).is_some();
-        let friend = self.friends.iter().any(|friend| friend.id == user)
-            && (self.selected.is_some() || self.dm_with(user).is_some());
-        if listed || friend {
+        // A profile comes from the open conversation.
+        if self.selected_room().is_some() && self.person(user).is_some() {
             choices.push(MenuChoice::Profile);
         }
         if !me && self.can_message(user) {
             choices.push(MenuChoice::Message);
-        }
-        // Matrix IDs start with `@`; Discord user ids are numbers.
-        if !me && !self.preview && !user.starts_with('@') && self.discord_user.is_some() {
-            let blocked = self.is_blocked(user);
-            match self.relation(user) {
-                // Discord takes no request to someone blocked.
-                Relation::Stranger if !blocked => choices.push(MenuChoice::AddFriend),
-                Relation::Incoming => choices.push(MenuChoice::AcceptFriend),
-                Relation::Outgoing => choices.push(MenuChoice::CancelFriendRequest),
-                Relation::Stranger | Relation::Friend | Relation::Me | Relation::Bot => {}
-            }
-            // As a profile's More menu offers it in Discord's client.
-            choices.push(if blocked {
-                MenuChoice::Unblock
-            } else {
-                MenuChoice::Block
-            });
         }
         if !self.preview {
             choices.push(MenuChoice::CopyId);
@@ -231,49 +137,31 @@ impl AppState {
         choices
     }
 
-    /// Whether Yapfast can open a DM with someone: one that's listed, or a new
-    /// one with a Discord friend, a member of the open Discord server's
-    /// channel, or a Matrix user.
+    /// Whether Umbra can open a DM with someone: one that's listed, or
+    /// someone Cordn can address, by their key or as someone in the open
+    /// room.
     pub(super) fn can_message(&self, user: &str) -> bool {
-        let staircase_ok = {
-            #[cfg(feature = "staircase")]
+        let cordn_ok = {
+            #[cfg(feature = "cordn")]
             {
-                self.staircase.is_some()
-                    && !self.is_staircase_self(user)
-                    && (crate::staircase_chat::is_user_target(user)
-                        || (self
-                            .selected_room()
-                            .is_some_and(|room| room.network == Network::Staircase)
-                            && self.person(user).is_some()))
+                self.cordn.is_some()
+                    && !self.is_cordn_self(user)
+                    && (crate::cordn_chat::is_user_target(user)
+                        || (self.selected_room().is_some() && self.person(user).is_some()))
             }
-            #[cfg(not(feature = "staircase"))]
+            #[cfg(not(feature = "cordn"))]
             {
                 let _ = user;
                 false
             }
         };
-        self.dm_with(user).is_some()
-            || (!self.preview
-                && (user.starts_with('@')
-                    || staircase_ok
-                    || self.discord_friends.iter().any(|friend| friend == user)
-                    || (self.discord_user.is_some()
-                        && self.discord_server_open()
-                        && self.person(user).is_some())))
-    }
-
-    /// Whether the open conversation is a Discord server's channel.
-    pub(super) fn discord_server_open(&self) -> bool {
-        self.selected
-            .as_deref()
-            .and_then(discord::parse_room)
-            .is_some_and(|(guild, _)| guild != discord::DM_GUILD)
+        self.dm_with(user).is_some() || (!self.preview && cordn_ok)
     }
 
     /// The listed one-to-one DM with someone.
     pub(super) fn dm_with(&self, user: &str) -> Option<&ChatRoom> {
-        #[cfg(feature = "staircase")]
-        let staircase_pk = crate::staircase_chat::parse_user_target(user).map(|(pk, _)| pk);
+        #[cfg(feature = "cordn")]
+        let cordn_pk = crate::cordn_chat::parse_user_target(user).map(|(pk, _)| pk);
         self.rooms.iter().map(Arc::as_ref).find(|room| {
             if !room.direct {
                 return false;
@@ -281,11 +169,8 @@ impl AppState {
             if room.person.as_deref() == Some(user) {
                 return true;
             }
-            #[cfg(feature = "staircase")]
-            if room.network == Network::Staircase
-                && let (Some(person), Some(target_pk)) =
-                    (room.person.as_deref(), staircase_pk.as_deref())
-            {
+            #[cfg(feature = "cordn")]
+            if let (Some(person), Some(target_pk)) = (room.person.as_deref(), cordn_pk.as_deref()) {
                 return person.eq_ignore_ascii_case(target_pk);
             }
             false
@@ -322,41 +207,12 @@ impl AppState {
         if room.direct && !connected && self.can_join_voice(id) {
             choices.push(MenuChoice::Call);
         }
-        let discord = room.network == Network::Discord
-            && room.direct
-            && !self.preview
-            && self.discord_user.is_some();
-        if discord && let Some(person) = &room.person {
-            choices.push(MenuChoice::AddNote);
-            let friend = self.friends.iter().find(|friend| &friend.id == person);
-            match friend.map(|friend| friend.nickname.is_some()) {
-                Some(false) => choices.push(MenuChoice::AddNickname),
-                Some(true) => choices.push(MenuChoice::EditNickname),
-                None => {}
-            }
-            if !room.request {
-                choices.push(MenuChoice::CloseDm);
-            }
-            choices.extend(self.relationship_choices(person));
-        }
-        if discord && !room.request {
-            choices.push(if room.muted {
-                MenuChoice::Unmute
-            } else {
-                MenuChoice::Mute
-            });
-        }
-        // After muting, as in Discord's menu; Discord takes it only while
-        // connected.
-        if discord && room.person.is_none() && !room.request && self.discord_online {
-            choices.push(MenuChoice::LeaveGroup);
-        }
-        #[cfg(feature = "staircase")]
-        if room.network == Network::Staircase && !self.preview {
+        #[cfg(feature = "cordn")]
+        if !self.preview {
             if !room.direct {
                 choices.push(MenuChoice::Invite);
                 if self
-                    .staircase
+                    .cordn
                     .as_ref()
                     .is_some_and(|s| s.admin_rooms.contains(&room.id))
                 {
@@ -365,45 +221,10 @@ impl AppState {
             }
             choices.push(MenuChoice::LeaveGroup);
         }
-        // A thread's notifications are its own, which Yapfast doesn't change yet.
-        if room.network == Network::Discord
-            && !room.direct
-            && !room.voice
-            && !room.locked
-            && room.parent.is_none()
-        {
-            choices.extend(self.notification_choices());
-        }
         if !self.preview {
             choices.extend([MenuChoice::CopyLink, MenuChoice::CopyId]);
         }
         choices
-    }
-
-    /// How a DM's or a server member's menu changes how this Discord
-    /// account stands with someone: friendship, ignoring and blocking.
-    pub(super) fn relationship_choices(&self, person: &str) -> Vec<MenuChoice> {
-        let has = |list: &[String]| list.iter().any(|listed| listed == person);
-        let blocked = self.is_blocked(person);
-        let friendship = match self.relation(person) {
-            Relation::Friend => Some(MenuChoice::Unfriend),
-            // Discord takes no request to someone blocked.
-            Relation::Stranger if !blocked => Some(MenuChoice::AddFriend),
-            Relation::Incoming => Some(MenuChoice::AcceptFriend),
-            Relation::Outgoing => Some(MenuChoice::CancelFriendRequest),
-            Relation::Stranger | Relation::Me | Relation::Bot => None,
-        };
-        let ignore = if has(&self.discord_ignored) {
-            MenuChoice::Unignore
-        } else {
-            MenuChoice::Ignore
-        };
-        let block = if blocked {
-            MenuChoice::Unblock
-        } else {
-            MenuChoice::Block
-        };
-        friendship.into_iter().chain([ignore, block]).collect()
     }
 
     /// What a listed server's menu offers.
@@ -415,8 +236,8 @@ impl AppState {
         if self.unread_channels(id).next().is_some() {
             choices.push(MenuChoice::MarkRead);
         }
-        #[cfg(feature = "staircase")]
-        if crate::staircase_chat::parse_server(id).is_some() {
+        #[cfg(feature = "cordn")]
+        if crate::cordn_chat::parse_server(id).is_some() {
             choices.extend([
                 MenuChoice::CreateChannel,
                 MenuChoice::CreateCategory,
@@ -475,42 +296,37 @@ pub(super) fn unread(room: &ChatRoom) -> bool {
     room.unread > 0 || room.mentions > 0
 }
 
-/// A link to a room or server that its network's apps open: Discord's own,
-/// or matrix.to's, through the server a Matrix id names when it names one.
-pub fn network_link(id: &str) -> String {
-    #[cfg(feature = "staircase")]
-    if let Some(coord_pk) = crate::staircase_chat::parse_server(id) {
-        return crate::staircase_chat::user_mention_uri(coord_pk, None);
+/// A link to a room or server that Cordn's apps open; none for an id that
+/// names neither.
+pub fn network_link(id: &str) -> Option<String> {
+    #[cfg(feature = "cordn")]
+    {
+        if let Some(coord_pk) = crate::cordn_chat::parse_server(id) {
+            return Some(crate::cordn_chat::user_mention_uri(coord_pk, None));
+        }
+        crate::cordn_chat::parse_room(id).map(|_| {
+            umbra_cordn::instance::active()
+                .welcome_group_link
+                .to_owned()
+        })
     }
-    #[cfg(feature = "staircase")]
-    if crate::staircase_chat::parse_room(id).is_some() {
-        return umbra_staircase::defaults::DEFAULT_GROUP_LINK.to_owned();
-    }
-    match id.strip_prefix(discord::PREFIX) {
-        Some(discord) => format!(
-            "https://discord.com/channels/{}",
-            discord.replacen(':', "/", 1)
-        ),
-        None => match id.split_once(':') {
-            Some((_, server)) => format!("https://matrix.to/#/{id}?via={server}"),
-            None => format!("https://matrix.to/#/{id}"),
-        },
+    #[cfg(not(feature = "cordn"))]
+    {
+        let _ = id;
+        None
     }
 }
 
-/// A room's or server's id as its network knows it: a Discord channel's or
-/// server's, or a Matrix room's or Space's.
+/// A room's or server's id as Cordn knows it: a group's id, or its
+/// coordinator's key.
 pub fn network_id(id: &str) -> &str {
-    #[cfg(feature = "staircase")]
-    if let Some(gid) = crate::staircase_chat::parse_server(id)
-        .or_else(|| crate::staircase_chat::parse_room(id))
+    #[cfg(feature = "cordn")]
+    if let Some(known) =
+        crate::cordn_chat::parse_server(id).or_else(|| crate::cordn_chat::parse_room(id))
     {
-        return gid;
+        return known;
     }
-    match id.strip_prefix(discord::PREFIX) {
-        Some(discord) => discord.rsplit(':').next().unwrap_or(discord),
-        None => id,
-    }
+    id
 }
 
 impl Application {
@@ -527,8 +343,6 @@ impl Application {
         // A room restored records the screen it replaces in the history, so
         // they go once it has.
         let effects = self.restore_selection();
-        self.state.dm_screen = None;
-        self.state.browse = None;
         effects
     }
 
@@ -536,7 +350,7 @@ impl Application {
     /// a voice channel's chat rather than its call.
     pub(super) fn open(&mut self, id: String, chat: bool) -> Vec<Effect> {
         let Some(room) = self.state.rooms.iter().find(|room| room.id == id) else {
-            return self.open_thread(id, false);
+            return vec![];
         };
         let navigation = if room.direct {
             Some(Navigation::DirectMessages)
@@ -577,11 +391,6 @@ impl Application {
             return vec![];
         }
         self.state.switcher = Some(String::new());
-        // It ranks places by how much they're used, which Discord's
-        // settings count.
-        if self.state.discord_linked {
-            return self.ask_places_used();
-        }
         vec![]
     }
 
@@ -606,58 +415,11 @@ impl Application {
         };
         let showing = state
             .selected_room()
-            .is_some_and(|room| room.id == id && state.in_scope(room))
-            && state.dm_screen.is_none()
-            && state.browse.is_none();
+            .is_some_and(|room| room.id == id && state.in_scope(room));
         if showing {
             return vec![];
         }
         self.open(id, false)
-    }
-
-    /// Switches the selected voice channel between its chat and its call.
-    pub(super) fn show_voice_chat(&mut self, chat: bool) -> Vec<Effect> {
-        match self.state.selected.clone() {
-            Some(id) if self.state.voice_chat != chat => self.show_room(id, chat),
-            _ => vec![],
-        }
-    }
-
-    /// Opens a Discord thread that isn't listed, as a message's link to it
-    /// or a notification from it does, in place of the open room or
-    /// `beside` it: Discord tells a user account only of the threads it's
-    /// in, so Yapfast asks for it, and opens it once it lists.
-    pub(super) fn open_thread(&mut self, id: String, beside: bool) -> Vec<Effect> {
-        let in_server = discord::parse_room(&id).is_some_and(|(guild, _)| {
-            guild != discord::DM_GUILD
-                && self
-                    .state
-                    .servers
-                    .iter()
-                    .any(|server| server.id == discord::server_id(guild))
-        });
-        if !in_server || self.state.preview || !self.state.discord_online {
-            return vec![];
-        }
-        if beside {
-            self.pending_aside = Some(id.clone());
-        } else {
-            self.pending_open = Some(id.clone());
-        }
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::OpenThread { room: id, beside },
-        ))]
-    }
-
-    /// The thread [`Self::open_thread`] asked for couldn't be had.
-    pub(super) fn thread_opened(&mut self, room: String, result: Result<(), String>) {
-        if let Err(error) = result {
-            let opening = self.pending_open.take_if(|pending| *pending == room);
-            let beside = self.pending_aside.take_if(|pending| *pending == room);
-            if opening.is_some() || beside.is_some() {
-                self.state.notice = Some(error);
-            }
-        }
     }
 
     /// A click on a conversation in the list. Clicking a voice channel joins
@@ -690,71 +452,22 @@ impl Application {
     }
 
     pub(super) fn message_person(&mut self, user: String) -> Vec<Effect> {
-        if let Some(room) = self.state.dm_with(&user) {
-            let room = room.id.clone();
-            return self.dispatch(Action::Open(room));
-        }
-        if !self.state.can_message(&user) {
-            return vec![];
-        }
-        self.starting_dm = true;
-        let discord = !user.starts_with('@');
-        vec![Effect::Backend(Command::StartDm { id: user, discord })]
-    }
-
-    pub(super) fn message_from_profile(&mut self, user: String, text: String) -> Vec<Effect> {
-        if text.trim().is_empty()
-            || !self
-                .state
-                .person_choices(&user)
-                .contains(&MenuChoice::Message)
-        {
-            return vec![];
-        }
-        self.state.profile = None;
-        self.pending_message = Some(PendingMessage {
-            user: user.clone(),
-            text,
-            shown: false,
-        });
-        self.message_person(user)
-    }
-
-    /// Sends what [`Action::MessageFromProfile`] holds once its DM is open
-    /// and ready to send, or drops it once something else shows after it.
-    pub(super) fn send_pending_message(&mut self) -> Vec<Effect> {
-        let Some(pending) = &mut self.pending_message else {
-            return vec![];
-        };
-        let dm = self
-            .state
-            .dm_with(&pending.user)
-            .map(|room| room.id.clone());
-        let Some(room) = dm.filter(|dm| self.state.selected.as_ref() == Some(dm)) else {
-            if pending.shown {
-                self.pending_message = None;
+        // Starting one takes a coordinator, which the dialog for it asks.
+        match self.state.dm_with(&user) {
+            Some(room) => {
+                let room = room.id.clone();
+                self.dispatch(Action::Open(room))
             }
-            return vec![];
-        };
-        pending.shown = true;
-        if !self.state.room_ready || self.state.sending.is_some() {
-            return vec![];
+            None => vec![],
         }
-        let text = self
-            .pending_message
-            .take()
-            .map(|pending| pending.text)
-            .unwrap_or_default();
-        self.send_text_in(room, text)
     }
 
     /// Marks a conversation read, or every conversation of a server, a
-    /// folder of servers or a Discord category.
+    /// folder of servers or a category.
     pub(super) fn mark_read(&mut self, id: String) -> Vec<Effect> {
         if !self.menu_choices(&id).contains(&MenuChoice::MarkRead) {
             return vec![];
         }
-        let sync = self.state.sync_discord_reads;
         let rooms: Vec<String> = if self.state.servers.iter().any(|server| server.id == id) {
             self.state
                 .unread_channels(&id)
@@ -772,7 +485,7 @@ impl Application {
         };
         rooms
             .into_iter()
-            .map(|room| Effect::Backend(Command::MarkRead { room, sync }))
+            .map(|room| Effect::Backend(Command::MarkRead { room }))
             .collect()
     }
 
@@ -792,23 +505,7 @@ impl Application {
         vec![]
     }
 
-    pub(super) fn close_dm(&mut self, room: String) -> Vec<Effect> {
-        if !self
-            .state
-            .menu_choices(&room)
-            .contains(&MenuChoice::CloseDm)
-        {
-            return vec![];
-        }
-        // Closed, it isn't pinned either.
-        self.state.pinned.retain(|id| *id != room);
-        vec![Effect::Backend(Command::Discord(DiscordCommand::CloseDm {
-            room,
-        }))]
-    }
-
-    /// Asks before leaving a Discord group DM, from its menu, as Discord's
-    /// client does.
+    /// Asks before leaving a group, from its menu.
     pub(super) fn ask_leave_group(&mut self, room: String) -> Vec<Effect> {
         if !self
             .state
@@ -827,49 +524,10 @@ impl Application {
         self.state.leave = Some(LeaveDialog {
             place: room,
             name,
-            group: true,
-            silent: false,
             leaving: false,
             error: None,
         });
         vec![]
-    }
-
-    pub(super) fn mute_dm(&mut self, room: String, muting: Muting) -> Vec<Effect> {
-        let choice = if muting == Muting::Off {
-            MenuChoice::Unmute
-        } else {
-            MenuChoice::Mute
-        };
-        if !self.state.menu_choices(&room).contains(&choice) {
-            return vec![];
-        }
-        vec![Effect::Backend(Command::Discord(DiscordCommand::Mute {
-            room,
-            muting,
-        }))]
-    }
-
-    pub(super) fn open_new_dm(&mut self) -> Vec<Effect> {
-        if self.state.preview {
-            return vec![];
-        }
-        self.state.new_dm = Some(NewDm::default());
-        vec![Effect::Backend(Command::FindPeople {
-            query: String::new(),
-        })]
-    }
-
-    pub(super) fn start_dm(&mut self, contact: Contact) -> Vec<Effect> {
-        let Some(new_dm) = self.state.new_dm.as_mut().filter(|new_dm| !new_dm.starting) else {
-            return vec![];
-        };
-        new_dm.starting = true;
-        new_dm.error = None;
-        vec![Effect::Backend(Command::StartDm {
-            id: contact.id,
-            discord: contact.discord,
-        })]
     }
 
     pub(super) fn load_pictures(&mut self, urls: Vec<String>) -> Vec<Effect> {
@@ -883,29 +541,8 @@ impl Application {
         if wanted.is_empty() || self.state.preview {
             vec![]
         } else {
-            vec![Effect::Backend(Command::Discord(DiscordCommand::Pictures(
-                wanted,
-            )))]
+            vec![Effect::Backend(Command::Pictures(wanted))]
         }
-    }
-
-    /// Asks for `urls` that aren't in memory, those already asked for too, so
-    /// the download of each moves ahead of what was asked for since.
-    pub(super) fn load_pictures_first(&mut self, urls: Vec<String>) -> Vec<Effect> {
-        let wanted: Vec<String> = urls
-            .into_iter()
-            .filter(|url| !url.is_empty() && !self.state.pictures.contains_key(url))
-            .collect();
-        if wanted.is_empty() || self.state.preview {
-            return vec![];
-        }
-        for url in &wanted {
-            self.let_go_emoji.remove(url);
-        }
-        self.requested_pictures.extend(wanted.iter().cloned());
-        vec![Effect::Backend(Command::Discord(DiscordCommand::Pictures(
-            wanted,
-        )))]
     }
 
     /// Steps back or forward through the places visited, to the next one
@@ -944,16 +581,6 @@ impl Application {
     fn show_place(&mut self, place: HistoryPlace) -> Vec<Effect> {
         match place {
             HistoryPlace::Room(id) => self.open(id, false),
-            HistoryPlace::Dm(screen) => {
-                let mut effects = self.navigate(Navigation::DirectMessages);
-                effects.extend(self.open_dm_screen(screen));
-                effects
-            }
-            HistoryPlace::Browse(server) => {
-                let mut effects = self.navigate(Navigation::Server(server));
-                effects.extend(self.open_browse());
-                effects
-            }
         }
     }
 
@@ -964,22 +591,7 @@ impl Application {
     /// Selects a room; with `chat`, a voice channel shows its chat rather
     /// than its call.
     fn select_showing(&mut self, id: String, chat: bool) -> Vec<Effect> {
-        // A thread beside the channel goes when another room shows.
-        let changes = self.state.selected.as_ref() != Some(&id)
-            && self
-                .state
-                .rooms
-                .iter()
-                .any(|room| room.id == id && self.state.in_scope(room));
-        let mut effects = if changes { self.close_aside() } else { vec![] };
-        if changes {
-            // As in Discord's client, a failed control's line goes with
-            // the channel.
-            self.state.interaction_failed = None;
-        }
-        effects.extend(self.show_room(id, chat));
-        effects.extend(self.ask_activity());
-        effects
+        self.show_room(id, chat)
     }
 
     fn show_room(&mut self, id: String, chat: bool) -> Vec<Effect> {
@@ -991,34 +603,29 @@ impl Application {
         else {
             return vec![];
         };
-        // A voice channel shows its call, or with `chat` its messages (Staircase voice channels show both).
-        let chat = (chat || room.network == Network::Staircase) && room.voice_chat();
+        // A voice channel shows its call, or with `chat` its messages; some networks' show both.
+        let chat = (chat || room.capabilities.call_beside_chat) && room.voice_chat();
         let voice_room = room.voice && !chat;
         let locked = room.locked;
-        let forum = room.forum;
         // Where the "New" divider goes, from before showing the room reads it.
         let read_marker = (room.unread > 0 || room.mentions > 0)
             .then(|| room.last_read.clone())
             .flatten();
         // Messages after the last one read are new.
         let seen = room.last_read.clone();
-        self.held_unread.take_if(|held| *held != id);
         // Where the history goes back to, before the room replaces a screen.
         if !self.state.nav_walking {
             let previous = self.state.place();
             self.state
                 .record_visit(previous, &HistoryPlace::Room(id.clone()));
         }
-        self.remember_view();
         self.last_selected
             .insert(self.state.navigation.clone(), id.clone());
-        self.state.dm_screen = None;
-        self.state.browse = None;
         // Showing another room forgets a stream to watch in another call.
         self.state.pending_watch.take_if(|(room, _)| *room != id);
-        // Discord's client counts each conversation opened.
+        // The quick switcher lists the conversations opened lately.
         if self.state.selected.as_ref() != Some(&id) {
-            self.state.places_used.visit(&id, crate::clock::now_ms());
+            self.state.places_used.visit(&id);
         }
         self.state.selected = Some(id.clone());
         self.state.voice_chat = chat;
@@ -1043,46 +650,24 @@ impl Application {
         self.focusing = false;
         self.state.first_unread = None;
         self.state.caught_up = false;
-        self.read_marker = read_marker.map(|marker| (marker, false));
-        self.divider_waits = false;
+        self.read_marker = read_marker;
         self.state.seen = seen;
         self.placing_seen = true;
         self.state.notice = None;
         self.state.messages = Arc::new(vec![]);
         self.visible_messages.clear();
         self.state.members = None;
-        // A voice channel's call leaves its chat's messages for later.
-        if !self.state.preview
-            && !voice_room
-            && let Some(index) = self.shown.iter().position(|shown| shown.room == id)
-        {
-            let shown = self.shown.remove(index);
-            self.state.messages = shown.messages;
-            self.state.members = shown.members;
-            self.state.room_ready = true;
-            // Its commands' rows as they are now, not as they were.
-            self.show_sent_commands();
-        }
         self.state.selection_version = self.state.selection_version.wrapping_add(1);
         // Typing is followed only in the open conversation, so what's known of others is stale.
         self.state.typing.clear();
         self.state.mention_query = None;
-        self.state.mention_groups.clear();
-        self.state.found_members.clear();
-        self.state.role = None;
         self.state.pins = None;
-        // A server's search stays open in its channels.
+        // A search is of the conversation it was made in.
         if self.state.search.is_some() && self.state.search_shown().is_none() {
             self.state.search = None;
         }
         self.state.add_people = None;
-        self.state.topic = None;
-        self.searched.clear();
-        // The list of threads goes, as the popout does in Discord's client,
-        // and so does a new thread's form.
-        let mut effects = self.close_threads();
-        effects.extend(self.close_forum());
-        self.state.new_thread = None;
+        let mut effects = vec![];
         if self.state.preview {
             if !voice_room {
                 self.state.messages = Arc::new(self.samples.get(&id).cloned().unwrap_or_default());
@@ -1090,32 +675,13 @@ impl Application {
             }
         } else if voice_room {
             effects.push(Effect::Backend(Command::CloseRoom));
-        } else if forum && !locked {
-            // Its posts show in place of messages, which it has none of.
-            self.state.room_ready = true;
-            effects.push(Effect::Backend(Command::CloseRoom));
-            effects.extend(self.show_forum(id));
-            effects.extend(self.mark_discord_read());
         } else if locked {
-            // Discord would refuse its messages, and refusals count against
-            // the account, so Yapfast doesn't ask.
+            // Its messages would be refused, so Umbra doesn't ask for them.
             self.state.room_ready = true;
-            self.state.notice =
-                Some("Your roles on this Discord server don't let you read this channel.".into());
+            self.state.notice = Some("You can't read this channel.".into());
             effects.push(Effect::Backend(Command::CloseRoom));
         } else {
             effects.push(Effect::Backend(Command::Open(id)));
-            // An unread Discord channel that shows nothing yet opens at its
-            // last read message: the messages around it load beside the
-            // newest, rather than once those showed they don't reach it.
-            // The backend answers from what it kept when that reaches it.
-            if self.state.messages.is_empty()
-                && let Some((marker, false)) = self.read_marker.clone()
-                && discord::item_order(&marker).is_some()
-            {
-                self.read_marker = Some((marker.clone(), true));
-                effects.extend(self.focus(marker));
-            }
         }
         effects
     }
@@ -1140,24 +706,11 @@ impl Application {
 
     /// Closes the conversation on screen, leaving none selected.
     pub(super) fn deselect(&mut self) -> Vec<Effect> {
-        let mut effects = self.close_aside();
-        effects.extend(self.close_room());
-        effects
-    }
-
-    /// Leaving a channel or thread marked unread lets it be read again.
-    pub(super) fn let_go_unread(&mut self) {
-        let aside = self.state.aside.as_ref().map(|aside| &aside.room);
-        let selected = self.state.selected.as_ref();
-        self.held_unread
-            .take_if(|held| Some(&*held) != selected && Some(&*held) != aside);
+        self.close_room()
     }
 
     fn close_room(&mut self) -> Vec<Effect> {
-        self.held_unread = None;
-        let mut effects = self.close_threads();
-        effects.extend(self.close_forum());
-        self.remember_view();
+        let mut effects = vec![];
         self.state.selected = None;
         self.state.confirm_delete = None;
         self.state.confirm_end_poll = None;
@@ -1177,14 +730,12 @@ impl Application {
         self.focusing = false;
         self.state.first_unread = None;
         self.read_marker = None;
-        self.divider_waits = false;
         self.state.seen = None;
         self.placing_seen = false;
         self.state.notice = None;
         self.state.messages = Arc::new(vec![]);
         self.visible_messages.clear();
         self.state.members = None;
-        self.state.topic = None;
         self.state.selection_version = self.state.selection_version.wrapping_add(1);
         if !self.state.preview {
             effects.push(Effect::Backend(Command::CloseRoom));
@@ -1192,22 +743,11 @@ impl Application {
         effects
     }
 
-    /// Shows the Matrix and Discord lists together, leaving a server or
-    /// conversation that disappeared.
+    /// Shows the lists the backend sent, leaving a server or conversation
+    /// that disappeared.
     pub(super) fn show_lists(&mut self) -> Vec<Effect> {
-        #[cfg(feature = "discord")]
-        let (discord_rooms, discord_servers) =
-            (self.discord_index.rooms(), self.discord_index.servers());
-        #[cfg(not(feature = "discord"))]
-        let (discord_rooms, discord_servers) = (std::iter::empty(), std::iter::empty());
-        let rooms = chat::sync_list(
-            &mut self.state.rooms,
-            self.matrix_rooms.iter().chain(discord_rooms),
-        );
-        let servers = chat::sync_list(
-            &mut self.state.servers,
-            self.matrix_servers.iter().chain(discord_servers),
-        );
+        let rooms = chat::sync_list(&mut self.state.rooms, self.listed_rooms.iter());
+        let servers = chat::sync_list(&mut self.state.servers, self.listed_servers.iter());
         if rooms || servers {
             self.state.list_changes = self.state.list_changes.wrapping_add(1);
         }
@@ -1216,24 +756,11 @@ impl Application {
         {
             self.state.navigation = Navigation::DirectMessages;
         }
-        // A screen of the DM list stands in for a conversation, as Browse
-        // Channels does for a server's.
-        if self.state.dm_screen.is_some() && self.state.navigation == Navigation::DirectMessages {
-            return vec![];
-        }
-        match &self.state.browse {
-            Some(browse) if Navigation::Server(browse.server.clone()) == self.state.navigation => {
-                return vec![];
-            }
-            Some(_) => self.state.browse = None,
-            None => {}
-        }
         if let Some(open_room) = self
             .state
             .selected
             .as_ref()
             .and_then(|sel| self.state.rooms.iter().find(|r| &r.id == sel))
-            && open_room.network == Network::Staircase
             && !self.state.in_scope(open_room)
         {
             if open_room.direct {

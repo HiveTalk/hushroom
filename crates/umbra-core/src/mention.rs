@@ -13,7 +13,7 @@ pub struct Candidate {
     pub username: Option<String>,
     /// How a message says it on its network, such as `<@20>` on Discord.
     pub mention: String,
-    /// The address of their avatar; see [`crate::chat::DiscordCommand::Pictures`].
+    /// The address of their avatar; see [`crate::chat::Command::Pictures`].
     pub avatar: Option<String>,
     /// The RGB colour of the name.
     pub color: Option<u32>,
@@ -72,7 +72,7 @@ pub fn link(target: &Target) -> String {
     }
 }
 
-/// Who a clicked link mentions: Yapfast's mention links, and Matrix's links to a user.
+/// Who a clicked link mentions: Umbra's mention links, and Matrix's links to a user.
 pub fn target(link: &str) -> Option<Target> {
     if let Some(id) = link.strip_prefix(USER_LINK) {
         return Some(Target::User(id.to_owned()));

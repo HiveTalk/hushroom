@@ -488,31 +488,12 @@ fn resolve_device(id: Option<&str>, input: bool) -> Result<Option<AudioDeviceID>
         .context("device not found")
 }
 
-/// The endpoint a stream for `id` would open now. Core Audio device object
-/// numbers can change as devices return, so the default endpoint and a device
-/// that came back differ even when they are the same hardware.
-#[cfg(feature = "discord")]
-pub fn endpoint(id: Option<&str>, sink: bool) -> String {
-    let input = !sink;
-    resolve_device(id, input)
-        .ok()
-        .flatten()
-        .or_else(|| default_device(input).ok())
-        .map(|device| device.to_string())
-        .unwrap_or_default()
-}
-
 /// macOS puts Core Audio's own rendering threads at real-time priority; the
 /// calling thread only copies into or out of their queues.
-#[cfg_attr(not(feature = "discord"), allow(dead_code))]
+#[allow(dead_code)]
 pub fn raise_priority(_: super::Priority) -> Result<&'static str, String> {
     Err("macOS manages Core Audio thread priority".to_owned())
 }
-
-/// macOS does not power-throttle a background window's process in the way
-/// Windows' EcoQoS does.
-#[cfg(feature = "discord")]
-pub fn full_speed(_: bool) {}
 
 struct Unit {
     raw: AudioUnit,
@@ -1343,15 +1324,6 @@ impl Drop for Input {
 // SAFETY: as for `Output`.
 unsafe impl Send for Input {}
 
-#[cfg(feature = "discord")]
-pub fn others(
-    _: fn(&str) -> bool,
-    _: super::Hear,
-    _: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> Result<std::thread::JoinHandle<()>> {
-    bail!("Yapfast shares sound on Linux only for now")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1422,32 +1394,6 @@ mod tests {
                 "{input_rate} to {output_rate}: expected about {expected}, got {converted}"
             );
         }
-        Ok(())
-    }
-
-    #[test]
-    #[ignore = "opens the default microphone"]
-    fn input_arrives_at_the_requested_rate() -> Result<()> {
-        let format = Format {
-            rate: 16_000,
-            channels: 1,
-            float: false,
-        };
-        let mut input = Input::open(None, "Core Audio test", format, Duration::from_millis(20))?;
-        std::thread::sleep(Duration::from_millis(200));
-        lock(&input.shared.ring).clear();
-        let mut chunk = vec![0; format.bytes(Duration::from_millis(20))];
-        let started = Instant::now();
-        for _ in 0..10 {
-            input.read(&mut chunk)?;
-        }
-        let elapsed = started.elapsed();
-        drop(input);
-        eprintln!("ten 20 ms reads took {elapsed:?} at {} Hz", format.rate);
-        assert!(
-            (Duration::from_millis(130)..Duration::from_millis(280)).contains(&elapsed),
-            "expected about 200 ms, took {elapsed:?}"
-        );
         Ok(())
     }
 

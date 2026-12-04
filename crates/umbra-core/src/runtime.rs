@@ -17,7 +17,7 @@ impl BackgroundRuntime {
     pub fn new() -> std::io::Result<Self> {
         let runtime = Builder::new_multi_thread()
             .worker_threads(2)
-            .thread_name("yapfast-network")
+            .thread_name("umbra-network")
             .enable_all()
             .build()?;
         Ok(Self { runtime })

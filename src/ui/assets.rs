@@ -1,5 +1,5 @@
 //! Bundled font registration and composite GPUI `AssetSource` serving Anthos
-//! Lucide icons alongside Yapfast's embedded brand & channel SVGs.
+//! Lucide icons alongside Umbra's embedded brand & channel SVGs.
 
 use std::borrow::Cow;
 
@@ -11,7 +11,7 @@ use gpui::{App, AssetSource, SharedString};
 const DM_SANS_REGULAR: &[u8] = include_bytes!("../../ui/fonts/DMSans[opsz,wght].ttf");
 const DM_SANS_ITALIC: &[u8] = include_bytes!("../../ui/fonts/DMSans-Italic[opsz,wght].ttf");
 
-/// Registers Yapfast's bundled DM Sans typefaces with GPUI's text system.
+/// Registers Umbra's bundled DM Sans typefaces with GPUI's text system.
 pub fn register_fonts(cx: &App) {
     let fonts = vec![
         Cow::Borrowed(DM_SANS_REGULAR),
@@ -22,32 +22,32 @@ pub fn register_fonts(cx: &App) {
     }
 }
 
-/// Embedded Yapfast-specific SVG assets under `"yapfast/<name>.svg"`.
+/// Umbra's own embedded SVG assets, under `"umbra/<name>.svg"`.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct YapfastIcons;
+pub struct UmbraIcons;
 
-const YAPFAST_SVGS: &[(&str, &[u8])] = &[
-    ("yapfast/logo.svg", include_bytes!("../../ui/icons/logo.svg")),
-    ("yapfast/discord.svg", include_bytes!("../../ui/icons/discord.svg")),
-    ("yapfast/hash.svg", include_bytes!("../../ui/icons/hash.svg")),
+const UMBRA_SVGS: &[(&str, &[u8])] = &[
+    ("umbra/logo.svg", include_bytes!("../../ui/icons/logo.svg")),
+    ("umbra/discord.svg", include_bytes!("../../ui/icons/discord.svg")),
+    ("umbra/hash.svg", include_bytes!("../../ui/icons/hash.svg")),
     (
-        "yapfast/hash-lock.svg",
+        "umbra/hash-lock.svg",
         include_bytes!("../../ui/icons/hash-lock.svg"),
     ),
     (
-        "yapfast/soundboard.svg",
+        "umbra/soundboard.svg",
         include_bytes!("../../ui/icons/soundboard.svg"),
     ),
     (
-        "yapfast/eye-plus.svg",
+        "umbra/eye-plus.svg",
         include_bytes!("../../ui/icons/eye-plus.svg"),
     ),
 ];
 
-impl AssetSource for YapfastIcons {
+impl AssetSource for UmbraIcons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let trimmed = path.trim_start_matches('/');
-        Ok(YAPFAST_SVGS
+        Ok(UMBRA_SVGS
             .iter()
             .find(|(key, _)| *key == trimmed)
             .map(|(_, bytes)| Cow::Borrowed(*bytes)))
@@ -55,7 +55,7 @@ impl AssetSource for YapfastIcons {
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
         let prefix = path.trim_start_matches('/');
-        Ok(YAPFAST_SVGS
+        Ok(UMBRA_SVGS
             .iter()
             .filter(|(key, _)| key.starts_with(prefix))
             .map(|(key, _)| SharedString::from(*key))
@@ -65,5 +65,5 @@ impl AssetSource for YapfastIcons {
 
 /// Returns the combined `AssetSource` used by `gpui_platform::application().with_assets(...)`.
 pub fn asset_source() -> impl AssetSource {
-    IconAssetSource.before(YapfastIcons)
+    IconAssetSource.before(UmbraIcons)
 }

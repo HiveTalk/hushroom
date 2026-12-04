@@ -1,5 +1,9 @@
 # Windows
 
+> **Partly stale:** written for the earlier client. The sections on Matrix, Discord and
+> the Slint renderer were removed; what remains has not been re-checked against the GPUI
+> client. See [architecture](architecture.md) for how Umbra is built now.
+
 The portable package targets Intel/AMD PCs running 64-bit Windows 10 or 11.
 It comes in two flavours. The release is Discord-only; the full preview adds
 Matrix, with the homeserver prefilled as `https://matrix.org` and editable,
@@ -12,7 +16,7 @@ installing one replaces the other, and both keep one data folder.
 `Yapfast-VERSION-windows-x64-setup.exe`; `target/dist/full` the preview's,
 `Yapfast-VERSION-full-preview-windows-x64-setup.exe`. The installer needs no administrator
 rights: it installs for the current user into `%LOCALAPPDATA%\Programs\Yapfast`,
-adds Yapfast to the Start menu, optionally to the desktop, and starts it when
+adds Umbra to the Start menu, optionally to the desktop, and starts it when
 the person signs in unless they untick that. Settings → Advanced turns that
 on and off later ([the tray](tray.md#starting-at-sign-in)). Uninstalling,
 from Settings → Apps, removes the program and the sign-in entry and keeps the
@@ -25,141 +29,27 @@ For the ZIP:
 2. Extract the whole ZIP, then double-click `yapfast.exe` in the extracted folder.
 3. Link Discord by its QR code, or, in the full preview, sign in with a Matrix
    account. Matrix voice needs a homeserver that offers MatrixRTC (see
-   [voice](voice.md)).
+   voice).
 4. Open an encrypted room for text, or a voice channel for voice.
 
 The package needs no Rust or Visual Studio installation. It includes the native
-media code and Skia renderer. Opened from Explorer, Yapfast shows only its
+media code and Skia renderer. Opened from Explorer, Umbra shows only its
 window and writes its diagnostics to `yapfast.log` in its data folder,
 `%LOCALAPPDATA%\Yapfast\Yapfast\data`, or the `--data-dir` folder. The log
 grows across starts and starts over past 4 MiB. Started from a console, as
-`run-yapfast.cmd` does, Yapfast writes there instead. If it closes immediately,
+`run-yapfast.cmd` does, Umbra writes there instead. If it closes immediately,
 run `run-yapfast.cmd` to keep the error visible. `run-yapfast.cmd --renderer
-gpu` or `--renderer software` picks the renderer for one start; see [Rendering
-on Windows](#rendering-on-windows).
+gpu` or `--renderer software` picks the renderer for one start.
 
 Passwords, recovery keys and saved sessions are excluded from the package.
 Session secrets use Windows Credential Manager. Encrypted SDK stores live under
 the user's application-data directory. Keep the first verified session while
 device verification and recovery are being tested.
 
-## Rendering on Windows
-
-Yapfast renders with Skia Software unless "Render with the GPU" in Settings →
-Advanced is on. On Windows that setting asks Slint for Skia with Direct3D
-required, which draws through wgpu's Direct3D 12; Linux uses OpenGL. NVIDIA's
-OpenGL driver on Windows kept about one core busy while it waited for the
-screen, which is why Windows doesn't. If the GPU can't start, Yapfast restarts
-itself with Skia Software, says so in the window and turns the setting off
-(`src/graphics.rs`, `src/ui.rs`).
-
-## First two-machine check
-
-With Alice signed in on Linux and Bob on Windows:
-
-1. Exchange messages in general and confirm they survive restarting Yapfast.
-2. Alice joins Lounge, stays muted and waits. Bob joins later and should see Alice.
-3. Choose microphone and speakers in the voice settings. Use headphones.
-4. Unmute both people and confirm each can hear the other.
-5. Check mute, deafen, leaving, and rejoining. Browse general while voice stays connected.
-6. Choose a camera in the voice settings, try "Test video", then turn the camera
-   on in Lounge. Each should see the other's camera. Restart Yapfast and check the
-   camera is still chosen.
-7. Record Windows version, GPU/driver, audio devices, cameras, input/copy/paste behavior,
-   window resizing, and any error text. Never include passwords or recovery keys.
-
-## Discord voice on Windows
-
-Discord voice, the input meter and the Discord input sensitivity meter,
-ringing, Yapfast's sounds, and a watched stream's or a video's sound use WASAPI
-on Windows, in `crates/yapfast-core/src/audio_io/wasapi.rs`. Each stream is
-shared-mode and event-driven: the audio engine converts between Yapfast's 48 kHz
-and the device's format, and reading or writing waits for its event on the
-thread that already did the reading or writing on Linux, copying straight
-between Yapfast's buffers and the engine's. WebRTC's Windows device module names
-each device by its endpoint id (`{0.0.0.00000000}.{…}` for speakers,
-`{0.0.1.00000000}.{…}` for microphones), so the chosen device opens directly
-by that id; none is the console default. Go Live's sound is in
-[Go Live on Windows](#go-live-on-windows).
-
-Microphones open in raw mode (`AUDCLNT_STREAMOPTIONS_RAW`, through
-`IAudioClient2::SetClientProperties`), which skips the effects Windows and the
-sound driver run on them: what Sound settings calls "device default effects"
-or "audio enhancements", often the driver's own noise suppression or
-beamforming. Under Yapfast's suppressor they muffled a voice that Discord's
-client left clear. A device without raw mode opens with its effects. Settings ›
-Voice's "Let Windows process your microphone in Discord calls"
-(`windows_microphone_effects`, off unless turned on, shown on Windows only)
-keeps them, for a laptop microphone that needs its driver's beamforming; a
-call's microphone opens again within 2 s of the switch. Matrix calls record
-through LiveKit's WebRTC, which opens the microphone itself, with the effects.
-
-A Discord call's threads join MMCSS tasks, the microphone's "Audio" and the
-call's and speakers' "Pro Audio", and while the call goes on the process opts
-out of power throttling and asks for a 1 ms timer; see
-[Voice](discord/voice.md#playing-what-others-say). Whether that keeps the
-microphone whole on a weak processor sharing its screen through x264, with
-Yapfast's window minimized, needs checking on real Windows.
-
-Wine's capture starts 0.3–1 s after it's opened, so the first moments a
-microphone hears are lost there. Real Windows needs checking for that, along
-with Bluetooth headsets, a device unplugged during a call, a default device
-changed during a call, exclusive-mode applications, and whether the
-communications ducking setting turns other sound down during a call. Wine has
-no microphone effects, so raw mode, and a device without it, need checking on
-Windows too.
-
-## Go Live on Windows
-
-Sharing, watching and playing a video run in the stream worker, as on Linux:
-Yapfast starts its own executable with `--stream-worker`, which writes its logs
-where Yapfast does: Yapfast's console, or Yapfast's log file. The video frames reach
-the window through a temporary file both processes map. Windows won't delete
-a mapped file, so there Yapfast creates it with `FILE_FLAG_DELETE_ON_CLOSE` and
-`FILE_ATTRIBUTE_TEMPORARY`, which keeps it in memory while it fits, and
-Windows removes it once both processes close it. On Linux it's still unlinked once the worker has it open.
-
-Windows has no screen sharing dialog for Yapfast to use, so the share menu
-lists what there is to share above the resolution: the screens as pictures, two
-to a row, named "Entire screen" (or "Screen 1", "Screen 2", … with several),
-then each window with a title. Yapfast's own windows aren't listed. libwebrtc's
-capturers make the list, on a short-lived thread as the menu opens, and the
-worker finds the picked one by its id. The menu opens with the screens' names;
-their pictures come from a worker job (`Job::Glance`) that takes one frame of
-each screen, scaled down to its card, and exits, so capturing them takes memory
-only until they're in. A window closed after it was listed ends sharing with
-"That screen or window is gone." Without a pick, Yapfast shares the first
-screen.
-
-Go Live's sound comes from WASAPI process loopback: one stream of everything
-Windows plays except Yapfast's own process tree, the Yapfast window and its
-workers. It needs Windows 10's 2004 update or later. Unlike Linux, where
-each application is heard on its own and Discord's own client is left out,
-Windows mixes every other application into one stream and can leave out only
-Yapfast. Where Windows refuses process loopback, Yapfast shares without sound and
-logs why, as it does on Linux without a PulseAudio server.
-
-The stream's H264 goes to NVIDIA's NVENC, then AMD's AMF, through FFmpeg in
-`crates/yapfast-core/native/hwenc.c`, while "Encode streams with the GPU" is
-on, and to x264 when neither opens or the setting is off. Intel graphics
-encode with x264 on Windows. Where the card encodes AV1 or H265, the stream
-offers those first, in the same way. The camera always uses x264. AMF has
-run on AMD hardware only in a test of `native/hwenc.c` on its own, on an
-RX 7900 XTX. [Encoding on the GPU](discord/go-live.md#encoding-on-the-gpu) has
-the rest.
-
-Real Windows needs checking for: the window list's contents and titles,
-sharing a window that's minimized, moved to another screen or closed while
-shared, screens on mixed-DPI setups, Windows Graphics Capture's yellow
-border, process loopback hearing other applications and leaving out Yapfast's
-own voices, AMF on an AMD card in a whole Yapfast (AV1 on an RX 7000 or
-newer), and the worker's start-up time from a
-packaged build.
-
 ## Cameras on Windows
 
 Cameras film through libwebrtc's DirectShow capture; see
-[Cameras](voice.md#cameras) for how, and how a camera's id is kept.
+Cameras for how, and how a camera's id is kept.
 
 Only real Windows can check a real camera through DirectShow's kernel
 streaming (MJPEG, YUY2 and NV12, and the capability chosen for 1280×720 at 30
@@ -175,11 +65,11 @@ The notification-area icon is `Shell_NotifyIconW` on a hidden window of the
 UI thread; see [the tray](tray.md#windows).
 
 Under Wine, closing the window to the tray and opening it again from the
-icon work. A right click reaches Yapfast (`WM_RBUTTONDOWN`, `WM_RBUTTONUP`) and
+icon work. A right click reaches Umbra (`WM_RBUTTONDOWN`, `WM_RBUTTONUP`) and
 `TrackPopupMenu` runs, but Wine's Wayland driver never shows the menu,
 most likely because its owner is a window that was never shown. Until the
-menu closes, its loop holds Yapfast's UI thread, as every Win32 menu does; on
-Windows a click anywhere else closes it. So Open Yapfast, Disconnect and Quit
+menu closes, its loop holds Umbra's UI thread, as every Win32 menu does; on
+Windows a click anywhere else closes it. So Open Umbra, Disconnect and Quit
 in the menu are untested on Windows.
 
 [The tray](tray.md#windows) lists what to check on real Windows.
@@ -191,25 +81,25 @@ Desktop notifications are WinRT toasts, shown from a thread of their own
 one on the process would also have to go on the Start menu shortcut, or the
 taskbar would group the window apart from it, and a portable copy has no
 shortcut. So each start registers `io.github.yapfast.Yapfast` under
-`HKCU\Software\Classes\AppUserModelId` instead, with Yapfast's name and the
+`HKCU\Software\Classes\AppUserModelId` instead, with Umbra's name and the
 256-pixel picture from its icon, written to `notifications\icon.png` in the
 data folder; uninstalling removes the key. Each toast's author picture goes in
-`notifications\0.png` to `19.png`, in turn. Toasts are silent, since Yapfast
+`notifications\0.png` to `19.png`, in turn. Toasts are silent, since Umbra
 plays its own sounds.
 
-Clicking a toast while Yapfast runs opens its conversation, through the toast's
+Clicking a toast while Umbra runs opens its conversation, through the toast's
 `Activated` event, for the last 20 shown: as many as the notification center
-keeps of an app's. Yapfast registers no COM activator, so a toast clicked after
+keeps of an app's. Umbra registers no COM activator, so a toast clicked after
 it quit doesn't start it.
 
-Wine has no toast service: Yapfast logs `starting toasts: 0x80040154` (class
+Wine has no toast service: Umbra logs `starting toasts: 0x80040154` (class
 not registered) as it starts and goes on without notifications. The app ID's
 registry key and `icon.png` are still written, so that much can be checked
 there.
 
 Real Windows needs checking for: a toast's name, icon and picture; a click
 bringing the window forward from behind another and from the tray; Focus
-assist and Do Not Disturb; and Yapfast in Settings > System > Notifications.
+assist and Do Not Disturb; and Umbra in Settings > System > Notifications.
 
 ## Dragging the window
 
@@ -230,20 +120,20 @@ and its dots rising; the same while resizing by a border.
 
 ## The window's size and place
 
-Yapfast starts where it was left; see [Layout and
-look](chat-ui.md#layout-and-look). Slint makes the native window only once its
+Umbra starts where it was left; see Layout and
+look. Slint makes the native window only once its
 event loop runs, and shows it straight away, so there's no window to give
-`SetWindowPlacement` before it shows. Yapfast gives Slint the size and place
+`SetWindowPlacement` before it shows. Umbra gives Slint the size and place
 before `show()` instead, and keeps the un-maximized ones itself while the
 window is maximized. `MonitorFromRect` and `GetMonitorInfoW`
 (`src/ui/placement.rs`) check them against the monitors: if the title bar would
-show on no monitor, Yapfast forgets the place and Windows puts the window on
+show on no monitor, Umbra forgets the place and Windows puts the window on
 the primary monitor, and a window too big for its monitor's work area shrinks
 to it.
 
 Check on real Windows: two monitors at different scales, starting on the
 one that isn't the primary, maximized and not; a monitor unplugged while
-Yapfast is closed; a window snapped to half the screen, which comes back at
+Umbra is closed; a window snapped to half the screen, which comes back at
 the snapped size; and the taskbar at the top or the left.
 
 ## Rebuild from Linux
@@ -382,13 +272,13 @@ There are two ways to show the window, and each misses something:
   larger than the configured fullscreen state", since the desktop's frame
   doesn't fit the kiosk window. Screen capture gets no frames, the preview of
   a share is black, Weston's kiosk shell ignores moves and resizes, and the
-  tray's menu never shows. Start the session with `--desktop`: Yapfast's own
+  tray's menu never shows. Start the session with `--desktop`: Umbra's own
   title bar leaves the window frameless, so the kiosk shell sizes it to the
   whole display. Wine then confines the pointer to it, as to any fullscreen
   window, and moving that lock trips an assertion in Weston 14
   (`weston_coord_surface_to_global`). Weston quits, and Wine's Wayland driver
   ends every process with exit code 1 ("Failed to read events from the
-  compositor"), a few seconds after Yapfast starts.
+  compositor"), a few seconds after Umbra starts.
 - Wine's X11 driver, on a rootful Xwayland inside the session: the script
   starts `Xwayland :58 -geometry 1120x760` (the session's size; not
   `-fullscreen`, which gives 640×480 stretched), then, with `DISPLAY=:58`,

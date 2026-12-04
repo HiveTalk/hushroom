@@ -154,7 +154,7 @@ pub fn render_window_bar(
                         .window_control_area(WindowControlArea::Drag)
                         .child(
                             svg()
-                                .path("yapfast/logo.svg")
+                                .path("umbra/logo.svg")
                                 .size(px(15.0))
                                 .text_color(p.accent),
                         )
@@ -638,7 +638,7 @@ fn render_theme_studio_popover(
         .with_control_size(ControlSize::Xs)
         .full_width(true)
         .selected(if cur_style == ClientStyle::Classic { 1 } else { 0 })
-        .item(SegmentItem::new("yapfast", "Stream Rows"))
+        .item(SegmentItem::new("umbra", "Stream Rows"))
         .item(SegmentItem::new("classic", "Chat Bubbles"))
         .on_select(move |idx, _, cx| {
             st_sty.update(cx, |st, cx| {
@@ -646,7 +646,7 @@ fn render_theme_studio_popover(
                     if idx == 1 {
                         ClientStyle::Classic
                     } else {
-                        ClientStyle::Yapfast
+                        ClientStyle::Umbra
                     },
                     cx,
                 );
@@ -751,7 +751,7 @@ fn render_theme_studio_popover(
         .into_any_element()
 }
 
-/// Optional `26px` bottom Anthos [`StatusBar`] showing live Staircase MLS, relay,
+/// Optional `26px` bottom Anthos [`StatusBar`] showing live Cordn MLS, relay,
 /// audio, and theme telemetry.
 pub fn render_status_bar(
     store: &Entity<UmbraStore>,
@@ -769,17 +769,32 @@ pub fn render_status_bar(
     let zoom_pct = s.layout.zoom_pct().round() as u32;
     let invite_count = s.pending_invite_count();
 
-    let (coord_count, relay_count, own_npub) = s
+    let (coord_count, relay_count, unreachable_count, own_npub) = s
         .app
         .state
-        .staircase
+        .cordn
         .as_ref()
         .map(|sc| {
-            let relays: usize = sc.coordinators.iter().map(|c| c.relays.len()).sum::<usize>()
-                + sc.discovery_relays.len();
-            (sc.coordinators.len(), relays, sc.npub.clone())
+            // Each relay once, however many coordinators share it.
+            let relays = sc
+                .coordinators
+                .iter()
+                .flat_map(|c| c.relays.iter())
+                .chain(sc.discovery_relays.iter())
+                .map(|relay| relay.trim_end_matches('/'))
+                .collect::<std::collections::HashSet<_>>();
+            // Those Umbra stopped trying, which settings can try again.
+            let unreachable = relays
+                .iter()
+                .filter(|relay| {
+                    sc.relay_health.get(**relay).is_some_and(|health| {
+                        health.state == umbra_core::chat::RelayState::Unreachable
+                    })
+                })
+                .count();
+            (sc.coordinators.len(), relays.len(), unreachable, sc.npub.clone())
         })
-        .unwrap_or((s.app.state.servers.len(), 0, String::new()));
+        .unwrap_or((s.app.state.servers.len(), 0, 0, String::new()));
 
     let (conn_label, conn_icon, conn_tone) = if signed_in {
         (
@@ -814,7 +829,7 @@ pub fn render_status_bar(
     let st_voice = store.clone();
     let st_appear = store.clone();
 
-    let mut bar = StatusBar::new("yapfast-status-bar")
+    let mut bar = StatusBar::new("umbra-status-bar")
         .left(
             StatusBarItem::new(conn_label)
                 .id("sb-conn-status")
@@ -822,11 +837,20 @@ pub fn render_status_bar(
                 .tone(conn_tone),
         )
         .left(
-            StatusBarItem::new(format!(
-                "{coord_count} coordinator(s) · {relay_count} relay(s)"
-            ))
+            StatusBarItem::new(if unreachable_count > 0 {
+                format!(
+                    "{coord_count} coordinator(s) · {relay_count} relay(s) · {unreachable_count} unreachable"
+                )
+            } else {
+                format!("{coord_count} coordinator(s) · {relay_count} relay(s)")
+            })
             .id("sb-coords-status")
             .icon(Lucide::Server)
+            .tone(if unreachable_count > 0 {
+                StatusBarTone::Warning
+            } else {
+                StatusBarTone::Muted
+            })
             .on_click(move |_, _, cx| {
                 st_coords.update(cx, |st, cx| {
                     st.open_settings(SettingsSection::Coordinators, cx);
