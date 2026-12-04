@@ -26,6 +26,8 @@ pub struct InstanceProfile {
     pub web_origin: &'static str,
     /// The group a new account is invited to.
     pub welcome_group_link: &'static str,
+    /// Relays tried for a coordinator the account has no relays for.
+    pub coordinator_fallback_relays: &'static [&'static str],
     /// Where profiles and relay lists are looked up.
     pub profile_relays: &'static [&'static str],
     /// Where people are searched for by name.
@@ -82,6 +84,7 @@ pub const STAIRCASE: InstanceProfile = InstanceProfile {
     ],
     web_origin: "https://staircase.chat/app/",
     welcome_group_link: "https://staircase.chat/app/#cordn1qgwhwumn8ghj7cm0wfjxutnxv4jkguewwfjkccte9e6x7mmvwvqjqs8q8exe2f7vx7yu36czgajdktxveysseldw3xqhx4tp7y7wk9hpqqjrjvtxxcmk2ce395ckvepe956rgdps943rvcnr94nrgdnp8qer2vesvy6k2jv4wzt?m=eyJuYW1lIjoiV2VsY29tZSBDb3JkbiBTdGFpcmNhc2UifQ",
+    coordinator_fallback_relays: &["wss://relay.damus.io", "wss://nos.lol"],
     profile_relays: &[
         "wss://relay.primal.net",
         "wss://purplepag.es",

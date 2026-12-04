@@ -234,7 +234,13 @@ impl AccountRuntime {
                 .find(|c| c.pubkey == pk)
                 .map(|c| c.relays)
                 .filter(|r| !r.is_empty())
-                .unwrap_or_else(|| vec!["wss://relay.damus.io".into(), "wss://nos.lol".into()])
+                .unwrap_or_else(|| {
+                    instance::active()
+                        .coordinator_fallback_relays
+                        .iter()
+                        .map(|relay| (*relay).to_string())
+                        .collect()
+                })
         };
         let transport: Arc<dyn ContextVmTransport> = match &self.transport_override {
             TransportOverride::RealRelays => {

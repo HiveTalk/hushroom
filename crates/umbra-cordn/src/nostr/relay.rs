@@ -428,6 +428,24 @@ pub struct RelayPool {
     peers: Arc<Mutex<HashMap<String, RelayPeer>>>,
 }
 
+/// Waits for the first publish attempt a relay accepts. Attempts still running
+/// are left to finish; when none is accepted, the last refusal or error says why.
+async fn first_accepted(
+    attempts: Vec<tokio::task::JoinHandle<Result<OkResult, String>>>,
+) -> Result<OkResult, String> {
+    let mut pending: futures_util::stream::FuturesUnordered<_> = attempts.into_iter().collect();
+    let mut last_err = "all relays failed".to_string();
+    while let Some(joined) = pending.next().await {
+        match joined {
+            Ok(Ok(ok)) if ok.accepted => return Ok(ok),
+            Ok(Ok(ok)) => last_err = format!("rejected: {}", ok.message),
+            Ok(Err(e)) => last_err = e,
+            Err(_) => {}
+        }
+    }
+    Err(last_err)
+}
+
 impl RelayPool {
     pub fn new(auth_keys: Option<Arc<NostrKeys>>) -> Self {
         Self::with_signer(auth_keys.map(AccountSigner::from))
@@ -466,7 +484,9 @@ impl RelayPool {
         out
     }
 
-    /// Publishes an event to all `relays`, succeeding once at least one relay accepts it.
+    /// Publishes an event to all `relays`, and returns as soon as one relay
+    /// accepts it. The others go on in their own tasks: a relay that is slow
+    /// or can't be reached holds nobody up.
     pub async fn publish(
         &self,
         relays: &[String],
@@ -477,29 +497,12 @@ impl RelayPool {
         if peers.is_empty() {
             return Err("no valid relays configured".into());
         }
-        let mut handles = Vec::with_capacity(peers.len());
+        let mut attempts = Vec::with_capacity(peers.len());
         for p in peers {
             let ev = event.clone();
-            handles.push(tokio::spawn(async move { p.publish(ev, timeout).await }));
+            attempts.push(tokio::spawn(async move { p.publish(ev, timeout).await }));
         }
-        let mut last_err = "all relays failed".to_string();
-        let mut accepted_ok: Option<OkResult> = None;
-        for h in handles {
-            if let Ok(res) = h.await {
-                match res {
-                    Ok(ok) if ok.accepted => {
-                        accepted_ok = Some(ok);
-                    }
-                    Ok(ok) => {
-                        last_err = format!("rejected: {}", ok.message);
-                    }
-                    Err(e) => {
-                        last_err = e;
-                    }
-                }
-            }
-        }
-        accepted_ok.ok_or(last_err)
+        first_accepted(attempts).await
     }
 
     pub async fn close_all(&self) {
@@ -651,5 +654,50 @@ impl RelayPool {
             })
             .max_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
         Ok((best, res.answered))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ok(accepted: bool) -> Result<OkResult, String> {
+        Ok(OkResult {
+            event_id: "e".into(),
+            accepted,
+            message: if accepted { String::new() } else { "blocked".into() },
+        })
+    }
+
+    #[tokio::test]
+    async fn a_publish_returns_at_the_first_relay_that_accepts() {
+        // One relay never answers within its timeout; another accepts at once.
+        let stuck = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            Err::<OkResult, String>("publish timed out".into())
+        });
+        let refused = tokio::spawn(async { ok(false) });
+        let accepted = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            ok(true)
+        });
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            first_accepted(vec![stuck, refused, accepted]),
+        )
+        .await
+        .expect("an accepting relay answers without waiting for the stuck one");
+        assert!(result.unwrap().accepted);
+    }
+
+    #[tokio::test]
+    async fn a_publish_no_relay_accepts_says_why() {
+        let offline = tokio::spawn(async { Err::<OkResult, String>("relay offline".into()) });
+        let refused = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            ok(false)
+        });
+        let error = first_accepted(vec![offline, refused]).await.unwrap_err();
+        assert_eq!(error, "rejected: blocked");
     }
 }

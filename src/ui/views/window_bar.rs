@@ -775,8 +775,15 @@ pub fn render_status_bar(
         .cordn
         .as_ref()
         .map(|sc| {
-            let relays: usize = sc.coordinators.iter().map(|c| c.relays.len()).sum::<usize>()
-                + sc.discovery_relays.len();
+            // Each relay once, however many coordinators share it.
+            let relays = sc
+                .coordinators
+                .iter()
+                .flat_map(|c| c.relays.iter())
+                .chain(sc.discovery_relays.iter())
+                .map(|relay| relay.trim_end_matches('/'))
+                .collect::<std::collections::HashSet<_>>()
+                .len();
             (sc.coordinators.len(), relays, sc.npub.clone())
         })
         .unwrap_or((s.app.state.servers.len(), 0, String::new()));
