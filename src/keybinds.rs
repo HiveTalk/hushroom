@@ -33,7 +33,7 @@ const MOUSE_5: u32 = 0xFFFF_0005;
 /// Ctrl, Shift, Alt and Super: each side's scan code, as winit gives them,
 /// and the XDG shortcuts specification's name for it. In a combination
 /// either side holds it.
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 const MODIFIERS: [(u32, u32, &str); 4] = [
     (29, 97, "CTRL"),
     (42, 54, "SHIFT"),
@@ -47,8 +47,6 @@ const MODIFIERS: [(u32, u32, &str); 4] = [
     (0x38, 0xE038, "ALT"),
     (0xE05B, 0xE05C, "LOGO"),
 ];
-#[cfg(not(any(target_os = "linux", windows)))]
-const MODIFIERS: [(u32, u32, &str); 0] = [];
 
 /// The modifier `code` is a side of, if it's one.
 fn modifier(code: u32) -> Option<(u32, u32, &'static str)> {
@@ -342,6 +340,13 @@ pub fn key_from_gpui_name(raw_key: &str) -> Option<Key> {
     let lower = raw_key.to_ascii_lowercase();
     let (scancode, display, trigger_name) = map_gpui_key(&lower)?;
     let _ = &trigger_name;
+    // The names on a Mac's keys.
+    #[cfg(target_os = "macos")]
+    let display = match lower.as_str() {
+        "alt" => "Left Option".to_owned(),
+        "platform" | "super" => "Left Cmd".to_owned(),
+        _ => display,
+    };
     Some(Key {
         scancode,
         name: display,
@@ -730,7 +735,7 @@ impl Matcher {
 
     /// Lets go of keys held here that `is_down` says are up, as a key-up
     /// that never came; all but `except`.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     fn resync(&mut self, except: Option<u32>, is_down: impl Fn(u32) -> bool, out: Out) {
         for index in 0..self.codes.len() {
             let code = self.codes[index];
@@ -822,6 +827,8 @@ thread_local! {
     static FOCUSED: RefCell<Option<(Matcher, Sink)>> = const { RefCell::new(None) };
     /// The scan codes push-to-talk keybinds hold.
     static TALK_CODES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    /// The modifiers GPUI last said were held; see [`gpui_modifier_keys`].
+    static GPUI_MODIFIERS: std::cell::Cell<[bool; 4]> = const { std::cell::Cell::new([false; 4]) };
 }
 /// The window's own key events stand in for global keys.
 static FOCUSED_ON: AtomicBool = AtomicBool::new(false);
@@ -857,6 +864,72 @@ pub fn handle_gpui_key(keystroke: &gpui::Keystroke, down: bool) {
     });
 }
 
+/// GPUI's names for the modifiers it reports, as [`key_from_gpui_name`]
+/// reads them, in the order of [`held_modifiers`].
+const GPUI_MODIFIER_NAMES: [&str; 4] = ["control", "shift", "alt", "platform"];
+
+fn held_modifiers(modifiers: &gpui::Modifiers) -> [bool; 4] {
+    [
+        modifiers.control,
+        modifiers.shift,
+        modifiers.alt,
+        modifiers.platform,
+    ]
+}
+
+/// The modifier keys that went down or came up between two of GPUI's
+/// reports. GPUI gives a modifier no key event of its own: it says which are
+/// held whenever that changes, and not which side, so each is its left key.
+fn modifier_changes(before: [bool; 4], now: [bool; 4]) -> Vec<(Key, bool)> {
+    GPUI_MODIFIER_NAMES
+        .iter()
+        .zip(before.into_iter().zip(now))
+        .filter(|(_, (was, is))| was != is)
+        .filter_map(|(name, (_, is))| Some((key_from_gpui_name(name)?, is)))
+        .collect()
+}
+
+/// The modifier keys that went down or came up since GPUI last said which
+/// are held, for the recorder and [`handle_gpui_modifiers`]. Without them a
+/// keybind recorded in the window was its last key alone, and one with a
+/// modifier in it never ran from the window's keys.
+pub fn gpui_modifier_keys(now: &gpui::Modifiers) -> Vec<(Key, bool)> {
+    let now = held_modifiers(now);
+    let before = GPUI_MODIFIERS.replace(now);
+    modifier_changes(before, now)
+}
+
+/// Runs keybinds from GPUI's modifier changes while no global keys work, as
+/// [`handle_gpui_key`] does from its key events.
+pub fn handle_gpui_modifiers(changes: &[(Key, bool)]) {
+    if !FOCUSED_ON.load(Ordering::Relaxed) {
+        return;
+    }
+    FOCUSED.with_borrow_mut(|focused| {
+        let Some((matcher, sink)) = focused.as_mut() else {
+            return;
+        };
+        let out = &mut |action, down| sink.act(action, down);
+        for (key, down) in changes {
+            matcher.key(key.scancode, *down, out);
+        }
+        // macOS sends no key-up for a key let go while Command is held, so
+        // once Command is up the other keys are taken as up too: a held one
+        // says so again with its next repeat.
+        #[cfg(target_os = "macos")]
+        if changes
+            .iter()
+            .any(|(key, down)| !down && key.scancode == COMMAND)
+        {
+            matcher.resync(None, |code| modifier(code).is_some(), out);
+        }
+    });
+}
+
+/// The scan code [`key_from_gpui_name`] gives GPUI's "platform" modifier.
+#[cfg(target_os = "macos")]
+const COMMAND: u32 = 125;
+
 /// Runs mouse side-button keybinds from GPUI while no global keys work.
 #[cfg(windows)]
 pub fn handle_gpui_mouse(button: gpui::MouseButton, down: bool) {
@@ -878,6 +951,7 @@ pub fn handle_gpui_mouse(button: gpui::MouseButton, down: bool) {
 /// Releases any held focused-window keybinds when the window loses focus.
 pub fn handle_window_blur() {
     PRESSED_TALK_KEY.store(false, Ordering::Relaxed);
+    GPUI_MODIFIERS.set([false; 4]);
     if !FOCUSED_ON.load(Ordering::Relaxed) {
         return;
     }
@@ -2365,6 +2439,66 @@ mod tests {
     const RIGHT_CTRL: u32 = 0xE01D;
     #[cfg(windows)]
     const SHIFT: u32 = 0x2A;
+
+    #[test]
+    fn gpui_modifier_reports_become_key_events() {
+        let none = [false; 4];
+        let ctrl_shift = [true, true, false, false];
+        let downs = modifier_changes(none, ctrl_shift);
+        assert_eq!(downs.len(), 2);
+        assert!(downs.iter().all(|(key, down)| *down && modifier(key.scancode).is_some()));
+        assert!(modifier_changes(ctrl_shift, ctrl_shift).is_empty());
+        let ups = modifier_changes(ctrl_shift, [false, true, false, false]);
+        assert_eq!(ups.len(), 1);
+        assert_eq!((ups[0].0.scancode, ups[0].1), (downs[0].0.scancode, false));
+    }
+
+    #[test]
+    fn a_combination_records_and_runs_from_gpui_modifier_reports() {
+        let m = key_from_gpui_name("m").unwrap();
+        let mut recorder = Recorder::default();
+        let held = modifier_changes([false; 4], [true, true, false, false]);
+        for (key, down) in held.clone() {
+            assert_eq!(recorder.key(key, down), None);
+        }
+        assert_eq!(recorder.key(m.clone(), true), None);
+        assert_eq!(recorder.key(m.clone(), false), None);
+        let mut recorded = None;
+        for (key, down) in modifier_changes([true, true, false, false], [false; 4]) {
+            recorded = recorder.key(key, down).or(recorded);
+        }
+        let shortcut = recorded.expect("done once every key is up");
+        assert_eq!(shortcut.keys().len(), 3);
+        assert_eq!(shortcut.keys()[2], m, "modifiers first");
+        assert!(shortcut.name().ends_with(" + M"));
+        assert!(!shortcut.name().contains("Left"), "{}", shortcut.name());
+
+        let bound = [Watched {
+            id: String::new(),
+            action: Action::ToggleMute,
+            keys: shortcut,
+        }];
+        let mut events: Vec<(u32, bool)> =
+            held.iter().map(|(key, down)| (key.scancode, *down)).collect();
+        assert!(run(&bound, &[(m.scancode, true)]).is_empty(), "not M alone");
+        events.push((m.scancode, true));
+        assert_eq!(run(&bound, &events), [(Action::ToggleMute, true)]);
+    }
+
+    /// As when macOS sends no key-up for a key let go while Command is held.
+    #[test]
+    fn a_recording_ends_at_its_keys_so_far() {
+        let mut recorder = Recorder::default();
+        for (key, down) in modifier_changes([false; 4], [false, false, false, true]) {
+            recorder.key(key, down);
+        }
+        recorder.key(key_from_gpui_name("m").unwrap(), true);
+        for (key, down) in modifier_changes([false, false, false, true], [false; 4]) {
+            assert_eq!(recorder.key(key, down), None, "M never came up");
+        }
+        assert!(!recorder.is_empty());
+        assert_eq!(recorder.finish().unwrap().keys().len(), 2);
+    }
 
     #[test]
     fn a_key_holds_while_down_and_repeats_change_nothing() {

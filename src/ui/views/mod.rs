@@ -24,7 +24,8 @@ use kit::primitives::{ModalLayout, ModalPortal, Side, ensure_focus_keybindings};
 use kit::text::ensure_input_keybindings;
 use kit::ui::{Toaster, WorkspaceShell};
 use gpui::{
-    Context, Entity, KeyDownEvent, KeyUpEvent, MouseButton, Render, Window, div, prelude::*,
+    Context, Entity, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, Render,
+    Window, div, prelude::*,
 };
 use umbra_core::application::Action;
 
@@ -51,6 +52,11 @@ impl UmbraRootView {
         let store_for_activation = store.clone();
         cx.observe_window_activation(window, move |_, window, cx| {
             let focused = window.is_window_active();
+            if !focused {
+                // Keys let go in another app never say so here: Command
+                // held for Cmd+Tab would stay held in every keybind.
+                keybinds::handle_window_blur();
+            }
             store_for_activation.update(cx, |store, cx| {
                 store.dispatch(Action::WindowFocused(focused), cx);
             });
@@ -73,19 +79,47 @@ fn handle_recorder_key(
         return true;
     };
     if let Some(shortcut) = store.key_recorder.key(k, pressed) {
-        if store.recording_ptt {
-            store.layout.push_to_talk_key = Some(shortcut);
-            store.recording_ptt = false;
-        } else if let Some(bid) = store.recording_keybind_id.take() {
-            if let Some(binding) = store.layout.keybinds.iter_mut().find(|b| b.id == bid) {
-                binding.keys = Some(shortcut);
-            }
-        }
-        store.restart_keybinds_watcher();
-        store.schedule_save_layout(cx);
-        cx.notify();
+        save_recorded(store, shortcut, cx);
     }
     true
+}
+
+/// Saves the shortcut a recording ended with, as the key it was recorded for.
+fn save_recorded(store: &mut UmbraStore, shortcut: keybinds::Shortcut, cx: &mut Context<UmbraStore>) {
+    if store.recording_ptt {
+        store.layout.push_to_talk_key = Some(shortcut);
+        store.recording_ptt = false;
+    } else if let Some(bid) = store.recording_keybind_id.take() {
+        if let Some(binding) = store.layout.keybinds.iter_mut().find(|b| b.id == bid) {
+            binding.keys = Some(shortcut);
+        }
+    }
+    store.restart_keybinds_watcher();
+    store.schedule_save_layout(cx);
+    cx.notify();
+}
+
+/// The modifier keys GPUI says went down or came up, for a recording. Once
+/// none is held a recording with keys in it ends at them: macOS sends no
+/// key-up for a key let go while Command is held, and the recorder would
+/// wait for it.
+fn handle_recorder_modifiers(
+    store: &mut UmbraStore,
+    changes: Vec<(Key, bool)>,
+    none_held: bool,
+    cx: &mut Context<UmbraStore>,
+) {
+    for (key, down) in changes {
+        handle_recorder_key(store, Some(key), down, cx);
+    }
+    let recording = store.recording_ptt || store.recording_keybind_id.is_some();
+    if none_held
+        && recording
+        && !store.key_recorder.is_empty()
+        && let Some(shortcut) = store.key_recorder.finish()
+    {
+        save_recorded(store, shortcut, cx);
+    }
 }
 
 impl Render for UmbraRootView {
@@ -116,6 +150,7 @@ impl Render for UmbraRootView {
 
         let store_kd = self.store.clone();
         let store_ku = self.store.clone();
+        let store_mc = self.store.clone();
         let store_drawer = self.store.clone();
 
         let body: gpui::AnyElement = if signed_in {
@@ -356,6 +391,14 @@ impl Render for UmbraRootView {
                         cx.stop_propagation();
                     }
                 }
+            })
+            .on_modifiers_changed(move |ev: &ModifiersChangedEvent, _, cx| {
+                let changes = keybinds::gpui_modifier_keys(&ev.modifiers);
+                keybinds::handle_gpui_modifiers(&changes);
+                let none_held = !ev.modifiers.modified();
+                store_mc.update(cx, |s, cx| {
+                    handle_recorder_modifiers(s, changes, none_held, cx);
+                });
             })
             .on_key_up(move |ev: &KeyUpEvent, _, cx| {
                 keybinds::handle_gpui_key(&ev.keystroke, false);
