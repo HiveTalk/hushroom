@@ -550,6 +550,9 @@ pub struct UmbraStore {
     pub bunker_uri_input: Entity<InputState>,
     pub backup_path_input: Entity<InputState>,
     pub backup_passphrase_input: Entity<InputState>,
+    /// The secret key a backup without one, or one locked to it, is
+    /// restored with at sign-in.
+    pub backup_secret_input: Entity<InputState>,
     pub nip46_connect_uri: Option<String>,
     pub nip46_connect_status: Option<String>,
 
@@ -798,6 +801,7 @@ impl UmbraStore {
         let bunker_uri_input = single_input("bunker://... or user@domain.com", cx);
         let backup_path_input = single_input("Select backup file (.json)", cx);
         let backup_passphrase_input = single_input("Passphrase (if encrypted)", cx);
+        let backup_secret_input = single_input("nsec1...", cx);
 
         let join_link_input = single_input("cordn1... or https://staircase.chat/...", cx);
         let create_group_name_input = single_input("e.g. Weekend Builders", cx);
@@ -838,7 +842,7 @@ impl UmbraStore {
         let profile_avatar_input = single_input("https://... avatar URL", cx);
         let profile_nip05_input = single_input("name@domain.com", cx);
         let export_passphrase_input = single_input("Passphrase for backup encryption", cx);
-        let md_conn_input = single_input("nostr+md://... pairing URI", cx);
+        let md_conn_input = single_input("Pairing code", cx);
         let add_relay_input = single_input("wss://...", cx);
         let add_search_relay_input = single_input("wss://...", cx);
         let add_blossom_input = single_input("https://...", cx);
@@ -876,7 +880,12 @@ impl UmbraStore {
             }
         });
 
-        let app = Application::default();
+        let mut app = Application::default();
+        // The saved choice, which the switch in settings shows: on unless
+        // turned off. Without this it held only once the switch was turned.
+        app.dispatch(Action::StripTracking(
+            layout.strip_tracking.unwrap_or(true),
+        ));
         let initial_sidebar_open = !layout.sidebar_collapsed;
         let initial_share_res = layout.effective_share_resolution();
         let initial_share_fps = layout.effective_share_fps();
@@ -1053,6 +1062,7 @@ impl UmbraStore {
             bunker_uri_input,
             backup_path_input,
             backup_passphrase_input,
+            backup_secret_input,
             nip46_connect_uri: None,
             nip46_connect_status: None,
 
@@ -1392,13 +1402,28 @@ impl UmbraStore {
                                         toast_error("Backup import failed", Some(msg.clone()), cx);
                                     }
                                 },
-                                Event::BackupExported { path } => {
-                                    toast_success(
-                                        "Backup exported",
-                                        Some(format!("Saved to {}", path.display())),
-                                        cx,
-                                    );
-                                }
+                                Event::BackupExported { result } => match result {
+                                    Ok(file) if file.encrypted => {
+                                        toast_success(
+                                            "Backup exported",
+                                            Some(format!("Saved to {}", file.path.display())),
+                                            cx,
+                                        );
+                                    }
+                                    Ok(file) => {
+                                        toast_success(
+                                            "Backup exported without encryption",
+                                            Some(format!(
+                                                "Saved to {}. This file holds your secret key as plain text: anyone who gets it has your account.",
+                                                file.path.display()
+                                            )),
+                                            cx,
+                                        );
+                                    }
+                                    Err(msg) => {
+                                        toast_error("Backup export failed", Some(msg.clone()), cx);
+                                    }
+                                },
                                 Event::InviteMade { room, result } => {
                                     if store.pending_invite_copy.as_deref() == Some(room.as_str()) {
                                         store.pending_invite_copy = None;

@@ -185,3 +185,28 @@ async fn merging_into_a_profile_with_other_data_adds_and_keeps_both() {
     );
     assert!(device.store_group(&local.gid).unwrap().is_some());
 }
+
+#[tokio::test]
+async fn a_secret_key_given_at_restore_has_to_be_the_backups_own() {
+    let relay = Arc::new(InMemoryRelay::new());
+    let coord = FakeCordnServer::start(relay.clone());
+    let coord_pk = coord.keys.public_key_hex().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = account_with_group(&relay, &coord_pk, dir.path(), &["hello"]).await;
+    let exported = alice.export_backup_json(None, true, "0.1.0-test").unwrap();
+
+    let restore_dir = tempfile::tempdir().unwrap();
+    let stranger = NostrKeys::generate().nsec();
+    let refused = AccountRuntime::restore_backup(
+        restore_dir.path(),
+        &exported,
+        None,
+        Some(&stranger),
+        TransportOverride::Fixed(relay.clone()),
+    );
+    let why = match refused {
+        Ok(_) => panic!("another identity's key must not restore this backup"),
+        Err(error) => error.to_string(),
+    };
+    assert!(why.contains("another identity"), "{why}");
+}

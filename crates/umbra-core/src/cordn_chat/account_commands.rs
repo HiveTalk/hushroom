@@ -696,7 +696,11 @@ impl Cordn {
             )
             .map(SecretString::new)
             .map_err(|e| format!("Couldn't export backup: {e}"));
-        let _ = self.done_tx.send(Done::BackupExported { json: res, path });
+        let _ = self.done_tx.send(Done::BackupExported {
+            json: res,
+            path,
+            encrypted: pass.is_some(),
+        });
     }
 
     fn on_import_backup(

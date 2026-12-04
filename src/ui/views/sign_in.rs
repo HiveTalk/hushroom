@@ -45,6 +45,7 @@ pub fn render_sign_in(
     let connect_status = s.nip46_connect_status.clone();
     let backup_path_input = s.backup_path_input.clone();
     let backup_pass_input = s.backup_passphrase_input.clone();
+    let backup_secret_input = s.backup_secret_input.clone();
 
     let store_restore_saved = store.clone();
     let store_preview = store.clone();
@@ -278,16 +279,34 @@ pub fn render_sign_in(
                             .placeholder("Leave empty if unencrypted"),
                     ),
             )
+            // A backup made with a remote signer holds no secret key, and one
+            // locked to the account's key opens with it alone.
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(Label::new("Secret Key (only if the backup needs it)"))
+                    .child(
+                        Input::new("signin-backup-secret")
+                            .state(&backup_secret_input)
+                            .password(true)
+                            .placeholder("nsec1... for a backup without a key, or locked to your key"),
+                    ),
+            )
             .child(
                 Button::new("btn-restore-backup", "Restore Cordn Backup")
                     .icon(Lucide::Upload)
                     .full_width(true)
                     .on_click(move |_, _, cx| {
-                        let (path_str, pass) = {
+                        let (path_str, pass, secret) = {
                             let st = store_restore_file.read(cx);
                             (
                                 st.backup_path_input.read(cx).content.trim().to_owned(),
                                 st.backup_passphrase_input.read(cx).content.trim().to_owned(),
+                                st.backup_secret_input.read(cx).content.trim().to_owned(),
                             )
                         };
                         if path_str.is_empty() {
@@ -301,7 +320,8 @@ pub fn render_sign_in(
                                         Action::CordnStart(CordnStart::RestoreBackup {
                                             backup_json,
                                             passphrase: (!pass.is_empty()).then_some(pass),
-                                            secret_override: None,
+                                            secret_override: (!secret.is_empty())
+                                                .then_some(secret),
                                         }),
                                         cx,
                                     );

@@ -38,10 +38,28 @@ pub fn encode_connection_string(naddr: &Naddr, ephemeral_private_key_hex: &str) 
     Some(B64.encode(payload.as_bytes()))
 }
 
+/// The scheme a pairing code may be pasted with. Devices show the bare code;
+/// Umbra's own pairing field used to ask for it with this in front.
+const CONNECTION_SCHEMES: [&str; 2] = ["nostr+md://", "nostr+md:"];
+
+/// A pairing code as its devices write it: without the scheme and the
+/// whitespace it may have been pasted with.
+pub fn bare_connection_string(s: &str) -> &str {
+    let s = s.trim();
+    for scheme in CONNECTION_SCHEMES {
+        if let Some(head) = s.get(..scheme.len())
+            && head.eq_ignore_ascii_case(scheme)
+        {
+            return s[scheme.len()..].trim();
+        }
+    }
+    s
+}
+
 pub fn decode_connection_string(s: &str) -> Result<ConnectionPayload, String> {
     let decoded = B64
-        .decode(s.trim().as_bytes())
-        .map_err(|_| "Connection string is not base64".to_string())?;
+        .decode(bare_connection_string(s).as_bytes())
+        .map_err(|_| "That isn't a pairing code: copy it whole from the other device".to_string())?;
     let json_text = String::from_utf8(decoded)
         .map_err(|_| "Connection string is not UTF-8 JSON".to_string())?;
     let val: serde_json::Value = serde_json::from_str(&json_text)
@@ -369,5 +387,26 @@ mod tests {
         let parsed = decode_connection_string(&cs).unwrap();
         assert_eq!(parsed.naddr, naddr);
         assert_eq!(parsed.ephemeral_private_key_hex, "1".repeat(64));
+    }
+
+    #[test]
+    fn a_pairing_code_reads_with_its_scheme_and_spaces() {
+        let naddr = Naddr {
+            kind: u32::from(TIP_OUTER_KIND),
+            pubkey_hex: "3b".repeat(32),
+            identifier: "tip-d-tag".into(),
+            relays: vec!["wss://relay.example".into()],
+        };
+        let cs = encode_connection_string(&naddr, &"1".repeat(64)).unwrap();
+        for pasted in [
+            format!("nostr+md://{cs}"),
+            format!("  NOSTR+MD://{cs}\n"),
+            format!("nostr+md:{cs}"),
+            format!(" {cs} "),
+        ] {
+            assert_eq!(bare_connection_string(&pasted), cs);
+            assert_eq!(decode_connection_string(&pasted).unwrap().naddr, naddr);
+        }
+        assert!(decode_connection_string("nostr+md://not a code").is_err());
     }
 }

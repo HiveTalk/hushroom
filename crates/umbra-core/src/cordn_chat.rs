@@ -558,6 +558,7 @@ pub(crate) enum Done {
     BackupExported {
         json: Result<SecretString, String>,
         path: PathBuf,
+        encrypted: bool,
     },
     BackupImported {
         result: Result<umbra_cordn::store::BackupMergeStats, String>,
@@ -958,28 +959,22 @@ impl Cordn {
                         let _ = events.send(Event::RoomError { room, message: err });
                     }
                 },
-                Done::BackupExported { json, path } => match json {
-                    Ok(content) => {
-                        if let Some(parent) = path.parent()
-                            && let Err(e) = std::fs::create_dir_all(parent)
-                        {
-                            let _ = events.send(Event::Error(format!(
-                                "Couldn't create backup folder: {e}"
-                            )));
-                            return;
+                Done::BackupExported {
+                    json,
+                    path,
+                    encrypted,
+                } => {
+                    let result = json.and_then(|content| {
+                        if let Some(parent) = path.parent() {
+                            std::fs::create_dir_all(parent)
+                                .map_err(|e| format!("Couldn't create backup folder: {e}"))?;
                         }
-                        if let Err(e) = std::fs::write(&path, content.expose()) {
-                            let _ = events.send(Event::Error(format!(
-                                "Couldn't write backup file: {e}"
-                            )));
-                            return;
-                        }
-                        let _ = events.send(Event::BackupExported { path });
-                    }
-                    Err(err) => {
-                        let _ = events.send(Event::Error(err));
-                    }
-                },
+                        std::fs::write(&path, content.expose())
+                            .map_err(|e| format!("Couldn't write backup file: {e}"))?;
+                        Ok(crate::chat::BackupFile { path, encrypted })
+                    });
+                    let _ = events.send(Event::BackupExported { result });
+                }
                 Done::BackupImported { result } => {
                     let _ = events.send(Event::BackupImported {
                         result: result.map(|st| (st.coordinators, st.groups, st.messages)),

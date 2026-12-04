@@ -515,14 +515,14 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                             .text_color(if shown { p.text } else { p.muted })
                                             .truncate()
                                             .child(md_conn_uri.clone().unwrap_or_else(|| {
-                                                "Pairing URI hidden: it holds a private key."
+                                                "Pairing code hidden: it holds a private key."
                                                     .to_owned()
                                             })),
                                     )
                                     .child(
                                         Button::new(
                                             "acct-md-reveal-uri",
-                                            if shown { "Hide" } else { "Show Pairing URI" },
+                                            if shown { "Hide" } else { "Show Pairing Code" },
                                         )
                                         .size(ButtonSize::Xs)
                                         .variant(ButtonVariant::Secondary)
@@ -540,13 +540,13 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                     )
                                     .when_some(md_conn_uri.clone(), |d, uri| {
                                         d.child(
-                                            Button::new("acct-md-copy-uri", "Copy Pairing URI")
+                                            Button::new("acct-md-copy-uri", "Copy Pairing Code")
                                                 .size(ButtonSize::Xs)
                                                 .variant(ButtonVariant::Secondary)
                                                 .icon(Lucide::Copy)
                                                 .on_click(move |_, _, cx| {
                                                     copy_with_toast(
-                                                        "pairing URI",
+                                                        "pairing code",
                                                         uri.clone(),
                                                         cx,
                                                     );
@@ -556,10 +556,10 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                             )
                         })
                         .child(labeled_field(
-                            "Pair With Existing Device (nostr+md://...)",
+                            "Pair With Existing Device",
                             Input::new("acct-md-conn-in")
                                 .state(&md_in)
-                                .placeholder("Paste pairing URI from another Umbra or Staircase device"),
+                                .placeholder("Paste the pairing code from another Umbra or Staircase device"),
                             &p,
                         )),
                 )
@@ -583,7 +583,7 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                             )
                         })
                         .child(
-                            Button::new("acct-md-pair", "Pair URI")
+                            Button::new("acct-md-pair", "Pair")
                                 .size(ButtonSize::Sm)
                                 .variant(ButtonVariant::Secondary)
                                 .icon(Lucide::Link)
@@ -635,15 +635,21 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
             Card::new()
                 .density(CardDensity::Compact)
                 .title("Export Cordn Backup")
-                .description("Save an encrypted (or plaintext if passphrase is blank) JSON snapshot of your identity and groups.")
+                .description("Save a JSON snapshot of your identity, groups and messages, encrypted with a passphrase.")
                 .child(labeled_field(
-                    "Backup Passphrase (recommended)",
+                    "Backup Passphrase",
                     Input::new("acct-export-pass")
                         .state(&exp_in)
                         .password(true)
-                        .placeholder("Leave blank for unencrypted JSON"),
+                        .placeholder("Passphrase for this backup"),
                     &p,
                 ))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child("Without a passphrase the file is not encrypted and holds your secret key as plain text: anyone who gets the file has your account."),
+                )
                 .footer(
                     Button::new("acct-export-btn", "Export Backup File...")
                         .icon(Lucide::Download)

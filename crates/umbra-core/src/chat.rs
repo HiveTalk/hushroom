@@ -2155,6 +2155,15 @@ pub enum ForwardFailure {
     Note(String),
 }
 
+/// A backup file that was written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackupFile {
+    pub path: PathBuf,
+    /// Sealed with a passphrase. Otherwise the file holds the account's
+    /// secret key as plain text.
+    pub encrypted: bool,
+}
+
 pub enum Event {
     Voice(voice::State),
     /// The video [`Command::PlayVideo`] plays, as it changes; none once it stops.
@@ -2200,10 +2209,12 @@ pub enum Event {
     BackupImported {
         result: Result<(usize, usize, usize), String>,
     },
-    /// A Cordn backup was written to `path`. The backup's contents are in
-    /// that file alone: no event or state carries them.
+    /// A Cordn backup was written to `path`, `encrypted` with a passphrase
+    /// or readable by anyone who has the file; or why it wasn't written.
+    /// The backup's contents are in that file alone: no event or state
+    /// carries them.
     BackupExported {
-        path: PathBuf,
+        result: Result<BackupFile, String>,
     },
     /// Whether this account left a group, by its room id, or why not.
     Left {

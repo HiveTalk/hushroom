@@ -266,6 +266,18 @@ impl AccountRuntime {
 
         let doc =
             BackupCodec::decode(&plain_json).map_err(|e| RuntimeError::Backup(e.to_string()))?;
+        // A secret key given with the backup signs the account in as that
+        // key, so it has to be the backup's own: another account's would
+        // get this one's groups and messages.
+        if let Some(given) = override_keys.as_ref() {
+            let owner = doc.manifest.owner_pubkey.to_ascii_lowercase();
+            if !owner.is_empty() && owner != given.public_key_hex().to_ascii_lowercase() {
+                let prefix: String = owner.chars().take(8).collect();
+                return Err(RuntimeError::Backup(format!(
+                    "That secret key is for another identity than this backup's ({prefix}…)"
+                )));
+            }
+        }
         let store = CordnStore::open(dir)?;
         let keys = store.import_backup(&doc, override_keys.as_ref(), now_unix_millis())?;
         Self::from_store_and_keys(store, keys, transport)

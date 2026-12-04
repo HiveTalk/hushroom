@@ -102,14 +102,24 @@ impl AccountRuntime {
             .ok_or_else(|| RuntimeError::Invalid("Failed to encode connection string".into()))?;
         cfg.connection_string = Some(conn.clone());
         cfg.last_synced_at = Some(now_unix_secs());
+        // The tip has to be on a relay before sync is on: another device
+        // pairs by fetching it, and with none holding it the pairing code
+        // would open nothing.
+        let real = matches!(self.transport_override, TransportOverride::RealRelays);
+        if real {
+            self.relays
+                .publish(&relays, outer, std::time::Duration::from_secs(6))
+                .await
+                .map_err(|e| {
+                    RuntimeError::Invalid(format!(
+                        "no relay took the sync key, so sync stays off ({e})"
+                    ))
+                })?;
+        }
         {
             self.store.lock().unwrap().save_md_config(&cfg)?;
         }
-        if matches!(self.transport_override, TransportOverride::RealRelays) {
-            let _ = self
-                .relays
-                .publish(&relays, outer, std::time::Duration::from_secs(6))
-                .await;
+        if real {
             let _ = Box::pin(self.sync_multi_device_all()).await;
         }
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
@@ -121,7 +131,7 @@ impl AccountRuntime {
             Some(links::CordnLink::Connection {
                 connection_string, ..
             }) => connection_string,
-            _ => raw_input.trim().to_string(),
+            _ => crate::md::bare_connection_string(raw_input).to_string(),
         };
         let payload = decode_connection_string(&conn_str).map_err(RuntimeError::Invalid)?;
         let query_relays = self.effective_tip_relays(&payload.naddr.relays);
