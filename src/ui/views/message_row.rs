@@ -1282,7 +1282,12 @@ pub fn render_message_row(
     let it_reply = msg.item.clone();
     let it_edit = msg.item.clone();
     let it_fwd = msg.item.clone();
-    let has_more_menu = !msg.body.is_empty() || msg.can_pin || msg.can_delete;
+    let has_more_menu = !msg.body.is_empty()
+        || msg.can_pin
+        || msg.can_delete
+        || msg.can_edit
+        || msg.can_forward
+        || msg.raw_event.is_some();
 
     let mut hover_toolbar = div()
         .id(SharedString::from(format!("msg-actions-{ix}")))
@@ -1405,50 +1410,6 @@ pub fn render_message_row(
                     st_reply.update(cx, |s, cx| s.dispatch(Action::Reply(it_reply.clone()), cx));
                 },
             ))
-        })
-        .when(msg.can_edit, |d| {
-            d.child(icon_btn(
-                SharedString::from(format!("act-edit-{ix}")),
-                Lucide::Pencil,
-                "Edit",
-                false,
-                Side::Top,
-                &p,
-                move |_, cx| {
-                    st_edit.update(cx, |s, cx| s.dispatch(Action::Edit(it_edit.clone()), cx));
-                },
-            ))
-        })
-        .when(msg.can_forward, |d| {
-            d.child(icon_btn(
-                SharedString::from(format!("act-forward-{ix}")),
-                Lucide::Forward,
-                "Forward",
-                false,
-                Side::Top,
-                &p,
-                move |_, cx| {
-                    st_fwd.update(cx, |s, cx| {
-                        s.dispatch(Action::StartForward(it_fwd.clone()), cx);
-                    });
-                },
-            ))
-        })
-        .when(msg.raw_event.is_some(), |d| {
-            d.child(icon_btn(
-                SharedString::from(format!("act-info-{ix}")),
-                Lucide::Info,
-                "Info",
-                false,
-                Side::Top,
-                &p,
-                move |_, cx| {
-                    st_info.update(cx, |s, cx| {
-                        s.message_details = Some(it_info.clone());
-                        cx.notify();
-                    });
-                },
-            ))
         });
 
     if has_more_menu {
@@ -1468,6 +1429,38 @@ pub fn render_message_row(
                 SharedString::from(format!("tip-act-more-{ix}")),
                 "More Actions",
             ));
+        if msg.can_edit {
+            more_menu = more_menu.item(
+                DropdownMenuItem::new("Edit")
+                    .icon(Lucide::Pencil)
+                    .on_click(move |_, cx| {
+                        st_edit.update(cx, |s, cx| s.dispatch(Action::Edit(it_edit.clone()), cx));
+                    }),
+            );
+        }
+        if msg.can_forward {
+            more_menu = more_menu.item(
+                DropdownMenuItem::new("Forward")
+                    .icon(Lucide::Forward)
+                    .on_click(move |_, cx| {
+                        st_fwd.update(cx, |s, cx| {
+                            s.dispatch(Action::StartForward(it_fwd.clone()), cx);
+                        });
+                    }),
+            );
+        }
+        if msg.raw_event.is_some() {
+            more_menu = more_menu.item(
+                DropdownMenuItem::new("Info")
+                    .icon(Lucide::Info)
+                    .on_click(move |_, cx| {
+                        st_info.update(cx, |s, cx| {
+                            s.message_details = Some(it_info.clone());
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
         if !msg.body.is_empty() {
             let txt = msg.body.clone();
             more_menu = more_menu.item(
