@@ -390,9 +390,9 @@ pub fn toggle_row(
         .into_any_element()
 }
 
-/// A preference Umbra can't act on, shown so people know it isn't theirs
-/// to turn on: its switch is off and stays off, and `why` says which it is,
-/// [`NOT_BUILT`] or [`NOT_ON_THIS_SYSTEM`].
+/// A preference this system has no way to act on, shown so people know it
+/// isn't theirs to turn on: its switch is off and stays off, and `why` says
+/// so, as [`NOT_ON_THIS_SYSTEM`] does.
 pub fn unavailable_row(
     id: impl Into<SharedString>,
     title: impl Into<SharedString>,
@@ -440,9 +440,6 @@ pub fn unavailable_row(
         .child(Switch::new(id.into()).checked(false).disabled(true))
         .into_any_element()
 }
-
-/// Nothing in Umbra reads the preference yet, on any system.
-pub const NOT_BUILT: &str = "Not available yet";
 
 /// Umbra does it on other systems and has no way to on this one yet.
 pub const NOT_ON_THIS_SYSTEM: &str = if cfg!(target_os = "macos") {

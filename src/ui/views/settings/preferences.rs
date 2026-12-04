@@ -21,7 +21,7 @@ use crate::{
         updates::UpdateStatus,
         views::{
             common::{copy_with_toast, render_avatar},
-            settings::{NOT_BUILT, NOT_ON_THIS_SYSTEM, toggle_row, unavailable_row},
+            settings::{NOT_ON_THIS_SYSTEM, toggle_row, unavailable_row},
         },
     },
 };
@@ -49,43 +49,6 @@ pub fn render_messages(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement
                     st.schedule_save_layout(cx);
                 });
             },
-        ))
-        // Cordn has no reply pings, typing notices or blocking, and nothing
-        // reads the other two: these came with the networks Umbra dropped.
-        .child(unavailable_row(
-            "msg-reply-ping",
-            "Ping Authors When Replying",
-            "Notify the author of a message when you reply to it.",
-            NOT_BUILT,
-            &p,
-        ))
-        .child(unavailable_row(
-            "msg-link-prev",
-            "Show Embed & Link Previews",
-            "Choose whether cards for image links and invite links show inside messages.",
-            NOT_BUILT,
-            &p,
-        ))
-        .child(unavailable_row(
-            "msg-collapse-long",
-            "Collapse Very Long Messages",
-            "Truncate multi-paragraph walls of text with a Read More toggle.",
-            NOT_BUILT,
-            &p,
-        ))
-        .child(unavailable_row(
-            "msg-hide-blocked",
-            "Hide Blocked Messages Completely",
-            "Omit messages from blocked users instead of showing a collapsed stub.",
-            NOT_BUILT,
-            &p,
-        ))
-        .child(unavailable_row(
-            "msg-typing",
-            "Share Typing Indicator",
-            "Let conversation members see when you are typing.",
-            NOT_BUILT,
-            &p,
         ))
         .into_any_element()
 }
@@ -167,13 +130,6 @@ pub fn render_notifications(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEl
             &p,
         ))
     };
-    let card = card.child(unavailable_row(
-        "notif-flash",
-        "Flash Taskbar on Unread Mentions",
-        "Draw attention on the taskbar when pinged while unfocused.",
-        NOT_BUILT,
-        &p,
-    ));
     let card = if DESKTOP_ALERTS {
         card.child(toggle_row(
             "notif-tray",
@@ -551,29 +507,6 @@ pub fn render_advanced(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement
                 },
             ))
         })
-        // Nothing reads these three: GPUI always draws on the GPU, and
-        // screen sharing takes whichever encoder libwebrtc picks.
-        .child(unavailable_row(
-            "adv-gpu-rnd",
-            "Hardware GPU Acceleration",
-            "Choose whether Umbra's windows are drawn on the GPU.",
-            NOT_BUILT,
-            &p,
-        ))
-        .child(unavailable_row(
-            "adv-gpu-enc",
-            "Hardware Video Encoding",
-            "Prefer a hardware encoder when screen sharing.",
-            NOT_BUILT,
-            &p,
-        ))
-        .child(unavailable_row(
-            "adv-dev-mode",
-            "Developer Mode",
-            "Show diagnostic IDs and inspection helpers in context menus.",
-            NOT_BUILT,
-            &p,
-        ))
         .footer(
             div()
                 .w_full()
