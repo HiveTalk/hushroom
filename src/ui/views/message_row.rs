@@ -1,6 +1,6 @@
 //! Single message row renderer for the virtualized timeline (`timeline.rs`):
 //! - Cozy (avatar header vs grouped compact continuation) and Compact densities
-//! - `"NEW"` divider above `first_unread`
+//! - Day divider above the first message of each calendar day, and `"NEW"` divider above `first_unread`
 //! - Reply spine (`Jump`), Edited indicator, Delivery state (`Sending`/`Waiting`/`Failed`)
 //! - Rich Markdown + fenced code blocks, clickable `||spoiler||` spans, inline `cordn1...` invite cards
 //! - Image previews (`ViewImage` -> `Lightbox`), spoiler blurred media, downloadable file `Attachment`s
@@ -46,10 +46,22 @@ pub fn is_cozy_head(prev: Option<&ChatMessage>, cur: &ChatMessage, is_first_unre
     let Some(p) = prev else {
         return true;
     };
+    if starts_new_day(prev, cur) {
+        return true;
+    }
     if p.notice.is_some() || p.sender != cur.sender {
         return true;
     }
     cur.timestamp.saturating_sub(p.timestamp) > 420
+}
+
+/// Whether `cur` falls on a different local calendar day than `prev` (or is the first row),
+/// so a day divider belongs above it. Rows with an unknown timestamp never start a day.
+pub fn starts_new_day(prev: Option<&ChatMessage>, cur: &ChatMessage) -> bool {
+    let Some(day) = umbra_core::clock::date(cur.timestamp) else {
+        return false;
+    };
+    prev.and_then(|p| umbra_core::clock::date(p.timestamp)) != Some(day)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -67,6 +79,8 @@ pub fn render_message_row(
     let item_id = msg.item.clone();
     let is_first_unread = first_unread_item == Some(item_id.as_str());
     let is_jumped = highlighted_item == Some(item_id.as_str());
+    let day_label: Option<SharedString> = starts_new_day(prev, msg)
+        .then(|| SharedString::from(umbra_core::clock::day(msg.timestamp)));
 
     let (
         density,
@@ -147,6 +161,9 @@ pub fn render_message_row(
             .min_w_0()
             .flex()
             .flex_col()
+            .when_some(day_label.clone(), |d, label| {
+                d.child(Marker::new(label).variant(MarkerVariant::Separator))
+            })
             .when(is_first_unread, |d| {
                 d.child(Marker::new("NEW").variant(MarkerVariant::Separator))
             })
@@ -1256,6 +1273,8 @@ pub fn render_message_row(
     let st_reply = store.clone();
     let st_edit = store.clone();
     let st_fwd = store.clone();
+    let st_info = store.clone();
+    let it_info = msg.item.clone();
     let it_up = msg.item.clone();
     let it_heart = msg.item.clone();
     let it_joy = msg.item.clone();
@@ -1263,7 +1282,12 @@ pub fn render_message_row(
     let it_reply = msg.item.clone();
     let it_edit = msg.item.clone();
     let it_fwd = msg.item.clone();
-    let has_more_menu = !msg.body.is_empty() || msg.can_pin || msg.can_delete;
+    let has_more_menu = !msg.body.is_empty()
+        || msg.can_pin
+        || msg.can_delete
+        || msg.can_edit
+        || msg.can_forward
+        || msg.raw_event.is_some();
 
     let mut hover_toolbar = div()
         .id(SharedString::from(format!("msg-actions-{ix}")))
@@ -1386,34 +1410,6 @@ pub fn render_message_row(
                     st_reply.update(cx, |s, cx| s.dispatch(Action::Reply(it_reply.clone()), cx));
                 },
             ))
-        })
-        .when(msg.can_edit, |d| {
-            d.child(icon_btn(
-                SharedString::from(format!("act-edit-{ix}")),
-                Lucide::Pencil,
-                "Edit",
-                false,
-                Side::Top,
-                &p,
-                move |_, cx| {
-                    st_edit.update(cx, |s, cx| s.dispatch(Action::Edit(it_edit.clone()), cx));
-                },
-            ))
-        })
-        .when(msg.can_forward, |d| {
-            d.child(icon_btn(
-                SharedString::from(format!("act-forward-{ix}")),
-                Lucide::Forward,
-                "Forward",
-                false,
-                Side::Top,
-                &p,
-                move |_, cx| {
-                    st_fwd.update(cx, |s, cx| {
-                        s.dispatch(Action::StartForward(it_fwd.clone()), cx);
-                    });
-                },
-            ))
         });
 
     if has_more_menu {
@@ -1433,6 +1429,38 @@ pub fn render_message_row(
                 SharedString::from(format!("tip-act-more-{ix}")),
                 "More Actions",
             ));
+        if msg.can_edit {
+            more_menu = more_menu.item(
+                DropdownMenuItem::new("Edit")
+                    .icon(Lucide::Pencil)
+                    .on_click(move |_, cx| {
+                        st_edit.update(cx, |s, cx| s.dispatch(Action::Edit(it_edit.clone()), cx));
+                    }),
+            );
+        }
+        if msg.can_forward {
+            more_menu = more_menu.item(
+                DropdownMenuItem::new("Forward")
+                    .icon(Lucide::Forward)
+                    .on_click(move |_, cx| {
+                        st_fwd.update(cx, |s, cx| {
+                            s.dispatch(Action::StartForward(it_fwd.clone()), cx);
+                        });
+                    }),
+            );
+        }
+        if msg.raw_event.is_some() {
+            more_menu = more_menu.item(
+                DropdownMenuItem::new("Info")
+                    .icon(Lucide::Info)
+                    .on_click(move |_, cx| {
+                        st_info.update(cx, |s, cx| {
+                            s.message_details = Some(it_info.clone());
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
         if !msg.body.is_empty() {
             let txt = msg.body.clone();
             more_menu = more_menu.item(
@@ -1778,6 +1806,9 @@ pub fn render_message_row(
         .min_w_0()
         .flex()
         .flex_col()
+        .when_some(day_label, |d, label| {
+            d.child(Marker::new(label).variant(MarkerVariant::Separator))
+        })
         .when(is_first_unread, |d| {
             d.child(Marker::new("NEW").variant(MarkerVariant::Separator))
         })

@@ -7,7 +7,7 @@
 use kit::icons::{Icon, Lucide};
 use kit::ui::{Button, ButtonSize, ButtonVariant};
 use gpui::{
-    App, Entity, FontWeight, MouseButton, Window, div, list, prelude::*, px, svg,
+    App, Entity, FontWeight, ListOffset, MouseButton, Window, div, list, prelude::*, px, svg,
 };
 use umbra_core::application::Action;
 
@@ -118,6 +118,7 @@ pub fn render_timeline_with_options(
 
     // Handle programmatic Jump-to-Message or Jump-to-Unread requests
     let mut jump_target_idx: Option<usize> = None;
+    let mut unread_target = false;
     let mut next_jump_seq = synced_jump_seq;
     let mut next_unread_seq = synced_unread_seq;
 
@@ -132,6 +133,7 @@ pub fn render_timeline_with_options(
         next_unread_seq = unread_jump;
         if let Some(ref u_item) = first_unread {
             jump_target_idx = messages.iter().position(|m| m.item == *u_item);
+            unread_target = true;
         }
     }
 
@@ -141,7 +143,18 @@ pub fn render_timeline_with_options(
             s.synced_unread_seq = next_unread_seq;
         });
         if let Some(pos) = jump_target_idx {
-            timeline_list.scroll_to_reveal_item(pos);
+            if unread_target {
+                // Open where the reader left off: park the last-read message
+                // at the top, with the "New" divider below it. `scroll_to`
+                // also stops tail-following, which `scroll_to_reveal_item`
+                // does not, so the list would otherwise snap to the newest.
+                timeline_list.scroll_to(ListOffset {
+                    item_ix: pos.saturating_sub(1),
+                    offset_in_item: px(0.0),
+                });
+            } else {
+                timeline_list.scroll_to_reveal_item(pos);
+            }
         }
     }
 
@@ -184,6 +197,50 @@ pub fn render_timeline_with_options(
         let rows_store = store.clone();
         let rows_unread = first_unread.clone();
         let rows_highlight = highlighted_item.clone();
+        // While the list scrolls, remember when so the date pill can show.
+        let scroll_store = store.clone();
+        timeline_list.set_scroll_handler(move |_, _, cx| {
+            scroll_store.update(cx, |s, cx| s.note_timeline_scroll(cx));
+        });
+        let date_pill = {
+            let scrolling = store.read(cx).timeline_last_scroll.is_some_and(|t| {
+                t.elapsed() < crate::ui::store::UmbraStore::SCROLL_DATE_LINGER
+            });
+            let top_ix = timeline_list
+                .logical_scroll_top()
+                .item_ix
+                .min(messages.len().saturating_sub(1));
+            let label = messages
+                .get(top_ix)
+                .map(|m| umbra_core::clock::day(m.timestamp))
+                .filter(|d| !d.is_empty());
+            (scrolling && !timeline_list.is_following_tail())
+                .then_some(label)
+                .flatten()
+                .map(|label| {
+                    div()
+                        .absolute()
+                        .top(px(10.0))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .px_3()
+                                .py_1()
+                                .rounded_full()
+                                .bg(p.panel.opacity(0.92))
+                                .border_1()
+                                .border_color(p.line)
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.secondary)
+                                .child(label),
+                        )
+                        .into_any_element()
+                })
+        };
         let list_el = list(timeline_list.clone(), move |ix, window, cx| {
             let msg = &rows_messages[ix];
             let prev = ix
@@ -241,6 +298,7 @@ pub fn render_timeline_with_options(
             .min_h_0()
             .child(list_el)
             .children(scrollbar_el)
+            .children(date_pill)
             .into_any_element()
     };
 

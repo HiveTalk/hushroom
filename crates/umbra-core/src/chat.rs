@@ -2049,6 +2049,9 @@ pub struct ChatMessage {
     /// Discord's that someone pinned one; its body says it after its
     /// author's name.
     pub notice: Option<Notice>,
+    /// The stored event envelope as pretty JSON, for the message details
+    /// pane. Only Staircase messages carry one.
+    pub raw_event: Option<Arc<str>>,
 }
 
 /// A notice in place of a message, as Discord's client marks it: with an
