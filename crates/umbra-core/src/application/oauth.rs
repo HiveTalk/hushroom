@@ -180,13 +180,6 @@ impl Application {
     }
 }
 
-/// Whether an address is a page on one of Discord's own web hosts.
-#[cfg(feature = "discord")]
-fn on_discord(url: &str) -> bool {
-    umbra_discord::link::on_discord(url)
-}
-
-#[cfg(not(feature = "discord"))]
 fn on_discord(_url: &str) -> bool {
     false
 }

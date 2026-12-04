@@ -107,10 +107,6 @@ pub enum SignInTab {
     SecretKey,
     RestoreBackup,
     RemoteSigner,
-    #[cfg(feature = "matrix")]
-    Matrix,
-    #[cfg(feature = "discord")]
-    Discord,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -1345,9 +1341,6 @@ impl UmbraStore {
                 Effect::OpenPage(url) => browser::open(&url),
                 Effect::CopyPicture(bytes) => copy::picture(bytes),
                 Effect::PreviewCamera(_) => {}
-                #[cfg(feature = "discord")]
-                Effect::LinkDiscord | Effect::LinkDiscordToken(_) | Effect::StopDiscordLink => {}
-                #[cfg(not(feature = "discord"))]
                 Effect::LinkDiscord | Effect::LinkDiscordToken(_) | Effect::StopDiscordLink => {}
             }
         }

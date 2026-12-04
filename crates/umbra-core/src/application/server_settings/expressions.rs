@@ -85,10 +85,6 @@ pub struct EmojiPage {
     /// Requests sent whose answers haven't come: the list waits for the
     /// last, so one answer doesn't undo another's change.
     pending: usize,
-    /// The snapshot's emoji when the list came: a new list means
-    /// GUILD_EMOJIS_UPDATE, and the page asks again, as Discord's does.
-    #[cfg(feature = "discord")]
-    pub(super) seen: Option<Arc<Vec<umbra_discord::ready::Emoji>>>,
 }
 
 impl EmojiPage {
@@ -98,8 +94,6 @@ impl EmojiPage {
             settings,
             upload: None,
             pending: 0,
-            #[cfg(feature = "discord")]
-            seen: None,
         }
     }
 
@@ -421,18 +415,10 @@ impl Application {
         if self.settings_server().as_deref() != Some(&server) {
             return;
         }
-        #[cfg(feature = "discord")]
-        let seen = self
-            .discord_place(&server)
-            .map(|(known, _, _)| known.emojis.clone());
         let mut error = None;
         let Some(page) = self.emoji_page() else {
             return;
         };
-        #[cfg(feature = "discord")]
-        if emojis.is_some() {
-            page.seen = seen;
-        }
         page.answered(emojis);
         match (upload, result) {
             (true, Ok(())) => page.upload = None,
@@ -595,42 +581,6 @@ impl Application {
         if let Some(page) = self.stickers_page().filter(|page| page.pending == 0) {
             page.follow(stickers);
         }
-    }
-
-    /// Emoji asks Discord again once the snapshot's emoji changed, as
-    /// GUILD_EMOJIS_UPDATE changes them, unless its own requests will
-    /// bring the list anyway. A page just loaded only notes them.
-    #[cfg(feature = "discord")]
-    pub(super) fn follow_emojis(&mut self) -> Vec<Effect> {
-        let Some(server) = self.settings_server() else {
-            return vec![];
-        };
-        let Some(now) = self
-            .discord_place(&server)
-            .map(|(known, _, _)| known.emojis.clone())
-        else {
-            return vec![];
-        };
-        let Some(page) = self.emoji_page() else {
-            return vec![];
-        };
-        let changed = page
-            .seen
-            .as_ref()
-            .is_some_and(|seen| !Arc::ptr_eq(seen, &now));
-        if page.seen.is_none() || page.pending > 0 {
-            page.seen = Some(now);
-            return vec![];
-        }
-        if !changed {
-            return vec![];
-        }
-        page.seen = Some(now);
-        page.pending += 1;
-        vec![Effect::Backend(Command::Discord(DiscordCommand::Emoji {
-            server,
-            action: EmojiAction::Reload,
-        }))]
     }
 
     fn settings_server(&self) -> Option<String> {

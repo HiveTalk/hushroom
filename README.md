@@ -22,7 +22,6 @@
 - **Voice, Video & Screen Sharing (`crates/umbra-core`)**: LiveKit end-to-end encrypted audio/video calls, per-participant volume controls, camera capture, screen/window sharing, and DeepFilterNet / RNNoise audio options.
 - **Embedded Room Activities (`anthos-chess`)**: Interactive in-call multiplayer chess synced over `NIP-64` PGN room messages.
 - **Fast GPUI + Anthos Kit Interface (`src/ui`)**: 10 built-in Umbra palettes plus Anthos Theme Studio presets (light & dark), compact/cozy density modes, responsive collapsible drawer (`< 760px`), Quick Switcher (`Ctrl+K` / `⌘K`), floating Inbox, and native window chrome (including macOS traffic-light integration).
-- **Optional Protocol Bridges**: Compile-time `matrix` (MatrixRTC / `matrix-sdk`) and `discord` Cargo feature flags remain available alongside the default `desktop,cordn` build.
 
 ## Architecture
 
@@ -31,7 +30,6 @@
 | `umbra` (`src/`) | GPUI + `anthos-kit` desktop client, theme engine, shortcuts, clipboard, tray & notifications |
 | `crates/umbra-core` | Multi-network state machine (`Application`), audio/video shims, noise suppression, media cache |
 | `crates/umbra-cordn` | Pure-Rust Cordn MLS, ContextVM RPC, Coordinator discovery, Blossom media, LiveKit call bridge |
-| `crates/umbra-discord` | Optional Discord gateway/voice adapter (`--features discord`) |
 | `crates/chess-core` | Pure-Rust chess rules, FIDE draw detection, NIP-64 PGN, wire protocol, and Alpha-Beta CPU |
 | `crates/anthos-chess` | Interactive GPUI chess board, clocks, move list, and room activity UI |
 | `vendor/anthos/*` | Vendored `anthos-kit` GPUI component framework crates |
@@ -87,9 +85,6 @@ cargo run --bin umbra -- --preview
 
 # Launch the default desktop client
 cargo run --bin umbra
-
-# Enable Matrix and Discord alongside Cordn
-cargo run --bin umbra --features desktop,cordn,matrix,discord
 ```
 
 ### Tests

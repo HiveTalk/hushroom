@@ -1,7 +1,6 @@
-//! Builds the Go Live codec shims, the GIF thumbnail encoder, the video file
-//! reader and the cameras against the libvpx, FFmpeg, dav1d, libyuv and
-//! WebRTC headers in the same libwebrtc archive webrtc-sys links, so they
-//! match its code, and the H264 encoder against x264 (vendor/x264-src).
+//! Builds the picture converter, the video file reader and the cameras
+//! against the libyuv, FFmpeg, libvpx, dav1d and WebRTC headers in the same
+//! libwebrtc archive webrtc-sys links, so they match its code.
 
 #[cfg(feature = "voice")]
 use std::{env, path::PathBuf, process::Command};
@@ -13,19 +12,7 @@ fn main() {
 
 #[cfg(feature = "voice")]
 fn build_voice_shims() {
-    for file in [
-        "vp8.c",
-        "h264.c",
-        "clip.c",
-        "decode.c",
-        "av1.c",
-        "video.c",
-        "video_macos.m",
-        "picture.c",
-        "camera.cc",
-        "hwenc.c",
-        "hevc.c",
-    ] {
+    for file in ["video.c", "video_macos.m", "picture.c", "camera.cc"] {
         println!("cargo:rerun-if-changed=native/{file}");
     }
     let webrtc_dir = webrtc_sys_build::webrtc_dir();
@@ -87,9 +74,7 @@ fn build_voice_shims() {
     if target_os == "macos" {
         // Ensure umbra-core's own unit test binaries force-load libwebrtc Objective-C categories.
         println!("cargo:rustc-link-arg=-Wl,-ObjC");
-        if std::env::var_os("CARGO_FEATURE_CORDN").is_some()
-            || std::env::var_os("CARGO_FEATURE_DISCORD").is_some()
-        {
+        if std::env::var_os("CARGO_FEATURE_CORDN").is_some() {
             let mut mac_video = cc::Build::new();
             mac_video
                 .file("native/video_macos.m")
@@ -102,87 +87,31 @@ fn build_voice_shims() {
             println!("cargo:rustc-link-lib=framework=CoreVideo");
         }
     }
-    println!("cargo::rustc-check-cfg=cfg(hwenc)");
-    println!("cargo::rustc-check-cfg=cfg(hevcdec)");
-    if std::env::var_os("CARGO_FEATURE_DISCORD").is_none() {
-        // Cordn plays video files in process; its decoder needs only
-        // video.c, against the FFmpeg, libvpx, dav1d and libyuv in the
-        // libwebrtc archive. The stream codecs stay Discord's.
-        if std::env::var_os("CARGO_FEATURE_CORDN").is_some() {
-            let os = match target_os.as_str() {
-                "windows" => "win",
-                "macos" => "mac",
-                _ => "linux",
-            };
-            let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
-                Ok("aarch64") => "arm64",
-                _ => "x64",
-            };
-            let mut video = cc::Build::new();
-            video
-                .file("native/video.c")
-                .include(third_party.join("libvpx/source/libvpx"))
-                .include(third_party.join("ffmpeg"))
-                .include(third_party.join("dav1d/libdav1d/include"))
-                .include(third_party.join("libyuv/include"))
-                .include(third_party.join(format!("ffmpeg/chromium/config/Chrome/{os}/{arch}")))
-                .warnings(true);
-            use_clang_cl(&mut video);
-            video.compile("umbra_video");
-        }
-        return;
-    }
-    // FFmpeg's hardware encoders and HEVC decoder, where ffmpeg-src builds
-    // them: hwenc.c and hevc.c see only their headers, with FFmpeg's names
-    // prefixed as in the library.
-    if std::env::var("DEP_FFMPEG_ENCODERS").as_deref() == Ok("1") {
-        let mut ffmpeg = cc::Build::new();
-        use_clang_cl(&mut ffmpeg);
-        ffmpeg
-            .file("native/hwenc.c")
-            .file("native/hevc.c")
+    // Cordn plays video files in process; the decoder is video.c, against
+    // the FFmpeg, libvpx, dav1d and libyuv in the libwebrtc archive.
+    if std::env::var_os("CARGO_FEATURE_CORDN").is_some() {
+        let os = match target_os.as_str() {
+            "windows" => "win",
+            "macos" => "mac",
+            _ => "linux",
+        };
+        let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+            Ok("aarch64") => "arm64",
+            _ => "x64",
+        };
+        let mut video = cc::Build::new();
+        video
+            .file("native/video.c")
+            .include(third_party.join("libvpx/source/libvpx"))
+            .include(third_party.join("ffmpeg"))
+            .include(third_party.join("dav1d/libdav1d/include"))
+            .include(third_party.join("libyuv/include"))
+            // FFmpeg's configuration for the Chrome build libwebrtc uses.
+            .include(third_party.join(format!("ffmpeg/chromium/config/Chrome/{os}/{arch}")))
             .warnings(true);
-        let folders = std::env::var_os("DEP_FFMPEG_INCLUDE").expect("ffmpeg-src's headers");
-        ffmpeg.includes(std::env::split_paths(&folders));
-        let rename = std::env::var("DEP_FFMPEG_RENAME").expect("ffmpeg-src's renames");
-        // clang-cl, for Windows, spells the flags as MSVC does.
-        if ffmpeg.get_compiler().is_like_msvc() {
-            ffmpeg.flag("/std:c17").flag(format!("/FI{rename}"));
-        } else {
-            ffmpeg.flag("-std=c17").flag("-include").flag(&rename);
-        }
-        ffmpeg.compile("umbra_hwenc");
-        println!("cargo:rustc-cfg=hwenc");
-        println!("cargo:rustc-cfg=hevcdec");
+        use_clang_cl(&mut video);
+        video.compile("umbra_video");
     }
-    let os = match target_os.as_str() {
-        "windows" => "win",
-        "macos" => "mac",
-        _ => "linux",
-    };
-    let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
-        Ok("aarch64") => "arm64",
-        _ => "x64",
-    };
-    let mut codecs = cc::Build::new();
-    codecs
-        .file("native/vp8.c")
-        .file("native/h264.c")
-        .file("native/clip.c")
-        .file("native/decode.c")
-        .file("native/av1.c")
-        .file("native/video.c")
-        .include(third_party.join("libvpx/source/libvpx"))
-        // x264-src's build script hands over its headers' folder.
-        .include(std::env::var_os("DEP_X264_INCLUDE").expect("x264-src's headers"))
-        .include(third_party.join("ffmpeg"))
-        .include(third_party.join("dav1d/libdav1d/include"))
-        .include(third_party.join("libyuv/include"))
-        // FFmpeg's configuration for the Chrome build libwebrtc uses.
-        .include(third_party.join(format!("ffmpeg/chromium/config/Chrome/{os}/{arch}")))
-        .warnings(true);
-    use_clang_cl(&mut codecs);
-    codecs.compile("umbra_codecs");
 }
 
 #[cfg(feature = "voice")]

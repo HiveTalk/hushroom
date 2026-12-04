@@ -389,19 +389,6 @@ impl Application {
     /// public ones with Create Public Threads and Read Message History,
     /// private ones with Create Private Threads, in a text channel only.
     pub fn thread_starts(&self, room: &str) -> (bool, bool) {
-        #[cfg(feature = "discord")]
-        if let Some((server, Some(channel), _)) = self.discord_place(room)
-            && let Some(channel) = server
-                .text_channels
-                .iter()
-                .find(|known| known.id == channel)
-        {
-            let public = self.may(room, chat::Permission::CreatePublicThreads)
-                && self.may(room, chat::Permission::ReadHistory);
-            let private =
-                !channel.announcement && self.may(room, chat::Permission::CreatePrivateThreads);
-            return (public, private);
-        }
         let _ = room;
         (false, false)
     }
@@ -600,22 +587,6 @@ impl Application {
     /// The threads of a channel, by room id, that the server's snapshot
     /// knows and this account may see.
     fn known_threads(&self, room: &str) -> Vec<ListedThread> {
-        #[cfg(feature = "discord")]
-        if let Some((server, Some(channel), _)) = self.discord_place(room)
-            && let Some(snapshot) = &self.discord
-        {
-            let names = snapshot.names.read();
-            return server
-                .threads()
-                .filter(|thread| {
-                    thread.parent.as_deref() == Some(channel)
-                        && thread.marks.access != umbra_discord::ready::Access::Hidden
-                })
-                .filter_map(|thread| {
-                    discord::listed_thread(server, &names, thread.channel, thread.marks)
-                })
-                .collect();
-        }
         let _ = room;
         vec![]
     }

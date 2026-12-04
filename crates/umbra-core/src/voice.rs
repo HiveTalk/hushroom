@@ -11,11 +11,6 @@ use anyhow::{Context, Result};
 #[cfg(feature = "voice")]
 use livekit::PlatformAudio;
 use tokio::sync::{mpsc, watch};
-#[cfg(feature = "discord")]
-use umbra_discord::service::Discord;
-
-#[cfg(feature = "matrix")]
-use crate::session::SessionLease;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
@@ -500,13 +495,6 @@ pub enum Command {
 
 /// The networks whose voice channels can be joined, one call at a time.
 pub(crate) struct Calls {
-    /// The session lease holds the SDK store lock until native departure finishes.
-    #[cfg(feature = "matrix")]
-    pub session: SessionLease,
-    /// The linked Discord account, which linking or unlinking changes while
-    /// Umbra runs.
-    #[cfg(feature = "discord")]
-    pub discord: watch::Receiver<Option<Discord>>,
     /// The active Cordn runtime for Hushwire + LiveKit E2EE calls.
     #[cfg(feature = "cordn")]
     pub cordn: Option<Arc<umbra_cordn::runtime::AccountRuntime>>,
@@ -516,31 +504,13 @@ pub struct Controller {
     commands: Option<mpsc::UnboundedSender<Command>>,
     pub states: watch::Receiver<State>,
     thread: Option<thread::JoinHandle<()>>,
-    // What `restart` starts again with.
-    #[cfg(feature = "matrix")]
-    devices: Option<PathBuf>,
-    #[cfg(all(feature = "matrix", feature = "discord"))]
-    discord: watch::Receiver<Option<Discord>>,
 }
 
 impl Controller {
-    #[cfg(all(test, feature = "matrix"))]
-    pub(crate) fn start(session: SessionLease) -> Result<Self> {
-        let calls = Calls {
-            session,
-            #[cfg(feature = "discord")]
-            discord: watch::channel(None).1,
-        };
-        Self::start_remembering(calls, None)
-    }
 
     /// Starts with the devices chosen earlier on this machine, and saves each
     /// new choice to `devices`, a file that never leaves it.
     pub(crate) fn start_remembering(calls: Calls, devices: Option<PathBuf>) -> Result<Self> {
-        #[cfg(all(feature = "matrix", feature = "discord"))]
-        let discord = calls.discord.clone();
-        #[cfg(feature = "matrix")]
-        let remembered = devices.clone();
         let (commands, receiver) = mpsc::unbounded_channel();
         let mut initial = State::default();
         if let Some(path) = &devices {
@@ -575,24 +545,7 @@ impl Controller {
             commands: Some(commands),
             states: snapshots,
             thread: Some(worker),
-            #[cfg(feature = "matrix")]
-            devices: remembered,
-            #[cfg(all(feature = "matrix", feature = "discord"))]
-            discord,
         })
-    }
-
-    /// Starts the worker again after `stop`, as after a failed sign-out.
-    #[cfg(feature = "matrix")]
-    pub(crate) fn restart(&mut self, session: SessionLease) {
-        let calls = Calls {
-            session,
-            #[cfg(feature = "discord")]
-            discord: self.discord.clone(),
-        };
-        if let Ok(controller) = Self::start_remembering(calls, self.devices.clone()) {
-            *self = controller;
-        }
     }
 
     pub fn command(&self, command: Command) -> bool {
@@ -668,8 +621,6 @@ async fn worker(
                 state.camera = Some(id);
                 Chosen::write(remembered.as_deref(), &state);
             }
-            #[cfg(feature = "matrix")]
-            Command::LeaveStale => crate::matrix_voice::leave_stale(&calls.session).await,
             _ => {}
         }
         snapshots.send_replace(state.clone());
@@ -704,19 +655,6 @@ async fn join(
     snapshots: &watch::Sender<State>,
     remembered: Option<&Path>,
 ) -> Result<()> {
-    #[cfg(feature = "discord")]
-    if crate::network::Network::of(&id) == crate::network::Network::Discord {
-        let discord = calls.discord.borrow().clone();
-        return match (discord, crate::discord::parse_room(&id)) {
-            (Some(discord), Some((guild, channel))) => {
-                crate::discord_voice::call(
-                    &discord, guild, channel, state, commands, snapshots, remembered,
-                )
-                .await
-            }
-            _ => Err(anyhow::anyhow!("Discord isn't linked on this device.")),
-        };
-    }
     #[cfg(feature = "cordn")]
     if crate::network::Network::of(&id) == crate::network::Network::Cordn {
         let Some(ref rt) = calls.cordn else {
@@ -724,10 +662,6 @@ async fn join(
         };
         return crate::cordn_voice::call(rt, id, state, commands, snapshots, remembered).await;
     }
-    #[cfg(feature = "matrix")]
-    return crate::matrix_voice::call(&calls.session, id, state, commands, snapshots, remembered)
-        .await;
-    #[cfg(not(feature = "matrix"))]
     Err(anyhow::anyhow!(
         "This build has no Matrix voice."
     ))
@@ -792,7 +726,6 @@ pub fn list_devices() -> Result<Devices> {
     })
 }
 
-#[cfg(all(not(feature = "matrix"), not(feature = "discord")))]
 #[allow(dead_code)]
 /// What voice calls carry without Matrix or Discord.
 pub(crate) fn _voice_placeholder() {}

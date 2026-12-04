@@ -16,7 +16,7 @@ as in Discord, and is watched only then.
 
 Settings → Voice & video records the push-to-talk keybind, as Discord's page
 does: it's watched beside the page's (see
-[Discord's microphone](discord/voice.md#push-to-talk) for what push to talk
+Discord's microphone for what push to talk
 sends).
 
 Recording takes the keys pressed together, up to four, and ends once they're

@@ -282,32 +282,12 @@ impl Application {
 
     /// What the forum, by room id, says of its posts.
     pub fn forum_info(&self, room: &str) -> Option<ForumInfo> {
-        #[cfg(feature = "discord")]
-        if let Some((server, Some(channel), _)) = self.discord_place(room)
-            && let Some(forum) = server
-                .server
-                .channel(channel)
-                .and_then(|channel| channel.forum.as_deref())
-        {
-            return Some(ForumInfo {
-                tags: discord::forum_tags(forum),
-                by_creation: forum.by_creation,
-                require_tag: forum.require_tag,
-                reaction: forum.reaction.as_ref().map(discord::shown_emoji),
-            });
-        }
         let _ = room;
         None
     }
 
     /// The last message read in a forum, by room id, as a snowflake.
     fn forum_read(&self, room: &str) -> u64 {
-        #[cfg(feature = "discord")]
-        if let Some((server, Some(channel), _)) = self.discord_place(room)
-            && let Some(channel) = server.channel(channel)
-        {
-            return channel.marks.last_read;
-        }
         let _ = room;
         0
     }

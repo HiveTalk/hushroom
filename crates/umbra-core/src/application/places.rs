@@ -234,10 +234,6 @@ impl Application {
     /// Whether this account may leave a Discord server: any but one it
     /// owns, which Discord asks to hand on or delete instead.
     fn may_leave(&self, id: &str) -> bool {
-        #[cfg(feature = "discord")]
-        if let Some((server, None, me)) = self.discord_place(id) {
-            return server.owner_id.as_deref() != Some(me);
-        }
         let _ = id;
         false
     }
@@ -439,18 +435,6 @@ impl Application {
     /// Whether this account is in a Discord thread, and whether it's
     /// archived; none for a room that isn't a thread.
     pub(super) fn thread_state(&self, room: &str) -> Option<(bool, bool)> {
-        #[cfg(feature = "discord")]
-        {
-            let (guild, channel) = discord::parse_room(room)?;
-            let snapshot = self.discord.as_ref()?;
-            let server = snapshot.servers.iter().find(|server| server.id == guild)?;
-            server
-                .channel(channel)?
-                .thread
-                .as_ref()
-                .map(|thread| (thread.joined, thread.archived))
-        }
-        #[cfg(not(feature = "discord"))]
         {
             let _ = room;
             None
@@ -502,27 +486,6 @@ impl Application {
     /// category, or to remove it. None while Discord is away, and for a
     /// thread.
     fn list_choice(&self, id: &str) -> Option<MenuChoice> {
-        #[cfg(feature = "discord")]
-        if self.state.discord_online
-            && let Some((server, Some(channel), _)) = self.discord_place(id)
-            && server.follows_only()
-        {
-            let known = server.server.channel(channel);
-            if known.is_some_and(|known| known.thread.is_some()) {
-                return None;
-            }
-            let settings = &server.marks.notifications;
-            let category = known.and_then(|known| known.parent.as_deref());
-            return Some(
-                if category.is_some_and(|category| settings.of(category).followed()) {
-                    MenuChoice::UnfollowCategory
-                } else if settings.of(channel).followed() {
-                    MenuChoice::RemoveFromChannelList
-                } else {
-                    MenuChoice::AddToChannelList
-                },
-            );
-        }
         let _ = id;
         None
     }
@@ -539,13 +502,6 @@ impl Application {
         };
         if self.list_choice(&room) != Some(choice) {
             return vec![];
-        }
-        #[cfg(feature = "discord")]
-        if let Some((server, Some(channel), _)) = self.discord_place(&room) {
-            let flags = server.marks.notifications.of(channel).follow_flags(follow);
-            return vec![Effect::Backend(Command::Discord(
-                DiscordCommand::FollowChannel { room, flags },
-            ))];
         }
         vec![]
     }
@@ -565,33 +521,6 @@ impl Application {
                 == Some(show)
         {
             return vec![];
-        }
-        #[cfg(feature = "discord")]
-        if let Some((known, None, _)) = self.discord_place(&server) {
-            let settings = &known.marks.notifications;
-            let flags = settings.show_all_flags(show);
-            let follow = if show || settings.follows_any() {
-                vec![]
-            } else {
-                known
-                    .text_channels()
-                    .chain(known.voice_channels())
-                    .filter(|channel| {
-                        channel.marks.access != umbra_discord::ready::Access::Hidden
-                    })
-                    .map(|channel| {
-                        let flags = settings.of(&channel.id).follow_flags(true);
-                        (channel.id.clone(), flags)
-                    })
-                    .collect()
-            };
-            return vec![Effect::Backend(Command::Discord(
-                DiscordCommand::ShowAllChannels {
-                    server,
-                    flags,
-                    follow,
-                },
-            ))];
         }
         vec![]
     }
@@ -617,13 +546,6 @@ impl Application {
         };
         if !self.menu_choices(&room).contains(&choice) {
             return vec![];
-        }
-        #[cfg(feature = "discord")]
-        if let Some((server, Some(channel), _)) = self.discord_place(&room) {
-            let flags = server.marks.notifications.of(channel).pin_flags(pin);
-            return vec![Effect::Backend(Command::Discord(
-                DiscordCommand::PinChannel { room, flags },
-            ))];
         }
         vec![]
     }
@@ -754,39 +676,6 @@ impl Application {
     /// other servers they're in. None for oneself, a bot, or someone
     /// blocked or ignored. Built when their menu opens.
     pub fn invite_servers(&self, user: &str) -> Vec<&ChatServer> {
-        #[cfg(feature = "discord")]
-        {
-            let state = &self.state;
-            let listed = |list: &[String]| list.iter().any(|listed| listed == user);
-            let bot = self
-                .discord
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.names.read().is_bot(user));
-            let person = !state.preview
-                && state.discord_online
-                && !user.starts_with('@')
-                && state.relation(user) != Relation::Me
-                && !bot
-                && !state.is_blocked(user)
-                && !listed(&state.discord_ignored);
-            if !person {
-                return vec![];
-            }
-            let shown_in = self
-                .member_place(user)
-                .and_then(discord::parse_room)
-                .map(|(guild, _)| guild);
-            state
-                .servers
-                .iter()
-                .map(Arc::as_ref)
-                .filter(|server| server.discord && !server.unavailable)
-                .filter(|server| discord::parse_server(&server.id) != shown_in)
-                .filter(|server| self.may(&server.id, chat::Permission::CreateInvite))
-                .filter(|server| self.person_invite_channel(&server.id).is_some())
-                .collect()
-        }
-        #[cfg(not(feature = "discord"))]
         {
             let _ = user;
             vec![]
@@ -819,47 +708,8 @@ impl Application {
         choices.insert(at, MenuChoice::InviteToServer);
     }
 
-    /// The channel an invite from someone's menu lands them in, as Discord's
-    /// client picks it: of the text and announcement channels this account
-    /// may see and invite to, the first by position, else such a voice
-    /// channel. Not the server's order in the channel list, which goes by
-    /// category first.
-    #[cfg(feature = "discord")]
-    fn person_invite_channel<'a>(
-        &'a self,
-        server: &'a str,
-    ) -> Option<&'a umbra_discord::ready::Channel> {
-        use umbra_discord::ready::permission::{CREATE_INSTANT_INVITE, VIEW_CHANNEL};
-        let (server, None, me) = self.discord_place(server)? else {
-            return None;
-        };
-        let wanted = VIEW_CHANNEL | CREATE_INSTANT_INVITE;
-        let first = |channels: &'a [umbra_discord::ready::Channel]| {
-            channels
-                .iter()
-                .filter(|channel| {
-                    server.channel_permissions(channel, me, &server.marks.roles) & wanted == wanted
-                })
-                .min_by_key(|channel| (channel.position, &channel.id))
-        };
-        first(&server.text_channels).or_else(|| first(&server.voice_channels))
-    }
-
     /// Sends someone an invite to a server their menu's submenu lists.
     pub(super) fn invite_to_server(&mut self, user: String, server: String) -> Vec<Effect> {
-        #[cfg(feature = "discord")]
-        if self
-            .invite_servers(&user)
-            .iter()
-            .any(|listed| listed.id == server)
-            && let Some(channel) = self.person_invite_channel(&server)
-            && let Some(guild) = discord::parse_server(&server)
-        {
-            let room = discord::room_id(guild, &channel.id);
-            return vec![Effect::Backend(Command::Discord(
-                DiscordCommand::SendInvite { user, room },
-            ))];
-        }
         let _ = (user, server);
         vec![]
     }
@@ -894,23 +744,6 @@ impl Application {
 
     /// The room ids of a Discord category's listed channels with messages to read.
     pub fn unread_in_category(&self, id: &str) -> Vec<String> {
-        #[cfg(feature = "discord")]
-        if let Some((server, Some(category), _)) = self.discord_place(id) {
-            let inside: HashSet<String> = server
-                .text_channels
-                .iter()
-                .chain(&server.voice_channels)
-                .filter(|channel| channel.parent.as_deref() == Some(category))
-                .map(|channel| discord::room_id(&server.id, &channel.id))
-                .collect();
-            return self
-                .state
-                .rooms
-                .iter()
-                .filter(|room| inside.contains(&room.id) && rooms::unread(room))
-                .map(|room| room.id.clone())
-                .collect();
-        }
         #[cfg(feature = "cordn")]
         if let Some(fid) = crate::cordn_chat::parse_folder(id)
             && let Some(ref snap) = self.state.cordn
@@ -934,34 +767,6 @@ impl Application {
     /// A Discord server's categories this account may see, in Discord's
     /// order; none for any other server.
     pub fn categories(&self, server: &str) -> Vec<ListedCategory> {
-        #[cfg(feature = "discord")]
-        if let Some((known, None, me)) = self.discord_place(server) {
-            let roles = &known.marks.roles;
-            let mut categories: Vec<_> = known
-                .categories
-                .iter()
-                .filter(|(id, _)| {
-                    known
-                        .category_permissions(id, me, roles)
-                        .is_some_and(|held| {
-                            held & umbra_discord::ready::permission::VIEW_CHANNEL != 0
-                        })
-                })
-                .collect();
-            categories.sort_by_key(|(id, category)| (category.position, id.as_str()));
-            return categories
-                .into_iter()
-                .map(|(id, category)| ListedCategory {
-                    id: discord::room_id(&known.id, id),
-                    name: category.name.clone(),
-                    empty: !known
-                        .text_channels
-                        .iter()
-                        .chain(&known.voice_channels)
-                        .any(|channel| channel.parent.as_ref() == Some(id)),
-                })
-                .collect();
-        }
         #[cfg(feature = "cordn")]
         if crate::cordn_chat::parse_server(server).is_some() {
             let Some(known) = self.state.servers.iter().find(|known| known.id == server) else {

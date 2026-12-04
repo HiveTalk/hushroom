@@ -302,24 +302,6 @@ impl Application {
     /// A channel's or category's overwrites, as the latest snapshot has
     /// them; none for one it doesn't know.
     pub(super) fn snapshot_overwrites(&self, room: &str) -> Option<Vec<ChannelOverwrite>> {
-        #[cfg(feature = "discord")]
-        if let Some((server, Some(id), _)) = self.discord_place(room) {
-            let overwrites = match server.server.channel(id) {
-                Some(channel) => &channel.overwrites,
-                None => &server.categories.get(id)?.overwrites,
-            };
-            return Some(
-                overwrites
-                    .iter()
-                    .map(|overwrite| ChannelOverwrite {
-                        id: overwrite.id.clone(),
-                        member: overwrite.member,
-                        allow: overwrite.allow,
-                        deny: overwrite.deny,
-                    })
-                    .collect(),
-            );
-        }
         let _ = room;
         None
     }
@@ -327,48 +309,6 @@ impl Application {
     /// What this account may change in a channel's overwrites, as Discord's
     /// client works it out.
     pub fn overwrite_rules(&self, room: &str) -> OverwriteRules {
-        #[cfg(feature = "discord")]
-        if let Some((server, Some(_), me)) = self.discord_place(room) {
-            use umbra_discord::ready::permission;
-            let roles = &server.marks.roles;
-            let held = server.server_permissions(me, roles);
-            // Manage Permissions as the channel's own overwrites give it,
-            // without the server's.
-            let overwrites = self.snapshot_overwrites(room).unwrap_or_default();
-            let mut given = 0u64;
-            let mut apply = |overwrite: &ChannelOverwrite| {
-                given = (given & !overwrite.deny) | overwrite.allow;
-            };
-            if let Some(everyone) = overwrites
-                .iter()
-                .find(|known| !known.member && known.id == server.id)
-            {
-                apply(everyone);
-            }
-            let (allow, deny) = overwrites
-                .iter()
-                .filter(|known| !known.member && roles.contains(&known.id))
-                .fold((0, 0), |(allow, deny), known| {
-                    (allow | known.allow, deny | known.deny)
-                });
-            apply(&ChannelOverwrite {
-                allow,
-                deny,
-                ..Default::default()
-            });
-            if let Some(mine) = overwrites
-                .iter()
-                .find(|known| known.member && known.id == me)
-            {
-                apply(mine);
-            }
-            return OverwriteRules {
-                me: me.to_owned(),
-                all: held == permission::ALL,
-                granted: given & (1 << MANAGE_ROLES) != 0,
-                held,
-            };
-        }
         let _ = room;
         OverwriteRules::default()
     }
@@ -377,19 +317,6 @@ impl Application {
     /// with `overwrites`; Discord's client refuses a change after which it
     /// couldn't.
     fn keeps(&self, room: &str, overwrites: &[ChannelOverwrite], bit: u32) -> bool {
-        #[cfg(feature = "discord")]
-        if let Some((server, Some(_), me)) = self.discord_place(room) {
-            let overwrites: Vec<_> = overwrites
-                .iter()
-                .map(|overwrite| umbra_discord::ready::Overwrite {
-                    id: overwrite.id.clone(),
-                    member: overwrite.member,
-                    allow: overwrite.allow,
-                    deny: overwrite.deny,
-                })
-                .collect();
-            return server.overwritten(&overwrites, me, &server.marks.roles) & (1 << bit) != 0;
-        }
         let _ = (room, overwrites, bit);
         true
     }
@@ -899,39 +826,4 @@ impl Application {
         true
     }
 
-    /// Keeps the open settings to what this account may still change, as
-    /// a new snapshot says, and takes overwrites changed elsewhere.
-    #[cfg(feature = "discord")]
-    pub(super) fn follow_channel_settings(&mut self) -> Vec<Effect> {
-        // While Discord is away nothing may change, but the draft waits
-        // for it rather than closing with the settings.
-        if !self.state.discord_online {
-            return vec![];
-        }
-        let Some(room) = self
-            .state
-            .channel_settings
-            .as_ref()
-            .map(|screen| screen.room.clone())
-        else {
-            return vec![];
-        };
-        let sections = self.channel_sections(&room);
-        let overwrites = self.snapshot_overwrites(&room);
-        let Some(screen) = self.state.channel_settings.as_mut() else {
-            return vec![];
-        };
-        let (Some(overwrites), true) = (overwrites, sections.contains(&screen.section)) else {
-            self.state.channel_settings = None;
-            return vec![];
-        };
-        screen.permissions.follow(overwrites);
-        let members = screen.permissions.unnamed();
-        if members.is_empty() {
-            return vec![];
-        }
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::OverwriteNames { room, members },
-        ))]
-    }
 }

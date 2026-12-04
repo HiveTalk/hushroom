@@ -25,37 +25,18 @@ pub const FOUND_PICTURES: usize = 4;
 pub const VIEW_WIDTH: u32 = 1920;
 pub const VIEW_HEIGHT: u32 = 1200;
 
-/// What someone is doing on Discord: a game, music, a stream or a Hang
-/// status, shared as the gateway parsed it.
-#[cfg(feature = "discord")]
-pub use umbra_discord::activity::{Activities, Activity, Kind as ActivityKind};
-
 /// Only Discord says what people are doing.
-#[cfg(not(feature = "discord"))]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Activity {}
-#[cfg(not(feature = "discord"))]
 pub type Activities = Arc<[Activity]>;
 
-/// What the member list's Activity panel shows, from Discord's feed.
-#[cfg(feature = "discord")]
-pub use umbra_discord::activity_feed::{Entry as FeedEntry, Person as FeedPerson};
-
 /// Only Discord has a feed.
-#[cfg(not(feature = "discord"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FeedEntry {}
-#[cfg(not(feature = "discord"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FeedPerson {}
 
-/// The apps' commands a place offers, as Discord's command indexes list
-/// them; see `umbra_discord::commands`.
-#[cfg(feature = "discord")]
-pub use umbra_discord::commands::CommandIndex;
-
 /// Only Discord has apps' commands.
-#[cfg(not(feature = "discord"))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum CommandIndex {}
 
@@ -790,23 +771,6 @@ impl NameStyle {
     }
 }
 
-#[cfg(feature = "discord")]
-impl From<umbra_discord::collectibles::Style> for NameStyle {
-    fn from(style: umbra_discord::collectibles::Style) -> Self {
-        Self::new(style.font, style.effect, style.colors())
-    }
-}
-
-#[cfg(feature = "discord")]
-impl From<umbra_discord::collectibles::Nameplate> for Nameplate {
-    fn from(plate: umbra_discord::collectibles::Nameplate) -> Self {
-        Self {
-            picture: plate.picture,
-            colors: plate.colors,
-        }
-    }
-}
-
 /// One layer of a profile effect: an animated picture laid over a profile
 /// card at a place, shown from a time for a duration, and again after a delay
 /// when it loops. Times are milliseconds after the card opens.
@@ -862,30 +826,6 @@ pub fn moving_banner(url: &str) -> Option<String> {
 /// Marks the address of a profile effect's picture, which decodes at the
 /// card's size rather than an avatar's.
 pub const EFFECT_PICTURE: &str = "#effect";
-
-#[cfg(feature = "discord")]
-impl From<&umbra_discord::profile_effect::Effect> for ProfileEffect {
-    fn from(effect: &umbra_discord::profile_effect::Effect) -> Self {
-        let marked = |src: &str| format!("{src}{EFFECT_PICTURE}");
-        Self {
-            sku: effect.sku.clone(),
-            still: effect.still.as_deref().map(marked),
-            layers: effect
-                .layers
-                .iter()
-                .map(|layer| EffectLayer {
-                    src: marked(&layer.src),
-                    x: layer.x,
-                    y: layer.y,
-                    start: layer.start,
-                    duration: layer.duration,
-                    looped: layer.looped,
-                    loop_delay: layer.loop_delay,
-                })
-                .collect(),
-        }
-    }
-}
 
 /// A person's profile, as their profile card shows it. Matrix gives what the
 /// member list knows; Discord adds the rest.
@@ -967,18 +907,6 @@ pub struct ProfileFrameLayer {
     pub kind: String,
     pub anchor: String,
     pub front: bool,
-}
-
-#[cfg(feature = "discord")]
-impl From<&umbra_discord::profile::FrameLayer> for ProfileFrameLayer {
-    fn from(layer: &umbra_discord::profile::FrameLayer) -> Self {
-        Self {
-            src: layer.src.clone(),
-            kind: layer.kind.clone(),
-            anchor: layer.anchor.clone(),
-            front: layer.front,
-        }
-    }
 }
 
 /// A past thing on someone's Activity tab.
@@ -1553,9 +1481,6 @@ pub struct Animation {
 enum AnimationFile {
     Memory(Arc<[u8]>),
     Disk(PathBuf),
-    /// As Discord's cache keeps it, perhaps encrypted.
-    #[cfg(feature = "discord")]
-    Kept(umbra_discord::cache::KeptPicture),
 }
 
 impl AnimationFile {
@@ -1574,12 +1499,6 @@ impl AnimationFile {
                 .inspect_err(|error| tracing::debug!(%error, "could not read an animation"))
                 .ok()
                 .map(|file| AnimationReader::Disk(std::io::BufReader::new(file))),
-            #[cfg(feature = "discord")]
-            Self::Kept(kept) => kept
-                .open()
-                .inspect_err(|error| tracing::debug!(%error, "could not read an animation"))
-                .ok()
-                .map(|file| AnimationReader::Kept(std::io::BufReader::new(file))),
         }
     }
 }
@@ -1588,8 +1507,6 @@ impl AnimationFile {
 pub(crate) enum AnimationReader {
     Memory(std::io::Cursor<Arc<[u8]>>),
     Disk(std::io::BufReader<std::fs::File>),
-    #[cfg(feature = "discord")]
-    Kept(std::io::BufReader<umbra_discord::cache::KeptReader>),
 }
 
 impl std::io::Read for AnimationReader {
@@ -1597,8 +1514,6 @@ impl std::io::Read for AnimationReader {
         match self {
             Self::Memory(reader) => reader.read(buffer),
             Self::Disk(reader) => reader.read(buffer),
-            #[cfg(feature = "discord")]
-            Self::Kept(reader) => reader.read(buffer),
         }
     }
 }
@@ -1608,8 +1523,6 @@ impl std::io::BufRead for AnimationReader {
         match self {
             Self::Memory(reader) => reader.fill_buf(),
             Self::Disk(reader) => reader.fill_buf(),
-            #[cfg(feature = "discord")]
-            Self::Kept(reader) => reader.fill_buf(),
         }
     }
 
@@ -1617,8 +1530,6 @@ impl std::io::BufRead for AnimationReader {
         match self {
             Self::Memory(reader) => reader.consume(amount),
             Self::Disk(reader) => reader.consume(amount),
-            #[cfg(feature = "discord")]
-            Self::Kept(reader) => reader.consume(amount),
         }
     }
 }
@@ -1628,8 +1539,6 @@ impl std::io::Seek for AnimationReader {
         match self {
             Self::Memory(reader) => reader.seek(to),
             Self::Disk(reader) => reader.seek(to),
-            #[cfg(feature = "discord")]
-            Self::Kept(reader) => reader.seek(to),
         }
     }
 }
@@ -1639,10 +1548,6 @@ enum AnimationFormat {
     Gif,
     Png,
     WebP,
-    #[cfg(feature = "discord")]
-    Video,
-    #[cfg(feature = "discord")]
-    Lottie,
 }
 
 impl Picture {
@@ -1657,29 +1562,6 @@ impl Picture {
             return Box::new(std::iter::empty());
         };
         let frames: Box<dyn Iterator<Item = Vec<u8>>> = match animation.format {
-            #[cfg(feature = "discord")]
-            AnimationFormat::Lottie => {
-                let frames = match file {
-                    // The JSON held already, rather than a copy of it.
-                    AnimationReader::Memory(data) => {
-                        crate::lottie::Frames::new(data.get_ref(), width, height)
-                    }
-                    file => {
-                        use std::io::Read;
-                        let mut data = Vec::new();
-                        file.take(crate::lottie::MAX_BYTES as u64 + 1)
-                            .read_to_end(&mut data)
-                            .ok()
-                            .and_then(|_| crate::lottie::Frames::new(&data, width, height))
-                    }
-                };
-                match frames {
-                    Some(frames) => Box::new(frames),
-                    None => Box::new(std::iter::empty()),
-                }
-            }
-            #[cfg(feature = "discord")]
-            AnimationFormat::Video => crate::video::frames(file, width, height),
             format => match image_frames(file, format) {
                 Some((_, frames)) => Box::new(
                     frames
@@ -1692,21 +1574,6 @@ impl Picture {
         Box::new(frames.take(animation.delays.len()))
     }
 
-    /// Reads an animation's frames from `kept` from now on, rather than
-    /// keeping its bytes in memory: `kept` is the picture it was decoded
-    /// from, kept on disk. One of another size isn't, and is left alone.
-    #[cfg(feature = "discord")]
-    pub fn read_from(&mut self, kept: umbra_discord::cache::KeptPicture) {
-        let Some(animation) = &mut self.animation else {
-            return;
-        };
-        let AnimationFile::Memory(data) = &animation.file else {
-            return;
-        };
-        if kept.length() == Some(data.len() as u64) {
-            animation.file = AnimationFile::Kept(kept);
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -4071,7 +3938,7 @@ impl Command {
             Command::Voice(_) => Route::Voice,
             #[cfg(feature = "cordn")]
             Command::Cordn(_) => Route::Cordn,
-            #[cfg(all(feature = "cordn", not(feature = "discord")))]
+            #[cfg(feature = "cordn")]
             Command::Discord(DiscordCommand::Pictures(_)) => Route::Cordn,
             #[cfg(feature = "cordn")]
             Command::Discord(DiscordCommand::Pins { room })
@@ -4128,7 +3995,7 @@ impl Command {
             #[allow(unused_variables)]
             Command::StartDm { discord: false, id } => {
                 #[cfg(feature = "cordn")]
-                if cfg!(not(feature = "matrix"))
+                if true
                     || crate::cordn_chat::is_user_target(id)
                 {
                     return Route::Cordn;
@@ -4285,9 +4152,6 @@ pub enum Event {
         user: String,
         profile: Profile,
     },
-    /// Discord's servers, voice channels and who is in them.
-    #[cfg(feature = "discord")]
-    Discord(Arc<umbra_discord::service::Snapshot>),
     /// The video [`Command::PlayVideo`] plays, as it changes; none once it stops.
     Video(Option<Video>),
     /// The voice message [`Command::PlayVoiceMessage`] plays, as it
@@ -4837,13 +4701,13 @@ pub fn sort_members(members: &mut [ChatMember]) {
 }
 
 /// Decode an image with dimension and allocation limits, then shrink it for the timeline.
-#[cfg(any(feature = "matrix", feature = "cordn", test))]
+#[cfg(any(feature = "cordn", test))]
 pub(crate) fn decode_preview(data: &[u8]) -> Option<Picture> {
     decode_picture(data, PREVIEW_WIDTH, PREVIEW_HEIGHT)
 }
 
 /// Decode an image for the viewer, shrunk to fit a large window.
-#[cfg(any(feature = "matrix", feature = "cordn", test))]
+#[cfg(any(feature = "cordn", test))]
 pub(crate) fn decode_view(data: &[u8]) -> Option<Picture> {
     decode_picture(data, VIEW_WIDTH, VIEW_HEIGHT)
 }
@@ -4865,41 +4729,6 @@ pub fn decode_picture_at(file: &std::path::Path, width: u32, height: u32) -> Opt
     decode_kept_picture(&data, width, height, Some(file))
 }
 
-/// A Lottie sticker's JSON, decoded as [`decode_picture`] decodes a picture.
-/// Only what [`umbra_discord::ready::lottie_sticker`] names comes here:
-/// ThorVG's parser never sees pictures from anyone else.
-#[cfg(feature = "discord")]
-pub(crate) fn decode_lottie(data: &[u8], width: u32, height: u32) -> Option<Picture> {
-    decode_kept_lottie(data, width, height, None)
-}
-
-/// [`decode_lottie`] for the JSON in `file`.
-#[cfg(all(test, feature = "discord"))]
-pub(crate) fn decode_lottie_at(file: &std::path::Path, width: u32, height: u32) -> Option<Picture> {
-    decode_kept_lottie(&std::fs::read(file).ok()?, width, height, Some(file))
-}
-
-#[cfg(feature = "discord")]
-fn decode_kept_lottie(
-    data: &[u8],
-    width: u32,
-    height: u32,
-    kept: Option<&std::path::Path>,
-) -> Option<Picture> {
-    let mut frames = crate::lottie::Frames::new(data, width, height)?;
-    Some(Picture {
-        width: frames.width,
-        height: frames.height,
-        rgba: Pixels::new(frames.width, frames.height, frames.next()?),
-        animation: Some(Animation {
-            delays: std::mem::take(&mut frames.delays),
-            plays: 0,
-            file: AnimationFile::of(data, kept),
-            format: AnimationFormat::Lottie,
-        }),
-    })
-}
-
 /// [`decode_picture`], with an animation reading its frames from `kept`
 /// when it's `data`'s file, rather than from a copy of `data`.
 fn decode_kept_picture(
@@ -4908,10 +4737,6 @@ fn decode_kept_picture(
     height: u32,
     kept: Option<&std::path::Path>,
 ) -> Option<Picture> {
-    #[cfg(feature = "discord")]
-    if crate::video::is_video(data) {
-        return crate::video::decode_kept_animation(data, width, height, kept);
-    }
     let mut reader = image::ImageReader::new(std::io::Cursor::new(data))
         .with_guessed_format()
         .ok()?;
@@ -5023,8 +4848,6 @@ fn frame_delays(data: &[u8], format: AnimationFormat) -> Option<Vec<u32>> {
         AnimationFormat::Gif => gif_delays(data),
         AnimationFormat::Png => apng_delays(data)?,
         AnimationFormat::WebP => webp_delays(data)?,
-        #[cfg(feature = "discord")]
-        AnimationFormat::Video | AnimationFormat::Lottie => return None,
     };
     // Browsers show frames meant for under 20 ms for 100 ms.
     Some(
@@ -5197,8 +5020,6 @@ fn image_frames<'a>(
             decoder.set_limits(limits).ok()?;
             Some((size, decoder.into_frames()))
         }
-        #[cfg(feature = "discord")]
-        AnimationFormat::Video | AnimationFormat::Lottie => None,
     }
 }
 
@@ -5223,20 +5044,6 @@ pub fn fit(width: u32, height: u32, max_width: u32, max_height: u32) -> (u32, u3
     );
     let side = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
     (side(width), side(height))
-}
-
-#[cfg(feature = "discord")]
-impl Animation {
-    /// A video's, whose frames show for `delays`: `data`, read from `kept`
-    /// when that's its file.
-    pub(crate) fn video(data: &[u8], kept: Option<&std::path::Path>, delays: Vec<u32>) -> Self {
-        Self {
-            delays,
-            plays: 0,
-            file: AnimationFile::of(data, kept),
-            format: AnimationFormat::Video,
-        }
-    }
 }
 
 /// The first line of a Markdown body as plain text, for reply quotes.
@@ -5291,20 +5098,12 @@ pub fn can_restore(root: &std::path::Path) -> bool {
     if crate::cordn_chat::can_restore(root) {
         return true;
     }
-    #[cfg(feature = "matrix")]
-    if root.join("active.json").exists() {
-        return true;
-    }
-    #[cfg(feature = "discord")]
-    if umbra_discord::token::load().is_ok() {
-        return true;
-    }
-    #[cfg(not(any(feature = "matrix", feature = "discord", feature = "cordn")))]
+    #[cfg(not(feature = "cordn"))]
     {
         let _ = root;
         true
     }
-    #[cfg(any(feature = "matrix", feature = "discord", feature = "cordn"))]
+    #[cfg(feature = "cordn")]
     {
         let _ = root;
         false
@@ -5346,10 +5145,6 @@ pub struct Alert {
 enum Wake {
     Command(Option<Command>),
     Voice(bool),
-    #[cfg(feature = "matrix")]
-    Matrix(crate::matrix_chat::Wake),
-    #[cfg(feature = "discord")]
-    Discord(crate::discord_text::Wake),
     #[cfg(feature = "cordn")]
     Cordn(crate::cordn_chat::Wake),
 }
@@ -5421,36 +5216,9 @@ async fn run_inner(
     #[cfg(feature = "cordn")]
     let cordn_present = cordn_runtime.is_some();
 
-    #[cfg(feature = "matrix")]
-    let session = match crate::matrix_chat::open(root, start).await {
-        Ok(session) => session,
-        Err(error) => {
-            let _ = events.send(Event::Error(error.to_string()));
-            return;
-        }
-    };
-    // Discord connects when this device has a linked account; see docs/discord/README.md.
-    // Why a linked account isn't running answers the commands that need it.
-    #[cfg(feature = "discord")]
-    let (mut discord, mut discord_error) = match crate::discord_text::Chat::start() {
-        Ok(discord) => (discord, None),
-        Err(error) => (None, Some(discord_failed(&error))),
-    };
-    // Voice reaches Discord through this, so linking and unlinking reach it too.
-    #[cfg(feature = "discord")]
-    let linked =
-        tokio::sync::watch::Sender::new(discord.as_ref().map(crate::discord_text::Chat::service));
-    #[cfg(not(feature = "matrix"))]
     if !cordn_present {
         let refused = match &start {
             Start::Login { .. } => Some("This build of Umbra has no Matrix sign-in."),
-            #[cfg(feature = "discord")]
-            Start::Restore if discord.is_none() => Some(
-                discord_error
-                    .as_deref()
-                    .unwrap_or("Link your Discord account to sign in."),
-            ),
-            #[cfg(not(feature = "discord"))]
             Start::Restore => Some("No saved identity was found on this device."),
             #[allow(unreachable_patterns)]
             _ => None,
@@ -5461,10 +5229,6 @@ async fn run_inner(
         }
     }
     let calls = voice::Calls {
-        #[cfg(feature = "matrix")]
-        session: session.lease(),
-        #[cfg(feature = "discord")]
-        discord: linked.subscribe(),
         #[cfg(feature = "cordn")]
         cordn: cordn_runtime.clone(),
     };
@@ -5479,13 +5243,6 @@ async fn run_inner(
         Some(rt) => Some(crate::cordn_chat::Cordn::connect(rt, &events).await),
         None => None,
     };
-    #[cfg(feature = "matrix")]
-    let mut matrix = crate::matrix_chat::Matrix::connect(session, &events).await;
-    #[cfg(feature = "discord")]
-    if let Some(error) = &discord_error {
-        let _ = events.send(Event::Error(error.clone()));
-    }
-    #[cfg(not(feature = "matrix"))]
     if !cordn_present {
         let _ = events.send(Event::Connected {
             user: "Discord".into(),
@@ -5496,22 +5253,8 @@ async fn run_inner(
 
     // The actor waits on network events rather than polling the account or the UI.
     loop {
-        #[cfg(feature = "matrix")]
-        matrix.restart_sync(&events).await;
         let wake = {
-            // Each network's wait is cancel safe, and handling happens outside it.
-            #[cfg(feature = "matrix")]
-            let matrix_wake = async { Wake::Matrix(matrix.wait().await) };
-            #[cfg(not(feature = "matrix"))]
             let matrix_wake = std::future::pending::<Wake>();
-            #[cfg(feature = "discord")]
-            let discord_wake = async {
-                match discord.as_mut() {
-                    Some(discord) => Wake::Discord(discord.wait().await),
-                    None => std::future::pending().await,
-                }
-            };
-            #[cfg(not(feature = "discord"))]
             let discord_wake = std::future::pending::<Wake>();
             #[cfg(feature = "cordn")]
             let cordn_wake = async {
@@ -5540,30 +5283,16 @@ async fn run_inner(
                 }
                 Route::Every => {
                     let is_logout = matches!(command, Command::Logout);
-                    #[cfg(feature = "discord")]
-                    if let Some(discord) = discord.as_mut() {
-                        discord.command(command.clone(), &events);
-                    }
                     #[cfg(feature = "cordn")]
                     if let Some(sc) = cordn.as_mut()
                         && !sc.command(command.clone(), &events).await
                     {
-                        #[cfg(feature = "discord")]
-                        unlink_discord(&mut discord, &linked, &voice);
-                        #[cfg(not(feature = "matrix"))]
                         {
                             let _ = events.send(Event::LoggedOut);
                             break;
                         }
                     }
-                    #[cfg(feature = "matrix")]
-                    if !matrix.command(command, &mut voice, &events).await {
-                        break;
-                    }
-                    #[cfg(not(feature = "matrix"))]
                     if is_logout {
-                        #[cfg(feature = "discord")]
-                        unlink_discord(&mut discord, &linked, &voice);
                         let _ = events.send(Event::LoggedOut);
                         break;
                     }
@@ -5572,8 +5301,6 @@ async fn run_inner(
                 Route::Cordn => match cordn.as_mut() {
                     Some(sc) => {
                         if !sc.command(command, &events).await {
-                            #[cfg(feature = "discord")]
-                            unlink_discord(&mut discord, &linked, &voice);
                             let _ = events.send(Event::LoggedOut);
                             break;
                         }
@@ -5582,57 +5309,8 @@ async fn run_inner(
                         let _ = events.send(Event::Error("Sign in to Cordn first.".into()));
                     }
                 },
-                #[cfg(feature = "discord")]
-                Route::Discord => match command {
-                    Command::Discord(DiscordCommand::Start) => {
-                        if discord.is_none() {
-                            // Linking saved the login just before.
-                            let started = crate::discord_text::Chat::start().and_then(|started| {
-                                started.ok_or_else(|| anyhow::anyhow!("its login wasn't saved"))
-                            });
-                            match started {
-                                Ok(started) => {
-                                    discord = Some(started);
-                                    discord_error = None;
-                                }
-                                Err(error) => {
-                                    let error = discord_failed(&error);
-                                    let _ = events.send(Event::Error(error.clone()));
-                                    discord_error = Some(error);
-                                }
-                            }
-                            linked.send_replace(
-                                discord.as_ref().map(crate::discord_text::Chat::service),
-                            );
-                        }
-                    }
-                    Command::Discord(DiscordCommand::Unlink) => {
-                        unlink_discord(&mut discord, &linked, &voice);
-                        discord_error = None;
-                        let _ = events.send(Event::DiscordUnlinked);
-                    }
-                    command => match discord.as_mut() {
-                        Some(discord) => discord.command(command, &events),
-                        None => crate::discord_text::without(
-                            command,
-                            discord_error
-                                .as_deref()
-                                .unwrap_or(crate::discord_text::NOT_LINKED),
-                            &events,
-                        ),
-                    },
-                },
-                #[cfg(feature = "matrix")]
-                Route::Matrix => {
-                    if !matrix.command(command, &mut voice, &events).await {
-                        break;
-                    }
-                }
-                #[cfg(not(feature = "matrix"))]
                 Route::Matrix => {
                     if let Command::Logout = command {
-                        #[cfg(feature = "discord")]
-                        unlink_discord(&mut discord, &linked, &voice);
                         let _ = events.send(Event::LoggedOut);
                         break;
                     }
@@ -5641,7 +5319,6 @@ async fn run_inner(
                     tracing::debug!("dropped a command for Matrix, which this build doesn't have");
                 }
                 // This build has no Discord to carry it out.
-                #[cfg(not(feature = "discord"))]
                 Route::Discord => {
                     tracing::debug!("dropped a command for Discord, which this build doesn't have");
                 }
@@ -5653,14 +5330,6 @@ async fn run_inner(
             Wake::Voice(changed) => {
                 if changed {
                     let _ = events.send(Event::Voice(voice.states.borrow_and_update().clone()));
-                }
-            }
-            #[cfg(feature = "matrix")]
-            Wake::Matrix(wake) => matrix.handle(wake, &voice, &events).await,
-            #[cfg(feature = "discord")]
-            Wake::Discord(wake) => {
-                if let Some(discord) = discord.as_mut() {
-                    discord.handle(wake, &events);
                 }
             }
             #[cfg(feature = "cordn")]
@@ -5675,49 +5344,6 @@ async fn run_inner(
     #[cfg(feature = "cordn")]
     if let Some(sc) = cordn {
         sc.stop().await;
-    }
-    #[cfg(feature = "matrix")]
-    matrix.stop().await;
-}
-
-/// Logs why Discord couldn't start, and says so as the person sees it.
-#[cfg(feature = "discord")]
-fn discord_failed(error: &anyhow::Error) -> String {
-    tracing::warn!(error = format!("{error:#}"), "could not start Discord");
-    format!("Discord couldn't start: {error}")
-}
-
-/// Forgets the linked Discord account on this device: leaves its call, ends
-/// its session on Discord, and stops it.
-#[cfg(feature = "discord")]
-fn unlink_discord(
-    discord: &mut Option<crate::discord_text::Chat>,
-    linked: &tokio::sync::watch::Sender<Option<umbra_discord::service::Discord>>,
-    voice: &voice::Controller,
-) {
-    if voice
-        .states
-        .borrow()
-        .room
-        .as_deref()
-        .is_some_and(|room| Network::of(room) == Network::Discord)
-    {
-        voice.command(voice::Command::Leave);
-    }
-    linked.send_replace(None);
-    if let Some(chat) = discord.take() {
-        let service = chat.service();
-        tokio::spawn(async move {
-            if let Err(error) = service.logout().await {
-                tracing::warn!(
-                    error = format!("{error:#}"),
-                    "could not end the Discord session"
-                );
-            }
-        });
-    }
-    if let Err(error) = umbra_discord::token::forget() {
-        tracing::warn!(%error, "could not forget the Discord login");
     }
 }
 
@@ -5918,35 +5544,6 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-    }
-
-    #[test]
-    #[cfg(feature = "discord")]
-    fn animations_read_their_frames_from_the_kept_file() {
-        use umbra_discord::cache::KeptPicture;
-        let data = gif(8, 3);
-        let mut picture = decode_picture(&data, 360, 270).unwrap();
-        let frames: Vec<_> = picture.frames().collect();
-        let directory = tempfile::tempdir().unwrap();
-        // Another file isn't the one it came from.
-        let other = directory.path().join("other.gif");
-        std::fs::write(&other, gif(8, 4)).unwrap();
-        picture.read_from(KeptPicture::Plain(other));
-        let memory = |picture: &Picture| {
-            matches!(
-                picture.animation.as_ref().unwrap().file,
-                AnimationFile::Memory(_)
-            )
-        };
-        assert!(memory(&picture));
-        let kept = directory.path().join("kept.gif");
-        std::fs::write(&kept, &data).unwrap();
-        picture.read_from(KeptPicture::Plain(kept.clone()));
-        assert!(!memory(&picture));
-        assert_eq!(picture.frames().collect::<Vec<_>>(), frames);
-        // Gone, it has no frames, and its first stays.
-        std::fs::remove_file(&kept).unwrap();
-        assert!(picture.frames().next().is_none());
     }
 
     #[test]

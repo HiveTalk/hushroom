@@ -253,11 +253,6 @@ impl Application {
 
 /// The invite code in what someone typed, as Discord reads it.
 fn typed_code(typed: &str) -> Option<String> {
-    #[cfg(feature = "discord")]
-    {
-        umbra_discord::invite::typed_code(typed).map(str::to_owned)
-    }
-    #[cfg(not(feature = "discord"))]
     {
         let _ = typed;
         None

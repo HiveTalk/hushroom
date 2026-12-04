@@ -52,16 +52,6 @@ impl ProfilePage {
         *self = Self::new(std::mem::take(&mut self.original));
     }
 
-    /// Takes a name or icon changed elsewhere, unless the draft changed it.
-    #[cfg(feature = "discord")]
-    pub(super) fn follow(&mut self, name: String, icon: Option<String>) {
-        if self.name == self.original.name {
-            self.name.clone_from(&name);
-        }
-        self.original.name = name;
-        self.original.icon = icon;
-    }
-
     /// The icon as it would be saved: its address, a new one's preview, or
     /// neither.
     pub fn icon(&self) -> (Option<&str>, Option<&Arc<Picture>>) {
@@ -155,16 +145,4 @@ mod tests {
         assert!(page.problem().is_none());
     }
 
-    #[test]
-    #[cfg(feature = "discord")]
-    fn a_change_elsewhere_follows_unless_the_draft_changed_it() {
-        let mut page = page();
-        page.follow("Crew 2".into(), None);
-        assert_eq!(page.name, "Crew 2");
-        assert!(page.change().is_none());
-        page.write(SettingsText::Name, "Mine".into());
-        page.follow("Crew 3".into(), None);
-        assert_eq!(page.name, "Mine");
-        assert_eq!(page.original.name, "Crew 3");
-    }
 }

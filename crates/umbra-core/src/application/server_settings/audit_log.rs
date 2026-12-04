@@ -431,46 +431,16 @@ impl Known<'_> {
     /// A channel as Discord's log names it: `#name` for one that holds
     /// messages, `name` for a voice channel, category or thread.
     fn channel(&self, id: &str) -> Option<String> {
-        #[cfg(feature = "discord")]
-        if let Some((server, _, _)) = self.app.discord_place(self.server) {
-            if let Some(channel) = server.text_channels.iter().find(|channel| channel.id == id) {
-                return Some(format!("#{}", channel.name));
-            }
-            return server
-                .voice_channels
-                .iter()
-                .chain(&server.threads)
-                .find(|channel| channel.id == id)
-                .map(|channel| channel.name.clone())
-                .or_else(|| {
-                    server
-                        .categories
-                        .get(id)
-                        .map(|category| category.name.clone())
-                });
-        }
         let _ = id;
         None
     }
 
     fn role(&self, id: &str) -> Option<String> {
-        #[cfg(feature = "discord")]
-        if let Some((server, _, _)) = self.app.discord_place(self.server) {
-            return server.role_names.get(id).cloned();
-        }
         let _ = id;
         None
     }
 
     fn emoji(&self, id: &str) -> Option<String> {
-        #[cfg(feature = "discord")]
-        if let Some((server, _, _)) = self.app.discord_place(self.server) {
-            return server
-                .emojis
-                .iter()
-                .find(|emoji| emoji.id == id)
-                .map(|emoji| emoji.name.clone());
-        }
         let _ = id;
         None
     }

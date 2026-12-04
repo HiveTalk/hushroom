@@ -163,12 +163,6 @@ impl Application {
     fn forget_command_index(&mut self, guild: Option<&str>) -> Option<String> {
         let commands = &mut self.state.app_commands;
         let of_guild = |room: &str| {
-            #[cfg(feature = "discord")]
-            return guild.is_none_or(|guild| {
-                discord::parse_room(room)
-                    .is_none_or(|(its, _)| its == guild || its == discord::DM_GUILD)
-            });
-            #[cfg(not(feature = "discord"))]
             {
                 let _ = (room, guild);
                 true
@@ -191,10 +185,6 @@ impl Application {
     /// (what follows the `/`) starts their name or a word of it, in the
     /// index's order; none until the index came.
     pub fn slash_commands(&self, room: &str, query: &str) -> Vec<SlashCommand> {
-        #[cfg(feature = "discord")]
-        if let Some(index) = self.state.app_commands.index(room) {
-            return self.usable_slash_commands(room, index, query);
-        }
         let _ = (room, query);
         vec![]
     }
@@ -203,35 +193,6 @@ impl Application {
     /// messages' or its people's "Apps" submenu, in the index's order; none
     /// until the index came. Each is a [`SlashCommand`] without a path.
     pub fn commands_for_target(&self, room: &str, target: CommandTarget) -> Vec<SlashCommand> {
-        #[cfg(feature = "discord")]
-        if let Some(index) = self.state.app_commands.index(room)
-            && let Some(place) = self.command_place(room)
-        {
-            use umbra_discord::commands::{MESSAGE, USER};
-            let kind = match target {
-                CommandTarget::Message => MESSAGE,
-                CommandTarget::User => USER,
-            };
-            return index
-                .usable(&place)
-                .filter(|command| command.kind == kind)
-                .map(|command| {
-                    let app = index.app(&command.application_id);
-                    SlashCommand {
-                        command: command.id.clone(),
-                        path: vec![],
-                        name: command.name.clone(),
-                        description: command.description.clone(),
-                        app: command.application_id.clone(),
-                        app_name: app.map(|app| app.name.clone()).unwrap_or_default(),
-                        app_icon: app.and_then(|app| {
-                            let icon = app.icon.as_deref()?;
-                            Some(umbra_discord::ready::application_icon(&app.id, icon))
-                        }),
-                    }
-                })
-                .collect();
-        }
         let _ = (room, target);
         vec![]
     }
@@ -334,134 +295,15 @@ impl Application {
         room: &str,
         picked: &SlashCommand,
     ) -> Option<(Arc<serde_json::Value>, Vec<serde_json::Value>)> {
-        #[cfg(feature = "discord")]
-        {
-            let command = self
-                .state
-                .app_commands
-                .index(room)?
-                .command(&picked.command)?;
-            let variant = command
-                .variants()
-                .into_iter()
-                .find(|variant| variant.path.iter().eq(picked.path.iter()))?;
-            let options = variant
-                .options
-                .iter()
-                .filter_map(|option| serde_json::to_value(option).ok())
-                .collect();
-            Some((Arc::new(command.to_json()), options))
-        }
-        #[cfg(not(feature = "discord"))]
         {
             let _ = (room, picked);
             None
         }
     }
 
-    #[cfg(feature = "discord")]
-    fn usable_slash_commands(
-        &self,
-        room: &str,
-        index: &CommandIndex,
-        query: &str,
-    ) -> Vec<SlashCommand> {
-        use umbra_discord::commands::CHAT_INPUT;
-        let Some(place) = self.command_place(room) else {
-            return vec![];
-        };
-        let query = query.trim().to_lowercase();
-        let fits = |name: &str| {
-            let name = name.to_lowercase();
-            query.is_empty()
-                || name
-                    .split([' ', '-', '_'])
-                    .any(|word| word.starts_with(&query))
-                || name.starts_with(&query)
-        };
-        index
-            .usable(&place)
-            .filter(|command| command.kind == CHAT_INPUT)
-            .flat_map(|command| {
-                let app = index.app(&command.application_id);
-                command
-                    .variants()
-                    .into_iter()
-                    .filter(|variant| fits(&variant.name()))
-                    .map(|variant| SlashCommand {
-                        command: command.id.clone(),
-                        path: variant.path.iter().map(|part| (*part).to_owned()).collect(),
-                        name: variant.name(),
-                        description: variant.description.to_owned(),
-                        app: command.application_id.clone(),
-                        app_name: app.map(|app| app.name.clone()).unwrap_or_default(),
-                        app_icon: app.and_then(|app| {
-                            let icon = app.icon.as_deref()?;
-                            Some(umbra_discord::ready::application_icon(&app.id, icon))
-                        }),
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    }
-
-    /// Where `room` is, as far as which commands the person may use there
-    /// goes: its server, roles and permissions, or who a DM is with, and
-    /// whether age-restricted commands are offered, as Discord's client
-    /// decides: only to an account allowed to see age-restricted content,
-    /// in a server's age-restricted channel or in an age-restricted server,
-    /// and in DMs when its settings offer them.
-    #[cfg(feature = "discord")]
-    fn command_place<'a>(&'a self, room: &'a str) -> Option<umbra_discord::commands::Place<'a>> {
-        use umbra_discord::commands::Place;
-        let (guild, channel) = discord::parse_room(room)?;
-        let account = self.discord.as_ref()?.account.as_ref();
-        let adult = account.is_some_and(|account| account.nsfw_allowed);
-        if guild == discord::DM_GUILD {
-            let dm = self
-                .discord
-                .as_ref()?
-                .conversations
-                .iter()
-                .find(|dm| dm.id == channel)?;
-            return Some(Place {
-                guild: None,
-                channel,
-                parent: None,
-                recipient: if dm.group { None } else { dm.person.as_deref() },
-                permissions: 0,
-                roles: &[],
-                nsfw: adult && account.is_some_and(|account| account.nsfw_commands_in_dms),
-            });
-        }
-        let (server, _, me) = self.discord_place(room)?;
-        let found = server.server.channel(channel)?;
-        // A thread takes its channel's command permissions, and whether
-        // it's age-restricted.
-        let parent = found.thread.as_ref().and(found.parent.as_deref());
-        let nsfw = match parent {
-            Some(parent) => server
-                .server
-                .channel(parent)
-                .is_some_and(|parent| parent.nsfw),
-            None => found.nsfw,
-        };
-        Some(Place {
-            guild: Some(guild),
-            channel,
-            parent,
-            recipient: None,
-            permissions: server.channel_permissions(found, me, &server.marks.roles),
-            roles: &server.marks.roles,
-            nsfw: adult && (nsfw || server.server.age_restricted),
-        })
-    }
 }
 
 fn is_discord_room(room: &str) -> bool {
-    #[cfg(feature = "discord")]
-    return discord::parse_room(room).is_some();
-    #[cfg(not(feature = "discord"))]
     {
         let _ = room;
         false

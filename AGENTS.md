@@ -5,14 +5,12 @@
 ## Building & CLI Modes
 - **Toolchain**: `rust-toolchain.toml` pins Rust `1.98.1` (matching CI and the pinned Zed `gpui` revision).
 - **Default Desktop Build**: `cargo build --bin umbra` builds with `desktop` + `cordn` features enabled. Use `--profile fast` for local iteration and `--profile measure` (not `fast`) when profiling or measuring memory.
-- **Optional Network Features**: `--features discord`, `--features matrix`. Passing `--no-default-features --features <networks>` builds headless (`umbra session login|status|recover|logout` is Matrix-only).
 - **macOS Builds**: Builds with Xcode Command Line Tools alone — `gpui_platform` enables `runtime_shaders` so Metal shaders compile at runtime without requiring Xcode's offline Metal toolchain.
 - **Utility Flags**: `umbra --smoke-test` verifies the linked stack without opening a window; `umbra --preview` launches offline sample conversations without signing in.
 
 ## Testing & Check Scripts
 - **Targeted Suites**: Run `cargo test -p umbra-core -p umbra-cordn -p chess-core` and `cargo test --bin umbra`.
-- **Full Check Gate (Linux/macOS)**: Run `scripts/check --fast` before the final commit of a feature (`--matrix` adds Matrix feature-matrix checks); `python scripts/check-doc-links` checks internal Markdown links and headings across `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, and `docs/`.
-- **Service Tests**: `scripts/test-fake-discord [FILTER]` runs Discord fake-server tests against `testing/fake_discord.ts`; `scripts/test-stack up` brings up the Docker Matrix/LiveKit stack.
+- **Full Check Gate (Linux/macOS)**: Run `scripts/check --fast` before the final commit of a feature; `python scripts/check-doc-links` checks internal Markdown links and headings across `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, and `docs/`.
 
 ## Conventions (Logging, Privacy & Performance)
 - **Logging**: Set `UMBRA_LOG=debug` (`YAPFAST_LOG` still accepted for compatibility) to enable Umbra diagnostics; `RUST_LOG` is ignored so dependency logs stay off and never leak tokens, message content, or typed text.

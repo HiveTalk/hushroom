@@ -452,12 +452,6 @@ pub fn render_sign_in(
                 .into_any_element()
         }
 
-        #[cfg(any(feature = "matrix", feature = "discord"))]
-        _ => div()
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .child("Cordn onboarding is active.")
-            .into_any_element(),
     };
 
     let active_tab_idx = match tab {
@@ -465,8 +459,6 @@ pub fn render_sign_in(
         SignInTab::SecretKey => 1,
         SignInTab::RestoreBackup => 2,
         SignInTab::RemoteSigner => 3,
-        #[cfg(any(feature = "matrix", feature = "discord"))]
-        _ => 0,
     };
 
     // Left column: Auth & Identity provisioning

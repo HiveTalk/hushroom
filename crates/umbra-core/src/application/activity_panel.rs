@@ -8,10 +8,6 @@ use std::sync::Arc;
 
 use super::*;
 
-/// How long without input counts as idle for the feed, in milliseconds.
-#[cfg(feature = "discord")]
-const FEED_IDLE_MS: u64 = 15 * 60 * 1000;
-
 /// Where the feed's asking stands.
 pub(super) struct FeedAsks {
     /// The feed may have changed since it was last asked for.
@@ -40,53 +36,7 @@ impl Default for FeedAsks {
 }
 
 impl Application {
-    /// Asks for what the panel lacks, if it may ask now.
-    #[cfg(feature = "discord")]
-    pub(super) fn ask_activity(&mut self) -> Vec<Effect> {
-        let Some(room) = self
-            .state
-            .selected_room()
-            .filter(|room| !room.direct && !room.forum && discord::parse_room(&room.id).is_some())
-        else {
-            return vec![];
-        };
-        if self.state.preview || !self.state.discord_online {
-            return vec![];
-        }
-        let asks = &mut self.feed_asks;
-        let mut effects = vec![];
-        if asks.people_asked.as_deref() != Some(&room.id) && !self.state.activity_feed.is_empty() {
-            let mut users: Vec<Arc<str>> = self
-                .state
-                .activity_feed
-                .iter()
-                .map(|entry| entry.author.clone())
-                .collect();
-            users.sort_unstable();
-            users.dedup();
-            asks.people_asked = Some(room.id.clone());
-            effects.push(Effect::Backend(Command::Discord(
-                DiscordCommand::ActivityPeople {
-                    room: room.id.clone(),
-                    users,
-                },
-            )));
-        }
-        let idle = asks
-            .quiet_since
-            .is_some_and(|since| crate::clock::now_ms().saturating_sub(since) > FEED_IDLE_MS);
-        let hidden_and_held = self.state.activity_cards_hidden && asks.held;
-        if asks.due && !asks.fetching && asks.focused && !idle && !hidden_and_held {
-            asks.due = false;
-            asks.fetching = true;
-            effects.push(Effect::Backend(Command::Discord(
-                DiscordCommand::ActivityFeed,
-            )));
-        }
-        effects
-    }
 
-    #[cfg(not(feature = "discord"))]
     pub(super) fn ask_activity(&mut self) -> Vec<Effect> {
         vec![]
     }
@@ -150,5 +100,3 @@ impl Application {
     }
 }
 
-#[cfg(all(test, feature = "discord"))]
-mod tests;

@@ -78,51 +78,23 @@ impl Application {
     /// owner, with two-factor authentication on if its moderators need it,
     /// as Discord's client decides.
     pub fn may_give_up(&self, place: &str) -> bool {
-        #[cfg(feature = "discord")]
-        if let Some((server, _, me)) = self.discord_place(place) {
-            return server.owner_id.as_deref() == Some(me)
-                && (self.own_mfa() || server.mfa_level == 0);
-        }
         let _ = place;
         false
     }
 
     /// Whether this account has two-factor authentication on.
     fn own_mfa(&self) -> bool {
-        #[cfg(feature = "discord")]
-        return self
-            .discord
-            .as_ref()
-            .and_then(|snapshot| snapshot.account.as_ref())
-            .is_some_and(|account| account.mfa_enabled);
-        #[cfg(not(feature = "discord"))]
         false
     }
 
     /// Whether Discord can email this account a code.
     fn own_email(&self) -> bool {
-        #[cfg(feature = "discord")]
-        return self
-            .discord
-            .as_ref()
-            .and_then(|snapshot| snapshot.account.as_ref())
-            .is_some_and(|account| account.has_email);
-        #[cfg(not(feature = "discord"))]
         false
     }
 
     /// Whether the open Members offers to give its server to `user`: not
     /// this account, nor a bot.
     pub(in crate::application) fn may_transfer_to(&self, place: &str, user: &str) -> bool {
-        #[cfg(feature = "discord")]
-        return self.may_give_up(place)
-            && self
-                .discord_place(place)
-                .is_some_and(|(_, _, me)| me != user)
-            && self
-                .listed_member(place, user)
-                .is_some_and(|member| !member.bot);
-        #[cfg(not(feature = "discord"))]
         {
             let _ = (place, user);
             false
@@ -173,18 +145,6 @@ impl Application {
         if !self.may_transfer_to(&server, &user) {
             return vec![];
         }
-        #[cfg(feature = "discord")]
-        let (to, verified) = {
-            let to = self
-                .listed_member(&server, &user)
-                .map(|member| member.person.clone())
-                .unwrap_or_default();
-            let verified = self
-                .discord_place(&server)
-                .is_some_and(|(known, _, _)| known.verified);
-            (to, verified)
-        };
-        #[cfg(not(feature = "discord"))]
         let (to, verified) = (RoleMember::default(), false);
         if let Some(settings) = self.state.server_settings.as_mut() {
             settings.ownership = Some(Ownership::Transfer(TransferAsk {

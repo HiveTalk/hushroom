@@ -49,7 +49,7 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   this session, of either network, then the Discord places this account
   uses most, fifteen at most and not the one open. A search lists up to 50
   conversations and servers, ranked as Forward To ranks them
-  ([Forwarding](discord/messages.md#forwarding)), and those as good by name;
+  (Forwarding), and those as good by name;
   `@` finds people, `#` text channels, `!` voice channels and `*` servers.
   Channels this account may not read stay out, and so do message requests.
   The arrow keys or Tab choose, and Enter or a click goes there: a server
@@ -74,7 +74,7 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   tag after its name and the server's owner a crown, in that order, as in
   Discord. Above a server channel's list, an Activity panel shows Discord's
   feed of what people there are doing and did lately; see
-  [the Activity panel](discord/people.md#the-activity-panel). Umbra subscribes to the list's
+  the Activity panel. Umbra subscribes to the list's
   first 100 rows while the channel is open, and Discord keeps them current.
   The list shows a change at once, then holds for half a second and shows
   the changes from that time together, so a busy server's list draws at most
@@ -110,7 +110,7 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   inline code, lists and links through Slint's Markdown, and headings, subtext,
   quotes and fenced code as blocks that `crates/yapfast-core/src/blocks.rs`
   splits out by Discord's rules (`TextBlocks` in `ui/messages.slint`); see
-  [Discord](discord/README.md) for the details. Message text, authors and times are
+  Discord for the details. Message text, authors and times are
   selectable across messages through Umbra's patched Slint
   ([building](building.md#dependencies)); Ctrl+C or the menu's Copy selection
   copies it, and Copy text copies a whole message.
@@ -145,7 +145,7 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
 - Clicking a mention, a link to a Matrix user, opens their profile card.
 - Emoji in message text are drawn by Twemoji's picture of them, as the picker's
   are, in a colour bitmap font made of them when Umbra is built
-  (`src/emoji_text.rs`); see [Discord](discord/messages.md) for
+  (`src/emoji_text.rs`); see Discord for
   how that font is made. A glyph whose emoji is animated has the emoji's
   current frame drawn over it as the text draws, so the text, its wrapping and
   its selection are untouched: a custom emoji moves in message text, in a
@@ -177,7 +177,7 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   Copy Message Link on a Discord message, and Delete, with Copy Image, Save
   Image, Copy Link and Open Link on a picture or link, then Copy Message ID
   last on a Discord message (`ui/messages.slint`; see
-  [Discord](discord/messages.md#mark-unread-and-message-links)). View Reactions appears once a message has reactions,
+  Discord). View Reactions appears once a message has reactions,
   Copy selection while text is selected, and Edit on your own messages only.
   Delete appears on your own messages, and on anyone's for a Discord moderator
   with Manage Messages. Until you have reacted, the most used reactions are 👍,
@@ -299,7 +299,7 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   A drag that changed the width keeps it in
   `layout.json` (`picker_width`), written once the drags have stopped for a
   second, and it comes back at the next start. See
-  [Discord](discord/messages.md#gifs).
+  Discord.
 - A Stickers tab in the same picker, and a sticker button of its own, on
   Discord: a search field, then the collections down the left to jump between
   — Frequently Used with a clock's own icon, the open server's, whose icon
@@ -313,7 +313,7 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   another 96px column for every 104px. Its tiles are those in sight and a
   screen either side, and a scroll that brings one in hands it the element of
   one that went out. See
-  [Discord](discord/messages.md#stickers).
+  Discord.
 - GIFs, animated emoji, stickers and the picker's tiles play only while
   Umbra's window has the focus, as in Discord: on another screen they hold
   still on the frame they were showing, and go on from there when the
@@ -343,7 +343,7 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   encrypted conversations and sends the message's current content as a new
   message, without its reply quote. An encrypted attachment keeps its uploaded
   file, and its key travels in the new encrypted event. On Discord it forwards
-  as Discord's client does ([Forwarding](discord/messages.md#forwarding)). The message
+  as Discord's client does (Forwarding). The message
   added goes after the forward as a message of its own. If a forward fails
   somewhere, the dialog opens again with those conversations chosen and why.
   Delete asks for confirmation, then
@@ -636,9 +636,9 @@ The window follows Discord's arrangement:
   ticks a box when it's chosen.
 - A dock across the rail and sidebar: the voice panel, whose signal icon
   and status show a Discord call's ping on hover and its connection details
-  on a click (see [Connection details](discord/voice.md#connection-details)),
+  on a click (see Connection details),
   and whose channel line under them opens the call, as Discord's does (see
-  [The call's channel line](discord/voice.md#the-calls-channel-line)); then
+  The call's channel line); then
   the account panel with avatar, status, mute and deafen during a call, and settings (account,
   theme, audio devices, message text size, clock, link previews and folding long messages, notifications,
   sounds, reconnect, sign out). A caret beside mute and deafen opens a
@@ -676,14 +676,14 @@ The window follows Discord's arrangement:
   their menu as a member, as Discord's: Mention, Call, a note and nickname,
   their roles in a submenu of checkboxes, and Time out, Kick and Ban last, in
   red, as this account's permissions and its rank against theirs allow, then
-  Copy ID; see [Discord](discord/servers.md#a-server-members-menu). In a Discord
+  Copy ID; see Discord. In a Discord
   server's call, or under a voice channel, their volume sits above that
   menu, which adds a Mute just for you, Move to and, in red, Server mute,
   Server deafen and Disconnect; see
-  [Discord](discord/servers.md#someones-menu-in-a-voice-channel). Where Move
+  Discord. Where Move
   to is offered, they can also be dragged onto another voice channel in the
   channel list; see
-  [Discord](discord/servers.md#dragging-someone-to-another-voice-channel). Time out and Ban ask how long
+  Discord. Time out and Ban ask how long
   or how much in their dialog, and each asks a reason. In a one-to-one DM, the
   other person's menu is the DM's own, less Mark as read and Copy link, and
   Copy ID copies theirs. Clicking an author's avatar or name, which underlines while

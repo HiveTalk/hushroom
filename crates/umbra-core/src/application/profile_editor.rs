@@ -419,14 +419,6 @@ impl Application {
 
     /// This account's Nitro, as `premium_type` gives it: 0 for none.
     fn premium_type(&self) -> u8 {
-        #[cfg(feature = "discord")]
-        if let Some(account) = self
-            .discord
-            .as_ref()
-            .and_then(|snapshot| snapshot.account.as_ref())
-        {
-            return account.premium_type;
-        }
         0
     }
 

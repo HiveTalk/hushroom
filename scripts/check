@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Formatting, doc links, Clippy, tests and a smoke run of the default build,
-# Cordn on the desktop; --matrix adds the builds with Matrix.
-# Usage: scripts/check [--fast] [--matrix]
+# Formatting, doc links, Clippy, tests and a smoke run of the build: Cordn on
+# the desktop.
+# Usage: scripts/check [--fast]
 # --fast builds with the `fast` profile, which local work uses. Each step
 # prints `=== step` and `rc=N` when it ends; its full output is in
 # target/check/. The script exits non-zero when any step failed, after running
@@ -16,12 +16,10 @@ fi
 
 profile=()
 profile_dir=debug
-matrix=
 for argument in "$@"; do
   case $argument in
     --fast) profile=(--profile fast) profile_dir=fast ;;
-    --matrix) matrix=1 ;;
-    *) echo "usage: scripts/check [--fast] [--matrix]" >&2; exit 2 ;;
+    *) echo "usage: scripts/check [--fast]" >&2; exit 2 ;;
   esac
 done
 
@@ -50,15 +48,12 @@ run() {
 }
 
 clippy=(cargo clippy --locked "${profile[@]}" --all-targets)
-# feature-union is for the Matrix steps below; with it, the default build would
-# resolve as the full one and compile the UI apart from `cargo build`.
-workspace=(--workspace --exclude feature-union)
+workspace=(--workspace)
 steps=(fmt doc-links clippy test build smoke)
 
 run fmt cargo fmt --all -- --check
 run doc-links scripts/check-doc-links
-# The desktop UI lives in the root package, so --all-targets covers it;
-# feature-union is excluded above because it only pins feature resolution.
+# The desktop UI lives in the root package, so --all-targets covers it.
 run clippy "${clippy[@]}" "${workspace[@]}" -- -D warnings
 run test cargo test --locked "${profile[@]}" "${workspace[@]}"
 run build cargo build --locked "${profile[@]}" "${workspace[@]}"
@@ -68,28 +63,6 @@ if [[ "$(cat "$logs/build.rc")" == 0 ]]; then
   run smoke "target/$profile_dir/umbra" --smoke-test
 else
   echo "=== smoke: skipped, as the build failed"
-fi
-
-# The builds with Matrix: Matrix beside Discord, with its tests; Matrix
-# alone, in the desktop and in the shared core with its tests; and the
-# headless build. With feature-union, the crates below the desktop UI resolve the same
-# in the first two, so the second reuses the first's check of the UI crate
-# instead of compiling its own; Clippy uplifts no binary, so they can share
-# target/<profile>/. They run after the steps above, not beside them: a
-# compile of the UI crate takes several GiB, and two or three at once ran the
-# machine out of memory.
-if [[ $matrix ]]; then
-  full=(--features umbra/matrix,umbra-core/matrix)
-  run clippy-matrix "${clippy[@]}" --workspace "${full[@]}" -- -D warnings
-  run test-matrix cargo test --locked "${profile[@]}" --workspace "${full[@]}"
-  run clippy-matrix-only "${clippy[@]}" -p umbra -p umbra-core -p feature-union \
-    --no-default-features --features umbra/desktop,umbra/matrix,umbra-core/matrix -- -D warnings
-  # The headless build, in a target directory of its own, so its binary stays
-  # out of target/<profile>/.
-  export CARGO_TARGET_DIR=target/check-combinations
-  run clippy-headless "${clippy[@]}" -p umbra --no-default-features --features matrix,discord -- -D warnings
-  run smoke-headless cargo run --locked "${profile[@]}" --no-default-features --features matrix,discord -- --smoke-test
-  steps+=(clippy-matrix test-matrix clippy-matrix-only clippy-headless smoke-headless)
 fi
 
 failed=()

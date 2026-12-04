@@ -346,8 +346,6 @@ impl Application {
             Ok(page) => settings.page = page,
             Err(error) => settings.error = Some(error),
         }
-        #[cfg(feature = "discord")]
-        self.follow_emojis();
     }
 
     /// Something done on Audit Log.
@@ -457,21 +455,6 @@ impl Application {
     /// Who may change whether a server's moderators need two-factor
     /// authentication: its owner, with it on.
     pub fn mfa_rule(&self, server: &str) -> MfaRule {
-        #[cfg(feature = "discord")]
-        if let Some((known, _, me)) = self.discord_place(server)
-            && known.owner_id.as_deref() == Some(me)
-        {
-            let on = self
-                .discord
-                .as_ref()
-                .and_then(|snapshot| snapshot.account.as_ref())
-                .is_some_and(|account| account.mfa_enabled);
-            return if on {
-                MfaRule::May
-            } else {
-                MfaRule::OwnerWithoutMfa
-            };
-        }
         let _ = server;
         MfaRule::NotOwner
     }
@@ -958,60 +941,10 @@ impl Application {
         }
     }
 
-    /// Keeps the open settings to what this account may still change, as
-    /// a new snapshot says: they close once it may change nothing, or the
-    /// server is gone, and the page follows a name or icon changed
-    /// elsewhere that the draft didn't.
-    #[cfg(feature = "discord")]
-    pub(super) fn follow_server_settings(&mut self) -> Vec<Effect> {
-        let Some(server) = self
-            .state
-            .server_settings
-            .as_ref()
-            .map(|settings| settings.server.clone())
-        else {
-            return vec![];
-        };
-        let sections = self.settings_sections(&server);
-        let known = self.state.servers.iter().find(|known| known.id == server);
-        let (name, icon) = match known {
-            Some(known) => (known.name.clone(), known.icon.clone()),
-            None => (String::new(), None),
-        };
-        let Some(settings) = self.state.server_settings.as_mut() else {
-            return vec![];
-        };
-        if known.is_none() || !sections.contains(&settings.section) {
-            self.state.server_settings = None;
-            return vec![];
-        }
-        if let Some(Page::Profile(page)) = &mut settings.page {
-            page.follow(name, icon);
-        }
-        self.follow_emojis()
-    }
-
     /// The text channels a server's system messages may go to, or its
     /// voice channels for the inactive channel: each Discord id and name,
     /// in the sidebar's order.
     pub fn settings_channels(&self, server: &str, voice: bool) -> Vec<(String, String)> {
-        #[cfg(feature = "discord")]
-        if let Some((known, _, _)) = self.discord_place(server) {
-            let channels = if voice {
-                &known.voice_channels
-            } else {
-                &known.text_channels
-            };
-            let mut found: Vec<_> = channels
-                .iter()
-                .filter(|channel| voice || (channel.forum.is_none() && !channel.announcement))
-                .collect();
-            found.sort_by_key(|channel| (channel.position, channel.id.clone()));
-            return found
-                .into_iter()
-                .map(|channel| (channel.id.clone(), channel.name.clone()))
-                .collect();
-        }
         let _ = (server, voice);
         vec![]
     }

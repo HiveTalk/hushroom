@@ -135,87 +135,9 @@ pub async fn changed(changes: &mut watch::Receiver<()>) {
     }
 }
 
-/// Push-to-talk for Discord's microphone, block by block: whether each 10 ms
-/// block is sent. It counts blocks rather than reading the clock, so the
-/// release delay is in the microphone's own time.
-#[cfg(feature = "discord")]
-#[derive(Default)]
-pub(crate) struct Talk {
-    /// Blocks still to send after the key came up.
-    left: u32,
-}
-
-#[cfg(feature = "discord")]
-impl Talk {
-    /// One 10 ms block with the key `held` or not; whether to send it.
-    pub(crate) fn block(&mut self, held: bool, delay_ms: u32) -> bool {
-        if held {
-            // The block the key comes up in counts toward the delay.
-            self.left = delay_ms.div_ceil(10);
-            return true;
-        }
-        if self.left == 0 {
-            return false;
-        }
-        self.left -= 1;
-        true
-    }
-}
-
-/// The release delay in milliseconds, for [`Talk`].
-#[cfg(feature = "discord")]
-pub(crate) fn release_delay_ms() -> u32 {
-    DELAY.load(Ordering::Relaxed)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[cfg(feature = "discord")]
-    fn the_key_sends_while_held_and_for_the_delay_after() {
-        let mut talk = Talk::default();
-        assert!(!talk.block(false, 200), "nothing before the key");
-        for _ in 0..5 {
-            assert!(talk.block(true, 200));
-        }
-        // 200 ms is 20 more blocks after the key comes up, then silence.
-        for index in 0..20 {
-            assert!(talk.block(false, 200), "{index}");
-        }
-        assert!(!talk.block(false, 200));
-        assert!(!talk.block(false, 200));
-    }
-
-    #[test]
-    #[cfg(feature = "discord")]
-    fn pressing_again_in_the_delay_keeps_sending_and_starts_it_over() {
-        let mut talk = Talk::default();
-        talk.block(true, 100);
-        for _ in 0..7 {
-            assert!(talk.block(false, 100));
-        }
-        assert!(talk.block(true, 100));
-        for index in 0..10 {
-            assert!(talk.block(false, 100), "{index}");
-        }
-        assert!(!talk.block(false, 100));
-    }
-
-    #[test]
-    #[cfg(feature = "discord")]
-    fn no_delay_stops_with_the_key_and_a_part_block_rounds_up() {
-        let mut talk = Talk::default();
-        assert!(talk.block(true, 0));
-        assert!(!talk.block(false, 0));
-        talk.block(true, 25);
-        assert_eq!(
-            (0..4).filter(|_| talk.block(false, 25)).count(),
-            3,
-            "25 ms is three blocks"
-        );
-    }
 
     #[test]
     fn push_to_mute_stops_sending_in_either_mode() {

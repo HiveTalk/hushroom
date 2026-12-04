@@ -79,9 +79,6 @@ pub struct GifPicker {
     /// than those kept on disk.
     favorites_asked: bool,
     favorites_fresh: bool,
-    /// This start asked for what the picker fetches ahead.
-    #[cfg(feature = "discord")]
-    prefetched: bool,
     /// Stars used before Discord's favourites came, each adding a GIF or
     /// taking one out: they show at once and reach Discord's once they come,
     /// so a change made elsewhere meanwhile stays.
@@ -153,28 +150,6 @@ impl Application {
             && let Some(asked) = picker.results_for.clone()
         {
             effects.extend(self.ask_gifs(asked));
-        }
-        effects.extend(self.load_favorite_gifs());
-        effects
-    }
-
-    /// Asks for the favourite GIFs and the picker's home once, at a start, so
-    /// their pictures are fetched ahead before the picker is ever opened.
-    /// Opening the picker finds both answered, or tries again if one failed.
-    #[cfg(feature = "discord")]
-    pub(super) fn prefetch_gifs(&mut self) -> Vec<Effect> {
-        if self.state.preview || std::mem::replace(&mut self.state.gifs.prefetched, true) {
-            return vec![];
-        }
-        // The home's answer first: it is one small request, and its terms' pictures
-        // are what the home draws. The favourites' list is the larger call, and
-        // the GIFs it leads to take the longest to fetch, so it follows.
-        let mut effects = vec![];
-        if self.state.gifs.categories.is_empty() && !self.state.gifs.home_loading {
-            self.state.gifs.home_loading = true;
-            effects.push(Effect::Backend(Command::Discord(
-                DiscordCommand::GifCategories,
-            )));
         }
         effects.extend(self.load_favorite_gifs());
         effects

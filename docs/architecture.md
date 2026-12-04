@@ -1,34 +1,30 @@
 # Application core and client UI
 
-Umbra's Cargo workspace has six library members plus the root `umbra`
+Umbra's Cargo workspace has four library members plus the root `umbra`
 executable, all in one process. The root `umbra` package is the GPUI desktop
 shell and the command-line entry point.
 [`crates/umbra-core`](../crates/umbra-core) holds application behavior and the
-native Cordn, Matrix and Discord backends.
-[`crates/umbra-discord`](../crates/umbra-discord) holds the Discord protocol:
-login, the gateway, the HTTP API and voice. [`crates/umbra-cordn`](../crates/umbra-cordn)
+native Cordn backend. [`crates/umbra-cordn`](../crates/umbra-cordn)
 is the Cordn protocol: Nostr keys and relays, MLS `0x0001` groups,
 ContextVM RPC, Blossom media and call announcements.
 [`crates/chess-core`](../crates/chess-core) is the in-room chess engine —
 rules, session state, NIP-64 PGN and an Alpha-Beta bot — and
 [`crates/anthos-chess`](../crates/anthos-chess) its Anthos/GPUI widgets.
-[`crates/feature-union`](../crates/feature-union) holds no code; `scripts/check`
-uses it (see [building](building.md#checks)).
 
 ```mermaid
 flowchart LR
     UI[GPUI views and Anthos Kit widgets] -->|Actions| App[Application model]
     App -->|State| UI
     App -->|Effects| Store[UmbraStore event loop]
-    Store -->|Commands| Backend[Cordn, Matrix, Discord and voice backends]
+    Store -->|Commands| Backend[Cordn and voice backends]
     Backend -->|Events| Store
     Store -->|Apply events| App
 ```
 
-The default build is `desktop` + `cordn`. `matrix` and `discord` are
-optional cargo features on the root package and on `umbra-core`; a build
-without `desktop` is the headless backend — the `umbra session` commands are
-Matrix-only, and `umbra --smoke-test` checks whichever features a build has.
+The build is `desktop` + `cordn`, the two cargo features of the root
+package. Umbra once carried Matrix and Discord backends behind features of
+their own; they were removed, and
+[what they left behind](#what-matrix-and-discord-left-behind) is listed below.
 
 ## Where things live
 
@@ -92,25 +88,15 @@ built-in emoji packs) and `umbra_core::git_links` (NIP-34 and forge links,
 commit headers and diffs, for the cards a message shows); everything else
 about an account goes through `chat`'s commands and events.
 
-The Discord connection is `crates/umbra-discord`, behind the `discord`
-feature: `client.rs`/`gateway.rs`/`api.rs` for the protocol, `call_*`/`rtp`/
-`opus` for voice. `crates/umbra-core/src/discord.rs`, `discord_text/`,
-`discord_voice/`, `discord_audio.rs`, `discord_link.rs` and `discord_video.rs`
-adapt it into `chat`. The Matrix backend is `matrix_chat.rs`, `matrix_voice.rs`,
-`matrix_media.rs` and `matrix_video.rs` over the matrix-sdk crates, behind the
-`matrix` feature.
-
-Media in `crates/umbra-core/src/`: `playback.rs`/`video_player.rs` video in
-the conversation view, `stream_worker.rs` runs Go Live and video playback in a
-child process (`umbra --stream-worker`) so their memory goes when they stop,
-`encode.rs`/`decode.rs` and the C/C++ in `native/` beside `src/` the codecs,
-`audio_io/` Umbra's own sound devices outside LiveKit's calls.
+Media in `crates/umbra-core/src/`: `video_player.rs` plays video in the
+conversation view, in process; the C/C++ in `native/` beside `src/` reads
+video files, converts pictures and opens cameras; `audio_io/` is Umbra's own
+sound devices outside LiveKit's calls.
 
 `vendor/` holds patched and vendored sources: `webrtc-sys` (see its
-`README.yapfast.md`), `davey`, `tungstenite`, `matrix-rtc-livekit`,
-`x264-src`, `ffmpeg-src`, `twemoji`, and `anthos/` — the `anthos-kit`
-component library and its crates as path dependencies. LiveKit itself comes
-from crates.io.
+`README.yapfast.md`), `twemoji`, and `anthos/` — the `anthos-kit` component
+library and its crates as path dependencies. LiveKit itself comes from
+crates.io.
 
 ## Shared application behavior
 
@@ -160,9 +146,7 @@ the application and UI ask a room for these rather than reading its id.
 What a room can do is a capability, not a question about its network: for
 example `room_calls` (every room has a call) and `call_beside_chat` (a voice
 room always shows its messages) are set for Cordn rooms. A room whose network
-this build doesn't have is routed to no backend. Giving the three backends
-one shape, and room ids that carry their network, is
-[proposed separately](backend-abstraction.md).
+this build doesn't have is routed to no backend.
 
 ## How a UI change flows through the code
 
@@ -186,16 +170,12 @@ A visible change usually touches each of these steps:
 5. **Backend.** An `Effect::Backend(Command)` goes through `Backend::send` to
    the chat actor in `crates/umbra-core/src/chat.rs`, which routes it to the
    network its room id names, or to voice. Cordn lives in
-   `cordn_chat.rs`/`cordn_voice.rs`; Discord in `discord.rs`,
-   `discord_text/`, `discord_voice/`, `discord_audio.rs` and `discord_link.rs`;
-   Matrix in `matrix_chat.rs` and `matrix_voice.rs`. The Discord protocol
-   itself is in `crates/umbra-discord`, and `src/event.rs` there names the
-   gateway's events. Backend events come back through `Application::apply`.
+   `cordn_chat.rs`/`cordn_voice.rs`. Backend events come back through
+   `Application::apply`.
 
 Umbra's own sound outside LiveKit's calls goes through
-[`audio_io.rs`](../crates/umbra-core/src/audio_io.rs): Discord voice, the input
-meter, ringing, Umbra's sounds, a watched stream's or a video's sound, and
-what other applications play for Go Live. It opens a microphone or speakers
+[`audio_io.rs`](../crates/umbra-core/src/audio_io.rs): the input meter,
+Umbra's sounds and a video's sound. It opens a microphone or speakers
 by the device id LiveKit lists, `None` being the system's default, and reads
 or writes on the caller's thread in the caller's own buffers. On Linux that's
 PulseAudio, or PipeWire's PulseAudio server; on Windows it's WASAPI in shared
@@ -215,9 +195,8 @@ the UI thread. No timer polls the network or redraws an idle window. The store
 retains one backend across navigation and cancels its event receiver before
 releasing the backend.
 
-The actor owns one session per enabled network. The voice controller leases
-the same client and encrypted store. Encryption and device trust checks remain
-authoritative in the backend. Explicit logout stops voice and sync before
+The actor owns the Cordn session, and the voice controller shares its
+runtime. Encryption stays authoritative in the backend. Explicit logout stops voice and sync before
 revoking the session; failed logout retains the account. Dropping the backend
 on the client thread cancels its work without revoking saved credentials.
 
@@ -245,8 +224,36 @@ lifecycle.
 
 ## Checks and packaging
 
-`scripts/check [--fast] [--matrix]` runs fmt, doc links, Clippy, tests, a build
-and `umbra --smoke-test` for the default features; `--matrix` adds the Matrix
-combinations. Library tests keep disposable fixtures under the workspace's
+`scripts/check [--fast]` runs fmt, doc links, Clippy, tests, a build and
+`umbra --smoke-test`. Library tests keep disposable fixtures under the workspace's
 ignored `.local` directory even though Cargo runs them from the crate
 directory. Windows runtime checks are in the [Windows guide](windows-beta.md).
+
+## What Matrix and Discord left behind
+
+The Matrix and Discord backends, the `umbra-discord` crate, their cargo
+features, dependencies and vendored sources are gone. Their feature gates
+never held everything, so code shaped for them remains, compiled but with no
+backend behind it:
+
+- **Types in [`chat.rs`](../crates/umbra-core/src/chat.rs).** `DiscordCommand`
+  and the Discord-only types beside it (server settings, roles, audit log,
+  interactions, stickers), `Start::Login`, and `Command::Recover` and
+  `RefreshTrust` for Matrix. Cordn borrows a few, such as
+  `DiscordCommand::Pins`.
+- **Routes.** `Network::Matrix` and `Network::Discord`, `Route::Matrix` and
+  `Route::Discord`: an id without the `staircase:` prefix still reads as one
+  of them, and the actor drops what it is asked to do there.
+- **The application model.** Modules such as `discord_account`,
+  `server_settings`, `interactions` and `slash` under
+  [`application/`](../crates/umbra-core/src/application), their tests, and the
+  sign-in and recovery state for a homeserver.
+- **The desktop.** Views and settings that only a Discord or Matrix account
+  reached, and `discord:` link handling in `src/protocol.rs`.
+- **Docs and rigs.** Pages under `docs/` written for the earlier client still
+  describe Matrix and Discord behaviour, and some scripts under `scripts/`
+  and `testing/` drive them.
+
+`umbra-core` allows dead code for this reason. Removing each of these is its
+own change: find what still reaches it, move what Cordn borrows to a name of
+its own, then delete the rest.

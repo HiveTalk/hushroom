@@ -97,7 +97,7 @@ through LiveKit's WebRTC, which opens the microphone itself, with the effects.
 A Discord call's threads join MMCSS tasks, the microphone's "Audio" and the
 call's and speakers' "Pro Audio", and while the call goes on the process opts
 out of power throttling and asks for a 1 ms timer; see
-[Voice](discord/voice.md#playing-what-others-say). Whether that keeps the
+Voice. Whether that keeps the
 microphone whole on a weak processor sharing its screen through x264, with
 Umbra's window minimized, needs checking on real Windows.
 
@@ -145,7 +145,7 @@ on, and to x264 when neither opens or the setting is off. Intel graphics
 encode with x264 on Windows. Where the card encodes AV1 or H265, the stream
 offers those first, in the same way. The camera always uses x264. AMF has
 run on AMD hardware only in a test of `native/hwenc.c` on its own, on an
-RX 7900 XTX. [Encoding on the GPU](discord/go-live.md#encoding-on-the-gpu) has
+RX 7900 XTX. Encoding on the GPU has
 the rest.
 
 Real Windows needs checking for: the window list's contents and titles,

@@ -69,8 +69,6 @@ pub use gift::GiftDialog;
 pub use interactions::{InteractionModal, Interactions, ModalField, SelectChoice, SelectMenu};
 pub use join::JoinDialog;
 pub use members::{BAN_HISTORY, RoleChoice, TIMEOUT_TIMES};
-#[cfg(all(feature = "discord", any(test, feature = "test-fixtures")))]
-pub use members::{member_server, with_clubs};
 pub use mfa::MfaPrompt;
 pub use new_post::{NewPost, POST_TAGS, POST_TITLE_LIMIT};
 pub use oauth::OAuthDialog;
@@ -479,9 +477,6 @@ pub struct AppState {
     /// Those it blocked, by name, and those it ignores, by user id.
     pub discord_blocked: Vec<chat::Blocked>,
     pub discord_ignored: Arc<[String]>,
-    /// Who is who, as the Discord service knows them.
-    #[cfg(feature = "discord")]
-    pub discord_names: Option<umbra_discord::service::SharedNames>,
     /// DMs pinned to the top of the DM list on this device, by room id, the
     /// first pinned first.
     pub pinned: Vec<String>,
@@ -794,44 +789,6 @@ impl AppState {
             .iter()
             .map(Arc::as_ref)
             .find(|room| Some(&room.id) == self.selected.as_ref())
-    }
-
-    /// Whether Umbra can show the place one of Discord's links names, as
-    /// the action it maps to would; the browser opens the rest, such as a
-    /// server the account isn't in, or any link while Discord is offline.
-    #[cfg(feature = "discord")]
-    pub fn opens_discord_route(&self, route: &discord::DiscordRoute) -> bool {
-        use discord::DiscordRoute;
-        let server = |guild: &str| {
-            let id = discord::server_id(guild);
-            self.servers.iter().any(|server| server.id == id)
-        };
-        match route {
-            DiscordRoute::Invite { .. } => self.discord_online || self.preview,
-            DiscordRoute::Authorize { .. } => self.discord_online || self.preview,
-            // The event is looked up before it shows.
-            DiscordRoute::Event { guild, .. } => {
-                (self.discord_online || self.preview) && server(guild)
-            }
-            DiscordRoute::Gift { .. } => self.discord_online || self.preview,
-            DiscordRoute::DirectMessages => self.discord_linked,
-            DiscordRoute::Server { guild } => server(guild),
-            DiscordRoute::Channel { guild, channel }
-            | DiscordRoute::Message { guild, channel, .. } => {
-                let room = discord::room_id(guild, channel);
-                self.rooms.iter().any(|known| known.id == room)
-                    // One not listed may be a thread, which opening asks for.
-                    || (self.discord_online
-                        && !self.preview
-                        && guild != discord::DM_GUILD
-                        && server(guild))
-            }
-            DiscordRoute::User { user } => {
-                self.discord_online
-                    || self.friends.iter().any(|friend| &friend.id == user)
-                    || (self.selected_room().is_some() && self.person(user).is_some())
-            }
-        }
     }
 
     pub fn draft(&self) -> &str {
@@ -1436,12 +1393,6 @@ impl AppState {
 
     /// Whether a Discord user is a bot or an app, as far as it's known.
     fn is_discord_bot(&self, user: &str) -> bool {
-        #[cfg(feature = "discord")]
-        return self
-            .discord_names
-            .as_ref()
-            .is_some_and(|names| names.read().is_bot(user));
-        #[cfg(not(feature = "discord"))]
         {
             let _ = user;
             false
@@ -2536,11 +2487,6 @@ pub struct Application {
     /// The lists from Matrix; `state` shows them with Discord's.
     matrix_rooms: Vec<Arc<ChatRoom>>,
     matrix_servers: Vec<Arc<ChatServer>>,
-    #[cfg(feature = "discord")]
-    discord: Option<Arc<umbra_discord::service::Snapshot>>,
-    /// Discord's lists, made from `discord`.
-    #[cfg(feature = "discord")]
-    discord_index: discord::Index,
     last_selected: HashMap<Navigation, String>,
     samples: HashMap<String, Vec<Arc<ChatMessage>>>,
     /// How often this device added each reaction.
@@ -2570,18 +2516,6 @@ pub struct Application {
     pictures_kept: usize,
     /// How many of the pictures kept are custom emoji, which stay.
     emoji_pictures: usize,
-    /// Custom emoji pictures queued for the disk cache this session. Shared by
-    /// startup and the picker, so neither repeats the other's work, and emoji
-    /// added by a later snapshot are fetched too.
-    #[cfg(feature = "discord")]
-    emoji_prefetched: HashSet<String>,
-    /// The current emoji list was checked: searches and reflows need not
-    /// rebuild every server's emoji just to discover there is nothing new.
-    #[cfg(feature = "discord")]
-    emoji_cache_current: bool,
-    /// The server icons fetched ahead, so each is fetched once.
-    #[cfg(feature = "discord")]
-    server_icons_prefetched: HashSet<String>,
     /// Names searched for in the selected room, lowercased.
     searched: HashSet<String>,
     /// A conversation to open once it's listed, such as a DM just started.
@@ -3210,26 +3144,6 @@ impl Application {
     /// the fetcher without a network request; a partially populated cache must
     /// not prevent the rest of the account's emoji from being fetched.
     fn cache_emoji_pictures(&mut self) -> Vec<Effect> {
-        #[cfg(feature = "discord")]
-        {
-            if self.emoji_cache_current {
-                return Vec::new();
-            }
-            self.emoji_cache_current = true;
-            let urls: Vec<String> = self
-                .emoji_sets()
-                .into_iter()
-                .flat_map(|set| set.emoji)
-                .map(|emoji| emoji.picture)
-                .filter(|url| !url.is_empty() && self.emoji_prefetched.insert(url.clone()))
-                .collect();
-            if !urls.is_empty() {
-                tracing::info!(pictures = urls.len(), "prefetching custom emoji pictures");
-                return vec![Effect::Backend(Command::Discord(
-                    DiscordCommand::PrefetchPictures(urls),
-                ))];
-            }
-        }
         Vec::new()
     }
 
@@ -3963,14 +3877,14 @@ impl Application {
                 change,
             } => self.change_member(place, user, change),
             Action::LinkDiscord => {
-                if self.state.preview || self.state.discord_linked || !cfg!(feature = "discord") {
+                if self.state.preview || self.state.discord_linked || !false {
                     return vec![];
                 }
                 self.state.discord_link = Some(DiscordLink::Starting);
                 vec![Effect::LinkDiscord]
             }
             Action::LinkDiscordToken(token) => {
-                if self.state.preview || self.state.discord_linked || !cfg!(feature = "discord") {
+                if self.state.preview || self.state.discord_linked || !false {
                     return vec![];
                 }
                 if token.trim().is_empty() {
@@ -4422,8 +4336,6 @@ impl Application {
                     self.state.typing.insert(room, names);
                 }
             }
-            #[cfg(feature = "discord")]
-            Event::Discord(snapshot) => return self.show_snapshot(snapshot),
             Event::Timeline { room, messages }
                 if self
                     .state
@@ -4979,10 +4891,10 @@ impl Application {
         self.state.notice = Some(match &start {
             #[cfg(feature = "cordn")]
             chat::Start::Cordn(_) => "Connecting to Cordn...".into(),
-            chat::Start::Restore if cfg!(feature = "cordn") && !cfg!(feature = "matrix") => {
+            chat::Start::Restore if cfg!(feature = "cordn") && !false => {
                 "Connecting to Cordn...".into()
             }
-            _ if cfg!(feature = "matrix") => "Connecting to Matrix...".into(),
+            _ if false => "Connecting to Matrix...".into(),
             _ => "Connecting to Discord...".into(),
         });
         vec![Effect::Start(start)]
@@ -4990,28 +4902,12 @@ impl Application {
 
     /// Whether the Discord account has Nitro, which join sounds need.
     pub fn discord_nitro(&self) -> bool {
-        #[cfg(feature = "discord")]
-        if let Some(snapshot) = &self.discord {
-            return snapshot
-                .account
-                .as_ref()
-                .is_some_and(|account| account.premium_type > 0);
-        }
         false
     }
 
     /// The server whose emoji this is, by its server id, when it is one's this
     /// account is in; an emoji's card names it.
     pub fn emoji_server(&self, id: &str) -> Option<String> {
-        #[cfg(feature = "discord")]
-        if let Some(snapshot) = &self.discord {
-            return snapshot
-                .servers
-                .iter()
-                .find(|server| server.emojis.iter().any(|emoji| emoji.id == id))
-                .map(|server| discord::server_id(&server.id));
-        }
-        #[cfg(not(feature = "discord"))]
         let _ = id;
         None
     }
@@ -5022,56 +4918,6 @@ impl Application {
     /// not use greyed as Discord's does; everything else uses
     /// [`Application::usable_emoji`].
     pub fn emoji_sets(&self) -> Vec<chat::EmojiSet> {
-        #[cfg(feature = "discord")]
-        if let Some(snapshot) = &self.discord {
-            let here = self
-                .state
-                .selected
-                .as_deref()
-                .and_then(discord::parse_room)
-                .map(|(guild, _)| guild);
-            let nitro = snapshot
-                .account
-                .as_ref()
-                .is_some_and(|account| account.premium_type > 0);
-            // Another server's emoji need Nitro, and in a server's channel
-            // Use External Emojis too, as Discord's client has them.
-            let external = nitro && self.may_use_external(chat::Permission::UseExternalEmojis);
-            let mut servers: Vec<_> = snapshot.servers.iter().collect();
-            servers.sort_by_key(|server| Some(server.id.as_str()) != here);
-            return servers
-                .into_iter()
-                .map(|server| {
-                    let ours = Some(server.id.as_str()) == here;
-                    chat::EmojiSet {
-                        id: server.id.clone(),
-                        server: server.name.clone(),
-                        icon: server.icon.clone(),
-                        emoji: server
-                            .emojis
-                            .iter()
-                            .filter(|emoji| emoji.available)
-                            .map(|emoji| chat::CustomEmoji {
-                                text: format!(":{}:", emoji.name),
-                                id: emoji.id.clone(),
-                                animated: emoji.animated,
-                                usable: if ours {
-                                    nitro || !emoji.animated
-                                } else {
-                                    external
-                                },
-                                picture: umbra_discord::ready::custom_emoji(
-                                    &emoji.id,
-                                    emoji.animated,
-                                    chat::EMOJI_PICTURE_SIZE,
-                                ),
-                            })
-                            .collect(),
-                    }
-                })
-                .filter(|set| !set.emoji.is_empty())
-                .collect();
-        }
         vec![]
     }
 
@@ -5101,46 +4947,6 @@ impl Application {
     /// time a row scrolls in, and making every server's emoji for that cost
     /// more than the scroll did.
     pub fn emoji_by_id(&self, ids: &HashSet<&str>) -> Vec<chat::CustomEmoji> {
-        #[cfg(feature = "discord")]
-        if let Some(snapshot) = &self.discord {
-            if ids.is_empty() {
-                return Vec::new();
-            }
-            let here = self
-                .state
-                .selected
-                .as_deref()
-                .and_then(discord::parse_room)
-                .map(|(guild, _)| guild);
-            let nitro = snapshot
-                .account
-                .as_ref()
-                .is_some_and(|account| account.premium_type > 0);
-            return snapshot
-                .servers
-                .iter()
-                .flat_map(|server| {
-                    let ours = Some(server.id.as_str()) == here;
-                    server
-                        .emojis
-                        .iter()
-                        .filter(|emoji| emoji.available && ids.contains(emoji.id.as_str()))
-                        .map(move |emoji| (emoji, nitro || (ours && !emoji.animated)))
-                })
-                .map(|(emoji, usable)| chat::CustomEmoji {
-                    text: format!(":{}:", emoji.name),
-                    id: emoji.id.clone(),
-                    animated: emoji.animated,
-                    usable,
-                    picture: umbra_discord::ready::custom_emoji(
-                        &emoji.id,
-                        emoji.animated,
-                        chat::EMOJI_PICTURE_SIZE,
-                    ),
-                })
-                .collect();
-        }
-        #[cfg(not(feature = "discord"))]
         let _ = ids;
         Vec::new()
     }
@@ -5196,35 +5002,6 @@ impl Application {
         )))]
     }
 
-    /// An emoji's star: puts it among the Discord account's favourites, last,
-    /// or takes it out, as Discord's client does, which keeps at most
-    /// [`umbra_discord::frecency::MOST_FAVORITE_EMOJIS`]; every client of the
-    /// account shares them.
-    #[cfg(feature = "discord")]
-    pub(super) fn favorite_emoji(&mut self, name: String) -> Vec<Effect> {
-        if name.is_empty() || self.state.preview {
-            return vec![];
-        }
-        let favorites = &mut self.state.discord_emojis.favorites;
-        match favorites.iter().position(|known| *known == name) {
-            Some(index) => {
-                favorites.remove(index);
-            }
-            None if favorites.len() >= umbra_discord::frecency::MOST_FAVORITE_EMOJIS => {
-                self.state.notice = Some(format!(
-                    "You can have up to {} favourite emoji.",
-                    umbra_discord::frecency::MOST_FAVORITE_EMOJIS
-                ));
-                return vec![];
-            }
-            None => favorites.push(name),
-        }
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::SetFavoriteEmojis(favorites.clone()),
-        ))]
-    }
-
-    #[cfg(not(feature = "discord"))]
     pub(super) fn favorite_emoji(&mut self, _name: String) -> Vec<Effect> {
         vec![]
     }

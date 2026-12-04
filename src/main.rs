@@ -39,8 +39,6 @@ mod update;
 
 use anyhow::{Context, Result, bail};
 use umbra_core::{cli, logging, runtime::BackgroundRuntime};
-#[cfg(feature = "matrix")]
-use umbra_core::{experiment, voice_demo};
 
 /// glibc maps a block of 128 KiB or more on its own and unmaps it when freed,
 /// but each such free raises that threshold to the block's size, up to 32 MiB:
@@ -65,12 +63,6 @@ fn fix_mmap_threshold() {
 
 fn main() -> Result<()> {
     fix_mmap_threshold();
-    // A stream worker starts nothing else: no UI, runtime or TLS.
-    #[cfg(feature = "discord")]
-    if std::env::args().nth(1).as_deref() == Some(umbra_core::stream_worker::ARGUMENT) {
-        logging::init_to_stderr();
-        return umbra_core::stream_worker::run();
-    }
     let mut arguments: Vec<_> = std::env::args().skip(1).collect();
     // First, so nothing a desktop handed over with the link is read as an option.
     let handed = handed_link(&mut arguments);
@@ -117,13 +109,6 @@ fn main() -> Result<()> {
     umbra_core::init_tls()?;
 
     let runtime = BackgroundRuntime::new().context("could not start background workers")?;
-    #[cfg(feature = "matrix")]
-    if arguments
-        .first()
-        .is_some_and(|argument| argument == "session")
-    {
-        return runtime.block_on(cli::session(&arguments[1..]));
-    }
     let start = Start {
         renderer,
         background,
@@ -154,17 +139,17 @@ fn main() -> Result<()> {
                 } else {
                     ""
                 },
-                if cfg!(feature = "matrix") || cfg!(feature = "discord") {
+                if false || false {
                     ", LiveKit"
                 } else {
                     ""
                 },
-                if cfg!(feature = "matrix") {
+                if false {
                     ", Matrix SDK, MatrixRTC"
                 } else {
                     ""
                 },
-                if cfg!(feature = "discord") {
+                if false {
                     ", Discord voice"
                 } else {
                     ""
@@ -172,17 +157,7 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
-        #[cfg(feature = "matrix")]
-        [argument] if argument == "--voice-demo" => {
-            runtime.block_on(voice_demo::provision()).map(|_| ())
-        }
         [argument] if argument == "--audio-devices" => cli::audio_devices(),
-        #[cfg(feature = "matrix")]
-        [argument] if argument == "--call-experiment" => runtime.block_on(experiment::run()),
-        #[cfg(feature = "matrix")]
-        [argument, resume, path] if argument == "--call-experiment" && resume == "--resume" => {
-            runtime.block_on(experiment::resume(path.into()))
-        }
         [argument] if argument == "--version" || argument == "-V" => {
             println!("{}", build_info::current().summary());
             Ok(())
@@ -304,8 +279,6 @@ fn launch(
         _ => graphics::Renderer::Software,
     });
     let fallback = std::env::var(GPU_FALLBACK_REASON).ok();
-    #[cfg(feature = "discord")]
-    umbra_core::keep_discord_files(&root);
     match ui::run(
         runtime,
         root,
@@ -457,9 +430,6 @@ fn written_link(link: &str) -> Option<String> {
     {
         return Some(link.to_owned());
     }
-    #[cfg(all(feature = "desktop", feature = "discord"))]
-    return umbra_core::discord::discord_link(link);
-    #[cfg(not(all(feature = "desktop", feature = "discord")))]
     {
         None
     }
@@ -538,16 +508,4 @@ mod tests {
         assert_eq!(arguments, ["session", "status"]);
     }
 
-    #[cfg(all(feature = "desktop", feature = "discord"))]
-    #[test]
-    fn a_discord_web_link_is_taken_out_and_written_as_one_word() {
-        let mut arguments = strings(&["https://discord.com/channels/10/11?a b"]);
-        let links = link_arguments(&mut arguments);
-        assert!(arguments.is_empty());
-        assert_eq!(
-            written_link(&links[0]).as_deref(),
-            Some("https://discord.com/channels/10/11?a%20b")
-        );
-        assert_eq!(written_link("discord://-/settings/account"), None);
-    }
 }

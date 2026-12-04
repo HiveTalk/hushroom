@@ -109,7 +109,7 @@ others' cameras and then Alice's turn on.
 
 In a Discord call, Umbra encodes the camera in H264 itself and sends it over
 the call's own voice connection, and decodes each remote camera on one
-thread, into its tile's feed; [Camera video](discord/voice.md#camera-video)
+thread, into its tile's feed; Camera video
 has the details.
 
 libwebrtc's module was chosen over V4L2 directly, PipeWire's camera portal
@@ -239,7 +239,7 @@ lift noise past it.
 
 Umbra calls suppress noise with WebRTC's own suppressor, inside LiveKit's
 WebRTC. Discord calls use DeepFilterNet, which also takes out typing; see the
-Microphone section of [Discord](discord/voice.md#microphone). Umbra calls could share
+Microphone section of Discord. Umbra calls could share
 it through the capture hook, which now only returns a gain for each block.
 
 The input menu's level meter reads the chosen microphone locally through
@@ -307,8 +307,8 @@ the physical microphone or change the system's default devices. It covers a
 directions, mute, deafen, undeafen staying muted and clean leave. It also
 stalls authorization after membership publication, cancels with Leave, checks
 membership removal and then joins again. The two clients run in separate
-processes because LiveKit shares its audio engine within a process. The [pinned
-dependency patch](../vendor/matrix-rtc-livekit/README.yapfast.md) reuses the
+processes because LiveKit shares its audio engine within a process. The pinned
+dependency patch reuses the
 SDK's active-index handling, so native tracks first published after a key
 rotation don't carry stale key indices. The call experiment
 (`--call-experiment`) separately covers recovery, invalid keys and departure
@@ -335,7 +335,7 @@ a pending join immediately and waits up to ten seconds for membership cleanup;
 normal leaving has the same cleanup deadline. Crash membership expiry uses a
 five-minute sticky lifetime. Ringing DM/group calls and screen sharing are
 later slices. Push-to-talk and the other [keybinds](keybinds.md) work as in
-Discord calls; see [Discord's microphone](discord/voice.md#push-to-talk). A call goes
+Discord calls; see Discord's microphone. A call goes
 on with the window closed to the [tray](tray.md), whose menu can disconnect it.
 
 ## Reliability

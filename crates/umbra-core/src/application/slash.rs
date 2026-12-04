@@ -175,11 +175,6 @@ fn list<'a>(value: &'a Value, field: &str) -> &'a [Value] {
 }
 
 fn command_nonce() -> String {
-    #[cfg(feature = "discord")]
-    {
-        umbra_discord::message::nonce()
-    }
-    #[cfg(not(feature = "discord"))]
     {
         uuid::Uuid::new_v4().simple().to_string()
     }

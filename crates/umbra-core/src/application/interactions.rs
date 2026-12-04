@@ -10,11 +10,6 @@ use super::*;
 use crate::chat::Interaction;
 
 fn interaction_nonce() -> String {
-    #[cfg(feature = "discord")]
-    {
-        umbra_discord::message::nonce()
-    }
-    #[cfg(not(feature = "discord"))]
     {
         // Only local model tests can submit Discord forms in this build.
         uuid::Uuid::new_v4().simple().to_string()
@@ -637,23 +632,6 @@ impl Application {
     ) -> Option<HashSet<&'a str>> {
         if types.is_empty() {
             return None;
-        }
-        #[cfg(feature = "discord")]
-        if let Some((server, _, _)) = self.discord_place(room) {
-            return Some(
-                server
-                    .text_channels
-                    .iter()
-                    .chain(&server.voice_channels)
-                    .chain(&server.threads)
-                    .filter(|channel| {
-                        channel
-                            .channel_type
-                            .is_some_and(|kind| types.contains(&u64::from(kind)))
-                    })
-                    .map(|channel| channel.id.as_str())
-                    .collect(),
-            );
         }
         let _ = room;
         Some(HashSet::new())
@@ -1546,137 +1524,6 @@ mod tests {
         app.apply(Event::InteractionModal(form("long gone")));
         let modal = app.state.interaction_modal.as_ref().unwrap();
         assert_eq!(modal.guild_id.as_deref(), Some("10"));
-    }
-
-    #[cfg(feature = "discord")]
-    #[test]
-    fn message_and_modal_channel_selects_only_offer_allowed_types() {
-        use umbra_discord::{
-            ready::{Category, Channel, Server},
-            service::Snapshot,
-        };
-        let mut app = Application {
-            discord: Some(Arc::new(Snapshot {
-                user_id: Some("me".into()),
-                servers: vec![
-                    Arc::new(Server {
-                        id: "10".into(),
-                        owner_id: Some("me".into()),
-                        categories: Arc::new(HashMap::from([(
-                            "4".into(),
-                            Category {
-                                name: "Projects".into(),
-                                ..Default::default()
-                            },
-                        )])),
-                        text_channels: [0, 5, 15, 16]
-                            .into_iter()
-                            .map(|kind| Channel {
-                                id: kind.to_string(),
-                                channel_type: Some(kind),
-                                ..Default::default()
-                            })
-                            .collect(),
-                        voice_channels: [2, 13]
-                            .into_iter()
-                            .map(|kind| Channel {
-                                id: kind.to_string(),
-                                channel_type: Some(kind),
-                                ..Default::default()
-                            })
-                            .collect(),
-                        ..Default::default()
-                    })
-                    .into(),
-                ],
-                ..Default::default()
-            })),
-            ..Default::default()
-        };
-        app.state.rooms = [0, 2, 5, 13, 15, 16]
-            .into_iter()
-            .map(|kind| {
-                Arc::new(super::super::preview::preview_room(
-                    &format!("discord:10:{kind}"),
-                    &kind.to_string(),
-                    false,
-                    0,
-                ))
-            })
-            .collect();
-        app.state.selected = Some("discord:10:0".into());
-        app.state.messages = Arc::new(vec![Arc::new(ChatMessage {
-            item: "d:1".into(),
-            cards: vec![chat::Card {
-                rows: vec![chat::CardRow::Select {
-                    text: "Text channel".into(),
-                    disabled: false,
-                    kind: 8,
-                    custom_id: "channel".into(),
-                    options: vec![],
-                    defaults: vec![],
-                    channel_types: vec![0],
-                    min_values: 1,
-                    max_values: 1,
-                }],
-                ..Default::default()
-            }],
-            ..Default::default()
-        })]);
-        app.dispatch(Action::OpenSelect {
-            item: "d:1".into(),
-            custom_id: "channel".into(),
-        });
-        let menu = app.state.select_menu.as_ref().unwrap();
-        assert_eq!(
-            menu.choices
-                .iter()
-                .map(|choice| choice.value.as_str())
-                .collect::<Vec<_>>(),
-            ["0"]
-        );
-        app.dispatch(Action::CloseSelect);
-        app.state.interaction_modal = Some(modal_with(json!({
-            "type": 8, "custom_id": "channel", "channel_types": [2, 13]
-        })));
-        app.dispatch(Action::OpenModalSelect(0));
-        let menu = app.state.select_menu.as_ref().unwrap();
-        assert_eq!(
-            menu.choices
-                .iter()
-                .map(|choice| choice.value.as_str())
-                .collect::<Vec<_>>(),
-            ["2", "13"]
-        );
-        app.dispatch(Action::CloseSelect);
-        app.state.interaction_modal = Some(modal_with(json!({
-            "type": 8, "custom_id": "category", "channel_types": [4]
-        })));
-        app.dispatch(Action::OpenModalSelect(0));
-        let choices = &app.state.select_menu.as_ref().unwrap().choices;
-        assert_eq!(choices.len(), 1);
-        assert_eq!(choices[0].value, "4");
-        assert_eq!(choices[0].label, "Projects");
-        app.dispatch(Action::ToggleSelect(0));
-        app.dispatch(Action::SubmitSelect);
-        let modal = app.state.interaction_modal.as_ref().unwrap();
-        assert!(modal.valid());
-        assert_eq!(modal.submitted().0[0]["component"]["values"], json!(["4"]));
-        assert!(
-            app.entity_choices(8, "discord:10:0", &[])
-                .iter()
-                .any(|choice| choice.value == "4")
-        );
-    }
-
-    #[test]
-    #[cfg(feature = "discord")]
-    fn nonce_uses_discord_snowflake_format() {
-        let nonce = interaction_nonce().parse::<u64>().unwrap();
-        let current = umbra_discord::message::nonce().parse::<u64>().unwrap();
-        assert_eq!(nonce & ((1 << 22) - 1), 0);
-        assert!(nonce <= current);
-        assert!(current - nonce < (1 << 22) * 1000);
     }
 
     #[test]

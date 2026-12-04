@@ -69,10 +69,6 @@ pub struct StickerPicker {
     pub pictures: HashMap<String, StickerPicture>,
     /// The packs and favourites whose pictures were fetched ahead, by id.
     prefetched: HashSet<String>,
-    /// Each server's list of stickers whose pictures were fetched ahead, by
-    /// its id: the snapshot shares a list until it changes.
-    #[cfg(feature = "discord")]
-    prefetched_servers: HashMap<String, Arc<Vec<umbra_discord::stickers::Sticker>>>,
     /// Discord was asked for the packs, so a snapshot doesn't ask again;
     /// opening the picker does, which retries what failed.
     pub(super) asked: bool,
@@ -275,51 +271,8 @@ impl Application {
             .collect();
     }
 
-    /// Every server this account is in, its name and the stickers the
-    /// snapshot gave it that its boosts cover, by id.
-    #[cfg(feature = "discord")]
-    fn snapshot_stickers(&self) -> Vec<(String, String, Vec<Sticker>)> {
-        let Some(snapshot) = &self.discord else {
-            return vec![];
-        };
-        snapshot
-            .servers
-            .iter()
-            .map(|server| {
-                let stickers = server
-                    .stickers
-                    .iter()
-                    .filter(|sticker| !sticker.unavailable)
-                    .map(|sticker| Sticker {
-                        picture: umbra_discord::ready::sticker_at(
-                            &sticker.id,
-                            sticker.format,
-                            umbra_discord::stickers::TILE_SIZE,
-                        ),
-                        id: sticker.id.clone(),
-                        name: sticker.name.clone(),
-                        format: sticker.format,
-                        usable: true,
-                    })
-                    .collect();
-                (server.id.clone(), server.name.clone(), stickers)
-            })
-            .collect()
-    }
-
-    #[cfg(not(feature = "discord"))]
     fn snapshot_stickers(&self) -> Vec<(String, String, Vec<Sticker>)> {
         vec![]
-    }
-
-    /// The name of the server `id`, as the snapshot has it.
-    #[cfg(feature = "discord")]
-    fn server_name(&self, id: &str) -> String {
-        self.discord
-            .as_ref()
-            .and_then(|snapshot| snapshot.servers.iter().find(|server| server.id == id))
-            .map(|server| server.name.clone())
-            .unwrap_or_default()
     }
 
     /// Asks Discord for its default sticker packs, unless Umbra has them
@@ -375,42 +328,6 @@ impl Application {
         server: &str,
         stickers: &[crate::chat::ServerSticker],
     ) {
-        #[cfg(feature = "discord")]
-        {
-            let Some(guild) = server.strip_prefix("discord:") else {
-                return;
-            };
-            // A closed picker lists the snapshot's as it opens.
-            if !self.state.stickers.open {
-                return;
-            }
-            let stickers: Vec<Sticker> = stickers
-                .iter()
-                .filter(|sticker| sticker.available)
-                .map(|sticker| Sticker {
-                    picture: umbra_discord::ready::sticker_at(
-                        &sticker.id,
-                        sticker.format.into(),
-                        umbra_discord::stickers::TILE_SIZE,
-                    ),
-                    id: sticker.id.clone(),
-                    name: sticker.form.name.clone(),
-                    format: sticker.format.into(),
-                    usable: true,
-                })
-                .collect();
-            let name = self.server_name(guild);
-            let picker = &mut self.state.stickers;
-            match picker.servers.iter_mut().find(|known| known.id == guild) {
-                Some(known) => known.stickers = stickers,
-                None => picker.servers.push(ServerStickers {
-                    id: guild.to_owned(),
-                    name,
-                    stickers,
-                }),
-            }
-        }
-        #[cfg(not(feature = "discord"))]
         let _ = (server, stickers);
     }
 
@@ -425,39 +342,11 @@ impl Application {
                 wanted.extend(pictures(pack));
             }
         }
-        // Each server's list once, and again once it changed.
-        #[cfg(feature = "discord")]
-        for server in self.discord.iter().flat_map(|snapshot| &snapshot.servers) {
-            let fetched = picker.prefetched_servers.get(&server.id);
-            if fetched.is_some_and(|fetched| Arc::ptr_eq(fetched, &server.stickers)) {
-                continue;
-            }
-            picker
-                .prefetched_servers
-                .insert(server.id.clone(), server.stickers.clone());
-            wanted.extend(
-                server
-                    .stickers
-                    .iter()
-                    .filter(|sticker| !sticker.unavailable)
-                    .map(|sticker| {
-                        umbra_discord::ready::sticker_at(
-                            &sticker.id,
-                            sticker.format,
-                            umbra_discord::stickers::TILE_SIZE,
-                        )
-                    }),
-            );
-        }
         for sticker in &picker.favorites {
             if picker.prefetched.insert(format!("favorite:{}", sticker.id)) {
                 wanted.push(sticker.picture.clone());
             }
         }
-        // What the disk already holds needs no download: the check is a stat,
-        // and keeps a cache that lost a picture from staying short one.
-        #[cfg(feature = "discord")]
-        wanted.retain(|url| !umbra_discord::cache::picture_is_kept(url));
         (!wanted.is_empty())
             .then_some(Effect::Backend(Command::Discord(
                 DiscordCommand::PrefetchPictures(wanted),

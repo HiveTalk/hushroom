@@ -51,25 +51,6 @@ pub enum RoleInput {
 impl Application {
     /// What this account may do on a server's Roles.
     pub fn role_rules(&self, server: &str) -> RoleRules {
-        #[cfg(feature = "discord")]
-        if let Some((known, _, me)) = self.discord_place(server) {
-            let roles = &known.marks.roles;
-            let without = roles
-                .iter()
-                .map(|role| {
-                    let rest: Vec<String> =
-                        roles.iter().filter(|held| *held != role).cloned().collect();
-                    (role.clone(), known.server_permissions(me, &rest))
-                })
-                .collect();
-            return RoleRules {
-                owner: known.owner_id.as_deref() == Some(me),
-                top: known.top_position(roles),
-                roles: roles.clone(),
-                held: known.server_permissions(me, roles),
-                without,
-            };
-        }
         let _ = server;
         RoleRules {
             // Nothing is this account's to change without Discord.
