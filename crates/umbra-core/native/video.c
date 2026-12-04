@@ -27,7 +27,7 @@ enum { DECODER_AVCODEC, DECODER_VPX, DECODER_DAV1D };
  * and each picture would take that much memory. */
 enum { MAX_SIDE = 8192 };
 
-/* What yapfast_video_next returns. */
+/* What umbra_video_next returns. */
 enum { END = 0, PICTURE = 1, SOUND = 2, HELD = 3, FAILED = -1, UNSUPPORTED = -2 };
 
 /* The most pictures' packets, and bytes of them, held back while reading on
@@ -36,12 +36,12 @@ enum { HELD_PACKETS = 256, HELD_BYTES = 4 << 20 };
 
 /* Reads up to `size` bytes: how many, 0 at the end of the file, or a
  * negative number to give up. */
-typedef int (*yapfast_read)(void *source, uint8_t *buffer, int size);
+typedef int (*umbra_read)(void *source, uint8_t *buffer, int size);
 /* Moves to `offset` as fseek does, returning the new position; with
  * AVSEEK_SIZE, returns the file's size. -1 when it can't. */
-typedef int64_t (*yapfast_seek)(void *source, int64_t offset, int whence);
+typedef int64_t (*umbra_seek)(void *source, int64_t offset, int whence);
 
-struct yapfast_video_info {
+struct umbra_video_info {
   int width;
   int height;
   /* -1 when the file doesn't say. */
@@ -72,10 +72,10 @@ struct planes {
   int alpha_stride;
 };
 
-struct yapfast_video {
+struct umbra_video {
   void *source;
-  yapfast_read read;
-  yapfast_seek seek;
+  umbra_read read;
+  umbra_seek seek;
   AVIOContext *io;
   AVFormatContext *format;
   AVPacket *packet;
@@ -100,7 +100,7 @@ struct yapfast_video {
   Dav1dData dav1d_pending;
   Dav1dPicture dav1d_picture;
   int dav1d_holds;
-  /* The picture yapfast_video_next gave last. */
+  /* The picture umbra_video_next gave last. */
   struct planes planes;
   int sound_stream;
   AVCodecContext *sound_context;
@@ -109,7 +109,7 @@ struct yapfast_video {
   int sample_rate;
   int channels;
   AVFrame *sound_frame;
-  /* The sound yapfast_video_next gave last, as interleaved floats. */
+  /* The sound umbra_video_next gave last, as interleaved floats. */
   float *samples;
   size_t samples_size;
   int sample_frames;
@@ -131,19 +131,19 @@ struct yapfast_video {
 };
 
 static int read_packet(void *opaque, uint8_t *buffer, int size) {
-  struct yapfast_video *video = opaque;
+  struct umbra_video *video = opaque;
   int got = video->read(video->source, buffer, size);
   if (got == 0) return AVERROR_EOF;
   return got < 0 ? AVERROR_EXIT : got;
 }
 
 static int64_t seek(void *opaque, int64_t offset, int whence) {
-  struct yapfast_video *video = opaque;
+  struct umbra_video *video = opaque;
   return video->seek(video->source, offset, whence & ~AVSEEK_FORCE);
 }
 
 /* Lets go of the pictures' packets held back. */
-static void drop_held(struct yapfast_video *video) {
+static void drop_held(struct umbra_video *video) {
   for (int index = 0; index < video->held_count; index++) {
     av_packet_free(&video->held[(video->held_first + index) % HELD_PACKETS]);
   }
@@ -152,7 +152,7 @@ static void drop_held(struct yapfast_video *video) {
   video->held_bytes = 0;
 }
 
-void yapfast_video_free(struct yapfast_video *video) {
+void umbra_video_free(struct umbra_video *video) {
   if (!video) return;
   drop_held(video);
   avformat_close_input(&video->format);
@@ -176,7 +176,7 @@ void yapfast_video_free(struct yapfast_video *video) {
   free(video);
 }
 
-static int open_decoder(struct yapfast_video *video, const AVCodecParameters *parameters,
+static int open_decoder(struct umbra_video *video, const AVCodecParameters *parameters,
                         unsigned threads) {
   switch (parameters->codec_id) {
     case AV_CODEC_ID_H264: {
@@ -216,7 +216,7 @@ static int open_decoder(struct yapfast_video *video, const AVCodecParameters *pa
 
 /* Opens the sound, when the file has some Umbra can decode; without it, the
  * video plays silently. */
-static void open_sound(struct yapfast_video *video) {
+static void open_sound(struct umbra_video *video) {
   int stream = av_find_best_stream(video->format, AVMEDIA_TYPE_AUDIO, -1, video->stream, NULL, 0);
   if (stream < 0) return;
   const AVCodecParameters *parameters = video->format->streams[stream]->codecpar;
@@ -237,19 +237,19 @@ static void open_sound(struct yapfast_video *video) {
   video->channels = context->ch_layout.nb_channels;
 }
 
-/* What yapfast_video_open's `sound` asks for: the video alone, its sound
+/* What umbra_video_open's `sound` asks for: the video alone, its sound
  * too, or only the sound of a file that may have no pictures, such as an MP3
  * or an Ogg file. */
 enum { PICTURES_ONLY = 0, WITH_SOUND = 1, SOUND_ONLY = 2 };
 
 /* Opens the first video in the file `source`, or returns NULL. With
  * `sound`, its sound comes too, or with SOUND_ONLY, only its sound, which
- * yapfast_video_next gives without pictures. What it is goes in `info`. */
-struct yapfast_video *yapfast_video_open(void *source, yapfast_read read, yapfast_seek seek_to,
-                                   unsigned threads, int sound, struct yapfast_video_info *info) {
+ * umbra_video_next gives without pictures. What it is goes in `info`. */
+struct umbra_video *umbra_video_open(void *source, umbra_read read, umbra_seek seek_to,
+                                   unsigned threads, int sound, struct umbra_video_info *info) {
   /* FFmpeg writes to the standard error; Umbra reports what fails itself. */
   av_log_set_level(AV_LOG_QUIET);
-  struct yapfast_video *video = calloc(1, sizeof *video);
+  struct umbra_video *video = calloc(1, sizeof *video);
   if (!video) return NULL;
   video->source = source;
   video->read = read;
@@ -263,7 +263,7 @@ struct yapfast_video *yapfast_video_open(void *source, yapfast_read read, yapfas
   video->packet = av_packet_alloc();
   if (!video->io) av_free(buffer);
   if (!video->io || !video->format || !video->packet) {
-    yapfast_video_free(video);
+    umbra_video_free(video);
     return NULL;
   }
   video->format->pb = video->io;
@@ -271,19 +271,19 @@ struct yapfast_video *yapfast_video_open(void *source, yapfast_read read, yapfas
   /* It frees the context when it fails. */
   if (avformat_open_input(&video->format, NULL, NULL, NULL) < 0) {
     video->format = NULL;
-    yapfast_video_free(video);
+    umbra_video_free(video);
     return NULL;
   }
   if (sound == SOUND_ONLY) {
     video->stream = -1;
     /* An MP3's rate and channels are in its frames, not in a header. */
     if (avformat_find_stream_info(video->format, NULL) < 0) {
-      yapfast_video_free(video);
+      umbra_video_free(video);
       return NULL;
     }
     open_sound(video);
     if (video->sound_stream < 0) {
-      yapfast_video_free(video);
+      umbra_video_free(video);
       return NULL;
     }
     for (unsigned index = 0; index < video->format->nb_streams; index++) {
@@ -299,14 +299,14 @@ struct yapfast_video *yapfast_video_open(void *source, yapfast_read read, yapfas
   }
   video->stream = av_find_best_stream(video->format, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
   if (video->stream < 0) {
-    yapfast_video_free(video);
+    umbra_video_free(video);
     return NULL;
   }
   const AVStream *stream = video->format->streams[video->stream];
   const AVCodecParameters *parameters = stream->codecpar;
   if (parameters->width <= 0 || parameters->height <= 0 || parameters->width > MAX_SIDE ||
       parameters->height > MAX_SIDE || open_decoder(video, parameters, threads) < 0) {
-    yapfast_video_free(video);
+    umbra_video_free(video);
     return NULL;
   }
   if (sound) open_sound(video);
@@ -338,7 +338,7 @@ static int bt709(int said, int height) {
 
 /* A time in `stream`'s units as milliseconds from the start, or -1. Sound
  * an encoder primed with starts a little before; it counts as the start. */
-static int64_t milliseconds(const struct yapfast_video *video, int stream, int64_t pts) {
+static int64_t milliseconds(const struct umbra_video *video, int stream, int64_t pts) {
   if (pts == AV_NOPTS_VALUE) return -1;
   int64_t time = av_rescale_q(pts, video->format->streams[stream]->time_base, AV_TIME_BASE_Q);
   return FFMAX(time - video->start, 0) / (AV_TIME_BASE / 1000);
@@ -360,7 +360,7 @@ static int drawable(const struct planes *planes) {
 }
 
 /* Takes the picture decoder's next picture: 1 with one, 0 when it wants data. */
-static int receive_picture(struct yapfast_video *video, int64_t *time_ms) {
+static int receive_picture(struct umbra_video *video, int64_t *time_ms) {
   struct planes *planes = &video->planes;
   /* Until a new picture comes, there's none: the last may be freed. */
   *planes = (struct planes){0};
@@ -484,7 +484,7 @@ static float sample(const AVFrame *frame, int planar, int channels, int channel,
 }
 
 /* Takes the sound decoder's next samples: 1 with some, 0 when it wants data. */
-static int receive_sound(struct yapfast_video *video, int64_t *time_ms) {
+static int receive_sound(struct umbra_video *video, int64_t *time_ms) {
   if (!video->sound_context) return 0;
   AVFrame *frame = video->sound_frame;
   av_frame_unref(frame);
@@ -516,7 +516,7 @@ static int receive_sound(struct yapfast_video *video, int64_t *time_ms) {
 
 /* Reads the file's next packet into `packet`: 1 with the pictures', 0 after
  * handing the sound's to its decoder or at the end, or FAILED. */
-static int demux(struct yapfast_video *video, AVPacket *packet) {
+static int demux(struct umbra_video *video, AVPacket *packet) {
   for (;;) {
     int read = av_read_frame(video->format, packet);
     if (read == AVERROR_EXIT) return FAILED;
@@ -539,7 +539,7 @@ static int demux(struct yapfast_video *video, AVPacket *packet) {
 
 /* Decodes a packet's transparency, when it has some. Without it, or if it
  * fails, the picture simply shows solid. */
-static void feed_alpha(struct yapfast_video *video, const AVPacket *packet) {
+static void feed_alpha(struct umbra_video *video, const AVPacket *packet) {
   /* The packet's BlockAdditional: an 8-byte id, 1 for alpha, then its video. */
   size_t size = 0;
   const uint8_t *data =
@@ -559,7 +559,7 @@ static void feed_alpha(struct yapfast_video *video, const AVPacket *packet) {
 
 /* Hands the picture decoder its next packet, held back or read from the
  * file, or tells it the file ended. */
-static int feed(struct yapfast_video *video) {
+static int feed(struct umbra_video *video) {
   /* dav1d refused data yet had no picture to give back. */
   if (video->decoder == DECODER_DAV1D && video->dav1d_pending.sz > 0) return FAILED;
   AVPacket *packet = video->packet;
@@ -611,7 +611,7 @@ static int feed(struct yapfast_video *video) {
 
 /* Reads on towards the sound, holding back the pictures' packets: 0 after a
  * packet, HELD when no more can be held or the sound ended, or FAILED. */
-static int feed_sound(struct yapfast_video *video) {
+static int feed_sound(struct umbra_video *video) {
   if (!video->sound_context || video->read_all || video->held_count == HELD_PACKETS ||
       video->held_bytes >= HELD_BYTES) {
     return HELD;
@@ -636,7 +636,7 @@ static int feed_sound(struct yapfast_video *video) {
  * doesn't say. Returns PICTURE or SOUND, which stay until the next call; END;
  * or a negative number when the video can't play. Without `pictures`, only
  * sound comes, the pictures' packets held back for later calls, or HELD. */
-int yapfast_video_next(struct yapfast_video *video, int64_t *time_ms, int pictures) {
+int umbra_video_next(struct umbra_video *video, int64_t *time_ms, int pictures) {
   for (;;) {
     if (pictures) {
       int got = receive_picture(video, time_ms);
@@ -681,7 +681,7 @@ static const to_argb_8 TO_ARGB_8[] = {I420ToARGBMatrix, I422ToARGBMatrix, I444To
 static const to_argb_16 TO_ARGB_10[] = {I010ToARGBMatrix, I210ToARGBMatrix, I410ToARGBMatrix};
 
 /* Puts the picture's alpha, when it has one, into `rgba`, `width` by `height`. */
-static int apply_alpha(struct yapfast_video *video, unsigned char *rgba, int width, int height) {
+static int apply_alpha(struct umbra_video *video, unsigned char *rgba, int width, int height) {
   const struct planes *planes = &video->planes;
   const uint8_t *alpha = planes->alpha;
   int stride = planes->alpha_stride;
@@ -707,9 +707,9 @@ static int apply_alpha(struct yapfast_video *video, unsigned char *rgba, int wid
   return 0;
 }
 
-/* Writes the picture yapfast_video_next gave last into `rgba`, `width * 4`
+/* Writes the picture umbra_video_next gave last into `rgba`, `width * 4`
  * bytes a row, scaled to `width` by `height`. */
-int yapfast_video_picture(struct yapfast_video *video, unsigned char *rgba, int width, int height) {
+int umbra_video_picture(struct umbra_video *video, unsigned char *rgba, int width, int height) {
   const struct planes *planes = &video->planes;
   const uint8_t *y = planes->data[0], *u = planes->data[1], *v = planes->data[2];
   int y_stride = planes->stride[0], u_stride = planes->stride[1], v_stride = planes->stride[2];
@@ -754,7 +754,7 @@ int yapfast_video_picture(struct yapfast_video *video, unsigned char *rgba, int 
     }
     return apply_alpha(video, rgba, width, height);
   }
-  /* yapfast_video_next gives 12-bit pictures only in 4:2:0. */
+  /* umbra_video_next gives 12-bit pictures only in 4:2:0. */
   to_argb_16 to_argb = planes->depth == 10 ? TO_ARGB_10[layout] : I012ToARGBMatrix;
   return to_argb((const uint16_t *)y, y_stride / 2, (const uint16_t *)v, v_stride / 2,
                  (const uint16_t *)u, u_stride / 2, rgba, width * 4, matrix, width, height)
@@ -762,9 +762,9 @@ int yapfast_video_picture(struct yapfast_video *video, unsigned char *rgba, int 
              : 0;
 }
 
-/* The sound yapfast_video_next gave last: frames of interleaved floats, one
+/* The sound umbra_video_next gave last: frames of interleaved floats, one
  * a channel, and their rate and channels. */
-const float *yapfast_video_sound(const struct yapfast_video *video, int *frames, int *rate,
+const float *umbra_video_sound(const struct umbra_video *video, int *frames, int *rate,
                               int *channels) {
   *frames = video->sample_frames;
   *rate = video->sample_rate;
@@ -774,7 +774,7 @@ const float *yapfast_video_sound(const struct yapfast_video *video, int *frames,
 
 /* Moves to the last keyframe at or before `time_ms`; what comes before the
  * time is the caller's to skip. */
-int yapfast_video_seek(struct yapfast_video *video, int64_t time_ms) {
+int umbra_video_seek(struct umbra_video *video, int64_t time_ms) {
   int64_t target = video->start + time_ms * (AV_TIME_BASE / 1000);
   if (avformat_seek_file(video->format, -1, INT64_MIN, target, target, 0) < 0) return FAILED;
   if (video->context) avcodec_flush_buffers(video->context);

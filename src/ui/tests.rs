@@ -190,7 +190,7 @@ fn settings_sections_include_coordinators_relays_and_voice() {
 }
 
 #[test]
-fn layout_json_round_trip_preserves_anthos_and_yapfast_settings() {
+fn layout_json_round_trip_preserves_anthos_and_umbra_settings() {
     let mut layout = Layout::default();
     layout.theme = Some("bonfire".to_owned());
     layout.client_style = ClientStyle::Classic;
@@ -204,7 +204,7 @@ fn layout_json_round_trip_preserves_anthos_and_yapfast_settings() {
     layout.system_title_bar = Some(true);
 
     let dir = std::env::temp_dir().join(format!(
-        "yapfast-layout-test-{}",
+        "umbra-layout-test-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())

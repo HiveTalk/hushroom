@@ -404,7 +404,7 @@ pub fn play(set: SoundSet, sound: Sound, volume: f32, speaker: Option<&str>) {
     }
     let speaker: Option<Arc<str>> = speaker.map(Into::into);
     let started = std::thread::Builder::new()
-        .name("yapfast-sound".into())
+        .name("umbra-sound".into())
         .spawn(move || {
             let mut samples = render(set, sound);
             samples.iter_mut().for_each(|sample| *sample *= volume);

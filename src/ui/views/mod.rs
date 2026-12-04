@@ -199,7 +199,7 @@ impl Render for UmbraRootView {
                 .into_any_element()
         });
 
-        let mut shell = WorkspaceShell::new("yapfast-workspace-shell").center(body);
+        let mut shell = WorkspaceShell::new("umbra-workspace-shell").center(body);
         if !show_system_titlebar {
             shell = shell.top_bar(window_bar::render_window_bar(&self.store, window, cx));
         }
@@ -208,7 +208,7 @@ impl Render for UmbraRootView {
         }
 
         let root_el = div()
-            .id("yapfast-root")
+            .id("umbra-root")
             .relative()
             .size_full()
             .overflow_hidden()

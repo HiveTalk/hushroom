@@ -504,7 +504,7 @@ pub fn render_sign_in(
                                         .justify_center()
                                         .child(
                                             svg()
-                                                .path("yapfast/logo.svg")
+                                                .path("umbra/logo.svg")
                                                 .size(px(24.0))
                                                 .text_color(p.accent),
                                         ),

@@ -114,14 +114,12 @@ fn filter_for(mode: &str) -> Targets {
     match mode.as_str() {
         "debug" => targets
             .with_target("umbra", LevelFilter::DEBUG)
-            .with_target("yapfast", LevelFilter::DEBUG)
             .with_target("umbra_core", LevelFilter::DEBUG)
             .with_target("umbra_cordn", LevelFilter::DEBUG)
             .with_target("livekit::room", LevelFilter::WARN)
             .with_target("livekit::rtc_engine", LevelFilter::WARN),
         "calls" => targets
             .with_target("umbra", LevelFilter::INFO)
-            .with_target("yapfast", LevelFilter::INFO)
             .with_target("umbra_core", LevelFilter::INFO)
             .with_target("umbra_core::cordn_voice", LevelFilter::DEBUG)
             .with_target("umbra_core::cordn_chat", LevelFilter::DEBUG)
@@ -130,7 +128,6 @@ fn filter_for(mode: &str) -> Targets {
             .with_target("livekit::rtc_engine", LevelFilter::WARN),
         _ => targets
             .with_target("umbra", LevelFilter::INFO)
-            .with_target("yapfast", LevelFilter::INFO)
             .with_target("umbra_core", LevelFilter::INFO)
             .with_target("umbra_cordn", LevelFilter::INFO),
     }

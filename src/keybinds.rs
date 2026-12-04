@@ -1127,7 +1127,7 @@ mod linux {
             .context("no name on the session bus")?
             .trim_start_matches(':')
             .replace('.', "_");
-        let token = format!("yapfast_{}", std::process::id());
+        let token = format!("umbra_{}", std::process::id());
         let request = |step: &str| format!("{PATH}/request/{sender}/{token}_{step}");
 
         let options = HashMap::from([
@@ -1311,7 +1311,7 @@ mod linux {
             let stop = Arc::new(AtomicBool::new(false));
             let (waiting, stopped) = (connection.clone(), stop.clone());
             std::thread::Builder::new()
-                .name("yapfast-keybinds".into())
+                .name("umbra-keybinds".into())
                 .spawn(move || {
                     let out = &mut |action, down| sink.act(action, down);
                     while !stopped.load(Ordering::Relaxed) {
@@ -1718,7 +1718,7 @@ mod windows {
                 .collect();
             let (started, thread) = mpsc::sync_channel(1);
             let spawned = std::thread::Builder::new()
-                .name("yapfast-keybinds".into())
+                .name("umbra-keybinds".into())
                 .spawn(move || {
                     HOOKED.set(Some(Hooked {
                         matcher,

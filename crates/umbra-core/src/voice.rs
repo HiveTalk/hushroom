@@ -512,7 +512,7 @@ impl Controller {
         }
         let (states, snapshots) = watch::channel(initial.clone());
         let worker = thread::Builder::new()
-            .name("yapfast-voice".into())
+            .name("umbra-voice".into())
             .spawn(move || {
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()

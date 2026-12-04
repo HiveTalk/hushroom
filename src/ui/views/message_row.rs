@@ -287,7 +287,7 @@ pub fn render_message_row(
 
         div()
             .id(SharedString::from(format!("msg-edit-box-{ix}")))
-            .key_context("YapfastEditInput")
+            .key_context("UmbraEditInput")
             .role(Role::TextInput)
             .w_full()
             .min_w_0()

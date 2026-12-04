@@ -122,7 +122,7 @@ impl std::ops::Deref for Name {
 #[cfg(not(windows))]
 fn create_file(directory: PathBuf) -> std::io::Result<(File, Name)> {
     let file = tempfile::Builder::new()
-        .prefix("yapfast-frames-")
+        .prefix("umbra-frames-")
         .tempfile_in(directory)?;
     Ok(file.into_parts())
 }
@@ -136,7 +136,7 @@ fn create_file(directory: PathBuf) -> std::io::Result<(File, Name)> {
     static CREATED: AtomicUsize = AtomicUsize::new(0);
     loop {
         let path = directory.join(format!(
-            "yapfast-frames-{}-{}",
+            "umbra-frames-{}-{}",
             std::process::id(),
             CREATED.fetch_add(1, Ordering::Relaxed)
         ));

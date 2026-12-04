@@ -50,7 +50,8 @@ pub fn raise_thread_priority(thread: &str) {
 
 #[allow(dead_code)]
 fn raise(thread: &str, priority: Priority) {
-    if priority_off(std::env::var(NO_PRIORITY).ok().as_deref(), thread) {
+    let asked = std::env::var(NO_PRIORITY).or_else(|_| std::env::var(NO_PRIORITY_BEFORE));
+    if priority_off(asked.ok().as_deref(), thread) {
         tracing::info!(
             thread,
             "an audio thread stays at normal priority, as {NO_PRIORITY} says"
@@ -77,7 +78,11 @@ enum Priority {
 /// what goes wrong on a machine: `1` or `all` for every one, or a list of
 /// them, such as `call,speakers,microphone`.
 #[allow(dead_code)]
-pub const NO_PRIORITY: &str = "YAPFAST_VOICE_NO_PRIORITY";
+pub const NO_PRIORITY: &str = "UMBRA_VOICE_NO_PRIORITY";
+
+/// The name [`NO_PRIORITY`] had before; still read when that one is unset.
+#[allow(dead_code)]
+const NO_PRIORITY_BEFORE: &str = "YAPFAST_VOICE_NO_PRIORITY";
 
 /// Whether [`NO_PRIORITY`]'s value leaves `thread` at normal priority.
 #[allow(dead_code)]

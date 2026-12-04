@@ -31,7 +31,7 @@ type ReadFn = unsafe extern "C" fn(*mut c_void, *mut u8, c_int) -> c_int;
 type SeekFn = unsafe extern "C" fn(*mut c_void, i64, c_int) -> i64;
 
 unsafe extern "C" {
-    fn yapfast_video_open(
+    fn umbra_video_open(
         source: *mut c_void,
         read: ReadFn,
         seek: SeekFn,
@@ -39,21 +39,21 @@ unsafe extern "C" {
         sound: c_int,
         info: *mut Info,
     ) -> *mut Raw;
-    fn yapfast_video_next(video: *mut Raw, time_ms: *mut i64, pictures: c_int) -> c_int;
-    fn yapfast_video_picture(
+    fn umbra_video_next(video: *mut Raw, time_ms: *mut i64, pictures: c_int) -> c_int;
+    fn umbra_video_picture(
         video: *mut Raw,
         rgba: *mut c_uchar,
         width: c_int,
         height: c_int,
     ) -> c_int;
-    fn yapfast_video_sound(
+    fn umbra_video_sound(
         video: *const Raw,
         frames: *mut c_int,
         rate: *mut c_int,
         channels: *mut c_int,
     ) -> *const f32;
-    fn yapfast_video_seek(video: *mut Raw, time_ms: i64) -> c_int;
-    fn yapfast_video_free(video: *mut Raw);
+    fn umbra_video_seek(video: *mut Raw, time_ms: i64) -> c_int;
+    fn umbra_video_free(video: *mut Raw);
 }
 
 #[cfg(target_os = "macos")]
@@ -229,13 +229,13 @@ impl<'a> Video<'a> {
         Self::open_as(source, c_int::from(sound), threads)
     }
 
-    /// Opens what `sound` asks for, as video.c's `yapfast_video_open` takes it.
+    /// Opens what `sound` asks for, as video.c's `umbra_video_open` takes it.
     fn open_as(source: impl Source + 'a, sound: c_int, threads: usize) -> Option<Self> {
         let mut source: Box<Box<dyn Source + 'a>> = Box::new(Box::new(source));
         let mut info = Info::default();
         // SAFETY: the source stays boxed in the video for as long as FFmpeg reads it.
         let raw = unsafe {
-            yapfast_video_open(
+            umbra_video_open(
                 (&mut *source as *mut Box<dyn Source + 'a>).cast(),
                 read_source,
                 seek_source,
@@ -281,7 +281,7 @@ impl<'a> Video<'a> {
         // SAFETY: the backend pointer is live for the lifetime of self.
         let got = match self.backend {
             Backend::Ffmpeg { raw, .. } => unsafe {
-                yapfast_video_next(raw, &mut time_ms, c_int::from(pictures))
+                umbra_video_next(raw, &mut time_ms, c_int::from(pictures))
             },
             #[cfg(target_os = "macos")]
             Backend::MacOs(raw) => unsafe {
@@ -311,7 +311,7 @@ impl<'a> Video<'a> {
         // SAFETY: rgba holds `height` rows of `width * 4` bytes.
         let done = match self.backend {
             Backend::Ffmpeg { raw, .. } => unsafe {
-                yapfast_video_picture(raw, rgba.as_mut_ptr(), width as c_int, height as c_int)
+                umbra_video_picture(raw, rgba.as_mut_ptr(), width as c_int, height as c_int)
             },
             #[cfg(target_os = "macos")]
             Backend::MacOs(raw) => unsafe {
@@ -334,7 +334,7 @@ impl<'a> Video<'a> {
         unsafe {
             let samples = match self.backend {
                 Backend::Ffmpeg { raw, .. } => {
-                    yapfast_video_sound(raw, &mut frames, &mut rate, &mut channels)
+                    umbra_video_sound(raw, &mut frames, &mut rate, &mut channels)
                 }
                 #[cfg(target_os = "macos")]
                 Backend::MacOs(raw) => {
@@ -361,7 +361,7 @@ impl<'a> Video<'a> {
     pub fn seek(&mut self, time_ms: u64) -> Result<()> {
         // SAFETY: the backend pointer is live for the lifetime of self.
         let rc = match self.backend {
-            Backend::Ffmpeg { raw, .. } => unsafe { yapfast_video_seek(raw, time_ms as i64) },
+            Backend::Ffmpeg { raw, .. } => unsafe { umbra_video_seek(raw, time_ms as i64) },
             #[cfg(target_os = "macos")]
             Backend::MacOs(raw) => unsafe { umbra_macos_video_seek(raw, time_ms as i64) },
         };
@@ -376,7 +376,7 @@ impl Drop for Video<'_> {
     fn drop(&mut self) {
         // SAFETY: each backend pointer is freed once, before its source.
         match self.backend {
-            Backend::Ffmpeg { raw, .. } => unsafe { yapfast_video_free(raw) },
+            Backend::Ffmpeg { raw, .. } => unsafe { umbra_video_free(raw) },
             #[cfg(target_os = "macos")]
             Backend::MacOs(raw) => unsafe { umbra_macos_video_free(raw) },
         }

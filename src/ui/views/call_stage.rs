@@ -2018,7 +2018,7 @@ fn render_stage_tile(
                                             })
                                             .child(
                                                 svg()
-                                                    .path("yapfast/eye-plus.svg")
+                                                    .path("umbra/eye-plus.svg")
                                                     .size(px(icon_sz))
                                                     .text_color(btn_fg),
                                             ),

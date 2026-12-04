@@ -691,7 +691,7 @@ pub fn render_header(
                     .into_any_element()
             } else {
                 svg()
-                    .path("yapfast/hash.svg")
+                    .path("umbra/hash.svg")
                     .size(px(17.0))
                     .text_color(p.muted)
                     .into_any_element()

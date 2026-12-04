@@ -31,7 +31,7 @@ use crate::ui::{
 };
 
 gpui::actions!(
-    yapfast_composer,
+    umbra_composer,
     [
         ComposerSubmit,
         ComposerNewline,
@@ -73,8 +73,8 @@ enum ColonCandidate {
     },
 }
 
-/// Registers higher-precedence keybindings for the multiline chat composer (`YapfastChatComposer > AnthosInput`)
-/// and inline message editor (`YapfastEditInput > AnthosInput`) so bare `Enter` submits while `Shift+Enter`
+/// Registers higher-precedence keybindings for the multiline chat composer (`UmbraChatComposer > AnthosInput`)
+/// and inline message editor (`UmbraEditInput > AnthosInput`) so bare `Enter` submits while `Shift+Enter`
 /// inserts a newline (`\n`).
 pub fn ensure_composer_keybindings(cx: &mut App) {
     ensure_input_keybindings(cx);
@@ -87,53 +87,53 @@ pub fn ensure_composer_keybindings(cx: &mut App) {
         KeyBinding::new(
             "enter",
             ComposerSubmit,
-            Some("YapfastChatComposer > AnthosInput"),
+            Some("UmbraChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "shift-enter",
             ComposerNewline,
-            Some("YapfastChatComposer > AnthosInput"),
+            Some("UmbraChatComposer > AnthosInput"),
         ),
-        KeyBinding::new("up", ComposerUp, Some("YapfastChatComposer > AnthosInput")),
+        KeyBinding::new("up", ComposerUp, Some("UmbraChatComposer > AnthosInput")),
         KeyBinding::new(
             "down",
             ComposerDown,
-            Some("YapfastChatComposer > AnthosInput"),
+            Some("UmbraChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "tab",
             ComposerTab,
-            Some("YapfastChatComposer > AnthosInput"),
+            Some("UmbraChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "ctrl-v",
             ComposerPaste,
-            Some("YapfastChatComposer > AnthosInput"),
+            Some("UmbraChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "cmd-v",
             ComposerPaste,
-            Some("YapfastChatComposer > AnthosInput"),
+            Some("UmbraChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "escape",
             ComposerEscape,
-            Some("YapfastChatComposer > AnthosInput"),
+            Some("UmbraChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "enter",
             ComposerSubmit,
-            Some("YapfastEditInput > AnthosInput"),
+            Some("UmbraEditInput > AnthosInput"),
         ),
         KeyBinding::new(
             "shift-enter",
             ComposerNewline,
-            Some("YapfastEditInput > AnthosInput"),
+            Some("UmbraEditInput > AnthosInput"),
         ),
         KeyBinding::new(
             "escape",
             ComposerEscape,
-            Some("YapfastEditInput > AnthosInput"),
+            Some("UmbraEditInput > AnthosInput"),
         ),
     ]);
 }
@@ -1224,7 +1224,7 @@ pub fn render_composer(
                         .child(
                             div()
                                 .id("composer-text-wrap")
-                                .key_context("YapfastChatComposer")
+                                .key_context("UmbraChatComposer")
                                 .role(Role::TextInput)
                                 .flex_1()
                                 .min_w_0()

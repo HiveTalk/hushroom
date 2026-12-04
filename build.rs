@@ -1,4 +1,4 @@
-//! Gives the Windows executable its icon: compiles packaging/windows/yapfast.rc
+//! Gives the Windows executable its icon: compiles packaging/windows/umbra.rc
 //! with the available resource compiler and links the result, and captures git
 //! build metadata for Settings -> About and `--version`.
 

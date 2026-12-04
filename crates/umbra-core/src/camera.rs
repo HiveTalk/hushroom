@@ -41,7 +41,9 @@ pub type Sink = Box<dyn FnMut(&I420<'_>) + Send>;
 pub type Size = (u32, u32, u32);
 
 fn test_pattern() -> bool {
-    std::env::var_os("YAPFAST_CAMERA_TEST_PATTERN").is_some_and(|value| value != "0")
+    std::env::var_os("UMBRA_CAMERA_TEST_PATTERN")
+        .or_else(|| std::env::var_os("YAPFAST_CAMERA_TEST_PATTERN"))
+        .is_some_and(|value| value != "0")
 }
 
 /// A camera opening for a call, until its first picture: see
@@ -93,8 +95,8 @@ mod native {
     type RawEach = extern "C" fn(user: *mut c_void, name: *const c_char, id: *const c_char);
 
     unsafe extern "C" {
-        fn yapfast_camera_list(each: RawEach, user: *mut c_void);
-        fn yapfast_camera_open(
+        fn umbra_camera_list(each: RawEach, user: *mut c_void);
+        fn umbra_camera_open(
             id: *const c_char,
             width: c_int,
             height: c_int,
@@ -102,7 +104,7 @@ mod native {
             frame: RawSink,
             user: *mut c_void,
         ) -> *mut RawCamera;
-        fn yapfast_camera_close(camera: *mut RawCamera);
+        fn umbra_camera_close(camera: *mut RawCamera);
     }
 
     extern "C" fn listed(user: *mut c_void, name: *const c_char, id: *const c_char) {
@@ -124,7 +126,7 @@ mod native {
     /// every video device the system has.
     pub(super) fn list(devices: &mut Vec<Device>) {
         // SAFETY: the list outlives the call, which calls back only during it.
-        unsafe { yapfast_camera_list(listed, std::ptr::from_mut(devices).cast()) };
+        unsafe { umbra_camera_list(listed, std::ptr::from_mut(devices).cast()) };
     }
 
     /// A camera filming through the module until dropped.
@@ -155,7 +157,7 @@ mod native {
             // SAFETY: the id is terminated, and `user` stays boxed until the
             // camera closes.
             let raw = unsafe {
-                yapfast_camera_open(
+                umbra_camera_open(
                     id.as_ptr(),
                     width as c_int,
                     height as c_int,
@@ -173,9 +175,9 @@ mod native {
 
     impl Drop for Camera {
         fn drop(&mut self) {
-            // SAFETY: opened by yapfast_camera_open and closed once; no picture
+            // SAFETY: opened by umbra_camera_open and closed once; no picture
             // arrives after this returns, so the sink can go.
-            unsafe { yapfast_camera_close(self.raw) };
+            unsafe { umbra_camera_close(self.raw) };
         }
     }
 }
@@ -210,7 +212,9 @@ impl Camera {
             bail!("No camera found. Connect one and try again.");
         };
         if device.id == TEST_PATTERN {
-            let delay = std::env::var("YAPFAST_CAMERA_TEST_DELAY_MS").ok();
+            let delay = std::env::var("UMBRA_CAMERA_TEST_DELAY_MS")
+                .or_else(|_| std::env::var("YAPFAST_CAMERA_TEST_DELAY_MS"))
+                .ok();
             if let Some(delay) = delay.and_then(|delay| delay.parse().ok()) {
                 std::thread::sleep(Duration::from_millis(delay));
             }
@@ -290,7 +294,7 @@ impl Camera {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         let thread = std::thread::Builder::new()
-            .name("yapfast-camera".into())
+            .name("umbra-camera".into())
             .spawn(move || film(&stopped))?;
         Ok(Self {
             #[cfg(all(feature = "voice", target_os = "linux"))]
@@ -360,7 +364,7 @@ mod tests {
     #[test]
     fn the_test_pattern_films_until_dropped() {
         // SAFETY: tests that read this variable all set it the same way.
-        unsafe { std::env::set_var("YAPFAST_CAMERA_TEST_PATTERN", "1") };
+        unsafe { std::env::set_var("UMBRA_CAMERA_TEST_PATTERN", "1") };
         assert!(list().iter().any(|device| device.id == TEST_PATTERN));
         let (frames, received) = std::sync::mpsc::channel();
         let camera = Camera::open(
@@ -381,7 +385,7 @@ mod tests {
     #[tokio::test]
     async fn starting_ends_with_the_first_picture() {
         // SAFETY: tests that read this variable all set it the same way.
-        unsafe { std::env::set_var("YAPFAST_CAMERA_TEST_PATTERN", "1") };
+        unsafe { std::env::set_var("UMBRA_CAMERA_TEST_PATTERN", "1") };
         let pictures = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = pictures.clone();
         let sink: Sink = Box::new(move |_| {
@@ -416,7 +420,9 @@ mod tests {
             .filter(|device| device.id != TEST_PATTERN)
             .collect();
         println!("cameras: {devices:?}");
-        let named = std::env::var("YAPFAST_TEST_CAMERA").unwrap_or_default();
+        let named = std::env::var("UMBRA_TEST_CAMERA")
+            .or_else(|_| std::env::var("YAPFAST_TEST_CAMERA"))
+            .unwrap_or_default();
         let device = devices.iter().find(|device| device.name.contains(&named));
         let (frames, received) = std::sync::mpsc::channel();
         let camera = Camera::open(

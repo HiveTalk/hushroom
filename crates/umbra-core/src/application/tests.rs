@@ -2197,7 +2197,7 @@ fn animation_pins_cover_viewport_emoji_not_every_loaded_message() {
             .map(|index| {
                 Arc::new(ChatMessage {
                     item: format!("m{index}"),
-                    emoji: vec![yapfast_core_emoji(&format!("emoji-{index}.gif"))],
+                    emoji: vec![umbra_core_emoji(&format!("emoji-{index}.gif"))],
                     ..Default::default()
                 })
             })
@@ -2220,7 +2220,7 @@ fn animation_pins_cover_viewport_emoji_not_every_loaded_message() {
     assert_eq!(app.visible_message_emoji().count(), 0);
 }
 
-fn yapfast_core_emoji(picture: &str) -> crate::chat::CustomEmoji {
+fn umbra_core_emoji(picture: &str) -> crate::chat::CustomEmoji {
     crate::chat::CustomEmoji {
         text: ":one:".into(),
         id: "1".into(),

@@ -28,7 +28,7 @@ pub(crate) struct RawPicture {
 
 #[cfg(feature = "voice")]
 unsafe extern "C" {
-    fn yapfast_i420_to_rgba(
+    fn umbra_i420_to_rgba(
         picture: *const RawPicture,
         scratch: *mut c_uchar,
         rgba: *mut c_uchar,
@@ -37,7 +37,7 @@ unsafe extern "C" {
         height: c_int,
     );
 
-    fn yapfast_bgra_to_rgba(
+    fn umbra_bgra_to_rgba(
         bgra: *const c_uchar,
         bgra_stride: c_int,
         src_width: c_int,
@@ -135,7 +135,7 @@ impl<'a> I420<'a> {
             // SAFETY: the planes outlive the call, `scratch` holds an I420
             // picture of the target size when it's needed, and `rgba` its RGBA.
             unsafe {
-                yapfast_i420_to_rgba(
+                umbra_i420_to_rgba(
                     &raw,
                     scratch.as_mut_ptr(),
                     rgba.as_mut_ptr(),
@@ -486,7 +486,7 @@ impl Feed {
                     // SAFETY: `bgra` has `src_height * stride` bytes, `scratch` is sized for
                     // `width * height * 4` when scaling, and `dst` is `width * height * 4` bytes.
                     unsafe {
-                        yapfast_bgra_to_rgba(
+                        umbra_bgra_to_rgba(
                             bgra.as_ptr(),
                             stride as c_int,
                             src_width as c_int,

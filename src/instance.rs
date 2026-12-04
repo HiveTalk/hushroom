@@ -331,7 +331,7 @@ mod windows {
             let (event, stop) = (self.event, self.stop);
             let root = self.root.clone();
             let thread = std::thread::Builder::new()
-                .name("yapfast-instance".into())
+                .name("umbra-instance".into())
                 .stack_size(64 * 1024)
                 .spawn(move || {
                     let handles = [event as HANDLE, stop as HANDLE];

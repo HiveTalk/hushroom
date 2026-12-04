@@ -7,7 +7,7 @@
 #include "libyuv/scale_argb.h"
 
 /* The same layout as decode.c's. */
-struct yapfast_picture {
+struct umbra_picture {
   int width;
   int height;
   const unsigned char *y;
@@ -21,7 +21,7 @@ struct yapfast_picture {
 /* Scales `picture` into `scratch`, an I420 buffer of `width` by `height`,
  * unless it's that size already, and converts it to RGBA in `rgba`, whose
  * rows are `stride` bytes apart. */
-void yapfast_i420_to_rgba(const struct yapfast_picture *picture, unsigned char *scratch,
+void umbra_i420_to_rgba(const struct umbra_picture *picture, unsigned char *scratch,
                        unsigned char *rgba, int stride, int width, int height) {
   const unsigned char *y = picture->y, *u = picture->u, *v = picture->v;
   int y_stride = picture->y_stride, u_stride = picture->u_stride, v_stride = picture->v_stride;
@@ -48,7 +48,7 @@ void yapfast_i420_to_rgba(const struct yapfast_picture *picture, unsigned char *
 /* Scales a 4:4:4 desktop BGRA frame (`libyuv`'s ARGB on little-endian) with box
  * filtering when downscaling and converts it directly to tightly packed RGBA
  * (`libyuv`'s ABGR in memory) without passing through 4:2:0 chroma subsampling. */
-void yapfast_bgra_to_rgba(const unsigned char *bgra, int bgra_stride,
+void umbra_bgra_to_rgba(const unsigned char *bgra, int bgra_stride,
                           int src_width, int src_height,
                           unsigned char *scratch,
                           unsigned char *rgba, int dst_stride,

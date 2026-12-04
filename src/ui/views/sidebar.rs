@@ -2530,13 +2530,13 @@ fn render_channel_row(
             .into_any_element()
     } else if room.locked {
         svg()
-            .path("yapfast/hash-lock.svg")
+            .path("umbra/hash-lock.svg")
             .size(px(15.0))
             .text_color(if active { p.text } else { p.muted })
             .into_any_element()
     } else {
         svg()
-            .path("yapfast/hash.svg")
+            .path("umbra/hash.svg")
             .size(px(15.0))
             .text_color(if active { p.text } else { p.muted })
             .into_any_element()

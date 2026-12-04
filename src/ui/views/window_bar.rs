@@ -154,7 +154,7 @@ pub fn render_window_bar(
                         .window_control_area(WindowControlArea::Drag)
                         .child(
                             svg()
-                                .path("yapfast/logo.svg")
+                                .path("umbra/logo.svg")
                                 .size(px(15.0))
                                 .text_color(p.accent),
                         )
@@ -638,7 +638,7 @@ fn render_theme_studio_popover(
         .with_control_size(ControlSize::Xs)
         .full_width(true)
         .selected(if cur_style == ClientStyle::Classic { 1 } else { 0 })
-        .item(SegmentItem::new("yapfast", "Stream Rows"))
+        .item(SegmentItem::new("umbra", "Stream Rows"))
         .item(SegmentItem::new("classic", "Chat Bubbles"))
         .on_select(move |idx, _, cx| {
             st_sty.update(cx, |st, cx| {
@@ -814,7 +814,7 @@ pub fn render_status_bar(
     let st_voice = store.clone();
     let st_appear = store.clone();
 
-    let mut bar = StatusBar::new("yapfast-status-bar")
+    let mut bar = StatusBar::new("umbra-status-bar")
         .left(
             StatusBarItem::new(conn_label)
                 .id("sb-conn-status")

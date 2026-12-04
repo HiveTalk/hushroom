@@ -439,7 +439,7 @@ pub fn play(
         #[cfg(target_os = "macos")]
         let path = job.path.clone();
         std::thread::Builder::new()
-            .name("yapfast-video-decoder".into())
+            .name("umbra-video-decoder".into())
             .spawn(move || {
                 #[cfg(target_os = "macos")]
                 decode_with_path(download, Some(&path), sound, &shared);
@@ -453,7 +453,7 @@ pub fn play(
             let shared = shared.clone();
             Some(
                 std::thread::Builder::new()
-                    .name("yapfast-video-sound".into())
+                    .name("umbra-video-sound".into())
                     .spawn(move || play_sound(output, &shared))
                     .context("could not start the video's sound")?,
             )
