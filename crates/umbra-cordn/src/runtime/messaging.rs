@@ -307,7 +307,7 @@ impl AccountRuntime {
             waveform: None,
         };
         let shape = text_outbound(caption, reply_to, vec![Imeta::build(&mref)]);
-        self.send_envelope_locked(gid, shape.kind, &shape.content, shape.tags)
+        self.send_envelope_locked(gid, shape.kind, &shape.content, shape.tags, None)
             .await
     }
 
@@ -353,10 +353,62 @@ impl AccountRuntime {
         content: &str,
         tags: Vec<Vec<String>>,
     ) -> Result<MessageRecord, RuntimeError> {
+        // The envelope's id depends on nothing the group's state decides, so
+        // the message can be announced before anything is asked of the
+        // coordinator: both the catch-up below and the post take a round trip.
+        let own_pk = self.signer.pubkey_hex().trim().to_ascii_lowercase();
+        let env = Envelope::build(
+            &own_pk,
+            u16::try_from(kind).unwrap_or(crate::chat::kinds::KIND_TEXT as u16),
+            tags.clone(),
+            content,
+            now_unix_secs(),
+        );
+        let event_id = env.id.clone();
+        self.announce_pending(gid, &env, &own_pk, kind, content, &tags, None);
         let lock = self.group_lock(gid).await;
         let _guard = lock.lock().await;
         let _ = self.catch_up_group_locked(gid).await;
-        self.send_envelope_locked(gid, kind, content, tags).await
+        let sent = self
+            .send_envelope_locked(gid, kind, content, tags, Some(env))
+            .await;
+        if sent.is_err() {
+            let _ = self.events_tx.send(RuntimeEvent::MessageFailed {
+                gid: gid.to_string(),
+                event_id,
+            });
+        }
+        sent
+    }
+
+    /// Tells whoever shows the timeline that a message is on its way.
+    #[allow(clippy::too_many_arguments)]
+    fn announce_pending(
+        &self,
+        gid: &str,
+        env: &Envelope,
+        own_pk: &str,
+        kind: i32,
+        content: &str,
+        tags: &[Vec<String>],
+        media_key: Option<Vec<u8>>,
+    ) {
+        let _ = self.events_tx.send(RuntimeEvent::MessagePending {
+            gid: gid.to_string(),
+            message: MessageRecord {
+                gid: gid.to_string(),
+                cursor: i64::MAX,
+                event_id: env.id.clone(),
+                sender: own_pk.to_string(),
+                kind,
+                created_at: env.created_at,
+                at_ms: now_unix_millis(),
+                direction: "outbound".into(),
+                content: content.to_string(),
+                tags: tags.to_vec(),
+                media_key,
+            },
+        });
     }
 
     pub(super) async fn send_envelope_locked(
@@ -365,6 +417,7 @@ impl AccountRuntime {
         kind: i32,
         content: &str,
         tags: Vec<Vec<String>>,
+        prepared: Option<Envelope>,
     ) -> Result<MessageRecord, RuntimeError> {
         let record = self
             .store_group(gid)?
@@ -378,14 +431,16 @@ impl AccountRuntime {
         let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let own_pk = self.signer.pubkey_hex().trim().to_ascii_lowercase();
-        let now_secs = now_unix_secs();
-        let env = Envelope::build(
-            &own_pk,
-            u16::try_from(kind).unwrap_or(crate::chat::kinds::KIND_TEXT as u16),
-            tags.clone(),
-            content,
-            now_secs,
-        );
+        let announced = prepared.is_some();
+        let env = prepared.unwrap_or_else(|| {
+            Envelope::build(
+                &own_pk,
+                u16::try_from(kind).unwrap_or(crate::chat::kinds::KIND_TEXT as u16),
+                tags.clone(),
+                content,
+                now_unix_secs(),
+            )
+        });
         let env_bytes = env.encode();
         let mls_msg = group
             .encrypt_application(&env_bytes, own_pk.as_bytes())
@@ -424,7 +479,22 @@ impl AccountRuntime {
             })?;
         }
 
-        let api = self.session(&record.coordinator_pubkey).await?;
+        if !announced {
+            self.announce_pending(gid, &env, &own_pk, kind, content, &tags, media_key.clone());
+        }
+        let failed = |runtime: &Self| {
+            let _ = runtime.events_tx.send(RuntimeEvent::MessageFailed {
+                gid: gid.to_string(),
+                event_id: env.id.clone(),
+            });
+        };
+        let api = match self.session(&record.coordinator_pubkey).await {
+            Ok(api) => api,
+            Err(e) => {
+                failed(self);
+                return Err(e);
+            }
+        };
         let posted = match api.msg_post(gid, &sealed).await {
             Ok(p) => {
                 self.record_coordinator_result(&record.coordinator_pubkey, Ok(()));
@@ -433,6 +503,7 @@ impl AccountRuntime {
             Err(e) => {
                 let msg = e.to_string();
                 self.record_coordinator_result(&record.coordinator_pubkey, Err(&msg));
+                failed(self);
                 return Err(RuntimeError::Coordinator(msg));
             }
         };

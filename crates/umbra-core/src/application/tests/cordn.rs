@@ -465,6 +465,20 @@ fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
         |a| a.state.messages.iter().any(|m| m.body == "Hello Bob"),
         "alice sees Hello Bob",
     );
+    // It shows at once, as sending; the coordinator's answer confirms it, and
+    // only then does the model take another send or an edit.
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state.sending.is_none()
+                && a.state.messages.iter().any(|m| {
+                    m.body == "Hello Bob" && m.delivery == crate::chat::Delivery::Sent
+                })
+        },
+        "alice's Hello Bob is confirmed",
+    );
     let msg_item = alice
         .state
         .messages

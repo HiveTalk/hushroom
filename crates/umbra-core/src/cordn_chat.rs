@@ -600,6 +600,9 @@ pub(crate) struct Cordn {
     custom_emoji_pictures: HashMap<String, Arc<Picture>>,
     custom_emoji_bytes: Arc<std::sync::Mutex<HashMap<String, (String, Vec<u8>)>>>,
     emoji_inflight: HashSet<String>,
+    /// Messages sent and not yet answered by their coordinator, by group:
+    /// the timeline shows them as sending until the answer comes.
+    sending: HashMap<String, Vec<MessageRecord>>,
     tasks: JoinSet<()>,
     /// The video playing in the open room, if any; see [`CordnVideo`].
     video: Option<CordnVideo>,
@@ -608,6 +611,16 @@ pub(crate) struct Cordn {
 }
 
 impl Cordn {
+    /// Drops messages from those shown as sending: they arrived, or failed.
+    fn forget_sending(&mut self, gid: &str, event_ids: &[String]) {
+        if let Some(waiting) = self.sending.get_mut(gid) {
+            waiting.retain(|message| !event_ids.contains(&message.event_id));
+            if waiting.is_empty() {
+                self.sending.remove(gid);
+            }
+        }
+    }
+
     fn ensure_coordinator_watches(&mut self) {
         let Ok(coords) = self.runtime.store_coordinators() else {
             return;
@@ -663,6 +676,7 @@ impl Cordn {
             done_tx,
             done_rx,
             open_room: None,
+            sending: HashMap::new(),
             group_links: HashMap::new(),
             previews: HashMap::new(),
             preview_inflight: HashSet::new(),
@@ -758,7 +772,24 @@ impl Cordn {
                         self.publish_room(&rid, events);
                     }
                 }
+                RuntimeEvent::MessagePending { gid, message } => {
+                    self.sending.entry(gid.clone()).or_default().push(message);
+                    let rid = room_id(&gid);
+                    if self.open_room.as_deref() == Some(rid.as_str()) {
+                        self.publish_timeline(&rid, events);
+                    }
+                }
+                RuntimeEvent::MessageFailed { gid, event_id } => {
+                    self.forget_sending(&gid, std::slice::from_ref(&event_id));
+                    let rid = room_id(&gid);
+                    if self.open_room.as_deref() == Some(rid.as_str()) {
+                        self.publish_timeline(&rid, events);
+                    }
+                }
                 RuntimeEvent::MessagesAdded { gid, messages } => {
+                    let arrived: Vec<String> =
+                        messages.iter().map(|m| m.event_id.clone()).collect();
+                    self.forget_sending(&gid, &arrived);
                     self.publish_lists(events);
                     let rid = room_id(&gid);
                     let chess_msgs: Vec<_> = messages

@@ -5,6 +5,18 @@ use super::*;
 
 impl Cordn {
     pub(super) fn find_message_target(&self, gid: &str, eid: &str) -> Option<MessageTarget> {
+        // A message still on its way can already be replied to, edited or
+        // reacted to: its id is settled, and sends to a group go one at a
+        // time, so what refers to it is posted after it.
+        if let Some(waiting) = self
+            .sending
+            .get(gid)
+            .into_iter()
+            .flatten()
+            .find(|m| m.event_id == eid)
+        {
+            return Some(message_target(waiting));
+        }
         let msgs = self.runtime.store_messages(gid).ok()?;
         let msg = msgs.into_iter().find(|m| m.event_id == eid)?;
         Some(message_target(&msg))
@@ -25,7 +37,15 @@ impl Cordn {
         let Ok(Some(group)) = self.runtime.store_group(&gid) else {
             return vec![];
         };
-        let stored = self.runtime.store_messages(&gid).unwrap_or_default();
+        let mut stored = self.runtime.store_messages(&gid).unwrap_or_default();
+        // What was sent and isn't answered yet goes last, marked as sending.
+        let mut sending: HashSet<String> = HashSet::new();
+        for waiting in self.sending.get(&gid).into_iter().flatten() {
+            if !stored.iter().any(|m| m.event_id == waiting.event_id) {
+                sending.insert(waiting.event_id.clone());
+                stored.push(waiting.clone());
+            }
+        }
         let profiles = self.profile_map();
         let own_pk = self.runtime.pubkey_hex();
         let is_admin = group
@@ -386,7 +406,11 @@ impl Cordn {
                 time: crate::clock::time(timestamp),
                 timestamp,
                 own,
-                delivery: Delivery::Sent,
+                delivery: if sending.contains(&m.event_id) {
+                    Delivery::Sending
+                } else {
+                    Delivery::Sent
+                },
                 edited: is_edited,
                 reply,
                 reactions,

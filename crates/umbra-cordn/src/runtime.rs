@@ -94,6 +94,11 @@ pub enum RuntimeError {
 pub enum RuntimeEvent {
     GroupUpdated { gid: String },
     MessagesAdded { gid: String, messages: Vec<MessageRecord> },
+    /// A message of this account's is on its way to the coordinator, which
+    /// hasn't answered yet. `MessagesAdded` follows with the same event id
+    /// when it has, or `MessageFailed` when it couldn't be posted.
+    MessagePending { gid: String, message: MessageRecord },
+    MessageFailed { gid: String, event_id: String },
     TimelineUpdated { gid: String },
     WelcomesUpdated,
     JoinRequestsUpdated,

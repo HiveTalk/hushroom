@@ -33,7 +33,7 @@ use umbra_cordn::codec::Envelope;
 use umbra_cordn::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay};
 use umbra_cordn::mls::codecs::{CordnGroup, ProcessOutcome};
 use umbra_cordn::nostr::NostrKeys;
-use umbra_cordn::runtime::{AccountRuntime, TransportOverride};
+use umbra_cordn::runtime::{AccountRuntime, RuntimeEvent, TransportOverride};
 use umbra_cordn::store::{can_restore, CordnStore};
 
 fn gen_dir() -> PathBuf {
@@ -524,10 +524,28 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     assert_eq!(bob_group.gid, created.gid);
 
     // 2. Alice sends text + encrypted Blossom attachment; Bob replies, reacts, pins, creates poll
+    let mut alice_events = alice.subscribe();
     let m1 = alice
         .send_text(&created.gid, "hi bob from rust!", None)
         .await
         .unwrap();
+    // The message is announced as pending before the coordinator answers,
+    // then as added, under the same event id.
+    let mut order = Vec::new();
+    while let Ok(event) = alice_events.try_recv() {
+        match event {
+            RuntimeEvent::MessagePending { message, .. } => order.push(("pending", message.event_id)),
+            RuntimeEvent::MessagesAdded { messages, .. } => {
+                order.extend(messages.into_iter().map(|m| ("added", m.event_id)));
+            }
+            RuntimeEvent::MessageFailed { event_id, .. } => order.push(("failed", event_id)),
+            _ => {}
+        }
+    }
+    assert_eq!(
+        order,
+        vec![("pending", m1.event_id.clone()), ("added", m1.event_id.clone())]
+    );
     assert_eq!(bob.catch_up_group(&created.gid).await.unwrap(), 1);
 
     let secret_file = b"super secret attachment payload";
