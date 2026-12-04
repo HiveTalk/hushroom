@@ -243,7 +243,7 @@ mod windows {
         UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow},
     };
 
-    /// The event's name: `Local\yapfast-` and an FNV-1a hash of the folder's
+    /// The event's name: `Local\umbra-` and an FNV-1a hash of the folder's
     /// absolute path, as Windows compares paths, without case.
     fn name(root: &Path) -> Vec<u16> {
         use std::os::windows::ffi::OsStrExt;

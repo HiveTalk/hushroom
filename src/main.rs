@@ -69,14 +69,9 @@ fn main() -> Result<()> {
     let renderer = renderer_argument(&mut arguments)?;
     let background = flag_argument(&mut arguments, "--background");
     let mut links: Vec<String> = handed.clone().ok().flatten().into_iter().collect();
-    if !arguments
-        .first()
-        .is_some_and(|argument| argument == "session")
-    {
-        links.extend(link_arguments(&mut arguments));
-    }
+    links.extend(link_arguments(&mut arguments));
     if links.len() > 1 {
-        bail!("specify one Discord link");
+        bail!("specify one link");
     }
 
     let gui_session = !is_cli_subcommand(&arguments);
@@ -132,25 +127,11 @@ fn main() -> Result<()> {
         [argument] if argument == "--smoke-test" => {
             runtime.block_on(runtime.spawn(umbra_core::check_build()))?;
             println!(
-                "Umbra {}: Tokio{}{}{}{} build check passed.",
+                "Umbra {}: Tokio{} build check passed.",
                 env!("CARGO_PKG_VERSION"),
+                // Cordn brings LiveKit with it, for calls.
                 if cfg!(feature = "cordn") {
-                    ", Cordn (MLS)"
-                } else {
-                    ""
-                },
-                if false || false {
-                    ", LiveKit"
-                } else {
-                    ""
-                },
-                if false {
-                    ", Matrix SDK, MatrixRTC"
-                } else {
-                    ""
-                },
-                if false {
-                    ", Discord voice"
+                    ", Cordn (MLS), LiveKit"
                 } else {
                     ""
                 },
@@ -164,7 +145,7 @@ fn main() -> Result<()> {
         }
         [argument] if argument == "--help" || argument == "-h" => {
             println!(
-                "Usage: umbra [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [LINK]\n       umbra [--smoke-test | --version | --help | --release-discord-links]\n       umbra --call-experiment [--resume PATH]\n       umbra [--voice-demo | --audio-devices]\n       umbra session login --homeserver URL --user USER --password-stdin [--data-dir PATH]\n       umbra session status [--data-dir PATH]\n       umbra session recover --key-stdin [--data-dir PATH]\n       umbra session logout [--data-dir PATH]\n\nWithout arguments, opens Umbra and restores a saved session.\n--background starts in the system tray with a saved session, as starting at sign-in does.\nLINK opens a Cordn (cordn1 / staircase.chat / nostr:) or Discord link in Umbra.\n--release-discord-links gives discord:// links back to the app that had them, as uninstalling does.\n--preview opens local sample conversations without connecting to the network.\n--smoke-test checks the linked stack without signing in or opening audio devices.\n--version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n--audio-devices lists native audio devices and cameras without recording."
+                "Usage: umbra [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [LINK]\n       umbra [--smoke-test | --audio-devices | --version | --help]\n\nWithout arguments, opens Umbra and signs in to the identity saved on this device.\n--background is what starting at sign-in passes: if Umbra already runs, nothing more happens.\nLINK opens a Cordn link (cordn1..., nostr:, https://cordn.net/ or https://staircase.chat/) in Umbra.\n--preview opens local sample conversations without connecting to the network.\n--smoke-test checks the linked stack without signing in or opening audio devices.\n--version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n--audio-devices lists native audio devices and cameras without recording."
             );
             Ok(())
         }
@@ -179,15 +160,12 @@ fn is_cli_subcommand(arguments: &[String]) -> bool {
     };
     matches!(
         first,
-        "session"
-            | "--help"
+        "--help"
             | "-h"
             | "--version"
             | "-V"
             | "--smoke-test"
             | "--audio-devices"
-            | "--voice-demo"
-            | "--call-experiment"
             | "--release-discord-links"
     )
 }
