@@ -13,6 +13,33 @@ pub(super) fn open(page: &str) {
     }
 }
 
+/// Shows `folder` in the system's file manager, and logs why if it couldn't.
+pub(super) fn open_folder(folder: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    let opened = detached("open", folder);
+    #[cfg(windows)]
+    let opened = detached("explorer", folder);
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let opened = xdg_open(&folder.to_string_lossy());
+    if let Err(error) = opened {
+        tracing::warn!(%error, "could not open a folder");
+    }
+}
+
+/// Starts `program` on `path`, given as one argument so its spaces stay in
+/// it, and leaves it running.
+#[cfg(any(target_os = "macos", windows))]
+fn detached(program: &str, path: &std::path::Path) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    Command::new(program)
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+}
+
 /// Starts `xdg-open` without `LD_LIBRARY_PATH`: the libraries Umbra was
 /// started to find, as from its development shell or a Nix wrapper, are
 /// other versions than the browser's, and Firefox exits at once on them.
