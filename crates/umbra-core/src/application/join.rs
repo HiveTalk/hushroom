@@ -76,21 +76,6 @@ impl Application {
         self.resolve(code, Some(typed))
     }
 
-    /// Opens the dialog for a clicked invite link, by its code, and looks
-    /// the invite up.
-    pub(super) fn open_invite_link(&mut self, code: String) -> Vec<Effect> {
-        if !self.state.discord_online && !self.state.preview {
-            return vec![];
-        }
-        self.state.join = Some(JoinDialog {
-            code: Some(code.clone()),
-            from_link: true,
-            resolving: true,
-            ..JoinDialog::default()
-        });
-        self.resolve(code, None)
-    }
-
     fn resolve(&self, code: String, typed: Option<String>) -> Vec<Effect> {
         if self.state.preview {
             return vec![];
@@ -135,36 +120,6 @@ impl Application {
         vec![]
     }
 
-    /// Joins by the invite the dialog shows, or opens its server for a
-    /// member.
-    pub(super) fn join_server(&mut self) -> Vec<Effect> {
-        let Some(join) = self
-            .state
-            .join
-            .as_mut()
-            .filter(|join| !join.joining && join.form.is_none())
-        else {
-            return vec![];
-        };
-        let Some(preview) = join.preview.clone() else {
-            return vec![];
-        };
-        if join.member {
-            return self.open_joined(&preview.server, preview.room);
-        }
-        if self.state.preview {
-            return vec![];
-        }
-        join.joining = true;
-        join.error = None;
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::JoinServer {
-                preview: Box::new(preview),
-                from_link: join.from_link,
-            },
-        ))]
-    }
-
     pub(super) fn join_captcha(&mut self, code: String, page: String) -> Vec<Effect> {
         let Some(join) = self
             .state
@@ -176,19 +131,6 @@ impl Application {
         };
         join.captcha = Some(page.clone());
         vec![Effect::OpenPage(page)]
-    }
-
-    /// Opens the captcha Discord asked for again, as linking's does.
-    pub(super) fn open_join_captcha(&self) -> Vec<Effect> {
-        match self
-            .state
-            .join
-            .as_ref()
-            .and_then(|join| join.captcha.clone())
-        {
-            Some(page) => vec![Effect::OpenPage(page)],
-            None => vec![],
-        }
     }
 
     pub(super) fn server_joined(
@@ -226,14 +168,6 @@ impl Application {
             return vec![];
         }
         self.open_joined(&joined.server, joined.room)
-    }
-
-    /// Opens the server's form in Discord's web app, and closes the dialog.
-    pub(super) fn open_join_form(&mut self) -> Vec<Effect> {
-        match self.state.join.take().and_then(|join| join.form) {
-            Some(page) => vec![Effect::OpenPage(page)],
-            None => vec![],
-        }
     }
 
     /// Closes the dialog and opens the invite's channel, now or once it

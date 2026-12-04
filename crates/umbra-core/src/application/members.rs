@@ -157,27 +157,6 @@ impl Application {
         }
     }
 
-    /// Puts `@Name ` in the open channel's draft, after what's there.
-    pub(super) fn mention_person(&mut self, user: String) -> Vec<Effect> {
-        let state = &self.state;
-        let writable = state
-            .selected_room()
-            .is_some_and(|room| state.writable(room));
-        let person = state.person(&user);
-        let (true, Some(person), false) = (writable, person, state.relation(&user) == Relation::Me)
-        else {
-            return vec![];
-        };
-        let mut draft = state.draft().to_owned();
-        if !draft.is_empty() && !draft.ends_with(char::is_whitespace) {
-            draft.push(' ');
-        }
-        draft.push('@');
-        draft.push_str(&person.name);
-        draft.push(' ');
-        self.dispatch(Action::SetDraft(draft))
-    }
-
     /// Opens the DM with someone and starts its call, or starts a DM with
     /// them first, whose call starts once it opens.
     pub(super) fn call_person(&mut self, user: String) -> Vec<Effect> {

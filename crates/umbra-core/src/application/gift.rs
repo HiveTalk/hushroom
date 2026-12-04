@@ -25,25 +25,6 @@ pub struct GiftDialog {
 }
 
 impl Application {
-    /// Opens the dialog for a clicked gift link, by its code, and looks
-    /// the gift up.
-    pub(super) fn open_gift_link(&mut self, code: String) -> Vec<Effect> {
-        if !self.state.discord_online && !self.state.preview {
-            return vec![];
-        }
-        self.state.gift = Some(GiftDialog {
-            code: code.clone(),
-            room: self.state.selected.clone(),
-            resolving: true,
-            ..GiftDialog::default()
-        });
-        if self.state.preview {
-            return vec![];
-        }
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::ResolveGift { code },
-        ))]
-    }
 
     pub(super) fn gift_resolved(
         &mut self,
@@ -64,28 +45,6 @@ impl Application {
             Err(error) => gift.error = Some(error),
         }
         vec![]
-    }
-
-    /// Redeems the gift the dialog shows, when it still can be.
-    pub(super) fn redeem_gift(&mut self) -> Vec<Effect> {
-        let Some(gift) = self.state.gift.as_mut() else {
-            return vec![];
-        };
-        if gift.redeemed
-            || self.state.preview
-            || !gift.preview.as_ref().is_some_and(GiftPreview::redeemable)
-            || self.state.redeeming_gifts.contains(&gift.code)
-        {
-            return vec![];
-        }
-        gift.error = None;
-        self.state.redeeming_gifts.push(gift.code.clone());
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::RedeemGift {
-                code: gift.code.clone(),
-                room: gift.room.clone(),
-            },
-        ))]
     }
 
     pub(super) fn gift_redeemed(
@@ -115,15 +74,4 @@ impl Application {
         vec![]
     }
 
-    /// Opens the gift's link in the browser, for a gift only Discord can
-    /// redeem, and closes the dialog.
-    pub(super) fn open_gift_in_browser(&mut self) -> Vec<Effect> {
-        match self.state.gift.take() {
-            Some(gift) => vec![Effect::OpenPage(format!(
-                "https://discord.com/gifts/{}",
-                gift.code
-            ))],
-            None => vec![],
-        }
-    }
 }

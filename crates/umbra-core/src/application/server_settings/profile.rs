@@ -41,17 +41,6 @@ impl ProfilePage {
         }
     }
 
-    pub(super) fn write(&mut self, field: SettingsText, text: String) {
-        match field {
-            SettingsText::Name => self.name = text,
-            SettingsText::Description => self.description = text,
-        }
-    }
-
-    pub(super) fn undo(&mut self) {
-        *self = Self::new(std::mem::take(&mut self.original));
-    }
-
     /// The icon as it would be saved: its address, a new one's preview, or
     /// neither.
     pub fn icon(&self) -> (Option<&str>, Option<&Arc<Picture>>) {
@@ -102,47 +91,5 @@ impl ProfilePage {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn page() -> ProfilePage {
-        ProfilePage::new(ServerProfile {
-            name: "Crew".into(),
-            description: String::new(),
-            icon: Some("https://cdn/icon.png".into()),
-        })
-    }
-
-    #[test]
-    fn a_page_changes_only_what_the_draft_does() {
-        let mut page = page();
-        assert!(page.change().is_none());
-        page.write(SettingsText::Name, " Crew ".into());
-        assert!(page.change().is_none(), "spaces at the ends don't count");
-        page.write(SettingsText::Description, "Hi".into());
-        page.icon = PictureEdit::Reset;
-        let Some(ServerSettingsChange::Profile {
-            name,
-            description,
-            icon,
-        }) = page.change()
-        else {
-            panic!("a change");
-        };
-        assert_eq!((name, description.as_deref()), (None, Some("Hi")));
-        assert!(matches!(icon, Some(None)));
-        page.undo();
-        assert!(page.change().is_none());
-        assert_eq!(page.description, "");
-    }
-
-    #[test]
-    fn a_name_discord_refuses_holds_the_save_back() {
-        let mut page = page();
-        page.write(SettingsText::Name, "C".into());
-        assert!(page.problem().is_some());
-        page.write(SettingsText::Name, "C".repeat(NAME_LIMIT + 1));
-        assert!(page.problem().is_some());
-        page.write(SettingsText::Name, "Co".into());
-        assert!(page.problem().is_none());
-    }
 
 }

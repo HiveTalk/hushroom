@@ -617,14 +617,6 @@ impl Application {
         self.open(id, false)
     }
 
-    /// Switches the selected voice channel between its chat and its call.
-    pub(super) fn show_voice_chat(&mut self, chat: bool) -> Vec<Effect> {
-        match self.state.selected.clone() {
-            Some(id) if self.state.voice_chat != chat => self.show_room(id, chat),
-            _ => vec![],
-        }
-    }
-
     /// Opens a Discord thread that isn't listed, as a message's link to it
     /// or a notification from it does, in place of the open room or
     /// `beside` it: Discord tells a user account only of the threads it's
@@ -702,24 +694,6 @@ impl Application {
         self.starting_dm = true;
         let discord = !user.starts_with('@');
         vec![Effect::Backend(Command::StartDm { id: user, discord })]
-    }
-
-    pub(super) fn message_from_profile(&mut self, user: String, text: String) -> Vec<Effect> {
-        if text.trim().is_empty()
-            || !self
-                .state
-                .person_choices(&user)
-                .contains(&MenuChoice::Message)
-        {
-            return vec![];
-        }
-        self.state.profile = None;
-        self.pending_message = Some(PendingMessage {
-            user: user.clone(),
-            text,
-            shown: false,
-        });
-        self.message_person(user)
     }
 
     /// Sends what [`Action::MessageFromProfile`] holds once its DM is open
@@ -837,43 +811,6 @@ impl Application {
         vec![]
     }
 
-    pub(super) fn mute_dm(&mut self, room: String, muting: Muting) -> Vec<Effect> {
-        let choice = if muting == Muting::Off {
-            MenuChoice::Unmute
-        } else {
-            MenuChoice::Mute
-        };
-        if !self.state.menu_choices(&room).contains(&choice) {
-            return vec![];
-        }
-        vec![Effect::Backend(Command::Discord(DiscordCommand::Mute {
-            room,
-            muting,
-        }))]
-    }
-
-    pub(super) fn open_new_dm(&mut self) -> Vec<Effect> {
-        if self.state.preview {
-            return vec![];
-        }
-        self.state.new_dm = Some(NewDm::default());
-        vec![Effect::Backend(Command::FindPeople {
-            query: String::new(),
-        })]
-    }
-
-    pub(super) fn start_dm(&mut self, contact: Contact) -> Vec<Effect> {
-        let Some(new_dm) = self.state.new_dm.as_mut().filter(|new_dm| !new_dm.starting) else {
-            return vec![];
-        };
-        new_dm.starting = true;
-        new_dm.error = None;
-        vec![Effect::Backend(Command::StartDm {
-            id: contact.id,
-            discord: contact.discord,
-        })]
-    }
-
     pub(super) fn load_pictures(&mut self, urls: Vec<String>) -> Vec<Effect> {
         let wanted: Vec<String> = urls
             .into_iter()
@@ -889,25 +826,6 @@ impl Application {
                 wanted,
             )))]
         }
-    }
-
-    /// Asks for `urls` that aren't in memory, those already asked for too, so
-    /// the download of each moves ahead of what was asked for since.
-    pub(super) fn load_pictures_first(&mut self, urls: Vec<String>) -> Vec<Effect> {
-        let wanted: Vec<String> = urls
-            .into_iter()
-            .filter(|url| !url.is_empty() && !self.state.pictures.contains_key(url))
-            .collect();
-        if wanted.is_empty() || self.state.preview {
-            return vec![];
-        }
-        for url in &wanted {
-            self.let_go_emoji.remove(url);
-        }
-        self.requested_pictures.extend(wanted.iter().cloned());
-        vec![Effect::Backend(Command::Discord(DiscordCommand::Pictures(
-            wanted,
-        )))]
     }
 
     /// Steps back or forward through the places visited, to the next one

@@ -129,33 +129,6 @@ impl Application {
         }
     }
 
-    /// Searches the posts' titles, as Enter in the forum's search does; an
-    /// empty query shows the posts again.
-    pub(super) fn search_posts(&mut self, query: String) -> Vec<Effect> {
-        match self.state.forum.as_mut() {
-            Some(forum) => forum.list.search(query),
-            None => vec![],
-        }
-    }
-
-    /// Wants another page of cards, as the list does when scrolled near its
-    /// end: their first messages, and older posts once the active ones run
-    /// out.
-    pub(super) fn more_posts(&mut self) -> Vec<Effect> {
-        let active = self.forum_posts().map_or(0, |posts| posts.active.len());
-        let Some(forum) = self.state.forum.as_mut() else {
-            return vec![];
-        };
-        forum.shown += CARDS;
-        forum.stalled = false;
-        let mut effects = vec![];
-        if forum.shown > active {
-            effects.extend(forum.list.more());
-        }
-        effects.extend(self.ask_starters());
-        effects
-    }
-
     /// Takes a page of posts for the forum, if it's the one it asked for,
     /// with their first messages.
     pub(super) fn forum_page_came(

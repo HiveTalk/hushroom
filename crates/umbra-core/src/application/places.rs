@@ -90,9 +90,6 @@ pub enum ChannelAsk {
 pub const INVITE_AGES: [u32; 7] = [1800, 3600, 21_600, 43_200, 86_400, 604_800, 0];
 /// How many times an invite works, any number first.
 pub const INVITE_USES: [u32; 7] = [0, 1, 5, 10, 25, 50, 100];
-/// What a new invite dialog's link starts with, as in Discord: 7 days, any
-/// number of times.
-const FIRST_INVITE: (u32, u32) = (604_800, 0);
 
 /// An invite dialog: where it invites to, and the link Discord made.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,32 +233,6 @@ impl Application {
     fn may_leave(&self, id: &str) -> bool {
         let _ = id;
         false
-    }
-
-    /// Asks before leaving a Discord server, from its menu.
-    pub(super) fn ask_leave(&mut self, server: String) -> Vec<Effect> {
-        if !self
-            .menu_choices(&server)
-            .contains(&MenuChoice::LeaveServer)
-        {
-            return vec![];
-        }
-        let name = self
-            .state
-            .servers
-            .iter()
-            .find(|known| known.id == server)
-            .map(|known| known.name.clone())
-            .unwrap_or_default();
-        self.state.leave = Some(LeaveDialog {
-            place: server,
-            name,
-            group: false,
-            silent: false,
-            leaving: false,
-            error: None,
-        });
-        vec![]
     }
 
     /// Leaves the server or group DM the dialog asked about. A server's
@@ -453,32 +424,6 @@ impl Application {
         choices
     }
 
-    /// Joins a Discord thread from a menu, or leaves it. It lists, or
-    /// stops listing, once Discord confirms it; one left stays open, as in
-    /// Discord's client.
-    pub(super) fn join_thread(
-        &mut self,
-        room: String,
-        join: bool,
-        location: &'static str,
-    ) -> Vec<Effect> {
-        let choice = if join {
-            MenuChoice::JoinThread
-        } else {
-            MenuChoice::LeaveThread
-        };
-        if !self.menu_choices(&room).contains(&choice) {
-            return vec![];
-        }
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::JoinThread {
-                room,
-                join,
-                location,
-            },
-        ))]
-    }
-
     /// What a Discord channel's or category's menu, by its room id, offers
     /// for the channel list while it shows only the channels this account
     /// follows, as Discord's client offers it: to stop following the
@@ -490,41 +435,6 @@ impl Application {
         None
     }
 
-    /// Asks Discord to add a channel or category to the channel list that
-    /// shows only those this account follows, or to remove it, from its
-    /// menu: its override's flags, as Discord's client writes them. The
-    /// list changes when Discord confirms it.
-    pub(super) fn follow_channel(&mut self, room: String, follow: bool) -> Vec<Effect> {
-        let choice = if follow {
-            MenuChoice::AddToChannelList
-        } else {
-            MenuChoice::RemoveFromChannelList
-        };
-        if self.list_choice(&room) != Some(choice) {
-            return vec![];
-        }
-        vec![]
-    }
-
-    /// Asks Discord to show every channel of a server in its channel list,
-    /// or only those this account follows, from the server's menu. Turning
-    /// Show All Channels off with nothing followed follows every channel
-    /// this account sees, as Discord's client does, so the list doesn't
-    /// empty. The list changes when Discord confirms it.
-    pub(super) fn show_all_channels(&mut self, server: String, show: bool) -> Vec<Effect> {
-        if !self
-            .menu_choices(&server)
-            .contains(&MenuChoice::ShowAllChannels)
-            || self
-                .server_notifications(&server)
-                .and_then(|known| known.show_all)
-                == Some(show)
-        {
-            return vec![];
-        }
-        vec![]
-    }
-
     /// Whether this account pinned a Discord channel, by its room id, to
     /// the top of its server's channel list.
     pub fn channel_pinned(&self, room: &str) -> bool {
@@ -532,22 +442,6 @@ impl Application {
             .servers
             .iter()
             .any(|server| server.pinned.iter().any(|pinned| pinned == room))
-    }
-
-    /// Asks Discord to pin a channel to the top of its server's channel
-    /// list, or to unpin it, from its menu: its override's flags with the
-    /// pin set or cleared, as Discord's client writes them. The list
-    /// changes when Discord confirms it.
-    pub(super) fn pin_channel(&mut self, room: String, pin: bool) -> Vec<Effect> {
-        let choice = if pin {
-            MenuChoice::PinChannel
-        } else {
-            MenuChoice::UnpinChannel
-        };
-        if !self.menu_choices(&room).contains(&choice) {
-            return vec![];
-        }
-        vec![]
     }
 
     /// The channel an invite from a Discord server's or channel's menu
@@ -579,67 +473,6 @@ impl Application {
             .chain(&server.channels)
             .find(|room| invitable(room))
             .cloned()
-    }
-
-    pub(super) fn open_invite(&mut self, place: String) -> Vec<Effect> {
-        if !self.menu_choices(&place).contains(&MenuChoice::Invite) {
-            return vec![];
-        }
-        let Some(room) = self.invite_channel(&place) else {
-            return vec![];
-        };
-        let listed = self.state.rooms.iter().find(|known| known.id == room);
-        let server = self
-            .state
-            .servers
-            .iter()
-            .find(|server| server.channels.contains(&room));
-        self.state.invite = Some(InviteDialog {
-            server: server.map(|server| server.name.clone()).unwrap_or_default(),
-            channel: listed.map(|room| room.name.clone()).unwrap_or_default(),
-            voice: listed.is_some_and(|room| room.voice),
-            room,
-            max_age: FIRST_INVITE.0,
-            max_uses: FIRST_INVITE.1,
-            link: None,
-            making: false,
-            error: None,
-        });
-        self.make_invite(FIRST_INVITE.0, FIRST_INVITE.1)
-    }
-
-    /// Asks Discord for a new link for the invite dialog, unless one is on
-    /// its way or the choices are none Discord's dialog offers.
-    pub(super) fn make_invite(&mut self, max_age: u32, max_uses: u32) -> Vec<Effect> {
-        let offered = INVITE_AGES.contains(&max_age) && INVITE_USES.contains(&max_uses);
-        let Some(invite) = self
-            .state
-            .invite
-            .as_mut()
-            .filter(|invite| !invite.making && offered)
-        else {
-            return vec![];
-        };
-        invite.max_age = max_age;
-        invite.max_uses = max_uses;
-        invite.making = true;
-        invite.error = None;
-        #[cfg(feature = "cordn")]
-        if crate::cordn_chat::parse_room(&invite.room).is_some() {
-            return vec![Effect::Backend(Command::Cordn(
-                crate::chat::CordnCommand::ShareInviteLink {
-                    room: invite.room.clone(),
-                    web_link: true,
-                },
-            ))];
-        }
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::CreateInvite {
-                room: invite.room.clone(),
-                max_age,
-                max_uses,
-            },
-        ))]
     }
 
     pub(super) fn invite_made(&mut self, room: String, result: Result<String, String>) {
@@ -706,12 +539,6 @@ impl Application {
             })
             .unwrap_or(choices.len());
         choices.insert(at, MenuChoice::InviteToServer);
-    }
-
-    /// Sends someone an invite to a server their menu's submenu lists.
-    pub(super) fn invite_to_server(&mut self, user: String, server: String) -> Vec<Effect> {
-        let _ = (user, server);
-        vec![]
     }
 
     /// Says why an invite didn't go. One that went shows in the DM, which

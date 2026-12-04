@@ -92,11 +92,6 @@ const SEEK_SIZE: c_int = 0x10000;
 /// video.c's `SOUND_ONLY`: a file's sound, without pictures.
 const SOUND_ONLY: c_int = 2;
 
-/// How much of a video becomes an animation; the rest is left out.
-const ANIMATION_MS: u64 = 60_000;
-/// The most pictures such an animation keeps: a minute at 60 a second.
-const ANIMATION_FRAMES: usize = 3600;
-
 /// Whether the bytes start as a video file does: an MP4 or MOV's `ftyp`
 /// box, or WebM's EBML header.
 pub fn is_video(data: &[u8]) -> bool {

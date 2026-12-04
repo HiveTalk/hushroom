@@ -20,24 +20,6 @@ pub struct EventDialog {
 }
 
 impl Application {
-    /// Opens the dialog for a clicked scheduled-event link, by its
-    /// server and event, and looks the event up.
-    pub(super) fn open_event_link(&mut self, guild: String, event: String) -> Vec<Effect> {
-        if !self.state.discord_online && !self.state.preview {
-            return vec![];
-        }
-        self.state.scheduled_event = Some(EventDialog {
-            event: Some(event.clone()),
-            resolving: true,
-            ..EventDialog::default()
-        });
-        if self.state.preview {
-            return vec![];
-        }
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::ResolveEvent { guild, event },
-        ))]
-    }
 
     pub(super) fn event_resolved(
         &mut self,
@@ -58,33 +40,6 @@ impl Application {
             Err(error) => dialog.error = Some(error),
         }
         vec![]
-    }
-
-    /// Marks this account interested in the event the dialog shows, or
-    /// no longer interested in it, while the event is still to come.
-    pub(super) fn toggle_event_interest(&mut self) -> Vec<Effect> {
-        let Some(dialog) = self
-            .state
-            .scheduled_event
-            .as_mut()
-            .filter(|dialog| !dialog.marking)
-        else {
-            return vec![];
-        };
-        let Some(preview) = dialog.preview.clone() else {
-            return vec![];
-        };
-        if preview.over || self.state.preview {
-            return vec![];
-        }
-        dialog.marking = true;
-        dialog.error = None;
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::SetEventInterest {
-                interested: !preview.interested,
-                preview: Box::new(preview),
-            },
-        ))]
     }
 
     pub(super) fn event_interest_set(

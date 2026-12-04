@@ -4,22 +4,6 @@ use super::*;
 use crate::chat::{InvitesAction, ListedMember, MembersQuery, ServerInvite};
 
 impl Application {
-    /// Something done on Members.
-    pub(in crate::application) fn member_input(&mut self, input: MemberInput) -> Vec<Effect> {
-        let Some((server, page)) = self.members_page(None) else {
-            return vec![];
-        };
-        let query = match input {
-            MemberInput::Search(text) => page.search(text),
-            MemberInput::Sort(sort) => page.sort_by(sort),
-            MemberInput::Page(to) => page.go(to),
-            MemberInput::PageSize(size) => page.resize(size),
-        };
-        query
-            .map(|query| members(server, query))
-            .into_iter()
-            .collect()
-    }
 
     /// Members searches again, as after one of them changed.
     pub(in crate::application) fn members_again(&mut self) -> Vec<Effect> {
@@ -82,57 +66,6 @@ impl Application {
         {
             page.indexing = true;
         }
-    }
-
-    /// Something done on Invites.
-    pub(in crate::application) fn invite_input(&mut self, input: InviteInput) -> Vec<Effect> {
-        let now = crate::clock::now_ms() / 1000;
-        let Some((server, page)) = self.invites_page(None) else {
-            return vec![];
-        };
-        let action = match input {
-            InviteInput::Revoke(code) => page
-                .invites
-                .iter()
-                .any(|invite| invite.code == code)
-                .then_some(InvitesAction::Revoke(code)),
-            InviteInput::Create => return self.open_invite(server),
-            InviteInput::Security => {
-                page.open_security(now);
-                None
-            }
-            InviteInput::Hours(hours) => {
-                if let Some(draft) = page
-                    .security
-                    .as_mut()
-                    .filter(|draft| PAUSE_HOURS.contains(&hours) && !draft.saving)
-                {
-                    draft.hours = hours;
-                }
-                None
-            }
-            InviteInput::PauseInvites | InviteInput::PauseDms => {
-                if let Some(draft) = page.security.as_mut().filter(|draft| !draft.saving) {
-                    if input == InviteInput::PauseInvites {
-                        draft.invites = !draft.invites;
-                    } else {
-                        draft.dms = !draft.dms;
-                    }
-                }
-                None
-            }
-            InviteInput::SaveSecurity => page.save_security(),
-            InviteInput::CloseSecurity => {
-                if page.security.as_ref().is_some_and(|draft| !draft.saving) {
-                    page.security = None;
-                }
-                None
-            }
-        };
-        action
-            .map(|action| invites(server, action))
-            .into_iter()
-            .collect()
     }
 
     /// The open Invites, and its server's id, if it's `server`'s.

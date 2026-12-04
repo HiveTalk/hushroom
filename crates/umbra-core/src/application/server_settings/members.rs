@@ -140,57 +140,9 @@ impl MembersPage {
         self.page = self.page.min(self.pages() - 1);
     }
 
-    /// What to ask for to search for `text`, from the start.
-    pub(super) fn search(&mut self, text: String) -> Option<MembersQuery> {
-        let text = text.trim().to_owned();
-        if text == self.text {
-            return None;
-        }
-        self.text = text;
-        self.restart()
-    }
-
-    pub(super) fn sort_by(&mut self, sort: u8) -> Option<MembersQuery> {
-        if sort == self.sort || usize::from(sort) > MEMBER_SORTS.len() {
-            return None;
-        }
-        self.sort = sort;
-        self.restart()
-    }
-
-    /// A new search: the list empties until Discord answers.
-    fn restart(&mut self) -> Option<MembersQuery> {
-        self.members.clear();
-        self.total = None;
-        self.more = false;
-        self.after = None;
-        self.page = 0;
-        Some(self.ask(None))
-    }
-
     /// The same search again, keeping the page, as after a member's change.
     pub(super) fn again(&mut self) -> MembersQuery {
         self.ask(None)
-    }
-
-    /// Goes to a page; one past those fetched asks for the next chunk.
-    pub(super) fn go(&mut self, page: usize) -> Option<MembersQuery> {
-        if page >= self.pages() {
-            return None;
-        }
-        self.page = page;
-        self.fetch_for_page()
-    }
-
-    /// Shows `size` members a page, keeping the first one shown in view.
-    pub(super) fn resize(&mut self, size: usize) -> Option<MembersQuery> {
-        if !MEMBER_PAGE_SIZES.contains(&size) || size == self.page_size {
-            return None;
-        }
-        let first = self.page * self.page_size;
-        self.page_size = size;
-        self.page = (first / size).min(self.pages() - 1);
-        self.fetch_for_page()
     }
 
     /// Asks for the next chunk when the page shown goes past those

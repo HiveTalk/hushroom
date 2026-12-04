@@ -65,32 +65,5 @@ impl Application {
         None
     }
 
-    /// Moves a Discord channel or category, by its room id, where `landing`
-    /// says, as dropping it there in the channel list does. A channel moving
-    /// into a category whose permissions it could take asks first, as
-    /// Discord's client does; see [`MoveSync`].
-    pub(super) fn move_channel(&mut self, room: String, landing: Landing) -> Vec<Effect> {
-        let _ = (room, landing);
-        vec![]
-    }
-
-    /// Answers [`MoveSync`]: the channel moves, taking its new category's
-    /// permissions with `sync`; or with none, it stays where it was.
-    pub(super) fn answer_move_sync(&mut self, sync: Option<bool>) -> Vec<Effect> {
-        let Some(asked) = self.state.move_sync.take() else {
-            return vec![];
-        };
-        let Some(sync) = sync else {
-            return vec![];
-        };
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::MoveChannels {
-                server: asked.server,
-                placements: asked.placements,
-                lock: sync.then_some(asked.room),
-            },
-        ))]
-    }
-
 }
 

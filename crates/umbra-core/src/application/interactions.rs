@@ -637,26 +637,6 @@ impl Application {
         Some(HashSet::new())
     }
 
-    pub(super) fn search_select(&mut self, query: String) -> Vec<Effect> {
-        let room = self
-            .state
-            .select_menu
-            .as_ref()
-            .map(|menu| menu.room.clone());
-        if let Some(menu) = &mut self.state.select_menu {
-            menu.query = query.clone();
-            if matches!(menu.kind, 5 | 7)
-                && query.chars().count() >= 2
-                && let Some(room) = room
-            {
-                return vec![Effect::Backend(Command::Discord(
-                    DiscordCommand::SearchMembers { room, query },
-                ))];
-            }
-        }
-        vec![]
-    }
-
     pub(super) fn select_member_matches(
         &mut self,
         room: &str,

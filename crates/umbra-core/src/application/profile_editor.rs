@@ -7,16 +7,13 @@
 //! in docs/discord/people.md.
 
 use super::*;
-use crate::chat::{OwnProfile, Permission, PickedPicture, ProfileChange, ProfilePicture, Wishlist};
+use crate::chat::{OwnProfile, PickedPicture, ProfileChange, ProfilePicture, Wishlist};
 
 /// The longest name, pronouns and bio Discord takes, in characters: a
 /// server nickname and a display name alike.
 pub const NAME_LIMIT: usize = 32;
 pub const PRONOUNS_LIMIT: usize = 40;
 pub const BIO_LIMIT: usize = 190;
-
-/// Where Discord's client sends someone to get Nitro.
-const NITRO_PAGE: &str = "https://discord.com/nitro";
 
 /// A text of the editor's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -364,76 +361,6 @@ fn colour_text(accent: Option<u32>) -> String {
 }
 
 impl Application {
-    /// Opens the editor of this account's main profile, as Edit Profile
-    /// does, and asks Discord for it.
-    pub(super) fn edit_profile(&mut self) -> Vec<Effect> {
-        if self.state.discord_user.is_none() {
-            return vec![];
-        }
-        self.state.profile_editor = Some(ProfileEditor {
-            premium: self.premium_type(),
-            ..Default::default()
-        });
-        // The theme and name style come with the profile it reads.
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::OwnProfile { server: None },
-        ))]
-    }
-
-    /// Opens the editor of this account's profile in a Discord server, by
-    /// its server id or one of its channels' room ids, and asks Discord for
-    /// the profile.
-    pub(super) fn edit_server_profile(&mut self, place: String) -> Vec<Effect> {
-        let guild = discord::parse_server(&place)
-            .or_else(|| discord::parse_room(&place).map(|(guild, _)| guild));
-        let Some(server) = guild.map(discord::server_id) else {
-            return vec![];
-        };
-        if !self
-            .menu_choices(&server)
-            .contains(&MenuChoice::EditServerProfile)
-        {
-            return vec![];
-        }
-        let server_name = self
-            .state
-            .servers
-            .iter()
-            .find(|known| known.id == server)
-            .map(|known| known.name.clone())
-            .unwrap_or_default();
-        self.state.profile_editor = Some(ProfileEditor {
-            may_rename: self.may(&server, Permission::ChangeNickname)
-                || self.may(&server, Permission::ManageNicknames),
-            premium: self.premium_type(),
-            server: Some(server.clone()),
-            server_name,
-            ..Default::default()
-        });
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::OwnProfile {
-                server: Some(server),
-            },
-        ))]
-    }
-
-    /// This account's Nitro, as `premium_type` gives it: 0 for none.
-    fn premium_type(&self) -> u8 {
-        0
-    }
-
-    /// Opens the editor's wishlist tab: asks Discord the first time, and again
-    /// after a failure. While the profile is still on its way, that waits for
-    /// it, which says where the wishlist is.
-    pub(super) fn open_wishlist(&mut self) -> Vec<Effect> {
-        let Some(editor) = self.state.profile_editor.as_mut() else {
-            return vec![];
-        };
-        match editor.wishlist {
-            Wishlist::Unasked | Wishlist::Failed | Wishlist::Hidden => editor.ask_wishlist(),
-            Wishlist::Loading | Wishlist::Loaded(_) => vec![],
-        }
-    }
 
     pub(super) fn wishlist_loaded(&mut self, id: &str, wishlist: Wishlist) {
         self.profile_wishlist_loaded(id, &wishlist);
@@ -533,65 +460,6 @@ impl Application {
         effects
     }
 
-    /// Sets the name style its window chose; Discord's usual font with its
-    /// usual white is no style at all. Colours are hex, joined by commas.
-    pub(super) fn choose_name_style(&mut self, font: u8, effect: u8, colours: &str) {
-        let Some(editor) = self.state.profile_editor.as_mut() else {
-            return;
-        };
-        let colours: Vec<u32> = colours
-            .split(',')
-            .filter_map(|colour| parse_colour(colour).ok().flatten())
-            .collect();
-        if font == 11 && effect <= 1 && colours == [0xf0_f0_f2] {
-            editor.name_font = None;
-            editor.name_effect = 1;
-            editor.name_colours.clear();
-        } else {
-            editor.name_font = Some(font);
-            editor.name_effect = effect.max(1);
-            editor.name_colours = colours;
-        }
-    }
-
-    /// Picks the server whose tag to wear; an empty id for no tag.
-    pub(super) fn choose_server_tag(&mut self, server: String) {
-        if let Some(editor) = self.state.profile_editor.as_mut() {
-            editor.chosen_tag = Some(Some(server).filter(|server| !server.is_empty()));
-        }
-    }
-
-    pub(super) fn write_profile(&mut self, field: ProfileText, text: String) {
-        if let Some(editor) = self.state.profile_editor.as_mut() {
-            *match field {
-                ProfileText::Name => &mut editor.name,
-                ProfileText::Pronouns => &mut editor.pronouns,
-                ProfileText::Bio => &mut editor.bio,
-                ProfileText::Colour => &mut editor.colour,
-                ProfileText::ThemeTop => &mut editor.theme_top,
-                ProfileText::ThemeBottom => &mut editor.theme_bottom,
-            } = text;
-        }
-    }
-
-    /// Reads a picture chosen for the avatar or banner.
-    pub(super) fn pick_profile_picture(
-        &mut self,
-        kind: ProfilePicture,
-        path: PathBuf,
-    ) -> Vec<Effect> {
-        let Some(editor) = self.state.profile_editor.as_mut().filter(|editor| {
-            editor.may_picture(kind) && editor.profile.is_some() && !editor.saving
-        }) else {
-            return vec![];
-        };
-        editor.reading = Some((kind, path.clone()));
-        editor.error = None;
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::ProfilePicture { kind, path },
-        ))]
-    }
-
     pub(super) fn profile_picture_read(
         &mut self,
         kind: ProfilePicture,
@@ -625,100 +493,6 @@ impl Application {
             }
             Err(error) => editor.error = Some(error),
         }
-    }
-
-    /// Goes back to the fallback's avatar or banner, as Discord's Reset
-    /// Avatar in a server and Remove Avatar in the main profile do.
-    pub(super) fn reset_profile_picture(&mut self, kind: ProfilePicture) {
-        let Some(editor) = self
-            .state
-            .profile_editor
-            .as_mut()
-            .filter(|editor| editor.may_picture(kind))
-        else {
-            return;
-        };
-        let kept = editor.profile.as_ref().and_then(|profile| match kind {
-            ProfilePicture::Avatar => profile.avatar.as_ref(),
-            ProfilePicture::Banner => profile.banner.as_ref(),
-        });
-        let edit = if kept.is_some() {
-            PictureEdit::Reset
-        } else {
-            PictureEdit::Keep
-        };
-        editor.picture_edits += 1;
-        match kind {
-            ProfilePicture::Avatar => editor.avatar = edit,
-            ProfilePicture::Banner => editor.banner = edit,
-        }
-    }
-
-    /// Puts back what Discord has, dropping a picture being read.
-    pub(super) fn undo_profile_edits(&mut self) {
-        let Some(editor) = self
-            .state
-            .profile_editor
-            .as_mut()
-            .filter(|editor| !editor.saving)
-        else {
-            return;
-        };
-        let Some(profile) = &editor.profile else {
-            return;
-        };
-        editor.name.clone_from(&profile.name);
-        editor.pronouns.clone_from(&profile.pronouns);
-        editor.bio.clone_from(&profile.bio);
-        editor.colour = colour_text(profile.accent);
-        editor.reset_look();
-        editor.chosen_tag = None;
-        editor.avatar = PictureEdit::Keep;
-        editor.banner = PictureEdit::Keep;
-        editor.picture_edits += 1;
-        editor.reading = None;
-        editor.error = None;
-    }
-
-    pub(super) fn save_profile(&mut self) -> Vec<Effect> {
-        let Some(editor) = self
-            .state
-            .profile_editor
-            .as_mut()
-            .filter(|editor| !editor.saving && editor.reading.is_none())
-        else {
-            return vec![];
-        };
-        if editor.too_long().is_some()
-            || (editor.may_write(ProfileText::Colour) && editor.accent().is_err())
-            || (editor.may_write(ProfileText::ThemeTop) && editor.theme().is_err())
-        {
-            return vec![];
-        }
-        let Some(change) = editor.change() else {
-            // Nothing to save closes it, as nothing changed.
-            self.state.profile_editor = None;
-            return vec![];
-        };
-        editor.saving = true;
-        editor.error = None;
-        editor.sent = Some(Sent {
-            saved: false,
-            name: editor.name.clone(),
-            pronouns: editor.pronouns.clone(),
-            bio: editor.bio.clone(),
-            colour: editor.colour.clone(),
-            theme: editor.theme().ok().flatten(),
-            name_style: editor.name_style(),
-            tag: editor.chosen_tag.clone(),
-            picture_edits: editor.picture_edits,
-        });
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::SaveProfile {
-                server: editor.server.clone(),
-                change: Box::new(change),
-            },
-        ))]
     }
 
     pub(super) fn profile_saved(
@@ -772,11 +546,4 @@ impl Application {
         ))]
     }
 
-    /// Opens Discord's Nitro page, from the editor's offer.
-    pub(super) fn unlock_nitro(&self) -> Vec<Effect> {
-        if self.state.profile_editor.is_none() {
-            return vec![];
-        }
-        vec![Effect::OpenPage(NITRO_PAGE.into())]
-    }
 }

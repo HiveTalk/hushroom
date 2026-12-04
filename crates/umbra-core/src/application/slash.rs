@@ -1022,16 +1022,6 @@ impl Application {
         }
     }
 
-    /// Cancel on a command that failed: its row goes.
-    pub(super) fn cancel_command(&mut self, item: &str) {
-        let nonce = item.strip_prefix(SENT_COMMAND).unwrap_or_default();
-        self.state
-            .slash
-            .sent
-            .retain(|sent| sent.run.nonce != nonce || sent.failed.is_none());
-        self.show_sent_commands();
-    }
-
     /// [`Event::InteractionCreated`]: the id its answer will name.
     pub(super) fn command_created(&mut self, nonce: &str, id: String) {
         if let Some(sent) = self.sent_command(nonce) {

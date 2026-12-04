@@ -13,7 +13,7 @@
 //! open.
 
 use super::*;
-use crate::chat::{Permission, Sticker, StickerCollection};
+use crate::chat::{Sticker, StickerCollection};
 
 /// A picture the picker shows, by its address.
 #[derive(Clone, Debug)]
@@ -233,62 +233,6 @@ impl AppState {
 }
 
 impl Application {
-    pub(super) fn open_stickers(&mut self) -> Vec<Effect> {
-        // The stickers load even before the room says this account may write
-        // in it: a channel's permissions come with its snapshot, and the
-        // picker can open before it. The button that opens it is offered only
-        // where it may.
-        self.state.stickers.open = true;
-        self.follow_sticker_server();
-        self.state.stickers.asked = false;
-        let mut effects = self.load_sticker_packs();
-        effects.extend(self.prefetch_stickers());
-        effects
-    }
-
-    /// Closes the picker, letting go of the pictures it decoded and the
-    /// lists it made of the snapshot's, which its next opening makes again.
-    pub(super) fn close_stickers(&mut self) -> Vec<Effect> {
-        let picker = &mut self.state.stickers;
-        picker.open = false;
-        picker.pictures = HashMap::new();
-        picker.servers = Vec::new();
-        vec![]
-    }
-
-    /// Takes the open room's server, and the stickers the snapshot carries of
-    /// every server, while the picker is open.
-    pub(super) fn follow_sticker_server(&mut self) {
-        self.state.stickers.server_for = self.state.selected.as_deref().and_then(room_server);
-        self.state.stickers.external = self.may_use_external(Permission::UseExternalStickers);
-        if !self.state.stickers.open {
-            return;
-        }
-        self.state.stickers.servers = self
-            .snapshot_stickers()
-            .into_iter()
-            .map(|(id, name, stickers)| ServerStickers { id, name, stickers })
-            .collect();
-    }
-
-    fn snapshot_stickers(&self) -> Vec<(String, String, Vec<Sticker>)> {
-        vec![]
-    }
-
-    /// Asks Discord for its default sticker packs, unless Umbra has them
-    /// for this session or is asking already.
-    pub(super) fn load_sticker_packs(&mut self) -> Vec<Effect> {
-        let picker = &mut self.state.stickers;
-        if picker.loading || picker.asked || !picker.packs.is_empty() {
-            return vec![];
-        }
-        picker.asked = true;
-        picker.loading = true;
-        picker.error = None;
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::StickerPacks,
-        ))]
-    }
 
     /// The default packs as Discord answered them.
     pub(super) fn sticker_packs_came(
@@ -355,29 +299,6 @@ impl Application {
             .collect()
     }
 
-    /// The pictures of the picker's tiles in sight: those are asked for and
-    /// the rest let go, so a tile scrolled away or a closed picker costs no
-    /// memory.
-    pub(super) fn stickers_shown(&mut self, shown: Vec<String>) -> Vec<Effect> {
-        let picker = &mut self.state.stickers;
-        if !picker.open {
-            return vec![];
-        }
-        let kept: HashSet<&str> = shown.iter().map(String::as_str).collect();
-        picker.pictures.retain(|url, _| kept.contains(url.as_str()));
-        let mut effects = vec![];
-        for url in shown {
-            if url.is_empty() || picker.pictures.contains_key(&url) {
-                continue;
-            }
-            picker.pictures.insert(url.clone(), StickerPicture::Loading);
-            effects.push(Effect::Backend(Command::Discord(
-                DiscordCommand::StickerPicture { url },
-            )));
-        }
-        effects
-    }
-
     /// A sticker's picture came, or failed to.
     pub(super) fn sticker_picture_came(&mut self, url: String, picture: Option<Arc<Picture>>) {
         let picker = &mut self.state.stickers;
@@ -388,79 +309,6 @@ impl Application {
             Some(picture) => StickerPicture::Shown(picture),
             None => StickerPicture::Failed,
         };
-    }
-
-    /// A sticker clicked: sends it as a message of its own in the open room,
-    /// and the picker closes. One this account may not use goes nothing, as
-    /// the picker shows it locked.
-    pub(super) fn pick_sticker(&mut self, id: String) -> Vec<Effect> {
-        let Some(room) = self.state.selected.clone() else {
-            return vec![];
-        };
-        if !self.state.can_pick_stickers() {
-            return vec![];
-        }
-        // Frequently Used counts it, by id; the server's list or a pack names
-        // the one picked.
-        let picked = self
-            .state
-            .stickers
-            .listed(self.discord_nitro())
-            .into_iter()
-            .flat_map(|collection| collection.stickers)
-            .find(|(sticker, _)| sticker.id == id)
-            .filter(|(_, usable)| *usable)
-            .map(|(sticker, _)| sticker.clone());
-        let Some(sticker) = picked else {
-            return vec![];
-        };
-        let uses = &mut self.state.stickers.uses;
-        match uses.iter_mut().find(|used| used.sticker.id == sticker.id) {
-            Some(used) => used.uses = used.uses.saturating_add(1),
-            None => uses.push(StickerUse {
-                sticker: sticker.clone(),
-                uses: 1,
-            }),
-        }
-        let mut effects = self.close_stickers();
-        effects.push(Effect::Backend(Command::Discord(
-            DiscordCommand::SendSticker { room, id },
-        )));
-        effects
-    }
-
-    /// The search field changed.
-    pub(super) fn search_stickers(&mut self, query: String) -> Vec<Effect> {
-        self.state.stickers.query = query;
-        vec![]
-    }
-
-    /// A sticker's star: keeps it among the favorites, or lets it go.
-    pub(super) fn favorite_sticker(&mut self, id: String) -> Vec<Effect> {
-        if let Some(index) = self
-            .state
-            .stickers
-            .favorites
-            .iter()
-            .position(|sticker| sticker.id == id)
-        {
-            self.state.stickers.favorites.remove(index);
-            return vec![];
-        }
-        let nitro = self.discord_nitro();
-        let Some(sticker) = self
-            .state
-            .stickers
-            .listed(nitro)
-            .into_iter()
-            .flat_map(|collection| collection.stickers)
-            .find(|(sticker, _)| sticker.id == id)
-            .map(|(sticker, _)| sticker.clone())
-        else {
-            return vec![];
-        };
-        self.state.stickers.favorites.push(sticker);
-        vec![]
     }
 
     /// A sticker was sent, or why it couldn't be.
@@ -511,16 +359,6 @@ impl Application {
     }
 }
 
-/// The server the room `id` names, if it is in one: a DM's room names `@me`
-/// where a server's names its id, and a DM has no server stickers.
-pub(super) fn room_server(id: &str) -> Option<String> {
-    let (guild, _) = discord::parse_room(id)?;
-    guild
-        .bytes()
-        .all(|byte| byte.is_ascii_digit())
-        .then(|| guild.to_owned())
-}
-
 /// The pictures of a collection's stickers, at the size the picker's tiles
 /// show them.
 fn pictures(collection: &StickerCollection) -> impl Iterator<Item = String> + '_ {
@@ -532,17 +370,4 @@ fn pictures(collection: &StickerCollection) -> impl Iterator<Item = String> + '_
 
 #[cfg(test)]
 mod tests {
-    use super::room_server;
-
-    #[test]
-    fn a_dm_names_no_server_for_stickers() {
-        // A server's room names the server before its channel; a DM's names
-        // `@me`, which is no server to ask for stickers.
-        assert_eq!(
-            room_server("discord:1400000000000000100:1400000000000000102"),
-            Some("1400000000000000100".into())
-        );
-        assert_eq!(room_server("discord:@me:1400000000000000120"), None);
-        assert_eq!(room_server("matrix:!room:example.org"), None);
-    }
 }

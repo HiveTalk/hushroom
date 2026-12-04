@@ -1397,32 +1397,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    #[ignore = "opens the default microphone"]
-    fn input_arrives_at_the_requested_rate() -> Result<()> {
-        let format = Format {
-            rate: 16_000,
-            channels: 1,
-            float: false,
-        };
-        let mut input = Input::open(None, "Core Audio test", format, Duration::from_millis(20))?;
-        std::thread::sleep(Duration::from_millis(200));
-        lock(&input.shared.ring).clear();
-        let mut chunk = vec![0; format.bytes(Duration::from_millis(20))];
-        let started = Instant::now();
-        for _ in 0..10 {
-            input.read(&mut chunk)?;
-        }
-        let elapsed = started.elapsed();
-        drop(input);
-        eprintln!("ten 20 ms reads took {elapsed:?} at {} Hz", format.rate);
-        assert!(
-            (Duration::from_millis(130)..Duration::from_millis(280)).contains(&elapsed),
-            "expected about 200 ms, took {elapsed:?}"
-        );
-        Ok(())
-    }
-
     /// Plays a quarter-second tone on the default speakers; run with
     /// `--ignored` where hearing it is safe.
     #[test]

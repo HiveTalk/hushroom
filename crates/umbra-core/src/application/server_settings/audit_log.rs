@@ -348,54 +348,6 @@ impl AuditLogPage {
         self.rows.extend(rows);
     }
 
-    /// What to ask Discord for to show `user`'s and `action`'s entries
-    /// from the newest, or `None` while it's busy, as Discord's client
-    /// ignores a filter then.
-    pub(super) fn filter(
-        &mut self,
-        user: Option<String>,
-        action: Option<u16>,
-    ) -> Option<AuditQuery> {
-        if self.fetching() || (user == self.user && action == self.action) {
-            return None;
-        }
-        self.user = user;
-        self.action = action;
-        self.rows.clear();
-        self.open = None;
-        self.older = false;
-        self.ask(None)
-    }
-
-    /// What to ask Discord for to show older entries.
-    pub(super) fn more(&mut self) -> Option<AuditQuery> {
-        if self.fetching() || !self.older {
-            return None;
-        }
-        let before = self.rows.last()?.id.to_string();
-        self.ask(Some(before))
-    }
-
-    fn ask(&mut self, before: Option<String>) -> Option<AuditQuery> {
-        let query = AuditQuery {
-            before,
-            user: self.user.clone(),
-            action: self.action,
-        };
-        self.asking = Some(query.clone());
-        Some(query)
-    }
-
-    /// Opens a row's lines, or closes them if they're open; one row's
-    /// show at a time.
-    pub(super) fn toggle(&mut self, row: usize) {
-        if self.open == Some(row) {
-            self.open = None;
-        } else if self.rows.get(row).is_some_and(|row| !row.lines.is_empty()) {
-            self.open = Some(row);
-        }
-    }
-
     /// Discord didn't send what was asked.
     pub(super) fn refused(&mut self) {
         let Some(query) = self.asking.take() else {

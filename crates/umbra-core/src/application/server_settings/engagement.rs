@@ -46,13 +46,6 @@ impl EngagementPage {
         self.system_flags & bit == 0
     }
 
-    pub(super) fn toggle(&mut self, bit: u64) {
-        // Discord greys them out without a channel to send to.
-        if self.system_channel.is_some() {
-            self.system_flags ^= bit;
-        }
-    }
-
     /// Takes what changed elsewhere, unless the draft changed it.
     pub(super) fn follow(&mut self, settings: GuildSettings) {
         let old = &self.original;
@@ -116,27 +109,6 @@ mod tests {
             afk_timeout: 300,
             ..Default::default()
         })
-    }
-
-    #[test]
-    fn a_toggle_flips_its_bit_and_keeps_the_rest() {
-        let mut page = page();
-        assert!(page.sends(WELCOME));
-        page.toggle(WELCOME);
-        page.toggle(SETUP_TIPS);
-        assert!(!page.sends(WELCOME) && !page.sends(SETUP_TIPS));
-        let Some(ServerSettingsChange::Guild { system_flags, .. }) = page.change() else {
-            panic!("a change");
-        };
-        assert_eq!(system_flags, Some(16 | WELCOME | SETUP_TIPS));
-        page.toggle(WELCOME);
-        page.toggle(SETUP_TIPS);
-        assert!(page.change().is_none());
-
-        // Without a channel, there's nothing to send them to.
-        page.system_channel = None;
-        page.toggle(BOOSTED);
-        assert!(page.sends(BOOSTED));
     }
 
     #[test]

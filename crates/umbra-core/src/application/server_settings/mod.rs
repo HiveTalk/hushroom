@@ -9,7 +9,7 @@ use super::*;
 use crate::{
     application::profile_editor::PictureEdit,
     chat::{
-        AuditLog, AuditQuery, Ban, BansAction, GuildSettings, Permission, PickedPicture,
+        AuditLog, AuditQuery, Ban, GuildSettings, Permission, PickedPicture,
         ServerPicture, ServerSettingsChange, ServerSettingsPage, SettingsSection,
     },
 };
@@ -233,86 +233,6 @@ impl Application {
         sections
     }
 
-    /// Opens a Discord server's settings, by its server id or one of its
-    /// channels' room ids, at their first page.
-    pub(super) fn open_server_settings(&mut self, place: String) -> Vec<Effect> {
-        let guild = discord::parse_server(&place)
-            .or_else(|| discord::parse_room(&place).map(|(guild, _)| guild));
-        let Some(server) = guild.map(discord::server_id) else {
-            return vec![];
-        };
-        if !self
-            .menu_choices(&server)
-            .contains(&MenuChoice::ServerSettings)
-        {
-            return vec![];
-        }
-        let Some(&section) = self.settings_sections(&server).first() else {
-            return vec![];
-        };
-        self.state.server_settings = Some(ServerSettings {
-            server: server.clone(),
-            section,
-            page: None,
-            reading: None,
-            saving: false,
-            error: None,
-            nudge: 0,
-            ownership: None,
-        });
-        load(server, section)
-    }
-
-    /// Goes to another page, unless the draft has changes, which the bar
-    /// asks to reset or save first.
-    pub(super) fn server_settings_section(&mut self, section: SettingsSection) -> Vec<Effect> {
-        let Some(server) = self
-            .state
-            .server_settings
-            .as_ref()
-            .map(|settings| settings.server.clone())
-        else {
-            return vec![];
-        };
-        if !self.settings_sections(&server).contains(&section) {
-            return vec![];
-        }
-        let Some(settings) = self.state.server_settings.as_mut() else {
-            return vec![];
-        };
-        if settings.section == section {
-            return vec![];
-        }
-        if settings.changed() || settings.saving {
-            settings.nudge = settings.nudge.wrapping_add(1);
-            return vec![];
-        }
-        settings.section = section;
-        settings.ownership = None;
-        settings.page = None;
-        settings.reading = None;
-        settings.error = None;
-        load(server, section)
-    }
-
-    /// Closes the settings, unless the draft has changes.
-    pub(super) fn close_server_settings(&mut self) {
-        let Some(settings) = self.state.server_settings.as_mut() else {
-            return;
-        };
-        if settings.changed() || settings.saving {
-            settings.nudge = settings.nudge.wrapping_add(1);
-            return;
-        }
-        // Not while Discord deletes the server or gives it away.
-        if let Some(Ownership::Delete(DeleteAsk { sending: true, .. }))
-        | Some(Ownership::Transfer(TransferAsk { sending: true, .. })) = &settings.ownership
-        {
-            return;
-        }
-        self.state.server_settings = None;
-    }
-
     pub(super) fn server_settings_loaded(
         &mut self,
         server: String,
@@ -346,32 +266,6 @@ impl Application {
             Ok(page) => settings.page = page,
             Err(error) => settings.error = Some(error),
         }
-    }
-
-    /// Something done on Audit Log.
-    pub(super) fn audit_log_input(&mut self, input: AuditInput) -> Vec<Effect> {
-        let Some(settings) = self.state.server_settings.as_mut() else {
-            return vec![];
-        };
-        let server = settings.server.clone();
-        let Some(Page::AuditLog(page)) = settings.page.as_mut() else {
-            return vec![];
-        };
-        let query = match input {
-            AuditInput::User(user) => page.filter(user, page.action),
-            AuditInput::Action(action) => page.filter(page.user.clone(), action),
-            AuditInput::More => page.more(),
-            AuditInput::Toggle(row) => {
-                page.toggle(row);
-                None
-            }
-        };
-        query
-            .map(|query| {
-                Effect::Backend(Command::Discord(DiscordCommand::AuditLog { server, query }))
-            })
-            .into_iter()
-            .collect()
     }
 
     /// The audit log page asked for, unless another was asked for since.
@@ -408,136 +302,11 @@ impl Application {
         }
     }
 
-    /// Changes a text of the page's draft.
-    pub(super) fn write_server_setting(&mut self, field: SettingsText, text: String) {
-        if let Some(Page::Profile(page)) = self.editable_page() {
-            page.write(field, text);
-        }
-    }
-
-    /// Flips a switch of the page's draft.
-    pub(super) fn toggle_server_setting(&mut self, toggle: SettingsToggle) {
-        match (self.editable_page(), toggle) {
-            (Some(Page::Engagement(page)), SettingsToggle::SystemMessage(bit)) => page.toggle(bit),
-            (Some(Page::BoostPerks(page)), SettingsToggle::ProgressBar) => {
-                page.progress_bar = !page.progress_bar;
-            }
-            _ => {}
-        }
-    }
-
-    /// Takes a choice from one of the page's lists; Safety Setup's goes
-    /// to Discord at once.
-    pub(super) fn choose_server_setting(&mut self, choice: SettingsChoice) -> Vec<Effect> {
-        if let SettingsChoice::Safety(choice) = choice {
-            return self.choose_safety(choice);
-        }
-        let Some(Page::Engagement(page)) = self.editable_page() else {
-            return vec![];
-        };
-        match choice {
-            SettingsChoice::SystemChannel(channel) => page.system_channel = channel,
-            SettingsChoice::Notifications(level) if level <= 1 => {
-                page.default_notifications = level;
-            }
-            SettingsChoice::AfkChannel(channel) => page.afk_channel = channel,
-            // Discord greys the timeout out without a channel.
-            SettingsChoice::AfkTimeout(seconds)
-                if AFK_TIMEOUTS.contains(&seconds) && page.afk_channel.is_some() =>
-            {
-                page.afk_timeout = seconds;
-            }
-            _ => {}
-        }
-        vec![]
-    }
-
     /// Who may change whether a server's moderators need two-factor
     /// authentication: its owner, with it on.
     pub fn mfa_rule(&self, server: &str) -> MfaRule {
         let _ = server;
         MfaRule::NotOwner
-    }
-
-    /// Sends a choice on Safety Setup, which shows while Discord takes it.
-    fn choose_safety(&mut self, choice: SafetyChoice) -> Vec<Effect> {
-        let Some(server) = self
-            .state
-            .server_settings
-            .as_ref()
-            .map(|settings| settings.server.clone())
-        else {
-            return vec![];
-        };
-        let rule = self.mfa_rule(&server);
-        let Some(settings) = self.state.server_settings.as_mut() else {
-            return vec![];
-        };
-        let Some(Page::Safety(page)) = settings.page.as_mut().filter(|_| !settings.saving) else {
-            return vec![];
-        };
-        let Some(change) = page.choose(choice, rule) else {
-            return vec![];
-        };
-        page.choosing = Some(choice);
-        settings.saving = true;
-        settings.error = None;
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::SaveServerSettings {
-                server,
-                change: Box::new(change),
-            },
-        ))]
-    }
-
-    /// Something done on Bans.
-    pub(super) fn ban_input(&mut self, input: BanInput) -> Vec<Effect> {
-        let Some(settings) = self.state.server_settings.as_ref() else {
-            return vec![];
-        };
-        let server = settings.server.clone();
-        let may_unban = self.may(&server, Permission::Ban);
-        let Some(Page::Bans(page)) = self
-            .state
-            .server_settings
-            .as_mut()
-            .and_then(|settings| settings.page.as_mut())
-        else {
-            return vec![];
-        };
-        let action = match input {
-            BanInput::Query(query) => {
-                page.write(query);
-                None
-            }
-            BanInput::Search => page.search().map(BansAction::Search),
-            BanInput::Page(to) => page.go(to).map(BansAction::More),
-            BanInput::Open(user) => {
-                if page.bans.iter().any(|ban| ban.user.id == user) {
-                    page.close();
-                    page.open = Some(user);
-                }
-                None
-            }
-            BanInput::Close => {
-                page.close();
-                None
-            }
-            BanInput::Unban => {
-                let user = page.open.clone().filter(|_| may_unban && !page.unbanning);
-                if user.is_some() {
-                    page.unbanning = true;
-                    page.open_error = None;
-                }
-                user.map(BansAction::Unban)
-            }
-        };
-        action
-            .map(|action| {
-                Effect::Backend(Command::Discord(DiscordCommand::Bans { server, action }))
-            })
-            .into_iter()
-            .collect()
     }
 
     /// The open Bans, if it's this server's.
@@ -600,71 +369,6 @@ impl Application {
         if let Some(page) = self.bans_page(&server) {
             page.follow(ban, banned);
         }
-    }
-
-    /// What this account may do on the open settings' Roles.
-    fn settings_rules(&self) -> RoleRules {
-        self.state
-            .server_settings
-            .as_ref()
-            .map(|settings| self.role_rules(&settings.server))
-            .unwrap_or_default()
-    }
-
-    /// The open page, unless Discord is taking its changes.
-    fn editable_page(&mut self) -> Option<&mut Page> {
-        self.state
-            .server_settings
-            .as_mut()
-            .filter(|settings| !settings.saving)?
-            .page
-            .as_mut()
-    }
-
-    /// Reads a picture chosen for the server: its icon on Server Profile,
-    /// its banner or invite background on Boost Perks, once its level
-    /// unlocks it.
-    pub(super) fn pick_server_picture(
-        &mut self,
-        kind: ServerPicture,
-        path: PathBuf,
-    ) -> Vec<Effect> {
-        let rules = self.settings_rules();
-        let creates = self.state.server_settings.as_ref().is_some_and(|settings| {
-            self.may(&settings.server, Permission::CreateExpressions)
-                || self.may(&settings.server, Permission::ManageExpressions)
-        });
-        let Some(settings) = self
-            .state
-            .server_settings
-            .as_mut()
-            .filter(|settings| !settings.saving)
-        else {
-            return vec![];
-        };
-        let fits = match (&settings.page, kind) {
-            (Some(Page::Profile(_)), ServerPicture::Icon) => true,
-            (Some(Page::BoostPerks(page)), ServerPicture::Banner | ServerPicture::Splash) => {
-                page.unlocked(kind)
-            }
-            (Some(Page::Roles(page)), ServerPicture::RoleIcon) => page.icon_editable(&rules),
-            (Some(Page::Emoji(page)), ServerPicture::Emoji) => {
-                creates && page.upload.is_none() && (page.free(false) > 0 || page.free(true) > 0)
-            }
-            (Some(Page::Stickers(page)), ServerPicture::Sticker) => page
-                .draft
-                .as_ref()
-                .is_some_and(|draft| draft.editing.is_none() && !draft.saving),
-            _ => false,
-        };
-        if !fits {
-            return vec![];
-        }
-        settings.reading = Some((kind, path.clone()));
-        settings.error = None;
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::ServerPicture { kind, path },
-        ))]
     }
 
     pub(super) fn server_picture_read(
@@ -771,110 +475,6 @@ impl Application {
             }
             _ => None,
         };
-    }
-
-    /// Removes the server's icon, banner or invite background, as the
-    /// pages' Remove buttons do.
-    pub(super) fn remove_server_picture(&mut self, kind: ServerPicture) {
-        let rules = self.settings_rules();
-        let Some(settings) = self
-            .state
-            .server_settings
-            .as_mut()
-            .filter(|settings| !settings.saving)
-        else {
-            return;
-        };
-        if settings
-            .reading
-            .as_ref()
-            .is_some_and(|(reading, _)| *reading == kind)
-        {
-            settings.reading = None;
-        }
-        let (edit, kept) = match (&mut settings.page, kind) {
-            (Some(Page::Profile(page)), ServerPicture::Icon) => {
-                (&mut page.icon, page.original.icon.is_some())
-            }
-            (Some(Page::BoostPerks(page)), ServerPicture::Banner) => {
-                (&mut page.banner, page.original.banner.is_some())
-            }
-            (Some(Page::BoostPerks(page)), ServerPicture::Splash) => {
-                (&mut page.splash, page.original.splash.is_some())
-            }
-            (Some(Page::Roles(page)), ServerPicture::RoleIcon) => {
-                let kept = page
-                    .open_role()
-                    .is_some_and(|role| role.icon.is_some() || role.unicode_emoji.is_some());
-                if !page.icon_editable(&rules) {
-                    return;
-                }
-                let Some(draft) = &mut page.open else {
-                    return;
-                };
-                draft.emoji = None;
-                (&mut draft.icon, kept)
-            }
-            _ => return,
-        };
-        *edit = if kept {
-            PictureEdit::Reset
-        } else {
-            PictureEdit::Keep
-        };
-    }
-
-    /// Puts back what Discord has, as the bar's Reset does.
-    pub(super) fn undo_server_settings(&mut self) {
-        let Some(settings) = self
-            .state
-            .server_settings
-            .as_mut()
-            .filter(|settings| !settings.saving)
-        else {
-            return;
-        };
-        settings.error = None;
-        settings.reading = None;
-        match &mut settings.page {
-            Some(Page::Profile(page)) => page.undo(),
-            Some(Page::Engagement(page)) => *page = EngagementPage::new(page.original.clone()),
-            Some(Page::BoostPerks(page)) => *page = BoostPage::new(page.original.clone()),
-            Some(Page::Roles(page)) => page.undo(),
-            Some(
-                Page::Emoji(_)
-                | Page::Stickers(_)
-                | Page::Members(_)
-                | Page::Invites(_)
-                | Page::Safety(_)
-                | Page::AuditLog(_)
-                | Page::Bans(_),
-            )
-            | None => {}
-        }
-    }
-
-    /// Sends what changed, as the bar's Save Changes does.
-    pub(super) fn save_server_settings(&mut self) -> Vec<Effect> {
-        let Some(settings) = self
-            .state
-            .server_settings
-            .as_mut()
-            .filter(|settings| settings.ready())
-        else {
-            return vec![];
-        };
-        let Some(change) = settings.change() else {
-            return vec![];
-        };
-        settings.saving = true;
-        settings.error = None;
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::SaveServerSettings {
-                server: settings.server.clone(),
-                change: Box::new(change),
-            },
-        ))]
     }
 
     /// Discord took the changes, giving the page as it now stands, or
@@ -988,9 +588,3 @@ impl Page {
     }
 }
 
-/// Asks Discord for a page.
-fn load(server: String, section: SettingsSection) -> Vec<Effect> {
-    vec![Effect::Backend(Command::Discord(
-        DiscordCommand::ServerSettings { server, section },
-    ))]
-}

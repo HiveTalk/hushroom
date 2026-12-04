@@ -77,21 +77,6 @@ impl Application {
         if focused { self.ask_activity() } else { vec![] }
     }
 
-    /// Input stopped, or came again after stopping.
-    pub(super) fn feed_quiet_since(&mut self, since: Option<u64>) -> Vec<Effect> {
-        self.feed_asks.quiet_since = since;
-        if since.is_none() {
-            self.ask_activity()
-        } else {
-            vec![]
-        }
-    }
-
-    pub(super) fn set_activity_cards_hidden(&mut self, hidden: bool) -> Vec<Effect> {
-        self.state.activity_cards_hidden = hidden;
-        if hidden { vec![] } else { self.ask_activity() }
-    }
-
     /// Lets the feed go with the account it was of.
     pub(super) fn forget_activity_feed(&mut self) {
         self.feed_asks = FeedAsks::default();

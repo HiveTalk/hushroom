@@ -29,24 +29,6 @@ pub struct OAuthDialog {
 }
 
 impl Application {
-    /// Opens the dialog for a clicked authorization link, by its query,
-    /// and looks the authorization up.
-    pub(super) fn open_oauth_link(&mut self, query: String) -> Vec<Effect> {
-        if !self.state.discord_online && !self.state.preview {
-            return vec![];
-        }
-        self.state.oauth = Some(OAuthDialog {
-            query: Some(query.clone()),
-            resolving: true,
-            ..OAuthDialog::default()
-        });
-        if self.state.preview {
-            return vec![];
-        }
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::ResolveOAuth { query },
-        ))]
-    }
 
     pub(super) fn oauth_resolved(
         &mut self,
@@ -89,55 +71,6 @@ impl Application {
             Err(error) => dialog.error = Some(error),
         }
         vec![]
-    }
-
-    /// Picks the server a server install goes to, when the link allows
-    /// picking and this account may add applications there.
-    pub(super) fn choose_oauth_guild(&mut self, guild: String) -> Vec<Effect> {
-        if let Some(dialog) = self.state.oauth.as_mut()
-            && let Some(preview) = dialog.preview.as_ref()
-            && !preview.guild_locked
-            && preview
-                .guilds
-                .iter()
-                .any(|found| found.id == guild && found.can_add)
-        {
-            dialog.guild = Some(guild);
-        }
-        vec![]
-    }
-
-    /// Authorizes what the dialog shows, in the server picked.
-    pub(super) fn authorize_oauth(&mut self) -> Vec<Effect> {
-        let Some(dialog) = self
-            .state
-            .oauth
-            .as_mut()
-            .filter(|dialog| !dialog.authorizing && !dialog.done)
-        else {
-            return vec![];
-        };
-        let Some(preview) = dialog.preview.clone() else {
-            return vec![];
-        };
-        if self.state.preview {
-            return vec![];
-        }
-        if preview.guild_install && dialog.guild.is_none() {
-            if !preview.guild_locked {
-                dialog.error =
-                    Some("Pick a server you manage first, or ask its admin to add it.".into());
-            }
-            return vec![];
-        }
-        dialog.authorizing = true;
-        dialog.error = None;
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::AuthorizeOAuth {
-                query: preview.query.clone(),
-                guild: dialog.guild.clone().filter(|_| preview.guild_install),
-            },
-        ))]
     }
 
     pub(super) fn oauth_authorized(

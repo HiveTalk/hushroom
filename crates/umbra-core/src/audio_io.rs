@@ -150,10 +150,6 @@ impl Format {
         usize::from(self.channels) * if self.float { 4 } else { 2 }
     }
 
-    /// The bytes `duration` of this takes.
-    pub fn bytes(self, duration: Duration) -> usize {
-        (u128::from(self.rate) * duration.as_micros() / 1_000_000) as usize * self.frame_bytes()
-    }
 }
 
 /// Samples as the bytes they're made of.
@@ -281,17 +277,6 @@ mod tests {
         assert!(priority_off(Some("call"), "call"));
         assert!(!priority_off(Some("call"), "speakers"));
         assert!(priority_off(Some("call, speakers"), "speakers"));
-    }
-
-    #[test]
-    fn formats_count_their_bytes() {
-        let stereo = Format::of::<i16>(RATE, 2);
-        assert_eq!(stereo.frame_bytes(), 4);
-        assert_eq!(stereo.bytes(Duration::from_millis(60)), 11_520);
-        let video = Format::of::<f32>(RATE, 2);
-        assert_eq!(video.bytes(Duration::from_millis(100)), 38_400);
-        let meter = Format::of::<i16>(16_000, 1);
-        assert_eq!(meter.bytes(Duration::from_millis(20)), 640);
     }
 
     /// Plays a tone on the default speakers and hears it on the default

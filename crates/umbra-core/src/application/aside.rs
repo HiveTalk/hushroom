@@ -185,29 +185,6 @@ impl Application {
         vec![Effect::Backend(Command::Aside(None))]
     }
 
-    /// Shows the thread beside the open channel in place of the channel.
-    pub(super) fn expand_aside(&mut self) -> Vec<Effect> {
-        let Some(room) = self.state.aside.as_ref().map(|aside| aside.room.clone()) else {
-            return vec![];
-        };
-        let mut effects = self.close_aside();
-        effects.extend(self.open(room, false));
-        effects
-    }
-
-    /// Loads the page before the oldest message the thread beside shows.
-    pub(super) fn aside_earlier(&mut self) -> Vec<Effect> {
-        let Some(aside) = self.state.aside.as_mut() else {
-            return vec![];
-        };
-        if !aside.ready || aside.loading_history || aside.history_start || self.state.busy {
-            return vec![];
-        }
-        aside.loading_history = true;
-        aside.history_failed = false;
-        vec![Effect::Backend(Command::Earlier(aside.room.clone()))]
-    }
-
     /// The thread beside shows its newest messages, and reads them.
     pub(super) fn aside_timeline(&mut self, mut messages: Vec<Arc<ChatMessage>>) -> Vec<Effect> {
         if self.state.hide_blocked {
@@ -269,11 +246,4 @@ impl Application {
         }
     }
 
-    /// Sends what the thread beside's composer holds.
-    pub(super) fn send_aside(&mut self) -> Vec<Effect> {
-        match self.state.aside.as_ref().map(|aside| aside.room.clone()) {
-            Some(room) => self.send_in(room),
-            None => vec![],
-        }
-    }
 }

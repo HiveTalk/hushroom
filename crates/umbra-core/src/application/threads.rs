@@ -116,39 +116,6 @@ impl ThreadList {
         (list, effects)
     }
 
-    /// Searches the threads' names; an empty query shows the list again.
-    pub(super) fn search(&mut self, query: String) -> Vec<Effect> {
-        let query = query.trim().to_owned();
-        if query.is_empty() {
-            self.search = None;
-            return vec![];
-        }
-        self.search = Some(ThreadSearch {
-            query: query.clone(),
-            found: None,
-        });
-        vec![Effect::Backend(Command::Discord(DiscordCommand::Threads {
-            room: self.room.clone(),
-            query: Some(query),
-            offset: 0,
-        }))]
-    }
-
-    /// Loads the next page of archived threads, unless one is on its way,
-    /// there are no more, or a search shows.
-    pub(super) fn more(&mut self) -> Vec<Effect> {
-        if !self.more || self.loading || self.search.is_some() {
-            return vec![];
-        }
-        self.loading = true;
-        self.error = None;
-        vec![Effect::Backend(Command::Discord(DiscordCommand::Threads {
-            room: self.room.clone(),
-            query: None,
-            offset: self.next,
-        }))]
-    }
-
     /// Takes a page, if it's the one asked for.
     pub(super) fn came(
         &mut self,
@@ -274,25 +241,6 @@ pub fn default_thread_name(message: &ChatMessage) -> String {
 }
 
 impl Application {
-    pub(super) fn show_threads(&mut self, shown: bool) -> Vec<Effect> {
-        let mut effects = self.close_threads();
-        let Some(room) = self
-            .state
-            .threads_channel()
-            .filter(|_| shown)
-            .map(str::to_owned)
-        else {
-            return effects;
-        };
-        self.state.pins = None;
-        self.state.add_people = None;
-        // Without its history, Discord's client lists only the active ones.
-        let archived = self.may(&room, chat::Permission::ReadHistory);
-        let (list, asked) = ThreadList::open(room, archived);
-        self.state.threads = Some(list);
-        effects.extend(asked);
-        effects
-    }
 
     /// Closes the list of threads, which forgets what it found.
     pub(super) fn close_threads(&mut self) -> Vec<Effect> {
@@ -302,24 +250,6 @@ impl Application {
             ))],
             None => vec![],
         }
-    }
-
-    /// Searches the threads' names, as Enter in the list's search does; an
-    /// empty query shows the list again.
-    pub(super) fn search_threads(&mut self, query: String) -> Vec<Effect> {
-        self.state
-            .threads
-            .as_mut()
-            .map_or_else(Vec::new, |list| list.search(query))
-    }
-
-    /// Loads the next page of archived threads, as the list does when
-    /// scrolled near its end.
-    pub(super) fn more_threads(&mut self) -> Vec<Effect> {
-        self.state
-            .threads
-            .as_mut()
-            .map_or_else(Vec::new, ThreadList::more)
     }
 
     /// Takes a page for the list on screen, or for the forum, if it's the
@@ -471,81 +401,6 @@ impl Application {
             ..NewThread::default()
         });
         effects
-    }
-
-    /// Writes the form's name, as a single line of at most
-    /// [`THREAD_NAME_LIMIT`] characters, or its first message.
-    pub(super) fn write_new_thread(&mut self, name: Option<String>, body: Option<String>) {
-        let Some(form) = self.state.new_thread.as_mut().filter(|form| !form.starting) else {
-            return;
-        };
-        if let Some(name) = name {
-            form.name = name
-                .replace(['\n', '\r'], " ")
-                .chars()
-                .take(THREAD_NAME_LIMIT)
-                .collect();
-        }
-        if let Some(body) = body {
-            form.body = body;
-        }
-        form.error = None;
-    }
-
-    pub(super) fn set_thread_private(&mut self, private: bool) {
-        if let Some(form) = self
-            .state
-            .new_thread
-            .as_mut()
-            .filter(|form| form.can_private && !form.only_private && !form.starting)
-        {
-            form.private = private;
-        }
-    }
-
-    /// Starts the thread the form describes, as its Create Thread does,
-    /// unless it lacks a name or a first message.
-    pub(super) fn create_thread(&mut self) -> Vec<Effect> {
-        let Some(form) = self.state.new_thread.as_mut().filter(|form| !form.starting) else {
-            return vec![];
-        };
-        let name = match form.name.trim() {
-            "" => form.default_name.clone(),
-            name => name.to_owned(),
-        };
-        if name.is_empty() {
-            form.error = Some("Thread Name is required".into());
-            return vec![];
-        }
-        if form.body.trim().is_empty() {
-            form.error = Some("Starter Message is required".into());
-            return vec![];
-        }
-        form.starting = true;
-        form.error = None;
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::StartThread {
-                room: form.room.clone(),
-                message: form.message.clone(),
-                name,
-                private: form.private,
-                location: form.location,
-            },
-        ))]
-    }
-
-    /// Closes the form, as its close button does, asking first when
-    /// something was written in it; with `sure`, closes it anyway.
-    pub(super) fn close_new_thread(&mut self, sure: bool) {
-        let Some(form) = self.state.new_thread.as_mut().filter(|form| !form.starting) else {
-            return;
-        };
-        let written = !form.name.trim().is_empty() || !form.body.trim().is_empty();
-        if written && !sure {
-            form.leaving = true;
-        } else {
-            self.state.new_thread = None;
-        }
     }
 
     /// The thread started: it opens beside its channel, now if it lists,

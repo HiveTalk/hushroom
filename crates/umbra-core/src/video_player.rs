@@ -132,13 +132,6 @@ impl Ranges {
         }
     }
 
-    /// The first byte from `at` that isn't there, and the next one that is
-    /// after it, if any.
-    pub(crate) fn gap(&self, at: u64) -> (u64, Option<u64>) {
-        let from = at + self.run(at);
-        let next = self.0.partition_point(|&(start, _)| start <= from);
-        (from, self.0.get(next).map(|&(start, _)| start))
-    }
 }
 
 /// How a download is going, which Umbra tells the worker.
@@ -1217,25 +1210,6 @@ mod tests {
             shared.changed.notify_all();
             decoder.join().unwrap();
         }
-    }
-
-    #[test]
-    fn ranges_join_and_tell_their_gaps() {
-        let mut ranges = Ranges::default();
-        ranges.add(10, 20);
-        ranges.add(30, 40);
-        assert_eq!((ranges.run(5), ranges.run(10), ranges.run(15)), (0, 10, 5));
-        assert_eq!(ranges.run(20), 0);
-        assert_eq!(ranges.gap(0), (0, Some(10)));
-        assert_eq!(ranges.gap(12), (20, Some(30)));
-        assert_eq!(ranges.gap(35), (40, None));
-        ranges.add(20, 30);
-        assert_eq!(ranges, Ranges(vec![(10, 40)]), "touching ranges join");
-        ranges.add(0, 5);
-        ranges.add(3, 50);
-        assert_eq!(ranges, Ranges(vec![(0, 50)]));
-        ranges.add(7, 7);
-        assert_eq!(ranges, Ranges(vec![(0, 50)]), "nothing added");
     }
 
     #[test]

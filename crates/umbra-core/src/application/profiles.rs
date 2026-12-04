@@ -140,20 +140,6 @@ impl Application {
         )
     }
 
-    pub(super) fn show_dm_profile(&mut self, id: String) -> Vec<Effect> {
-        let Some((room, person)) = self
-            .state
-            .rooms
-            .iter()
-            .filter(|room| room.id == id)
-            .find_map(|room| Some((room, room.person.clone()?)))
-        else {
-            return vec![];
-        };
-        let profile = dm_profile(room, person);
-        self.open_profile(id, profile, true)
-    }
-
     pub(super) fn show_friend_profile(&mut self, user: String, large: bool) -> Vec<Effect> {
         let listed = self
             .state
@@ -195,33 +181,6 @@ impl Application {
             return vec![];
         };
         self.open_profile(room, profile, large)
-    }
-
-    pub(super) fn show_role(&mut self, role: String) -> Vec<Effect> {
-        let Some(room) = self.state.selected.clone() else {
-            return vec![];
-        };
-        // Named as the message shows it, until the backend answers.
-        let name = self
-            .state
-            .messages
-            .iter()
-            .flat_map(|message| &message.mentions)
-            .find(|mention| mention.target == Target::Role(role.clone()))
-            .map(|mention| mention.text.trim_start_matches('@').to_owned())
-            .unwrap_or_default();
-        self.state.role = Some(RoleView {
-            id: role.clone(),
-            name,
-            color: None,
-            members: None,
-        });
-        if self.state.preview || Network::of(&room) != Network::Discord {
-            return vec![];
-        }
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::RoleMembers { room, role },
-        ))]
     }
 
     /// Opens a profile card with what Umbra knows, and fetches the rest of a
@@ -289,26 +248,6 @@ impl Application {
         self.ask_open_tabs()
     }
 
-    /// Asks for the account's own profile, which its card draws from: the
-    /// main one, outside any server.
-    pub(super) fn load_own_profile(&mut self) -> Vec<Effect> {
-        let Some(user) = self
-            .state
-            .discord_user
-            .clone()
-            .filter(|_| !self.state.preview)
-        else {
-            return vec![];
-        };
-        let room = crate::discord::room_id(crate::discord::DM_GUILD, "0");
-        vec![Effect::Backend(Command::Discord(DiscordCommand::Profile {
-            room,
-            user,
-            effect: false,
-            frame: false,
-        }))]
-    }
-
     /// Keeps a profile that's the account's own for its card: the main one.
     /// A server's says when they joined it, and its banner, bio and theme
     /// win over the main profile's, so a card opened in a server is left out.
@@ -316,20 +255,6 @@ impl Application {
         if self.state.discord_user.as_deref() == Some(user) && profile.joined.is_none() {
             self.state.account_profile = Some(Arc::new(profile.clone()));
         }
-    }
-
-    /// A tab of the full profile opened: it asks Discord once for what it
-    /// shows, and only for the full profile, never for a card.
-    pub(super) fn open_profile_tab(&mut self, tab: ProfileTab) -> Vec<Effect> {
-        let Some(view) = self.state.profile.as_mut().filter(|view| view.large) else {
-            return vec![];
-        };
-        match tab {
-            ProfileTab::Board => view.board_open = true,
-            ProfileTab::Activity => view.activity_open = true,
-            ProfileTab::Wishlist => view.wishlist_open = true,
-        }
-        self.ask_open_tabs()
     }
 
     /// What the full profile's open tabs still want from Discord. A wishlist
@@ -448,26 +373,6 @@ impl Application {
         {
             view.profile.frame = frame.clone();
         }
-    }
-
-    /// Saves this account's note on a Discord user, which the profiles on
-    /// screen show at once; Discord keeps no empty notes.
-    pub(super) fn save_note(&mut self, user: String, note: String) -> Vec<Effect> {
-        if self.state.discord_user.is_none() || user.starts_with('@') {
-            return vec![];
-        }
-        let note = note.trim().to_owned();
-        for view in [&mut self.state.profile, &mut self.state.panel_profile]
-            .into_iter()
-            .flatten()
-            .filter(|view| view.profile.id == user)
-        {
-            view.profile.note.clone_from(&note);
-        }
-        vec![Effect::Backend(Command::Discord(DiscordCommand::SetNote {
-            user,
-            note,
-        }))]
     }
 
     /// The profiles on screen of `user` waiting for Discord's.

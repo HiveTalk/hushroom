@@ -437,17 +437,6 @@ impl Application {
         }
     }
 
-    /// Adds files to the thread beside's next message, saying why any can't go.
-    pub(super) fn stage_aside(&mut self, paths: Vec<PathBuf>) {
-        let Some(id) = self.state.aside.as_ref().map(|aside| aside.room.clone()) else {
-            return;
-        };
-        if !self.state.can_write_in(&id) || self.state.preview || paths.is_empty() {
-            return;
-        }
-        self.stage_in(id, paths);
-    }
-
     /// Adds files to a room's next message, up to as many and as large as
     /// it takes, saying why any can't go.
     fn stage_in(&mut self, id: String, paths: Vec<PathBuf>) {

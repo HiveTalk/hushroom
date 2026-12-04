@@ -306,33 +306,6 @@ impl RolesPage {
         }
     }
 
-    pub(super) fn undo(&mut self) {
-        self.order = order(&self.original.roles);
-        if let Some(draft) = self.open.take()
-            && let Some(role) = self.role(&draft.id)
-        {
-            let mut fresh = RoleDraft::new(role, draft.tab);
-            fresh.members = draft.members;
-            fresh.member_search = draft.member_search;
-            self.open = Some(fresh);
-        }
-    }
-
-    /// Moves a role to `to` in the order, below every role in `locked`'s
-    /// keeping, which can't move and nothing goes above.
-    pub(super) fn move_role(&mut self, role: &str, to: usize, locked: impl Fn(&str) -> bool) {
-        let Some(from) = self.order.iter().position(|id| id == role) else {
-            return;
-        };
-        if locked(role) {
-            return;
-        }
-        let first = self.order.iter().take_while(|id| locked(id)).count();
-        let to = to.clamp(first, self.order.len() - 1);
-        let id = self.order.remove(from);
-        self.order.insert(to, id);
-    }
-
     /// Takes a role made or changed elsewhere.
     pub(super) fn follow(&mut self, mut role: RoleDetail) {
         let at = self
@@ -513,28 +486,6 @@ mod tests {
             roles: vec![role("3", 3), role("2", 2), role("1", 1), role("0", 0)],
             ..Default::default()
         })
-    }
-
-    #[test]
-    fn a_new_order_sends_the_roles_that_move_then_the_open_role() {
-        let mut page = page();
-        assert!(page.change().is_none());
-        page.move_role("1", 0, |id| id == "3");
-        assert_eq!(
-            page.order,
-            ["3", "1", "2"],
-            "nothing goes above a locked role"
-        );
-        page.open = Some(RoleDraft::new(page.role("2").unwrap(), RoleTab::Display));
-        page.open.as_mut().unwrap().permissions = 8;
-        let Some(ServerSettingsChange::Roles { positions, role }) = page.change() else {
-            panic!("a change");
-        };
-        assert_eq!(positions, [("1".to_owned(), 2), ("2".to_owned(), 1)]);
-        let role = role.unwrap();
-        assert_eq!((role.id.as_str(), role.permissions), ("2", 8));
-        page.undo();
-        assert!(page.change().is_none());
     }
 
     #[test]

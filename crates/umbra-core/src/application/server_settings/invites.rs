@@ -2,13 +2,10 @@
 //! each revoked at once with its X, and Security Actions, which pauses
 //! invites and DMs for some hours.
 
-use crate::chat::{GuildSettings, InvitesAction, ServerInvite};
+use crate::chat::{GuildSettings, ServerInvite};
 
 /// The hours Security Actions offers to pause for, as Discord's does.
 pub const PAUSE_HOURS: [u8; 6] = [1, 2, 4, 6, 12, 24];
-
-/// Discord's default pause.
-const DEFAULT_PAUSE: u8 = 2;
 
 /// Something done on Invites.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,34 +86,6 @@ impl InvitesPage {
         self.settings
             .dms_paused_until
             .is_some_and(|until| until > now)
-    }
-
-    /// Opens Security Actions with what's paused now.
-    pub(super) fn open_security(&mut self, now: u64) {
-        let was = (DEFAULT_PAUSE, self.paused(now), self.dms_paused(now));
-        self.security = Some(SecurityDraft {
-            hours: was.0,
-            invites: was.1,
-            dms: was.2,
-            was,
-            saving: false,
-            error: None,
-        });
-    }
-
-    /// What Save in Security Actions asks of Discord, once it changed.
-    pub(super) fn save_security(&mut self) -> Option<InvitesAction> {
-        let draft = self
-            .security
-            .as_mut()
-            .filter(|draft| draft.changed() && !draft.saving)?;
-        draft.saving = true;
-        draft.error = None;
-        Some(InvitesAction::Pause {
-            invites: draft.invites,
-            dms: draft.dms,
-            hours: draft.hours,
-        })
     }
 
     /// Discord paused or resumed; Security Actions closes, or shows why

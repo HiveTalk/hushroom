@@ -74,20 +74,6 @@ impl Application {
         vec![]
     }
 
-    pub(super) fn delete_now(&mut self, item: String) -> Vec<Effect> {
-        if !self
-            .state
-            .message(&item)
-            .is_some_and(|message| message.can_delete)
-        {
-            return vec![];
-        }
-        if self.state.confirm_delete.as_ref() == Some(&item) {
-            self.state.confirm_delete = None;
-        }
-        self.delete_message(item)
-    }
-
     /// Whether a message's menu offers Mark Unread, as Discord's client
     /// does: on a sent message in a Discord channel or DM, or in a thread
     /// this account is in and that isn't archived, since Discord's client
@@ -239,18 +225,6 @@ impl Application {
         vec![]
     }
 
-    /// Searches the forward dialog's places for `query`. Those chosen by
-    /// then list first once it's empty again.
-    pub(super) fn search_forward(&mut self, query: String) -> Vec<Effect> {
-        if let Some(forwarding) = &mut self.state.forwarding
-            && forwarding.query != query
-        {
-            forwarding.query = query;
-            forwarding.pinned = forwarding.chosen.clone();
-        }
-        vec![]
-    }
-
     pub(super) fn confirm_delete(&mut self) -> Vec<Effect> {
         let Some(item) = self.state.confirm_delete.take() else {
             return vec![];
@@ -321,26 +295,6 @@ impl Application {
         })]
     }
 
-    pub(super) fn copy_attachment(&mut self, item: String, index: usize) -> Vec<Effect> {
-        if self.state.preview
-            || !self
-                .state
-                .message(&item)
-                .and_then(|message| message.attachments.get(index))
-                .is_some_and(|attachment| attachment.url.is_some())
-        {
-            return vec![];
-        }
-        let Some(room) = self.state.room_of(&item).cloned() else {
-            return vec![];
-        };
-        vec![Effect::Backend(Command::CopyAttachment {
-            room,
-            item,
-            index,
-        })]
-    }
-
     pub(super) fn play_video(
         &mut self,
         item: String,
@@ -405,61 +359,6 @@ impl Application {
         })]
     }
 
-    /// Moves a voice message `fraction` of the way through, from 0 to 1, as
-    /// its waveform is clicked or dragged: the one playing or paused goes on
-    /// from there as it was, and another waits there paused in its place, as
-    /// in Discord. Its waveform and time follow at once; the backend's
-    /// [`Event::VoiceMessage`] follows.
-    pub(super) fn move_voice_message(&mut self, item: String, fraction: f32) -> Vec<Effect> {
-        let Some(duration) = self
-            .state
-            .message(&item)
-            .and_then(|message| message.voice.as_ref())
-            .map(|voice| voice.duration_ms)
-        else {
-            return vec![];
-        };
-        let Some(room) = self.state.room_of(&item).cloned() else {
-            return vec![];
-        };
-        let at_ms = (f64::from(fraction.clamp(0.0, 1.0)) * duration as f64) as u64;
-        let playback = &mut self.state.voice_message;
-        match playback
-            .as_mut()
-            .filter(|shown| shown.item == item && shown.error.is_none())
-        {
-            Some(shown) => shown.position_ms = at_ms,
-            None => {
-                *playback = Some(chat::VoicePlayback {
-                    room: room.clone(),
-                    item: item.clone(),
-                    loading: true,
-                    playing: false,
-                    position_ms: at_ms,
-                    error: None,
-                });
-            }
-        }
-        vec![Effect::Backend(Command::MoveVoiceMessage {
-            room,
-            item,
-            at_ms,
-            speakers: self.state.voice.speaker.clone(),
-            tuning: self.state.voice_tuning,
-        })]
-    }
-
-    /// Plays the voice message playing, if one is, as fast and loud as now
-    /// chosen.
-    pub(super) fn tune_voice_message(&self) -> Vec<Effect> {
-        match &self.state.voice_message {
-            Some(_) => vec![Effect::Backend(Command::TuneVoiceMessage(
-                self.state.voice_tuning,
-            ))],
-            None => vec![],
-        }
-    }
-
     pub(super) fn view_image(&mut self, item: String, index: usize) -> Vec<Effect> {
         if !self
             .state
@@ -474,28 +373,6 @@ impl Application {
             index,
             pictures: HashMap::new(),
         });
-        self.load_image()
-    }
-
-    pub(super) fn step_image(&mut self, step: isize) -> Vec<Effect> {
-        let Some(viewer) = &self.state.viewer else {
-            return vec![];
-        };
-        let images: Vec<usize> = self
-            .state
-            .message(&viewer.item)
-            .into_iter()
-            .flat_map(|message| message.attachments.iter().enumerate())
-            .filter(|(_, attachment)| attachment.image)
-            .map(|(index, _)| index)
-            .collect();
-        let Some(at) = images.iter().position(|index| *index == viewer.index) else {
-            return vec![];
-        };
-        let next = images[(at as isize + step).rem_euclid(images.len() as isize) as usize];
-        if let Some(viewer) = &mut self.state.viewer {
-            viewer.index = next;
-        }
         self.load_image()
     }
 
@@ -794,26 +671,6 @@ impl Application {
         self.state.loading_later = false;
         self.state.later_failed = false;
         vec![Effect::Backend(Command::Around { room, item })]
-    }
-
-    /// Loads the page after a window's newest message, as the timeline does
-    /// when scrolled near its end.
-    pub(super) fn later(&mut self) -> Vec<Effect> {
-        if self.state.preview
-            || self.state.busy
-            || !self.state.room_ready
-            || !self.state.detached
-            || self.state.loading_later
-            || self.focusing
-        {
-            return vec![];
-        }
-        let Some(room) = self.state.selected.clone() else {
-            return vec![];
-        };
-        self.state.loading_later = true;
-        self.state.later_failed = false;
-        vec![Effect::Backend(Command::Later(room))]
     }
 
     /// Shows the newest messages again in place of a window of older ones,

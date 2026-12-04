@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::chat::{
-    DiscordCommand, NotificationChange, Notifications, Permission, ServerNotifications,
+    Notifications, Permission, ServerNotifications,
     ServerPreview, ServerRole, TagServerAnswer,
 };
 
@@ -31,19 +31,6 @@ impl Application {
     pub fn may(&self, place: &str, permission: Permission) -> bool {
         let _ = (place, permission);
         false
-    }
-
-    /// Whether the open room lets this account use another server's emoji or
-    /// stickers, as `permission` names them: anywhere outside a server, as a
-    /// DM is, and in a server's channel as its roles and overwrites say,
-    /// which Discord's client asks even of Nitro. Until the server's roles
-    /// are known, it may.
-    pub(super) fn may_use_external(&self, permission: Permission) -> bool {
-        let Some(room) = self.state.selected.as_deref() else {
-            return true;
-        };
-        let _ = (room, permission);
-        true
     }
 
     /// Whether this account may do what `permission` names in the Discord
@@ -116,51 +103,6 @@ impl Application {
         None
     }
 
-    /// Asks Discord to change a server's, channel's or category's
-    /// notification settings; snapshots show it once Discord confirms it.
-    /// A server's own switches change only for a server, and only while
-    /// Discord is connected.
-    pub(super) fn change_notifications(
-        &mut self,
-        place: String,
-        change: NotificationChange,
-    ) -> Vec<Effect> {
-        let server_only = matches!(
-            change,
-            NotificationChange::HideMuted(_)
-                | NotificationChange::SuppressEveryone(_)
-                | NotificationChange::SuppressRoles(_)
-        );
-        let known = discord::parse_room(&place)
-            .filter(|(guild, _)| *guild != discord::DM_GUILD)
-            .map(|_| false)
-            .or_else(|| discord::parse_server(&place).map(|_| true));
-        match known {
-            Some(server) if self.state.discord_online && (server || !server_only) => {
-                vec![Effect::Backend(Command::Discord(
-                    DiscordCommand::Notifications { place, change },
-                ))]
-            }
-            _ => vec![],
-        }
-    }
-
-    /// Asks Discord what a server's card shows, for the card an emoji of it
-    /// opens: how many of its members are online, and whether Discover lists
-    /// it. A server's answer stands, so a card opened again asks nothing.
-    pub(super) fn preview_server(&mut self, server: String) -> Vec<Effect> {
-        if self.state.preview
-            || !self.state.discord_online
-            || self.state.server_previews.contains_key(&server)
-            || Network::of(&server) != Network::Discord
-        {
-            return vec![];
-        }
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::ServerPreview { server },
-        ))]
-    }
-
     /// Keeps what Discord said a server's card shows, for the cards that open
     /// again, or says it didn't answer.
     pub(super) fn show_server_preview(
@@ -176,33 +118,6 @@ impl Application {
                 tracing::warn!(%error, "could not show what a server's card shows");
             }
         }
-    }
-
-    /// Asks Discord for the profile of the server a tag is from, for the
-    /// tag's card, which loads until it answers; opened again after a
-    /// failure, it tries again. Discord's service answers from what it
-    /// fetched in the last minute, so a card opened again soon asks Discord
-    /// nothing.
-    pub(super) fn open_server_tag(&mut self, server: String) -> Vec<Effect> {
-        if self.state.preview || Network::of(&server) != Network::Discord {
-            return vec![];
-        }
-        if !self.state.discord_online {
-            let failed = Err("Discord is out of reach".to_owned());
-            self.state.tag_server = Some((server, failed));
-            return vec![];
-        }
-        if self
-            .state
-            .tag_server
-            .as_ref()
-            .is_some_and(|(asked, answer)| *asked == server && answer.is_err())
-        {
-            self.state.tag_server = None;
-        }
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::TagServer { server },
-        ))]
     }
 
     /// Keeps what Discord said of a tag's server, for its card. A failure

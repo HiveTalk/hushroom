@@ -92,23 +92,4 @@ impl Application {
         }
     }
 
-    /// Ticks a channel's box in Browse Channels, or a category's switch,
-    /// or clears it, as Discord's client does: with Show All Channels on,
-    /// it turns it off too, and with none followed yet, follows every
-    /// channel this account sees but one cleared. The boxes change when
-    /// Discord confirms it.
-    pub(super) fn browse_follow(&mut self, room: String, follow: bool) -> Vec<Effect> {
-        let Some(row) = self
-            .state
-            .browse
-            .as_ref()
-            .and_then(|browse| browse.rows.iter().find(|row| row.id == room))
-        else {
-            return vec![];
-        };
-        if row.followed == follow || row.by_category || !self.state.discord_online {
-            return vec![];
-        }
-        vec![]
-    }
 }

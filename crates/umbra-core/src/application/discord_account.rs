@@ -18,75 +18,6 @@ impl Application {
         if open { vec![] } else { self.deselect() }
     }
 
-    pub(super) fn add_friend(&mut self, username: String) -> Vec<Effect> {
-        let username = username.trim().trim_start_matches('@').to_lowercase();
-        let Some(dialog) = self
-            .state
-            .add_friend
-            .as_mut()
-            .filter(|dialog| !dialog.sending)
-        else {
-            return vec![];
-        };
-        if username.is_empty() {
-            return vec![];
-        }
-        dialog.sending = true;
-        dialog.outcome = None;
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::AddFriend { username },
-        ))]
-    }
-
-    pub(super) fn set_custom_status(
-        &mut self,
-        emoji: Option<String>,
-        text: String,
-        clear_after: ClearAfter,
-    ) -> Vec<Effect> {
-        let text = text.trim().to_owned();
-        let emoji = emoji.filter(|emoji| !emoji.is_empty());
-        if text.is_empty() && emoji.is_none() {
-            return self.dispatch(Action::ClearCustomStatus);
-        }
-        let (emoji, emoji_id) = match emoji {
-            Some(name) if name.contains(':') => match self.status_emoji(&name) {
-                Ok(found) => (
-                    Some(found.text.trim_matches(':').to_owned()),
-                    Some(found.id),
-                ),
-                Err(error) => {
-                    if let Some(editor) = &mut self.state.status_editor {
-                        editor.error = Some(error.into());
-                    }
-                    return vec![];
-                }
-            },
-            emoji => (emoji, None),
-        };
-        let status = chat::CustomStatus {
-            text,
-            emoji,
-            emoji_id,
-            expires_at_ms: clear_after.at(chrono::Local::now()),
-        };
-        self.save_status(Some(status))
-    }
-
-    pub(super) fn answer_request(&mut self, accept: bool) -> Vec<Effect> {
-        match self.state.selected_room() {
-            Some(room) if room.request && self.state.discord_online => {
-                vec![Effect::Backend(Command::Discord(
-                    DiscordCommand::AnswerRequest {
-                        room: room.id.clone(),
-                        accept,
-                    },
-                ))]
-            }
-            _ => vec![],
-        }
-    }
-
     /// Keeps the profile beside a one-to-one DM to the open DM's other
     /// person, fetching the rest of a Discord profile once per person.
     pub(super) fn show_panel_profile(&mut self) -> Vec<Effect> {
@@ -151,13 +82,6 @@ impl Application {
         }
     }
 
-    pub(super) fn list_discord(&mut self) -> Vec<Effect> {
-        #[allow(unused_mut)]
-        let mut effects = vec![];
-        effects.extend(self.show_lists());
-        effects
-    }
-
     /// Sends the custom status to Discord from its dialog.
     pub(super) fn save_status(&mut self, status: Option<chat::CustomStatus>) -> Vec<Effect> {
         let Some(editor) = self
@@ -173,13 +97,6 @@ impl Application {
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::SetCustomStatus(status),
         ))]
-    }
-
-    /// The custom emoji for a status, by its `:name:` or its `name:id` key,
-    /// which only Nitro may use.
-    pub(super) fn status_emoji(&self, name: &str) -> Result<chat::CustomEmoji, &'static str> {
-        let _ = name;
-        Err("Discord isn't linked on this device.")
     }
 
     pub(super) fn change_relationship(
@@ -198,75 +115,6 @@ impl Application {
                 location,
             },
         ))]
-    }
-
-    /// Opens a dialog about a Discord user, from their DM's menu, their
-    /// menu as a server member or their profile's, which `location` names,
-    /// fetching the note it shows. A server's own dialogs open through
-    /// [`Self::ask_member`].
-    pub(super) fn ask_person(
-        &mut self,
-        user: String,
-        ask: PersonAsk,
-        location: &'static str,
-    ) -> Vec<Effect> {
-        if self.state.discord_user.is_none()
-            || self.state.preview
-            || self.state.relation(&user) == Relation::Me
-            || user.starts_with('@')
-        {
-            return vec![];
-        }
-        if ask == PersonAsk::Call && self.state.skip_call_prompt {
-            return self.call_person(user);
-        }
-        let friend = self.state.friends.iter().find(|friend| friend.id == user);
-        // As their DM names them, or the open channel, or their profile.
-        let name = self
-            .state
-            .dm_with(&user)
-            .map(|room| room.name.clone())
-            .or_else(|| self.state.person(&user).map(|person| person.name))
-            .or_else(|| friend.map(|friend| friend.name.clone()))
-            .or_else(|| {
-                self.state
-                    .profile
-                    .as_ref()
-                    .filter(|view| view.profile.id == user)
-                    .map(|view| view.profile.name.clone())
-            });
-        let Some(name) = name else {
-            return vec![];
-        };
-        let text = match ask {
-            PersonAsk::Note => None,
-            PersonAsk::Nickname => match friend {
-                Some(friend) => Some(friend.nickname.clone().unwrap_or_default()),
-                None => return vec![],
-            },
-            PersonAsk::Call | PersonAsk::Unfriend | PersonAsk::Block => Some(String::new()),
-            PersonAsk::ServerNickname | PersonAsk::Timeout | PersonAsk::Kick | PersonAsk::Ban => {
-                return vec![];
-            }
-        };
-        self.state.person_dialog = Some(PersonDialog {
-            user: user.clone(),
-            name,
-            ask,
-            location,
-            text,
-            saving: false,
-            error: None,
-            server: None,
-            choice: 0,
-        });
-        if ask == PersonAsk::Note {
-            vec![Effect::Backend(Command::Discord(DiscordCommand::Note {
-                user,
-            }))]
-        } else {
-            vec![]
-        }
     }
 
     /// Carries out what the person dialog asks for: saving the note or

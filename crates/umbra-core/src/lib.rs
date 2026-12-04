@@ -2,8 +2,6 @@
 //! Cordn, Matrix, and Discord are the `cordn`, `matrix`, and `discord` Cargo features.
 // Matrix sync's encrypted-event futures exceed rustc's default trait depth.
 #![recursion_limit = "256"]
-// Allow unused internal helpers when networks or voice are compiled selectively.
-#![allow(dead_code)]
 
 use anyhow::Context;
 /// What a client may use of the Cordn protocol crate directly: parsing and

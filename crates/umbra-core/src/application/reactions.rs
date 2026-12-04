@@ -5,15 +5,12 @@
 //! lists who voted in a Discord poll, one answer at a time.
 
 use super::*;
-use crate::chat::{Permission, PollAnswer, Reactor};
+use crate::chat::{PollAnswer, Reactor};
 
 /// How many people a reaction's tooltip asks for, and names.
 pub const TIP_PEOPLE: u32 = 3;
 /// How many people the Reactions window loads at a time.
 const REACTOR_PAGE: u32 = 100;
-/// How many reactions' tooltips are kept, so hovering one again doesn't
-/// ask again until its count changes.
-const KEPT_TIPS: usize = 32;
 
 /// Who a reaction's tooltip names.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -47,26 +44,6 @@ pub struct ReactionsWindow {
 }
 
 impl ReactionsWindow {
-    /// Asks for the page of the window's people after the person `after`.
-    fn page(&self, after: Option<String>) -> Command {
-        let (room, item) = (self.room.clone(), self.item.clone());
-        match self.key.parse() {
-            Ok(answer) if self.poll => Command::Voters {
-                room,
-                item,
-                answer,
-                after,
-                limit: REACTOR_PAGE,
-            },
-            _ => Command::Reactors {
-                room,
-                item,
-                key: self.key.clone(),
-                after,
-                limit: REACTOR_PAGE,
-            },
-        }
-    }
 }
 
 impl AppState {
@@ -130,171 +107,6 @@ impl AppState {
 }
 
 impl Application {
-    /// The pointer stayed over a reaction, or left the one it was over.
-    pub(super) fn hover_reaction(&mut self, hovered: Option<(String, String)>) -> Vec<Effect> {
-        self.state.hovered_reaction = hovered.clone();
-        let Some((item, key)) = hovered else {
-            return vec![];
-        };
-        let Some(room) = self.state.room_of(&item).cloned() else {
-            return vec![];
-        };
-        let Some(count) = self
-            .state
-            .reaction(&item, &key)
-            .map(|reaction| reaction.count)
-        else {
-            return vec![];
-        };
-        let tips = &mut self.state.reaction_tips;
-        if let Some(at) = tips
-            .iter()
-            .position(|tip| tip.item == item && tip.key == key)
-        {
-            let tip = tips.remove(at);
-            let fresh = tip.count == count;
-            tips.push(tip);
-            if fresh {
-                return vec![];
-            }
-        }
-        tips.retain(|tip| tip.item != item || tip.key != key);
-        if tips.len() >= KEPT_TIPS {
-            tips.remove(0);
-        }
-        tips.push(ReactionTip {
-            item: item.clone(),
-            key: key.clone(),
-            count,
-            names: None,
-        });
-        if self.state.preview {
-            return vec![];
-        }
-        vec![Effect::Backend(Command::Reactors {
-            room,
-            item,
-            key,
-            after: None,
-            limit: TIP_PEOPLE,
-        })]
-    }
-
-    /// Open a message's Reactions window, by item, on `key`, or on the
-    /// reaction most reacted with.
-    pub(super) fn show_reactions(&mut self, item: String, key: Option<String>) -> Vec<Effect> {
-        let Some(room) = self.state.room_of(&item).cloned() else {
-            return vec![];
-        };
-        self.state.hovered_reaction = None;
-        self.state.reactions = Some(ReactionsWindow {
-            can_remove: Network::of(&room) == Network::Discord
-                && self.may(&room, Permission::ManageMessages),
-            room,
-            item,
-            ..Default::default()
-        });
-        let key = key.or_else(|| {
-            self.state
-                .window_reactions()
-                .first()
-                .map(|reaction| reaction.key.clone())
-        });
-        match key {
-            Some(key) => self.show_reactors(key),
-            None => {
-                self.state.reactions = None;
-                vec![]
-            }
-        }
-    }
-
-    /// Open the window on who voted in a message's poll, by item: for
-    /// `answer`, or the first.
-    pub(super) fn show_voters(&mut self, item: String, answer: Option<u64>) -> Vec<Effect> {
-        let Some(room) = self.state.room_of(&item).cloned() else {
-            return vec![];
-        };
-        let Some(first) = self
-            .state
-            .message(&item)
-            .and_then(|message| message.poll.as_ref()?.answers.first())
-            .map(|answer| answer.id)
-        else {
-            return vec![];
-        };
-        self.state.hovered_reaction = None;
-        self.state.reactions = Some(ReactionsWindow {
-            room,
-            item,
-            poll: true,
-            ..Default::default()
-        });
-        self.show_reactors(answer.unwrap_or(first).to_string())
-    }
-
-    pub(super) fn close_reactions(&mut self) -> Vec<Effect> {
-        self.state.reactions = None;
-        vec![]
-    }
-
-    /// Show who reacted with another of the window's reactions.
-    pub(super) fn show_reactors(&mut self, key: String) -> Vec<Effect> {
-        let preview = self.state.preview;
-        let Some(window) = &mut self.state.reactions else {
-            return vec![];
-        };
-        window.key = key;
-        window.people.clear();
-        window.ended = false;
-        window.error = None;
-        window.loading = !preview;
-        if preview {
-            return vec![];
-        }
-        vec![Effect::Backend(window.page(None))]
-    }
-
-    /// Load the window's next page of people.
-    pub(super) fn more_reactors(&mut self) -> Vec<Effect> {
-        let more = self.state.more_reactors();
-        let Some(window) = &mut self.state.reactions else {
-            return vec![];
-        };
-        if window.loading || window.error.is_some() || !more {
-            return vec![];
-        }
-        window.loading = true;
-        let after = window.people.last().map(|person| person.id.clone());
-        vec![Effect::Backend(window.page(after))]
-    }
-
-    /// Remove someone's reaction from the window: this account's, or as a
-    /// moderator anyone's.
-    pub(super) fn remove_reactor(&mut self, user: String) -> Vec<Effect> {
-        let Some(window) = &mut self.state.reactions else {
-            return vec![];
-        };
-        let Some(at) = window.people.iter().position(|person| person.id == user) else {
-            return vec![];
-        };
-        let mine = window.people[at].me;
-        // A vote is taken back from its poll, not here.
-        if window.poll || (!mine && !window.can_remove) {
-            return vec![];
-        }
-        window.people.remove(at);
-        let (room, item, key) = (window.room.clone(), window.item.clone(), window.key.clone());
-        if mine {
-            return self.react(item, key);
-        }
-        vec![Effect::Backend(Command::RemoveReactor {
-            room,
-            item,
-            key,
-            user,
-        })]
-    }
 
     /// A page of people came, for a tooltip or the window, or didn't.
     pub(super) fn reactors_came(
