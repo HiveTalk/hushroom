@@ -51,7 +51,7 @@ use crate::nostr::NostrKeys;
 use crate::secret::SecretString;
 use crate::store::{
     AckRecord, CoordinatorRecord, GroupRecord, JoinRequestRecord,
-    KeyPackageRecord, MessageRecord, OutboundEchoRecord, ProfileRecord, StaircaseStore,
+    KeyPackageRecord, MessageRecord, OutboundEchoRecord, ProfileRecord, CordnStore,
     StoredAccountAuth, StoredMdConfig, WelcomeRecord,
 };
 use base64::engine::general_purpose::STANDARD as B64;
@@ -118,7 +118,7 @@ enum CachedNote {
 const NOTE_MISS_TTL_MS: i64 = 60_000;
 
 pub struct AccountRuntime {
-    store: Arc<StdMutex<StaircaseStore>>,
+    store: Arc<StdMutex<CordnStore>>,
     signer: AccountSigner,
     ephemeral: Arc<NostrKeys>,
     relays: Arc<RelayPool>,
@@ -136,7 +136,7 @@ impl AccountRuntime {
         dir: impl AsRef<Path>,
         transport: TransportOverride,
     ) -> Result<Arc<Self>, RuntimeError> {
-        let store = StaircaseStore::open(dir)?;
+        let store = CordnStore::open(dir)?;
         let keys = store
             .load_account()?
             .ok_or_else(|| RuntimeError::Invalid("No active Staircase account found".into()))?;
@@ -148,7 +148,7 @@ impl AccountRuntime {
         transport: TransportOverride,
         auth_url_cb: Option<AuthUrlCallback>,
     ) -> Result<Arc<Self>, RuntimeError> {
-        let store = StaircaseStore::open(dir)?;
+        let store = CordnStore::open(dir)?;
         let auth = store
             .load_account_auth()?
             .ok_or_else(|| RuntimeError::Invalid("No active Staircase account found".into()))?;
@@ -173,7 +173,7 @@ impl AccountRuntime {
         transport: TransportOverride,
     ) -> Result<Arc<Self>, RuntimeError> {
         let keys = NostrKeys::parse_secret(secret).map_err(|e| RuntimeError::Key(e.to_string()))?;
-        let store = StaircaseStore::open(dir)?;
+        let store = CordnStore::open(dir)?;
         store.set_account(&keys, now_unix_secs())?;
         Self::from_store_and_keys(store, keys, transport)
     }
@@ -198,7 +198,7 @@ impl AccountRuntime {
         client: Arc<Nip46Client>,
         transport: TransportOverride,
     ) -> Result<Arc<Self>, RuntimeError> {
-        let store = StaircaseStore::open(dir)?;
+        let store = CordnStore::open(dir)?;
         let cfg: Nip46SessionConfig = client.session_config();
         store.set_nip46_account(&cfg, now_unix_secs())?;
         Self::from_store_and_signer(store, AccountSigner::from(client), transport)
@@ -210,7 +210,7 @@ impl AccountRuntime {
         transport: TransportOverride,
     ) -> Result<Arc<Self>, RuntimeError> {
         let keys = NostrKeys::generate();
-        let store = StaircaseStore::open(dir)?;
+        let store = CordnStore::open(dir)?;
         store.set_account(&keys, now_unix_secs())?;
         if let Some(name) = display_name.map(str::trim).filter(|s| !s.is_empty()) {
             store.upsert_profile(
@@ -261,13 +261,13 @@ impl AccountRuntime {
 
         let doc =
             BackupCodec::decode(&plain_json).map_err(|e| RuntimeError::Backup(e.to_string()))?;
-        let store = StaircaseStore::open(dir)?;
+        let store = CordnStore::open(dir)?;
         let keys = store.import_backup(&doc, override_keys.as_ref(), now_unix_millis())?;
         Self::from_store_and_keys(store, keys, transport)
     }
 
     fn from_store_and_keys(
-        store: StaircaseStore,
+        store: CordnStore,
         keys: NostrKeys,
         transport_override: TransportOverride,
     ) -> Result<Arc<Self>, RuntimeError> {
@@ -275,7 +275,7 @@ impl AccountRuntime {
     }
 
     fn from_store_and_signer(
-        store: StaircaseStore,
+        store: CordnStore,
         signer: AccountSigner,
         transport_override: TransportOverride,
     ) -> Result<Arc<Self>, RuntimeError> {

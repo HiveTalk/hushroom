@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <b>Native GPUI desktop messenger for sovereign Cordn MLS, Staircase coordinators, and E2EE LiveKit calls.</b><br>
+  <b>Native GPUI desktop messenger for sovereign Cordn MLS messaging, coordinators, and E2EE LiveKit calls.</b><br>
   Pure Rust UI rendered with <a href="https://www.gpui.rs/">GPUI</a> and vendored <code>anthos-kit</code> &mdash; zero browser engine, instant startup, native desktop performance across macOS, Linux, and Windows.
 </p>
 
@@ -18,11 +18,11 @@
 
 ## Highlights
 
-- **Sovereign Group & DM Messaging (`crates/umbra-staircase`)**: Native Cordn MLS (`RFC 9420`, cipher suite `0x0001`), ContextVM (`25910` / `NIP-59` gift wraps), Staircase `NIP-78` synced channel folders and categories, and **Blossom** (`BUD-01`..`12`) media uploads.
+- **Sovereign Group & DM Messaging (`crates/umbra-cordn`)**: Native Cordn MLS (`RFC 9420`, cipher suite `0x0001`), ContextVM (`25910` / `NIP-59` gift wraps), Staircase `NIP-78` synced channel folders and categories, and **Blossom** (`BUD-01`..`12`) media uploads.
 - **Voice, Video & Screen Sharing (`crates/umbra-core`)**: LiveKit end-to-end encrypted audio/video calls, per-participant volume controls, camera capture, screen/window sharing, and DeepFilterNet / RNNoise audio options.
 - **Embedded Room Activities (`anthos-chess`)**: Interactive in-call multiplayer chess synced over `NIP-64` PGN room messages.
 - **Fast GPUI + Anthos Kit Interface (`src/ui`)**: 10 built-in Umbra palettes plus Anthos Theme Studio presets (light & dark), compact/cozy density modes, responsive collapsible drawer (`< 760px`), Quick Switcher (`Ctrl+K` / `⌘K`), floating Inbox, and native window chrome (including macOS traffic-light integration).
-- **Optional Protocol Bridges**: Compile-time `matrix` (MatrixRTC / `matrix-sdk`) and `discord` Cargo feature flags remain available alongside the default `desktop,staircase` build.
+- **Optional Protocol Bridges**: Compile-time `matrix` (MatrixRTC / `matrix-sdk`) and `discord` Cargo feature flags remain available alongside the default `desktop,cordn` build.
 
 ## Architecture
 
@@ -30,7 +30,7 @@
 | --- | --- |
 | `umbra` (`src/`) | GPUI + `anthos-kit` desktop client, theme engine, shortcuts, clipboard, tray & notifications |
 | `crates/umbra-core` | Multi-network state machine (`Application`), audio/video shims, noise suppression, media cache |
-| `crates/umbra-staircase` | Pure-Rust Cordn MLS, ContextVM RPC, Coordinator discovery, Blossom media, LiveKit call bridge |
+| `crates/umbra-cordn` | Pure-Rust Cordn MLS, ContextVM RPC, Coordinator discovery, Blossom media, LiveKit call bridge |
 | `crates/umbra-discord` | Optional Discord gateway/voice adapter (`--features discord`) |
 | `crates/chess-core` | Pure-Rust chess rules, FIDE draw detection, NIP-64 PGN, wire protocol, and Alpha-Beta CPU |
 | `crates/anthos-chess` | Interactive GPUI chess board, clocks, move list, and room activity UI |
@@ -85,17 +85,17 @@ cargo build --release --bin umbra
 # Launch UI preview without signing in
 cargo run --bin umbra -- --preview
 
-# Launch default Staircase desktop client
+# Launch the default desktop client
 cargo run --bin umbra
 
-# Enable Matrix and Discord alongside Staircase
-cargo run --bin umbra --features desktop,staircase,matrix,discord
+# Enable Matrix and Discord alongside Cordn
+cargo run --bin umbra --features desktop,cordn,matrix,discord
 ```
 
 ### Tests
 
 ```sh
-cargo test -p umbra-core -p umbra-staircase -p chess-core
+cargo test -p umbra-core -p umbra-cordn -p chess-core
 cargo test --bin umbra
 ```
 
@@ -109,4 +109,4 @@ cargo test --bin umbra
 
 ## License
 
-Umbra is free software licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). Evolved from Yapfast onto GPUI + `anthos-kit` and Staircase/Cordn MLS.
+Umbra is free software licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). Evolved from Yapfast onto GPUI + `anthos-kit` and Cordn MLS.

@@ -1,5 +1,5 @@
 //! Umbra's application state and native network services, independent of the UI.
-//! Staircase, Matrix, and Discord are the `staircase`, `matrix`, and `discord` Cargo features.
+//! Cordn, Matrix, and Discord are the `cordn`, `matrix`, and `discord` Cargo features.
 // Matrix sync's encrypted-event futures exceed rustc's default trait depth.
 #![recursion_limit = "256"]
 // Allow unused internal helpers when networks or voice are compiled selectively.
@@ -17,11 +17,11 @@ pub use umbra_discord;
 /// building share links, and the built-in emoji packs. Everything else about
 /// an account goes through [`chat`]'s commands and events, so a client never
 /// holds the protocol's runtime or store.
-#[cfg(feature = "staircase")]
+#[cfg(feature = "cordn")]
 pub mod cordn {
-    pub use umbra_staircase::codec::nip30::{BuiltInPack, Nip30};
-    pub use umbra_staircase::group_ref::GroupRef;
-    pub use umbra_staircase::links;
+    pub use umbra_cordn::codec::nip30::{BuiltInPack, Nip30};
+    pub use umbra_cordn::group_ref::GroupRef;
+    pub use umbra_cordn::links;
 }
 
 pub mod application;
@@ -59,7 +59,7 @@ pub mod encode;
 #[cfg(feature = "matrix")]
 pub mod experiment;
 pub mod frames;
-#[cfg(feature = "staircase")]
+#[cfg(feature = "cordn")]
 pub mod git_links;
 pub mod leveling;
 pub mod links;
@@ -91,10 +91,10 @@ pub mod session;
 pub mod soundboard;
 pub mod sounds;
 pub mod spoiler;
-#[cfg(feature = "staircase")]
-pub mod staircase_chat;
-#[cfg(feature = "staircase")]
-mod staircase_voice;
+#[cfg(feature = "cordn")]
+pub mod cordn_chat;
+#[cfg(feature = "cordn")]
+mod cordn_voice;
 #[cfg(feature = "discord")]
 pub mod stream_audio;
 #[cfg(feature = "discord")]
@@ -172,8 +172,8 @@ pub fn keep_discord_files(root: &std::path::Path) {
 /// Check linked native services without a session, network request or audio device.
 pub async fn check_build() {
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    #[cfg(feature = "staircase")]
-    umbra_staircase::smoke_check();
+    #[cfg(feature = "cordn")]
+    umbra_cordn::smoke_check();
     #[cfg(feature = "matrix")]
     {
         calls::check_native_build();

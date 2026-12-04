@@ -3,7 +3,7 @@
 
 use super::*;
 
-impl Staircase {
+impl Cordn {
     pub(super) fn find_message_target(&self, gid: &str, eid: &str) -> Option<MessageTarget> {
         let msgs = self.runtime.store_messages(gid).ok()?;
         let msg = msgs.into_iter().find(|m| m.event_id == eid)?;

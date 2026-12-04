@@ -98,7 +98,7 @@ pub fn run(
                     window_bounds: Some(window_bounds),
                     window_min_size: Some(Size::new(px(480.0), px(460.0))),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("Umbra — Sovereign Staircase & MLS Messenger".into()),
+                        title: Some("Umbra — Sovereign Cordn & MLS Messenger".into()),
                         appears_transparent: !system_title_bar,
                         traffic_light_position: if cfg!(target_os = "macos") && !system_title_bar {
                             Some(gpui::point(px(12.0), px(10.0)))

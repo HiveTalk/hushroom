@@ -13,28 +13,28 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use umbra_staircase::blossom::BlossomClient;
-use umbra_staircase::chat::folders::FolderDoc;
-use umbra_staircase::chat::kinds::{
+use umbra_cordn::blossom::BlossomClient;
+use umbra_cordn::chat::folders::FolderDoc;
+use umbra_cordn::chat::kinds::{
     KIND_DELETION, KIND_EDIT, KIND_PIN, KIND_POLL, KIND_POLL_RESPONSE, KIND_REACTION, KIND_TEXT,
     KIND_THREAD_REPLY,
 };
-use umbra_staircase::chat::polls::{self, PollDraft, PollType};
-use umbra_staircase::chat::references::{
+use umbra_cordn::chat::polls::{self, PollDraft, PollType};
+use umbra_cordn::chat::references::{
     delete_tags, edit_tags, parse_mentions, parse_thread, pin_tags, reaction_tags, text_outbound,
     MessageTarget, PinOp,
 };
-use umbra_staircase::chat::{AnnotationIndex, ChatMessageLike};
-use umbra_staircase::codec::backup::{BackupCodec, BackupEnvelope, BackupLock};
-use umbra_staircase::codec::imeta::{EmojiMedia, Imeta, MediaReference};
-use umbra_staircase::codec::media::{self, blob_address, MEDIA_VERSION};
-use umbra_staircase::codec::sealed::SealedPayload;
-use umbra_staircase::codec::Envelope;
-use umbra_staircase::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay};
-use umbra_staircase::mls::codecs::{CordnGroup, ProcessOutcome};
-use umbra_staircase::nostr::NostrKeys;
-use umbra_staircase::runtime::{AccountRuntime, TransportOverride};
-use umbra_staircase::store::{can_restore, StaircaseStore};
+use umbra_cordn::chat::{AnnotationIndex, ChatMessageLike};
+use umbra_cordn::codec::backup::{BackupCodec, BackupEnvelope, BackupLock};
+use umbra_cordn::codec::imeta::{EmojiMedia, Imeta, MediaReference};
+use umbra_cordn::codec::media::{self, blob_address, MEDIA_VERSION};
+use umbra_cordn::codec::sealed::SealedPayload;
+use umbra_cordn::codec::Envelope;
+use umbra_cordn::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay};
+use umbra_cordn::mls::codecs::{CordnGroup, ProcessOutcome};
+use umbra_cordn::nostr::NostrKeys;
+use umbra_cordn::runtime::{AccountRuntime, TransportOverride};
+use umbra_cordn::store::{can_restore, CordnStore};
 
 fn gen_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/conformance/gen")
@@ -158,10 +158,10 @@ fn backup_codec_and_envelope_match_cordn_web() {
     let opened_nip44 = BackupEnvelope::open_with_signer(&sealed_nip44, &signer).unwrap();
     assert_eq!(opened_nip44, re_encoded);
 
-    // StaircaseStore import & export round-trip
+    // CordnStore import & export round-trip
     let tmp = tempfile::tempdir().unwrap();
     assert!(!can_restore(tmp.path()));
-    let store = StaircaseStore::open(tmp.path()).unwrap();
+    let store = CordnStore::open(tmp.path()).unwrap();
     let keys = store.import_backup(&doc, None, 1_760_000_000_000).unwrap();
     assert_eq!(keys.public_key_hex(), doc.accounts[0].pubkey);
     drop(store);
@@ -464,7 +464,7 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
 
     // Seed blossom server into local stores before runtime start.
     for d in [alice_dir.path(), bob_dir.path(), charlie_dir.path()] {
-        let s = StaircaseStore::open(d).unwrap();
+        let s = CordnStore::open(d).unwrap();
         s.set_blossom_servers(&[blossom_url.clone()]).unwrap();
     }
 

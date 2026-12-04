@@ -72,15 +72,15 @@ impl Application {
         if let Some(room) = self.state.selected.as_deref() {
             self.offer_apps(room, user, &mut choices);
         }
-        #[cfg(feature = "staircase")]
+        #[cfg(feature = "cordn")]
         if let Some(room) = self.state.selected_room()
-            && room.network == Network::Staircase
+            && room.network == Network::Cordn
             && !room.direct
             && !self.state.preview
-            && !self.state.is_staircase_self(user)
+            && !self.state.is_cordn_self(user)
             && self
                 .state
-                .staircase
+                .cordn
                 .as_ref()
                 .is_some_and(|s| s.admin_rooms.contains(&room.id))
             && !choices.contains(&MenuChoice::Kick)
@@ -485,15 +485,15 @@ impl Application {
         user: String,
         ask: PersonAsk,
     ) -> Vec<Effect> {
-        #[cfg(feature = "staircase")]
+        #[cfg(feature = "cordn")]
         if !self.state.preview
-            && Network::of(&place) == Network::Staircase
+            && Network::of(&place) == Network::Cordn
             && ask == PersonAsk::Kick
-            && !self.state.is_staircase_self(&user)
+            && !self.state.is_cordn_self(&user)
             && self.state.rooms.iter().any(|r| r.id == place && !r.direct)
             && self
                 .state
-                .staircase
+                .cordn
                 .as_ref()
                 .is_some_and(|s| s.admin_rooms.contains(&place))
         {

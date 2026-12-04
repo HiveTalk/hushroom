@@ -1612,13 +1612,13 @@ fn build_expression_picker_popover(
         .trim_matches(':')
         .to_ascii_lowercase();
 
-    // Collect custom emojis, stickers, and user GIFs from StaircaseSnapshot
+    // Collect custom emojis, stickers, and user GIFs from CordnSnapshot
     let (custom_emojis, sticker_items, user_gifs, frequent_list, selected_room_id) = {
         let s = store.read(cx);
         let mut custom = Vec::new();
         let mut stickers = Vec::new();
         let mut gifs = Vec::new();
-        if let Some(ref snap) = s.app.state.staircase {
+        if let Some(ref snap) = s.app.state.cordn {
             for pack in &snap.emoji_packs {
                 let is_sticker = pack.is_sticker_pack();
                 for em in &pack.emoji {
@@ -1862,8 +1862,8 @@ fn build_expression_picker_popover(
                                 st_save_custom.update(cx, |s, cx| {
                                     s.add_custom_emoji_open = false;
                                     if is_gif_tab || url.to_ascii_lowercase().contains(".gif") {
-                                        s.staircase_cmd(
-                                            chat::StaircaseCommand::AddUserGif {
+                                        s.cordn_cmd(
+                                            chat::CordnCommand::AddUserGif {
                                                 shortcode: sc_final.clone(),
                                                 title: sc_final.clone(),
                                                 url,
@@ -1871,8 +1871,8 @@ fn build_expression_picker_popover(
                                             cx,
                                         );
                                     } else {
-                                        s.staircase_cmd(
-                                            chat::StaircaseCommand::AddCustomEmoji {
+                                        s.cordn_cmd(
+                                            chat::CordnCommand::AddCustomEmoji {
                                                 shortcode: sc_final.clone(),
                                                 url,
                                             },
@@ -2487,8 +2487,8 @@ fn build_expression_picker_popover(
                                                                     } else if let Some(ref rid) =
                                                                         room_click
                                                                     {
-                                                                        s.staircase_cmd(
-                                                                            chat::StaircaseCommand::SendInlineGif {
+                                                                        s.cordn_cmd(
+                                                                            chat::CordnCommand::SendInlineGif {
                                                                                 room: rid.clone(),
                                                                                 shortcode: sc_click.clone(),
                                                                                 url: url_click.clone(),
@@ -2635,9 +2635,9 @@ fn build_colon_candidates(
     let mut out = Vec::new();
     let mut seen_sc = std::collections::HashSet::new();
 
-    // 1. Collect custom emojis, stickers, and user GIFs from StaircaseSnapshot
+    // 1. Collect custom emojis, stickers, and user GIFs from CordnSnapshot
     let mut custom_pool: Vec<(String, Option<Arc<RenderImage>>, &'static str)> = Vec::new();
-    if let Some(ref snap) = store.app.state.staircase {
+    if let Some(ref snap) = store.app.state.cordn {
         for pack in &snap.emoji_packs {
             let label = if pack.is_sticker_pack() {
                 "Sticker"

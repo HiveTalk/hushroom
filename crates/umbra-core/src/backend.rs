@@ -39,17 +39,17 @@ impl Backend {
         )
     }
 
-    /// Start the backend with an overridden Staircase transport (used by integration tests).
-    #[cfg(feature = "staircase")]
-    pub fn start_with_staircase_transport(
+    /// Start the backend with an overridden Cordn transport (used by integration tests).
+    #[cfg(feature = "cordn")]
+    pub fn start_with_cordn_transport(
         runtime: Arc<BackgroundRuntime>,
         root: PathBuf,
         start: Start,
-        transport: umbra_staircase::runtime::TransportOverride,
+        transport: umbra_cordn::runtime::TransportOverride,
     ) -> (Self, UnboundedReceiver<Event>) {
         let (commands, receiver) = mpsc::unbounded_channel();
         let (sender, events) = mpsc::unbounded_channel();
-        let actor = runtime.spawn(chat::run_with_staircase_transport(
+        let actor = runtime.spawn(chat::run_with_cordn_transport(
             root,
             start,
             receiver,

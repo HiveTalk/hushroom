@@ -1,4 +1,4 @@
-//! Staircase onboarding & sign-in view modeled after Anthos Handbook's
+//! Cordn onboarding & sign-in view modeled after Anthos Handbook's
 //! `routes/blocks/auth_blocks.rs` (`login-04` split-column enterprise card).
 
 use kit::base::resolve_viewport;
@@ -14,7 +14,7 @@ use kit::ui::{
 use gpui::{App, Entity, FontWeight, SharedString, Window, div, prelude::*, px, svg};
 use umbra_core::{
     application::Action,
-    chat::{self, StaircaseStart},
+    chat::{self, CordnStart},
 };
 
 use crate::ui::{
@@ -91,8 +91,8 @@ pub fn render_sign_in(
                                         .on_submit(move |val, _, cx| {
                                             store_create.update(cx, |st, cx| {
                                                 st.dispatch(
-                                                    Action::StaircaseStart(
-                                                        StaircaseStart::CreateIdentity {
+                                                    Action::CordnStart(
+                                                        CordnStart::CreateIdentity {
                                                             display_name: val,
                                                         },
                                                     ),
@@ -113,7 +113,7 @@ pub fn render_sign_in(
                         store_btn.update(cx, |st, cx| {
                             let name = st.display_name_input.read(cx).content.to_string();
                             st.dispatch(
-                                Action::StaircaseStart(StaircaseStart::CreateIdentity {
+                                Action::CordnStart(CordnStart::CreateIdentity {
                                     display_name: name,
                                 }),
                                 cx,
@@ -161,8 +161,8 @@ pub fn render_sign_in(
                                             }
                                             store_secret.update(cx, |st, cx| {
                                                 st.dispatch(
-                                                    Action::StaircaseStart(
-                                                        StaircaseStart::LoginSecret {
+                                                    Action::CordnStart(
+                                                        CordnStart::LoginSecret {
                                                             secret: trimmed,
                                                         },
                                                     ),
@@ -204,7 +204,7 @@ pub fn render_sign_in(
                                 return;
                             }
                             st.dispatch(
-                                Action::StaircaseStart(StaircaseStart::LoginSecret { secret }),
+                                Action::CordnStart(CordnStart::LoginSecret { secret }),
                                 cx,
                             );
                         });
@@ -298,7 +298,7 @@ pub fn render_sign_in(
                             Ok(backup_json) => {
                                 store_restore_file.update(cx, |st, cx| {
                                     st.dispatch(
-                                        Action::StaircaseStart(StaircaseStart::RestoreBackup {
+                                        Action::CordnStart(CordnStart::RestoreBackup {
                                             backup_json,
                                             passphrase: (!pass.is_empty()).then_some(pass),
                                             secret_override: None,
@@ -357,8 +357,8 @@ pub fn render_sign_in(
                                                 }
                                                 store_bunker.update(cx, |st, cx| {
                                                     st.dispatch(
-                                                        Action::StaircaseStart(
-                                                            StaircaseStart::LoginNip46 {
+                                                        Action::CordnStart(
+                                                            CordnStart::LoginNip46 {
                                                                 input: trimmed,
                                                             },
                                                         ),
@@ -386,7 +386,7 @@ pub fn render_sign_in(
                                     return;
                                 }
                                 st.dispatch(
-                                    Action::StaircaseStart(StaircaseStart::LoginNip46 { input }),
+                                    Action::CordnStart(CordnStart::LoginNip46 { input }),
                                     cx,
                                 );
                             });
@@ -456,7 +456,7 @@ pub fn render_sign_in(
         _ => div()
             .text_xs()
             .text_color(theme.muted_foreground)
-            .child("Staircase onboarding is active.")
+            .child("Cordn onboarding is active.")
             .into_any_element(),
     };
 
@@ -533,7 +533,7 @@ pub fn render_sign_in(
                                             div()
                                                 .text_xs()
                                                 .text_color(theme.muted_foreground)
-                                                .child("Sovereign Staircase & OpenMLS Desktop Client"),
+                                                .child("Sovereign Cordn & OpenMLS Desktop Client"),
                                         ),
                                 ),
                         )
@@ -551,7 +551,7 @@ pub fn render_sign_in(
                     d.child(
                         Item::new("signin-resume-item", "Saved Identity Available")
                             .icon(Lucide::Shield)
-                            .description("Resume your encrypted local Staircase session.")
+                            .description("Resume your encrypted local session.")
                             .trailing(
                                 Button::new("btn-resume-saved", "Resume Session")
                                     .size(ButtonSize::Sm)

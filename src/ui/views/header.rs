@@ -21,7 +21,7 @@ use gpui::{
 };
 use umbra_core::{
     application::{Action, ChannelAsk},
-    chat::StaircaseCommand,
+    chat::CordnCommand,
 };
 
 use crate::ui::{
@@ -163,7 +163,7 @@ pub fn render_header(
                         let gid = r.id.strip_prefix("staircase:").unwrap_or(&r.id);
                         s.app
                             .state
-                            .staircase
+                            .cordn
                             .as_ref()
                             .and_then(|sc| {
                                 sc.room_descriptions
@@ -176,7 +176,7 @@ pub fn render_header(
             })
             .unwrap_or_default();
         let is_admin = room_opt.as_ref().is_some_and(|r| {
-            s.app.state.staircase.as_ref().is_some_and(|sc| {
+            s.app.state.cordn.as_ref().is_some_and(|sc| {
                 let gid = r.id.strip_prefix("staircase:").unwrap_or(&r.id);
                 sc.admin_rooms.contains(&r.id) || sc.admin_rooms.contains(gid)
             })
@@ -187,7 +187,7 @@ pub fn render_header(
         let current_group_link = room_opt.as_ref().and_then(|r| {
             s.app
                 .state
-                .staircase
+                .cordn
                 .as_ref()
                 .and_then(|sc| lookup_room_invite_link(sc, &r.id).map(str::to_owned))
         });
@@ -200,7 +200,7 @@ pub fn render_header(
             s.add_people_open,
             add_people_error,
             add_people_adding,
-            s.app.state.addable_staircase_contacts(),
+            s.app.state.addable_cordn_contacts(),
             current_group_link,
             s.invite_member_input.clone(),
             s.search_input.clone(),
@@ -445,13 +445,13 @@ pub fn render_header(
                                     if st.backend.is_none() {
                                         toast_error(
                                             "Not connected",
-                                            Some("Sign in to invite Staircase members"),
+                                            Some("Sign in to invite members"),
                                             cx,
                                         );
                                         return;
                                     }
-                                    st.staircase_cmd(
-                                        StaircaseCommand::InviteMembers {
+                                    st.cordn_cmd(
+                                        CordnCommand::InviteMembers {
                                             room: rid_inv.clone(),
                                             targets: vec![target_pk.clone()],
                                         },
@@ -648,7 +648,7 @@ pub fn render_header(
                                     .icon(Lucide::Link)
                                     .on_click(move |_, _, cx| {
                                         store_cp_link.update(cx, |st, cx| {
-                                            st.copy_staircase_invite(rid_cp_link.clone(), true, cx);
+                                            st.copy_cordn_invite(rid_cp_link.clone(), true, cx);
                                         });
                                     }),
                             )
@@ -659,7 +659,7 @@ pub fn render_header(
                                     .icon(Lucide::Copy)
                                     .on_click(move |_, _, cx| {
                                         store_cp_code.update(cx, |st, cx| {
-                                            st.copy_staircase_invite(rid_cp_code.clone(), false, cx);
+                                            st.copy_cordn_invite(rid_cp_code.clone(), false, cx);
                                         });
                                     }),
                             ),
@@ -998,7 +998,7 @@ pub fn render_header(
                                 st.add_people_open = false;
                                 st.dispatch(Action::ShowPins(true), cx);
                                 if let Some(sel) = st.app.state.selected.clone() {
-                                    st.staircase_cmd(StaircaseCommand::Pins { room: sel }, cx);
+                                    st.cordn_cmd(CordnCommand::Pins { room: sel }, cx);
                                 }
                             } else {
                                 st.dispatch(Action::ShowPins(false), cx);
@@ -1033,8 +1033,8 @@ pub fn render_header(
                                     st.dispatch(Action::AddPeopleQuery(q), cx);
                                 }
                                 if st.backend.is_some() {
-                                    st.staircase_cmd(
-                                        StaircaseCommand::ShareInviteLink {
+                                    st.cordn_cmd(
+                                        CordnCommand::ShareInviteLink {
                                             room: rid_add.clone(),
                                             web_link: true,
                                         },
@@ -1069,7 +1069,7 @@ pub fn render_header(
                     &p,
                     move |_, cx| {
                         store_share.update(cx, |st, cx| {
-                            st.copy_staircase_invite(rid_share.clone(), true, cx);
+                            st.copy_cordn_invite(rid_share.clone(), true, cx);
                         });
                     },
                 ))
@@ -1159,7 +1159,7 @@ pub fn render_header(
                             .icon(Lucide::Link)
                             .on_click(move |_, cx| {
                                 st_sh.update(cx, |st, cx| {
-                                    st.copy_staircase_invite(rid_sh.clone(), true, cx);
+                                    st.copy_cordn_invite(rid_sh.clone(), true, cx);
                                 });
                             }),
                     ),
@@ -1336,13 +1336,13 @@ fn submit_manual_invite(store: &Entity<UmbraStore>, rid: &str, cx: &mut App) {
         if st.backend.is_none() {
             toast_error(
                 "Not connected",
-                Some("Sign in to invite Staircase members"),
+                Some("Sign in to invite members"),
                 cx,
             );
             return;
         }
-        st.staircase_cmd(
-            StaircaseCommand::InviteMembers {
+        st.cordn_cmd(
+            CordnCommand::InviteMembers {
                 room: rid.to_owned(),
                 targets: vec![val],
             },

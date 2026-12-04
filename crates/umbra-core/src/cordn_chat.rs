@@ -1,6 +1,6 @@
-//! Staircase (Cordn MLS over Nostr / ContextVM) backend for Umbra.
+//! Cordn (MLS over Nostr / ContextVM) backend for Umbra.
 //!
-//! Bridges `umbra_staircase::runtime::AccountRuntime` into `crate::chat`
+//! Bridges `umbra_cordn::runtime::AccountRuntime` into `crate::chat`
 //! (`Event`, `Command`, `RoomIndex`, `ChatMessage`) using non-secret
 //! `staircase:<group_id>` room ids, `staircase:coord:<coordinator_pubkey>` server ids,
 //! and `s:<rumor_id>` item ids.
@@ -18,7 +18,7 @@ use tokio::{
     },
     task::JoinSet,
 };
-use umbra_staircase::{
+use umbra_cordn::{
     calls::{CallAnnouncement, CallStatus},
     chat::{
         annotations::{AnnotationIndex, ChatMessageLike},
@@ -57,7 +57,7 @@ use crate::{
         notification_text, plain_snippet, sort_members,
     },
     mention::{Mentioned, Target as MentionTarget},
-    network::{Network, STAIRCASE_PREFIX},
+    network::{Network, CORDN_PREFIX},
 };
 
 mod account_commands;
@@ -69,17 +69,17 @@ mod timeline;
 mod video;
 
 use video::next_video;
-pub(crate) use video::{StaircaseVideo, VideoNote};
+pub(crate) use video::{CordnVideo, VideoNote};
 
 /// Server ID prefix (`"staircase:coord:<coord_pubkey_hex>"`) so `Network::of` identifies
-/// Staircase coordinator servers uniformly with Staircase rooms.
+/// Cordn coordinator servers uniformly with Cordn rooms.
 pub const SERVER_PREFIX: &str = "staircase:coord:";
 /// Folder ID prefix (`"staircase:folder:<folder_id>"`).
 pub const FOLDER_PREFIX: &str = "staircase:folder:";
 /// Message item prefix (`"s:<rumor_event_id>"`).
 pub const ITEM_PREFIX: &str = "s:";
 
-pub use umbra_staircase::links::{InviteLinkStyle, restyle_group_link};
+pub use umbra_cordn::links::{InviteLinkStyle, restyle_group_link};
 
 /// Canonical Nostr `npub1` identity of Umbra's author.
 pub const UMBRA_AUTHOR_NPUB: &str =
@@ -93,7 +93,7 @@ pub const STAIRCASE_GITWORKSHOP_URL: &str =
 /// `kind 0` metadata and downloads their avatar picture if available.
 pub async fn fetch_umbra_author_profile() -> Option<(String, Option<String>, Option<Arc<Picture>>)> {
     let (author_pk, _) = parse_user_target(UMBRA_AUTHOR_NPUB)?;
-    let pool = umbra_staircase::nostr::relay::RelayPool::new(None);
+    let pool = umbra_cordn::nostr::relay::RelayPool::new(None);
     let relays = vec![
         "wss://purplepag.es".to_owned(),
         "wss://relay.damus.io".to_owned(),
@@ -109,7 +109,7 @@ pub async fn fetch_umbra_author_profile() -> Option<(String, Option<String>, Opt
         .or_else(|| details.name.filter(|s| !s.trim().is_empty()))?;
     let about = details.about.filter(|s| !s.trim().is_empty());
     let picture = if let Some(url) = details.picture.filter(|s| s.starts_with("http")) {
-        if let Ok(client) = umbra_staircase::blossom::BlossomClient::new()
+        if let Ok(client) = umbra_cordn::blossom::BlossomClient::new()
             && let Ok(bytes) = client.fetch(&url).await
             && bytes.len() <= PREVIEW_MAX_BYTES
         {
@@ -128,15 +128,15 @@ pub async fn fetch_umbra_author_profile() -> Option<(String, Option<String>, Opt
 }
 
 pub fn is_invite_link(link: &str) -> bool {
-    umbra_staircase::links::parse(link).link.is_some()
+    umbra_cordn::links::parse(link).link.is_some()
 }
 
 const DEFAULT_UPLOAD_LIMIT: u64 = 100 * 1024 * 1024;
 const PREVIEW_MAX_BYTES: usize = 32 * 1024 * 1024;
 
-/// How Umbra signs into or creates a Staircase identity.
+/// How Umbra signs into or creates a Cordn identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StaircaseStart {
+pub enum CordnStart {
     /// Sign in with an existing `nsec1...` or 64-character hex secret key.
     LoginSecret { secret: String },
     /// Sign in via a NIP-46 bunker URI (`bunker://...`) or NIP-05 identifier (`user@domain`).
@@ -172,9 +172,9 @@ pub async fn wait_nostr_connect(
         .map_err(|e| e.to_string())
 }
 
-/// Staircase-specific commands dispatched from the application layer.
+/// Cordn-specific commands dispatched from the application layer.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StaircaseCommand {
+pub enum CordnCommand {
     CreateGroup {
         name: String,
         description: String,
@@ -331,7 +331,7 @@ pub enum StaircaseCommand {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StaircaseCoordinator {
+pub struct CordnCoordinator {
     pub pubkey: String,
     pub npub: String,
     pub label: String,
@@ -344,7 +344,7 @@ pub struct StaircaseCoordinator {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StaircaseWelcome {
+pub struct CordnWelcome {
     pub kp_ref: String,
     pub coordinator: String,
     pub group_id: Option<String>,
@@ -355,7 +355,7 @@ pub struct StaircaseWelcome {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StaircaseJoinRequest {
+pub struct CordnJoinRequest {
     pub gid: String,
     pub group_name: String,
     pub requester_pk: String,
@@ -365,19 +365,19 @@ pub struct StaircaseJoinRequest {
     pub at_ms: i64,
 }
 
-/// Non-sensitive Staircase account & inbox state synchronized to `AppState`.
+/// Non-sensitive Cordn account & inbox state synchronized to `AppState`.
 /// It is cloned on every publish and prints with `Debug`, so the secret key
 /// a backup's contents and the device pairing URI never go in it: see
 /// [`Event::SecretKey`], [`Event::BackupExported`] and [`Event::PairingUri`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StaircaseSnapshot {
+pub struct CordnSnapshot {
     pub pubkey_hex: String,
     pub npub: String,
     /// `true` when signing is delegated to an external NIP-46 bunker signer.
     pub is_remote_signer: bool,
     pub nip46_relays: Vec<String>,
     pub default_group_link: String,
-    pub coordinators: Vec<StaircaseCoordinator>,
+    pub coordinators: Vec<CordnCoordinator>,
     pub discovery_relays: Vec<String>,
     pub search_relays: Vec<String>,
     pub blossom_servers: Vec<String>,
@@ -386,8 +386,8 @@ pub struct StaircaseSnapshot {
     pub admin_rooms: HashSet<String>,
     pub room_descriptions: HashMap<String, String>,
     pub contacts: Vec<Contact>,
-    pub welcomes: Vec<StaircaseWelcome>,
-    pub join_requests: Vec<StaircaseJoinRequest>,
+    pub welcomes: Vec<CordnWelcome>,
+    pub join_requests: Vec<CordnJoinRequest>,
     pub answered_join_requests: usize,
     pub group_links: HashMap<String, String>,
     pub folders: FolderDoc,
@@ -405,11 +405,11 @@ pub struct StaircaseSnapshot {
 }
 
 pub fn room_id(group_id_hex: &str) -> String {
-    format!("{STAIRCASE_PREFIX}{group_id_hex}")
+    format!("{CORDN_PREFIX}{group_id_hex}")
 }
 
 pub fn parse_room(room: &str) -> Option<&str> {
-    room.strip_prefix(STAIRCASE_PREFIX).filter(|rest| {
+    room.strip_prefix(CORDN_PREFIX).filter(|rest| {
         !rest.is_empty()
             && !rest.starts_with("coord:")
             && !rest.starts_with("server:")
@@ -470,12 +470,12 @@ pub fn data_dir(root: &Path) -> PathBuf {
     root.join("staircase")
 }
 
-/// Returns whether a Staircase identity exists on disk under `root`.
+/// Returns whether a Cordn identity exists on disk under `root`.
 pub fn can_restore(root: &Path) -> bool {
-    umbra_staircase::can_restore(&data_dir(root))
+    umbra_cordn::can_restore(&data_dir(root))
 }
 
-/// Open or sign into the Staircase runtime for `start`.
+/// Open or sign into the Cordn runtime for `start`.
 pub(crate) async fn open(
     root: &Path,
     start: &Start,
@@ -489,23 +489,23 @@ pub(crate) async fn open(
     });
     match start {
         Start::Restore => AccountRuntime::open_existing_async(dir, transport, Some(auth_cb)).await,
-        Start::Staircase(StaircaseStart::LoginSecret { secret }) => {
+        Start::Cordn(CordnStart::LoginSecret { secret }) => {
             AccountRuntime::login_secret(dir, secret, transport)
         }
-        Start::Staircase(StaircaseStart::LoginNip46 { input }) => {
+        Start::Cordn(CordnStart::LoginNip46 { input }) => {
             AccountRuntime::login_nip46_bunker(dir, input, transport, Some(auth_cb)).await
         }
-        Start::Staircase(StaircaseStart::LoginNip46Session { session }) => {
+        Start::Cordn(CordnStart::LoginNip46Session { session }) => {
             let client = Nip46Client::from_saved(session.clone(), Some(auth_cb))
                 .await
                 .map_err(|e| RuntimeError::Key(e.to_string()))?;
             AccountRuntime::login_nip46_client(dir, client, transport)
         }
-        Start::Staircase(StaircaseStart::CreateIdentity { display_name }) => {
+        Start::Cordn(CordnStart::CreateIdentity { display_name }) => {
             let trimmed = display_name.trim();
             AccountRuntime::create_identity(dir, (!trimmed.is_empty()).then_some(trimmed), transport)
         }
-        Start::Staircase(StaircaseStart::RestoreBackup {
+        Start::Cordn(CordnStart::RestoreBackup {
             backup_json,
             passphrase,
             secret_override,
@@ -517,7 +517,7 @@ pub(crate) async fn open(
             transport,
         ),
         Start::Login { .. } => Err(RuntimeError::Invalid(
-            "Sign in with a Staircase secret key, create a new identity, or restore a backup."
+            "Sign in with a Nostr secret key, create a new identity, or restore a backup."
                 .into(),
         )),
     }
@@ -564,7 +564,7 @@ pub(crate) enum Done {
         path: PathBuf,
     },
     BackupImported {
-        result: Result<umbra_staircase::store::BackupMergeStats, String>,
+        result: Result<umbra_cordn::store::BackupMergeStats, String>,
     },
     PinsLoaded {
         room: String,
@@ -586,8 +586,8 @@ pub(crate) enum Done {
     OperationNotice(Option<String>),
 }
 
-/// Active Staircase chat backend inside Umbra's chat actor.
-pub(crate) struct Staircase {
+/// Active Cordn chat backend inside Umbra's chat actor.
+pub(crate) struct Cordn {
     runtime: Arc<AccountRuntime>,
     runtime_events: broadcast::Receiver<RuntimeEvent>,
     done_tx: UnboundedSender<Done>,
@@ -605,13 +605,13 @@ pub(crate) struct Staircase {
     custom_emoji_bytes: Arc<std::sync::Mutex<HashMap<String, (String, Vec<u8>)>>>,
     emoji_inflight: HashSet<String>,
     tasks: JoinSet<()>,
-    /// The video playing in the open room, if any; see [`StaircaseVideo`].
-    video: Option<StaircaseVideo>,
+    /// The video playing in the open room, if any; see [`CordnVideo`].
+    video: Option<CordnVideo>,
     /// How loud videos play, and whether muted, kept from one video to the next.
     video_sound: (f32, bool),
 }
 
-impl Staircase {
+impl Cordn {
     fn ensure_coordinator_watches(&mut self) {
         let Ok(coords) = self.runtime.store_coordinators() else {
             return;
@@ -646,7 +646,7 @@ impl Staircase {
         let _ = events.send(Event::Connected {
             user: runtime.npub(),
             trusted: true,
-            storage: "Staircase key and SQLite state are encrypted on this device.",
+            storage: "The Nostr key and SQLite state are encrypted on this device.",
         });
         let _ = events.send(Event::Sync(true));
 
@@ -1243,9 +1243,9 @@ fn message_target(msg: &MessageRecord) -> MessageTarget {
     }
 }
 
-fn coordinator_summary(c: &CoordinatorRecord) -> StaircaseCoordinator {
+fn coordinator_summary(c: &CoordinatorRecord) -> CordnCoordinator {
     let lbl = c.label.trim();
-    StaircaseCoordinator {
+    CordnCoordinator {
         pubkey: c.pubkey.clone(),
         npub: encode_npub(&c.pubkey).unwrap_or_else(|| c.pubkey.clone()),
         label: c.label.clone(),
@@ -1265,9 +1265,9 @@ fn coordinator_summary(c: &CoordinatorRecord) -> StaircaseCoordinator {
 fn welcome_summary(
     w: &WelcomeRecord,
     profiles: &HashMap<String, ProfileRecord>,
-) -> StaircaseWelcome {
+) -> CordnWelcome {
     let inviter_pk = w.sender_pk.clone().unwrap_or_default();
-    StaircaseWelcome {
+    CordnWelcome {
         kp_ref: w.kp_ref.clone(),
         coordinator: w.coordinator.clone(),
         group_id: w.gid.clone(),
@@ -1290,8 +1290,8 @@ fn join_request_summary(
     r: &JoinRequestRecord,
     group_names: &HashMap<String, String>,
     profiles: &HashMap<String, ProfileRecord>,
-) -> StaircaseJoinRequest {
-    StaircaseJoinRequest {
+) -> CordnJoinRequest {
+    CordnJoinRequest {
         gid: r.gid.clone(),
         group_name: group_names
             .get(&r.gid)
@@ -1360,7 +1360,7 @@ fn attachment_failure_message(filename: &str, bytes: u64, detail: &str) -> Strin
     let size = crate::chat::file_size(bytes);
     if detail.contains("will not take a file this big") {
         let hint = "Settings can point Umbra at a server that takes bigger files.";
-        if let Some(limit) = umbra_staircase::blossom::BlossomClient::advertised_size_limit(detail)
+        if let Some(limit) = umbra_cordn::blossom::BlossomClient::advertised_size_limit(detail)
         {
             return format!(
                 "{filename} is {size}, over the {} the media servers here take. {hint}",
@@ -1467,7 +1467,7 @@ mod attachment_failure_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use umbra_staircase::codec::envelope::Envelope;
+    use umbra_cordn::codec::envelope::Envelope;
 
     #[test]
     fn nip64_chess_kind_and_envelope_roundtrip() {

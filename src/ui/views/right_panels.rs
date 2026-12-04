@@ -16,7 +16,7 @@ use kit::ui::{
 use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
 use umbra_core::{
     application::Action,
-    chat::{self, ChatMember, Role, StaircaseCommand},
+    chat::{self, ChatMember, Role, CordnCommand},
 };
 
 use crate::ui::{
@@ -55,7 +55,7 @@ pub fn render_right_panels(
         let admin_rooms = s
             .app
             .state
-            .staircase
+            .cordn
             .as_ref()
             .map(|sc| sc.admin_rooms.clone())
             .unwrap_or_default();
@@ -618,7 +618,7 @@ pub fn render_right_panels(
             .clone()
             .unwrap_or_else(|| dm_room.id.clone());
         let is_self_dm =
-            target_id.is_empty() || store.read(cx).app.state.is_staircase_self(&target_id);
+            target_id.is_empty() || store.read(cx).app.state.is_cordn_self(&target_id);
         let dm_rid_call = dm_room.id.clone();
         let st_dm_call = store.clone();
         let handle_copy = handle.clone();
@@ -865,8 +865,8 @@ fn render_member_row(
                 .icon(Lucide::MessageSquare)
                 .on_click(move |_, cx| {
                     st_dm.update(cx, |s, cx| {
-                        s.staircase_cmd(
-                            StaircaseCommand::StartDm {
+                        s.cordn_cmd(
+                            CordnCommand::StartDm {
                                 target: uid_dm.clone(),
                                 coordinator: None,
                             },
@@ -881,15 +881,15 @@ fn render_member_row(
                 .on_click(move |_, cx| copy_with_toast("user pubkey", uid_copy.clone(), cx)),
         );
 
-    if is_room_admin && !store.read(cx).app.state.is_staircase_self(&member.id) {
+    if is_room_admin && !store.read(cx).app.state.is_cordn_self(&member.id) {
         ctx = ctx.separator().item(
             DropdownMenuItem::new("Remove from Group")
                 .icon(Lucide::Trash2)
                 .destructive(true)
                 .on_click(move |_, cx| {
                     st_kick.update(cx, |s, cx| {
-                        s.staircase_cmd(
-                            StaircaseCommand::RemoveMember {
+                        s.cordn_cmd(
+                            CordnCommand::RemoveMember {
                                 room: rid_kick.clone(),
                                 member: uid_kick.clone(),
                             },

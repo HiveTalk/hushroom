@@ -4,10 +4,10 @@ Umbra's Cargo workspace has six library members plus the root `umbra`
 executable, all in one process. The root `umbra` package is the GPUI desktop
 shell and the command-line entry point.
 [`crates/umbra-core`](../crates/umbra-core) holds application behavior and the
-native Staircase, Matrix and Discord backends.
+native Cordn, Matrix and Discord backends.
 [`crates/umbra-discord`](../crates/umbra-discord) holds the Discord protocol:
-login, the gateway, the HTTP API and voice. [`crates/umbra-staircase`](../crates/umbra-staircase)
-is the Staircase (Cordn) protocol: Nostr keys and relays, MLS `0x0001` groups,
+login, the gateway, the HTTP API and voice. [`crates/umbra-cordn`](../crates/umbra-cordn)
+is the Cordn protocol: Nostr keys and relays, MLS `0x0001` groups,
 ContextVM RPC, Blossom media and call announcements.
 [`crates/chess-core`](../crates/chess-core) is the in-room chess engine —
 rules, session state, NIP-64 PGN and an Alpha-Beta bot — and
@@ -20,12 +20,12 @@ flowchart LR
     UI[GPUI views and Anthos Kit widgets] -->|Actions| App[Application model]
     App -->|State| UI
     App -->|Effects| Store[UmbraStore event loop]
-    Store -->|Commands| Backend[Staircase, Matrix, Discord and voice backends]
+    Store -->|Commands| Backend[Cordn, Matrix, Discord and voice backends]
     Backend -->|Events| Store
     Store -->|Apply events| App
 ```
 
-The default build is `desktop` + `staircase`. `matrix` and `discord` are
+The default build is `desktop` + `cordn`. `matrix` and `discord` are
 optional cargo features on the root package and on `umbra-core`; a build
 without `desktop` is the headless backend — the `umbra session` commands are
 Matrix-only, and `umbra --smoke-test` checks whichever features a build has.
@@ -58,15 +58,15 @@ platform integration, `protocol.rs` handles `umbra:`/`yapfast:`/`nostr:`/
 `update/` the minisign-verified self-updater, `build_info.rs` the version
 stamp.
 
-The Staircase backend is `crates/umbra-core/src/staircase_chat.rs` and
-`staircase_voice.rs`, bridging `umbra_staircase::runtime::AccountRuntime` into
+The Cordn backend is `crates/umbra-core/src/cordn_chat.rs` and
+`cordn_voice.rs`, bridging `umbra_cordn::runtime::AccountRuntime` into
 `chat`'s `Event`/`Command` with `staircase:<group_id>` room ids,
 `staircase:coord:<coordinator_pubkey>` server ids and `s:<rumor_id>` item ids.
-`staircase_chat.rs` holds the adapter's types and its event loop; its work is
-in `staircase_chat/` by area: `commands` (the shared `Command`s),
+`cordn_chat.rs` holds the adapter's types and its event loop; its work is
+in `cordn_chat/` by area: `commands` (the shared `Command`s),
 `account_commands` (the ones only this network has), `snapshot`, `rooms`,
 `timeline`, `expressions` and `video`.
-`crates/umbra-staircase` itself is organized by protocol layer:
+`crates/umbra-cordn` itself is organized by protocol layer:
 `nostr/` (keys, Schnorr, NIP-44, NIP-19/42, relays, profiles), `mls/` (the
 `0x0001` Cordn group, mls-quartz compatible), `contextvm/` (RPC client,
 coordinator, CEP-22/41 contracts, giftwrap), `codec/` (sealed envelopes,
@@ -154,7 +154,7 @@ message and its newest. `Command::Present` shows the newest again.
 
 Each `ChatRoom` carries its `network` and its `capabilities`, which its
 backend sets ([`network.rs`](../crates/umbra-core/src/network.rs)). The
-`Network` enum — `Staircase`, `Matrix`, `Discord` — is read from the room or
+`Network` enum — `Cordn`, `Matrix`, `Discord` — is read from the room or
 server id's prefix (`staircase:`, the Discord prefix, otherwise Matrix), so
 the application and UI ask a room for these rather than reading its id.
 What a room can do is a capability, not a question about its network: for
@@ -185,8 +185,8 @@ A visible change usually touches each of these steps:
    module for its area in `crates/umbra-core/src/application/`.
 5. **Backend.** An `Effect::Backend(Command)` goes through `Backend::send` to
    the chat actor in `crates/umbra-core/src/chat.rs`, which routes it to the
-   network its room id names, or to voice. Staircase lives in
-   `staircase_chat.rs`/`staircase_voice.rs`; Discord in `discord.rs`,
+   network its room id names, or to voice. Cordn lives in
+   `cordn_chat.rs`/`cordn_voice.rs`; Discord in `discord.rs`,
    `discord_text/`, `discord_voice/`, `discord_audio.rs` and `discord_link.rs`;
    Matrix in `matrix_chat.rs` and `matrix_voice.rs`. The Discord protocol
    itself is in `crates/umbra-discord`, and `src/event.rs` there names the

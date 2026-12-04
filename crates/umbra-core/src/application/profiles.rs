@@ -8,20 +8,20 @@ impl Application {
     pub(super) fn show_profile(&mut self, user: String, large: bool) -> Vec<Effect> {
         let (Some(room), Some(member)) = (self.state.selected_room(), self.state.person(&user))
         else {
-            #[cfg(feature = "staircase")]
-            if let Some(sc) = &self.state.staircase {
-                let target_pk = crate::staircase_chat::parse_user_target(&user)
+            #[cfg(feature = "cordn")]
+            if let Some(sc) = &self.state.cordn {
+                let target_pk = crate::cordn_chat::parse_user_target(&user)
                     .map(|(pk, _)| pk)
                     .unwrap_or_else(|| user.clone());
                 let known = sc
                     .contacts
                     .iter()
                     .find(|c| c.id.eq_ignore_ascii_case(&target_pk));
-                if known.is_some() || crate::staircase_chat::is_user_target(&user) {
+                if known.is_some() || crate::cordn_chat::is_user_target(&user) {
                     let npub = known
                         .map(|c| c.detail.clone())
                         .or_else(|| {
-                            crate::staircase_chat::user_mention_uri(&target_pk, None)
+                            crate::cordn_chat::user_mention_uri(&target_pk, None)
                                 .strip_prefix("nostr:")
                                 .map(str::to_owned)
                         })
@@ -69,7 +69,7 @@ impl Application {
             // A Discord username comes with the profile.
             handle: if discord {
                 String::new()
-            } else if room.network == Network::Staircase {
+            } else if room.network == Network::Cordn {
                 member.username.clone().unwrap_or_else(|| member.id.clone())
             } else {
                 member.id.clone()

@@ -78,7 +78,7 @@ pub enum ChannelAsk {
     Create {
         parent: Option<String>,
     },
-    /// Edit an existing Staircase group's name and description.
+    /// Edit an existing Cordn group's name and description.
     Edit(String),
     /// Make a copy of this channel.
     Duplicate(String),
@@ -149,8 +149,8 @@ impl Application {
     /// What a Discord server's header opens: the choices of its menu that
     /// Discord's dropdown lists, in that order, so the two agree.
     pub fn header_choices(&self, server: &str) -> Vec<MenuChoice> {
-        #[cfg(feature = "staircase")]
-        if crate::staircase_chat::parse_server(server).is_some() {
+        #[cfg(feature = "cordn")]
+        if crate::cordn_chat::parse_server(server).is_some() {
             let offered = self.menu_choices(server);
             return [
                 MenuChoice::CreateChannel,
@@ -278,10 +278,10 @@ impl Application {
         dialog.leaving = true;
         dialog.error = None;
         let place = dialog.place.clone();
-        #[cfg(feature = "staircase")]
-        if Network::of(&place) == Network::Staircase {
-            return vec![Effect::Backend(Command::Staircase(
-                crate::chat::StaircaseCommand::LeaveGroup { room: place },
+        #[cfg(feature = "cordn")]
+        if Network::of(&place) == Network::Cordn {
+            return vec![Effect::Backend(Command::Cordn(
+                crate::chat::CordnCommand::LeaveGroup { room: place },
             ))];
         }
         let command = if dialog.group {
@@ -633,8 +633,8 @@ impl Application {
     /// server the open channel, else the first in Discord's order, as
     /// Discord's client picks; each only if this account may invite there.
     pub fn invite_channel(&self, place: &str) -> Option<String> {
-        #[cfg(feature = "staircase")]
-        if crate::staircase_chat::parse_room(place).is_some() {
+        #[cfg(feature = "cordn")]
+        if crate::cordn_chat::parse_room(place).is_some() {
             return Some(place.to_owned());
         }
         let invitable = |room: &str| {
@@ -702,10 +702,10 @@ impl Application {
         invite.max_uses = max_uses;
         invite.making = true;
         invite.error = None;
-        #[cfg(feature = "staircase")]
-        if crate::staircase_chat::parse_room(&invite.room).is_some() {
-            return vec![Effect::Backend(Command::Staircase(
-                crate::chat::StaircaseCommand::ShareInviteLink {
+        #[cfg(feature = "cordn")]
+        if crate::cordn_chat::parse_room(&invite.room).is_some() {
+            return vec![Effect::Backend(Command::Cordn(
+                crate::chat::CordnCommand::ShareInviteLink {
                     room: invite.room.clone(),
                     web_link: true,
                 },
@@ -911,16 +911,16 @@ impl Application {
                 .map(|room| room.id.clone())
                 .collect();
         }
-        #[cfg(feature = "staircase")]
-        if let Some(fid) = crate::staircase_chat::parse_folder(id)
-            && let Some(ref snap) = self.state.staircase
+        #[cfg(feature = "cordn")]
+        if let Some(fid) = crate::cordn_chat::parse_folder(id)
+            && let Some(ref snap) = self.state.cordn
         {
             return self
                 .state
                 .rooms
                 .iter()
                 .filter(|room| {
-                    crate::staircase_chat::parse_room(&room.id)
+                    crate::cordn_chat::parse_room(&room.id)
                         .is_some_and(|gid| snap.folders.folder_of(gid) == Some(fid))
                         && rooms::unread(room)
                 })
@@ -962,12 +962,12 @@ impl Application {
                 })
                 .collect();
         }
-        #[cfg(feature = "staircase")]
-        if crate::staircase_chat::parse_server(server).is_some() {
+        #[cfg(feature = "cordn")]
+        if crate::cordn_chat::parse_server(server).is_some() {
             let Some(known) = self.state.servers.iter().find(|known| known.id == server) else {
                 return vec![];
             };
-            if let Some(ref snap) = self.state.staircase {
+            if let Some(ref snap) = self.state.cordn {
                 let live = snap.folders.live_folders();
                 if !live.is_empty() {
                     let mut listed = Vec::with_capacity(live.len());
@@ -976,10 +976,10 @@ impl Application {
                             c.folder_id.value.as_deref() == Some(folder.id.as_str())
                                 && known
                                     .channels
-                                    .contains(&crate::staircase_chat::room_id(&c.gid))
+                                    .contains(&crate::cordn_chat::room_id(&c.gid))
                         });
                         listed.push(ListedCategory {
-                            id: crate::staircase_chat::folder_room_id(&folder.id),
+                            id: crate::cordn_chat::folder_room_id(&folder.id),
                             name: folder.name.value.clone(),
                             empty: !has_channel,
                         });
@@ -1058,27 +1058,27 @@ impl Application {
             ChannelAsk::Delete(room) => (room.clone(), MenuChoice::DeleteChannel),
             ChannelAsk::Create { .. } => return vec![],
         };
-        let staircase_folder = {
-            #[cfg(feature = "staircase")]
+        let cordn_folder = {
+            #[cfg(feature = "cordn")]
             {
-                crate::staircase_chat::parse_folder(&room).is_some()
+                crate::cordn_chat::parse_folder(&room).is_some()
                     && matches!(&ask, ChannelAsk::Edit(_) | ChannelAsk::Delete(_))
             }
-            #[cfg(not(feature = "staircase"))]
+            #[cfg(not(feature = "cordn"))]
             {
                 false
             }
         };
-        if !staircase_folder && !self.menu_choices(&room).contains(&choice) {
+        if !cordn_folder && !self.menu_choices(&room).contains(&choice) {
             return vec![];
         }
         let kind = self.channel_kind(&room);
         let name = self.channel_title(&room);
-        #[cfg(feature = "staircase")]
-        let topic = if matches!(ask, ChannelAsk::Edit(_)) && Network::of(&room) == Network::Staircase
+        #[cfg(feature = "cordn")]
+        let topic = if matches!(ask, ChannelAsk::Edit(_)) && Network::of(&room) == Network::Cordn
         {
             self.state
-                .staircase
+                .cordn
                 .as_ref()
                 .and_then(|s| s.room_descriptions.get(&room))
                 .cloned()
@@ -1086,7 +1086,7 @@ impl Application {
         } else {
             String::new()
         };
-        #[cfg(not(feature = "staircase"))]
+        #[cfg(not(feature = "cordn"))]
         let topic = String::new();
         let settings = ChannelSettings {
             name: if matches!(ask, ChannelAsk::Delete(_)) {
@@ -1101,22 +1101,22 @@ impl Application {
         vec![]
     }
 
-    /// The server id of the Discord server or Staircase coordinator a place names.
+    /// The server id of the Discord server or Cordn coordinator a place names.
     fn server_of(&self, room: &str) -> Option<String> {
-        #[cfg(feature = "staircase")]
+        #[cfg(feature = "cordn")]
         {
-            if crate::staircase_chat::parse_server(room).is_some() {
+            if crate::cordn_chat::parse_server(room).is_some() {
                 return Some(room.to_owned());
             }
-            if crate::staircase_chat::parse_folder(room).is_some() {
+            if crate::cordn_chat::parse_folder(room).is_some() {
                 return self
                     .state
                     .servers
                     .iter()
-                    .find(|server| crate::staircase_chat::parse_server(&server.id).is_some())
+                    .find(|server| crate::cordn_chat::parse_server(&server.id).is_some())
                     .map(|server| server.id.clone());
             }
-            if crate::staircase_chat::parse_room(room).is_some() {
+            if crate::cordn_chat::parse_room(room).is_some() {
                 return self
                     .state
                     .servers
@@ -1183,12 +1183,12 @@ impl Application {
             }
             _ => dialog.kind,
         };
-        let is_staircase = Network::of(&dialog.server) == Network::Staircase
-            || matches!(&dialog.ask, ChannelAsk::Edit(r) if Network::of(r) == Network::Staircase);
+        let is_cordn = Network::of(&dialog.server) == Network::Cordn
+            || matches!(&dialog.ask, ChannelAsk::Edit(r) if Network::of(r) == Network::Cordn);
         let mut settings = settings;
         settings.name = settings.name.trim().to_owned();
         // Discord's text channel names are lower case, with dashes for spaces.
-        if kind == ChannelKind::Text && !is_staircase {
+        if kind == ChannelKind::Text && !is_cordn {
             settings.name = settings
                 .name
                 .to_lowercase()
@@ -1209,7 +1209,7 @@ impl Application {
             Some(format!(
                 "Topics can be up to {CHANNEL_TOPIC_LIMIT} characters."
             ))
-        } else if !is_staircase && !SLOWMODES.contains(&settings.slowmode) {
+        } else if !is_cordn && !SLOWMODES.contains(&settings.slowmode) {
             Some("Pick one of the slowmodes.".to_owned())
         } else {
             None
@@ -1221,24 +1221,24 @@ impl Application {
         dialog.saving = true;
         dialog.error = None;
         dialog.kind = kind;
-        #[cfg(feature = "staircase")]
-        if is_staircase {
+        #[cfg(feature = "cordn")]
+        if is_cordn {
             let is_cat = kind == ChannelKind::Category
                 || matches!(
                     &dialog.ask,
                     ChannelAsk::Edit(r) | ChannelAsk::Delete(r)
-                        if crate::staircase_chat::parse_folder(r).is_some()
+                        if crate::cordn_chat::parse_folder(r).is_some()
                 );
             if is_cat {
                 let folders = self
                     .state
-                    .staircase
+                    .cordn
                     .as_ref()
                     .map(|s| s.folders.clone())
                     .unwrap_or_default();
                 let by = self
                     .state
-                    .staircase
+                    .cordn
                     .as_ref()
                     .map(|s| {
                         let pk = s.pubkey_hex.as_str();
@@ -1258,14 +1258,14 @@ impl Application {
                         }
                     }
                     ChannelAsk::Edit(room) => {
-                        if let Some(fid) = crate::staircase_chat::parse_folder(&room) {
+                        if let Some(fid) = crate::cordn_chat::parse_folder(&room) {
                             folders.rename(fid, &settings.name, now_s, &by)
                         } else {
                             folders
                         }
                     }
                     ChannelAsk::Delete(room) => {
-                        if let Some(fid) = crate::staircase_chat::parse_folder(&room) {
+                        if let Some(fid) = crate::cordn_chat::parse_folder(&room) {
                             folders.delete_folder(fid, now_s, &by)
                         } else {
                             folders
@@ -1274,28 +1274,28 @@ impl Application {
                     ChannelAsk::Duplicate(_) => return vec![],
                 };
                 self.state.channel_dialog = None;
-                return vec![Effect::Backend(Command::Staircase(
-                    crate::chat::StaircaseCommand::SaveFolders {
+                return vec![Effect::Backend(Command::Cordn(
+                    crate::chat::CordnCommand::SaveFolders {
                         folders: next_folders,
                     },
                 ))];
             }
             let command = match dialog.ask.clone() {
-                ChannelAsk::Create { .. } => crate::chat::StaircaseCommand::CreateGroup {
+                ChannelAsk::Create { .. } => crate::chat::CordnCommand::CreateGroup {
                     name: settings.name,
                     description: settings.topic,
-                    coordinator: crate::staircase_chat::parse_server(&dialog.server)
+                    coordinator: crate::cordn_chat::parse_server(&dialog.server)
                         .map(str::to_owned),
                     voice: kind == chat::ChannelKind::Voice,
                 },
-                ChannelAsk::Edit(room) => crate::chat::StaircaseCommand::UpdateGroupMetadata {
+                ChannelAsk::Edit(room) => crate::chat::CordnCommand::UpdateGroupMetadata {
                     room,
                     name: Some(settings.name),
                     description: Some(settings.topic),
                 },
                 ChannelAsk::Duplicate(_) | ChannelAsk::Delete(_) => return vec![],
             };
-            return vec![Effect::Backend(Command::Staircase(command))];
+            return vec![Effect::Backend(Command::Cordn(command))];
         }
         let command = match dialog.ask.clone() {
             ChannelAsk::Create { parent } => DiscordCommand::CreateChannel {
@@ -1341,10 +1341,10 @@ impl Application {
             }
             return;
         }
-        #[cfg(feature = "staircase")]
-        if self.state.staircase.is_some() {
+        #[cfg(feature = "cordn")]
+        if self.state.cordn.is_some() {
             match result {
-                Ok(Some(made)) if Network::of(&made) == Network::Staircase => {
+                Ok(Some(made)) if Network::of(&made) == Network::Cordn => {
                     self.state.join = None;
                     self.pending_open = Some(made);
                 }

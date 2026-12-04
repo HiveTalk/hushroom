@@ -190,7 +190,7 @@ impl SettingsSection {
 
     pub fn category(self) -> &'static str {
         match self {
-            Self::Account | Self::Coordinators | Self::Relays => "USER & STAIRCASE",
+            Self::Account | Self::Coordinators | Self::Relays => "USER & CORDN",
             Self::Voice | Self::Appearance | Self::Messages | Self::Notifications | Self::Sounds | Self::Keybinds => {
                 "APP SETTINGS"
             }
@@ -217,7 +217,7 @@ impl SettingsSection {
 
     pub fn scope_badge(self) -> &'static str {
         match self {
-            Self::Account | Self::Coordinators | Self::Relays => "Staircase · MLS",
+            Self::Account | Self::Coordinators | Self::Relays => "Cordn · MLS",
             Self::Voice => "Audio & Video",
             Self::Appearance => "Theme Studio",
             Self::Messages | Self::Notifications | Self::Sounds | Self::Keybinds => "Workspace",
@@ -449,7 +449,7 @@ pub struct UmbraStore {
     // Update state (Settings -> About)
     pub updates: UpdateState,
 
-    // Transient Staircase & UI flow state
+    // Transient Cordn & UI flow state
     pub pending_link: Option<String>,
     pub pending_invite_copy: Option<String>,
     pub sidebar_open: bool,
@@ -1242,19 +1242,19 @@ impl UmbraStore {
         self.dispatch(Action::SetDraft(next), cx);
     }
 
-    #[cfg(feature = "staircase")]
-    pub fn staircase_cmd(&mut self, cmd: chat::StaircaseCommand, cx: &mut Context<Self>) {
-        self.dispatch(Action::Staircase(cmd), cx);
+    #[cfg(feature = "cordn")]
+    pub fn cordn_cmd(&mut self, cmd: chat::CordnCommand, cx: &mut Context<Self>) {
+        self.dispatch(Action::Cordn(cmd), cx);
     }
 
-    #[cfg(feature = "staircase")]
+    #[cfg(feature = "cordn")]
     pub fn stop_nostrconnect_qr(&mut self) {
         self._nip46_qr_task = None;
         self.nip46_connect_uri = None;
         self.nip46_connect_status = None;
     }
 
-    #[cfg(feature = "staircase")]
+    #[cfg(feature = "cordn")]
     pub fn start_nostrconnect_qr(&mut self, cx: &mut Context<Self>) {
         self.stop_nostrconnect_qr();
         let pending = chat::new_nostr_connect();
@@ -1282,7 +1282,7 @@ impl UmbraStore {
                             st.nip46_connect_status =
                                 Some("Remote signer connected — opening workspace...".into());
                             st.dispatch(
-                                Action::StaircaseStart(chat::StaircaseStart::LoginNip46Session {
+                                Action::CordnStart(chat::CordnStart::LoginNip46Session {
                                     session,
                                 }),
                                 cx,
@@ -1355,7 +1355,7 @@ impl UmbraStore {
 
     fn start_backend(&mut self, start: chat::Start, cx: &mut Context<Self>) {
         self.sign_in_error = None;
-        #[cfg(feature = "staircase")]
+        #[cfg(feature = "cordn")]
         self.stop_nostrconnect_qr();
         let (backend, mut rx) = Backend::start(self.runtime.clone(), self.root.clone(), start);
         self.backend = Some(backend);
@@ -1465,7 +1465,7 @@ impl UmbraStore {
                                 Event::RoomError { message, .. } => {
                                     toast_error("Chat error", Some(message.clone()), cx);
                                 }
-                                #[cfg(feature = "staircase")]
+                                #[cfg(feature = "cordn")]
                                 Event::ChessNip64Received {
                                     room,
                                     item,
@@ -1665,9 +1665,9 @@ impl UmbraStore {
             _ => {}
         }
 
-        // Populate Staircase profile editor inputs once snapshot arrives if empty
-        #[cfg(feature = "staircase")]
-        if let Some(ref snap) = self.app.state.staircase {
+        // Populate Cordn profile editor inputs once snapshot arrives if empty
+        #[cfg(feature = "cordn")]
+        if let Some(ref snap) = self.app.state.cordn {
             if self.profile_display_input.read(cx).content.is_empty()
                 && !snap.own_display_name.is_empty()
             {
@@ -1734,7 +1734,7 @@ impl UmbraStore {
         }
     }
 
-    pub fn copy_staircase_invite(
+    pub fn copy_cordn_invite(
         &mut self,
         room: String,
         web_link: bool,
@@ -1743,25 +1743,25 @@ impl UmbraStore {
         if self.backend.is_none() {
             toast_error(
                 "Not connected",
-                Some("Sign in to generate a Staircase invite link"),
+                Some("Sign in to generate an invite link"),
                 cx,
             );
             return;
         }
-        #[cfg(feature = "staircase")]
+        #[cfg(feature = "cordn")]
         {
             self.pending_invite_copy = Some(room.clone());
-            self.staircase_cmd(
-                chat::StaircaseCommand::ShareInviteLink { room, web_link },
+            self.cordn_cmd(
+                chat::CordnCommand::ShareInviteLink { room, web_link },
                 cx,
             );
         }
-        #[cfg(not(feature = "staircase"))]
+        #[cfg(not(feature = "cordn"))]
         let _ = (room, web_link);
     }
 
-    pub fn open_staircase_link(&mut self, raw: &str, cx: &mut Context<Self>) -> bool {
-        #[cfg(feature = "staircase")]
+    pub fn open_cordn_link(&mut self, raw: &str, cx: &mut Context<Self>) -> bool {
+        #[cfg(feature = "cordn")]
         {
             use umbra_core::cordn::links::{self, CordnLink};
 
@@ -1777,15 +1777,15 @@ impl UmbraStore {
                         self.dispatch(Action::Open(rid), cx);
                         toast_info("Opened group", None::<&str>, cx);
                     } else {
-                        self.staircase_cmd(
-                            chat::StaircaseCommand::JoinByLink {
+                        self.cordn_cmd(
+                            chat::CordnCommand::JoinByLink {
                                 link: trimmed.to_owned(),
                             },
                             cx,
                         );
                         toast_info(
                             "Join request sent",
-                            Some("Waiting for group admin approval in Staircase"),
+                            Some("Waiting for group admin approval"),
                             cx,
                         );
                     }
@@ -1798,8 +1798,8 @@ impl UmbraStore {
                     is_default,
                     ..
                 }) => {
-                    self.staircase_cmd(
-                        chat::StaircaseCommand::AddCoordinator {
+                    self.cordn_cmd(
+                        chat::CordnCommand::AddCoordinator {
                             pubkey: pubkey.clone(),
                             label: label.unwrap_or_default(),
                             relays,
@@ -1817,14 +1817,14 @@ impl UmbraStore {
                     ..
                 }) => {
                     let coord_pk = if let Some(coord) = coordinator {
-                        let already_known = self.app.state.staircase.as_ref().is_some_and(|s| {
+                        let already_known = self.app.state.cordn.as_ref().is_some_and(|s| {
                             s.coordinators
                                 .iter()
                                 .any(|c| c.pubkey.eq_ignore_ascii_case(&coord.pubkey))
                         });
                         if !already_known {
-                            self.staircase_cmd(
-                                chat::StaircaseCommand::AddCoordinator {
+                            self.cordn_cmd(
+                                chat::CordnCommand::AddCoordinator {
                                     pubkey: coord.pubkey.clone(),
                                     label: String::new(),
                                     relays: coord.relays,
@@ -1837,8 +1837,8 @@ impl UmbraStore {
                     } else {
                         None
                     };
-                    self.staircase_cmd(
-                        chat::StaircaseCommand::StartDm {
+                    self.cordn_cmd(
+                        chat::CordnCommand::StartDm {
                             target: pk,
                             coordinator: coord_pk,
                         },
@@ -1848,8 +1848,8 @@ impl UmbraStore {
                     true
                 }
                 Some(CordnLink::Identity { pubkey, .. }) => {
-                    self.staircase_cmd(
-                        chat::StaircaseCommand::StartDm {
+                    self.cordn_cmd(
+                        chat::CordnCommand::StartDm {
                             target: pubkey,
                             coordinator: None,
                         },
@@ -1861,7 +1861,7 @@ impl UmbraStore {
                 _ => false,
             }
         }
-        #[cfg(not(feature = "staircase"))]
+        #[cfg(not(feature = "cordn"))]
         {
             let _ = (raw, cx);
             false
@@ -1869,7 +1869,7 @@ impl UmbraStore {
     }
 
     pub fn handle_external_link(&mut self, link: &str, cx: &mut Context<Self>) {
-        if self.open_staircase_link(link, cx) {
+        if self.open_cordn_link(link, cx) {
             return;
         }
         browser::open(link);
@@ -2052,18 +2052,18 @@ impl UmbraStore {
         }
     }
 
-    /// Formats elapsed call duration for `room_id` using Staircase `CallAnnouncement::starts_at`,
+    /// Formats elapsed call duration for `room_id` using Cordn `CallAnnouncement::starts_at`,
     /// room `voice_started`, or local `call_connected_at` fallback.
     pub fn room_call_elapsed_text(&self, room_id: &str) -> Option<String> {
         let now_secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        #[cfg(feature = "staircase")]
+        #[cfg(feature = "cordn")]
         if let Some(ann) = self
             .app
             .state
-            .staircase
+            .cordn
             .as_ref()
             .and_then(|sc| sc.active_calls.get(room_id))
             && ann.starts_at > 0
@@ -2095,11 +2095,11 @@ impl UmbraStore {
         if self.call_connected_at.is_some() {
             return true;
         }
-        #[cfg(feature = "staircase")]
+        #[cfg(feature = "cordn")]
         if self
             .app
             .state
-            .staircase
+            .cordn
             .as_ref()
             .is_some_and(|sc| !sc.active_calls.is_empty())
         {
@@ -2194,10 +2194,10 @@ impl UmbraStore {
             let eff = self.app.dispatch(Action::SelectRoom(room_id.to_owned()));
             self.run_effects(eff, cx);
         }
-        #[cfg(feature = "staircase")]
+        #[cfg(feature = "cordn")]
         if self.backend.is_some() && room_id.starts_with("staircase:") {
-            self.staircase_cmd(
-                chat::StaircaseCommand::ShareInviteLink {
+            self.cordn_cmd(
+                chat::CordnCommand::ShareInviteLink {
                     room: room_id.to_owned(),
                     web_link: true,
                 },
@@ -2899,7 +2899,7 @@ impl UmbraStore {
     }
 
     pub fn fetch_author_profile(&mut self, cx: &mut Context<Self>) {
-        #[cfg(feature = "staircase")]
+        #[cfg(feature = "cordn")]
         {
             if self.author_fetching {
                 return;
@@ -2907,7 +2907,7 @@ impl UmbraStore {
             self.author_fetching = true;
             let handle = self
                 .runtime
-                .spawn(umbra_core::staircase_chat::fetch_umbra_author_profile());
+                .spawn(umbra_core::cordn_chat::fetch_umbra_author_profile());
             cx.spawn(async move |this, cx| {
                 let res = handle.await.ok().flatten();
                 let _ = this.update(cx, |store, cx| {
@@ -2985,10 +2985,10 @@ impl UmbraStore {
         cx.notify();
     }
 
-    /// Count of pending Staircase invites + admin join requests shown in Inbox badge.
+    /// Count of pending Cordn invites + admin join requests shown in Inbox badge.
     pub fn pending_invite_count(&self) -> usize {
-        #[cfg(feature = "staircase")]
-        if let Some(ref snap) = self.app.state.staircase {
+        #[cfg(feature = "cordn")]
+        if let Some(ref snap) = self.app.state.cordn {
             return snap.welcomes.len() + snap.join_requests.len();
         }
         0
@@ -3023,21 +3023,21 @@ impl UmbraStore {
     }
 
     /// Opens the Security, MLS Ratchet & Group Invite QR modal for the current room
-    /// or coordinator, ensuring a fresh Staircase share link is generated if needed.
+    /// or coordinator, ensuring a fresh Cordn share link is generated if needed.
     pub fn open_security_modal(&mut self, cx: &mut Context<Self>) {
         self.security_modal_open = true;
-        #[cfg(feature = "staircase")]
+        #[cfg(feature = "cordn")]
         if let Some(sel) = self.app.state.selected.clone() {
             let has_cached = self
                 .app
                 .state
-                .staircase
+                .cordn
                 .as_ref()
                 .and_then(|s| lookup_room_invite_link(s, &sel))
                 .is_some();
             if !has_cached && self.backend.is_some() {
-                self.staircase_cmd(
-                    chat::StaircaseCommand::ShareInviteLink {
+                self.cordn_cmd(
+                    chat::CordnCommand::ShareInviteLink {
                         room: sel,
                         web_link: true,
                     },
@@ -3059,7 +3059,7 @@ impl UmbraStore {
     }
 
     /// Resolves the best avatar URL for `peer_id` across explicit URL, member directory,
-    /// own account metadata, recent messages, Staircase contacts, and DM room metadata.
+    /// own account metadata, recent messages, Cordn contacts, and DM room metadata.
     pub fn resolve_peer_avatar_url(
         state: &umbra_core::application::AppState,
         peer_id: &str,
@@ -3077,12 +3077,12 @@ impl UmbraStore {
                 .account
                 .as_deref()
                 .is_some_and(|id| id.eq_ignore_ascii_case(peer_id));
-            #[cfg(feature = "staircase")]
+            #[cfg(feature = "cordn")]
             let npub_match = state
-                .staircase
+                .cordn
                 .as_ref()
                 .is_some_and(|sc| sc.npub.eq_ignore_ascii_case(peer_id));
-            #[cfg(not(feature = "staircase"))]
+            #[cfg(not(feature = "cordn"))]
             let npub_match = false;
             acc_match || npub_match
         };
@@ -3105,10 +3105,10 @@ impl UmbraStore {
 
         if url.is_none() && is_own {
             url = non_empty(state.account_avatar.as_deref());
-            #[cfg(feature = "staircase")]
+            #[cfg(feature = "cordn")]
             if url.is_none() {
                 url = state
-                    .staircase
+                    .cordn
                     .as_ref()
                     .and_then(|sc| non_empty(sc.own_picture.as_deref()));
             }
@@ -3123,9 +3123,9 @@ impl UmbraStore {
                 .and_then(|msg| non_empty(msg.avatar.as_deref()));
         }
 
-        #[cfg(feature = "staircase")]
+        #[cfg(feature = "cordn")]
         if url.is_none() {
-            url = state.staircase.as_ref().and_then(|sc| {
+            url = state.cordn.as_ref().and_then(|sc| {
                 sc.contacts
                     .iter()
                     .find(|c| c.id.eq_ignore_ascii_case(peer_id))
@@ -3141,7 +3141,7 @@ impl UmbraStore {
     }
 
     /// Resolves a decoded avatar image for `peer_id` across explicit URL, member directory,
-    /// own account metadata, recent messages, Staircase contacts, and DM room metadata.
+    /// own account metadata, recent messages, Cordn contacts, and DM room metadata.
     pub fn resolve_peer_avatar_image(
         &self,
         peer_id: &str,
@@ -3195,15 +3195,15 @@ impl UmbraStore {
         let is_sync_pgn = matches!(outgoing.wire, chess_core::ChessWireMessage::SyncPgn { .. });
         let is_invite = matches!(outgoing.wire, chess_core::ChessWireMessage::Invite { .. });
 
-        #[cfg(feature = "staircase")]
-        if room.starts_with(umbra_core::network::STAIRCASE_PREFIX) {
+        #[cfg(feature = "cordn")]
+        if room.starts_with(umbra_core::network::CORDN_PREFIX) {
             if self.backend.is_none() {
                 return;
             }
             let wire_json = serde_json::to_string(&outgoing.wire).ok();
             let game_id = outgoing.wire.game_id().to_owned();
-            self.staircase_cmd(
-                chat::StaircaseCommand::SendChessNip64 {
+            self.cordn_cmd(
+                chat::CordnCommand::SendChessNip64 {
                     room,
                     pgn: outgoing.pgn,
                     alt: outgoing.alt,
@@ -3394,11 +3394,11 @@ pub fn format_elapsed_seconds(secs: u64) -> String {
     }
 }
 
-/// Looks up the generated invite link for a Staircase room ID (`"staircase:<gid>"`)
-/// or bare `<gid>` in [`chat::StaircaseSnapshot::group_links`].
-#[cfg(feature = "staircase")]
+/// Looks up the generated invite link for a Cordn room ID (`"staircase:<gid>"`)
+/// or bare `<gid>` in [`chat::CordnSnapshot::group_links`].
+#[cfg(feature = "cordn")]
 pub fn lookup_room_invite_link<'a>(
-    snap: &'a chat::StaircaseSnapshot,
+    snap: &'a chat::CordnSnapshot,
     room: &str,
 ) -> Option<&'a str> {
     snap.group_links

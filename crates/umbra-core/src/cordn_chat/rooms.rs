@@ -3,7 +3,7 @@
 
 use super::*;
 
-impl Staircase {
+impl Cordn {
     pub(super) fn room_index(&self) -> RoomIndex {
         let groups = self.runtime.store_snapshot_groups().unwrap_or_default();
         let profiles = self.profile_map();
@@ -103,8 +103,8 @@ impl Staircase {
             let muted = muted_groups.contains(&g.gid);
             rooms.push(ChatRoom {
                 id: rid.clone(),
-                network: Network::Staircase,
-                capabilities: Network::Staircase.capabilities(),
+                network: Network::Cordn,
+                capabilities: Network::Cordn.capabilities(),
                 name: name.clone(),
                 direct,
                 voice: is_voice_channel,

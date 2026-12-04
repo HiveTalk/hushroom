@@ -170,13 +170,13 @@ pub struct ProfileRecord {
     pub updated_at: i64,
 }
 
-pub struct StaircaseStore {
+pub struct CordnStore {
     root: PathBuf,
     master_key: [u8; 32],
     conn: Connection,
 }
 
-impl Drop for StaircaseStore {
+impl Drop for CordnStore {
     fn drop(&mut self) {
         self.master_key.zeroize();
     }
@@ -215,7 +215,7 @@ pub fn can_restore(dir: &Path) -> bool {
     }
 }
 
-impl StaircaseStore {
+impl CordnStore {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, StoreError> {
         let root = root.as_ref().to_path_buf();
         fs::create_dir_all(&root)?;
@@ -1997,7 +1997,7 @@ mod tests {
     #[test]
     fn store_persists_call_server_settings() {
         let dir = tempfile::tempdir().unwrap();
-        let store = StaircaseStore::open(dir.path()).unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
         // defaults: seeded with the known public instances, active = first
         let seeded = store.call_servers().unwrap();
         assert!(seeded.iter().any(|u| u.contains("hushwire.exe.xyz")));
@@ -2021,7 +2021,7 @@ mod tests {
     #[test]
     fn store_persists_coordinator_health_and_relay_settings() {
         let dir = tempfile::tempdir().unwrap();
-        let store = StaircaseStore::open(dir.path()).unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
         let pk = "40".repeat(32);
         store
             .upsert_coordinator(&CoordinatorRecord {
@@ -2074,7 +2074,7 @@ mod tests {
     fn store_persists_nip46_auth_read_marks_and_dismisses_answered_joins() {
         let dir = tempfile::tempdir().unwrap();
         {
-            let store = StaircaseStore::open(dir.path()).unwrap();
+            let store = CordnStore::open(dir.path()).unwrap();
             let cfg = Nip46SessionConfig {
                 signer_pubkey: "11".repeat(32),
                 user_pubkey: "22".repeat(32),

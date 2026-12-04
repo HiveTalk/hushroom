@@ -7,10 +7,10 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::Value;
-use umbra_staircase::codec::backup::{BackupCodec, BackupEnvelope, BackupLock};
-use umbra_staircase::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay};
-use umbra_staircase::nostr::NostrKeys;
-use umbra_staircase::runtime::{AccountRuntime, TransportOverride};
+use umbra_cordn::codec::backup::{BackupCodec, BackupEnvelope, BackupLock};
+use umbra_cordn::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay};
+use umbra_cordn::nostr::NostrKeys;
+use umbra_cordn::runtime::{AccountRuntime, TransportOverride};
 
 fn fixture(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

@@ -1,7 +1,7 @@
 //! Floating Inbox Popout (toggled from WindowBar):
 //! - `Unreads` tab
 //! - `Mentions` tab
-//! - `Invites` tab: incoming Staircase group welcomes (`AcceptWelcome` / `DeclineWelcome`) AND
+//! - `Invites` tab: incoming Cordn group welcomes (`AcceptWelcome` / `DeclineWelcome`) AND
 //!   admin Join Requests (`ApproveJoinRequest` / `DeclineJoinRequest`) + manual `Poll Inbox` refresh.
 
 use kit::icons::{Icon, Lucide};
@@ -12,7 +12,7 @@ use gpui::{
     App, Entity, FontWeight, MouseButton, SharedString, Window, anchored, deferred, div, point,
     prelude::*, px,
 };
-use umbra_core::{application::Action, chat::StaircaseCommand};
+use umbra_core::{application::Action, chat::CordnCommand};
 
 use crate::ui::{
     store::{InboxTab, UmbraStore},
@@ -58,7 +58,7 @@ pub fn render_inbox_popout(
         let (welcomes, join_requests, answered_join_requests) = s
             .app
             .state
-            .staircase
+            .cordn
             .as_ref()
             .map(|sc| {
                 (
@@ -230,7 +230,7 @@ pub fn render_inbox_popout(
         InboxTab::Invites => {
             if welcomes.is_empty() && join_requests.is_empty() && answered_join_requests < 2 {
                 empty_note(
-                    "No pending Staircase group welcomes or admin join requests.",
+                    "No pending group welcomes or admin join requests.",
                     &p,
                 )
             } else {
@@ -277,8 +277,8 @@ pub fn render_inbox_popout(
                                         .variant(ButtonVariant::Secondary)
                                         .on_click(move |_, _, cx| {
                                             st_dismiss.update(cx, |s, cx| {
-                                                s.staircase_cmd(
-                                                    StaircaseCommand::DismissAnsweredJoinRequests,
+                                                s.cordn_cmd(
+                                                    CordnCommand::DismissAnsweredJoinRequests,
                                                     cx,
                                                 );
                                             });
@@ -354,8 +354,8 @@ pub fn render_inbox_popout(
                                             .size(ButtonSize::Xs)
                                             .on_click(move |_, _, cx| {
                                                 st_acc.update(cx, |s, cx| {
-                                                    s.staircase_cmd(
-                                                        StaircaseCommand::AcceptWelcome {
+                                                    s.cordn_cmd(
+                                                        CordnCommand::AcceptWelcome {
                                                             kp_ref: kp_acc.clone(),
                                                         },
                                                         cx,
@@ -372,8 +372,8 @@ pub fn render_inbox_popout(
                                             .variant(ButtonVariant::Ghost)
                                             .on_click(move |_, _, cx| {
                                                 st_dec.update(cx, |s, cx| {
-                                                    s.staircase_cmd(
-                                                        StaircaseCommand::DeclineWelcome {
+                                                    s.cordn_cmd(
+                                                        CordnCommand::DeclineWelcome {
                                                             kp_ref: kp_dec.clone(),
                                                         },
                                                         cx,
@@ -454,8 +454,8 @@ pub fn render_inbox_popout(
                                             .icon(Lucide::Check)
                                             .on_click(move |_, _, cx| {
                                                 st_app.update(cx, |s, cx| {
-                                                    s.staircase_cmd(
-                                                        StaircaseCommand::ApproveJoinRequest {
+                                                    s.cordn_cmd(
+                                                        CordnCommand::ApproveJoinRequest {
                                                             gid: g_app.clone(),
                                                             requester_pk: r_app.clone(),
                                                         },
@@ -473,8 +473,8 @@ pub fn render_inbox_popout(
                                             .variant(ButtonVariant::Destructive)
                                             .on_click(move |_, _, cx| {
                                                 st_dec.update(cx, |s, cx| {
-                                                    s.staircase_cmd(
-                                                        StaircaseCommand::DeclineJoinRequest {
+                                                    s.cordn_cmd(
+                                                        CordnCommand::DeclineJoinRequest {
                                                             gid: g_dec.clone(),
                                                             requester_pk: r_dec.clone(),
                                                         },
@@ -552,7 +552,7 @@ pub fn render_inbox_popout(
                             &p,
                             move |_, cx| {
                                 st_poll.update(cx, |s, cx| {
-                                    s.staircase_cmd(StaircaseCommand::PollInbox, cx);
+                                    s.cordn_cmd(CordnCommand::PollInbox, cx);
                                 });
                             },
                         ))

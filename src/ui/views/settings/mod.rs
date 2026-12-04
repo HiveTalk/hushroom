@@ -1,9 +1,9 @@
-//! Full-window Settings modal (`ModalPortal`) housing all 11 Umbra + Staircase sections.
+//! Full-window Settings modal (`ModalPortal`) housing all 11 Umbra + Cordn sections.
 
 pub mod account;
 pub mod appearance;
 pub mod preferences;
-pub mod staircase;
+pub mod cordn;
 pub mod voice;
 
 use kit::core::{ActiveTheme, Space};
@@ -48,7 +48,7 @@ pub fn render_settings_modal(
 
     // Left nav categories using Anthos SidebarGroup + SidebarMenuButton
     let mut nav_groups: Vec<gpui::AnyElement> = Vec::new();
-    for cat_name in ["USER & STAIRCASE", "APP SETTINGS", "SYSTEM"] {
+    for cat_name in ["USER & CORDN", "APP SETTINGS", "SYSTEM"] {
         let matching: Vec<SettingsSection> = SettingsSection::all_visible()
             .iter()
             .copied()
@@ -85,8 +85,8 @@ pub fn render_settings_modal(
 
     let body: gpui::AnyElement = match active {
         SettingsSection::Account => account::render(store, cx),
-        SettingsSection::Coordinators => staircase::render_coordinators(store, cx),
-        SettingsSection::Relays => staircase::render_relays(store, cx),
+        SettingsSection::Coordinators => cordn::render_coordinators(store, cx),
+        SettingsSection::Relays => cordn::render_relays(store, cx),
         SettingsSection::Voice => voice::render(store, cx),
         SettingsSection::Appearance => appearance::render(store, window, cx),
         SettingsSection::Messages => preferences::render_messages(store, cx),

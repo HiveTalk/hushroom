@@ -601,8 +601,8 @@ The window follows Discord's arrangement:
   text channel offers "Mute channel", with the same times and the same
   click, or "Unmute channel", and "Notification settings", whose submenu
   picks which messages notify; a right click on a category's heading offers
-  the same for the category. A Staircase DM offers "Mute Conversation" and a
-  Staircase channel "Mute Channel", each lasting until unmuted and kept in
+  the same for the category. A Cordn DM offers "Mute Conversation" and a
+  Cordn channel "Mute Channel", each lasting until unmuted and kept in
   the account's folder state. A muted DM or channel shows faint with a
   slashed bell. Its ordinary messages stay out of badges, the inbox and
   notifications; a mention in a muted channel still badges and notifies,

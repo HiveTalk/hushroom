@@ -1,4 +1,4 @@
-//! Modal dialogs: Quick Switcher, Unified Staircase Join / Create / DM / Coordinator
+//! Modal dialogs: Quick Switcher, Unified Cordn Join / Create / DM / Coordinator
 //! dialog, Edit Group Channel dialog, Create Poll dialog, Forward Message dialog,
 //! User Profile card modal, Image Lightbox, and AlertDialog confirmations.
 
@@ -18,7 +18,7 @@ use gpui::{
 };
 use umbra_core::{
     application::{Action, ChannelAsk, Place, PollEdit},
-    chat::{ChannelSettings, StaircaseCommand},
+    chat::{ChannelSettings, CordnCommand},
 };
 
 use crate::ui::{
@@ -353,7 +353,7 @@ pub fn render_dialogs(
         let room_invite_link = selected_room.as_ref().and_then(|r| {
             s.app
                 .state
-                .staircase
+                .cordn
                 .as_ref()
                 .and_then(|sc| lookup_room_invite_link(sc, &r.id).map(str::to_owned))
         });
@@ -442,7 +442,7 @@ pub fn render_dialogs(
                                 .child(if rdirect {
                                     "Peer Identity QR"
                                 } else {
-                                    "Staircase Group Invite QR"
+                                    "Cordn Group Invite QR"
                                 }),
                         ),
                 )
@@ -536,7 +536,7 @@ pub fn render_dialogs(
                                 .full_width(true)
                                 .on_click(move |_, _, cx| {
                                     st_cp_link.update(cx, |s, cx| {
-                                        s.copy_staircase_invite(rid_link.clone(), true, cx);
+                                        s.copy_cordn_invite(rid_link.clone(), true, cx);
                                     });
                                 }),
                         ),
@@ -550,7 +550,7 @@ pub fn render_dialogs(
                                 .full_width(true)
                                 .on_click(move |_, _, cx| {
                                     st_cp_code.update(cx, |s, cx| {
-                                        s.copy_staircase_invite(rid_code.clone(), false, cx);
+                                        s.copy_cordn_invite(rid_code.clone(), false, cx);
                                     });
                                 }),
                         ),
@@ -561,7 +561,7 @@ pub fn render_dialogs(
         nodes.push(sec_modal.into_any_element());
     }
 
-    // 2. Unified Staircase Join / Create Group / New DM / Add Coordinator Dialog
+    // 2. Unified Cordn Join / Create Group / New DM / Add Coordinator Dialog
     if s.app.state.join.is_some() {
         let jtab = s.join_tab;
         let tab_idx = match jtab {
@@ -585,14 +585,14 @@ pub fn render_dialogs(
         let contacts = s
             .app
             .state
-            .staircase
+            .cordn
             .as_ref()
             .map(|sc| sc.contacts.clone())
             .unwrap_or_default();
         let coordinators = s
             .app
             .state
-            .staircase
+            .cordn
             .as_ref()
             .map(|sc| sc.coordinators.clone())
             .unwrap_or_default();
@@ -834,7 +834,7 @@ pub fn render_dialogs(
         let st_open = store.clone();
 
         nodes.push(
-            Dialog::new("staircase-join-dialog", "Cordn Groups & Coordinators")
+            Dialog::new("cordn-join-dialog", "Cordn Groups & Coordinators")
                 .open(true)
                 .confirm_label(confirm_label)
                 .on_confirm(move |_, _, cx| {
@@ -846,7 +846,7 @@ pub fn render_dialogs(
                                     toast_error("Enter an invite link", None::<&str>, cx);
                                     return;
                                 }
-                                if !st.open_staircase_link(&link, cx) {
+                                if !st.open_cordn_link(&link, cx) {
                                     toast_error(
                                         "Invalid Cordn invite link",
                                         Some("Expected https://staircase.chat/... or cordn1..."),
@@ -865,8 +865,8 @@ pub fn render_dialogs(
                                     toast_error("Enter a group name", None::<&str>, cx);
                                     return;
                                 }
-                                st.staircase_cmd(
-                                    StaircaseCommand::CreateGroup {
+                                st.cordn_cmd(
+                                    CordnCommand::CreateGroup {
                                         name,
                                         description,
                                         coordinator: st.create_group_coordinator.clone(),
@@ -886,8 +886,8 @@ pub fn render_dialogs(
                                     toast_error("Enter a recipient npub or pubkey", None::<&str>, cx);
                                     return;
                                 }
-                                st.staircase_cmd(
-                                    StaircaseCommand::StartDm {
+                                st.cordn_cmd(
+                                    CordnCommand::StartDm {
                                         target,
                                         coordinator: st.new_dm_coordinator.clone(),
                                     },
@@ -922,8 +922,8 @@ pub fn render_dialogs(
                                 } else {
                                     manual_label
                                 };
-                                st.staircase_cmd(
-                                    StaircaseCommand::AddCoordinator {
+                                st.cordn_cmd(
+                                    CordnCommand::AddCoordinator {
                                         pubkey,
                                         label,
                                         relays,
@@ -1017,8 +1017,8 @@ pub fn render_dialogs(
                             && room.starts_with("staircase:")
                             && !room.starts_with("staircase:folder:")
                         {
-                            st.staircase_cmd(
-                                StaircaseCommand::UpdateGroupMetadata {
+                            st.cordn_cmd(
+                                CordnCommand::UpdateGroupMetadata {
                                     room,
                                     name: (!name.is_empty()).then_some(name),
                                     description: Some(description),
@@ -1324,7 +1324,7 @@ pub fn render_dialogs(
     let switch_voice = s.app.state.switch_voice.clone();
     let prof_is_self = prof_snap
         .as_ref()
-        .is_some_and(|(prof, _)| s.app.state.is_staircase_self(&prof.id));
+        .is_some_and(|(prof, _)| s.app.state.is_cordn_self(&prof.id));
     let prof_dm_room = prof_snap.as_ref().and_then(|(prof, _)| {
         s.app
             .state
@@ -1339,7 +1339,7 @@ pub fn render_dialogs(
         let contacts: Vec<_> = s
             .app
             .state
-            .staircase
+            .cordn
             .as_ref()
             .map(|sc| {
                 sc.contacts
@@ -1357,7 +1357,7 @@ pub fn render_dialogs(
         let link = s
             .app
             .state
-            .staircase
+            .cordn
             .as_ref()
             .and_then(|sc| lookup_room_invite_link(sc, rid).map(str::to_owned));
         Some((
@@ -1379,7 +1379,7 @@ pub fn render_dialogs(
         let topic = s
             .app
             .state
-            .staircase
+            .cordn
             .as_ref()
             .and_then(|sc| {
                 sc.room_descriptions
@@ -1424,8 +1424,8 @@ pub fn render_dialogs(
                 .on_confirm(move |_, _, cx| {
                     st_ok.update(cx, |s, cx| {
                         s.dispatch(Action::CloseProfile, cx);
-                        s.staircase_cmd(
-                            StaircaseCommand::StartDm {
+                        s.cordn_cmd(
+                            CordnCommand::StartDm {
                                 target: uid.clone(),
                                 coordinator: None,
                             },
@@ -1514,8 +1514,8 @@ pub fn render_dialogs(
                                                                         cx,
                                                                     );
                                                                 } else {
-                                                                    s.staircase_cmd(
-                                                                        StaircaseCommand::StartDm {
+                                                                    s.cordn_cmd(
+                                                                        CordnCommand::StartDm {
                                                                             target: uid_c.clone(),
                                                                             coordinator: None,
                                                                         },
@@ -1853,13 +1853,13 @@ pub fn render_dialogs(
                                     if st.backend.is_none() {
                                         toast_error(
                                             "Not connected",
-                                            Some("Sign in to invite Staircase members"),
+                                            Some("Sign in to invite members"),
                                             cx,
                                         );
                                         return;
                                     }
-                                    st.staircase_cmd(
-                                        StaircaseCommand::InviteMembers {
+                                    st.cordn_cmd(
+                                        CordnCommand::InviteMembers {
                                             room: rid_i.clone(),
                                             targets: vec![target_pk.clone()],
                                         },
@@ -1889,7 +1889,7 @@ pub fn render_dialogs(
                 .description(if inv_is_direct && inv_members == 2 {
                     "Inviting a 3rd member promotes this 2-party DM into a Coordinator Group."
                 } else {
-                    "Invite known contacts by pubkey or share an MLS Staircase invite link."
+                    "Invite known contacts by pubkey or share a Cordn invite link."
                 })
                 .confirm_label("Done")
                 .on_confirm(move |_, _, cx| {
@@ -2013,7 +2013,7 @@ pub fn render_dialogs(
                                             .full_width(true)
                                             .on_click(move |_, _, cx| {
                                                 st_cp_link.update(cx, |st, cx| {
-                                                    st.copy_staircase_invite(
+                                                    st.copy_cordn_invite(
                                                         rid_cp_link.clone(),
                                                         true,
                                                         cx,
@@ -2031,7 +2031,7 @@ pub fn render_dialogs(
                                             .full_width(true)
                                             .on_click(move |_, _, cx| {
                                                 st_cp_code.update(cx, |st, cx| {
-                                                    st.copy_staircase_invite(
+                                                    st.copy_cordn_invite(
                                                         rid_cp_code.clone(),
                                                         false,
                                                         cx,
@@ -2062,7 +2062,7 @@ pub fn render_dialogs(
             Dialog::new("channel-overview-dialog", format!("Channel Info · {ov_name}"))
                 .open(true)
                 .description(if ov_topic.trim().is_empty() {
-                    "Encrypted Staircase MLS group channel details and controls.".to_owned()
+                    "Encrypted Cordn MLS group channel details and controls.".to_owned()
                 } else {
                     ov_topic
                 })
@@ -2193,7 +2193,7 @@ fn coordinator_disclosure(
     id_prefix: &str,
     show: bool,
     selected: Option<&str>,
-    coordinators: &[umbra_core::staircase_chat::StaircaseCoordinator],
+    coordinators: &[umbra_core::cordn_chat::CordnCoordinator],
     store: &Entity<UmbraStore>,
     p: &UmbraPalette,
     set_selected: fn(&mut UmbraStore, Option<String>),
@@ -2365,13 +2365,13 @@ fn submit_universal_invite(store: &Entity<UmbraStore>, rid: &str, cx: &mut App) 
         if st.backend.is_none() {
             toast_error(
                 "Not connected",
-                Some("Sign in to invite Staircase members"),
+                Some("Sign in to invite members"),
                 cx,
             );
             return;
         }
-        st.staircase_cmd(
-            StaircaseCommand::InviteMembers {
+        st.cordn_cmd(
+            CordnCommand::InviteMembers {
                 room: rid.to_owned(),
                 targets: vec![val],
             },

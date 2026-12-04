@@ -3,9 +3,9 @@
 
 use super::*;
 
-impl Staircase {
+impl Cordn {
     /// Plays an attachment's video in place of its poster, in place of any
-    /// other. Staircase media is encrypted as one blob, so the whole video
+    /// other. Cordn media is encrypted as one blob, so the whole video
     /// downloads and decrypts before its first frame, then plays from the
     /// plaintext cache; the fetch answers the worker's range reads from it.
     pub(super) fn play_video(
@@ -55,7 +55,7 @@ impl Staircase {
             }
         };
         video.frames = Some(frames.clone());
-        let playback = StaircaseVideo::start(
+        let playback = CordnVideo::start(
             video,
             frames,
             frame.0.max(2),
@@ -77,12 +77,12 @@ pub(crate) enum VideoNote {
     Ended(Option<String>),
 }
 
-/// A video playing in process on [`crate::video_player`]'s threads. Staircase
+/// A video playing in process on [`crate::video_player`]'s threads. Cordn
 /// media decrypts as one blob, so the file is complete before decoding starts
 /// and the player's download tracking is satisfied once, at the start. Where
 /// Discord isolates decoding in a worker process, a chat video's decode here
 /// is bounded by the player's small picture and sound queues.
-pub(crate) struct StaircaseVideo {
+pub(crate) struct CordnVideo {
     pub video: Video,
     pub(super) controls: std::sync::mpsc::Sender<crate::video_player::Control>,
     pub(super) notes: Option<tokio::sync::mpsc::UnboundedReceiver<VideoNote>>,
@@ -90,7 +90,7 @@ pub(crate) struct StaircaseVideo {
     pub(super) task: tokio::task::JoinHandle<()>,
 }
 
-impl StaircaseVideo {
+impl CordnVideo {
     pub(super) fn start(
         video: Video,
         frames: Arc<crate::frames::Frames>,
@@ -279,7 +279,7 @@ impl StaircaseVideo {
     }
 }
 
-impl Drop for StaircaseVideo {
+impl Drop for CordnVideo {
     fn drop(&mut self) {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         self.task.abort();
@@ -297,7 +297,7 @@ pub(super) fn video_gain(video: &Video) -> f32 {
 }
 
 /// What the playing video next tells, or never without one.
-pub(super) async fn next_video(video: &mut Option<StaircaseVideo>) -> VideoNote {
+pub(super) async fn next_video(video: &mut Option<CordnVideo>) -> VideoNote {
     match video {
         Some(playback) => playback.next().await,
         None => std::future::pending().await,
@@ -309,12 +309,12 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn staircase_video_stops_polling_after_end_and_keeps_error() {
+    async fn cordn_video_stops_polling_after_end_and_keeps_error() {
         let (controls, _control_rx) = std::sync::mpsc::channel();
         let (notes_tx, notes) = tokio::sync::mpsc::unbounded_channel();
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let task = tokio::spawn(async {});
-        let mut playback = StaircaseVideo {
+        let mut playback = CordnVideo {
             video: Video {
                 room: "staircase:room".into(),
                 item: "msg:1".into(),

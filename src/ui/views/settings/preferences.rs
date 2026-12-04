@@ -196,7 +196,7 @@ pub fn render_notifications(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEl
         .child(toggle_row(
             "notif-tray",
             "Minimize to System Tray on Close",
-            "Keep Staircase relays connected in the background when closing the window.",
+            "Keep Cordn relays connected in the background when closing the window.",
             close_tray,
             &p,
             move |checked, _, cx| {
@@ -645,13 +645,13 @@ pub fn render_about(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
     let nightlies = s.layout.update_nightlies;
     let check_auto = s.layout.check_for_updates;
 
-    let author_npub = umbra_core::staircase_chat::UMBRA_AUTHOR_NPUB;
-    let staircase_repo_url = umbra_core::staircase_chat::STAIRCASE_GITWORKSHOP_URL;
+    let author_npub = umbra_core::cordn_chat::UMBRA_AUTHOR_NPUB;
+    let staircase_repo_url = umbra_core::cordn_chat::STAIRCASE_GITWORKSHOP_URL;
 
     let (session_author_name, session_author_avatar_url, session_author_about) = s
         .app
         .state
-        .staircase
+        .cordn
         .as_ref()
         .map(|snap| {
             if snap.npub.eq_ignore_ascii_case(author_npub) {

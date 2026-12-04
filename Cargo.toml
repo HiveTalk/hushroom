@@ -7,7 +7,7 @@ publish = false
 license = "GPL-3.0-or-later"
 
 [workspace]
-members = ["crates/feature-union", "crates/umbra-core", "crates/umbra-discord", "crates/umbra-staircase", "crates/chess-core", "crates/anthos-chess"]
+members = ["crates/feature-union", "crates/umbra-core", "crates/umbra-discord", "crates/umbra-cordn", "crates/chess-core", "crates/anthos-chess"]
 default-members = ["."]
 exclude = [
     "vendor/matrix-rtc-livekit",
@@ -33,10 +33,10 @@ exclude = [
 resolver = "3"
 
 [features]
-# The release's features: Staircase on the desktop. Matrix and Discord remain
+# The release's features: Cordn on the desktop. Matrix and Discord remain
 # optional network features.
-default = ["desktop", "staircase"]
-staircase = ["umbra-core/staircase"]
+default = ["desktop", "cordn"]
+cordn = ["umbra-core/cordn"]
 matrix = ["umbra-core/matrix"]
 discord = ["umbra-core/discord", "dep:qrcode"]
 desktop = [
@@ -165,7 +165,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 url = "2"
-umbra-staircase = { path = "crates/umbra-staircase" }
+umbra-cordn = { path = "crates/umbra-cordn" }
 
 # Cargo does not inherit patches through path/git dependencies.
 [patch.crates-io]

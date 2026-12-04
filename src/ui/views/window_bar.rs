@@ -751,7 +751,7 @@ fn render_theme_studio_popover(
         .into_any_element()
 }
 
-/// Optional `26px` bottom Anthos [`StatusBar`] showing live Staircase MLS, relay,
+/// Optional `26px` bottom Anthos [`StatusBar`] showing live Cordn MLS, relay,
 /// audio, and theme telemetry.
 pub fn render_status_bar(
     store: &Entity<UmbraStore>,
@@ -772,7 +772,7 @@ pub fn render_status_bar(
     let (coord_count, relay_count, own_npub) = s
         .app
         .state
-        .staircase
+        .cordn
         .as_ref()
         .map(|sc| {
             let relays: usize = sc.coordinators.iter().map(|c| c.relays.len()).sum::<usize>()

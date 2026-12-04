@@ -4,24 +4,24 @@
 //! only an id reads it with [`Network::of`]; a [`crate::chat::ChatRoom`]
 //! carries its network and capabilities, which the backend sets.
 
-/// Prefix used by all Staircase room/group identifiers in Umbra.
-pub const STAIRCASE_PREFIX: &str = "staircase:";
+/// Prefix used by all Cordn room/group identifiers in Umbra.
+pub const CORDN_PREFIX: &str = "staircase:";
 
 /// The network a room, a server or a call is on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Network {
-    #[cfg_attr(not(feature = "staircase"), default)]
+    #[cfg_attr(not(feature = "cordn"), default)]
     Matrix,
     Discord,
-    #[cfg_attr(feature = "staircase", default)]
-    Staircase,
+    #[cfg_attr(feature = "cordn", default)]
+    Cordn,
 }
 
 impl Network {
     /// The network a room or server id names.
     pub fn of(id: &str) -> Self {
-        if id.starts_with(STAIRCASE_PREFIX) {
-            Self::Staircase
+        if id.starts_with(CORDN_PREFIX) {
+            Self::Cordn
         } else if id.starts_with(crate::discord::PREFIX) {
             Self::Discord
         } else {
@@ -56,7 +56,7 @@ impl Network {
                 room_calls: false,
                 call_beside_chat: false,
             },
-            Self::Staircase => Capabilities {
+            Self::Cordn => Capabilities {
                 forward: true,
                 spoilers: true,
                 categories: true,
@@ -120,13 +120,13 @@ mod tests {
             Network::of(&crate::discord::server_id("10")),
             Network::Discord
         );
-        assert_eq!(Network::of("staircase:room1"), Network::Staircase);
+        assert_eq!(Network::of("staircase:room1"), Network::Cordn);
         assert_eq!(Network::of(""), Network::Matrix);
     }
 
     #[test]
     fn only_cordn_rooms_all_have_calls_and_show_chat_beside_them() {
-        let cordn = Network::Staircase.capabilities();
+        let cordn = Network::Cordn.capabilities();
         assert!(cordn.room_calls && cordn.call_beside_chat);
         for network in [Network::Matrix, Network::Discord] {
             let capabilities = network.capabilities();

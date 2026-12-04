@@ -87,7 +87,7 @@ fn build_voice_shims() {
     if target_os == "macos" {
         // Ensure umbra-core's own unit test binaries force-load libwebrtc Objective-C categories.
         println!("cargo:rustc-link-arg=-Wl,-ObjC");
-        if std::env::var_os("CARGO_FEATURE_STAIRCASE").is_some()
+        if std::env::var_os("CARGO_FEATURE_CORDN").is_some()
             || std::env::var_os("CARGO_FEATURE_DISCORD").is_some()
         {
             let mut mac_video = cc::Build::new();
@@ -105,10 +105,10 @@ fn build_voice_shims() {
     println!("cargo::rustc-check-cfg=cfg(hwenc)");
     println!("cargo::rustc-check-cfg=cfg(hevcdec)");
     if std::env::var_os("CARGO_FEATURE_DISCORD").is_none() {
-        // Staircase plays video files in process; its decoder needs only
+        // Cordn plays video files in process; its decoder needs only
         // video.c, against the FFmpeg, libvpx, dav1d and libyuv in the
         // libwebrtc archive. The stream codecs stay Discord's.
-        if std::env::var_os("CARGO_FEATURE_STAIRCASE").is_some() {
+        if std::env::var_os("CARGO_FEATURE_CORDN").is_some() {
             let os = match target_os.as_str() {
                 "windows" => "win",
                 "macos" => "mac",

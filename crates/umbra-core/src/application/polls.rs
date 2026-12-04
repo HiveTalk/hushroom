@@ -143,7 +143,7 @@ impl Application {
                 && ((room.network == Network::Discord
                     && self.state.discord_online
                     && (room.direct || self.may(&room.id, Permission::SendPolls)))
-                    || room.network == Network::Staircase)
+                    || room.network == Network::Cordn)
         })
     }
 

@@ -6,12 +6,12 @@ use std::{
 use super::*;
 use crate::{
     backend::Backend,
-    chat::{Direction, History, RoomIndex, StaircaseCommand, StaircaseStart, Start},
+    chat::{Direction, History, RoomIndex, CordnCommand, CordnStart, Start},
     runtime::BackgroundRuntime,
-    staircase_chat,
+    cordn_chat,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
-use umbra_staircase::{
+use umbra_cordn::{
     contextvm::client::test_support::{FakeCordnServer, InMemoryRelay},
     instance,
     runtime::TransportOverride,
@@ -66,8 +66,8 @@ fn start_with_app(
             Effect::Start(s) => Some(s),
             _ => None,
         })
-        .expect("Action::StaircaseStart emits Effect::Start");
-    let (backend, mut events) = Backend::start_with_staircase_transport(
+        .expect("Action::CordnStart emits Effect::Start");
+    let (backend, mut events) = Backend::start_with_cordn_transport(
         runtime,
         dir.to_path_buf(),
         start,
@@ -77,40 +77,40 @@ fn start_with_app(
         &mut app,
         &backend,
         &mut events,
-        |a| a.state.staircase.is_some() && a.state.account.is_some(),
+        |a| a.state.cordn.is_some() && a.state.account.is_some(),
         "initial staircase connection",
     );
     (app, backend, events)
 }
 
 #[test]
-fn staircase_application_dispatch_and_events() {
+fn cordn_application_dispatch_and_events() {
     let mut app = Application::default();
-    let effects = app.dispatch(Action::StaircaseStart(StaircaseStart::CreateIdentity {
+    let effects = app.dispatch(Action::CordnStart(CordnStart::CreateIdentity {
         display_name: "Alice".into(),
     }));
     assert_eq!(
         app.state.notice.as_deref(),
-        Some("Connecting to Staircase...")
+        Some("Connecting to Cordn...")
     );
     assert!(matches!(
         effects.as_slice(),
-        [Effect::Start(Start::Staircase(
-            StaircaseStart::CreateIdentity { display_name }
+        [Effect::Start(Start::Cordn(
+            CordnStart::CreateIdentity { display_name }
         ))] if display_name == "Alice"
     ));
 
     let npub = "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6";
     let pk_hex = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
     let bob_pk = "e4b2c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
-    let bob_npub = umbra_staircase::nostr::bech32::encode_npub(bob_pk).unwrap();
+    let bob_npub = umbra_cordn::nostr::bech32::encode_npub(bob_pk).unwrap();
     app.apply(Event::Connected {
         user: npub.into(),
         trusted: true,
         storage: "encrypted",
     });
     app.apply(Event::Sync(true));
-    app.apply(Event::Staircase(chat::StaircaseSnapshot {
+    app.apply(Event::Cordn(chat::CordnSnapshot {
         pubkey_hex: pk_hex.into(),
         npub: npub.into(),
         own_display_name: "Alice".into(),
@@ -124,14 +124,14 @@ fn staircase_application_dispatch_and_events() {
     assert!(app.state.can_message(&format!("NOSTR:{bob_npub}")));
     assert!(app.state.can_message(bob_pk));
 
-    let room_id = staircase_chat::room_id("0011223344556677");
+    let room_id = cordn_chat::room_id("0011223344556677");
     let coord_pk = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff";
-    let server_id = staircase_chat::server_id(coord_pk);
+    let server_id = cordn_chat::server_id(coord_pk);
     app.apply(Event::Rooms(RoomIndex {
         rooms: vec![ChatRoom {
             id: room_id.clone(),
-            network: Network::Staircase,
-            capabilities: Network::Staircase.capabilities(),
+            network: Network::Cordn,
+            capabilities: Network::Cordn.capabilities(),
             name: "Builders".into(),
             direct: false,
             encrypted: true,
@@ -165,7 +165,7 @@ fn staircase_application_dispatch_and_events() {
     let pin_effects = app.dispatch(Action::ShowPins(true));
     assert!(matches!(
         pin_effects.as_slice(),
-        [Effect::Backend(Command::Staircase(StaircaseCommand::Pins { room }))] if *room == room_id
+        [Effect::Backend(Command::Cordn(CordnCommand::Pins { room }))] if *room == room_id
     ));
 
     app.dispatch(Action::OpenJoinServer);
@@ -174,16 +174,16 @@ fn staircase_application_dispatch_and_events() {
     assert!(app.state.join.is_none());
     assert!(matches!(
         join_effects.as_slice(),
-        [Effect::Backend(Command::Staircase(StaircaseCommand::JoinByLink { link }))] if link == instance::active().welcome_group_link
+        [Effect::Backend(Command::Cordn(CordnCommand::JoinByLink { link }))] if link == instance::active().welcome_group_link
     ));
 
     app.apply(Event::LoggedOut);
-    assert!(app.state.staircase.is_none());
+    assert!(app.state.cordn.is_none());
     assert!(app.state.account.is_none());
 }
 
 #[test]
-fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
+fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
     let runtime = Arc::new(BackgroundRuntime::new().unwrap());
     let relay = Arc::new(InMemoryRelay::new());
     let server = runtime.block_on(async { FakeCordnServer::start(relay.clone()) });
@@ -195,7 +195,7 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
     let (mut alice, alice_backend, mut alice_events) = start_with_app(
         runtime.clone(),
         alice_dir.path(),
-        Action::StaircaseStart(StaircaseStart::CreateIdentity {
+        Action::CordnStart(CordnStart::CreateIdentity {
             display_name: "Alice".into(),
         }),
         relay.clone(),
@@ -203,7 +203,7 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
     let (mut bob, bob_backend, mut bob_events) = start_with_app(
         runtime.clone(),
         bob_dir.path(),
-        Action::StaircaseStart(StaircaseStart::CreateIdentity {
+        Action::CordnStart(CordnStart::CreateIdentity {
             display_name: "Bob".into(),
         }),
         relay.clone(),
@@ -217,7 +217,7 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
         dispatch_to_backend(
             app,
             backend,
-            Action::Staircase(StaircaseCommand::AddCoordinator {
+            Action::Cordn(CordnCommand::AddCoordinator {
                 pubkey: coord_pk.clone(),
                 label: "Fake Coordinator".into(),
                 relays: vec!["wss://relay.local".into()],
@@ -230,7 +230,7 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
             ev,
             |a| {
                 a.state
-                    .staircase
+                    .cordn
                     .as_ref()
                     .is_some_and(|s| s.coordinators.len() == 1)
             },
@@ -239,7 +239,7 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
         dispatch_to_backend(app, backend, Action::RetrySync);
     }
 
-    let coord_server = staircase_chat::server_id(&coord_pk);
+    let coord_server = cordn_chat::server_id(&coord_pk);
     assert!(
         alice.state.servers.iter().any(|s| s.id == coord_server && s.channels.is_empty()),
         "empty coordinator appears as a server on the rail"
@@ -247,10 +247,10 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
 
     // Seed each side's Nostr kind-0 profile in the peer's local SQLite cache.
     {
-        use umbra_staircase::{nostr::profiles::ProfileDetails, store::StaircaseStore};
-        let alice_pk = alice.state.staircase.as_ref().unwrap().pubkey_hex.clone();
-        let bob_pk = bob.state.staircase.as_ref().unwrap().pubkey_hex.clone();
-        StaircaseStore::open(&staircase_chat::data_dir(alice_dir.path()))
+        use umbra_cordn::{nostr::profiles::ProfileDetails, store::CordnStore};
+        let alice_pk = alice.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+        let bob_pk = bob.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+        CordnStore::open(&cordn_chat::data_dir(alice_dir.path()))
             .unwrap()
             .upsert_profile(
                 &bob_pk,
@@ -261,7 +261,7 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
                 1,
             )
             .unwrap();
-        StaircaseStore::open(&staircase_chat::data_dir(bob_dir.path()))
+        CordnStore::open(&cordn_chat::data_dir(bob_dir.path()))
             .unwrap()
             .upsert_profile(
                 &alice_pk,
@@ -285,7 +285,7 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
     dispatch_to_backend(
         &mut alice,
         &alice_backend,
-        Action::Staircase(StaircaseCommand::CreateGroup {
+        Action::Cordn(CordnCommand::CreateGroup {
             name: "Builders".into(),
             description: "MLS test group".into(),
             coordinator: Some(coord_pk.clone()),
@@ -311,7 +311,7 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
     dispatch_to_backend(
         &mut alice,
         &alice_backend,
-        Action::Staircase(StaircaseCommand::ShareInviteLink {
+        Action::Cordn(CordnCommand::ShareInviteLink {
             room: alice_room.clone(),
             web_link: false,
         }),
@@ -322,7 +322,7 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
         &mut alice_events,
         |a| {
             a.state
-                .staircase
+                .cordn
                 .as_ref()
                 .and_then(|s| s.group_links.get(&alice_room))
                 .is_some()
@@ -331,7 +331,7 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
     );
     let invite_link = alice
         .state
-        .staircase
+        .cordn
         .as_ref()
         .unwrap()
         .group_links
@@ -354,7 +354,7 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
     dispatch_to_backend(
         &mut alice,
         &alice_backend,
-        Action::Staircase(StaircaseCommand::PollInbox),
+        Action::Cordn(CordnCommand::PollInbox),
     );
     pump_until(
         &mut alice,
@@ -362,17 +362,17 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
         &mut alice_events,
         |a| {
             a.state
-                .staircase
+                .cordn
                 .as_ref()
                 .is_some_and(|s| !s.join_requests.is_empty())
         },
         "alice receives bob join request",
     );
-    let req = alice.state.staircase.as_ref().unwrap().join_requests[0].clone();
+    let req = alice.state.cordn.as_ref().unwrap().join_requests[0].clone();
     dispatch_to_backend(
         &mut alice,
         &alice_backend,
-        Action::Staircase(StaircaseCommand::ApproveJoinRequest {
+        Action::Cordn(CordnCommand::ApproveJoinRequest {
             gid: req.gid,
             requester_pk: req.requester_pk,
         }),
@@ -388,7 +388,7 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
     dispatch_to_backend(
         &mut bob,
         &bob_backend,
-        Action::Staircase(StaircaseCommand::PollInbox),
+        Action::Cordn(CordnCommand::PollInbox),
     );
     pump_until(
         &mut bob,
@@ -396,19 +396,19 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
         &mut bob_events,
         |b| {
             b.state
-                .staircase
+                .cordn
                 .as_ref()
                 .is_some_and(|s| !s.welcomes.is_empty())
         },
         "bob receives welcome",
     );
-    let kp_ref = bob.state.staircase.as_ref().unwrap().welcomes[0]
+    let kp_ref = bob.state.cordn.as_ref().unwrap().welcomes[0]
         .kp_ref
         .clone();
     dispatch_to_backend(
         &mut bob,
         &bob_backend,
-        Action::Staircase(StaircaseCommand::AcceptWelcome { kp_ref }),
+        Action::Cordn(CordnCommand::AcceptWelcome { kp_ref }),
     );
     pump_until(
         &mut bob,
@@ -597,7 +597,7 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
     dispatch_to_backend(
         &mut alice,
         &alice_backend,
-        Action::Staircase(StaircaseCommand::RevealSecretKey { reveal: true }),
+        Action::Cordn(CordnCommand::RevealSecretKey { reveal: true }),
     );
     pump_until(
         &mut alice,
@@ -608,12 +608,12 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
     );
     let revealed = alice.state.revealed_secret_key.clone().unwrap();
     assert!(revealed.expose().starts_with("nsec1"));
-    assert!(!format!("{:?}", alice.state.staircase).contains(revealed.expose()));
+    assert!(!format!("{:?}", alice.state.cordn).contains(revealed.expose()));
     assert!(!format!("{revealed:?}").contains("nsec1"));
     dispatch_to_backend(
         &mut alice,
         &alice_backend,
-        Action::Staircase(StaircaseCommand::RevealSecretKey { reveal: false }),
+        Action::Cordn(CordnCommand::RevealSecretKey { reveal: false }),
     );
     pump_until(
         &mut alice,
@@ -630,7 +630,7 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
     dispatch_to_backend(
         &mut alice,
         &alice_backend,
-        Action::Staircase(StaircaseCommand::ExportBackup {
+        Action::Cordn(CordnCommand::ExportBackup {
             passphrase: Some("hunter2".into()),
             include_messages: true,
             path: backup_path.clone(),
@@ -650,23 +650,23 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
         "alice backup exported",
     );
     let backup_json = read_backup().unwrap();
-    let expected_npub = alice.state.staircase.as_ref().unwrap().npub.clone();
+    let expected_npub = alice.state.cordn.as_ref().unwrap().npub.clone();
 
     let restored_dir = tempfile::tempdir().unwrap();
-    assert!(!staircase_chat::can_restore(restored_dir.path()));
+    assert!(!cordn_chat::can_restore(restored_dir.path()));
     let (mut restored, restored_backend, mut restored_events) = start_with_app(
         runtime.clone(),
         restored_dir.path(),
-        Action::StaircaseStart(StaircaseStart::RestoreBackup {
+        Action::CordnStart(CordnStart::RestoreBackup {
             backup_json,
             passphrase: Some("hunter2".into()),
             secret_override: None,
         }),
         relay,
     );
-    assert!(staircase_chat::can_restore(restored_dir.path()));
+    assert!(cordn_chat::can_restore(restored_dir.path()));
     assert_eq!(
-        restored.state.staircase.as_ref().unwrap().npub,
+        restored.state.cordn.as_ref().unwrap().npub,
         expected_npub
     );
     pump_until(
@@ -679,15 +679,15 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
 }
 
 #[test]
-fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
+fn cordn_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     use std::collections::HashMap;
-    use umbra_staircase::chat::folders::FolderDoc;
-    use umbra_staircase::nostr::nip19::Nprofile;
-    use umbra_staircase::store::ProfileRecord;
+    use umbra_cordn::chat::folders::FolderDoc;
+    use umbra_cordn::nostr::nip19::Nprofile;
+    use umbra_cordn::store::ProfileRecord;
 
     // 1. Unit check: NIP-27 incoming mention rendering with nostr:npub1 and nostr:nprofile1.
     let bob_pk = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
-    let bob_npub = umbra_staircase::nostr::bech32::encode_npub(bob_pk).unwrap();
+    let bob_npub = umbra_cordn::nostr::bech32::encode_npub(bob_pk).unwrap();
     let bob_nprofile = Nprofile {
         pubkey_hex: bob_pk.into(),
         relays: vec!["wss://relay.damus.io".into()],
@@ -699,7 +699,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
         bob_pk.to_owned(),
         ProfileRecord {
             pubkey: bob_pk.to_owned(),
-            details: umbra_staircase::nostr::profiles::ProfileDetails {
+            details: umbra_cordn::nostr::profiles::ProfileDetails {
                 display_name: Some("Bob".into()),
                 ..Default::default()
             },
@@ -707,7 +707,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
         },
     );
     let raw_msg = format!("Hi nostr:{bob_npub} and NOSTR:{bob_nprofile}!");
-    let (rendered, mentions) = staircase_chat::render_nostr_mentions(&raw_msg, &profiles);
+    let (rendered, mentions) = cordn_chat::render_nostr_mentions(&raw_msg, &profiles);
     assert_eq!(rendered, "Hi @Bob and @Bob!");
     assert_eq!(mentions.len(), 1);
     assert_eq!(mentions[0].text, "@Bob");
@@ -717,12 +717,12 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     // 2. Unit check: Coordinator channel management, ChannelAsk::Edit casing, Folders -> ListedCategory, Kick -> RemoveMember, LeaveGroup.
     let mut app = Application::default();
     let self_pk = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    let self_npub = umbra_staircase::nostr::bech32::encode_npub(self_pk).unwrap();
+    let self_npub = umbra_cordn::nostr::bech32::encode_npub(self_pk).unwrap();
     let carol_pk = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    let carol_npub = umbra_staircase::nostr::bech32::encode_npub(carol_pk).unwrap();
+    let carol_npub = umbra_cordn::nostr::bech32::encode_npub(carol_pk).unwrap();
     let coord_pk = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
-    let coord_server = staircase_chat::server_id(coord_pk);
-    let room_id = staircase_chat::room_id("g-group-1");
+    let coord_server = cordn_chat::server_id(coord_pk);
+    let room_id = cordn_chat::room_id("g-group-1");
 
     app.apply(Event::Connected {
         user: self_npub.clone(),
@@ -734,7 +734,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     admin_rooms.insert(room_id.clone());
     let mut room_descriptions = HashMap::new();
     room_descriptions.insert(room_id.clone(), "Initial Desc".into());
-    app.apply(Event::Staircase(chat::StaircaseSnapshot {
+    app.apply(Event::Cordn(chat::CordnSnapshot {
         pubkey_hex: self_pk.into(),
         npub: self_npub,
         admin_rooms,
@@ -774,7 +774,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     });
     assert!(matches!(
         save_create.as_slice(),
-        [Effect::Backend(Command::Staircase(StaircaseCommand::CreateGroup {
+        [Effect::Backend(Command::Cordn(CordnCommand::CreateGroup {
             name,
             description,
             coordinator: Some(c),
@@ -789,7 +789,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     let relay = Arc::new(InMemoryRelay::new());
     let server = runtime.block_on(async { FakeCordnServer::start(relay.clone()) });
     let srv_coord = server.keys.public_key_hex().to_string();
-    let srv_server_id = staircase_chat::server_id(&srv_coord);
+    let srv_server_id = cordn_chat::server_id(&srv_coord);
 
     let alice_dir = tempfile::tempdir().unwrap();
     let bob_dir = tempfile::tempdir().unwrap();
@@ -798,7 +798,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     let (mut alice, alice_backend, mut alice_events) = start_with_app(
         runtime.clone(),
         alice_dir.path(),
-        Action::StaircaseStart(StaircaseStart::CreateIdentity {
+        Action::CordnStart(CordnStart::CreateIdentity {
             display_name: "Alice".into(),
         }),
         relay.clone(),
@@ -806,7 +806,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     let (mut bob, bob_backend, mut bob_events) = start_with_app(
         runtime.clone(),
         bob_dir.path(),
-        Action::StaircaseStart(StaircaseStart::CreateIdentity {
+        Action::CordnStart(CordnStart::CreateIdentity {
             display_name: "Bob".into(),
         }),
         relay.clone(),
@@ -814,7 +814,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     let (mut carol, carol_backend, mut carol_events) = start_with_app(
         runtime.clone(),
         carol_dir.path(),
-        Action::StaircaseStart(StaircaseStart::CreateIdentity {
+        Action::CordnStart(CordnStart::CreateIdentity {
             display_name: "Carol".into(),
         }),
         relay.clone(),
@@ -828,7 +828,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
         dispatch_to_backend(
             a,
             b,
-            Action::Staircase(StaircaseCommand::AddCoordinator {
+            Action::Cordn(CordnCommand::AddCoordinator {
                 pubkey: srv_coord.clone(),
                 label: "Srv Coord".into(),
                 relays: vec!["wss://relay.local".into()],
@@ -839,7 +839,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
             a,
             b,
             e,
-            |st| st.state.staircase.as_ref().is_some_and(|s| s.coordinators.len() == 1),
+            |st| st.state.cordn.as_ref().is_some_and(|s| s.coordinators.len() == 1),
             "coordinator registered",
         );
         dispatch_to_backend(a, b, Action::RetrySync);
@@ -850,13 +850,13 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
         std::thread::sleep(Duration::from_millis(15));
     }
 
-    let alice_pk_hex = alice.state.staircase.as_ref().unwrap().pubkey_hex.clone();
-    let bob_pk_hex = bob.state.staircase.as_ref().unwrap().pubkey_hex.clone();
-    let bob_npub_live = bob.state.staircase.as_ref().unwrap().npub.clone();
-    let carol_pk_hex = carol.state.staircase.as_ref().unwrap().pubkey_hex.clone();
-    let carol_npub_live = carol.state.staircase.as_ref().unwrap().npub.clone();
+    let alice_pk_hex = alice.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+    let bob_pk_hex = bob.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+    let bob_npub_live = bob.state.cordn.as_ref().unwrap().npub.clone();
+    let carol_pk_hex = carol.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+    let carol_npub_live = carol.state.cordn.as_ref().unwrap().npub.clone();
     {
-        use umbra_staircase::{nostr::profiles::ProfileDetails, store::StaircaseStore};
+        use umbra_cordn::{nostr::profiles::ProfileDetails, store::CordnStore};
         for (dir, entries) in [
             (
                 alice_dir.path(),
@@ -871,7 +871,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
                 vec![(alice_pk_hex.as_str(), "Alice"), (bob_pk_hex.as_str(), "Bob")],
             ),
         ] {
-            let store = StaircaseStore::open(&staircase_chat::data_dir(dir)).unwrap();
+            let store = CordnStore::open(&cordn_chat::data_dir(dir)).unwrap();
             for (pk, name) in entries {
                 store
                     .upsert_profile(
@@ -885,13 +885,13 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
                     .unwrap();
             }
         }
-        // Reload cached profiles into StaircaseSnapshot.contacts for AddPeople lookup.
+        // Reload cached profiles into CordnSnapshot.contacts for AddPeople lookup.
         dispatch_to_backend(&mut alice, &alice_backend, Action::RetrySync);
         pump_until(
             &mut alice,
             &alice_backend,
             &mut alice_events,
-            |a| a.state.staircase.as_ref().is_some_and(|s| s.contacts.len() >= 2),
+            |a| a.state.cordn.as_ref().is_some_and(|s| s.contacts.len() >= 2),
             "alice loaded contacts",
         );
     }
@@ -900,7 +900,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     dispatch_to_backend(
         &mut alice,
         &alice_backend,
-        Action::Staircase(StaircaseCommand::CreateGroup {
+        Action::Cordn(CordnCommand::CreateGroup {
             name: "Group 32f32g".into(),
             description: "Named MLS room".into(),
             coordinator: Some(srv_coord.clone()),
@@ -926,7 +926,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     dispatch_to_backend(
         &mut alice,
         &alice_backend,
-        Action::Staircase(StaircaseCommand::InviteMembers {
+        Action::Cordn(CordnCommand::InviteMembers {
             room: gid_room.clone(),
             targets: vec![bob_npub_live.clone()],
         }),
@@ -936,19 +936,19 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
         assert!(Instant::now() < deadline, "timed out waiting for Bob welcome at coordinator");
         std::thread::sleep(Duration::from_millis(15));
     }
-    dispatch_to_backend(&mut bob, &bob_backend, Action::Staircase(StaircaseCommand::PollInbox));
+    dispatch_to_backend(&mut bob, &bob_backend, Action::Cordn(CordnCommand::PollInbox));
     pump_until(
         &mut bob,
         &bob_backend,
         &mut bob_events,
-        |b| b.state.staircase.as_ref().is_some_and(|s| !s.welcomes.is_empty()),
+        |b| b.state.cordn.as_ref().is_some_and(|s| !s.welcomes.is_empty()),
         "bob receives invite welcome",
     );
-    let bob_kp = bob.state.staircase.as_ref().unwrap().welcomes[0].kp_ref.clone();
+    let bob_kp = bob.state.cordn.as_ref().unwrap().welcomes[0].kp_ref.clone();
     dispatch_to_backend(
         &mut bob,
         &bob_backend,
-        Action::Staircase(StaircaseCommand::AcceptWelcome { kp_ref: bob_kp }),
+        Action::Cordn(CordnCommand::AcceptWelcome { kp_ref: bob_kp }),
     );
     pump_until(
         &mut bob,
@@ -995,7 +995,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     // Upgrade 2 -> 3 members via AddPeople popover while DM is open!
     alice.dispatch(Action::OpenAddPeople);
     alice.dispatch(Action::AddPeopleQuery(carol_npub_live.clone()));
-    let addable = alice.state.addable_staircase_contacts();
+    let addable = alice.state.addable_cordn_contacts();
     assert!(addable.iter().any(|c| c.id.eq_ignore_ascii_case(&carol_pk_hex)));
     alice.dispatch(Action::ChoosePerson(carol_npub_live));
     dispatch_to_backend(&mut alice, &alice_backend, Action::AddPeople);
@@ -1012,19 +1012,19 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
         assert!(Instant::now() < deadline, "timed out waiting for Carol welcome at coordinator");
         std::thread::sleep(Duration::from_millis(15));
     }
-    dispatch_to_backend(&mut carol, &carol_backend, Action::Staircase(StaircaseCommand::PollInbox));
+    dispatch_to_backend(&mut carol, &carol_backend, Action::Cordn(CordnCommand::PollInbox));
     pump_until(
         &mut carol,
         &carol_backend,
         &mut carol_events,
-        |c| c.state.staircase.as_ref().is_some_and(|s| !s.welcomes.is_empty()),
+        |c| c.state.cordn.as_ref().is_some_and(|s| !s.welcomes.is_empty()),
         "carol receives welcome",
     );
-    let carol_kp = carol.state.staircase.as_ref().unwrap().welcomes[0].kp_ref.clone();
+    let carol_kp = carol.state.cordn.as_ref().unwrap().welcomes[0].kp_ref.clone();
     dispatch_to_backend(
         &mut carol,
         &carol_backend,
-        Action::Staircase(StaircaseCommand::AcceptWelcome { kp_ref: carol_kp }),
+        Action::Cordn(CordnCommand::AcceptWelcome { kp_ref: carol_kp }),
     );
     pump_until(
         &mut alice,
@@ -1043,13 +1043,13 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     assert!(alice.state.lists_members());
 
     // Test FolderDoc -> ListedCategory mapping on Coordinator server.
-    let raw_gid = staircase_chat::parse_room(&gid_room).unwrap();
+    let raw_gid = cordn_chat::parse_room(&gid_room).unwrap();
     let (folder_doc, fid) = FolderDoc::default().create("Work", 1, "alice").unwrap();
     let folder_doc = folder_doc.move_chat(raw_gid, Some(&fid), 2, "alice");
     dispatch_to_backend(
         &mut alice,
         &alice_backend,
-        Action::Staircase(StaircaseCommand::SaveFolders { folders: folder_doc }),
+        Action::Cordn(CordnCommand::SaveFolders { folders: folder_doc }),
     );
     pump_until(
         &mut alice,
@@ -1061,7 +1061,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
 
     // Channel muting persists through FolderDoc and republishes the room as muted.
     {
-        let store = umbra_staircase::store::StaircaseStore::open(&staircase_chat::data_dir(
+        let store = umbra_cordn::store::CordnStore::open(&cordn_chat::data_dir(
             alice_dir.path(),
         ))
         .unwrap();
@@ -1078,7 +1078,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     dispatch_to_backend(
         &mut alice,
         &alice_backend,
-        Action::Staircase(StaircaseCommand::MuteChannel {
+        Action::Cordn(CordnCommand::MuteChannel {
             room: gid_room.clone(),
             muted: true,
         }),
@@ -1102,7 +1102,7 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     dispatch_to_backend(
         &mut alice,
         &alice_backend,
-        Action::Staircase(StaircaseCommand::MuteChannel {
+        Action::Cordn(CordnCommand::MuteChannel {
             room: gid_room.clone(),
             muted: false,
         }),
@@ -1203,11 +1203,11 @@ fn staircase_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
 }
 
 #[test]
-fn staircase_categories_preserve_folder_position_order_and_empty_folders() {
+fn cordn_categories_preserve_folder_position_order_and_empty_folders() {
     let mut app = Application::default();
-    let srv_id = crate::staircase_chat::server_id("coord_pk");
-    let g1 = crate::staircase_chat::room_id("g1");
-    let mut folders = umbra_staircase::chat::folders::FolderDoc::default();
+    let srv_id = crate::cordn_chat::server_id("coord_pk");
+    let g1 = crate::cordn_chat::room_id("g1");
+    let mut folders = umbra_cordn::chat::folders::FolderDoc::default();
     let (folders_a, id_b) = folders.create("Beta Ops", 100, "dev1").unwrap();
     let (folders_b, id_a) = folders_a.create("Alpha Eng", 101, "dev1").unwrap();
     let reordered = folders_b.reorder(&[id_a.clone(), id_b.clone()], 102, "dev1");
@@ -1231,7 +1231,7 @@ fn staircase_categories_preserve_folder_position_order_and_empty_folders() {
         boosts: None,
         events: vec![],
     }));
-    app.state.staircase = Some(crate::staircase_chat::StaircaseSnapshot {
+    app.state.cordn = Some(crate::cordn_chat::CordnSnapshot {
         pubkey_hex: "dev1".into(),
         folders,
         ..Default::default()
@@ -1260,7 +1260,7 @@ fn staircase_categories_preserve_folder_position_order_and_empty_folders() {
     });
     assert!(app.state.channel_dialog.is_none());
     match fx.as_slice() {
-        [Effect::Backend(Command::Staircase(StaircaseCommand::SaveFolders { folders }))] => {
+        [Effect::Backend(Command::Cordn(CordnCommand::SaveFolders { folders }))] => {
             let names: Vec<_> = folders
                 .live_folders()
                 .into_iter()
@@ -1275,12 +1275,12 @@ fn staircase_categories_preserve_folder_position_order_and_empty_folders() {
 #[test]
 fn nip46_start_folder_mark_read_and_dismiss_answered_work() {
     let mut app = Application::default();
-    let effects = app.dispatch(Action::StaircaseStart(StaircaseStart::LoginNip46 {
+    let effects = app.dispatch(Action::CordnStart(CordnStart::LoginNip46 {
         input: "alice@nsec.app".into(),
     }));
     assert!(matches!(
         effects.as_slice(),
-        [Effect::Start(Start::Staircase(StaircaseStart::LoginNip46 { input }))]
+        [Effect::Start(Start::Cordn(CordnStart::LoginNip46 { input }))]
             if input == "alice@nsec.app"
     ));
     let auth_fx = app.apply(Event::AuthUrl("https://nsec.app/approve".into()));
@@ -1289,16 +1289,16 @@ fn nip46_start_folder_mark_read_and_dismiss_answered_work() {
         [Effect::OpenPage(url)] if url == "https://nsec.app/approve"
     ));
 
-    let srv_id = crate::staircase_chat::server_id("coord-a");
+    let srv_id = crate::cordn_chat::server_id("coord-a");
     let g1_hex = "11".repeat(32);
     let g2_hex = "22".repeat(32);
-    let r1 = crate::staircase_chat::room_id(&g1_hex);
-    let r2 = crate::staircase_chat::room_id(&g2_hex);
+    let r1 = crate::cordn_chat::room_id(&g1_hex);
+    let r2 = crate::cordn_chat::room_id(&g2_hex);
 
-    let folder_doc = umbra_staircase::chat::folders::FolderDoc::default();
+    let folder_doc = umbra_cordn::chat::folders::FolderDoc::default();
     let (folder_doc, fid) = folder_doc.create("Work", 100, "dev1").unwrap();
     let folder_doc = folder_doc.move_chat(&g1_hex, Some(&fid), 101, "dev1");
-    let cat_id = crate::staircase_chat::folder_room_id(&fid);
+    let cat_id = crate::cordn_chat::folder_room_id(&fid);
 
     app.state.account = Some("self".into());
     app.apply(Event::Rooms(RoomIndex {
@@ -1331,7 +1331,7 @@ fn nip46_start_folder_mark_read_and_dismiss_answered_work() {
             events: vec![],
         }],
     }));
-    app.state.staircase = Some(crate::staircase_chat::StaircaseSnapshot {
+    app.state.cordn = Some(crate::cordn_chat::CordnSnapshot {
         pubkey_hex: "self".into(),
         folders: folder_doc,
         is_remote_signer: true,
@@ -1347,20 +1347,20 @@ fn nip46_start_folder_mark_read_and_dismiss_answered_work() {
         [Effect::Backend(Command::MarkRead { room, .. })] if *room == r1
     ));
 
-    let dismiss_fx = app.dispatch(Action::Staircase(
-        StaircaseCommand::DismissAnsweredJoinRequests,
+    let dismiss_fx = app.dispatch(Action::Cordn(
+        CordnCommand::DismissAnsweredJoinRequests,
     ));
     assert!(matches!(
         dismiss_fx.as_slice(),
-        [Effect::Backend(Command::Staircase(
-            StaircaseCommand::DismissAnsweredJoinRequests
+        [Effect::Backend(Command::Cordn(
+            CordnCommand::DismissAnsweredJoinRequests
         ))]
     ));
 }
 
 #[test]
 fn secrets_stay_out_of_the_snapshot_and_go_when_hidden_or_signed_out() {
-    use umbra_staircase::secret::SecretString;
+    use umbra_cordn::secret::SecretString;
 
     let mut app = Application::default();
     app.apply(Event::SecretKey(Some(SecretString::new(
@@ -1370,7 +1370,7 @@ fn secrets_stay_out_of_the_snapshot_and_go_when_hidden_or_signed_out() {
         "nostr+md://zzurimarker".into(),
     ))));
     // A snapshot arriving afterwards replaces neither.
-    app.apply(Event::Staircase(chat::StaircaseSnapshot {
+    app.apply(Event::Cordn(chat::CordnSnapshot {
         multi_device_enabled: true,
         ..Default::default()
     }));
@@ -1384,7 +1384,7 @@ fn secrets_stay_out_of_the_snapshot_and_go_when_hidden_or_signed_out() {
     );
     let printed = format!(
         "{:?} {:?} {:?}",
-        app.state.staircase, app.state.revealed_secret_key, app.state.revealed_pairing_uri
+        app.state.cordn, app.state.revealed_secret_key, app.state.revealed_pairing_uri
     );
     assert!(!printed.contains("zzkeymarker") && !printed.contains("zzurimarker"));
 

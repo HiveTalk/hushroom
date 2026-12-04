@@ -595,17 +595,17 @@ pub struct AppState {
     /// A step through that history is under way: it records no visit.
     pub nav_walking: bool,
     pub account: Option<String>,
-    #[cfg(feature = "staircase")]
-    pub staircase: Option<chat::StaircaseSnapshot>,
+    #[cfg(feature = "cordn")]
+    pub cordn: Option<chat::CordnSnapshot>,
     /// The account's secret key while the person has asked to see it, and
     /// at no other time. It is kept out of the snapshot above, which is
     /// replaced and copied on every update.
-    #[cfg(feature = "staircase")]
-    pub revealed_secret_key: Option<umbra_staircase::secret::SecretString>,
+    #[cfg(feature = "cordn")]
+    pub revealed_secret_key: Option<umbra_cordn::secret::SecretString>,
     /// The URI another device pairs with, kept the same way: here only
     /// while the person has asked to see it.
-    #[cfg(feature = "staircase")]
-    pub revealed_pairing_uri: Option<umbra_staircase::secret::SecretString>,
+    #[cfg(feature = "cordn")]
+    pub revealed_pairing_uri: Option<umbra_cordn::secret::SecretString>,
     /// The account's name, avatar address and connection status, where the
     /// network gives them; a Discord-only build shows Discord's.
     pub account_name: Option<String>,
@@ -1229,14 +1229,14 @@ impl AppState {
             return vec![];
         };
         let on_discord = Network::of(room) == Network::Discord;
-        let on_staircase = Network::of(room) == Network::Staircase;
+        let on_cordn = Network::of(room) == Network::Cordn;
         let mut seen: HashSet<String> = [&self.discord_user, &self.account]
             .into_iter()
             .flatten()
             .cloned()
             .collect();
-        #[cfg(feature = "staircase")]
-        if let Some(sc) = &self.staircase {
+        #[cfg(feature = "cordn")]
+        if let Some(sc) = &self.cordn {
             seen.insert(sc.pubkey_hex.clone());
             seen.insert(sc.npub.clone());
         }
@@ -1268,19 +1268,19 @@ impl AppState {
             let id = discord::sender_user(id).unwrap_or(id);
             if id.is_empty()
                 || name.is_empty()
-                || (on_staircase && self.is_staircase_self(id))
+                || (on_cordn && self.is_cordn_self(id))
                 || !seen.insert(id.to_owned())
             {
                 continue;
             }
             let mention = if on_discord {
                 format!("<@{id}>")
-            } else if on_staircase {
-                #[cfg(feature = "staircase")]
+            } else if on_cordn {
+                #[cfg(feature = "cordn")]
                 {
-                    crate::staircase_chat::user_mention_uri(id, username.map(String::as_str))
+                    crate::cordn_chat::user_mention_uri(id, username.map(String::as_str))
                 }
-                #[cfg(not(feature = "staircase"))]
+                #[cfg(not(feature = "cordn"))]
                 {
                     format!("@{name}")
                 }
@@ -1291,7 +1291,7 @@ impl AppState {
             candidates.push(Candidate {
                 name: name.clone(),
                 // Matrix names people by their user id.
-                username: if on_discord || on_staircase {
+                username: if on_discord || on_cordn {
                     username.cloned()
                 } else {
                     Some(id.to_owned())
@@ -1398,25 +1398,25 @@ impl AppState {
             && self.writable(room)
     }
 
-    /// Whether `user` identifies this signed-in Staircase identity (hex, `npub1...`, or `nostr:...`).
-    pub fn is_staircase_self(&self, user: &str) -> bool {
-        #[cfg(feature = "staircase")]
-        if let Some(sc) = &self.staircase {
+    /// Whether `user` identifies this signed-in Cordn identity (hex, `npub1...`, or `nostr:...`).
+    pub fn is_cordn_self(&self, user: &str) -> bool {
+        #[cfg(feature = "cordn")]
+        if let Some(sc) = &self.cordn {
             if user.eq_ignore_ascii_case(&sc.pubkey_hex) || user.eq_ignore_ascii_case(&sc.npub) {
                 return true;
             }
-            if let Some((pk, _)) = crate::staircase_chat::parse_user_target(user) {
+            if let Some((pk, _)) = crate::cordn_chat::parse_user_target(user) {
                 return pk.eq_ignore_ascii_case(&sc.pubkey_hex);
             }
         }
-        #[cfg(not(feature = "staircase"))]
+        #[cfg(not(feature = "cordn"))]
         let _ = user;
         false
     }
 
     /// How this Discord account stands with a Discord user.
     pub fn relation(&self, user: &str) -> Relation {
-        if self.discord_user.as_deref() == Some(user) || self.is_staircase_self(user) {
+        if self.discord_user.as_deref() == Some(user) || self.is_cordn_self(user) {
             Relation::Me
         } else if self.discord_friends.iter().any(|friend| friend == user) {
             Relation::Friend
@@ -1543,15 +1543,15 @@ impl AppState {
             .collect()
     }
 
-    /// Contacts that can be invited to an open Staircase room, including a typed
+    /// Contacts that can be invited to an open Cordn room, including a typed
     /// `npub1...` / `nprofile1...` / `nostr:...` / hex target at the top when valid.
-    pub fn addable_staircase_contacts(&self) -> Vec<chat::Contact> {
-        #[cfg(feature = "staircase")]
+    pub fn addable_cordn_contacts(&self) -> Vec<chat::Contact> {
+        #[cfg(feature = "cordn")]
         {
             let Some(picker) = &self.add_people else {
                 return vec![];
             };
-            let Some(sc) = &self.staircase else {
+            let Some(sc) = &self.cordn else {
                 return vec![];
             };
             let present: HashSet<String> = self
@@ -1563,9 +1563,9 @@ impl AppState {
             let q = raw_q.to_lowercase();
             let mut out = Vec::new();
             let mut seen = HashSet::new();
-            if let Some((pk, _)) = crate::staircase_chat::parse_user_target(raw_q) {
+            if let Some((pk, _)) = crate::cordn_chat::parse_user_target(raw_q) {
                 let pk_low = pk.to_ascii_lowercase();
-                if !self.is_staircase_self(&pk_low)
+                if !self.is_cordn_self(&pk_low)
                     && !present.contains(&pk_low)
                     && seen.insert(pk_low.clone())
                 {
@@ -1588,7 +1588,7 @@ impl AppState {
             }
             for c in &sc.contacts {
                 let pk_low = c.id.to_ascii_lowercase();
-                if self.is_staircase_self(&pk_low)
+                if self.is_cordn_self(&pk_low)
                     || present.contains(&pk_low)
                     || !seen.insert(pk_low)
                 {
@@ -1604,7 +1604,7 @@ impl AppState {
             }
             out
         }
-        #[cfg(not(feature = "staircase"))]
+        #[cfg(not(feature = "cordn"))]
         {
             vec![]
         }
@@ -2481,10 +2481,10 @@ pub enum Action {
     /// Show the members of a role mentioned in a message, or stop.
     ShowRole(String),
     CloseRole,
-    #[cfg(feature = "staircase")]
-    StaircaseStart(chat::StaircaseStart),
-    #[cfg(feature = "staircase")]
-    Staircase(chat::StaircaseCommand),
+    #[cfg(feature = "cordn")]
+    CordnStart(chat::CordnStart),
+    #[cfg(feature = "cordn")]
+    Cordn(chat::CordnCommand),
 }
 
 /// An adapter executes these effects with the shared backend, then applies its events.
@@ -4223,31 +4223,31 @@ impl Application {
             Action::Voice(command) => self.voice_command(command),
             Action::UnmuteOnJoin => self.voice_command_quietly(voice::Command::Mute(false)),
             Action::DeafenOnJoin => self.voice_command_quietly(voice::Command::Deafen(true)),
-            #[cfg(feature = "staircase")]
-            Action::StaircaseStart(start) => {
+            #[cfg(feature = "cordn")]
+            Action::CordnStart(start) => {
                 if self.state.busy || self.state.account.is_some() || self.state.preview {
                     vec![]
                 } else {
-                    self.start(chat::Start::Staircase(start))
+                    self.start(chat::Start::Cordn(start))
                 }
             }
-            #[cfg(feature = "staircase")]
-            Action::Staircase(cmd) => {
+            #[cfg(feature = "cordn")]
+            Action::Cordn(cmd) => {
                 if self.state.preview || self.state.account.is_none() {
                     vec![]
                 } else {
                     match &cmd {
-                        chat::StaircaseCommand::StartDm { .. }
-                        | chat::StaircaseCommand::AcceptWelcome { .. } => {
+                        chat::CordnCommand::StartDm { .. }
+                        | chat::CordnCommand::AcceptWelcome { .. } => {
                             self.starting_dm = true;
                         }
-                        chat::StaircaseCommand::JoinByLink { .. }
-                        | chat::StaircaseCommand::AddCoordinator { .. } => {
+                        chat::CordnCommand::JoinByLink { .. }
+                        | chat::CordnCommand::AddCoordinator { .. } => {
                             self.state.join = None;
                         }
                         _ => {}
                     }
-                    vec![Effect::Backend(Command::Staircase(cmd))]
+                    vec![Effect::Backend(Command::Cordn(cmd))]
                 }
             }
         }
@@ -4928,8 +4928,8 @@ impl Application {
                 self.state.busy = false;
                 self.state.notice = Some(error);
             }
-            #[cfg(feature = "staircase")]
-            Event::Staircase(snapshot) => {
+            #[cfg(feature = "cordn")]
+            Event::Cordn(snapshot) => {
                 let mut effects = Vec::new();
                 if self.state.discord_user.is_none() {
                     let display = if !snapshot.own_display_name.is_empty() {
@@ -4945,27 +4945,27 @@ impl Application {
                     if let Some(url) = self.state.account_avatar.clone()
                         && !self.state.pictures.contains_key(&url)
                     {
-                        effects.push(Effect::Backend(Command::Staircase(
-                            chat::StaircaseCommand::FetchPictures { urls: vec![url] },
+                        effects.push(Effect::Backend(Command::Cordn(
+                            chat::CordnCommand::FetchPictures { urls: vec![url] },
                         )));
                     }
                 }
-                self.state.staircase = Some(snapshot);
+                self.state.cordn = Some(snapshot);
                 return effects;
             }
-            #[cfg(feature = "staircase")]
+            #[cfg(feature = "cordn")]
             Event::SecretKey(key) => self.state.revealed_secret_key = key,
-            #[cfg(feature = "staircase")]
+            #[cfg(feature = "cordn")]
             Event::PairingUri(uri) => self.state.revealed_pairing_uri = uri,
-            #[cfg(feature = "staircase")]
+            #[cfg(feature = "cordn")]
             Event::AuthUrl(url) => return vec![Effect::OpenPage(url)],
-            #[cfg(feature = "staircase")]
+            #[cfg(feature = "cordn")]
             Event::ChessNip64Received { .. } => {}
             Event::LoggedOut => {
                 self.reset();
-                #[cfg(feature = "staircase")]
+                #[cfg(feature = "cordn")]
                 {
-                    self.state.staircase = None;
+                    self.state.cordn = None;
                     self.state.revealed_secret_key = None;
                     self.state.revealed_pairing_uri = None;
                 }
@@ -4977,10 +4977,10 @@ impl Application {
     fn start(&mut self, start: chat::Start) -> Vec<Effect> {
         self.state.busy = true;
         self.state.notice = Some(match &start {
-            #[cfg(feature = "staircase")]
-            chat::Start::Staircase(_) => "Connecting to Staircase...".into(),
-            chat::Start::Restore if cfg!(feature = "staircase") && !cfg!(feature = "matrix") => {
-                "Connecting to Staircase...".into()
+            #[cfg(feature = "cordn")]
+            chat::Start::Cordn(_) => "Connecting to Cordn...".into(),
+            chat::Start::Restore if cfg!(feature = "cordn") && !cfg!(feature = "matrix") => {
+                "Connecting to Cordn...".into()
             }
             _ if cfg!(feature = "matrix") => "Connecting to Matrix...".into(),
             _ => "Connecting to Discord...".into(),

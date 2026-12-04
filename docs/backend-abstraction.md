@@ -7,7 +7,7 @@
 
 ## The problem
 
-`umbra-core` carries three networks: Cordn (the `staircase` feature), Matrix
+`umbra-core` carries three networks: Cordn (the `cordn` feature), Matrix
 and Discord. Nothing in the code says what a network *is*. Each one is wired
 into the chat actor by hand, behind `#[cfg(feature = ...)]`:
 
@@ -17,10 +17,10 @@ into the chat actor by hand, behind `#[cfg(feature = ...)]`:
 - `Command::route` picks a network by reading the room id's prefix
   ([`Network::of`](../crates/umbra-core/src/network.rs)), and the actor then
   has one hand-written arm per `Route`.
-- The application model asks `room.network == Network::Staircase` in places
+- The application model asks `room.network == Network::Cordn` in places
   where it means "this room can do X".
 
-`umbra-core` has about 100 `staircase`, 60 `matrix` and 540 `discord` feature
+`umbra-core` has about 100 `cordn`, 60 `matrix` and 540 `discord` feature
 gates as a result. Three behaviours follow from the wiring and are easy to
 get wrong:
 
@@ -28,10 +28,11 @@ get wrong:
    `Network::Matrix`, so a malformed or stale id is routed to Matrix. In the
    default build, which has no Matrix, the actor drops such a command
    without saying so.
-2. **A network that isn't compiled in is routed somewhere else.** With
-   `staircase` off, `Command::route` sends a `staircase:` room's commands to
-   `Route::Matrix`.
-3. **`Network::default()` depends on the build.** It is `Staircase` when that
+2. **A network that isn't compiled in was routed somewhere else.** With
+   `cordn` off, `Command::route` sent a `staircase:` room's commands to
+   `Route::Matrix`. This one is fixed: such a room now gets
+   `Route::Unavailable`, and no backend is handed its commands.
+3. **`Network::default()` depends on the build.** It is `Cordn` when that
    feature is on and `Matrix` otherwise, so a `ChatRoom` built with
    `..Default::default()` is on a different network in different builds.
 
@@ -40,7 +41,7 @@ get wrong:
 The three backends were written separately and still ended up with the same
 four operations. Only the signatures differ.
 
-| | Cordn (`staircase_chat`) | Matrix (`matrix_chat`) | Discord (`discord_text`) |
+| | Cordn (`cordn_chat`) | Matrix (`matrix_chat`) | Discord (`discord_text`) |
 |---|---|---|---|
 | wait for its own events | `wait().await -> Wake` | `wait().await -> Wake` | `wait().await -> Wake` |
 | apply one | `handle(wake, &events).await` | `handle(wake, &voice, &events).await` | `handle(wake, &events)` |
@@ -52,7 +53,7 @@ four operations. Only the signatures differ.
 ```mermaid
 flowchart TB
     subgraph today [Today]
-        A1[chat actor] -->|cfg staircase| S1[Staircase]
+        A1[chat actor] -->|cfg cordn| S1[Cordn]
         A1 -->|cfg matrix| M1[Matrix]
         A1 -->|cfg discord| D1[discord_text::Chat]
     end
@@ -120,17 +121,17 @@ returns `Option<Network>`, then the id type follows.
 
 ### 3. Capabilities instead of network checks
 
-The application model has checks such as
-`!room.voice || room.network == Network::Staircase` and
-`room.network == Network::Staircase` for "every group has a call". Each
-should be a field of [`Capabilities`](../crates/umbra-core/src/network.rs),
+The application model has checks such as `room.network == Network::Cordn`
+where it means "a room like this can do X". The first two are done:
+`call_beside_chat` and `room_calls`. Each of the rest should likewise be a
+field of [`Capabilities`](../crates/umbra-core/src/network.rs),
 which rooms already carry, so the model asks what a room can do and a fourth
 network needs no edits there.
 
 ### 4. Each network's types beside its backend
 
 `chat.rs` is about 6,000 lines because it holds every network's command and
-event types. `StaircaseCommand` already lives with its backend.
+event types. `CordnCommand` already lives with its backend.
 `DiscordCommand` and the more than 1,000 lines of Discord-only types (server
 settings, audit log, roles, interactions, stickers) can move to a
 `chat/discord.rs` the same way, leaving `chat.rs` with what all networks

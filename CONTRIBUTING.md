@@ -4,14 +4,14 @@ Bug fixes and features are welcome. Before starting a large change, open an issu
 
 ## Build & Test
 
-Umbra is a self-contained Rust 2024 desktop workspace powered by GPUI and vendored `anthos-kit` (`vendor/anthos/*`), with Cordn MLS / Staircase (`crates/umbra-staircase`) and LiveKit E2EE calls (`crates/umbra-core`) enabled by default.
+Umbra is a self-contained Rust 2024 desktop workspace powered by GPUI and vendored `anthos-kit` (`vendor/anthos/*`), with Cordn MLS (`crates/umbra-cordn`) and LiveKit E2EE calls (`crates/umbra-core`) enabled by default.
 
 See the [README](README.md#build-from-source) for per-platform system prerequisites (macOS, Linux, and Windows), then build and test directly with Cargo:
 
 ```sh
 cargo fmt --all -- --check
 cargo build --release --bin umbra
-cargo test -p umbra-core -p umbra-staircase -p chess-core
+cargo test -p umbra-core -p umbra-cordn -p chess-core
 cargo test --bin umbra
 ```
 
@@ -33,7 +33,7 @@ Keep memory and per-frame work lean:
 ## Pull Requests
 
 - Base every pull request on `origin/main` and keep it focused on one feature or fix.
-- Write commit subjects as Conventional Commits (for example, `feat(ui): ...` or `fix(staircase): ...`), with a concise summary and verification output in the commit body.
+- Write commit subjects as Conventional Commits (for example, `feat(ui): ...` or `fix(cordn): ...`), with a concise summary and verification output in the commit body.
 - List the exact test/build commands you ran and which OSes you verified on; attach screenshots for UI changes.
 - Any contribution is licensed under the [GNU General Public License v3.0 or later](LICENSE).
 

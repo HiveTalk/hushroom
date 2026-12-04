@@ -3,7 +3,7 @@
 
 use super::*;
 
-impl Staircase {
+impl Cordn {
     pub(super) fn register_custom_emoji_shortcode(&mut self, shortcode: &str, url: &str) {
         let sc = sanitize_shortcode(shortcode);
         if sc.is_empty() || BuiltInPack::is_builtin(&sc) {

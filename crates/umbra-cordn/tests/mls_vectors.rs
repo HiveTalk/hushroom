@@ -5,21 +5,21 @@
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use umbra_staircase::codec::{Envelope, SealedPayload, UnsealedPayload};
-use umbra_staircase::mls::codecs::{
+use umbra_cordn::codec::{Envelope, SealedPayload, UnsealedPayload};
+use umbra_cordn::mls::codecs::{
     decode_key_package_bundle, encode_key_package_bundle, export_ts_mls_client_state,
     import_ts_mls_client_state, ClientStateExtras, CordnGroup, ProcessOutcome,
 };
-use umbra_staircase::mls::crypto::{self, CIPHERSUITE_ID};
-use umbra_staircase::mls::extensions::GroupMetadata;
-use umbra_staircase::mls::framing::MlsMessage;
-use umbra_staircase::mls::messages::{
+use umbra_cordn::mls::crypto::{self, CIPHERSUITE_ID};
+use umbra_cordn::mls::extensions::GroupMetadata;
+use umbra_cordn::mls::framing::MlsMessage;
+use umbra_cordn::mls::messages::{
     Commit, GroupInfo, GroupSecrets, MlsKeyPackage, Proposal, Welcome,
 };
-use umbra_staircase::mls::schedule::{derive_epoch_secrets, mls_exporter, SecretTree};
-use umbra_staircase::mls::tls::{TlsEncode, TlsReader};
-use umbra_staircase::mls::tree::RatchetTree;
-use umbra_staircase::mls::{generate_cordn_key_package, inspect_key_package, tree_math, MlsGroup, ProposalSummary};
+use umbra_cordn::mls::schedule::{derive_epoch_secrets, mls_exporter, SecretTree};
+use umbra_cordn::mls::tls::{TlsEncode, TlsReader};
+use umbra_cordn::mls::tree::RatchetTree;
+use umbra_cordn::mls::{generate_cordn_key_package, inspect_key_package, tree_math, MlsGroup, ProposalSummary};
 
 fn mls_vectors_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mls")
@@ -346,7 +346,7 @@ fn vector_passive_client_welcome() {
         let kp = MlsKeyPackage::decode_tls(&mut TlsReader::new(&kp_msg.payload)).unwrap();
         let sig_seed: [u8; 32] = unhex(&v["signature_priv"]).try_into().unwrap();
         let sig_kp = crypto::ed25519_keypair_from_seed(&sig_seed);
-        let bundle = umbra_staircase::mls::messages::KeyPackageBundle {
+        let bundle = umbra_cordn::mls::messages::KeyPackageBundle {
             key_package: kp,
             init_private_key: unhex(&v["init_priv"]),
             encryption_private_key: unhex(&v["encryption_priv"]),
@@ -386,7 +386,7 @@ fn vector_passive_client_handling_commit() {
         let kp = MlsKeyPackage::decode_tls(&mut TlsReader::new(&kp_msg.payload)).unwrap();
         let sig_seed: [u8; 32] = unhex(&v["signature_priv"]).try_into().unwrap();
         let sig_kp = crypto::ed25519_keypair_from_seed(&sig_seed);
-        let bundle = umbra_staircase::mls::messages::KeyPackageBundle {
+        let bundle = umbra_cordn::mls::messages::KeyPackageBundle {
             key_package: kp,
             init_private_key: unhex(&v["init_priv"]),
             encryption_private_key: unhex(&v["encryption_priv"]),

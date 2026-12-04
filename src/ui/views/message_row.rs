@@ -1094,7 +1094,7 @@ pub fn render_message_row(
                     msg.inline_emojis.get(sc).or_else(|| {
                         s.app
                             .state
-                            .staircase
+                            .cordn
                             .as_ref()
                             .and_then(|snap| snap.custom_emoji_pictures.get(sc))
                     })

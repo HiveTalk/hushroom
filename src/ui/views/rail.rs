@@ -81,7 +81,7 @@ pub fn render_rail(
                 let share_link = s
                     .app
                     .state
-                    .staircase
+                    .cordn
                     .as_ref()
                     .and_then(|snap| {
                         let coord_pk = srv.id.strip_prefix("staircase:coord:");

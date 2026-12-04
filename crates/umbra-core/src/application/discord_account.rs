@@ -422,12 +422,12 @@ impl Application {
                 let Some(server) = dialog.server.clone() else {
                     return vec![];
                 };
-                #[cfg(feature = "staircase")]
-                if dialog.ask == PersonAsk::Kick && Network::of(&server) == Network::Staircase {
+                #[cfg(feature = "cordn")]
+                if dialog.ask == PersonAsk::Kick && Network::of(&server) == Network::Cordn {
                     dialog.saving = true;
                     dialog.error = None;
-                    return vec![Effect::Backend(Command::Staircase(
-                        crate::chat::StaircaseCommand::RemoveMember {
+                    return vec![Effect::Backend(Command::Cordn(
+                        crate::chat::CordnCommand::RemoveMember {
                             room: server,
                             member: user,
                         },

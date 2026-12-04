@@ -26,8 +26,8 @@ impl Application {
             messages: None,
         });
         effects.push(Effect::Backend(match Network::of(&room) {
-            #[cfg(feature = "staircase")]
-            Network::Staircase => Command::Staircase(crate::chat::StaircaseCommand::Pins { room }),
+            #[cfg(feature = "cordn")]
+            Network::Cordn => Command::Cordn(crate::chat::CordnCommand::Pins { room }),
             _ => Command::Discord(DiscordCommand::Pins { room }),
         }));
         effects
@@ -114,20 +114,20 @@ impl Application {
     }
 
     pub(super) fn open_add_people(&mut self) -> Vec<Effect> {
-        let staircase_room = {
-            #[cfg(feature = "staircase")]
+        let cordn_room = {
+            #[cfg(feature = "cordn")]
             {
                 self.state
                     .selected_room()
-                    .filter(|room| room.network == Network::Staircase && !self.state.preview)
+                    .filter(|room| room.network == Network::Cordn && !self.state.preview)
                     .map(|room| room.id.clone())
             }
-            #[cfg(not(feature = "staircase"))]
+            #[cfg(not(feature = "cordn"))]
             {
                 None
             }
         };
-        let room = staircase_room.or_else(|| {
+        let room = cordn_room.or_else(|| {
             self.state
                 .dm_that(|can| can.group_dms)
                 .filter(|_| self.state.discord_online)
@@ -148,7 +148,7 @@ impl Application {
             .state
             .add_people
             .as_ref()
-            .filter(|picker| Network::of(&picker.room) == Network::Staircase)
+            .filter(|picker| Network::of(&picker.room) == Network::Cordn)
             .map(|_| 100usize)
             .unwrap_or_else(|| self.state.group_room());
         let Some(picker) = self
@@ -183,10 +183,10 @@ impl Application {
         };
         picker.adding = true;
         picker.error = None;
-        #[cfg(feature = "staircase")]
-        if Network::of(&picker.room) == Network::Staircase {
-            return vec![Effect::Backend(Command::Staircase(
-                crate::chat::StaircaseCommand::InviteMembers {
+        #[cfg(feature = "cordn")]
+        if Network::of(&picker.room) == Network::Cordn {
+            return vec![Effect::Backend(Command::Cordn(
+                crate::chat::CordnCommand::InviteMembers {
                     room: picker.room.clone(),
                     targets: picker.chosen.clone(),
                 },

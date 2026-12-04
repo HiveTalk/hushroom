@@ -16,7 +16,7 @@ use umbra_core::{
     clock,
     sounds::{Sound, SoundSet},
 };
-use umbra_core::staircase_chat::InviteLinkStyle;
+use umbra_core::cordn_chat::InviteLinkStyle;
 
 use super::theme::{self, ClientStyle, CustomTheme};
 

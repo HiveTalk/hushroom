@@ -3,8 +3,8 @@
 
 use super::*;
 
-impl Staircase {
-    pub(super) fn snapshot(&self) -> StaircaseSnapshot {
+impl Cordn {
+    pub(super) fn snapshot(&self) -> CordnSnapshot {
         let profiles = self.profile_map();
         let pk = self.runtime.pubkey_hex();
         let own_profile = profiles.get(&pk);
@@ -101,7 +101,7 @@ impl Staircase {
 
         let md_cfg = self.runtime.md_config().unwrap_or_default();
 
-        StaircaseSnapshot {
+        CordnSnapshot {
             pubkey_hex: pk,
             npub: self.runtime.npub(),
             is_remote_signer: self.runtime.is_remote_signer(),
@@ -148,6 +148,6 @@ impl Staircase {
     }
 
     pub(super) fn publish_snapshot(&self, events: &UnboundedSender<Event>) {
-        let _ = events.send(Event::Staircase(self.snapshot()));
+        let _ = events.send(Event::Cordn(self.snapshot()));
     }
 }

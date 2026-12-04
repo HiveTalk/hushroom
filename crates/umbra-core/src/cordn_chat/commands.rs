@@ -3,7 +3,7 @@
 
 use super::*;
 
-impl Staircase {
+impl Cordn {
     /// Execute a routed command. Returns `false` when logged out.
     pub(crate) async fn command(
         &mut self,
@@ -164,7 +164,7 @@ impl Staircase {
                     let _ = events.send(Event::SendResult {
                         room,
                         body,
-                        result: Err("That isn't a Staircase room.".to_string()),
+                        result: Err("That isn't a Cordn room.".to_string()),
                     });
                     return true;
                 };
@@ -359,7 +359,7 @@ impl Staircase {
                                         )
                                         .await
                                     {
-                                        tracing::warn!(%err, "failed to upload Staircase media");
+                                        tracing::warn!(%err, "failed to upload Cordn media");
                                         send_err = Some(match &err {
                                             RuntimeError::Blossom(detail) => {
                                                 attachment_failure_message(
@@ -375,7 +375,7 @@ impl Staircase {
                                     }
                                 }
                                 Err(err) => {
-                                    tracing::warn!(%err, "failed to read outgoing Staircase file");
+                                    tracing::warn!(%err, "failed to read outgoing Cordn file");
                                     send_err = Some("Couldn't read the selected file.".to_string());
                                     break;
                                 }
@@ -396,7 +396,7 @@ impl Staircase {
                             )
                             .await
                     {
-                        tracing::warn!(%err, "failed to send Staircase message");
+                        tracing::warn!(%err, "failed to send Cordn message");
                         send_err = Some("Couldn't send message. Check your connection and retry.".to_string());
                     }
                     let _ = ev.send(Event::SendResult {
@@ -626,7 +626,7 @@ impl Staircase {
                     let _ = events.send(Event::Forwarded {
                         room: target,
                         result: Err(ForwardFailure::Forward(
-                            "Forwarding only supports Staircase groups.".into(),
+                            "Forwarding only supports Cordn groups.".into(),
                         )),
                     });
                     return true;
@@ -783,8 +783,8 @@ impl Staircase {
                 self.tasks.abort_all();
                 return false;
             }
-            Command::Staircase(sc) => {
-                self.handle_staircase_command(sc, events).await;
+            Command::Cordn(sc) => {
+                self.handle_cordn_command(sc, events).await;
             }
             Command::Discord(crate::chat::DiscordCommand::Pictures(urls)) => {
                 self.fetch_pictures(urls);

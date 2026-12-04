@@ -1,4 +1,4 @@
-//! Staircase / Cordn E2EE Voice & Video Calls over Hushwire + LiveKit (`docs/calls.md`).
+//! Cordn E2EE Voice & Video Calls over Hushwire + LiveKit (`docs/calls.md`).
 //!
 //! Supports both VOIP audio and camera video in the same call:
 //! - Discovers or announces a `kind 30312` call inside the MLS group
@@ -47,7 +47,7 @@ use tokio::{
     task::JoinHandle,
     time::{Instant, MissedTickBehavior},
 };
-use umbra_staircase::{
+use umbra_cordn::{
     calls::{
         AudioCounters, CallAnnouncement, CallKeys, DecryptWatch,
         FAILURE_TOLERANCE, KEY_RING_SLOTS, RATCHET_WINDOW_SIZE, VideoCounters,
@@ -60,7 +60,7 @@ use umbra_staircase::{
 use crate::{
     camera::{self, Camera, Opening},
     picture::{Feed, I420},
-    staircase_chat::parse_room,
+    cordn_chat::parse_room,
     voice::{
         CameraPhase, Chosen, Command, Link, LinkStats, Participant, Phase, Quality, Resolution,
         ShareSource, State, StreamCodec, StreamQuality, StreamStats, Watching as WatchedStream,
@@ -145,7 +145,7 @@ mod win32_msg {
     }
 }
 
-/// Local camera filming state for a Staircase LiveKit call.
+/// Local camera filming state for a Cordn LiveKit call.
 struct Filming {
     pub feed: Feed,
     source: Source,
@@ -723,7 +723,7 @@ fn reassert_key_index(room: &Room, key_index: i32) {
     }
 }
 
-/// Runs a Staircase E2EE voice & video call in `room_id` (`staircase:<gid>`).
+/// Runs a Cordn E2EE voice & video call in `room_id` (`staircase:<gid>`).
 pub(crate) async fn call(
     runtime: &Arc<AccountRuntime>,
     room_id: String,
@@ -733,7 +733,7 @@ pub(crate) async fn call(
     remembered: Option<&Path>,
 ) -> Result<()> {
     let gid = parse_room(&room_id)
-        .ok_or_else(|| anyhow::anyhow!("Invalid Staircase room ID for voice/video call."))?
+        .ok_or_else(|| anyhow::anyhow!("Invalid Cordn room ID for voice/video call."))?
         .to_owned();
 
     let group_rec = runtime
@@ -783,7 +783,7 @@ pub(crate) async fn call(
             let service = call_relay_override().unwrap_or_else(|| {
                 runtime
                     .store_call_service_active()
-                    .unwrap_or_else(|_| umbra_staircase::instance::active().call_service.to_owned())
+                    .unwrap_or_else(|_| umbra_cordn::instance::active().call_service.to_owned())
             });
             let ann =
                 CallAnnouncement::new_open(&service, Some(room_title.clone()), now_unix_secs());
@@ -941,7 +941,7 @@ pub(crate) async fn call(
         key_index = current_key_index,
         started_by_us,
         members = member_pks.len(),
-        "connecting to LiveKit SFU for Staircase call"
+        "connecting to LiveKit SFU for Cordn call"
     );
 
     let (lk_room, mut lk_events) = match Room::connect(&grant.url, &grant.token, room_opts).await {
@@ -967,12 +967,12 @@ pub(crate) async fn call(
     if let Some(id) = &state.microphone
         && let Err(error) = use_microphone(&audio, id)
     {
-        tracing::warn!(%error, "using default microphone for Staircase call");
+        tracing::warn!(%error, "using default microphone for Cordn call");
     }
     if let Some(id) = &state.speaker
         && let Err(error) = use_speakers(&audio, id)
     {
-        tracing::warn!(%error, "using default speakers for Staircase call");
+        tracing::warn!(%error, "using default speakers for Cordn call");
     }
     Chosen::write(remembered, state);
 
@@ -1507,7 +1507,7 @@ pub(crate) async fn call(
                                             tracing::info!(
                                                 epoch = current_epoch,
                                                 key_index = current_key_index,
-                                                "rotated Staircase LiveKit E2EE frame key on MLS commit"
+                                                "rotated Cordn LiveKit E2EE frame key on MLS commit"
                                             );
                                         }
                                         if let Ok(mut ls) = link_state.write() {
@@ -1534,7 +1534,7 @@ pub(crate) async fn call(
                             let (_, by_id) = CallAnnouncement::active_in_messages(&msgs);
                             if by_id
                                 .get(&announcement.call_id)
-                                .is_some_and(|a| a.status != umbra_staircase::calls::CallStatus::Live)
+                                .is_some_and(|a| a.status != umbra_cordn::calls::CallStatus::Live)
                             {
                                 closed_remotely = true;
                                 break;
@@ -1935,7 +1935,7 @@ async fn set_muted(
 
 fn member_display_name(
     pubkey: &str,
-    profiles: &HashMap<String, umbra_staircase::store::ProfileRecord>,
+    profiles: &HashMap<String, umbra_cordn::store::ProfileRecord>,
 ) -> String {
     if let Some(p) = profiles.get(pubkey) {
         if let Some(dn) = p.details.display_name.as_deref().filter(|s| !s.is_empty()) {

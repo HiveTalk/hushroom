@@ -7,7 +7,7 @@ use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, toast_error,
 };
 use gpui::{App, Entity, SharedString, div, prelude::*};
-use umbra_core::chat::StaircaseCommand;
+use umbra_core::chat::CordnCommand;
 
 use crate::ui::{
     store::UmbraStore,
@@ -22,10 +22,10 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
     let p = cx.global::<UmbraPalette>().clone();
     let s = store.read(cx);
 
-    let Some(ref snap) = s.app.state.staircase else {
+    let Some(ref snap) = s.app.state.cordn else {
         return Alert::default_variant()
             .title("Not Signed In")
-            .description("Sign in with a Staircase account to configure Coordinators.")
+            .description("Sign in to configure Coordinators.")
             .into_any_element();
     };
 
@@ -98,8 +98,8 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
                                 .variant(ButtonVariant::Secondary)
                                 .on_click(move |_, _, cx| {
                                     st_def.update(cx, |s, cx| {
-                                        s.staircase_cmd(
-                                            StaircaseCommand::SetDefaultCoordinator {
+                                        s.cordn_cmd(
+                                            CordnCommand::SetDefaultCoordinator {
                                                 pubkey: pk_def.clone(),
                                             },
                                             cx,
@@ -118,8 +118,8 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
                             .icon(Lucide::Globe)
                             .on_click(move |_, _, cx| {
                                 st_redisc.update(cx, |s, cx| {
-                                    s.staircase_cmd(
-                                        StaircaseCommand::RediscoverCoordinatorRelays {
+                                    s.cordn_cmd(
+                                        CordnCommand::RediscoverCoordinatorRelays {
                                             pubkey: pk_redisc.clone(),
                                         },
                                         cx,
@@ -137,8 +137,8 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
                             .icon(Lucide::RefreshCw)
                             .on_click(move |_, _, cx| {
                                 st_rec.update(cx, |s, cx| {
-                                    s.staircase_cmd(
-                                        StaircaseCommand::ReconcileCoordinator {
+                                    s.cordn_cmd(
+                                        CordnCommand::ReconcileCoordinator {
                                             pubkey: pk_rec.clone(),
                                         },
                                         cx,
@@ -174,8 +174,8 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
                                 .variant(ButtonVariant::Destructive)
                                 .on_click(move |_, _, cx| {
                                     st_rm.update(cx, |s, cx| {
-                                        s.staircase_cmd(
-                                            StaircaseCommand::RemoveCoordinator {
+                                        s.cordn_cmd(
+                                            CordnCommand::RemoveCoordinator {
                                                 pubkey: pk_rm.clone(),
                                             },
                                             cx,
@@ -196,7 +196,7 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
         .gap_4()
         .child(
             Alert::default_variant()
-                .title("How Staircase Coordinators Work")
+                .title("How Coordinators Work")
                 .description("Each Coordinator acts like a server in your left rail holding encrypted MLS group channels (#channels), while 2-party conversations automatically appear in Direct Messages."),
         )
         .children(coord_cards)
@@ -270,8 +270,8 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
                                 } else {
                                     manual_label
                                 };
-                                st.staircase_cmd(
-                                    StaircaseCommand::AddCoordinator {
+                                st.cordn_cmd(
+                                    CordnCommand::AddCoordinator {
                                         pubkey,
                                         label,
                                         relays,
@@ -293,10 +293,10 @@ pub fn render_relays(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
     let p = cx.global::<UmbraPalette>().clone();
     let s = store.read(cx);
 
-    let Some(ref snap) = s.app.state.staircase else {
+    let Some(ref snap) = s.app.state.cordn else {
         return Alert::default_variant()
             .title("Not Signed In")
-            .description("Sign in with a Staircase account to configure Discovery, Search, and Blossom media relays.")
+            .description("Sign in to configure Discovery, Search, and Blossom media relays.")
             .into_any_element();
     };
 
@@ -372,8 +372,8 @@ pub fn render_relays(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                                 &p,
                                 move |_, cx| {
                                     st_rm.update(cx, |st, cx| {
-                                        st.staircase_cmd(
-                                            StaircaseCommand::SaveRelaySettings {
+                                        st.cordn_cmd(
+                                            CordnCommand::SaveRelaySettings {
                                                 discovery_relays: d_rm.clone(),
                                                 search_relays: s_rm.clone(),
                                                 blossom_servers: b_rm.clone(),
@@ -422,8 +422,8 @@ pub fn render_relays(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                                 };
                                 input.update(cx, |i, cx| i.set_content("", cx));
                                 st_add.update(cx, |st, cx| {
-                                    st.staircase_cmd(
-                                        StaircaseCommand::SaveRelaySettings {
+                                    st.cordn_cmd(
+                                        CordnCommand::SaveRelaySettings {
                                             discovery_relays: d_next,
                                             search_relays: s_next,
                                             blossom_servers: b_next,
@@ -542,8 +542,8 @@ pub fn render_relays(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                                                 &p,
                                                 move |_, cx| {
                                                     st_use.update(cx, |st, cx| {
-                                                        st.staircase_cmd(
-                                                            StaircaseCommand::SaveCallServers {
+                                                        st.cordn_cmd(
+                                                            CordnCommand::SaveCallServers {
                                                                 servers: list_use.clone(),
                                                                 active: url_use.clone(),
                                                             },
@@ -562,8 +562,8 @@ pub fn render_relays(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                                             &p,
                                             move |_, cx| {
                                                 st_row.update(cx, |st, cx| {
-                                                    st.staircase_cmd(
-                                                        StaircaseCommand::SaveCallServers {
+                                                    st.cordn_cmd(
+                                                        CordnCommand::SaveCallServers {
                                                             servers: rm_list.clone(),
                                                             active: row_active.clone(),
                                                         },
@@ -615,8 +615,8 @@ pub fn render_relays(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                                     }
                                     input_add.update(cx, |i, cx| i.set_content("", cx));
                                     st_add_hw.update(cx, |st, cx| {
-                                        st.staircase_cmd(
-                                            StaircaseCommand::SaveCallServers {
+                                        st.cordn_cmd(
+                                            CordnCommand::SaveCallServers {
                                                 servers: next,
                                                 active: active_add.clone(),
                                             },
@@ -635,7 +635,7 @@ pub fn render_relays(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                     .icon(Lucide::RefreshCw)
                     .on_click(move |_, _, cx| {
                         st_reset.update(cx, |s, cx| {
-                            s.staircase_cmd(StaircaseCommand::ResetRelaySettings, cx);
+                            s.cordn_cmd(CordnCommand::ResetRelaySettings, cx);
                         });
                     }),
             ),

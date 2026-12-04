@@ -3,16 +3,16 @@
 
 use super::*;
 
-impl Staircase {
-    pub(super) async fn handle_staircase_command(
+impl Cordn {
+    pub(super) async fn handle_cordn_command(
         &mut self,
-        sc: StaircaseCommand,
+        sc: CordnCommand,
         events: &UnboundedSender<Event>,
     ) {
         let rt = self.runtime.clone();
         let done_tx = self.done_tx.clone();
         match sc {
-            StaircaseCommand::CreateGroup {
+            CordnCommand::CreateGroup {
                 name,
                 description,
                 coordinator,
@@ -43,7 +43,7 @@ impl Staircase {
                     }
                 });
             }
-            StaircaseCommand::StartDm {
+            CordnCommand::StartDm {
                 target,
                 coordinator,
             } => {
@@ -57,7 +57,7 @@ impl Staircase {
                     let _ = ev.send(Event::DmStarted(res));
                 });
             }
-            StaircaseCommand::InviteMembers { room, targets } => {
+            CordnCommand::InviteMembers { room, targets } => {
                 let Some(gid) = parse_room(&room).map(str::to_owned) else {
                     return;
                 };
@@ -75,7 +75,7 @@ impl Staircase {
                     }
                 });
             }
-            StaircaseCommand::ShareInviteLink { room, web_link } => {
+            CordnCommand::ShareInviteLink { room, web_link } => {
                 let Some(gid) = parse_room(&room).map(str::to_owned) else {
                     return;
                 };
@@ -85,7 +85,7 @@ impl Staircase {
                     .map_err(|e| format!("Couldn't create invite link: {e}"));
                 let _ = done_tx.send(Done::InviteLink { room, link });
             }
-            StaircaseCommand::JoinByLink { link } => {
+            CordnCommand::JoinByLink { link } => {
                 self.tasks.spawn(async move {
                     match rt.request_join_link(&link).await {
                         Ok(_) => {
@@ -99,7 +99,7 @@ impl Staircase {
                     }
                 });
             }
-            StaircaseCommand::AcceptWelcome { kp_ref } => {
+            CordnCommand::AcceptWelcome { kp_ref } => {
                 let Ok(welcomes) = self.runtime.store_pending_welcomes() else {
                     return;
                 };
@@ -120,7 +120,7 @@ impl Staircase {
                     }
                 });
             }
-            StaircaseCommand::DeclineWelcome { kp_ref } => {
+            CordnCommand::DeclineWelcome { kp_ref } => {
                 let Ok(welcomes) = self.runtime.store_pending_welcomes() else {
                     return;
                 };
@@ -133,7 +133,7 @@ impl Staircase {
                     self.publish_snapshot(events);
                 }
             }
-            StaircaseCommand::ApproveJoinRequest { gid, requester_pk } => {
+            CordnCommand::ApproveJoinRequest { gid, requester_pk } => {
                 let Ok(reqs) = self.runtime.store_pending_join_requests() else {
                     return;
                 };
@@ -151,7 +151,7 @@ impl Staircase {
                     }
                 });
             }
-            StaircaseCommand::DeclineJoinRequest { gid, requester_pk } => {
+            CordnCommand::DeclineJoinRequest { gid, requester_pk } => {
                 let Ok(reqs) = self.runtime.store_pending_join_requests() else {
                     return;
                 };
@@ -169,7 +169,7 @@ impl Staircase {
                     self.publish_snapshot(events);
                 }
             }
-            StaircaseCommand::PollInbox => {
+            CordnCommand::PollInbox => {
                 self.tasks.spawn(async move {
                     if let Err(e) = rt.poll_inbox().await {
                         let _ = done_tx.send(Done::OperationNotice(Some(format!(
@@ -179,7 +179,7 @@ impl Staircase {
                     let _ = rt.catch_up_all_groups().await;
                 });
             }
-            StaircaseCommand::DismissAnsweredJoinRequests => {
+            CordnCommand::DismissAnsweredJoinRequests => {
                 if let Err(e) = self.runtime.dismiss_answered_join_requests() {
                     let _ = events.send(Event::Error(format!(
                         "Couldn't dismiss answered join requests: {e}"
@@ -188,14 +188,14 @@ impl Staircase {
                     self.publish_snapshot(events);
                 }
             }
-            StaircaseCommand::Pins { room } => {
+            CordnCommand::Pins { room } => {
                 let pins = self.pinned_messages(&room);
                 let _ = done_tx.send(Done::PinsLoaded {
                     room,
                     result: Ok(pins),
                 });
             }
-            StaircaseCommand::AddCoordinator {
+            CordnCommand::AddCoordinator {
                 pubkey,
                 label,
                 relays,
@@ -232,7 +232,7 @@ impl Staircase {
                     }
                 });
             }
-            StaircaseCommand::RemoveCoordinator { pubkey } => {
+            CordnCommand::RemoveCoordinator { pubkey } => {
                 if let Err(e) = self.runtime.remove_coordinator(&pubkey).await {
                     let _ = events.send(Event::Error(format!("Couldn't remove coordinator: {e}")));
                 } else {
@@ -240,7 +240,7 @@ impl Staircase {
                     self.publish_snapshot(events);
                 }
             }
-            StaircaseCommand::SetDefaultCoordinator { pubkey } => {
+            CordnCommand::SetDefaultCoordinator { pubkey } => {
                 self.tasks.spawn(async move {
                     if let Err(e) = rt.set_default_coordinator(&pubkey).await {
                         let _ = done_tx.send(Done::OperationNotice(Some(format!(
@@ -251,7 +251,7 @@ impl Staircase {
                     }
                 });
             }
-            StaircaseCommand::UpdateCoordinatorRelays {
+            CordnCommand::UpdateCoordinatorRelays {
                 pubkey,
                 relays,
                 pinned,
@@ -266,7 +266,7 @@ impl Staircase {
                     }
                 });
             }
-            StaircaseCommand::RediscoverCoordinatorRelays { pubkey } => {
+            CordnCommand::RediscoverCoordinatorRelays { pubkey } => {
                 self.tasks.spawn(async move {
                     if let Err(e) = rt.rediscover_coordinator_relays(&pubkey).await {
                         let _ = done_tx.send(Done::OperationNotice(Some(format!(
@@ -277,7 +277,7 @@ impl Staircase {
                     }
                 });
             }
-            StaircaseCommand::ReconcileCoordinator { pubkey } => {
+            CordnCommand::ReconcileCoordinator { pubkey } => {
                 self.tasks.spawn(async move {
                     if let Err(e) = rt.reconcile_key_packages(&pubkey).await {
                         let _ = done_tx.send(Done::OperationNotice(Some(format!(
@@ -288,7 +288,7 @@ impl Staircase {
                     }
                 });
             }
-            StaircaseCommand::SaveRelaySettings {
+            CordnCommand::SaveRelaySettings {
                 discovery_relays,
                 search_relays,
                 blossom_servers,
@@ -305,14 +305,14 @@ impl Staircase {
                     self.publish_snapshot(events);
                 }
             }
-            StaircaseCommand::SaveCallServers { servers, active } => {
+            CordnCommand::SaveCallServers { servers, active } => {
                 let res = self.runtime.set_call_settings(&servers, &active);
                 if let Err(e) = res {
                     let _ = events.send(Event::Error(format!("Couldn't save call servers: {e}")));
                 }
                 self.publish_snapshot(events);
             }
-            StaircaseCommand::ResetRelaySettings => {
+            CordnCommand::ResetRelaySettings => {
                 if let Err(e) = self.runtime.reset_relay_settings() {
                     let _ = events.send(Event::Error(format!(
                         "Couldn't reset relay & media settings: {e}"
@@ -321,7 +321,7 @@ impl Staircase {
                     self.publish_snapshot(events);
                 }
             }
-            StaircaseCommand::UpdateGroupMetadata {
+            CordnCommand::UpdateGroupMetadata {
                 room,
                 name,
                 description,
@@ -346,7 +346,7 @@ impl Staircase {
                     }
                 });
             }
-            StaircaseCommand::RemoveMember { room, member } => {
+            CordnCommand::RemoveMember { room, member } => {
                 let Some(gid) = parse_room(&room).map(str::to_owned) else {
                     return;
                 };
@@ -360,7 +360,7 @@ impl Staircase {
                     let _ = ev.send(Event::PersonSaved(res));
                 });
             }
-            StaircaseCommand::LeaveGroup { room } => {
+            CordnCommand::LeaveGroup { room } => {
                 let Some(gid) = parse_room(&room).map(str::to_owned) else {
                     return;
                 };
@@ -376,7 +376,7 @@ impl Staircase {
                     });
                 });
             }
-            StaircaseCommand::MuteChannel { room, muted } => {
+            CordnCommand::MuteChannel { room, muted } => {
                 let Some(gid) = parse_room(&room).map(str::to_owned) else {
                     return;
                 };
@@ -395,10 +395,10 @@ impl Staircase {
                     }
                 }
             }
-            StaircaseCommand::SaveFolders { folders } => {
+            CordnCommand::SaveFolders { folders } => {
                 self.persist_folders(folders, events);
             }
-            StaircaseCommand::EnableMultiDevice => {
+            CordnCommand::EnableMultiDevice => {
                 self.tasks.spawn(async move {
                     match rt.enable_multi_device().await {
                         Ok(uri) => {
@@ -414,7 +414,7 @@ impl Staircase {
                     }
                 });
             }
-            StaircaseCommand::PairMultiDevice { connection_string } => {
+            CordnCommand::PairMultiDevice { connection_string } => {
                 self.tasks.spawn(async move {
                     match rt.pair_multi_device(&connection_string).await {
                         Ok(()) => {
@@ -429,7 +429,7 @@ impl Staircase {
                     }
                 });
             }
-            StaircaseCommand::DisableMultiDevice => {
+            CordnCommand::DisableMultiDevice => {
                 if let Err(e) = self.runtime.disable_multi_device() {
                     let _ = events.send(Event::Error(format!(
                         "Couldn't disable linked device sync: {e}"
@@ -439,7 +439,7 @@ impl Staircase {
                     self.publish_snapshot(events);
                 }
             }
-            StaircaseCommand::RevealPairingUri { reveal } => {
+            CordnCommand::RevealPairingUri { reveal } => {
                 let uri = if reveal {
                     self.runtime
                         .md_config()
@@ -452,13 +452,13 @@ impl Staircase {
                 };
                 let _ = events.send(Event::PairingUri(uri));
             }
-            StaircaseCommand::SyncFoldersNow => {
+            CordnCommand::SyncFoldersNow => {
                 self.tasks.spawn(async move {
                     let _ = rt.sync_multi_device_all().await;
                     let _ = done_tx.send(Done::RefreshSnapshot);
                 });
             }
-            StaircaseCommand::SaveProfile {
+            CordnCommand::SaveProfile {
                 display_name,
                 name,
                 about,
@@ -485,11 +485,11 @@ impl Staircase {
                     });
                 });
             }
-            StaircaseCommand::RevealSecretKey { reveal } => {
+            CordnCommand::RevealSecretKey { reveal } => {
                 let key = if reveal { self.runtime.nsec() } else { None };
                 let _ = events.send(Event::SecretKey(key));
             }
-            StaircaseCommand::ExportBackup {
+            CordnCommand::ExportBackup {
                 passphrase,
                 include_messages,
                 path,
@@ -506,7 +506,7 @@ impl Staircase {
                     .map_err(|e| format!("Couldn't export backup: {e}"));
                 let _ = self.done_tx.send(Done::BackupExported { json: res, path });
             }
-            StaircaseCommand::ImportBackup {
+            CordnCommand::ImportBackup {
                 backup_json,
                 passphrase,
             } => {
@@ -520,10 +520,10 @@ impl Staircase {
                 }
                 let _ = self.done_tx.send(Done::BackupImported { result });
             }
-            StaircaseCommand::FetchPictures { urls } => {
+            CordnCommand::FetchPictures { urls } => {
                 self.fetch_pictures(urls);
             }
-            StaircaseCommand::AddCustomEmoji { shortcode, url } => {
+            CordnCommand::AddCustomEmoji { shortcode, url } => {
                 let sc = sanitize_shortcode(&shortcode);
                 let trimmed_url = url.trim().to_owned();
                 if !trimmed_url.is_empty() {
@@ -532,7 +532,7 @@ impl Staircase {
                     self.publish_snapshot(events);
                 }
             }
-            StaircaseCommand::AddUserGif {
+            CordnCommand::AddUserGif {
                 shortcode,
                 title,
                 url,
@@ -559,7 +559,7 @@ impl Staircase {
                     self.publish_snapshot(events);
                 }
             }
-            StaircaseCommand::SendInlineGif {
+            CordnCommand::SendInlineGif {
                 room,
                 shortcode,
                 url,
@@ -632,7 +632,7 @@ impl Staircase {
                     }
                 });
             }
-            StaircaseCommand::SendChessNip64 {
+            CordnCommand::SendChessNip64 {
                 room,
                 pgn,
                 alt,

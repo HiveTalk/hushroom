@@ -166,8 +166,8 @@ impl Application {
         if !self.menu_choices(&room).contains(&MenuChoice::EditChannel) {
             return vec![];
         }
-        #[cfg(feature = "staircase")]
-        if crate::staircase_chat::parse_room(&room).is_some() {
+        #[cfg(feature = "cordn")]
+        if crate::cordn_chat::parse_room(&room).is_some() {
             let name = self
                 .state
                 .rooms
@@ -177,7 +177,7 @@ impl Application {
                 .unwrap_or_default();
             let topic = self
                 .state
-                .staircase
+                .cordn
                 .as_ref()
                 .and_then(|s| s.room_descriptions.get(&room))
                 .cloned()
@@ -271,9 +271,9 @@ impl Application {
         if let Some(listed) = self.state.rooms.iter().find(|known| known.id == room) {
             return listed.name.clone();
         }
-        #[cfg(feature = "staircase")]
-        if let Some(fid) = crate::staircase_chat::parse_folder(room)
-            && let Some(ref snap) = self.state.staircase
+        #[cfg(feature = "cordn")]
+        if let Some(fid) = crate::cordn_chat::parse_folder(room)
+            && let Some(ref snap) = self.state.cordn
             && let Some(folder) = snap
                 .folders
                 .live_folders()

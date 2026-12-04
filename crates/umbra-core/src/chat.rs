@@ -170,10 +170,10 @@ impl ChatRoom {
         self.mentions > 0 && !(self.direct && self.muted)
     }
 
-    /// It has messages: every room but a Matrix voice room, as a Discord or Staircase
+    /// It has messages: every room but a Matrix voice room, as a Discord or Cordn
     /// voice channel has a chat beside its call.
     pub fn has_text(&self) -> bool {
-        !self.voice || matches!(self.network, Network::Discord | Network::Staircase)
+        !self.voice || matches!(self.network, Network::Discord | Network::Cordn)
     }
 
     /// A voice channel with a chat beside its call that this account may
@@ -2024,7 +2024,7 @@ pub struct ChatMessage {
     pub mentions: Vec<crate::mention::Mentioned>,
     /// The Discord custom emoji its body and reactions show.
     pub emoji: Vec<CustomEmoji>,
-    /// Decoded Staircase custom emojis, stickers, and shrunk inline GIFs keyed by `shortcode` (without colons).
+    /// Decoded Cordn custom emojis, stickers, and shrunk inline GIFs keyed by `shortcode` (without colons).
     pub inline_emojis: HashMap<String, Arc<Picture>>,
     pub can_reply: bool,
     pub can_edit: bool,
@@ -2050,7 +2050,7 @@ pub struct ChatMessage {
     /// author's name.
     pub notice: Option<Notice>,
     /// The stored event envelope as pretty JSON, for the message details
-    /// pane. Only Staircase messages carry one.
+    /// pane. Only Cordn messages carry one.
     pub raw_event: Option<Arc<str>>,
 }
 
@@ -2195,11 +2195,11 @@ pub enum Direction {
     Latest,
 }
 
-#[cfg(feature = "staircase")]
-pub use crate::staircase_chat::{
-    InviteLinkStyle, new_nostr_connect, restyle_group_link, wait_nostr_connect, StaircaseCommand,
-    StaircaseCoordinator, StaircaseJoinRequest, StaircaseSnapshot, StaircaseStart,
-    StaircaseWelcome,
+#[cfg(feature = "cordn")]
+pub use crate::cordn_chat::{
+    InviteLinkStyle, new_nostr_connect, restyle_group_link, wait_nostr_connect, CordnCommand,
+    CordnCoordinator, CordnJoinRequest, CordnSnapshot, CordnStart,
+    CordnWelcome,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2210,8 +2210,8 @@ pub enum Start {
         username: String,
         password: String,
     },
-    #[cfg(feature = "staircase")]
-    Staircase(StaircaseStart),
+    #[cfg(feature = "cordn")]
+    Cordn(CordnStart),
 }
 
 /// How a message goes, besides what it says.
@@ -2230,8 +2230,8 @@ pub enum Command {
     Voice(voice::Command),
     /// For the linked Discord account alone.
     Discord(DiscordCommand),
-    #[cfg(feature = "staircase")]
-    Staircase(StaircaseCommand),
+    #[cfg(feature = "cordn")]
+    Cordn(CordnCommand),
     /// Show a room. Every network hears it, so each closes its own open room
     /// when another network's room opens.
     Open(String),
@@ -4045,11 +4045,11 @@ pub(crate) enum Route {
     Voice,
     Matrix,
     Discord,
-    #[cfg(feature = "staircase")]
-    Staircase,
+    #[cfg(feature = "cordn")]
+    Cordn,
     /// The room is on a network this build doesn't have: nobody carries
     /// the command out, and no other network is handed it.
-    #[cfg(not(feature = "staircase"))]
+    #[cfg(not(feature = "cordn"))]
     Unavailable,
     /// Every network, each for its own rooms.
     Every,
@@ -4062,22 +4062,22 @@ impl Command {
         let network = |room: &str| match Network::of(room) {
             Network::Discord => Route::Discord,
             Network::Matrix => Route::Matrix,
-            #[cfg(feature = "staircase")]
-            Network::Staircase => Route::Staircase,
-            #[cfg(not(feature = "staircase"))]
-            Network::Staircase => Route::Unavailable,
+            #[cfg(feature = "cordn")]
+            Network::Cordn => Route::Cordn,
+            #[cfg(not(feature = "cordn"))]
+            Network::Cordn => Route::Unavailable,
         };
         match self {
             Command::Voice(_) => Route::Voice,
-            #[cfg(feature = "staircase")]
-            Command::Staircase(_) => Route::Staircase,
-            #[cfg(all(feature = "staircase", not(feature = "discord")))]
-            Command::Discord(DiscordCommand::Pictures(_)) => Route::Staircase,
-            #[cfg(feature = "staircase")]
+            #[cfg(feature = "cordn")]
+            Command::Cordn(_) => Route::Cordn,
+            #[cfg(all(feature = "cordn", not(feature = "discord")))]
+            Command::Discord(DiscordCommand::Pictures(_)) => Route::Cordn,
+            #[cfg(feature = "cordn")]
             Command::Discord(DiscordCommand::Pins { room })
-                if Network::of(room) == Network::Staircase =>
+                if Network::of(room) == Network::Cordn =>
             {
-                Route::Staircase
+                Route::Cordn
             }
             // Only Discord's voice messages play for now. Video controls go
             // to every backend: they carry no room, one video plays at a
@@ -4127,11 +4127,11 @@ impl Command {
             Command::StartDm { discord: true, .. } => Route::Discord,
             #[allow(unused_variables)]
             Command::StartDm { discord: false, id } => {
-                #[cfg(feature = "staircase")]
+                #[cfg(feature = "cordn")]
                 if cfg!(not(feature = "matrix"))
-                    || crate::staircase_chat::is_user_target(id)
+                    || crate::cordn_chat::is_user_target(id)
                 {
-                    return Route::Staircase;
+                    return Route::Cordn;
                 }
                 Route::Matrix
             }
@@ -4802,21 +4802,21 @@ pub enum Event {
     },
     Sync(bool),
     Error(String),
-    #[cfg(feature = "staircase")]
-    Staircase(StaircaseSnapshot),
+    #[cfg(feature = "cordn")]
+    Cordn(CordnSnapshot),
     /// The account's secret key, for the person who asked to see it, sent
     /// this once; or `None` to stop showing it, which is also the answer
     /// when a remote signer holds the key.
-    #[cfg(feature = "staircase")]
-    SecretKey(Option<umbra_staircase::secret::SecretString>),
+    #[cfg(feature = "cordn")]
+    SecretKey(Option<umbra_cordn::secret::SecretString>),
     /// The URI another device pairs with, which holds a private key: sent
     /// once when asked for or when linked devices are enabled; or `None` to
     /// stop showing it.
-    #[cfg(feature = "staircase")]
-    PairingUri(Option<umbra_staircase::secret::SecretString>),
-    #[cfg(feature = "staircase")]
+    #[cfg(feature = "cordn")]
+    PairingUri(Option<umbra_cordn::secret::SecretString>),
+    #[cfg(feature = "cordn")]
     AuthUrl(String),
-    #[cfg(feature = "staircase")]
+    #[cfg(feature = "cordn")]
     ChessNip64Received {
         room: String,
         item: String,
@@ -4837,13 +4837,13 @@ pub fn sort_members(members: &mut [ChatMember]) {
 }
 
 /// Decode an image with dimension and allocation limits, then shrink it for the timeline.
-#[cfg(any(feature = "matrix", feature = "staircase", test))]
+#[cfg(any(feature = "matrix", feature = "cordn", test))]
 pub(crate) fn decode_preview(data: &[u8]) -> Option<Picture> {
     decode_picture(data, PREVIEW_WIDTH, PREVIEW_HEIGHT)
 }
 
 /// Decode an image for the viewer, shrunk to fit a large window.
-#[cfg(any(feature = "matrix", feature = "staircase", test))]
+#[cfg(any(feature = "matrix", feature = "cordn", test))]
 pub(crate) fn decode_view(data: &[u8]) -> Option<Picture> {
     decode_picture(data, VIEW_WIDTH, VIEW_HEIGHT)
 }
@@ -5287,8 +5287,8 @@ pub fn notification_text(markdown: &str) -> String {
 /// session, or always in a build without Matrix, where Discord uses the
 /// account linked on this device.
 pub fn can_restore(root: &std::path::Path) -> bool {
-    #[cfg(feature = "staircase")]
-    if crate::staircase_chat::can_restore(root) {
+    #[cfg(feature = "cordn")]
+    if crate::cordn_chat::can_restore(root) {
         return true;
     }
     #[cfg(feature = "matrix")]
@@ -5299,12 +5299,12 @@ pub fn can_restore(root: &std::path::Path) -> bool {
     if umbra_discord::token::load().is_ok() {
         return true;
     }
-    #[cfg(not(any(feature = "matrix", feature = "discord", feature = "staircase")))]
+    #[cfg(not(any(feature = "matrix", feature = "discord", feature = "cordn")))]
     {
         let _ = root;
         true
     }
-    #[cfg(any(feature = "matrix", feature = "discord", feature = "staircase"))]
+    #[cfg(any(feature = "matrix", feature = "discord", feature = "cordn"))]
     {
         let _ = root;
         false
@@ -5350,8 +5350,8 @@ enum Wake {
     Matrix(crate::matrix_chat::Wake),
     #[cfg(feature = "discord")]
     Discord(crate::discord_text::Wake),
-    #[cfg(feature = "staircase")]
-    Staircase(crate::staircase_chat::Wake),
+    #[cfg(feature = "cordn")]
+    Cordn(crate::cordn_chat::Wake),
 }
 
 pub async fn run(
@@ -5360,28 +5360,28 @@ pub async fn run(
     commands: UnboundedReceiver<Command>,
     events: UnboundedSender<Event>,
 ) {
-    #[cfg(feature = "staircase")]
+    #[cfg(feature = "cordn")]
     {
         run_inner(
             root,
             start,
             commands,
             events,
-            umbra_staircase::runtime::TransportOverride::RealRelays,
+            umbra_cordn::runtime::TransportOverride::RealRelays,
         )
         .await;
     }
-    #[cfg(not(feature = "staircase"))]
+    #[cfg(not(feature = "cordn"))]
     run_inner(root, start, commands, events).await;
 }
 
-#[cfg(feature = "staircase")]
-pub(crate) async fn run_with_staircase_transport(
+#[cfg(feature = "cordn")]
+pub(crate) async fn run_with_cordn_transport(
     root: PathBuf,
     start: Start,
     commands: UnboundedReceiver<Command>,
     events: UnboundedSender<Event>,
-    transport: umbra_staircase::runtime::TransportOverride,
+    transport: umbra_cordn::runtime::TransportOverride,
 ) {
     run_inner(root, start, commands, events, transport).await;
 }
@@ -5391,13 +5391,13 @@ async fn run_inner(
     start: Start,
     mut commands: UnboundedReceiver<Command>,
     events: UnboundedSender<Event>,
-    #[cfg(feature = "staircase")] staircase_transport: umbra_staircase::runtime::TransportOverride,
+    #[cfg(feature = "cordn")] cordn_transport: umbra_cordn::runtime::TransportOverride,
 ) {
     let remembered = root.join(voice::DEVICES);
-    #[cfg(feature = "staircase")]
-    let staircase_runtime = match &start {
-        Start::Staircase(_) => {
-            match crate::staircase_chat::open(&root, &start, staircase_transport, &events).await {
+    #[cfg(feature = "cordn")]
+    let cordn_runtime = match &start {
+        Start::Cordn(_) => {
+            match crate::cordn_chat::open(&root, &start, cordn_transport, &events).await {
                 Ok(rt) => Some(rt),
                 Err(error) => {
                     let _ = events.send(Event::Error(error.to_string()));
@@ -5405,8 +5405,8 @@ async fn run_inner(
                 }
             }
         }
-        Start::Restore if crate::staircase_chat::can_restore(&root) => {
-            match crate::staircase_chat::open(&root, &start, staircase_transport, &events).await {
+        Start::Restore if crate::cordn_chat::can_restore(&root) => {
+            match crate::cordn_chat::open(&root, &start, cordn_transport, &events).await {
                 Ok(rt) => Some(rt),
                 Err(error) => {
                     let _ = events.send(Event::Error(error.to_string()));
@@ -5416,10 +5416,10 @@ async fn run_inner(
         }
         _ => None,
     };
-    #[cfg(not(feature = "staircase"))]
-    let staircase_present = false;
-    #[cfg(feature = "staircase")]
-    let staircase_present = staircase_runtime.is_some();
+    #[cfg(not(feature = "cordn"))]
+    let cordn_present = false;
+    #[cfg(feature = "cordn")]
+    let cordn_present = cordn_runtime.is_some();
 
     #[cfg(feature = "matrix")]
     let session = match crate::matrix_chat::open(root, start).await {
@@ -5441,7 +5441,7 @@ async fn run_inner(
     let linked =
         tokio::sync::watch::Sender::new(discord.as_ref().map(crate::discord_text::Chat::service));
     #[cfg(not(feature = "matrix"))]
-    if !staircase_present {
+    if !cordn_present {
         let refused = match &start {
             Start::Login { .. } => Some("This build of Umbra has no Matrix sign-in."),
             #[cfg(feature = "discord")]
@@ -5451,7 +5451,7 @@ async fn run_inner(
                     .unwrap_or("Link your Discord account to sign in."),
             ),
             #[cfg(not(feature = "discord"))]
-            Start::Restore => Some("No saved Staircase identity was found on this device."),
+            Start::Restore => Some("No saved identity was found on this device."),
             #[allow(unreachable_patterns)]
             _ => None,
         };
@@ -5465,8 +5465,8 @@ async fn run_inner(
         session: session.lease(),
         #[cfg(feature = "discord")]
         discord: linked.subscribe(),
-        #[cfg(feature = "staircase")]
-        staircase: staircase_runtime.clone(),
+        #[cfg(feature = "cordn")]
+        cordn: cordn_runtime.clone(),
     };
     let Ok(mut voice) = voice::Controller::start_remembering(calls, Some(remembered)) else {
         let _ = events.send(Event::Error(
@@ -5474,9 +5474,9 @@ async fn run_inner(
         ));
         return;
     };
-    #[cfg(feature = "staircase")]
-    let mut staircase = match staircase_runtime {
-        Some(rt) => Some(crate::staircase_chat::Staircase::connect(rt, &events).await),
+    #[cfg(feature = "cordn")]
+    let mut cordn = match cordn_runtime {
+        Some(rt) => Some(crate::cordn_chat::Cordn::connect(rt, &events).await),
         None => None,
     };
     #[cfg(feature = "matrix")]
@@ -5486,7 +5486,7 @@ async fn run_inner(
         let _ = events.send(Event::Error(error.clone()));
     }
     #[cfg(not(feature = "matrix"))]
-    if !staircase_present {
+    if !cordn_present {
         let _ = events.send(Event::Connected {
             user: "Discord".into(),
             trusted: true,
@@ -5513,21 +5513,21 @@ async fn run_inner(
             };
             #[cfg(not(feature = "discord"))]
             let discord_wake = std::future::pending::<Wake>();
-            #[cfg(feature = "staircase")]
-            let staircase_wake = async {
-                match staircase.as_mut() {
-                    Some(sc) => Wake::Staircase(sc.wait().await),
+            #[cfg(feature = "cordn")]
+            let cordn_wake = async {
+                match cordn.as_mut() {
+                    Some(sc) => Wake::Cordn(sc.wait().await),
                     None => std::future::pending().await,
                 }
             };
-            #[cfg(not(feature = "staircase"))]
-            let staircase_wake = std::future::pending::<Wake>();
+            #[cfg(not(feature = "cordn"))]
+            let cordn_wake = std::future::pending::<Wake>();
             tokio::select! {
                 command = commands.recv() => Wake::Command(command),
                 changed = voice.states.changed(), if voice.states.has_changed().is_ok() => Wake::Voice(changed.is_ok()),
                 wake = matrix_wake => wake,
                 wake = discord_wake => wake,
-                wake = staircase_wake => wake,
+                wake = cordn_wake => wake,
             }
         };
         match wake {
@@ -5544,8 +5544,8 @@ async fn run_inner(
                     if let Some(discord) = discord.as_mut() {
                         discord.command(command.clone(), &events);
                     }
-                    #[cfg(feature = "staircase")]
-                    if let Some(sc) = staircase.as_mut()
+                    #[cfg(feature = "cordn")]
+                    if let Some(sc) = cordn.as_mut()
                         && !sc.command(command.clone(), &events).await
                     {
                         #[cfg(feature = "discord")]
@@ -5568,8 +5568,8 @@ async fn run_inner(
                         break;
                     }
                 }
-                #[cfg(feature = "staircase")]
-                Route::Staircase => match staircase.as_mut() {
+                #[cfg(feature = "cordn")]
+                Route::Cordn => match cordn.as_mut() {
                     Some(sc) => {
                         if !sc.command(command, &events).await {
                             #[cfg(feature = "discord")]
@@ -5579,7 +5579,7 @@ async fn run_inner(
                         }
                     }
                     None => {
-                        let _ = events.send(Event::Error("Sign in to Staircase first.".into()));
+                        let _ = events.send(Event::Error("Sign in to Cordn first.".into()));
                     }
                 },
                 #[cfg(feature = "discord")]
@@ -5645,7 +5645,7 @@ async fn run_inner(
                 Route::Discord => {
                     tracing::debug!("dropped a command for Discord, which this build doesn't have");
                 }
-                #[cfg(not(feature = "staircase"))]
+                #[cfg(not(feature = "cordn"))]
                 Route::Unavailable => {
                     tracing::debug!("dropped a command for a network this build doesn't have");
                 }
@@ -5663,17 +5663,17 @@ async fn run_inner(
                     discord.handle(wake, &events);
                 }
             }
-            #[cfg(feature = "staircase")]
-            Wake::Staircase(wake) => {
-                if let Some(sc) = staircase.as_mut() {
+            #[cfg(feature = "cordn")]
+            Wake::Cordn(wake) => {
+                if let Some(sc) = cordn.as_mut() {
                     sc.handle(wake, &events).await;
                 }
             }
         }
     }
     voice.stop().await;
-    #[cfg(feature = "staircase")]
-    if let Some(sc) = staircase {
+    #[cfg(feature = "cordn")]
+    if let Some(sc) = cordn {
         sc.stop().await;
     }
     #[cfg(feature = "matrix")]
@@ -5771,10 +5771,10 @@ mod tests {
             (Command::CloseRoom, Route::Every),
             (send(&matrix), Route::Matrix),
             (send(&discord), Route::Discord),
-            #[cfg(feature = "staircase")]
-            (send(&"staircase:g1".to_owned()), Route::Staircase),
+            #[cfg(feature = "cordn")]
+            (send(&"staircase:g1".to_owned()), Route::Cordn),
             // A build without that network hands its rooms to nobody else.
-            #[cfg(not(feature = "staircase"))]
+            #[cfg(not(feature = "cordn"))]
             (send(&"staircase:g1".to_owned()), Route::Unavailable),
             (Command::Earlier(discord.clone()), Route::Discord),
             (Command::Later(matrix.clone()), Route::Matrix),
@@ -5821,18 +5821,18 @@ mod tests {
             ),
             (Command::Voice(voice::Command::Leave), Route::Voice),
             (Command::Logout, Route::Every),
-            #[cfg(feature = "staircase")]
+            #[cfg(feature = "cordn")]
             (
-                Command::Staircase(StaircaseCommand::PollInbox),
-                Route::Staircase,
+                Command::Cordn(CordnCommand::PollInbox),
+                Route::Cordn,
             ),
-            #[cfg(feature = "staircase")]
+            #[cfg(feature = "cordn")]
             (
                 Command::StartDm {
                     id: "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6".into(),
                     discord: false,
                 },
-                Route::Staircase,
+                Route::Cordn,
             ),
         ] {
             assert_eq!(command.route(), route);

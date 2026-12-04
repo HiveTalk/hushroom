@@ -15,7 +15,7 @@ use gpui::{
 };
 use umbra_core::{
     application::{Action, Navigation},
-    chat::{self, ChatRoom, Presence, StaircaseCommand},
+    chat::{self, ChatRoom, Presence, CordnCommand},
     voice::{self, Quality},
     volume,
 };
@@ -230,14 +230,14 @@ fn render_sidebar_and_dock(
         let admin_rooms = s
             .app
             .state
-            .staircase
+            .cordn
             .as_ref()
             .map(|sc| sc.admin_rooms.clone())
             .unwrap_or_default();
         let own_npub = s
             .app
             .state
-            .staircase
+            .cordn
             .as_ref()
             .map(|sc| sc.npub.clone())
             .unwrap_or_default();
@@ -458,7 +458,7 @@ fn render_sidebar_and_dock(
                     false,
                     std::rc::Rc::new(move |cx| {
                         store_share_link.update(cx, |st, cx| {
-                            st.copy_staircase_invite(sel_rid.clone(), true, cx);
+                            st.copy_cordn_invite(sel_rid.clone(), true, cx);
                         });
                     }),
                 ));
@@ -529,8 +529,8 @@ fn render_sidebar_and_dock(
                     false,
                     std::rc::Rc::new(move |cx| {
                         store_reconcile.update(cx, |st, cx| {
-                            st.staircase_cmd(
-                                StaircaseCommand::ReconcileCoordinator {
+                            st.cordn_cmd(
+                                CordnCommand::ReconcileCoordinator {
                                     pubkey: pk_reconcile.clone(),
                                 },
                                 cx,
@@ -545,8 +545,8 @@ fn render_sidebar_and_dock(
                     false,
                     std::rc::Rc::new(move |cx| {
                         store_rediscover.update(cx, |st, cx| {
-                            st.staircase_cmd(
-                                StaircaseCommand::RediscoverCoordinatorRelays {
+                            st.cordn_cmd(
+                                CordnCommand::RediscoverCoordinatorRelays {
                                     pubkey: pk_rediscover.clone(),
                                 },
                                 cx,
@@ -943,7 +943,7 @@ fn render_sidebar_and_dock(
                                     .icon(Lucide::ArrowUp)
                                     .on_click(move |_, cx| {
                                         st_up.update(cx, |st, cx| {
-                                            if let Some(snap) = st.app.state.staircase.as_ref() {
+                                            if let Some(snap) = st.app.state.cordn.as_ref() {
                                                 let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
                                                 let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
                                                 let mut order: Vec<String> = snap
@@ -957,8 +957,8 @@ fn render_sidebar_and_dock(
                                                 {
                                                     order.swap(pos, pos - 1);
                                                     let next = snap.folders.reorder(&order, stamp, by);
-                                                    st.staircase_cmd(
-                                                        StaircaseCommand::SaveFolders { folders: next },
+                                                    st.cordn_cmd(
+                                                        CordnCommand::SaveFolders { folders: next },
                                                         cx,
                                                     );
                                                 }
@@ -973,7 +973,7 @@ fn render_sidebar_and_dock(
                                     .icon(Lucide::ArrowDown)
                                     .on_click(move |_, cx| {
                                         st_dn.update(cx, |st, cx| {
-                                            if let Some(snap) = st.app.state.staircase.as_ref() {
+                                            if let Some(snap) = st.app.state.cordn.as_ref() {
                                                 let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
                                                 let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
                                                 let mut order: Vec<String> = snap
@@ -987,8 +987,8 @@ fn render_sidebar_and_dock(
                                                 {
                                                     order.swap(pos, pos + 1);
                                                     let next = snap.folders.reorder(&order, stamp, by);
-                                                    st.staircase_cmd(
-                                                        StaircaseCommand::SaveFolders { folders: next },
+                                                    st.cordn_cmd(
+                                                        CordnCommand::SaveFolders { folders: next },
                                                         cx,
                                                     );
                                                 }
@@ -1005,12 +1005,12 @@ fn render_sidebar_and_dock(
                                     .destructive(true)
                                     .on_click(move |_, cx| {
                                         st_del.update(cx, |st, cx| {
-                                            if let Some(snap) = st.app.state.staircase.as_ref() {
+                                            if let Some(snap) = st.app.state.cordn.as_ref() {
                                                 let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
                                                 let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
                                                 let next = snap.folders.delete_folder(&fid_del, stamp, by);
-                                                st.staircase_cmd(
-                                                    StaircaseCommand::SaveFolders { folders: next },
+                                                st.cordn_cmd(
+                                                    CordnCommand::SaveFolders { folders: next },
                                                     cx,
                                                 );
                                             }
@@ -1499,7 +1499,7 @@ fn render_sidebar_and_dock(
                         Box::new(move |_, cx| {
                             if !voice_room_for_share.is_empty() {
                                 store_share_voice.update(cx, |st, cx| {
-                                    st.copy_staircase_invite(voice_room_for_share.clone(), true, cx);
+                                    st.copy_cordn_invite(voice_room_for_share.clone(), true, cx);
                                 });
                             }
                         }),
@@ -2327,7 +2327,7 @@ fn render_dm_row(
                     });
                 }),
         );
-    if room.network == umbra_core::network::Network::Staircase {
+    if room.network == umbra_core::network::Network::Cordn {
         ctx = ctx.item(
             DropdownMenuItem::new(if muted {
                 "Unmute Conversation"
@@ -2337,8 +2337,8 @@ fn render_dm_row(
             .icon(if muted { Lucide::Bell } else { Lucide::BellOff })
             .on_click(move |_, cx| {
                 store_mute.update(cx, |st, cx| {
-                    st.staircase_cmd(
-                        StaircaseCommand::MuteChannel {
+                    st.cordn_cmd(
+                        CordnCommand::MuteChannel {
                             room: rid_mute.clone(),
                             muted: !muted,
                         },
@@ -2360,7 +2360,7 @@ fn render_dm_row(
                 .icon(Lucide::Link)
                 .on_click(move |_, cx| {
                     store_link.update(cx, |st, cx| {
-                        st.copy_staircase_invite(rid_link.clone(), true, cx);
+                        st.copy_cordn_invite(rid_link.clone(), true, cx);
                     });
                 }),
         )
@@ -2738,14 +2738,14 @@ fn render_channel_row(
                     });
                 }),
         );
-    if room.network == umbra_core::network::Network::Staircase {
+    if room.network == umbra_core::network::Network::Cordn {
         ctx = ctx.item(
             DropdownMenuItem::new(if muted { "Unmute Channel" } else { "Mute Channel" })
                 .icon(if muted { Lucide::Bell } else { Lucide::BellOff })
                 .on_click(move |_, cx| {
                     store_mute.update(cx, |st, cx| {
-                        st.staircase_cmd(
-                            StaircaseCommand::MuteChannel {
+                        st.cordn_cmd(
+                            CordnCommand::MuteChannel {
                                 room: rid_mute.clone(),
                                 muted: !muted,
                             },
@@ -2755,13 +2755,13 @@ fn render_channel_row(
                 }),
         );
     }
-    if room.network == umbra_core::network::Network::Staircase && !room.direct {
+    if room.network == umbra_core::network::Network::Cordn && !room.direct {
         let (live_cats, cur_cat_id): (Vec<(String, String)>, Option<String>) = {
             let s = store.read(cx);
             let cats = s
                 .app
                 .state
-                .staircase
+                .cordn
                 .as_ref()
                 .map(|sc| {
                     sc.folders
@@ -2794,11 +2794,11 @@ fn render_channel_row(
                         .icon(Lucide::Folder)
                         .on_click(move |_, cx| {
                             st_mv.update(cx, |st, cx| {
-                                if let Some(snap) = st.app.state.staircase.as_ref() {
+                                if let Some(snap) = st.app.state.cordn.as_ref() {
                                     let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
                                     let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
                                     let next = snap.folders.move_chat(&gid_mv, Some(&fid_mv), stamp, by);
-                                    st.staircase_cmd(StaircaseCommand::SaveFolders { folders: next }, cx);
+                                    st.cordn_cmd(CordnCommand::SaveFolders { folders: next }, cx);
                                 }
                             });
                         }),
@@ -2812,11 +2812,11 @@ fn render_channel_row(
                         .icon(Lucide::X)
                         .on_click(move |_, cx| {
                             st_rm.update(cx, |st, cx| {
-                                if let Some(snap) = st.app.state.staircase.as_ref() {
+                                if let Some(snap) = st.app.state.cordn.as_ref() {
                                     let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
                                     let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
                                     let next = snap.folders.move_chat(&gid_rm, None, stamp, by);
-                                    st.staircase_cmd(StaircaseCommand::SaveFolders { folders: next }, cx);
+                                    st.cordn_cmd(CordnCommand::SaveFolders { folders: next }, cx);
                                 }
                             });
                         }),
@@ -2846,7 +2846,7 @@ fn render_channel_row(
                 .icon(Lucide::Link)
                 .on_click(move |_, cx| {
                     store_share.update(cx, |st, cx| {
-                        st.copy_staircase_invite(rid_share.clone(), true, cx);
+                        st.copy_cordn_invite(rid_share.clone(), true, cx);
                     });
                 }),
         )
@@ -2869,7 +2869,7 @@ fn render_channel_row(
                 .icon(Lucide::Copy)
                 .on_click(move |_, cx| {
                     store_code.update(cx, |st, cx| {
-                        st.copy_staircase_invite(rid_code.clone(), false, cx);
+                        st.copy_cordn_invite(rid_code.clone(), false, cx);
                     });
                 }),
         )

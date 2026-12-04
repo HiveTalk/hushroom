@@ -149,8 +149,8 @@ fn main() -> Result<()> {
             println!(
                 "Umbra {}: Tokio{}{}{}{} build check passed.",
                 env!("CARGO_PKG_VERSION"),
-                if cfg!(feature = "staircase") {
-                    ", Staircase (Cordn MLS)"
+                if cfg!(feature = "cordn") {
+                    ", Cordn (MLS)"
                 } else {
                     ""
                 },
@@ -189,7 +189,7 @@ fn main() -> Result<()> {
         }
         [argument] if argument == "--help" || argument == "-h" => {
             println!(
-                "Usage: umbra [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [LINK]\n       umbra [--smoke-test | --version | --help | --release-discord-links]\n       umbra --call-experiment [--resume PATH]\n       umbra [--voice-demo | --audio-devices]\n       umbra session login --homeserver URL --user USER --password-stdin [--data-dir PATH]\n       umbra session status [--data-dir PATH]\n       umbra session recover --key-stdin [--data-dir PATH]\n       umbra session logout [--data-dir PATH]\n\nWithout arguments, opens Umbra and restores a saved session.\n--background starts in the system tray with a saved session, as starting at sign-in does.\nLINK opens a Staircase (cordn1 / staircase.chat / nostr:) or Discord link in Umbra.\n--release-discord-links gives discord:// links back to the app that had them, as uninstalling does.\n--preview opens local sample conversations without connecting to the network.\n--smoke-test checks the linked stack without signing in or opening audio devices.\n--version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n--audio-devices lists native audio devices and cameras without recording."
+                "Usage: umbra [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [LINK]\n       umbra [--smoke-test | --version | --help | --release-discord-links]\n       umbra --call-experiment [--resume PATH]\n       umbra [--voice-demo | --audio-devices]\n       umbra session login --homeserver URL --user USER --password-stdin [--data-dir PATH]\n       umbra session status [--data-dir PATH]\n       umbra session recover --key-stdin [--data-dir PATH]\n       umbra session logout [--data-dir PATH]\n\nWithout arguments, opens Umbra and restores a saved session.\n--background starts in the system tray with a saved session, as starting at sign-in does.\nLINK opens a Cordn (cordn1 / staircase.chat / nostr:) or Discord link in Umbra.\n--release-discord-links gives discord:// links back to the app that had them, as uninstalling does.\n--preview opens local sample conversations without connecting to the network.\n--smoke-test checks the linked stack without signing in or opening audio devices.\n--version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n--audio-devices lists native audio devices and cameras without recording."
             );
             Ok(())
         }
@@ -433,7 +433,7 @@ fn handed_link(arguments: &mut Vec<String>) -> Result<Option<String>, usize> {
 
 /// Links given as arguments, taking them out of `arguments`: anything
 /// under `discord:`, `yapfast:`, or `nostr:`, bare `cordn1...` links,
-/// and Staircase or Discord web links that it has.
+/// and Cordn or Discord web links that it has.
 fn link_arguments(arguments: &mut Vec<String>) -> Vec<String> {
     arguments
         .extract_if(.., |argument| {

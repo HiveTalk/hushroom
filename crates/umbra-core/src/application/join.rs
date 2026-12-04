@@ -30,17 +30,17 @@ pub struct JoinDialog {
 impl Application {
     /// Opens Join a Server, empty; nothing without a linked Discord account.
     pub(super) fn open_join(&mut self) -> Vec<Effect> {
-        let staircase_online = {
-            #[cfg(feature = "staircase")]
+        let cordn_online = {
+            #[cfg(feature = "cordn")]
             {
-                self.state.staircase.is_some()
+                self.state.cordn.is_some()
             }
-            #[cfg(not(feature = "staircase"))]
+            #[cfg(not(feature = "cordn"))]
             {
                 false
             }
         };
-        if self.state.discord_online || self.state.preview || staircase_online {
+        if self.state.discord_online || self.state.preview || cordn_online {
             self.state.join = Some(JoinDialog::default());
         }
         vec![]
@@ -52,16 +52,16 @@ impl Application {
         let Some(join) = self.state.join.as_mut().filter(|join| !join.joining) else {
             return vec![];
         };
-        #[cfg(feature = "staircase")]
-        if self.state.staircase.is_some() && umbra_staircase::links::parse(&typed).link.is_some() {
+        #[cfg(feature = "cordn")]
+        if self.state.cordn.is_some() && umbra_cordn::links::parse(&typed).link.is_some() {
             self.state.join = None;
-            return vec![Effect::Backend(Command::Staircase(
-                crate::chat::StaircaseCommand::JoinByLink { link: typed },
+            return vec![Effect::Backend(Command::Cordn(
+                crate::chat::CordnCommand::JoinByLink { link: typed },
             ))];
         }
         let Some(code) = typed_code(&typed) else {
-            let example = if cfg!(feature = "staircase") && !self.state.discord_online {
-                "Paste a Staircase invite link (cordn1... or https://staircase.chat/...)."
+            let example = if cfg!(feature = "cordn") && !self.state.discord_online {
+                "Paste a Cordn invite link (cordn1... or https://staircase.chat/...)."
             } else {
                 "Paste an invite link, such as https://discord.gg/yapfast."
             };

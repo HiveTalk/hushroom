@@ -9,7 +9,7 @@ use kit::ui::{
     DescriptionList, DescriptionText, QrCode, Tag, Textarea, toast_error,
 };
 use gpui::{App, Entity, FontWeight, div, prelude::*, px};
-use umbra_core::chat::{InviteLinkStyle, StaircaseCommand};
+use umbra_core::chat::{InviteLinkStyle, CordnCommand};
 
 use crate::ui::{
     store::UmbraStore,
@@ -39,10 +39,10 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
         imp_pass_in,
     ) = {
         let s = store.read(cx);
-        let Some(ref snap) = s.app.state.staircase else {
+        let Some(ref snap) = s.app.state.cordn else {
             return Alert::default_variant()
                 .title("Preview or Signed Out")
-                .description("Sign in with a Staircase Nostr identity to manage your profile, keys, and backups.")
+                .description("Sign in with a Nostr identity to manage your profile, keys, and backups.")
                 .into_any_element();
         };
         (
@@ -171,8 +171,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                 let about = st.profile_about_input.read(cx).content.trim().to_owned();
                                 let av = st.profile_avatar_input.read(cx).content.trim().to_owned();
                                 let nip = st.profile_nip05_input.read(cx).content.trim().to_owned();
-                                st.staircase_cmd(
-                                    StaircaseCommand::SaveProfile {
+                                st.cordn_cmd(
+                                    CordnCommand::SaveProfile {
                                         display_name,
                                         name,
                                         about,
@@ -385,8 +385,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                             .icon(if is_revealed { Lucide::EyeOff } else { Lucide::Eye })
                                             .on_click(move |_, _, cx| {
                                                 st_reveal.update(cx, |s, cx| {
-                                                    s.staircase_cmd(
-                                                        StaircaseCommand::RevealSecretKey {
+                                                    s.cordn_cmd(
+                                                        CordnCommand::RevealSecretKey {
                                                             reveal: !is_revealed,
                                                         },
                                                         cx,
@@ -529,8 +529,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                         .icon(if shown { Lucide::EyeOff } else { Lucide::Eye })
                                         .on_click(move |_, _, cx| {
                                             st_md_reveal.update(cx, |s, cx| {
-                                                s.staircase_cmd(
-                                                    StaircaseCommand::RevealPairingUri {
+                                                s.cordn_cmd(
+                                                    CordnCommand::RevealPairingUri {
                                                         reveal: !shown,
                                                     },
                                                     cx,
@@ -577,7 +577,7 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                     .icon(Lucide::Shield)
                                     .on_click(move |_, _, cx| {
                                         st_md_enable.update(cx, |s, cx| {
-                                            s.staircase_cmd(StaircaseCommand::EnableMultiDevice, cx);
+                                            s.cordn_cmd(CordnCommand::EnableMultiDevice, cx);
                                         });
                                     }),
                             )
@@ -591,8 +591,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                     st_md_pair.update(cx, |s, cx| {
                                         let uri = s.md_conn_input.read(cx).content.trim().to_owned();
                                         if !uri.is_empty() {
-                                            s.staircase_cmd(
-                                                StaircaseCommand::PairMultiDevice {
+                                            s.cordn_cmd(
+                                                CordnCommand::PairMultiDevice {
                                                     connection_string: uri,
                                                 },
                                                 cx,
@@ -612,7 +612,7 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                     .icon(Lucide::RefreshCw)
                                     .on_click(move |_, _, cx| {
                                         st_md_sync.update(cx, |s, cx| {
-                                            s.staircase_cmd(StaircaseCommand::SyncFoldersNow, cx);
+                                            s.cordn_cmd(CordnCommand::SyncFoldersNow, cx);
                                         });
                                     }),
                             )
@@ -623,7 +623,7 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                     .icon(Lucide::X)
                                     .on_click(move |_, _, cx| {
                                         st_md_disable.update(cx, |s, cx| {
-                                            s.staircase_cmd(StaircaseCommand::DisableMultiDevice, cx);
+                                            s.cordn_cmd(CordnCommand::DisableMultiDevice, cx);
                                         });
                                     }),
                             )
@@ -650,8 +650,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                         .variant(ButtonVariant::Secondary)
                         .on_click(move |_, _, cx| {
                             save_file_async(
-                                "Export Staircase Cordn Backup",
-                                "staircase-backup.json".to_owned(),
+                                "Export Cordn Backup",
+                                "cordn-backup.json".to_owned(),
                                 &st_export,
                                 cx,
                                 |path, st, cx| {
@@ -661,8 +661,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                         .content
                                         .trim()
                                         .to_owned();
-                                    st.staircase_cmd(
-                                        StaircaseCommand::ExportBackup {
+                                    st.cordn_cmd(
+                                        CordnCommand::ExportBackup {
                                             passphrase: (!pass.is_empty()).then_some(pass),
                                             include_messages: true,
                                             path,
@@ -750,8 +750,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                             match std::fs::read_to_string(&path_str) {
                                 Ok(backup_json) => {
                                     st_import.update(cx, |st, cx| {
-                                        st.staircase_cmd(
-                                            StaircaseCommand::ImportBackup {
+                                        st.cordn_cmd(
+                                            CordnCommand::ImportBackup {
                                                 backup_json,
                                                 passphrase: (!pass.is_empty()).then_some(pass),
                                             },

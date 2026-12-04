@@ -12529,8 +12529,8 @@ mod ownership;
 mod people;
 #[cfg(feature = "discord")]
 mod server_settings;
-#[cfg(feature = "staircase")]
-mod staircase;
+#[cfg(feature = "cordn")]
+mod cordn;
 
 #[test]
 fn a_video_call_joins_then_turns_the_camera_on_once_connected_and_forgets_a_failed_join() {

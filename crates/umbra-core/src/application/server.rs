@@ -252,23 +252,23 @@ impl Application {
     /// The room id of the category a Discord channel, by its room id, is
     /// listed under, for the menu of the category's heading.
     pub fn category_of(&self, room: &str) -> Option<String> {
-        #[cfg(feature = "staircase")]
-        if let Some(ref snap) = self.state.staircase {
-            if crate::staircase_chat::parse_folder(room).is_some() {
+        #[cfg(feature = "cordn")]
+        if let Some(ref snap) = self.state.cordn {
+            if crate::cordn_chat::parse_folder(room).is_some() {
                 return Some(room.to_owned());
             }
             if let Some(r) = self.state.rooms.iter().find(|known| known.id == room)
                 && let Some(cat_id) = &r.category_id
             {
                 let raw_fid =
-                    crate::staircase_chat::parse_folder(cat_id).unwrap_or(cat_id.as_ref());
+                    crate::cordn_chat::parse_folder(cat_id).unwrap_or(cat_id.as_ref());
                 if snap
                     .folders
                     .live_folders()
                     .iter()
                     .any(|f| f.id == raw_fid)
                 {
-                    return Some(crate::staircase_chat::folder_room_id(raw_fid));
+                    return Some(crate::cordn_chat::folder_room_id(raw_fid));
                 }
             }
         }

@@ -158,8 +158,8 @@ impl AppState {
     /// in the server that names none of its rooms. Only a category's heading
     /// asks for a menu by one.
     pub fn is_category(&self, id: &str) -> bool {
-        #[cfg(feature = "staircase")]
-        if crate::staircase_chat::parse_folder(id).is_some() {
+        #[cfg(feature = "cordn")]
+        if crate::cordn_chat::parse_folder(id).is_some() {
             return true;
         }
         discord::parse_room(id).is_some_and(|(guild, _)| {
@@ -235,18 +235,18 @@ impl AppState {
     /// one with a Discord friend, a member of the open Discord server's
     /// channel, or a Matrix user.
     pub(super) fn can_message(&self, user: &str) -> bool {
-        let staircase_ok = {
-            #[cfg(feature = "staircase")]
+        let cordn_ok = {
+            #[cfg(feature = "cordn")]
             {
-                self.staircase.is_some()
-                    && !self.is_staircase_self(user)
-                    && (crate::staircase_chat::is_user_target(user)
+                self.cordn.is_some()
+                    && !self.is_cordn_self(user)
+                    && (crate::cordn_chat::is_user_target(user)
                         || (self
                             .selected_room()
-                            .is_some_and(|room| room.network == Network::Staircase)
+                            .is_some_and(|room| room.network == Network::Cordn)
                             && self.person(user).is_some()))
             }
-            #[cfg(not(feature = "staircase"))]
+            #[cfg(not(feature = "cordn"))]
             {
                 let _ = user;
                 false
@@ -255,7 +255,7 @@ impl AppState {
         self.dm_with(user).is_some()
             || (!self.preview
                 && (user.starts_with('@')
-                    || staircase_ok
+                    || cordn_ok
                     || self.discord_friends.iter().any(|friend| friend == user)
                     || (self.discord_user.is_some()
                         && self.discord_server_open()
@@ -272,8 +272,8 @@ impl AppState {
 
     /// The listed one-to-one DM with someone.
     pub(super) fn dm_with(&self, user: &str) -> Option<&ChatRoom> {
-        #[cfg(feature = "staircase")]
-        let staircase_pk = crate::staircase_chat::parse_user_target(user).map(|(pk, _)| pk);
+        #[cfg(feature = "cordn")]
+        let cordn_pk = crate::cordn_chat::parse_user_target(user).map(|(pk, _)| pk);
         self.rooms.iter().map(Arc::as_ref).find(|room| {
             if !room.direct {
                 return false;
@@ -281,10 +281,10 @@ impl AppState {
             if room.person.as_deref() == Some(user) {
                 return true;
             }
-            #[cfg(feature = "staircase")]
-            if room.network == Network::Staircase
+            #[cfg(feature = "cordn")]
+            if room.network == Network::Cordn
                 && let (Some(person), Some(target_pk)) =
-                    (room.person.as_deref(), staircase_pk.as_deref())
+                    (room.person.as_deref(), cordn_pk.as_deref())
             {
                 return person.eq_ignore_ascii_case(target_pk);
             }
@@ -351,12 +351,12 @@ impl AppState {
         if discord && room.person.is_none() && !room.request && self.discord_online {
             choices.push(MenuChoice::LeaveGroup);
         }
-        #[cfg(feature = "staircase")]
-        if room.network == Network::Staircase && !self.preview {
+        #[cfg(feature = "cordn")]
+        if room.network == Network::Cordn && !self.preview {
             if !room.direct {
                 choices.push(MenuChoice::Invite);
                 if self
-                    .staircase
+                    .cordn
                     .as_ref()
                     .is_some_and(|s| s.admin_rooms.contains(&room.id))
                 {
@@ -415,8 +415,8 @@ impl AppState {
         if self.unread_channels(id).next().is_some() {
             choices.push(MenuChoice::MarkRead);
         }
-        #[cfg(feature = "staircase")]
-        if crate::staircase_chat::parse_server(id).is_some() {
+        #[cfg(feature = "cordn")]
+        if crate::cordn_chat::parse_server(id).is_some() {
             choices.extend([
                 MenuChoice::CreateChannel,
                 MenuChoice::CreateCategory,
@@ -478,13 +478,13 @@ pub(super) fn unread(room: &ChatRoom) -> bool {
 /// A link to a room or server that its network's apps open: Discord's own,
 /// or matrix.to's, through the server a Matrix id names when it names one.
 pub fn network_link(id: &str) -> String {
-    #[cfg(feature = "staircase")]
-    if let Some(coord_pk) = crate::staircase_chat::parse_server(id) {
-        return crate::staircase_chat::user_mention_uri(coord_pk, None);
+    #[cfg(feature = "cordn")]
+    if let Some(coord_pk) = crate::cordn_chat::parse_server(id) {
+        return crate::cordn_chat::user_mention_uri(coord_pk, None);
     }
-    #[cfg(feature = "staircase")]
-    if crate::staircase_chat::parse_room(id).is_some() {
-        return umbra_staircase::instance::active()
+    #[cfg(feature = "cordn")]
+    if crate::cordn_chat::parse_room(id).is_some() {
+        return umbra_cordn::instance::active()
             .welcome_group_link
             .to_owned();
     }
@@ -503,9 +503,9 @@ pub fn network_link(id: &str) -> String {
 /// A room's or server's id as its network knows it: a Discord channel's or
 /// server's, or a Matrix room's or Space's.
 pub fn network_id(id: &str) -> &str {
-    #[cfg(feature = "staircase")]
-    if let Some(gid) = crate::staircase_chat::parse_server(id)
-        .or_else(|| crate::staircase_chat::parse_room(id))
+    #[cfg(feature = "cordn")]
+    if let Some(gid) = crate::cordn_chat::parse_server(id)
+        .or_else(|| crate::cordn_chat::parse_room(id))
     {
         return gid;
     }
@@ -1235,7 +1235,7 @@ impl Application {
             .selected
             .as_ref()
             .and_then(|sel| self.state.rooms.iter().find(|r| &r.id == sel))
-            && open_room.network == Network::Staircase
+            && open_room.network == Network::Cordn
             && !self.state.in_scope(open_room)
         {
             if open_room.direct {

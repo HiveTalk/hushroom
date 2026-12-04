@@ -507,9 +507,9 @@ pub(crate) struct Calls {
     /// Umbra runs.
     #[cfg(feature = "discord")]
     pub discord: watch::Receiver<Option<Discord>>,
-    /// The active Staircase runtime for Hushwire + LiveKit E2EE calls.
-    #[cfg(feature = "staircase")]
-    pub staircase: Option<Arc<umbra_staircase::runtime::AccountRuntime>>,
+    /// The active Cordn runtime for Hushwire + LiveKit E2EE calls.
+    #[cfg(feature = "cordn")]
+    pub cordn: Option<Arc<umbra_cordn::runtime::AccountRuntime>>,
 }
 
 pub struct Controller {
@@ -717,12 +717,12 @@ async fn join(
             _ => Err(anyhow::anyhow!("Discord isn't linked on this device.")),
         };
     }
-    #[cfg(feature = "staircase")]
-    if crate::network::Network::of(&id) == crate::network::Network::Staircase {
-        let Some(ref rt) = calls.staircase else {
-            return Err(anyhow::anyhow!("Sign in to your Staircase identity before joining a call."));
+    #[cfg(feature = "cordn")]
+    if crate::network::Network::of(&id) == crate::network::Network::Cordn {
+        let Some(ref rt) = calls.cordn else {
+            return Err(anyhow::anyhow!("Sign in to your Nostr identity before joining a call."));
         };
-        return crate::staircase_voice::call(rt, id, state, commands, snapshots, remembered).await;
+        return crate::cordn_voice::call(rt, id, state, commands, snapshots, remembered).await;
     }
     #[cfg(feature = "matrix")]
     return crate::matrix_voice::call(&calls.session, id, state, commands, snapshots, remembered)

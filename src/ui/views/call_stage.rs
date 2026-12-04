@@ -429,7 +429,7 @@ pub fn render_full_call_stage_view(
         let active_ann = sel.as_ref().is_some_and(|r| {
             s.app
                 .state
-                .staircase
+                .cordn
                 .as_ref()
                 .is_some_and(|snap| snap.active_calls.contains_key(&r.id))
         });

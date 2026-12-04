@@ -116,23 +116,23 @@ fn filter_for(mode: &str) -> Targets {
             .with_target("umbra", LevelFilter::DEBUG)
             .with_target("yapfast", LevelFilter::DEBUG)
             .with_target("umbra_core", LevelFilter::DEBUG)
-            .with_target("umbra_staircase", LevelFilter::DEBUG)
+            .with_target("umbra_cordn", LevelFilter::DEBUG)
             .with_target("livekit::room", LevelFilter::WARN)
             .with_target("livekit::rtc_engine", LevelFilter::WARN),
         "calls" => targets
             .with_target("umbra", LevelFilter::INFO)
             .with_target("yapfast", LevelFilter::INFO)
             .with_target("umbra_core", LevelFilter::INFO)
-            .with_target("umbra_core::staircase_voice", LevelFilter::DEBUG)
-            .with_target("umbra_core::staircase_chat", LevelFilter::DEBUG)
-            .with_target("umbra_staircase", LevelFilter::DEBUG)
+            .with_target("umbra_core::cordn_voice", LevelFilter::DEBUG)
+            .with_target("umbra_core::cordn_chat", LevelFilter::DEBUG)
+            .with_target("umbra_cordn", LevelFilter::DEBUG)
             .with_target("livekit::room", LevelFilter::WARN)
             .with_target("livekit::rtc_engine", LevelFilter::WARN),
         _ => targets
             .with_target("umbra", LevelFilter::INFO)
             .with_target("yapfast", LevelFilter::INFO)
             .with_target("umbra_core", LevelFilter::INFO)
-            .with_target("umbra_staircase", LevelFilter::INFO),
+            .with_target("umbra_cordn", LevelFilter::INFO),
     }
 }
 
@@ -145,7 +145,7 @@ mod tests {
         let targets = filter_for("");
         assert!(targets.would_enable("umbra", &tracing::Level::INFO));
         assert!(targets.would_enable("umbra_core", &tracing::Level::INFO));
-        assert!(targets.would_enable("umbra_staircase", &tracing::Level::INFO));
+        assert!(targets.would_enable("umbra_cordn", &tracing::Level::INFO));
         assert!(!targets.would_enable("reqwest", &tracing::Level::INFO));
         assert!(targets.would_enable("reqwest", &tracing::Level::ERROR));
     }
@@ -153,8 +153,8 @@ mod tests {
     #[test]
     fn filter_presets_enable_livekit_warnings_for_calls_and_debug() {
         let calls = filter_for("calls");
-        assert!(calls.would_enable("umbra_core::staircase_voice", &tracing::Level::DEBUG));
-        assert!(calls.would_enable("umbra_staircase", &tracing::Level::DEBUG));
+        assert!(calls.would_enable("umbra_core::cordn_voice", &tracing::Level::DEBUG));
+        assert!(calls.would_enable("umbra_cordn", &tracing::Level::DEBUG));
         assert!(calls.would_enable("livekit::room", &tracing::Level::WARN));
         assert!(!calls.would_enable("livekit::room", &tracing::Level::DEBUG));
         assert!(!calls.would_enable("reqwest", &tracing::Level::WARN));
