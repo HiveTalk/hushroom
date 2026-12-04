@@ -512,6 +512,10 @@ pub struct UmbraStore {
     pub right_panel_scroll: Entity<SmoothScrollState>,
     /// The timeline item whose details the right pane shows, if any.
     pub message_details: Option<String>,
+    /// When the timeline last scrolled; the floating date pill shows while
+    /// this is recent.
+    pub timeline_last_scroll: Option<Instant>,
+    timeline_scroll_watch: bool,
     pub inbox_scroll: Entity<SmoothScrollState>,
     pub settings_nav_scroll: Entity<SmoothScrollState>,
     pub settings_body_scroll: Entity<SmoothScrollState>,
@@ -1015,6 +1019,8 @@ impl UmbraStore {
             sidebar_scroll,
             right_panel_scroll,
             message_details: None,
+            timeline_last_scroll: None,
+            timeline_scroll_watch: false,
             inbox_scroll,
             settings_nav_scroll,
             settings_body_scroll,
@@ -1109,6 +1115,42 @@ impl UmbraStore {
         store.fetch_author_profile(cx);
 
         store
+    }
+
+    /// How long the floating date pill stays after the timeline stops scrolling.
+    pub const SCROLL_DATE_LINGER: Duration = Duration::from_millis(1000);
+
+    /// Notes that the timeline scrolled, and re-renders once it has been
+    /// still for [`Self::SCROLL_DATE_LINGER`] so the date pill goes away.
+    pub fn note_timeline_scroll(&mut self, cx: &mut Context<Self>) {
+        self.timeline_last_scroll = Some(Instant::now());
+        if self.timeline_scroll_watch {
+            return;
+        }
+        self.timeline_scroll_watch = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let Ok(done) = this.update(cx, |s, cx| {
+                    let idle = s
+                        .timeline_last_scroll
+                        .is_none_or(|t| t.elapsed() >= Self::SCROLL_DATE_LINGER);
+                    if idle {
+                        s.timeline_scroll_watch = false;
+                        cx.notify();
+                    }
+                    idle
+                }) else {
+                    return;
+                };
+                if done {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {

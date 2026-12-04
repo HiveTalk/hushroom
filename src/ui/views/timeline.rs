@@ -197,6 +197,50 @@ pub fn render_timeline_with_options(
         let rows_store = store.clone();
         let rows_unread = first_unread.clone();
         let rows_highlight = highlighted_item.clone();
+        // While the list scrolls, remember when so the date pill can show.
+        let scroll_store = store.clone();
+        timeline_list.set_scroll_handler(move |_, _, cx| {
+            scroll_store.update(cx, |s, cx| s.note_timeline_scroll(cx));
+        });
+        let date_pill = {
+            let scrolling = store.read(cx).timeline_last_scroll.is_some_and(|t| {
+                t.elapsed() < crate::ui::store::UmbraStore::SCROLL_DATE_LINGER
+            });
+            let top_ix = timeline_list
+                .logical_scroll_top()
+                .item_ix
+                .min(messages.len().saturating_sub(1));
+            let label = messages
+                .get(top_ix)
+                .map(|m| umbra_core::clock::day(m.timestamp))
+                .filter(|d| !d.is_empty());
+            (scrolling && !timeline_list.is_following_tail())
+                .then_some(label)
+                .flatten()
+                .map(|label| {
+                    div()
+                        .absolute()
+                        .top(px(10.0))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .px_3()
+                                .py_1()
+                                .rounded_full()
+                                .bg(p.panel.opacity(0.92))
+                                .border_1()
+                                .border_color(p.line)
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.secondary)
+                                .child(label),
+                        )
+                        .into_any_element()
+                })
+        };
         let list_el = list(timeline_list.clone(), move |ix, window, cx| {
             let msg = &rows_messages[ix];
             let prev = ix
@@ -254,6 +298,7 @@ pub fn render_timeline_with_options(
             .min_h_0()
             .child(list_el)
             .children(scrollbar_el)
+            .children(date_pill)
             .into_any_element()
     };
 
