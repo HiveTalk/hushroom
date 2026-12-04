@@ -1,6 +1,6 @@
 //! Single message row renderer for the virtualized timeline (`timeline.rs`):
 //! - Cozy (avatar header vs grouped compact continuation) and Compact densities
-//! - `"NEW"` divider above `first_unread`
+//! - Day divider above the first message of each calendar day, and `"NEW"` divider above `first_unread`
 //! - Reply spine (`Jump`), Edited indicator, Delivery state (`Sending`/`Waiting`/`Failed`)
 //! - Rich Markdown + fenced code blocks, clickable `||spoiler||` spans, inline `cordn1...` invite cards
 //! - Image previews (`ViewImage` -> `Lightbox`), spoiler blurred media, downloadable file `Attachment`s
@@ -46,10 +46,22 @@ pub fn is_cozy_head(prev: Option<&ChatMessage>, cur: &ChatMessage, is_first_unre
     let Some(p) = prev else {
         return true;
     };
+    if starts_new_day(prev, cur) {
+        return true;
+    }
     if p.notice.is_some() || p.sender != cur.sender {
         return true;
     }
     cur.timestamp.saturating_sub(p.timestamp) > 420
+}
+
+/// Whether `cur` falls on a different local calendar day than `prev` (or is the first row),
+/// so a day divider belongs above it. Rows with an unknown timestamp never start a day.
+pub fn starts_new_day(prev: Option<&ChatMessage>, cur: &ChatMessage) -> bool {
+    let Some(day) = umbra_core::clock::date(cur.timestamp) else {
+        return false;
+    };
+    prev.and_then(|p| umbra_core::clock::date(p.timestamp)) != Some(day)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -67,6 +79,8 @@ pub fn render_message_row(
     let item_id = msg.item.clone();
     let is_first_unread = first_unread_item == Some(item_id.as_str());
     let is_jumped = highlighted_item == Some(item_id.as_str());
+    let day_label: Option<SharedString> = starts_new_day(prev, msg)
+        .then(|| SharedString::from(umbra_core::clock::day(msg.timestamp)));
 
     let (
         density,
@@ -147,6 +161,9 @@ pub fn render_message_row(
             .min_w_0()
             .flex()
             .flex_col()
+            .when_some(day_label.clone(), |d, label| {
+                d.child(Marker::new(label).variant(MarkerVariant::Separator))
+            })
             .when(is_first_unread, |d| {
                 d.child(Marker::new("NEW").variant(MarkerVariant::Separator))
             })
@@ -1778,6 +1795,9 @@ pub fn render_message_row(
         .min_w_0()
         .flex()
         .flex_col()
+        .when_some(day_label, |d, label| {
+            d.child(Marker::new(label).variant(MarkerVariant::Separator))
+        })
         .when(is_first_unread, |d| {
             d.child(Marker::new("NEW").variant(MarkerVariant::Separator))
         })
