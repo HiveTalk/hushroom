@@ -74,8 +74,14 @@ impl Cordn {
             CordnCommand::DisableMultiDevice => self.on_disable_multi_device(events),
             CordnCommand::RevealPairingUri { reveal } => self.on_reveal_pairing_uri(reveal, events),
             CordnCommand::SyncFoldersNow => {
+                let events = events.clone();
                 self.tasks.spawn(async move {
-                    let _ = rt.sync_multi_device_all().await;
+                    // Both run even if the first fails; the first failure is
+                    // the one reported.
+                    let folders = rt.sync_folders().await;
+                    let read = rt.sync_read_marks().await;
+                    let result = folders.and(read).map(drop).map_err(|error| error.to_string());
+                    let _ = events.send(Event::DevicesSynced { result });
                     let _ = done_tx.send(Done::RefreshSnapshot);
                 });
             }

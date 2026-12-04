@@ -1393,7 +1393,22 @@ impl UmbraStore {
                                     if !store.settings_open && store.app.state.account.is_none() {
                                         store.sign_in_error = Some(msg.clone());
                                     }
-                                    toast_error("Connection notice", Some(msg.clone()), cx);
+                                    let (title, detail) = error_toast(msg);
+                                    toast_error(title, detail, cx);
+                                }
+                                Event::DevicesSynced { result } => {
+                                    match result {
+                                        Ok(()) => toast_success(
+                                            "Categories and unreads synced",
+                                            None::<String>,
+                                            cx,
+                                        ),
+                                        Err(error) => toast_error(
+                                            "Couldn't sync categories and unreads",
+                                            Some(error.clone()),
+                                            cx,
+                                        ),
+                                    };
                                 }
                                 Event::BackupImported { result } => match result {
                                     Ok((coordinators, groups, messages)) => {
@@ -3457,4 +3472,20 @@ pub fn lookup_room_invite_link<'a>(
                 .and_then(|gid| snap.group_links.get(gid))
         })
         .map(String::as_str)
+}
+
+/// The title and detail an error from the core shows as. Most say what
+/// couldn't be done and then why ("Couldn't join group: timed out"): the
+/// first part is the title. The rest go under a title that claims nothing.
+fn error_toast(message: &str) -> (String, Option<String>) {
+    match message.split_once(": ") {
+        Some((what, why))
+            if what.starts_with("Couldn't")
+                || what.ends_with(" failed")
+                || what.starts_with("Could not") =>
+        {
+            (what.to_owned(), Some(why.to_owned()))
+        }
+        _ => ("Something went wrong".to_owned(), Some(message.to_owned())),
+    }
 }

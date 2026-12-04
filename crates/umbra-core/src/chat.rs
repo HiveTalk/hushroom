@@ -2214,6 +2214,11 @@ pub enum Event {
     BackupExported {
         result: Result<BackupFile, String>,
     },
+    /// Whether the folders and read markers were brought in line with the
+    /// account's other devices when settings asked for it, or why not.
+    DevicesSynced {
+        result: Result<(), String>,
+    },
     /// Whether this account left a group, by its room id, or why not.
     Left {
         place: String,

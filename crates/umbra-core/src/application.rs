@@ -2163,6 +2163,8 @@ impl Application {
             Event::BackupImported { .. } => {}
             // Likewise for an export: the desktop store says where it went.
             Event::BackupExported { .. } => {}
+            // And for a sync with the other devices: a toast says how it went.
+            Event::DevicesSynced { .. } => {}
             Event::PersonSaved(result) => {
                 if let Some(dialog) = &mut self.state.person_dialog {
                     match result {
