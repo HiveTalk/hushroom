@@ -224,14 +224,6 @@ impl StickerPicker {
     }
 }
 
-impl AppState {
-    /// The sticker picker is offered: in a Discord room this account can
-    /// write in, as the GIFs are.
-    pub fn can_pick_stickers(&self) -> bool {
-        self.can_pick_gifs()
-    }
-}
-
 impl Application {
 
     /// The stickers this device sent, the most used first, for an adapter to

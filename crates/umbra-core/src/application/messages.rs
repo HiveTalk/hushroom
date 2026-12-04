@@ -4,7 +4,7 @@ use super::*;
 
 impl Application {
     pub(super) fn react(&mut self, item: String, key: String) -> Vec<Effect> {
-        let Some(room) = self.state.room_of(&item).cloned() else {
+        let Some(room) = self.state.selected.clone() else {
             return vec![];
         };
         let Some(message) = self
@@ -74,86 +74,8 @@ impl Application {
         vec![]
     }
 
-    /// Whether a message's menu offers Mark Unread, as Discord's client
-    /// does: on a sent message in a Discord channel or DM, or in a thread
-    /// this account is in and that isn't archived, since Discord's client
-    /// would join it or open it again first.
-    pub fn marks_unread(&self, item: &str) -> bool {
-        let Some(room) = self.state.room_of(item) else {
-            return false;
-        };
-        Network::of(room) == Network::Discord
-            && discord::item_order(item).is_some()
-            && self
-                .state
-                .message(item)
-                .is_some_and(|message| message.delivery == chat::Delivery::Sent)
-            && self
-                .thread_state(room)
-                .is_none_or(|(joined, archived)| joined && !archived)
-    }
-
-    /// Marks a Discord message's channel unread from it on, as Discord's
-    /// client does: read up to the newest message loaded before it, or
-    /// else up to the millisecond before it, with as many mentions as the
-    /// loaded messages after that call on this account, every one in a DM.
-    /// The "New" divider goes above it, and the channel stays unread while
-    /// it shows.
-    pub(super) fn mark_unread(&mut self, item: String) -> Vec<Effect> {
-        if !self.marks_unread(&item) {
-            return vec![];
-        }
-        let (Some(room), Some(order)) = (
-            self.state.room_of(&item).cloned(),
-            discord::item_order(&item),
-        ) else {
-            return vec![];
-        };
-        let aside = self
-            .state
-            .aside
-            .as_ref()
-            .is_some_and(|aside| aside.room == room);
-        let (last, mentions) = {
-            let messages = match &self.state.aside {
-                Some(beside) if aside => &beside.messages,
-                _ => &self.state.messages,
-            };
-            let last = messages
-                .iter()
-                .filter_map(|message| discord::item_order(&message.item))
-                .filter(|&earlier| earlier < order)
-                .max()
-                .unwrap_or(((order >> 22).saturating_sub(1)) << 22);
-            let dm =
-                discord::parse_room(&room).is_some_and(|(guild, _)| guild == discord::DM_GUILD);
-            let mentions = messages
-                .iter()
-                .filter(|message| {
-                    discord::item_order(&message.item).is_some_and(|later| later > last)
-                        && !message.own
-                        && (dm || message.mentions_me)
-                })
-                .count() as u64;
-            (last, mentions)
-        };
-        self.held_unread = Some(room.clone());
-        if !aside {
-            self.state.first_unread = Some(item);
-            self.state.caught_up = false;
-        }
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::MarkUnread {
-                room,
-                last,
-                mentions,
-                sync: self.state.sync_discord_reads,
-            },
-        ))]
-    }
-
     pub(super) fn pin_message(&mut self, item: String) -> Vec<Effect> {
-        let Some(room) = self.state.room_of(&item).cloned() else {
+        let Some(room) = self.state.selected.clone() else {
             return vec![];
         };
         let Some(pinned) = self
@@ -173,12 +95,11 @@ impl Application {
     }
 
     pub(super) fn start_forward(&mut self, item: String) -> Vec<Effect> {
-        let Some(room) = self.state.room_of(&item).cloned() else {
+        let Some(room) = self.state.selected.clone() else {
             return vec![];
         };
-        // Matrix forwards only from a verified device.
-        let discord = Network::of(&room) == Network::Discord;
-        let allowed = self.state.preview || self.state.trusted || discord;
+        // Only a trusted device forwards.
+        let allowed = self.state.preview || self.state.trusted;
         self.state.forwarding = self
             .state
             .message(&item)
@@ -192,34 +113,25 @@ impl Application {
                 item,
                 ..Default::default()
             });
-        // Discord's dialog ranks places by how much they're used, which
-        // Discord's settings count.
-        if self.state.forwarding.is_some() && discord {
-            return self.ask_places_used();
-        }
         vec![]
     }
 
     /// Chooses a conversation to forward to, up to [`FORWARD_LIMIT`] of
     /// them, or leaves one chosen out.
     pub(super) fn choose_forward(&mut self, target: String) -> Vec<Effect> {
-        let allowed = self.state.forwarding.as_ref().is_some_and(|forwarding| {
-            self.state
+        let allowed = self.state.forwarding.is_some()
+            && self
+                .state
                 .rooms
                 .iter()
-                .any(|room| room.id == target && self.state.can_forward_to(&forwarding.room, room))
-        });
+                .any(|room| room.id == target && self.state.can_forward_to(room));
         if let Some(forwarding) = &mut self.state.forwarding {
             if let Some(at) = forwarding.chosen.iter().position(|id| *id == target) {
                 forwarding.chosen.remove(at);
             } else if allowed && forwarding.chosen.len() < FORWARD_LIMIT {
                 forwarding.chosen.push(target);
-                // Choosing one clears the search, as in Discord's dialog,
-                // which then lists those chosen first.
-                if !forwarding.query.is_empty() {
-                    forwarding.query.clear();
-                    forwarding.pinned = forwarding.chosen.clone();
-                }
+                // Choosing one clears the search.
+                forwarding.query.clear();
             }
         }
         vec![]
@@ -233,7 +145,7 @@ impl Application {
     }
 
     fn delete_message(&mut self, item: String) -> Vec<Effect> {
-        let Some(room) = self.state.room_of(&item).cloned() else {
+        let Some(room) = self.state.selected.clone() else {
             return vec![];
         };
         if self
@@ -284,7 +196,7 @@ impl Application {
         {
             return vec![];
         }
-        let Some(room) = self.state.room_of(&item).cloned() else {
+        let Some(room) = self.state.selected.clone() else {
             return vec![];
         };
         vec![Effect::Backend(Command::SaveAttachment {
@@ -306,7 +218,7 @@ impl Application {
             .message(&item)
             .and_then(|message| message.attachments.get(index))
             .is_some_and(|attachment| attachment.video);
-        let Some(room) = self.state.room_of(&item).cloned().filter(|_| video) else {
+        let Some(room) = self.state.selected.clone().filter(|_| video) else {
             return vec![];
         };
         vec![Effect::Backend(Command::PlayVideo {
@@ -327,7 +239,7 @@ impl Application {
             .state
             .message(&item)
             .is_some_and(|message| message.voice.is_some());
-        let Some(room) = self.state.room_of(&item).cloned().filter(|_| voice) else {
+        let Some(room) = self.state.selected.clone().filter(|_| voice) else {
             return vec![];
         };
         let playback = &mut self.state.voice_message;
@@ -396,9 +308,9 @@ impl Application {
     }
 
     /// Forwards the message to the conversations chosen, then `note` to
-    /// each as a message of its own, as Discord's client does: the dialog
-    /// closes, and with one conversation chosen, it opens. Discord's slowmode
-    /// channels get the forward alone.
+    /// each as a message of its own: the dialog closes, and with one
+    /// conversation chosen, it opens. A slowed channel gets the forward
+    /// alone.
     pub(super) fn forward(&mut self, note: String) -> Vec<Effect> {
         let Some(mut forwarding) = self
             .state
@@ -407,13 +319,7 @@ impl Application {
         else {
             return vec![];
         };
-        // Discord's `@silent` at the start notifies nobody of either.
-        let silent_note = note
-            .strip_prefix("@silent")
-            .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-            .filter(|_| Network::of(&forwarding.room) == Network::Discord);
-        let silent = silent_note.is_some();
-        let added = silent_note.unwrap_or(&note).trim();
+        let added = note.trim();
         let mut effects = vec![];
         for target in &forwarding.chosen {
             let slowed = self
@@ -430,7 +336,6 @@ impl Application {
                     item: forwarding.item.clone(),
                     target: target.clone(),
                     note,
-                    silent,
                 }));
             }
         }
@@ -551,9 +456,7 @@ impl Application {
             "The message couldn't be forwarded to {unforwarded}: {why}"
         ));
         forwarding.chosen = failed.into_iter().map(|(id, _)| id).collect();
-        // They list first, as Discord's dialog opens again with them chosen.
         forwarding.query.clear();
-        forwarding.pinned = forwarding.chosen.clone();
         // Another forward's dialog, opened since, stays.
         if self.state.forwarding.is_none() {
             self.state.forwarding = Some(forwarding);
@@ -573,7 +476,7 @@ impl Application {
         {
             return vec![];
         }
-        let Some(room) = self.state.room_of(&item).cloned() else {
+        let Some(room) = self.state.selected.clone() else {
             return vec![];
         };
         vec![Effect::Backend(command(room, item))]
@@ -600,8 +503,7 @@ impl Application {
             .state
             .viewer
             .as_ref()
-            .and_then(|viewer| self.state.room_of(&viewer.item))
-            .cloned()
+            .and_then(|_| self.state.selected.clone())
         else {
             return vec![];
         };
@@ -706,19 +608,7 @@ impl Application {
             chat::Direction::Later => self.state.loading_later = false,
             // The window comes next, as a timeline.
             chat::Direction::Around if !self.focusing => return vec![],
-            chat::Direction::Around => {
-                self.focusing = false;
-                self.divider_waits = false;
-            }
-            chat::Direction::Kept => {
-                self.focusing = false;
-                self.divider_waits = true;
-                // Should the newest page not reach the last read message, the
-                // messages around it are still to be asked for.
-                if let Some((_, asked)) = &mut self.read_marker {
-                    *asked = false;
-                }
-            }
+            chat::Direction::Around => self.focusing = false,
         }
         match history {
             chat::History::Loaded { start, present } => {
@@ -729,40 +619,32 @@ impl Application {
                 chat::Direction::Earlier => self.state.history_failed = true,
                 chat::Direction::Later => self.state.later_failed = true,
                 chat::Direction::Around => self.seeking = None,
-                chat::Direction::Kept | chat::Direction::Latest => {}
+                chat::Direction::Latest => {}
             },
         }
         // What the window shows is said when it comes.
-        if matches!(direction, chat::Direction::Around | chat::Direction::Kept) {
+        if direction == chat::Direction::Around {
             return vec![];
         }
-        let mut effects = self.place_unread();
-        effects.extend(self.seek());
-        effects
+        self.place_unread();
+        self.seek()
     }
 
     /// The newest messages came. When none after the last read one shows,
     /// as when they were deleted, are of a kind Umbra doesn't show or are
     /// hidden as blocked, there's no divider to wait for: the channel
-    /// reads like any other once its newest message is in view, as in
-    /// Discord's client. A divider that waited for them is placed now, or
-    /// without them, from what's kept.
+    /// reads like any other once its newest message is in view.
     fn latest_loaded(&mut self, history: chat::History) -> Vec<Effect> {
-        let mut effects = if std::mem::take(&mut self.divider_waits) {
-            self.place_unread()
-        } else {
-            vec![]
-        };
         if history == chat::History::Failed
             || self.state.detached
             || self.focusing
             || self.read_marker.is_none()
         {
-            return effects;
+            return vec![];
         }
         self.read_marker = None;
-        effects.extend(self.read_latest());
-        effects
+        self.read_latest();
+        vec![]
     }
 
     /// Brings the message being sought into view once the timeline has it.
@@ -795,10 +677,10 @@ impl Application {
     }
 
     /// Settles where the selected room's new messages start, once its
-    /// newest messages came: after the last one read when it opened, as
-    /// Discord orders them even unloaded, else after the newest it has, so
-    /// that only those coming while it's open are new. A room opened with
-    /// nothing unread has no divider, but its replies are new the same way.
+    /// newest messages came: after the last one read when it opened, else
+    /// after the newest it has, so that only those coming while it's open
+    /// are new. A room opened with nothing unread has no divider, but its
+    /// replies are new the same way.
     fn place_seen(&mut self) {
         if !self.placing_seen || !self.state.room_ready || self.focusing || self.state.detached {
             return;
@@ -808,19 +690,19 @@ impl Application {
             return;
         };
         self.placing_seen = false;
-        let known = self.state.seen.as_deref().is_some_and(|seen| {
-            discord::item_order(seen).is_some()
-                || messages.iter().any(|message| message.item == seen)
-        });
+        let known = self
+            .state
+            .seen
+            .as_deref()
+            .is_some_and(|seen| messages.iter().any(|message| message.item == seen));
         if !known {
             self.state.seen = Some(newest.item.clone());
         }
     }
 
     /// The newest message came into view or left it. Once it's read past
-    /// the "New" divider, the bar back to the divider goes, and an unread
-    /// Discord channel is read.
-    pub(super) fn read_latest(&mut self) -> Vec<Effect> {
+    /// the "New" divider, the bar back to the divider goes.
+    pub(super) fn read_latest(&mut self) {
         if self.state.reading
             && self.state.room_ready
             && !self.state.detached
@@ -828,61 +710,34 @@ impl Application {
         {
             self.state.caught_up = true;
         }
-        self.mark_discord_read()
     }
 
     /// Puts the "New" divider above the first message after the one last
-    /// read when the room was opened, once the timeline has it. Discord's
-    /// messages are ordered by their snowflakes, so the divider goes in even
-    /// when the last read message is gone; when the timeline has no message
-    /// that old, the messages around the last read one load in its place,
-    /// as a window, unless they did already. A Matrix room's divider waits
-    /// for the message its read receipt is on. The timeline then shows the
-    /// divider at its top, once.
-    pub(super) fn place_unread(&mut self) -> Vec<Effect> {
+    /// read when the room was opened, once the timeline has that one. The
+    /// timeline then shows the divider at its top, once.
+    pub(super) fn place_unread(&mut self) {
         self.place_seen();
-        let Some((marker, asked)) = self.read_marker.take() else {
-            return vec![];
+        let Some(marker) = self.read_marker.take() else {
+            return;
         };
         let messages = Arc::clone(&self.state.messages);
         if !self.state.room_ready || messages.is_empty() || self.focusing {
-            self.read_marker = Some((marker, asked));
-            return vec![];
+            self.read_marker = Some(marker);
+            return;
         }
         let unread = |message: &Arc<ChatMessage>| !message.own;
         // A message asked for since the room opened, as a search result in
         // another channel, keeps the view and the window around it.
         let jumping = self.state.jump.is_some()
             || self.seeking.as_ref().is_some_and(|seeking| !seeking.unread);
-        let first = match discord::item_order(&marker) {
-            Some(read) => {
-                let after = |message: &Arc<ChatMessage>| {
-                    discord::item_order(&message.item).is_some_and(|order| order > read)
-                };
-                let reached = messages.iter().any(|message| {
-                    discord::item_order(&message.item).is_some_and(|order| order <= read)
-                });
-                if !reached && !self.state.history_start && !asked && !jumping {
-                    self.read_marker = Some((marker.clone(), true));
-                    return self.focus(marker);
-                }
-                // Past that, the divider goes above the oldest message loaded.
-                messages
-                    .iter()
-                    .position(|message| after(message) && unread(message))
-            }
-            None => messages
-                .iter()
-                .position(|message| message.item == marker)
-                .and_then(|at| {
-                    let next = messages[at + 1..].iter().position(unread)?;
-                    Some(at + 1 + next)
-                }),
-        };
+        let first = messages
+            .iter()
+            .position(|message| message.item == marker)
+            .and_then(|at| {
+                let next = messages[at + 1..].iter().position(unread)?;
+                Some(at + 1 + next)
+            });
         match first {
-            // Messages newer than those kept may be missing. A divider placed
-            // now would end what shows, and the view would follow past them.
-            Some(_) if self.divider_waits => self.read_marker = Some((marker, asked)),
             Some(first) => {
                 self.state.first_unread = Some(messages[first].item.clone());
                 if !jumping {
@@ -894,8 +749,7 @@ impl Application {
             }
             // Not loaded yet, or nothing is unread after all; newer messages
             // may still come with the rest of the timeline.
-            None => self.read_marker = Some((marker, asked)),
+            None => self.read_marker = Some(marker),
         }
-        vec![]
     }
 }

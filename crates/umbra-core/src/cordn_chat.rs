@@ -516,10 +516,6 @@ pub(crate) async fn open(
             secret_override.as_deref(),
             transport,
         ),
-        Start::Login { .. } => Err(RuntimeError::Invalid(
-            "Sign in with a Nostr secret key, create a new identity, or restore a backup."
-                .into(),
-        )),
     }
 }
 

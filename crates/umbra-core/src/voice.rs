@@ -371,16 +371,6 @@ pub struct State {
     pub soundboard: Option<Arc<[SoundGroup]>>,
 }
 
-/// A join sound the Discord account's settings give.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct JoinSound {
-    /// The server it plays in; none for every server without its own.
-    pub server: Option<String>,
-    pub sound: String,
-    /// The sound's own server; none for Discord's own.
-    pub guild: Option<String>,
-}
-
 /// A group of soundboard sounds: the account's favourites, a server's, or
 /// Discord's own.
 #[derive(Clone, Debug, PartialEq)]
@@ -645,7 +635,7 @@ pub(crate) fn trim_after_call() {
     });
 }
 
-/// One call, from joining until leaving, on the network the channel is from.
+/// One call, from joining until leaving.
 #[allow(unused_variables)]
 async fn join(
     calls: &Calls,
@@ -656,15 +646,16 @@ async fn join(
     remembered: Option<&Path>,
 ) -> Result<()> {
     #[cfg(feature = "cordn")]
-    if crate::network::Network::of(&id) == crate::network::Network::Cordn {
+    {
         let Some(ref rt) = calls.cordn else {
             return Err(anyhow::anyhow!("Sign in to your Nostr identity before joining a call."));
         };
-        return crate::cordn_voice::call(rt, id, state, commands, snapshots, remembered).await;
+        crate::cordn_voice::call(rt, id, state, commands, snapshots, remembered).await
     }
-    Err(anyhow::anyhow!(
-        "This build has no Matrix voice."
-    ))
+    #[cfg(not(feature = "cordn"))]
+    {
+        Err(anyhow::anyhow!("This build has no calls."))
+    }
 }
 
 /// The file in Umbra's data folder that remembers the chosen devices.

@@ -153,26 +153,18 @@ pub fn render_header(
         let topic_text = room_opt
             .as_ref()
             .and_then(|r| {
+                let gid = r.id.strip_prefix("staircase:").unwrap_or(&r.id);
                 s.app
                     .state
-                    .topic
+                    .cordn
                     .as_ref()
-                    .map(|t| t.body.clone())
-                    .filter(|b| !b.is_empty())
-                    .or_else(|| {
-                        let gid = r.id.strip_prefix("staircase:").unwrap_or(&r.id);
-                        s.app
-                            .state
-                            .cordn
-                            .as_ref()
-                            .and_then(|sc| {
-                                sc.room_descriptions
-                                    .get(&r.id)
-                                    .or_else(|| sc.room_descriptions.get(gid))
-                                    .cloned()
-                            })
-                            .filter(|d| !d.is_empty())
+                    .and_then(|sc| {
+                        sc.room_descriptions
+                            .get(&r.id)
+                            .or_else(|| sc.room_descriptions.get(gid))
+                            .cloned()
                     })
+                    .filter(|d| !d.is_empty())
             })
             .unwrap_or_default();
         let is_admin = room_opt.as_ref().is_some_and(|r| {

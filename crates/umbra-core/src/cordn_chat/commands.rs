@@ -55,7 +55,7 @@ impl Cordn {
                 }
                 self.open_room = None;
             }
-            Command::MarkRead { room, .. } => {
+            Command::MarkRead { room } => {
                 if let Some(gid) = parse_room(&room) {
                     let _ = self.runtime.mark_group_read(gid);
                     self.publish_lists(events);
@@ -116,7 +116,6 @@ impl Cordn {
                 let people = search_people_in(&self.runtime, &query);
                 let _ = events.send(Event::People {
                     query: query.clone(),
-                    discord: false,
                     people,
                 });
                 let q_trimmed = query.trim().to_owned();
@@ -134,24 +133,11 @@ impl Cordn {
                             let updated = search_people_in(&rt, &query);
                             let _ = ev.send(Event::People {
                                 query,
-                                discord: false,
                                 people: updated,
                             });
                         }
                     });
                 }
-            }
-            Command::StartDm { id, .. } => {
-                let rt = self.runtime.clone();
-                let ev = events.clone();
-                self.tasks.spawn(async move {
-                    let res = rt
-                        .create_dm(&id, None)
-                        .await
-                        .map(|g| room_id(&g.gid))
-                        .map_err(|e| format!("Couldn't start DM: {e}"));
-                    let _ = ev.send(Event::DmStarted(res));
-                });
             }
             Command::Send {
                 room,
@@ -788,13 +774,6 @@ impl Cordn {
             }
             Command::Pictures(urls) => {
                 self.fetch_pictures(urls);
-            }
-            Command::Discord(crate::chat::DiscordCommand::Pins { room }) => {
-                let pins = self.pinned_messages(&room);
-                let _ = events.send(Event::Pins {
-                    room,
-                    result: Ok(pins),
-                });
             }
             _ => {}
         }

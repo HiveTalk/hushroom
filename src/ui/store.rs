@@ -1341,7 +1341,6 @@ impl UmbraStore {
                 Effect::OpenPage(url) => browser::open(&url),
                 Effect::CopyPicture(bytes) => copy::picture(bytes),
                 Effect::PreviewCamera(_) => {}
-                Effect::LinkDiscord | Effect::LinkDiscordToken(_) | Effect::StopDiscordLink => {}
             }
         }
     }

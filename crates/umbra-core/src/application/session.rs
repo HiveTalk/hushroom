@@ -1,9 +1,8 @@
-//! Signing in, restoring and recovering a session, and signing out.
+//! Signing out, and what a stopped backend leaves behind.
 
 use super::*;
 
 impl Application {
-
     pub(super) fn logout(&mut self) -> Vec<Effect> {
         if self.state.busy || self.state.sending.is_some() {
             return vec![];
@@ -24,7 +23,7 @@ impl Application {
     pub fn backend_failed(&mut self, command: &Command) {
         match command {
             // A missing picture leaves an initial; it says nothing new.
-            Command::Pictures(_) | Command::Discord(DiscordCommand::CancelPictures(_)) => {
+            Command::Pictures(_) => {
                 return;
             }
             Command::Voice(_) => {
@@ -42,48 +41,13 @@ impl Application {
                     self.state.history_failed = true;
                 }
             }
-            Command::StartDm { .. } => {
-                if let Some(new_dm) = &mut self.state.new_dm {
-                    new_dm.starting = false;
-                }
-                self.starting_dm = false;
-            }
-            Command::Recover(_) | Command::RefreshTrust | Command::Logout => {
+            Command::Logout => {
                 self.state.busy = false;
             }
             _ => {}
         }
-        self.stop_waiting();
         self.state.online = false;
         self.state.notice = Some(STOPPED.into());
-    }
-
-    /// Ends what dialogs wait for once no answer can come: sending a friend
-    /// request, saving the custom status and fetching a profile fail.
-    fn stop_waiting(&mut self) {
-        if let Some(dialog) = self
-            .state
-            .add_friend
-            .as_mut()
-            .filter(|dialog| dialog.sending)
-        {
-            dialog.sending = false;
-            dialog.outcome = Some(Err(STOPPED.into()));
-        }
-        if let Some(editor) = self
-            .state
-            .status_editor
-            .as_mut()
-            .filter(|editor| editor.saving)
-        {
-            editor.saving = false;
-            editor.error = Some(STOPPED.into());
-        }
-        let views = [&mut self.state.profile, &mut self.state.panel_profile];
-        for view in views.into_iter().flatten().filter(|view| view.loading) {
-            view.loading = false;
-            view.note = Some("Discord didn't share the rest of this profile.".into());
-        }
     }
 
     /// Call after the event stream closes. Error details from the last event survive.
@@ -93,7 +57,6 @@ impl Application {
         self.state.online = false;
         self.state.sending = None;
         self.state.loading_history = false;
-        self.stop_waiting();
         if self.state.account.is_some() && (self.state.notice.is_none() || was_busy) {
             self.state.notice = Some(STOPPED.into());
         }

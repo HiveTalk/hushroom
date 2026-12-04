@@ -550,7 +550,7 @@ pub fn render_composer(
                                 })
                                 .on_click(move |_, _, cx| {
                                     st_ping.update(cx, |s, cx| {
-                                        s.dispatch(Action::ToggleReplyPing { aside: false }, cx);
+                                        s.dispatch(Action::ToggleReplyPing, cx);
                                     });
                                 }),
                         )
@@ -992,19 +992,9 @@ pub fn render_composer(
                         cx.stop_propagation();
                         store_thread.update(cx, |s, cx| {
                             s.composer_plus_open = false;
-                            if s.app.state.discord_online {
-                                s.dispatch(
-                                    Action::NewThread {
-                                        message: None,
-                                        from: umbra_core::application::ThreadFrom::PlusButton,
-                                    },
-                                    cx,
-                                );
-                            } else {
-                                s.insert_composer_snippet("### 🧵 Thread: \n", 1, cx);
-                                let fh = s.composer_input.read(cx).focus_handle.clone();
-                                window.focus(&fh, cx);
-                            }
+                            s.insert_composer_snippet("### 🧵 Thread: \n", 1, cx);
+                            let fh = s.composer_input.read(cx).focus_handle.clone();
+                            window.focus(&fh, cx);
                         });
                     }),
             )

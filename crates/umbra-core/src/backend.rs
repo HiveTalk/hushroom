@@ -1,4 +1,4 @@
-//! Matrix and voice task ownership shared by native UI adapters.
+//! Chat and voice task ownership shared by native UI adapters.
 
 use std::{path::PathBuf, sync::Arc};
 

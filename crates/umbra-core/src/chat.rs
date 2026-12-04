@@ -1,7 +1,6 @@
-//! The desktop owns presentation; this task owns the networks and voice.
-//! Matrix and Discord are Cargo features, so a build carries either or both.
-//! Each network runs in its own module beside this one: `matrix_chat` and
-//! `discord_text`. This module routes the UI's commands to them.
+//! The desktop owns presentation; this task owns the account and voice.
+//! The account's network, Cordn, runs in its own module beside this one,
+//! `cordn_chat`. This module hands the UI's commands to it and to the call.
 use std::{collections::HashMap, num::NonZeroU64, path::PathBuf, sync::Arc};
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -27,16 +26,6 @@ pub const VIEW_HEIGHT: u32 = 1200;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Activity {}
 pub type Activities = Arc<[Activity]>;
-
-/// Only Discord has a feed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FeedEntry {}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FeedPerson {}
-
-/// Only Discord has apps' commands.
-#[derive(Clone, Debug, PartialEq)]
-pub enum CommandIndex {}
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct ChatRoom {
@@ -149,10 +138,10 @@ impl ChatRoom {
         self.mentions > 0 && !(self.direct && self.muted)
     }
 
-    /// It has messages: every room but a Matrix voice room, as a Discord or Cordn
-    /// voice channel has a chat beside its call.
+    /// It has messages: every room but a voice room that has no chat beside
+    /// its call.
     pub fn has_text(&self) -> bool {
-        !self.voice || matches!(self.network, Network::Discord | Network::Cordn)
+        !self.voice || self.capabilities.call_beside_chat
     }
 
     /// A voice channel with a chat beside its call that this account may
@@ -161,10 +150,9 @@ impl ChatRoom {
         self.voice && self.has_text() && !self.locked
     }
 
-    /// A call here is end-to-end encrypted: Discord's always are, by DAVE,
-    /// and a Matrix room's when the room is.
+    /// A call here is end-to-end encrypted when the room is.
     pub fn call_encrypted(&self) -> bool {
-        self.network == Network::Discord || self.encrypted
+        self.encrypted
     }
 }
 
@@ -219,70 +207,12 @@ pub struct RequestPreview {
 /// The most files one message carries, as Discord allows.
 pub const MAX_FILES: usize = 10;
 
-/// A Discord custom status: its text and emoji, and when it clears itself.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CustomStatus {
-    pub text: String,
-    /// A Unicode emoji, or a custom emoji's name.
-    pub emoji: Option<String>,
-    /// A custom emoji's id.
-    pub emoji_id: Option<String>,
-    /// Unix milliseconds when it clears itself; none when it stays.
-    pub expires_at_ms: Option<u64>,
-}
-
 /// The game the Discord account shows it plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Playing {
     pub name: String,
     /// When it started, in Unix milliseconds, when the game says.
     pub started_ms: Option<u64>,
-}
-
-/// A Discord friend request waiting for an answer.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct FriendRequest {
-    /// Their Discord user id.
-    pub id: String,
-    pub name: String,
-    /// The address of their avatar; see [`Command::Pictures`].
-    pub avatar: Option<String>,
-    /// Sent to this account, rather than by it.
-    pub incoming: bool,
-    /// Discord took it for spam.
-    pub spam: bool,
-}
-
-/// Someone the Discord account blocked, as the blocked list shows them.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Blocked {
-    /// Their Discord user id.
-    pub id: String,
-    pub name: String,
-    /// Their username, such as `ann`, when their name is a display name.
-    pub username: Option<String>,
-    /// The address of their avatar; see [`Command::Pictures`].
-    pub avatar: Option<String>,
-}
-
-/// A Discord friend, as the friends list shows them.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Friend {
-    /// Their Discord user id.
-    pub id: String,
-    /// The nickname this account gave them, else their name.
-    pub name: String,
-    pub nickname: Option<String>,
-    /// The address of their avatar; see [`Command::Pictures`].
-    pub avatar: Option<String>,
-    /// Whether they're around, when Discord says, and their custom status or
-    /// what they're doing.
-    pub presence: Option<Presence>,
-    pub activity: Option<String>,
-    pub activities: Activities,
-    /// When they became friends, in Unix milliseconds; written out only for
-    /// the profile on screen.
-    pub since: Option<u64>,
 }
 
 /// A file waiting in the composer to go with the next message.
@@ -550,80 +480,6 @@ pub struct ServerEvent {
     pub interested: u64,
 }
 
-/// Where a Discord channel or category goes in its server's channel list.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ChannelPlacement {
-    pub room: String,
-    /// Its position among those it lists with.
-    pub position: i64,
-    /// For a channel moving to another category, that category's room id,
-    /// none for none.
-    pub parent: Option<Option<String>>,
-}
-
-/// A Discord server's role, as a roles menu lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ServerRole {
-    pub id: String,
-    pub name: String,
-    /// Higher roles list first, and outrank lower ones.
-    pub position: i64,
-    /// Its RGB colour, if it has one.
-    pub color: Option<u32>,
-    /// An integration such as a bot or boosting gives it; nobody grants or
-    /// takes it by hand.
-    pub managed: bool,
-}
-
-/// What a Discord server's roles may let this account do, as Discord names
-/// it: [`crate::application::Application::may`] asks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Permission {
-    CreateInvite,
-    Kick,
-    Ban,
-    /// Time members out.
-    Moderate,
-    ManageRoles,
-    ManageChannels,
-    ManageServer,
-    /// Change its own nickname.
-    ChangeNickname,
-    ManageNicknames,
-    ViewChannel,
-    SendMessages,
-    /// Read a channel's earlier messages, which its list of threads needs
-    /// for the archived ones and its search, and starting a public thread.
-    ReadHistory,
-    CreatePublicThreads,
-    CreatePrivateThreads,
-    /// Remove others' reactions, among more.
-    ManageMessages,
-    /// Post polls, besides sending messages.
-    SendPolls,
-    /// Manage threads and forum posts, and give posts a forum's moderated
-    /// tags.
-    ManageThreads,
-    /// Join a voice channel.
-    Connect,
-    /// Any permission that opens the server's settings: Manage Server,
-    /// Manage Roles, Ban Members and more, as Discord's client has them.
-    Settings,
-    /// Mute, deafen, and move or disconnect members in voice channels.
-    MuteMembers,
-    DeafenMembers,
-    MoveMembers,
-    ViewAuditLog,
-    /// Change and delete any of a server's emoji and stickers, and add
-    /// them and change one's own.
-    ManageExpressions,
-    CreateExpressions,
-    /// Using another server's emoji here, in a message or a reaction.
-    UseExternalEmojis,
-    /// Sending another server's stickers here.
-    UseExternalStickers,
-}
-
 /// Which messages notify, in a Discord server or channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotifyLevel {
@@ -647,34 +503,6 @@ pub struct Notifications {
     /// The level that applies when `level` is none, as a menu's subtitle
     /// shows it.
     pub inherited: NotifyLevel,
-}
-
-/// How a Discord server notifies this account, and its switches.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ServerNotifications {
-    pub own: Notifications,
-    /// @everyone and @here don't call on this account.
-    pub suppress_everyone: bool,
-    /// Role mentions don't call on this account.
-    pub suppress_roles: bool,
-    /// See [`ChatServer::hide_muted`].
-    pub hide_muted: bool,
-    /// Its channel list shows every channel, not only those this account
-    /// follows; none where it can't choose, outside a Community server.
-    pub show_all: Option<bool>,
-}
-
-/// A change to a Discord server's, channel's or category's notification
-/// settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NotificationChange {
-    Mute(Muting),
-    /// Which messages notify; none to follow the category's or the server's.
-    Level(Option<NotifyLevel>),
-    /// The rest are a server's alone.
-    HideMuted(bool),
-    SuppressEveryone(bool),
-    SuppressRoles(bool),
 }
 
 /// What a Discord channel is: a text or voice channel, or a category.
@@ -1077,8 +905,8 @@ pub struct ChatMember {
     /// what they're doing in full.
     pub activity: Option<String>,
     pub activities: Activities,
-    /// Their Discord roles' ids, as far as they're known, shared with what
-    /// learned them; empty for Matrix. See [`crate::application::Application::server_roles`].
+    /// Their roles' ids, as far as they're known, shared with what learned
+    /// them.
     pub roles: Arc<[String]>,
     /// When their Discord timeout ends, in Unix milliseconds, while they're
     /// timed out as far as Umbra knows.
@@ -1101,20 +929,6 @@ pub struct Contact {
     /// Who they are to this account, such as "Discord friend", or their Matrix id.
     pub detail: String,
     pub discord: bool,
-}
-
-/// A role or group a message can mention, such as a Discord role or @everyone.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MentionGroup {
-    pub name: String,
-    /// How a message says it on its network, such as `<@&20>` or `@everyone`.
-    pub mention: String,
-    /// The RGB colour of the role.
-    pub color: Option<u32>,
-    /// A channel, which `#` mentions, rather than a role or group.
-    pub channel: bool,
-    /// A voice channel, which the suggestions mark with a speaker.
-    pub voice: bool,
 }
 
 /// Whether a Discord member is around, as their status dot shows.
@@ -1192,92 +1006,6 @@ pub struct ThreadLink {
     pub archived: bool,
 }
 
-/// A Discord thread as a channel's list of its threads shows it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ListedThread {
-    /// Its room id, which [`crate::application::Action::Open`] opens.
-    pub room: String,
-    pub name: String,
-    pub private: bool,
-    /// This account is in it.
-    pub joined: bool,
-    pub archived: bool,
-    /// The snowflake of its newest message, else its own: lists order by it.
-    pub last: u64,
-    /// When it was last active, in Unix milliseconds.
-    pub active_ms: u64,
-    /// Who started it, as an archived thread's row says.
-    pub owner: Option<ThreadPerson>,
-    /// Its newest message, as an active thread's row shows it.
-    pub recent: Option<RecentMessage>,
-    /// How many are in it, as Discord counts them: up to 50.
-    pub members: u32,
-    /// The avatars of a few of them.
-    pub member_avatars: Vec<String>,
-    /// A forum post's tags, by id, and whether it's pinned to the top.
-    pub tags: Vec<String>,
-    pub pinned: bool,
-    /// Its messages after the first, as Discord counts them.
-    pub replies: u64,
-    /// This account opened it, and has messages there to read.
-    pub opened: bool,
-    pub unread: bool,
-    /// When it started, in Unix milliseconds.
-    pub created_ms: u64,
-}
-
-/// A forum post's first message, as its card shows it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct PostStarter {
-    pub author: ThreadPerson,
-    /// Its text on one line, mentions and custom emoji as text.
-    pub text: String,
-    /// The reaction most given, and how many gave it.
-    pub reaction: Option<(ShownEmoji, u64)>,
-    /// The address of its first picture, as a thumbnail, and whether it's a
-    /// spoiler.
-    pub picture: Option<String>,
-    pub spoiler: bool,
-}
-
-/// Forum posts' first messages, by room id; none where it was deleted.
-pub type PostStarters = Vec<(String, Option<PostStarter>)>;
-
-/// An emoji as a forum shows it on a tag or a reaction: a Unicode one's
-/// text, or the address of a custom one's picture, with its name.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ShownEmoji {
-    pub text: String,
-    pub picture: Option<String>,
-}
-
-/// A tag a Discord forum's posts may take.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ForumTag {
-    pub id: String,
-    pub name: String,
-    pub emoji: Option<ShownEmoji>,
-    /// Only those who manage threads may give it.
-    pub moderated: bool,
-}
-
-/// Someone a thread's row names.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ThreadPerson {
-    pub name: String,
-    pub avatar: String,
-    /// Their role colour, when they have one.
-    pub color: Option<u32>,
-}
-
-/// A thread's newest message, as its row shows it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct RecentMessage {
-    pub author: ThreadPerson,
-    /// Its text on one line, mentions and custom emoji as text.
-    pub text: String,
-}
-
 /// A Discord custom emoji, which shows as `text` until its picture arrives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CustomEmoji {
@@ -1302,62 +1030,9 @@ pub struct SearchHit {
     pub message: ChatMessage,
 }
 
-/// A Discord channel's topic, as its header shows it: Markdown with
-/// mentions by name, as a message's body is.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Topic {
-    pub body: String,
-    pub mentions: Vec<crate::mention::Mentioned>,
-    pub emoji: Vec<CustomEmoji>,
-}
-
 /// The size custom emoji pictures are downloaded at: enough for text's emoji on
 /// a doubled display, and for a message of nothing but emoji.
 pub const EMOJI_PICTURE_SIZE: u32 = 64;
-
-/// A server's custom emoji that this account may use where it's writing.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EmojiSet {
-    /// The server, by its server id.
-    pub id: String,
-    pub server: String,
-    /// The address of the server's icon; see [`ChatServer::icon`].
-    pub icon: Option<String>,
-    pub emoji: Vec<CustomEmoji>,
-}
-
-/// `text` with each `:name:` of a usable custom emoji, outside code, in Discord's
-/// form, `<:name:id>`. The first emoji of a name wins.
-pub fn wire_emoji(text: &str, usable: &[CustomEmoji]) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut code = false;
-    let mut rest = text;
-    while let Some(next) = rest.chars().next() {
-        if next == '`' {
-            code = !code;
-        }
-        if !code
-            && next == ':'
-            && !out.ends_with('<')
-            && !out.ends_with("<a")
-            && let Some(end) = rest[1..].find(':')
-            && let name = &rest[1..1 + end]
-            && name.len() >= 2
-            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            && let Some(emoji) = usable
-                .iter()
-                .find(|emoji| emoji.text[1..emoji.text.len() - 1] == *name)
-        {
-            let animated = if emoji.animated { "a" } else { "" };
-            out.push_str(&format!("<{animated}:{name}:{}>", emoji.id));
-            rest = &rest[end + 2..];
-            continue;
-        }
-        out.push(next);
-        rest = &rest[next.len_utf8()..];
-    }
-    out
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reaction {
@@ -2011,24 +1686,16 @@ impl ChatMessage {
 }
 
 /// Where a timeline's new messages start: the index of the first after
-/// `seen`, the message last read when it opened or its newest then. A
-/// Discord message is after it by its snowflake, which holds even when
-/// `seen` isn't loaded, and a Matrix one by its place. It's past the end
-/// while `seen` isn't known, or the timeline doesn't have it.
+/// `seen`, the message last read when it opened or its newest then. It's
+/// past the end while `seen` isn't known, or the timeline doesn't have it.
 pub fn first_new(messages: &[Arc<ChatMessage>], seen: Option<&str>) -> usize {
     let Some(seen) = seen else {
         return messages.len();
     };
-    match crate::discord::item_order(seen) {
-        Some(seen) => messages.iter().position(|message| {
-            crate::discord::item_order(&message.item).is_some_and(|order| order > seen)
-        }),
-        None => messages
-            .iter()
-            .position(|message| message.item == seen)
-            .map(|at| at + 1),
-    }
-    .unwrap_or(messages.len())
+    messages
+        .iter()
+        .position(|message| message.item == seen)
+        .map_or(messages.len(), |at| at + 1)
 }
 
 /// How loading history ended.
@@ -2052,11 +1719,8 @@ pub enum Direction {
     Later,
     /// [`Command::Around`].
     Around,
-    /// What's kept of a Discord channel shows, with its newest page on its way,
-    /// which may bring messages newer than those: a "New" divider waits for it.
-    Kept,
-    /// The newest page of a Discord channel, as it opens or loads again:
-    /// what shows of it by then is all there is.
+    /// The newest page of a room, as it opens or loads again: what shows of
+    /// it by then is all there is.
     Latest,
 }
 
@@ -2070,11 +1734,6 @@ pub use crate::cordn_chat::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Start {
     Restore,
-    Login {
-        homeserver: String,
-        username: String,
-        password: String,
-    },
     #[cfg(feature = "cordn")]
     Cordn(CordnStart),
 }
@@ -2084,34 +1743,24 @@ pub enum Start {
 pub struct SendOptions {
     /// A reply that doesn't notify the person it replies to.
     pub quiet_reply: bool,
-    /// A message that notifies nobody, as Discord's `@silent` sends it.
-    pub silent: bool,
 }
 
-/// What the UI asks of the networks and voice. [`Command::route`] decides
+/// What the UI asks of the network and voice. [`Command::route`] decides
 /// which of them carries out each one.
 #[derive(Clone)]
 pub enum Command {
     Voice(voice::Command),
-    /// For the linked Discord account alone.
-    Discord(DiscordCommand),
     /// Download icons and avatars by address. Each that arrives comes back
     /// as [`Event::Picture`]; one that fails doesn't.
     Pictures(Vec<String>),
     #[cfg(feature = "cordn")]
     Cordn(CordnCommand),
-    /// Show a room. Every network hears it, so each closes its own open room
-    /// when another network's room opens.
+    /// Show a room.
     Open(String),
-    /// Show a Discord thread, by room id, beside the open room, as Discord
-    /// opens a thread from its channel; or with none, stop. Its timeline
-    /// comes as the open room's does.
-    Aside(Option<String>),
-    /// Close the open room, on every network.
+    /// Close the open room.
     CloseRoom,
     /// Queue a Markdown message, optionally replying to an item, with the
-    /// files at `files`. Matrix sends each file as its own message, then the
-    /// text.
+    /// files at `files`.
     Send {
         room: String,
         body: String,
@@ -2125,14 +1774,12 @@ pub enum Command {
         body: String,
     },
     /// Forward an item of the open room to `target`, then send `note` there
-    /// as a message of its own, if any. On Discord, `silent` notifies
-    /// nobody of either, as `@silent` does.
+    /// as a message of its own, if any.
     Forward {
         room: String,
         item: String,
         target: String,
         note: Option<String>,
-        silent: bool,
     },
     React {
         room: String,
@@ -2175,13 +1822,6 @@ pub enum Command {
         after: Option<String>,
         limit: u32,
     },
-    /// Remove someone else's reaction to an item, as a Discord moderator.
-    RemoveReactor {
-        room: String,
-        item: String,
-        key: String,
-        user: String,
-    },
     Delete {
         room: String,
         item: String,
@@ -2193,10 +1833,6 @@ pub enum Command {
         pinned: bool,
     },
     Retry {
-        room: String,
-        item: String,
-    },
-    Cancel {
         room: String,
         item: String,
     },
@@ -2243,30 +1879,12 @@ pub enum Command {
         speakers: Option<String>,
         tuning: VoiceTuning,
     },
-    /// Move a voice message to `at_ms` into its recording, playing or
-    /// paused as it was; in place of any other, it loads to wait there
-    /// paused on `speakers`.
-    MoveVoiceMessage {
-        room: String,
-        item: String,
-        at_ms: u64,
-        speakers: Option<String>,
-        tuning: VoiceTuning,
-    },
     /// Pause the voice message playing.
     PauseVoiceMessage,
-    /// Play the voice message playing as fast and loud as this says.
-    TuneVoiceMessage(VoiceTuning),
-    /// Look for people to start a DM with; each network answers with
+    /// Look for people to start a DM with; the backend answers with
     /// [`Event::People`].
     FindPeople {
         query: String,
-    },
-    /// Open the DM with someone [`Event::People`] found, starting it if there's none;
-    /// [`Event::DmStarted`] follows.
-    StartDm {
-        id: String,
-        discord: bool,
     },
     /// This account is typing in a room, or stopped. Backends tell others no more
     /// often than their network expects.
@@ -2274,11 +1892,9 @@ pub enum Command {
         room: String,
         typing: bool,
     },
-    /// Mark a room read up to its newest message. Matrix sends a read
-    /// receipt; Discord marks it read in Umbra, and on Discord with `sync`.
+    /// Mark a room read up to its newest message.
     MarkRead {
         room: String,
-        sync: bool,
     },
     /// Store a room's composer text in the encrypted session store; empty text clears it.
     SaveDraft {
@@ -2314,8 +1930,6 @@ pub enum Command {
         items: Vec<String>,
         at_end: bool,
     },
-    Recover(String),
-    RefreshTrust,
     RetrySync,
     Logout,
 }
@@ -2366,27 +1980,6 @@ pub struct StickerCollection {
     pub stickers: Vec<Sticker>,
 }
 
-/// How often a Discord server or channel was used: in all, and when lately,
-/// in Unix milliseconds, oldest first.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PlaceUses {
-    pub total: u32,
-    pub recent: Vec<u64>,
-}
-
-/// The Discord account's favourite emoji and the emoji it uses, as all its
-/// clients share them: each a custom emoji's id or a Unicode emoji's Discord
-/// name, such as `skull_crossbones`; `None` for one not known, or in an update,
-/// not changed.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DiscordEmojis {
-    /// In the order the account favourited them.
-    pub favorites: Option<Vec<String>>,
-    pub used: Option<Vec<(String, PlaceUses)>>,
-    /// Those it reacts with, which its clients count apart.
-    pub reactions: Option<Vec<(String, PlaceUses)>>,
-}
-
 /// A favourite GIF, as Discord's settings keep it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FavoriteGif {
@@ -2426,26 +2019,6 @@ impl FavoriteGif {
     }
 }
 
-/// What an invite to a Discord server shows before joining by it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InvitePreview {
-    pub code: String,
-    /// The server, by its server id, its name and the address of its icon.
-    pub server: String,
-    pub name: String,
-    pub icon: Option<String>,
-    /// The channel joining lands in, by its room id, its name, Discord's
-    /// type of it, which joining names, and whether it's a voice channel.
-    pub room: String,
-    pub channel: String,
-    pub channel_type: u64,
-    pub voice: bool,
-    /// How many members the server has, and how many are online, when
-    /// Discord counts them.
-    pub members: Option<u64>,
-    pub online: Option<u64>,
-}
-
 /// What the card of a Discord server's emoji shows of it beyond the name and
 /// icon Umbra already has, as `GET /guilds/{guild.id}/preview` answers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -2477,526 +2050,6 @@ pub struct TagServer {
 /// for a server that shows it only to its members, or why it failed.
 pub type TagServerAnswer = Result<Option<TagServer>, String>;
 
-/// A Discord server joined by an invite.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct JoinedServer {
-    /// The server, by its server id, and the channel the invite lands in,
-    /// by its room id.
-    pub server: String,
-    pub room: String,
-    /// Whether the server asks new members to fill in its form, such as
-    /// accepting its rules, before they may talk.
-    pub form: bool,
-}
-
-/// What a Discord server's scheduled event shows from its link.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EventPreview {
-    /// The event and its server, by their Discord ids.
-    pub event: String,
-    pub guild: String,
-    pub name: String,
-    /// What the event says about itself, when it says anything.
-    pub description: Option<String>,
-    /// When it starts and ends, in Unix seconds.
-    pub starts_at: u64,
-    pub ends_at: Option<u64>,
-    /// The channel it happens in, by its room id, or where it happens
-    /// when it happens somewhere else.
-    pub room: Option<String>,
-    pub location: Option<String>,
-    /// Who made the event, when Discord says, and how many people are
-    /// interested, when it counts them.
-    pub creator: Option<String>,
-    pub interested_count: Option<u64>,
-    /// The event is going on now, or has ended or was canceled.
-    pub active: bool,
-    pub over: bool,
-    /// This account is interested in the event.
-    pub interested: bool,
-}
-
-/// What a Discord gift, such as Nitro, shows before it is redeemed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GiftPreview {
-    /// What the gift grants, such as "Nitro", and the name of the
-    /// subscription plan it grants, when it is one.
-    pub name: String,
-    pub plan: Option<String>,
-    /// Who made the gift, by the name Discord shows for them, when it
-    /// says.
-    pub gifter: Option<String>,
-    /// This account has redeemed the gift already.
-    pub redeemed: bool,
-    /// Every use of the gift has been redeemed, by anyone.
-    pub spent: bool,
-    /// Only Discord can redeem the gift: it needs a payment source, or
-    /// it's from a promotion. Umbra offers its link in the browser.
-    pub in_discord: bool,
-}
-
-impl GiftPreview {
-    /// Whether this account may still redeem the gift here.
-    pub fn redeemable(&self) -> bool {
-        !self.redeemed && !self.spent && !self.in_discord
-    }
-}
-
-/// A server an application could be added to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OAuthGuild {
-    /// The server, by its Discord id, its name and its icon's address.
-    pub id: String,
-    pub name: String,
-    pub icon: Option<String>,
-    /// This account may add applications to the server.
-    pub can_add: bool,
-}
-
-/// What authorizing a Discord application from its link shows first.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OAuthPreview {
-    /// The link's query, which names the dialog the preview is for.
-    /// Authorizing reads the link again, so it sends what this shows.
-    pub query: String,
-    /// The application, what it says about itself, and its icon.
-    pub name: String,
-    pub about: Option<String>,
-    pub icon: Option<String>,
-    /// The bot the link would add, when it adds one.
-    pub bot: Option<String>,
-    /// What each scope it asks for lets it do, in the words of Discord's
-    /// authorization page, and a bot's permissions in the server.
-    pub wants: Vec<&'static str>,
-    pub permissions: Option<u64>,
-    /// It asks to control the person's Discord client (the `rpc` scope).
-    pub controls_client: bool,
-    /// This account authorized it for these scopes before.
-    pub authorized: bool,
-    /// Where Discord sends the person afterwards, for a sign-in flow.
-    pub redirect: Option<String>,
-    /// It installs to a server, whose picking the link may lock to
-    /// `wanted_guild`; the servers it could go to.
-    pub guild_install: bool,
-    pub guild_locked: bool,
-    pub wanted_guild: Option<String>,
-    pub guilds: Vec<OAuthGuild>,
-}
-
-/// A use of a bot's control or form, as [`DiscordCommand::Interact`] sends
-/// it; `discord_text` turns it into Discord's body.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Interaction {
-    /// A button clicked, or options picked in a select menu, under a message.
-    Component {
-        nonce: String,
-        /// None in a DM.
-        guild: Option<String>,
-        channel: String,
-        message: String,
-        message_flags: u64,
-        /// The message's `application_id`, or else its author's id, which a
-        /// bot's user shares with its app, as Discord's client sends it.
-        application: String,
-        /// 2 for a button, 3 and 5-8 for the select menus.
-        component_type: u64,
-        custom_id: String,
-        /// The options picked, for a select menu.
-        values: Option<Vec<String>>,
-    },
-    /// A form a bot opened, submitted with what was entered.
-    Modal {
-        nonce: String,
-        guild: Option<String>,
-        channel: String,
-        application: String,
-        id: String,
-        custom_id: String,
-        /// A file upload's `values` are its files' places in `files`, as
-        /// `"0"` for the first.
-        components: serde_json::Value,
-        /// The files its file uploads carry, which go in the same request.
-        files: Vec<PathBuf>,
-    },
-}
-
-impl Interaction {
-    pub fn nonce(&self) -> &str {
-        match self {
-            Self::Component { nonce, .. } | Self::Modal { nonce, .. } => nonce,
-        }
-    }
-}
-
-/// An app command to run or to complete, with the options entered so far;
-/// `discord_text/interactions.rs` sends it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CommandRun {
-    pub nonce: String,
-    pub room: String,
-    pub application: String,
-    /// The command as Discord's index gives it.
-    pub command: Arc<serde_json::Value>,
-    /// The options as `/interactions` takes them: `{type, name, value}`
-    /// each, a subcommand or group as `{type: 1 or 2, name, options}`. A
-    /// file option's `value` is its index in `files` as a string, `"0"`
-    /// for the first. For an autocomplete, the option being typed has
-    /// `focused: true`.
-    pub options: serde_json::Value,
-    /// The message or user a context-menu command acts on.
-    pub target: Option<String>,
-    /// The files of its attachment options, in order, which go in the same
-    /// request: an attachment option's `value` is its file's place here, as
-    /// `"0"`. An autocomplete sends none.
-    pub files: Vec<PathBuf>,
-}
-
-/// Commands only the linked Discord account carries out.
-#[derive(Clone)]
-pub enum DiscordCommand {
-    /// Uses a bot's button or select menu, or submits the form it opened,
-    /// as the person just did. [`Event::InteractionSucceeded`],
-    /// [`Event::InteractionFailed`], [`Event::InteractionModal`] or, with no
-    /// word from Discord, [`Event::InteractionSettled`] follows, by its nonce.
-    /// See `discord_text/interactions.rs`.
-    Interact(Box<Interaction>),
-    /// The commands of `room`: its server's command index, or its DM's,
-    /// with the user-installed apps'. Sent only once the person types `/`,
-    /// never ahead; the service keeps each index until Discord says it
-    /// changed. [`Event::CommandIndex`] follows. See
-    /// `discord_text/app_commands.rs`.
-    CommandIndex {
-        room: String,
-    },
-    /// Runs an app's command in `room`, as typed or chosen from a menu.
-    /// [`Event::InteractionCreated`] follows once Discord passed it to the
-    /// app, then [`Event::InteractionSucceeded`],
-    /// [`Event::InteractionFailed`], [`Event::InteractionModal`] or
-    /// [`Event::InteractionSettled`], by its nonce. See
-    /// `discord_text/interactions.rs`.
-    RunCommand(Box<CommandRun>),
-    /// Asks an app for its choices for the option being typed, on a
-    /// keystroke in it, once typing pauses for 300 ms.
-    /// [`Event::AutocompleteChoices`] follows for the newest alone; an
-    /// older one, or one the app didn't answer, gets nothing.
-    Autocomplete(Box<CommandRun>),
-    /// Fetch which servers and channels the account used, and when, as
-    /// Discord's clients count them; [`Event::PlacesUsed`] follows.
-    PlacesUsed,
-    /// Look for the room's members whose names start with `query`, beyond those
-    /// listed; they arrive as [`Event::MemberMatches`]. Only Discord servers need it.
-    SearchMembers {
-        room: String,
-        query: String,
-    },
-    /// Decline a Discord DM call ringing this account.
-    DeclineCall {
-        room: String,
-    },
-    /// Change how this account stands with a Discord user, from `location`
-    /// in Discord's client, such as "ContextMenu"; ignoring sends none. The
-    /// lists change when Discord confirms it; a failure comes back as
-    /// [`Event::Error`].
-    Relationship {
-        user: String,
-        change: RelationshipChange,
-        location: &'static str,
-    },
-    /// Set this account's note on a Discord user, or the nickname it gives a
-    /// friend; empty clears it. [`Event::PersonSaved`] follows.
-    SetNote {
-        user: String,
-        note: String,
-    },
-    SetNickname {
-        user: String,
-        nickname: String,
-    },
-    /// Learn of a Discord thread, by room id, so it lists while it's open,
-    /// in place of the open room or `beside` it: Discord tells a user
-    /// account only of the threads it's in. [`Event::ThreadOpened`] follows.
-    OpenThread {
-        room: String,
-        beside: bool,
-    },
-    /// Close a Discord DM; the DM list changes when Discord confirms it.
-    CloseDm {
-        room: String,
-    },
-    /// A Discord DM's or server channel's pinned messages; [`Event::Pins`]
-    /// follows.
-    Pins {
-        room: String,
-    },
-    /// A page of a Discord server channel's threads, by its room id, as its
-    /// list of threads shows them: the archived ones from the `offset`th,
-    /// or with a `query`, those of any kind whose name it finds.
-    /// [`Event::Threads`] follows.
-    Threads {
-        room: String,
-        query: Option<String>,
-        offset: u32,
-    },
-    /// The list of threads closed: forget what it found.
-    CloseThreads,
-    /// A Discord forum, by its room id, shows: hear of its posts as they
-    /// come.
-    ViewForum {
-        room: String,
-    },
-    /// The first messages of a Discord forum's posts, by room id, as their
-    /// cards show them, at most ten; [`Event::Posts`] follows.
-    Posts {
-        room: String,
-        posts: Vec<String>,
-    },
-    /// Look for messages a search box's `query`, filters and all, finds: in
-    /// a Discord DM, by its room id, or a server, by its server id; a page
-    /// from the `offset`th found. [`Event::Found`] follows.
-    Search {
-        place: String,
-        query: String,
-        offset: u32,
-    },
-    /// Make a Discord group DM with these users, or with `room`, add them to
-    /// that group; [`Event::GroupChanged`] follows.
-    AddToGroup {
-        room: Option<String>,
-        users: Vec<String>,
-    },
-    /// Mark a Discord channel, by its room id, unread after the message
-    /// `last`, a snowflake, with `mentions` of the messages after it calling
-    /// on this account, in Umbra and with `sync` on Discord, as Mark
-    /// Unread in a message's menu does.
-    MarkUnread {
-        room: String,
-        last: u64,
-        mentions: u64,
-        sync: bool,
-    },
-    /// Look up an invite to a Discord server by its code, before joining
-    /// by it; `typed` is what someone typed into Join a Server, if they
-    /// did. [`Event::InviteResolved`] follows.
-    ResolveInvite {
-        code: String,
-        typed: Option<String>,
-    },
-    /// Make a channel or category in a Discord server, by its server id,
-    /// inside the category `parent` names by its room id, or a copy of
-    /// `copy_of`'s channel, by its room id, with these settings;
-    /// [`Event::ChannelSaved`] follows with the new one's room id.
-    CreateChannel {
-        server: String,
-        kind: ChannelKind,
-        parent: Option<String>,
-        copy_of: Option<String>,
-        settings: Box<ChannelSettings>,
-    },
-    /// A Discord channel's or category's settings, by its room id, for its
-    /// dialog; [`Event::ChannelLoaded`] follows.
-    ChannelSettings {
-        room: String,
-    },
-    DeleteChannel {
-        room: String,
-    },
-    /// The names of members a channel's overwrites are for, by their user
-    /// ids; [`Event::OverwriteNames`] follows.
-    OverwriteNames {
-        room: String,
-        members: Vec<String>,
-    },
-    /// Leave a Discord server, by its server id; [`Event::Left`] follows.
-    LeaveServer {
-        server: String,
-    },
-    /// Leave a Discord group DM, by its room id, telling its other members
-    /// or not; [`Event::Left`] follows, and its CHANNEL_DELETE takes it out
-    /// of the DM list.
-    LeaveGroup {
-        room: String,
-        silent: bool,
-    },
-    /// Set the Discord custom status, or clear it with `None`;
-    /// [`Event::CustomStatusSet`] follows.
-    SetCustomStatus(Option<CustomStatus>),
-    /// Change a member of a Discord server, by its server id; a nickname,
-    /// a timeout, a kick or a ban answers with [`Event::PersonSaved`], and
-    /// a role with [`Event::Error`] when it fails.
-    Member {
-        server: String,
-        user: String,
-        change: MemberChange,
-    },
-    /// Fetch a Discord user's profile, as a member of a room's server or as
-    /// the other person in a DM. It comes back as [`Event::Profile`], and
-    /// the effect it names as [`Event::ProfileEffect`] when `effect` asks
-    /// for it; without, the shop isn't asked what the effect is made of.
-    /// Its frame comes with it, or as [`Event::ProfileFrame`] the first time,
-    /// when `frame` asks for it.
-    Profile {
-        room: String,
-        user: String,
-        effect: bool,
-        frame: bool,
-    },
-    /// Calls off the downloads of these pictures, asked for with
-    /// [`Command::Pictures`], that haven't come yet: nothing will show
-    /// them.
-    CancelPictures(Vec<String>),
-    /// This account's profile for its editor: in a Discord server, by its
-    /// server id, or its main profile; [`Event::OwnProfile`] follows.
-    OwnProfile {
-        server: Option<String>,
-    },
-    /// A chunk of a Discord server's members, as Members searches them;
-    /// [`Event::MembersFound`] follows, after [`Event::MembersIndexing`]
-    /// while Discord indexes the server.
-    Members {
-        server: String,
-        query: MembersQuery,
-    },
-    /// What Invites asks of Discord; [`Event::InvitesLoaded`],
-    /// [`Event::InviteRevoked`] or [`Event::ServerPaused`] follows.
-    Invites {
-        server: String,
-        action: InvitesAction,
-    },
-}
-
-/// What Emoji asks of Discord. Each is followed by the server's emoji
-/// again, as Discord's client fetches them after GUILD_EMOJIS_UPDATE.
-#[derive(Clone, Debug)]
-pub enum EmojiAction {
-    Reload,
-    /// A new emoji: its name and its picture, read for it.
-    Upload {
-        name: String,
-        picture: PickedPicture,
-    },
-    Rename {
-        id: String,
-        name: String,
-    },
-    Delete(String),
-}
-
-/// What Stickers asks of Discord; each is followed by the stickers again.
-#[derive(Clone, Debug)]
-pub enum StickerAction {
-    /// A new sticker: what the form says, and its file, read for it.
-    Upload {
-        form: StickerForm,
-        file: PickedPicture,
-    },
-    Edit {
-        id: String,
-        form: StickerForm,
-    },
-    Delete(String),
-}
-
-/// A sticker's name, related emoji, as a Unicode emoji or a custom emoji's
-/// id, and description, which may be empty.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct StickerForm {
-    pub name: String,
-    pub tags: String,
-    pub description: String,
-}
-
-/// Which members Members asks Discord for: those named like `text`, in an
-/// order, Discord's `sort`, 0 for its own, after a member's join time in
-/// Unix milliseconds and user id, `limit` at most, 0 for Discord's chunk of
-/// 250.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MembersQuery {
-    pub text: String,
-    pub sort: u8,
-    pub after: Option<(u64, String)>,
-    pub limit: usize,
-}
-
-impl MembersQuery {
-    /// How many Discord is asked for.
-    pub fn chunk(&self) -> usize {
-        if self.limit == 0 {
-            crate::application::MEMBERS_CHUNK
-        } else {
-            self.limit
-        }
-    }
-}
-
-/// What Invites asks of Discord.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InvitesAction {
-    /// The list again, as after making one.
-    Reload,
-    Revoke(String),
-    /// Pause invites, DMs or both for some hours, or resume both.
-    Pause {
-        invites: bool,
-        dms: bool,
-        hours: u8,
-    },
-}
-
-/// What Bans asks of Discord.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BansAction {
-    /// The next batch, after a user's id; [`Event::BansLoaded`] follows.
-    More(String),
-    /// Bans of users named, or by id, as Discord's search finds them;
-    /// [`Event::BansLoaded`] follows.
-    Search(String),
-    /// Lift a user's ban; [`Event::Unbanned`] follows.
-    Unban(String),
-}
-
-/// What Roles does at once: each but [`RoleAction::Members`] and
-/// [`RoleAction::FindMembers`] is followed by [`Event::ServerSettingsSaved`]
-/// with the roles as they then stand.
-#[derive(Clone, Debug)]
-pub enum RoleAction {
-    /// Make a role, "new role", and open it.
-    Create,
-    /// Copy a role, as its draft stands, as `name`, just below it, and
-    /// open the copy.
-    Duplicate {
-        role: Box<RoleChange>,
-        name: String,
-    },
-    Delete(String),
-    /// The members holding a role; [`Event::RoleHolders`] follows.
-    Members(String),
-    /// Members whose names start with a text, for Add Members;
-    /// [`Event::RoleCandidates`] follows.
-    FindMembers(String),
-    AddMembers {
-        role: String,
-        members: Vec<String>,
-    },
-    RemoveMember {
-        role: String,
-        member: String,
-    },
-}
-
-/// A way to confirm with two-factor authentication, as Discord offers them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MfaMethod {
-    /// A passkey or security key, which takes Discord's app.
-    Passkey,
-    /// A code from an authenticator app.
-    App,
-    /// A code Discord texts.
-    Sms,
-    Password,
-    /// One of the account's backup codes.
-    Backup,
-}
-
 /// A page of a Discord server's settings, as its sidebar lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSection {
@@ -3011,55 +2064,6 @@ pub enum SettingsSection {
     Safety,
     AuditLog,
     Bans,
-}
-
-/// A picture of a Discord server's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ServerPicture {
-    Icon,
-    Banner,
-    /// The invite background.
-    Splash,
-    /// The icon of the role open on Roles.
-    RoleIcon,
-    /// A new emoji's or sticker's.
-    Emoji,
-    Sticker,
-}
-
-/// What a page of a Discord server's settings shows, as Discord sent it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ServerSettingsPage {
-    Profile(ServerProfile),
-    /// Engagement's and Boost Perks', which the guild object holds.
-    Guild(GuildSettings),
-    Roles(ServerRoles),
-    /// The first batch of the server's bans.
-    Bans(Vec<Ban>),
-    /// The audit log's newest page.
-    AuditLog(AuditLog),
-    /// The newest members, as Members first finds them, and how many there
-    /// are in all.
-    Members {
-        members: Vec<ListedMember>,
-        total: Option<u64>,
-    },
-    /// The server's invites, and its settings, which say whether invites
-    /// are paused.
-    Invites {
-        invites: Vec<ServerInvite>,
-        settings: GuildSettings,
-    },
-    /// The server's emoji or stickers, and its settings, which give its
-    /// slots.
-    Emoji {
-        emojis: Vec<ServerEmoji>,
-        settings: GuildSettings,
-    },
-    Stickers {
-        stickers: Vec<ServerSticker>,
-        settings: GuildSettings,
-    },
 }
 
 /// A page of a Discord server's audit log, as Discord sends it: its
@@ -3106,15 +2110,6 @@ pub struct AuditUser {
     pub avatar: String,
 }
 
-/// Which audit log entries to fetch: before an entry's id, by a user, of
-/// an action.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AuditQuery {
-    pub before: Option<String>,
-    pub user: Option<String>,
-    pub action: Option<u16>,
-}
-
 /// Someone banned from a Discord server, as Bans lists them: their name,
 /// and their username under it once they have a display name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3123,178 +2118,6 @@ pub struct Ban {
     /// Why, as the moderator gave it; none from a ban made while Bans was
     /// open, as in Discord's client.
     pub reason: Option<String>,
-}
-
-/// What Roles shows: a server's roles and what they may have.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ServerRoles {
-    /// Highest first, @everyone last.
-    pub roles: Vec<RoleDetail>,
-    /// The server's boost level or features give roles icons
-    /// (`ROLE_ICONS`).
-    pub role_icons: bool,
-    /// A Community server, whose roles have Stage and Insights permissions.
-    pub community: bool,
-    /// A role to open, which the action that sent these just made.
-    pub open: Option<String>,
-}
-
-/// A role of a Discord server in full, as Roles shows it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RoleDetail {
-    pub id: String,
-    pub name: String,
-    pub permissions: u64,
-    /// Higher roles list first; @everyone is 0.
-    pub position: i64,
-    /// Its colour, 0 for none, and a gradient's others, which Umbra
-    /// keeps as they are.
-    pub color: u32,
-    pub secondary_color: Option<u32>,
-    pub tertiary_color: Option<u32>,
-    /// Listed apart from online members.
-    pub hoist: bool,
-    pub mentionable: bool,
-    /// What gives it, when not people.
-    pub managed: Option<RoleManager>,
-    /// Its icon's address, or a Unicode emoji in its place.
-    pub icon: Option<String>,
-    pub unicode_emoji: Option<String>,
-    /// How many members hold it.
-    pub members: u64,
-}
-
-/// What gives a role, when people don't.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RoleManager {
-    Bot,
-    Booster,
-    Integration,
-}
-
-/// A role as saving it sends it: every field, as Discord's client sends
-/// them, and its icon only when it changes.
-#[derive(Clone, Debug)]
-pub struct RoleChange {
-    pub id: String,
-    pub name: String,
-    pub permissions: u64,
-    pub color: u32,
-    pub secondary_color: Option<u32>,
-    pub tertiary_color: Option<u32>,
-    pub hoist: bool,
-    pub mentionable: bool,
-    /// A new icon, or `None` to remove it, which removes the emoji too.
-    pub icon: Option<Option<PickedPicture>>,
-    pub unicode_emoji: Option<String>,
-}
-
-/// A Discord channel's or category's change to what a role or member may
-/// do there: the bits it allows and those it denies, over the server's.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ChannelOverwrite {
-    /// The role's id, the server's for @everyone, or the member's user id.
-    pub id: String,
-    pub member: bool,
-    pub allow: u64,
-    pub deny: u64,
-}
-
-/// What Channel Permissions has Discord do with a channel's overwrites.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum OverwriteChange {
-    /// Set these, one at a time: a save, or a role or member added.
-    Put(Vec<ChannelOverwrite>),
-    /// Take a role's or member's off.
-    Delete(String),
-    /// Replace them all with these, the category's, as Sync Now does.
-    Sync(Vec<ChannelOverwrite>),
-}
-
-/// A member as Members lists them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ListedMember {
-    /// Their name here, username and avatar.
-    pub person: RoleMember,
-    pub roles: Vec<String>,
-    /// When they joined the server, in Unix milliseconds.
-    pub joined: u64,
-    /// Until when they're timed out, in Unix milliseconds; 0 for not.
-    pub timed_out_until: u64,
-    /// Discord's safety signals: unusual DMs lately, an account it
-    /// suspects of spam, a name AutoMod quarantined.
-    pub unusual_dms: bool,
-    pub spammer: bool,
-    pub quarantined: bool,
-    pub joined_by: JoinMethod,
-    /// A bot, which can't be given the server.
-    pub bot: bool,
-}
-
-/// How a member joined a server, as Members' Join Method shows it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum JoinMethod {
-    #[default]
-    Unknown,
-    Bot,
-    /// An integration, such as `twitch` or `youtube`.
-    Integration(Option<String>),
-    Discovery,
-    Hub,
-    /// An invite's code.
-    Invite(String),
-    Vanity(String),
-    /// Manual verification, with the invite's code if any.
-    Manual(Option<String>),
-    LinkedChannel,
-}
-
-/// A server's custom emoji, as Emoji lists it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ServerEmoji {
-    pub id: String,
-    pub name: String,
-    pub animated: bool,
-    /// Usable: a server that lost boosts keeps emoji past its slots,
-    /// unavailable.
-    pub available: bool,
-    /// Who uploaded it, when Discord says.
-    pub user: Option<RoleMember>,
-    /// Its picture's address, the one the emoji picker shows.
-    pub picture: String,
-}
-
-/// A server's sticker, as Stickers lists it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ServerSticker {
-    pub id: String,
-    pub form: StickerForm,
-    /// Discord's `format_type`: 1 PNG, 2 APNG, 3 Lottie, 4 GIF.
-    pub format: u8,
-    pub available: bool,
-    /// Who uploaded it, by id, and as a user when Discord says.
-    pub user_id: Option<String>,
-    pub user: Option<RoleMember>,
-    /// Its picture's address; none for Lottie, which isn't drawn.
-    pub picture: Option<String>,
-}
-
-/// An invite to a Discord server, as Invites lists it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ServerInvite {
-    pub code: String,
-    pub inviter: Option<RoleMember>,
-    /// The channel it leads to, as `#name`.
-    pub channel: String,
-    pub uses: u64,
-    /// Its limit, 0 for none.
-    pub max_uses: u64,
-    /// When it expires, in Unix seconds; none for never.
-    pub expires: Option<u64>,
-    /// The roles it gives, by id.
-    pub roles: Vec<String>,
-    /// New members skip join applications.
-    pub bypass: bool,
 }
 
 /// A member holding a role, as Manage Members lists them.
@@ -3306,307 +2129,19 @@ pub struct RoleMember {
     pub avatar: String,
 }
 
-/// A Discord server's settings, as its Engagement and Boost Perks pages
-/// show them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct GuildSettings {
-    /// The channel system messages go to, by its Discord id.
-    pub system_channel: Option<String>,
-    /// Which system messages Discord leaves out, each bit suppressing one:
-    /// Discord's `system_channel_flags`.
-    pub system_flags: u64,
-    /// Whether members who set nothing are notified of every message, 0,
-    /// or only of mentions, 1.
-    pub default_notifications: u8,
-    /// The voice channel idle members move to, by its Discord id, and
-    /// after how many seconds.
-    pub afk_channel: Option<String>,
-    pub afk_timeout: u32,
-    /// The addresses of its banner and invite background, when set.
-    pub banner: Option<String>,
-    pub splash: Option<String>,
-    pub progress_bar: bool,
-    /// Its boost level, 0 to 3, and Discord's features, which the level
-    /// unlocks, such as `BANNER`.
-    pub premium_tier: u8,
-    pub features: Vec<String>,
-    /// Safety Setup's: what members must have done before they may talk,
-    /// 0 nothing to 4 a verified phone; whose images Discord filters, 0 no
-    /// one, 1 those without roles, 2 everyone's; and whether moderators
-    /// need two-factor authentication, 1, or not, 0.
-    pub verification_level: u8,
-    pub explicit_content_filter: u8,
-    pub mfa_level: u8,
-    /// When paused invites and DMs resume, in Unix seconds.
-    pub invites_paused_until: Option<u64>,
-    pub dms_paused_until: Option<u64>,
-    /// The emoji slots its boosts add to each kind's 50, when Discord says.
-    pub extra_emoji_slots: Option<u16>,
-}
-
-impl GuildSettings {
-    /// Whether Discord gives the server a feature.
-    pub fn has(&self, feature: &str) -> bool {
-        self.features.iter().any(|known| known == feature)
-    }
-}
-
-/// A Discord server's profile, as Server Profile shows it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ServerProfile {
-    pub name: String,
-    pub description: String,
-    /// The address of its icon, when it has one; see
-    /// [`Command::Pictures`].
-    pub icon: Option<String>,
-}
-
-/// What saving a page of a Discord server's settings changes: each field
-/// that does.
-#[derive(Clone, Debug)]
-pub enum ServerSettingsChange {
-    Profile {
-        name: Option<String>,
-        description: Option<String>,
-        /// A new icon, or `None` to remove it.
-        icon: Option<Option<PickedPicture>>,
-    },
-    /// Engagement's and Boost Perks', saved with `PATCH /guilds/{id}`.
-    Guild {
-        /// A channel by its Discord id, or `None` for none.
-        system_channel: Option<Option<String>>,
-        system_flags: Option<u64>,
-        default_notifications: Option<u8>,
-        afk_channel: Option<Option<String>>,
-        afk_timeout: Option<u32>,
-        banner: Option<Option<PickedPicture>>,
-        splash: Option<Option<PickedPicture>>,
-        progress_bar: Option<bool>,
-        verification_level: Option<u8>,
-        explicit_content_filter: Option<u8>,
-    },
-    /// Whether moderators need two-factor authentication, 1, or not, 0,
-    /// saved with `POST /guilds/{id}/mfa`.
-    MfaLevel(u8),
-    /// Roles': the roles that move, as `(id, position)`, then the open
-    /// role, if it changed.
-    Roles {
-        positions: Vec<(String, i64)>,
-        role: Option<Box<RoleChange>>,
-    },
-}
-
-/// This account's profile as its editor shows it, in a Discord server or
-/// its main one: what it set, each empty where it goes by `fallback`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct OwnProfile {
-    /// The server nickname, or the display name.
-    pub name: String,
-    pub pronouns: String,
-    pub bio: String,
-    /// The addresses of its avatar and banner, when set; see
-    /// [`Command::Pictures`].
-    pub avatar: Option<String>,
-    pub banner: Option<String>,
-    /// The main profile's banner colour; a server has none of its own.
-    pub accent: Option<u32>,
-    /// What shows where a field is empty: in a server, the main profile;
-    /// in the main profile, the username and Discord's default avatar.
-    pub fallback: Profile,
-}
-
-/// A picture of a profile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProfilePicture {
-    Avatar,
-    Banner,
-}
-
-/// A picture chosen for a profile: the file Discord takes, by its type and
-/// bytes, and a preview at the size the editor shows it.
-#[derive(Clone, Debug)]
-pub struct PickedPicture {
-    pub mime: &'static str,
-    pub data: Arc<[u8]>,
-    pub preview: Arc<Picture>,
-}
-
-/// What changes in this account's profile: each field that does, a
-/// picture to `None` to go by [`OwnProfile::fallback`] again, as an empty
-/// text does.
-#[derive(Clone, Debug, Default)]
-pub struct ProfileChange {
-    /// The server nickname, or the display name.
-    pub name: Option<String>,
-    pub pronouns: Option<String>,
-    pub bio: Option<String>,
-    pub avatar: Option<Option<PickedPicture>>,
-    pub banner: Option<Option<PickedPicture>>,
-    /// The main profile's banner colour, `None` for Discord's default.
-    pub accent: Option<Option<u32>>,
-    /// The main profile's two theme colours, `None` for none.
-    pub theme: Option<Option<[u32; 2]>>,
-    /// The main profile's name style, `None` for none.
-    pub name_style: Option<Option<NameStyle>>,
-    /// The server whose tag the main profile wears, `None` for no tag.
-    pub primary_server: Option<Option<String>>,
-}
-
-/// A change to how the Discord account stands with someone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RelationshipChange {
-    Unfriend,
-    Block,
-    Unblock,
-    /// Discord hides an ignored user's messages and quiets their DMs, and
-    /// doesn't tell them.
-    Ignore,
-    Unignore,
-}
-
-/// A change to a member of a Discord server, which their server's
-/// permissions and role hierarchy allow; see
-/// [`crate::application::Application::member_choices`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MemberChange {
-    /// Their nickname in the server; empty resets it.
-    Nickname(String),
-    /// Give them a role, or take it away.
-    Role {
-        role: String,
-        add: bool,
-    },
-    /// Time them out until then, in Unix milliseconds, or with none end
-    /// their timeout. The reason goes to the server's audit log.
-    Timeout {
-        until_ms: Option<u64>,
-        reason: String,
-    },
-    Kick {
-        reason: String,
-    },
-    /// Ban them, deleting what they wrote in the last `delete_seconds`.
-    Ban {
-        delete_seconds: u32,
-        reason: String,
-    },
-    /// Mute or deafen them in the server's voice channels, or undo it.
-    ServerMute(bool),
-    ServerDeafen(bool),
-    /// Move them to another voice channel of the server, by its room id,
-    /// or with none disconnect them from voice.
-    Move(Option<String>),
-}
-
-/// How long a Discord DM, server, channel or category stays muted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Muting {
-    Off,
-    Minutes(u32),
-    /// Until it's unmuted.
-    Always,
-}
-
 /// Who carries out a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Route {
     Voice,
-    Matrix,
-    Discord,
-    #[cfg(feature = "cordn")]
     Cordn,
-    /// The room is on a network this build doesn't have: nobody carries
-    /// the command out, and no other network is handed it.
-    #[cfg(not(feature = "cordn"))]
-    Unavailable,
-    /// Every network, each for its own rooms.
-    Every,
 }
 
 impl Command {
-    /// Which network a command is for: the one whose room or account it
-    /// names, or every network when it changes which room is open.
+    /// Who a command is for: the call, or the account's chat backend.
     pub(crate) fn route(&self) -> Route {
-        let network = |room: &str| match Network::of(room) {
-            Network::Discord => Route::Discord,
-            Network::Matrix => Route::Matrix,
-            #[cfg(feature = "cordn")]
-            Network::Cordn => Route::Cordn,
-            #[cfg(not(feature = "cordn"))]
-            Network::Cordn => Route::Unavailable,
-        };
         match self {
             Command::Voice(_) => Route::Voice,
-            #[cfg(feature = "cordn")]
-            Command::Cordn(_) => Route::Cordn,
-            #[cfg(feature = "cordn")]
-            Command::Pictures(_) => Route::Cordn,
-            #[cfg(not(feature = "cordn"))]
-            Command::Pictures(_) => Route::Unavailable,
-            #[cfg(feature = "cordn")]
-            Command::Discord(DiscordCommand::Pins { room })
-                if Network::of(room) == Network::Cordn =>
-            {
-                Route::Cordn
-            }
-            // Only Discord's voice messages play for now. Video controls go
-            // to every backend: they carry no room, one video plays at a
-            // time, and the backend that isn't playing it ignores them.
-            Command::Discord(_)
-            | Command::PauseVoiceMessage
-            | Command::TuneVoiceMessage(_)
-            | Command::Aside(_) => Route::Discord,
-            Command::Video(_) => Route::Every,
-            Command::Open(_)
-            | Command::CloseRoom
-            | Command::FindPeople { .. }
-            | Command::RetrySync
-            | Command::Logout => Route::Every,
-            Command::Send { room, .. }
-            | Command::Edit { room, .. }
-            | Command::React { room, .. }
-            | Command::Reactors { room, .. }
-            | Command::Vote { room, .. }
-            | Command::SendPoll { room, .. }
-            | Command::EndPoll { room, .. }
-            | Command::Voters { room, .. }
-            | Command::RemoveReactor { room, .. }
-            | Command::Delete { room, .. }
-            | Command::Pin { room, .. }
-            | Command::Retry { room, .. }
-            | Command::Cancel { room, .. }
-            | Command::SaveAttachment { room, .. }
-            | Command::CopyAttachment { room, .. }
-            | Command::ViewImage { room, .. }
-            | Command::PlayVideo { room, .. }
-            | Command::PlayVoiceMessage { room, .. }
-            | Command::MoveVoiceMessage { room, .. }
-            | Command::Typing { room, .. }
-            | Command::MarkRead { room, .. }
-            | Command::SaveDraft { room, .. }
-            | Command::VisibleMessages { room, .. }
-            | Command::Earlier(room)
-            | Command::Later(room)
-            | Command::Around { room, .. }
-            | Command::Present(room) => network(room),
-            // Forwarding doesn't cross networks; Discord says so.
-            Command::Forward { room, target, .. } => match network(room) {
-                Route::Matrix => network(target),
-                route => route,
-            },
-            Command::StartDm { discord: true, .. } => Route::Discord,
-            #[allow(unused_variables)]
-            Command::StartDm { discord: false, id } => {
-                #[cfg(feature = "cordn")]
-                if true
-                    || crate::cordn_chat::is_user_target(id)
-                {
-                    return Route::Cordn;
-                }
-                Route::Matrix
-            }
-            // Signing out of a build without Matrix unlinks Discord instead.
-            Command::Recover(_) | Command::RefreshTrust => Route::Matrix,
+            _ => Route::Cordn,
         }
     }
 }
@@ -3621,20 +2156,6 @@ pub enum ForwardFailure {
 }
 
 pub enum Event {
-    /// A bot answered an interaction with a form, as Discord sent it, with
-    /// the interaction's `nonce`.
-    InteractionModal(serde_json::Value),
-    /// Discord or the bot refused the interaction with this nonce, and why,
-    /// in words to show.
-    InteractionFailed {
-        nonce: String,
-        reason: String,
-    },
-    /// The bot answered the interaction with this nonce.
-    InteractionSucceeded(String),
-    /// Discord took the interaction with this nonce but said nothing more of
-    /// it in time, as across a reconnect.
-    InteractionSettled(String),
     Voice(voice::State),
     /// The video [`Command::PlayVideo`] plays, as it changes; none once it stops.
     Video(Option<Video>),
@@ -3647,31 +2168,29 @@ pub enum Event {
     },
     /// A new message to notify the person of.
     Notify(Notification),
-    /// People to start a DM with, from Discord or from Matrix.
+    /// People to start a DM with, as [`Command::FindPeople`] found them.
     People {
         query: String,
-        discord: bool,
         people: Vec<Contact>,
     },
-    /// The DM [`Command::StartDm`] asked for, by room id, or why it couldn't start.
+    /// The DM that was asked for, by room id, or why it couldn't start.
     DmStarted(Result<String, String>),
-    /// Whether [`DiscordCommand::SetNote`] or [`DiscordCommand::SetNickname`]
-    /// saved it, or why not.
+    /// Whether a member was removed from a group, or why not.
     PersonSaved(Result<(), String>),
-    /// [`DiscordCommand::Pins`]'s messages, the latest pinned first, or why
+    /// A conversation's pinned messages, the latest pinned first, or why
     /// they didn't come.
     Pins {
         room: String,
         result: Result<Vec<ChatMessage>, String>,
     },
-    /// The group [`DiscordCommand::AddToGroup`] made or added to, by room id,
-    /// or why it couldn't.
+    /// The group that people were invited to, by room id, or why they
+    /// couldn't be.
     GroupChanged(Result<String, String>),
-    /// Whether Discord made, changed or deleted the channel a dialog asked
-    /// it to: the room id of one it made, or why it didn't.
+    /// Whether the backend made, changed or deleted the channel a dialog
+    /// asked it to: the room id of one it made, or why it didn't.
     ChannelSaved(Result<Option<String>, String>),
-    /// Whether Discord took the change to this account's profile in a
-    /// server, or its main one, or why not.
+    /// Whether the backend took the change to this account's profile, or
+    /// why not.
     ProfileSaved {
         server: Option<String>,
         result: Result<(), String>,
@@ -3686,14 +2205,13 @@ pub enum Event {
     BackupExported {
         path: PathBuf,
     },
-    /// Whether this account left a Discord server or group DM, by its
-    /// server or room id, or why not.
+    /// Whether this account left a group, by its room id, or why not.
     Left {
         place: String,
         result: Result<(), String>,
     },
-    /// The code of the invite [`DiscordCommand::CreateInvite`] made to a
-    /// channel, by its room id, or why Discord made none.
+    /// The invite link made to a channel, by its room id, or why none was
+    /// made.
     InviteMade {
         room: String,
         result: Result<String, String>,
@@ -4198,9 +2716,8 @@ pub fn notification_text(markdown: &str) -> String {
     }
 }
 
-/// Whether Umbra can start without the sign-in screen: with a saved Matrix
-/// session, or always in a build without Matrix, where Discord uses the
-/// account linked on this device.
+/// Whether Umbra can start without the sign-in screen: with an identity
+/// saved on this device.
 pub fn can_restore(root: &std::path::Path) -> bool {
     #[cfg(feature = "cordn")]
     if crate::cordn_chat::can_restore(root) {
@@ -4324,17 +2841,13 @@ async fn run_inner(
     #[cfg(feature = "cordn")]
     let cordn_present = cordn_runtime.is_some();
 
+    // A sign-in either opened the account or said why not above, so only
+    // restoring with nothing saved gets here.
     if !cordn_present {
-        let refused = match &start {
-            Start::Login { .. } => Some("This build of Umbra has no Matrix sign-in."),
-            Start::Restore => Some("No saved identity was found on this device."),
-            #[allow(unreachable_patterns)]
-            _ => None,
-        };
-        if let Some(refused) = refused {
-            let _ = events.send(Event::Error(refused.into()));
-            return;
-        }
+        let _ = events.send(Event::Error(
+            "No saved identity was found on this device.".into(),
+        ));
+        return;
     }
     let calls = voice::Calls {
         #[cfg(feature = "cordn")]
@@ -4351,19 +2864,10 @@ async fn run_inner(
         Some(rt) => Some(crate::cordn_chat::Cordn::connect(rt, &events).await),
         None => None,
     };
-    if !cordn_present {
-        let _ = events.send(Event::Connected {
-            user: "Discord".into(),
-            trusted: true,
-            storage: "The Discord token is stored in the OS credential store.",
-        });
-    }
 
     // The actor waits on network events rather than polling the account or the UI.
     loop {
         let wake = {
-            let matrix_wake = std::future::pending::<Wake>();
-            let discord_wake = std::future::pending::<Wake>();
             #[cfg(feature = "cordn")]
             let cordn_wake = async {
                 match cordn.as_mut() {
@@ -4376,8 +2880,6 @@ async fn run_inner(
             tokio::select! {
                 command = commands.recv() => Wake::Command(command),
                 changed = voice.states.changed(), if voice.states.has_changed().is_ok() => Wake::Voice(changed.is_ok()),
-                wake = matrix_wake => wake,
-                wake = discord_wake => wake,
                 wake = cordn_wake => wake,
             }
         };
@@ -4389,50 +2891,19 @@ async fn run_inner(
                         voice.command(command);
                     }
                 }
-                Route::Every => {
+                Route::Cordn => {
                     let is_logout = matches!(command, Command::Logout);
                     #[cfg(feature = "cordn")]
-                    if let Some(sc) = cordn.as_mut()
-                        && !sc.command(command.clone(), &events).await
-                    {
-                        {
-                            let _ = events.send(Event::LoggedOut);
-                            break;
-                        }
-                    }
-                    if is_logout {
+                    let ended = match cordn.as_mut() {
+                        Some(sc) => !sc.command(command, &events).await,
+                        None => false,
+                    };
+                    #[cfg(not(feature = "cordn"))]
+                    let ended = false;
+                    if ended || is_logout {
                         let _ = events.send(Event::LoggedOut);
                         break;
                     }
-                }
-                #[cfg(feature = "cordn")]
-                Route::Cordn => match cordn.as_mut() {
-                    Some(sc) => {
-                        if !sc.command(command, &events).await {
-                            let _ = events.send(Event::LoggedOut);
-                            break;
-                        }
-                    }
-                    None => {
-                        let _ = events.send(Event::Error("Sign in to Cordn first.".into()));
-                    }
-                },
-                Route::Matrix => {
-                    if let Command::Logout = command {
-                        let _ = events.send(Event::LoggedOut);
-                        break;
-                    }
-                    // An id with no network's prefix reads as Matrix's, so
-                    // this is also where a malformed or stale id ends up.
-                    tracing::debug!("dropped a command for Matrix, which this build doesn't have");
-                }
-                // This build has no Discord to carry it out.
-                Route::Discord => {
-                    tracing::debug!("dropped a command for Discord, which this build doesn't have");
-                }
-                #[cfg(not(feature = "cordn"))]
-                Route::Unavailable => {
-                    tracing::debug!("dropped a command for a network this build doesn't have");
                 }
             },
             Wake::Voice(changed) => {
@@ -4483,91 +2954,27 @@ mod tests {
     }
 
     #[test]
-    fn room_changes_reach_every_network_and_the_rest_their_own() {
-        let (matrix, discord) = ("!room:test".to_owned(), "discord:10:21".to_owned());
-        let send = |room: &String| Command::Send {
-            room: room.clone(),
-            body: "hi".into(),
-            reply: None,
-            options: Default::default(),
-            files: vec![],
-        };
-        let forward = |room: &String, target: &String| Command::Forward {
-            room: room.clone(),
-            item: "1".into(),
-            target: target.clone(),
-            note: None,
-            silent: false,
-        };
+    fn voice_commands_go_to_the_call_and_the_rest_to_the_account() {
+        let room = "staircase:g1".to_owned();
         for (command, route) in [
-            (Command::Open(matrix.clone()), Route::Every),
-            (Command::Open(discord.clone()), Route::Every),
-            (Command::CloseRoom, Route::Every),
-            (send(&matrix), Route::Matrix),
-            (send(&discord), Route::Discord),
-            #[cfg(feature = "cordn")]
-            (send(&"staircase:g1".to_owned()), Route::Cordn),
-            // A build without that network hands its rooms to nobody else.
-            #[cfg(not(feature = "cordn"))]
-            (send(&"staircase:g1".to_owned()), Route::Unavailable),
-            (Command::Earlier(discord.clone()), Route::Discord),
-            (Command::Later(matrix.clone()), Route::Matrix),
+            (Command::Open(room.clone()), Route::Cordn),
+            (Command::CloseRoom, Route::Cordn),
             (
-                Command::Around {
-                    room: discord.clone(),
-                    item: "d:1".into(),
+                Command::Send {
+                    room: room.clone(),
+                    body: "hi".into(),
+                    reply: None,
+                    options: Default::default(),
+                    files: vec![],
                 },
-                Route::Discord,
+                Route::Cordn,
             ),
-            (Command::Present(matrix.clone()), Route::Matrix),
-            (
-                Command::VisibleMessages {
-                    room: matrix.clone(),
-                    items: vec![],
-                    at_end: false,
-                },
-                Route::Matrix,
-            ),
-            (
-                Command::VisibleMessages {
-                    room: discord.clone(),
-                    items: vec![],
-                    at_end: false,
-                },
-                Route::Discord,
-            ),
-            (forward(&matrix, &matrix), Route::Matrix),
-            (forward(&matrix, &discord), Route::Discord),
-            (forward(&discord, &matrix), Route::Discord),
-            (
-                Command::MarkRead {
-                    room: discord.clone(),
-                    sync: true,
-                },
-                Route::Discord,
-            ),
-            (
-                Command::MarkRead {
-                    room: matrix.clone(),
-                    sync: true,
-                },
-                Route::Matrix,
-            ),
+            (Command::Earlier(room.clone()), Route::Cordn),
+            (Command::MarkRead { room: room.clone() }, Route::Cordn),
             (Command::Voice(voice::Command::Leave), Route::Voice),
-            (Command::Logout, Route::Every),
+            (Command::Logout, Route::Cordn),
             #[cfg(feature = "cordn")]
-            (
-                Command::Cordn(CordnCommand::PollInbox),
-                Route::Cordn,
-            ),
-            #[cfg(feature = "cordn")]
-            (
-                Command::StartDm {
-                    id: "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6".into(),
-                    discord: false,
-                },
-                Route::Cordn,
-            ),
+            (Command::Cordn(CordnCommand::PollInbox), Route::Cordn),
         ] {
             assert_eq!(command.route(), route);
         }
@@ -4651,29 +3058,6 @@ mod tests {
             frame_delays(b"GIF89a", AnimationFormat::Gif)
                 .unwrap()
                 .is_empty()
-        );
-    }
-
-    #[test]
-    fn sends_custom_emoji_in_discords_form() {
-        let emoji = |name: &str, id: &str, animated| CustomEmoji {
-            usable: true,
-            text: format!(":{name}:"),
-            id: id.into(),
-            animated,
-            picture: String::new(),
-        };
-        let usable = [
-            emoji("pog", "5", false),
-            emoji("party", "6", true),
-            emoji("pog", "7", false),
-        ];
-        assert_eq!(
-            wire_emoji(
-                "gg :pog: :party::pog: `:pog:` <:pog:5> :nope: 10:30:45",
-                &usable
-            ),
-            "gg <:pog:5> <a:party:6><:pog:5> `:pog:` <:pog:5> :nope: 10:30:45"
         );
     }
 

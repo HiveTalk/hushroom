@@ -182,8 +182,12 @@ impl Application {
 pub(super) fn preview_room(id: &str, name: &str, direct: bool, members: u64) -> ChatRoom {
     ChatRoom {
         id: id.into(),
-        network: Network::of(id),
-        capabilities: Network::of(id).capabilities(),
+        network: Network::Cordn,
+        // The samples forward, and do nothing that takes an account.
+        capabilities: crate::network::Capabilities {
+            forward: true,
+            ..Default::default()
+        },
         name: name.into(),
         direct,
         voice: false,

@@ -3,7 +3,7 @@
 //! make sure. Who voted shows in the Reactions window; see `reactions`.
 
 use super::*;
-use crate::chat::{NewPoll, NewPollAnswer, Permission};
+use crate::chat::{NewPoll, NewPollAnswer};
 
 /// How long a new poll takes votes, in hours, as Discord's dialog offers:
 /// from an hour to two weeks.
@@ -134,17 +134,14 @@ pub enum PollEdit {
 }
 
 impl Application {
-    /// Whether a poll can be made in the open conversation: a Discord DM or
-    /// channel this account may write in, and in a server, post polls.
+    /// Whether a poll can be made in the open conversation: one this
+    /// account may write in. The preview's sample rooms take none.
     pub fn can_create_polls(&self) -> bool {
-        self.state.conversation_that(|_| true).is_some_and(|room| {
-            self.state.forum().is_none()
-                && self.state.can_write_in(&room.id)
-                && ((room.network == Network::Discord
-                    && self.state.discord_online
-                    && (room.direct || self.may(&room.id, Permission::SendPolls)))
-                    || room.network == Network::Cordn)
-        })
+        !self.state.preview
+            && self
+                .state
+                .conversation_that(|_| true)
+                .is_some_and(|room| self.state.can_write_in(&room.id))
     }
 
     /// Open the "Create a Poll" dialog for the open conversation.
@@ -238,7 +235,7 @@ impl Application {
     /// Vote for `answers` of the poll in `item` in place of this account's
     /// vote, or take it back with none.
     pub(super) fn vote(&mut self, item: String, answers: Vec<u64>) -> Vec<Effect> {
-        let Some(room) = self.state.room_of(&item).cloned() else {
+        let Some(room) = self.state.selected.clone() else {
             return vec![];
         };
         let now = crate::clock::now_ms() / 1000;
@@ -297,7 +294,7 @@ impl Application {
         let Some(item) = self.state.confirm_end_poll.take() else {
             return vec![];
         };
-        let Some(room) = self.state.room_of(&item).cloned() else {
+        let Some(room) = self.state.selected.clone() else {
             return vec![];
         };
         if self.state.preview {

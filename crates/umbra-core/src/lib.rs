@@ -1,7 +1,5 @@
 //! Umbra's application state and native network services, independent of the UI.
-//! Cordn, Matrix, and Discord are the `cordn`, `matrix`, and `discord` Cargo features.
-// Matrix sync's encrypted-event futures exceed rustc's default trait depth.
-#![recursion_limit = "256"]
+//! Cordn is the `cordn` Cargo feature.
 
 use anyhow::Context;
 /// What a client may use of the Cordn protocol crate directly: parsing and
@@ -24,7 +22,6 @@ pub mod camera;
 pub mod chat;
 pub mod cli;
 pub mod clock;
-pub mod discord;
 pub mod frames;
 #[cfg(feature = "cordn")]
 pub mod git_links;
@@ -50,7 +47,7 @@ pub mod voice;
 pub mod voice_roster;
 pub mod volume;
 
-/// Install the TLS provider before starting Matrix or calling services.
+/// Install the TLS provider before starting the account or calling services.
 pub fn init_tls() -> anyhow::Result<()> {
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()

@@ -329,7 +329,7 @@ fn forwarding_sends_a_message_to_the_conversations_chosen() {
     });
     app.dispatch(Action::StartForward("e:$bob".into()));
     assert_eq!(app.state.forwarding.as_ref().unwrap().quote, "Hello there");
-    // Up to five, within the message's network, and nothing goes until Send.
+    // Up to five, and nothing goes until Send.
     let general = (*app.state.rooms[1]).clone();
     for id in ["c1", "c2", "c3", "c4", "c5"] {
         app.state.rooms.push(Arc::new(ChatRoom {
@@ -337,15 +337,6 @@ fn forwarding_sends_a_message_to_the_conversations_chosen() {
             ..general.clone()
         }));
     }
-    app.state.rooms.push(Arc::new(ChatRoom {
-        id: crate::discord::room_id("10", "11"),
-        network: Network::Discord,
-        ..general.clone()
-    }));
-    assert!(
-        !app.state
-            .can_forward_to("dm", app.state.rooms.last().unwrap())
-    );
     for id in ["general", "c1", "c2", "c3", "c4", "c5"] {
         assert!(app.dispatch(Action::ChooseForward(id.into())).is_empty());
     }
@@ -365,7 +356,6 @@ fn forwarding_sends_a_message_to_the_conversations_chosen() {
                 item,
                 target,
                 note,
-                silent: false,
             }) if room == "dm" && item == "e:$bob" && note.as_deref() == Some("look") => {
                 target.as_str()
             }
@@ -410,87 +400,6 @@ fn forwarding_sends_a_message_to_the_conversations_chosen() {
     );
     app.dispatch(Action::Navigate(Navigation::Server("friends".into())));
     assert!(app.state.forwarding.is_none());
-}
-
-#[test]
-fn discord_forwards_skip_the_note_in_slowmode_and_take_silent() {
-    let mut app = connected();
-    let channel = |id: &str, slowed| ChatRoom {
-        id: crate::discord::room_id("10", id),
-        network: Network::Discord,
-        capabilities: Network::Discord.capabilities(),
-        slowed,
-        ..preview_room("x", id, false, 3)
-    };
-    app.state.rooms = [
-        channel("11", false),
-        channel("12", true),
-        channel("13", false),
-    ]
-    .map(Arc::new)
-    .into();
-    app.state.discord_online = true;
-    app.state.selected = Some(app.state.rooms[0].id.clone());
-    let mut sent = message("d:5", false);
-    sent.can_forward = true;
-    app.state.messages = Arc::new(timeline(vec![sent]));
-    // A Discord message forwards without Matrix's verified device.
-    app.state.trusted = false;
-    app.dispatch(Action::StartForward("d:5".into()));
-    app.dispatch(Action::ChooseForward(app.state.rooms[1].id.clone()));
-    app.dispatch(Action::ChooseForward(app.state.rooms[2].id.clone()));
-    let notes: Vec<_> = app
-        .dispatch(Action::Forward("@silent see this".into()))
-        .into_iter()
-        .map(|effect| match effect {
-            Effect::Backend(Command::Forward {
-                note, silent: true, ..
-            }) => note,
-            _ => panic!("not a forward"),
-        })
-        .collect();
-    assert_eq!(notes, [None, Some("see this".into())]);
-}
-
-#[test]
-fn discord_forwards_list_eight_places_opened_lately_that_can_take_them() {
-    let mut app = connected();
-    let channel = |id: u32| ChatRoom {
-        id: crate::discord::room_id("10", &id.to_string()),
-        name: format!("c{id}"),
-        network: Network::Discord,
-        capabilities: Network::Discord.capabilities(),
-        ..preview_room("x", "x", false, 3)
-    };
-    app.state.rooms = (11..=20).map(channel).map(Arc::new).collect();
-    app.state.discord_online = true;
-    // Matrix rooms opened in between take room among those kept, but not
-    // among those listed.
-    for id in 11..=20 {
-        let room = crate::discord::room_id("10", &id.to_string());
-        app.state.places_used.visit(&room, crate::clock::now_ms());
-        app.state
-            .places_used
-            .visit(&format!("!m{id}:test"), crate::clock::now_ms());
-    }
-    app.state.selected = Some(crate::discord::room_id("10", "20"));
-    let mut sent = message("d:5", false);
-    sent.can_forward = true;
-    app.state.messages = Arc::new(timeline(vec![sent]));
-    app.dispatch(Action::StartForward("d:5".into()));
-    let listed: Vec<String> = app
-        .state
-        .forward_places()
-        .iter()
-        .map(|room| room.name.clone())
-        .collect();
-    // Those opened lately but the message's own, then the others used.
-    assert_eq!(
-        listed,
-        [
-            "c19", "c18", "c17", "c16", "c15", "c14", "c13", "c11", "c12"
-        ]
-    );
 }
 
 #[test]
@@ -636,19 +545,13 @@ fn a_reply_mentions_its_author_unless_switched_off() {
         app.state.compose(),
         Some(Compose::Reply { ping: true, .. })
     ));
-    app.dispatch(Action::ToggleReplyPing { aside: false });
+    app.dispatch(Action::ToggleReplyPing);
     app.dispatch(Action::SetDraft("@silent hi".into()));
     let Command::Send { body, options, .. } = send_command(app.dispatch(Action::Send)) else {
         unreachable!()
     };
-    assert_eq!(body, "@silent hi", "Matrix has no silent messages");
-    assert_eq!(
-        options,
-        crate::chat::SendOptions {
-            quiet_reply: true,
-            silent: false
-        }
-    );
+    assert_eq!(body, "@silent hi", "the draft goes as typed");
+    assert_eq!(options, crate::chat::SendOptions { quiet_reply: true });
 }
 
 /// A room with a message of Bob's and one of this account's. An open edit is
@@ -902,7 +805,7 @@ fn files_wait_in_the_composer_until_sent() {
     app.dispatch(Action::ToggleSpoiler(0));
     assert!(
         !app.state.staged()[0].spoiler,
-        "Matrix has no spoiler files"
+        "a room without spoilers has no spoiler files"
     );
     let room = app
         .state
@@ -911,7 +814,7 @@ fn files_wait_in_the_composer_until_sent() {
         .map(Arc::make_mut)
         .find(|room| room.id == "dm")
         .unwrap();
-    room.capabilities = Network::Discord.capabilities();
+    room.capabilities = Network::Cordn.capabilities();
     app.dispatch(Action::ToggleSpoiler(1));
     app.dispatch(Action::ToggleSpoiler(1));
     app.dispatch(Action::ToggleSpoiler(0));
@@ -1352,11 +1255,12 @@ fn clicking_a_voice_channel_joins_it_where_you_are_and_asks_before_leaving_anoth
 #[test]
 fn a_voice_channel_whose_chat_mentions_you_opens_its_chat_as_it_joins() {
     let mut app = connected();
-    let id = "discord:10:11";
-    let mut room = preview_room(id, "Lounge", false, 3);
+    let id = "war-room";
+    let mut room = preview_room(id, "War room", false, 3);
     room.voice = true;
     room.mentions = 1;
-    app.state.discord_online = true;
+    // Its chat shows beside its call.
+    room.capabilities = Network::Cordn.capabilities();
     app.state.rooms.push(Arc::new(room));
     Arc::make_mut(&mut app.state.servers[0])
         .channels
@@ -1444,15 +1348,15 @@ fn menus_offer_what_fits_their_conversation_or_server() {
     app.apply(Event::Rooms(RoomIndex { rooms, servers }));
     assert_eq!(
         app.state.menu_choices("dm"),
-        [Profile, Pin, CopyLink, CopyId]
+        [Profile, Pin, LeaveGroup, CopyLink, CopyId]
     );
     assert_eq!(
         app.state.menu_choices("general"),
-        [MarkRead, CopyLink, CopyId]
+        [MarkRead, Invite, LeaveGroup, CopyLink, CopyId]
     );
     assert_eq!(
         app.state.menu_choices("lounge"),
-        [JoinVoice, CopyLink, CopyId]
+        [JoinVoice, Invite, LeaveGroup, CopyLink, CopyId]
     );
     assert_eq!(
         app.state.menu_choices("friends"),
@@ -1493,53 +1397,36 @@ fn menus_offer_what_fits_their_conversation_or_server() {
 
 }
 
+#[cfg(feature = "cordn")]
 #[test]
-fn matrix_peoples_menus_offer_a_dm_but_not_to_this_account() {
+fn rooms_and_servers_name_themselves_as_cordn_knows_them() {
+    assert_eq!(network_id("staircase:coord:abc"), "abc");
+    assert_eq!(network_id("staircase:g1"), "g1");
+    assert_eq!(network_id("elsewhere"), "elsewhere");
+    assert!(network_link("staircase:coord:abc").is_some());
+    assert!(network_link("staircase:g1").is_some());
+    assert_eq!(network_link("elsewhere"), None);
+}
+
+#[test]
+fn peoples_menus_offer_their_profile_and_message_them_in_a_dm_there_is() {
     use MenuChoice::*;
     let mut app = connected();
-    // In an open room, a Matrix ID is enough for a profile card.
+    // This account's own menu offers no DM.
     assert_eq!(app.state.person_choices("@alice:test"), [Profile, CopyId]);
     // In their own DM, someone's menu is the DM's.
     assert_eq!(
         app.state.person_choices("@dm:preview.local"),
-        [Profile, Pin, CopyId]
+        [Profile, Pin, LeaveGroup, CopyId]
     );
-    assert_eq!(
-        app.state.person_choices("@bob:test"),
-        [Profile, Message, CopyId]
-    );
-    // An existing DM opens; a new one starts.
+    // An existing DM opens; without one there's nothing to open.
     app.dispatch(Action::SelectRoom("general".into()));
     app.dispatch(Action::MessagePerson("@dm:preview.local".into()));
     assert_eq!(app.state.selected.as_deref(), Some("dm"));
-    assert!(matches!(
-        app.dispatch(Action::MessagePerson("@bob:test".into())).as_slice(),
-        [Effect::Backend(Command::StartDm { id, discord: false })] if id == "@bob:test"
-    ));
-}
-
-#[test]
-fn rooms_and_servers_link_and_name_themselves_as_their_networks_do() {
-    assert_eq!(
-        network_link("discord:10:21"),
-        "https://discord.com/channels/10/21"
+    assert!(
+        app.dispatch(Action::MessagePerson("@bob:test".into()))
+            .is_empty()
     );
-    assert_eq!(
-        network_link("discord:@me:30"),
-        "https://discord.com/channels/@me/30"
-    );
-    assert_eq!(
-        network_link("discord:10"),
-        "https://discord.com/channels/10"
-    );
-    assert_eq!(
-        network_link("!abc:example.org"),
-        "https://matrix.to/#/!abc:example.org?via=example.org"
-    );
-    assert_eq!(network_link("!abc"), "https://matrix.to/#/!abc");
-    assert_eq!(network_id("discord:10:21"), "21");
-    assert_eq!(network_id("discord:10"), "10");
-    assert_eq!(network_id("!abc:example.org"), "!abc:example.org");
 }
 
 #[test]
@@ -2074,18 +1961,6 @@ fn videos_play_in_the_open_room_until_it_closes() {
             .as_slice(),
         [Effect::Backend(Command::Video(chat::VideoCommand::Pause))]
     ));
-    app.state.aside = Some(aside::Aside {
-        room: "thread".into(),
-        ..Default::default()
-    });
-    app.apply(Event::Video(Some(video("thread"))));
-    assert!(
-        app.state
-            .video
-            .as_ref()
-            .is_some_and(|video| video.room == "thread"),
-        "the thread beside's video shows"
-    );
     app.dispatch(Action::Navigate(Navigation::Server("friends".into())));
     assert!(app.state.video.is_none(), "leaving the room stops it");
 }
@@ -2116,13 +1991,14 @@ fn member(id: &str, name: &str) -> ChatMember {
 }
 
 #[test]
-fn matrix_mentions_link_to_the_person() {
+fn mentions_go_as_the_persons_address() {
+    const SAM: &str = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
     let mut app = connected();
     app.apply(Event::Members {
         room: "dm".into(),
-        members: Ok(vec![member("@sam:test", "Sam")]),
+        members: Ok(vec![member(SAM, "Sam")]),
     });
-    // Matrix lists every member, so nothing is searched for.
+    // Every member is listed, so nothing is searched for.
     assert!(
         app.dispatch(Action::MentionQuery(Some(('@', "s".into()))))
             .is_empty()
@@ -2138,7 +2014,9 @@ fn matrix_mentions_link_to_the_person() {
     let Command::Send { body, .. } = send_command(app.dispatch(Action::Send)) else {
         unreachable!()
     };
-    assert_eq!(body, "[Sam](https://matrix.to/#/@sam:test) are you in?");
+    let address = crate::cordn_chat::user_mention_uri(SAM, None);
+    assert!(address.starts_with("nostr:npub1"));
+    assert_eq!(body, format!("{address} are you in?"));
     assert_eq!(app.state.mention_query, None);
     app.apply(Event::SendResult {
         room: "dm".into(),
@@ -2146,47 +2024,6 @@ fn matrix_mentions_link_to_the_person() {
         result: Ok(()),
     });
     assert_eq!(app.state.draft(), "", "the sent draft is cleared");
-}
-
-#[test]
-fn closed_channels_keep_metadata_without_pinning_previews() {
-    let picture = Arc::new(Picture::default());
-    let with_picture = |index: usize| ChatMessage {
-        attachments: vec![crate::chat::Attachment {
-            name: "a.png".into(),
-            size: None,
-            image: true,
-            dimensions: None,
-            preview: Some(picture.clone()),
-            preview_failed: false,
-            placement: crate::chat::Placement::Message,
-            gif: None,
-            spoiler: false,
-            video: false,
-            url: None,
-            description: None,
-        }],
-        ..message(&format!("e:${index}"), false)
-    };
-    let rows: Vec<_> = (0..discord::KEPT_MESSAGES + 50)
-        .map(|id| Arc::new(with_picture(id)))
-        .collect();
-    let kept = shelved(&rows);
-    assert_eq!(kept.len(), discord::KEPT_MESSAGES);
-    assert_eq!(kept[0].id, "e:$50", "the oldest went");
-    let previews: Vec<bool> = kept
-        .iter()
-        .map(|message| message.attachments[0].preview.is_some())
-        .collect();
-    assert!(
-        previews.iter().all(|shown| !shown),
-        "remembered UI metadata does not pin decoded previews"
-    );
-    let plain = [Arc::new(message("e:$plain", false))];
-    assert!(
-        Arc::ptr_eq(&shelved(&plain)[0], &plain[0]),
-        "rows without previews aren't copied"
-    );
 }
 
 #[test]
@@ -2439,13 +2276,9 @@ fn a_matrix_room_divider_follows_its_read_receipt_once_loaded() {
     assert_eq!(app.state.unread_jump, 1);
 }
 
-/// Which of the selected room's or `aside`'s messages the timeline
-/// highlights, by item.
-fn highlighted(app: &Application, aside: bool) -> Vec<String> {
-    let (messages, seen) = match (&app.state.aside, aside) {
-        (Some(aside), true) => (&aside.messages, aside.seen.as_deref()),
-        _ => (&app.state.messages, app.state.seen.as_deref()),
-    };
+/// Which of the selected room's messages the timeline highlights, by item.
+fn highlighted(app: &Application) -> Vec<String> {
+    let (messages, seen) = (&app.state.messages, app.state.seen.as_deref());
     let first_new = chat::first_new(messages, seen);
     messages
         .iter()
@@ -2495,7 +2328,7 @@ fn a_matrix_rooms_new_replies_follow_its_receipt_or_its_newest_message() {
     app.apply(rooms("e:2"));
     app.dispatch(Action::SelectRoom("dm".into()));
     show(&mut app, &["e:1", "e:2", "e:3"]);
-    assert_eq!(highlighted(&app, false), ["e:3"]);
+    assert_eq!(highlighted(&app), ["e:3"]);
 
     // A receipt the timeline doesn't have, as on an event it leaves out,
     // makes what's newest when it opens the last message seen.
@@ -2503,22 +2336,9 @@ fn a_matrix_rooms_new_replies_follow_its_receipt_or_its_newest_message() {
     app.apply(rooms("e:0"));
     app.dispatch(Action::SelectRoom("dm".into()));
     show(&mut app, &["e:1", "e:2", "e:3"]);
-    assert!(highlighted(&app, false).is_empty());
+    assert!(highlighted(&app).is_empty());
     show(&mut app, &["e:1", "e:2", "e:3", "e:4", "e:5"]);
-    assert_eq!(highlighted(&app, false), ["e:5"]);
-}
-
-#[test]
-fn a_threads_default_name_is_discords() {
-    let named = |body: &str| {
-        default_thread_name(&ChatMessage {
-            body: body.into(),
-            ..Default::default()
-        })
-    };
-    assert_eq!(named("- # Short\nmore"), "Short");
-    assert_eq!(named(""), "Thread");
-    assert_eq!(named(&"x".repeat(50)), format!("{}...", "x".repeat(40)));
+    assert_eq!(highlighted(&app), ["e:5"]);
 }
 
 #[cfg(feature = "cordn")]
@@ -2601,4 +2421,3 @@ fn back_and_forward_walk_the_conversations_visited_without_recording_the_walk() 
     app.dispatch(Action::NavigateBack);
     assert_eq!(app.state.selected.as_deref(), Some("general"));
 }
-
