@@ -67,8 +67,18 @@ The Staircase backend is `crates/umbra-core/src/staircase_chat.rs` and
 `0x0001` Cordn group, mls-quartz compatible), `contextvm/` (RPC client,
 coordinator, CEP-22/41 contracts, giftwrap), `codec/` (sealed envelopes,
 IMeta, NIP-30, backups), `chat/` (kinds, mentions, polls, folders, read
-marks), `blossom/` (media), `calls/` (call announcements), plus `store.rs`
-(account persistence) and `defaults.rs` (coordinator endpoints).
+marks), `blossom/` (media), `calls/` (call announcements), `group_ref.rs` (the
+`cordn1` group reference), `links.rs` (share links), `md.rs` (multi-device
+tips and pairing), plus `store.rs` (account persistence) and `runtime.rs`
+(the account's operations).
+
+The layers depend downwards only: `nostr/` knows nothing of the layers above
+it, and neither the store nor the protocol modules name a server. Cordn
+defines no servers of its own; a deployment supplies them, and
+`instance.rs` holds what one supplies as an `InstanceProfile`: coordinators,
+relays, media and call servers, and the web app its links open in.
+`instance::STAIRCASE` is the deployment Umbra ships with, read through
+`instance::active()`.
 
 The Discord connection is `crates/umbra-discord`, behind the `discord`
 feature: `client.rs`/`gateway.rs`/`api.rs` for the protocol, `call_*`/`rtp`/

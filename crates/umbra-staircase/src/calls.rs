@@ -20,19 +20,6 @@ use crate::{
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Default Hushwire token service URL (`CallSettings.DEFAULT_RELAY` in Staircase).
-pub const DEFAULT_CALL_SERVICE: &str = "https://hushwire.exe.xyz";
-
-/// Known public Hushwire token-service instances, used to seed the
-/// user-configurable server list. Calls advertise their service in the
-/// announcement, so any instance interoperates — this list only decides
-/// which infrastructure the local user's *own* calls start on.
-pub const DEFAULT_HUSHWIRE_SERVERS: &[&str] = &[
-    "https://hushwire.exe.xyz",
-    "https://hushwire.hivetalk.org",
-    "https://hushwire-dev.exe.xyz",
-];
-
 /// NIP-98 HTTP Auth event kind.
 pub const HTTP_AUTH_KIND: u16 = 27235;
 
@@ -103,12 +90,9 @@ pub struct CallAnnouncement {
 }
 
 impl CallAnnouncement {
-    pub fn new_open(service: Option<&str>, title: Option<String>, starts_at: i64) -> Self {
-        let svc = service
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(DEFAULT_CALL_SERVICE)
-            .to_owned();
+    /// An open call on `service`, the token service its callers reach it through.
+    pub fn new_open(service: &str, title: Option<String>, starts_at: i64) -> Self {
+        let svc = service.trim().to_owned();
         Self {
             call_id: CallKeys::new_call_id(),
             service: svc,
@@ -693,7 +677,7 @@ mod tests {
     #[test]
     fn call_announcement_round_trips_and_keys_derive_deterministically() {
         let mut open = CallAnnouncement::new_open(
-            Some(DEFAULT_CALL_SERVICE),
+            "https://hushwire.exe.xyz",
             Some("Builders Voice".into()),
             1763390000,
         );

@@ -3,7 +3,6 @@
 use crate::nostr::event::{ClientMessage, Filter, NostrEvent, RelayMessage};
 use crate::nostr::keys::NostrKeys;
 use crate::nostr::signer::AccountSigner;
-use crate::store::normalize_relays;
 use futures_util::{SinkExt, StreamExt};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -40,6 +39,20 @@ pub fn normalize_relay_url(url: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+/// The relays among `relays` with usable addresses, each once, in the order given.
+pub fn normalize_relays(relays: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for r in relays {
+        if let Some(norm) = normalize_relay_url(r)
+            && seen.insert(norm.clone())
+        {
+            out.push(norm);
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug)]

@@ -1,9 +1,6 @@
-//! NIP-19 TLV entities (`nprofile1`, `nevent1`, `naddr1`), `cordn1` `GroupRef`, and multi-device `ConnectionString`.
+//! NIP-19 TLV entities (`nprofile1`, `nevent1`, `naddr1`) and `note1`.
 
 use crate::nostr::bech32;
-use base64::engine::general_purpose::STANDARD as B64;
-use base64::Engine as _;
-use serde_json::json;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Nprofile {
@@ -27,20 +24,7 @@ pub struct Naddr {
     pub relays: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ConnectionPayload {
-    pub naddr: Naddr,
-    pub ephemeral_private_key_hex: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GroupRef {
-    pub gid: String,
-    pub coordinator_pubkey: Option<String>,
-    pub relays: Vec<String>,
-}
-
-fn push_tlv(out: &mut Vec<u8>, tag: u8, bytes: &[u8]) -> Option<()> {
+pub(crate) fn push_tlv(out: &mut Vec<u8>, tag: u8, bytes: &[u8]) -> Option<()> {
     let len = u8::try_from(bytes.len()).ok()?;
     out.push(tag);
     out.push(len);
@@ -73,7 +57,7 @@ pub fn decode_note(bech: &str) -> Option<String> {
     Some(hex::encode(dec.bytes))
 }
 
-fn parse_tlvs(bytes: &[u8]) -> Option<Vec<(u8, Vec<u8>)>> {
+pub(crate) fn parse_tlvs(bytes: &[u8]) -> Option<Vec<(u8, Vec<u8>)>> {
     let mut i = 0;
     let mut out = Vec::new();
     while i < bytes.len() {
@@ -252,135 +236,6 @@ impl Naddr {
     }
 }
 
-pub const TIP_OUTER_KIND: u32 = 30078;
-
-pub fn encode_connection_string(naddr: &Naddr, ephemeral_private_key_hex: &str) -> Option<String> {
-    let encoded_naddr = naddr.encode()?;
-    let payload = json!({
-        "naddr": encoded_naddr,
-        "ephemeralPrivateKey": ephemeral_private_key_hex,
-    })
-    .to_string();
-    Some(B64.encode(payload.as_bytes()))
-}
-
-pub fn decode_connection_string(s: &str) -> Result<ConnectionPayload, String> {
-    let decoded = B64
-        .decode(s.trim().as_bytes())
-        .map_err(|_| "Connection string is not base64".to_string())?;
-    let json_text = String::from_utf8(decoded)
-        .map_err(|_| "Connection string is not UTF-8 JSON".to_string())?;
-    let val: serde_json::Value = serde_json::from_str(&json_text)
-        .map_err(|_| "Connection string is not JSON".to_string())?;
-    let naddr_text = val
-        .get("naddr")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Connection string is missing the naddr or ephemeral key".to_string())?;
-    let ephem_hex = val
-        .get("ephemeralPrivateKey")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Connection string is missing the naddr or ephemeral key".to_string())?;
-    let naddr = Naddr::decode(naddr_text)
-        .ok_or_else(|| "Connection string naddr is invalid".to_string())?;
-    if naddr.kind != TIP_OUTER_KIND {
-        return Err("Connection string naddr does not point at a multi-device tip".to_string());
-    }
-    let key_bytes = hex::decode(ephem_hex.trim())
-        .map_err(|_| "Connection string ephemeral key is invalid".to_string())?;
-    if key_bytes.len() != 32 {
-        return Err("Connection string ephemeral key is invalid".to_string());
-    }
-    Ok(ConnectionPayload {
-        naddr,
-        ephemeral_private_key_hex: ephem_hex.trim().to_ascii_lowercase(),
-    })
-}
-
-impl GroupRef {
-    pub fn bare(gid: impl Into<String>) -> Self {
-        Self {
-            gid: gid.into(),
-            coordinator_pubkey: None,
-            relays: Vec::new(),
-        }
-    }
-
-    pub fn new(
-        gid: impl Into<String>,
-        coordinator_pubkey: Option<String>,
-        relays: Vec<String>,
-    ) -> Self {
-        Self {
-            gid: gid.into(),
-            coordinator_pubkey: coordinator_pubkey.map(|p| p.trim().to_ascii_lowercase()),
-            relays,
-        }
-    }
-
-    /// TLV order matches `@cordn/core` `encodeGroupRef`: descending `2` (relays), `1` (coordinator 32B), `0` (gid).
-    pub fn encode(&self) -> Option<String> {
-        if self.gid.is_empty() {
-            return None;
-        }
-        if !self.relays.is_empty() && self.coordinator_pubkey.is_none() {
-            return None;
-        }
-        let mut out = Vec::new();
-        for r in &self.relays {
-            push_tlv(&mut out, 2, r.as_bytes())?;
-        }
-        if let Some(coord) = &self.coordinator_pubkey {
-            let pk = hex::decode(coord.trim()).ok()?;
-            if pk.len() != 32 {
-                return None;
-            }
-            push_tlv(&mut out, 1, &pk)?;
-        }
-        push_tlv(&mut out, 0, self.gid.as_bytes())?;
-        bech32::encode_bytes("cordn", &out)
-    }
-
-    pub fn decode(s: &str) -> Option<Self> {
-        let dec = bech32::decode_bytes(strip_nostr_prefix(s))?;
-        if dec.hrp != "cordn" {
-            return None;
-        }
-        let mut gid: Option<String> = None;
-        let mut coordinator_pubkey: Option<String> = None;
-        let mut relays = Vec::new();
-        for (t, v) in parse_tlvs(&dec.bytes)? {
-            match t {
-                0 => {
-                    let g = String::from_utf8(v).ok()?;
-                    if g.is_empty() {
-                        return None;
-                    }
-                    gid = Some(g);
-                }
-                1 => {
-                    if v.len() != 32 {
-                        return None;
-                    }
-                    coordinator_pubkey = Some(hex::encode(v));
-                }
-                2 => relays.push(String::from_utf8(v).ok()?),
-                _ => {}
-            }
-        }
-        let gid = gid?;
-        if !relays.is_empty() && coordinator_pubkey.is_none() {
-            return None;
-        }
-        Some(Self {
-            gid,
-            coordinator_pubkey,
-            relays,
-        })
-    }
-}
-
 /// Parses an `npub1...`, `nprofile1...`, `nostr:...` (case-insensitive), or 64-char hex key,
 /// returning `(pubkey_hex, relays)`.
 pub fn parse_pubkey_or_nprofile(s: &str) -> Option<(String, Vec<String>)> {
@@ -405,10 +260,6 @@ mod tests {
     const PERSON: &str = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
     const NPROFILE_COORD: &str = "nprofile1qyvhwumn8ghj7un9d3shjtnrdah8getcw3mx6tn0wfnszxnhwden5te0wfjkcctexghxxmmww3jhsarkd5hx7un8qyt8wumn8ghj7un9d3shjtnswf5k6ctv9ehx2aqqyzf82097v05585xy5rrp6az5x7yj4ahf3uteecz202rr4t2wqzc62grehpz";
     const NPROFILE_NO_RELAY: &str = "nprofile1qqsfyafuhe37js7scjsvv8t52smcj2hkax83088qffagvw4dfcqtrfg8rrlhn";
-    const GID: &str = "48ea0377-8a10-4383-9129-a928ceae0232";
-    const CORDN1_FULL: &str = "cordn1qgvhwumn8ghj7un9d3shjtnrdah8getcw3mx6tn0wfnszgyjw57tuclfg0gvfgxxr469gduf9tmwnrchnnsy575x82k5uq9355qzgdpcv4snqvehxuknscf3xqkngvecxvknjvfj8ykkzwfj8p3k2ct9xqerxvsxyv7kn";
-    const CORDN1_BARE: &str = "cordn1qqjrgwr9vycrxdeh95uxzvfs956rxwpn95unzv3e94snjv3cvdjkzefsxgeny0274hr";
-
     #[test]
     fn nprofile_matches_cordn_web() {
         let relays = vec![
@@ -447,36 +298,6 @@ mod tests {
                 .as_deref(),
             Some(COORD)
         );
-    }
-
-    #[test]
-    fn group_ref_matches_cordn_core() {
-        let full = GroupRef::new(
-            GID,
-            Some(COORD.into()),
-            vec!["wss://relay.contextvm.org".into()],
-        );
-        assert_eq!(full.encode().as_deref(), Some(CORDN1_FULL));
-        assert_eq!(GroupRef::bare(GID).encode().as_deref(), Some(CORDN1_BARE));
-        assert_eq!(GroupRef::decode(CORDN1_FULL), Some(full));
-        assert_eq!(GroupRef::decode(CORDN1_BARE), Some(GroupRef::bare(GID)));
-        // Rejects relays without coordinator
-        let bad = bech32::encode_bytes("cordn", &[2, 3, b'w', b's', b's', 0, 1, b'g']).unwrap();
-        assert!(GroupRef::decode(&bad).is_none());
-    }
-
-    #[test]
-    fn connection_string_round_trip() {
-        let naddr = Naddr {
-            kind: TIP_OUTER_KIND,
-            pubkey_hex: PERSON.into(),
-            identifier: "tip-d-tag".into(),
-            relays: vec!["wss://relay.example".into()],
-        };
-        let cs = encode_connection_string(&naddr, &"1".repeat(64)).unwrap();
-        let parsed = decode_connection_string(&cs).unwrap();
-        assert_eq!(parsed.naddr, naddr);
-        assert_eq!(parsed.ephemeral_private_key_hex, "1".repeat(64));
     }
 
     #[test]

@@ -1,14 +1,18 @@
 //! Staircase & `cordn-web` link parser and builder (`cordn1`, `nprofile1`, `npub1`, `https://staircase.chat/app/...`, `https://cordn.net/...`).
 
-use crate::defaults;
+use crate::instance;
 use crate::nostr::bech32;
 use crate::nostr::keys;
-use crate::nostr::nip19::{
-    decode_connection_string, parse_pubkey_or_nprofile, GroupRef, Naddr, Nprofile,
-};
+pub use crate::group_ref::GroupRef;
+use crate::md::decode_connection_string;
+use crate::nostr::nip19::{parse_pubkey_or_nprofile, Naddr, Nprofile};
 use base64::engine::general_purpose::{STANDARD as B64_STD, URL_SAFE_NO_PAD as B64_URL};
 use base64::Engine as _;
 use serde_json::Value;
+
+/// The `cordn-web` app hosted on cordn.net. It reads the same `#cordn1...`
+/// fragment links as an instance's own web app.
+pub const CORDN_WEB_ORIGIN: &str = "https://cordn.net/app/";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShareMetadata {
@@ -232,7 +236,7 @@ pub fn group_code(reference: &GroupRef, name: Option<&str>, icon: Option<&str>) 
 }
 
 pub fn group_share(reference: &GroupRef, name: Option<&str>, icon: Option<&str>) -> Option<String> {
-    group_code(reference, name, icon).map(|code| format!("{}#{code}", defaults::WEB_ORIGIN))
+    group_code(reference, name, icon).map(|code| format!("{}#{code}", instance::active().web_origin))
 }
 
 /// How a group invite is presented when copied or shared: a web link on one of
@@ -257,8 +261,8 @@ pub enum InviteLinkStyle {
 impl InviteLinkStyle {
     pub fn origin(self) -> Option<&'static str> {
         match self {
-            Self::StaircaseWeb => Some(defaults::WEB_ORIGIN),
-            Self::CordnWeb => Some(defaults::CORDN_WEB_ORIGIN),
+            Self::StaircaseWeb => Some(instance::active().web_origin),
+            Self::CordnWeb => Some(CORDN_WEB_ORIGIN),
             Self::Raw | Self::Custom => None,
         }
     }
@@ -335,7 +339,7 @@ pub fn message_share(reference: &GroupRef, event_id: &str) -> Option<String> {
     let encoded = reference.encode()?;
     Some(format!(
         "{}#/chat/{encoded}/e/{}",
-        defaults::WEB_ORIGIN,
+        instance::active().web_origin,
         percent_encode(event_id.trim())
     ))
 }
@@ -350,7 +354,7 @@ pub fn coordinator_invite(
         relays: relays.to_vec(),
     }
     .encode()?;
-    let mut url = format!("{}#/chat/coordinators?c={nprof}", defaults::WEB_ORIGIN);
+    let mut url = format!("{}#/chat/coordinators?c={nprof}", instance::active().web_origin);
     if let Some(l) = label.map(str::trim).filter(|s| !s.is_empty()) {
         url.push_str("&label=");
         url.push_str(&percent_encode(l));
@@ -360,7 +364,7 @@ pub fn coordinator_invite(
 
 pub fn profile_link(pubkey_hex: &str, coordinator: Option<&Nprofile>) -> Option<String> {
     let npub = bech32::encode_npub(pubkey_hex)?;
-    let mut url = format!("{}#/p/{npub}", defaults::WEB_ORIGIN);
+    let mut url = format!("{}#/p/{npub}", instance::active().web_origin);
     if let Some(c) = coordinator.and_then(Nprofile::encode) {
         url.push_str("?c=");
         url.push_str(&c);
@@ -1043,7 +1047,7 @@ pub fn parse_coordinator_target(input: &str) -> Option<(String, Vec<String>, Opt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nostr::nip19::TIP_OUTER_KIND;
+    use crate::md::TIP_OUTER_KIND;
 
     const COORD: &str = "92753cbe63e943d0c4a0c61d745437892af6e98f179ce04a7a863aad4e00b1a5";
     const PERSON: &str = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
@@ -1056,7 +1060,7 @@ mod tests {
 
     #[test]
     fn parses_default_staircase_chat_link() {
-        let out = parse(defaults::DEFAULT_GROUP_LINK);
+        let out = parse(instance::active().welcome_group_link);
         assert!(out.error.is_none(), "unexpected error: {:?}", out.error);
         match out.link {
             Some(CordnLink::Group {
@@ -1158,9 +1162,9 @@ mod tests {
             })
         );
         // Connection string
-        let cs = crate::nostr::nip19::encode_connection_string(
+        let cs = crate::md::encode_connection_string(
             &Naddr {
-                kind: TIP_OUTER_KIND,
+                kind: u32::from(TIP_OUTER_KIND),
                 pubkey_hex: PERSON.into(),
                 identifier: "d".into(),
                 relays: vec!["wss://relay.example".into()],
@@ -1174,8 +1178,8 @@ mod tests {
     #[test]
     fn restyles_group_invite_links_across_hosts() {
         let code = format!("{CORDN1_FULL}?m={META}");
-        let staircase = format!("{}#{code}", defaults::WEB_ORIGIN);
-        let cordn = format!("{}#{code}", defaults::CORDN_WEB_ORIGIN);
+        let staircase = format!("{}#{code}", instance::active().web_origin);
+        let cordn = format!("{}#{code}", CORDN_WEB_ORIGIN);
 
         // web -> web swaps only the host prefix, metadata intact
         assert_eq!(

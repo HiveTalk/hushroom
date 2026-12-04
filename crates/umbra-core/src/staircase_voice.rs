@@ -49,7 +49,7 @@ use tokio::{
 };
 use umbra_staircase::{
     calls::{
-        AudioCounters, CallAnnouncement, CallKeys, DEFAULT_CALL_SERVICE, DecryptWatch,
+        AudioCounters, CallAnnouncement, CallKeys, DecryptWatch,
         FAILURE_TOLERANCE, KEY_RING_SLOTS, RATCHET_WINDOW_SIZE, VideoCounters,
         request_hushwire_token,
     },
@@ -783,10 +783,10 @@ pub(crate) async fn call(
             let service = call_relay_override().unwrap_or_else(|| {
                 runtime
                     .store_call_service_active()
-                    .unwrap_or_else(|_| DEFAULT_CALL_SERVICE.to_owned())
+                    .unwrap_or_else(|_| umbra_staircase::instance::active().call_service.to_owned())
             });
             let ann =
-                CallAnnouncement::new_open(Some(&service), Some(room_title.clone()), now_unix_secs());
+                CallAnnouncement::new_open(&service, Some(room_title.clone()), now_unix_secs());
             (ann, true)
         }
     };

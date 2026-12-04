@@ -6,12 +6,9 @@ use crate::codec::backup::{
     BackupAccount, BackupCoordinator, BackupDocument, BackupGroup, BackupManifest, BackupMessage,
     StaircaseExtension, StaircaseGroupExtension, BACKUP_MAGIC, SCHEMA_VERSION,
 };
-use crate::defaults::{
-    all_default_coordinators, DEFAULT_BLOSSOM_SERVERS, DEFAULT_PROFILE_RELAYS,
-    DEFAULT_SEARCH_RELAYS,
-};
+use crate::instance;
 use crate::nostr::nip46::Nip46SessionConfig;
-use crate::nostr::relay::normalize_relay_url;
+use crate::nostr::relay::normalize_relays;
 use crate::mls::codecs::{
     decode_state_envelope, encode_state_envelope, CordnGroup, GroupMetadata,
 };
@@ -467,12 +464,13 @@ impl StaircaseStore {
         if !existing.is_empty() {
             return Ok(existing);
         }
-        for c in all_default_coordinators() {
+        let default_pubkey = instance::active().default_coordinator().pubkey;
+        for c in instance::active().coordinators {
             self.upsert_coordinator(&CoordinatorRecord {
                 pubkey: c.pubkey.to_string(),
                 label: c.label.to_string(),
                 relays: c.relays.iter().map(|s| s.to_string()).collect(),
-                is_default: c.pubkey == crate::defaults::DEFAULT_COORDINATOR,
+                is_default: c.pubkey == default_pubkey,
                 created_at: now_ms,
                 relays_pinned: false,
                 last_ok_at: None,
@@ -608,7 +606,7 @@ impl StaircaseStore {
     }
 
     pub fn discovery_relays(&self) -> Result<Vec<String>, StoreError> {
-        self.kv_url_list("discovery_relays", DEFAULT_PROFILE_RELAYS)
+        self.kv_url_list("discovery_relays", instance::active().profile_relays)
     }
 
     pub fn set_discovery_relays(&self, relays: &[String]) -> Result<(), StoreError> {
@@ -618,7 +616,7 @@ impl StaircaseStore {
     }
 
     pub fn search_relays(&self) -> Result<Vec<String>, StoreError> {
-        self.kv_url_list("search_relays", DEFAULT_SEARCH_RELAYS)
+        self.kv_url_list("search_relays", instance::active().search_relays)
     }
 
     pub fn set_search_relays(&self, relays: &[String]) -> Result<(), StoreError> {
@@ -628,7 +626,7 @@ impl StaircaseStore {
     }
 
     pub fn blossom_servers(&self) -> Result<Vec<String>, StoreError> {
-        self.kv_url_list("blossom_servers", DEFAULT_BLOSSOM_SERVERS)
+        self.kv_url_list("blossom_servers", instance::active().blossom_servers)
     }
 
     pub fn set_blossom_servers(&self, servers: &[String]) -> Result<(), StoreError> {
@@ -640,7 +638,7 @@ impl StaircaseStore {
     /// Hushwire token-service instances the user can start calls on; seeded
     /// with the known public instances when unset.
     pub fn call_servers(&self) -> Result<Vec<String>, StoreError> {
-        self.kv_url_list("call_servers", crate::calls::DEFAULT_HUSHWIRE_SERVERS)
+        self.kv_url_list("call_servers", instance::active().call_servers)
     }
 
     pub fn set_call_servers(&self, servers: &[String]) -> Result<(), StoreError> {
@@ -665,7 +663,7 @@ impl StaircaseStore {
             .call_servers()?
             .into_iter()
             .next()
-            .unwrap_or_else(|| crate::calls::DEFAULT_CALL_SERVICE.to_owned()))
+            .unwrap_or_else(|| instance::active().call_service.to_owned()))
     }
 
     pub fn set_call_service_active(&self, service: &str) -> Result<(), StoreError> {
@@ -1832,7 +1830,7 @@ impl StaircaseStore {
             cfg.enabled = true;
             if !md.connection.trim().is_empty() {
                 cfg.connection_string = Some(md.connection.trim().to_string());
-                if let Ok(payload) = crate::nostr::nip19::decode_connection_string(&md.connection)
+                if let Ok(payload) = crate::md::decode_connection_string(&md.connection)
                 {
                     cfg.d_tag = payload.naddr.identifier;
                     cfg.eph_hex = payload.ephemeral_private_key_hex;
@@ -1971,19 +1969,6 @@ fn open_with_key(master_key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>, StoreE
     cipher
         .decrypt(Nonce::from_slice(&sealed[..12]), &sealed[12..])
         .map_err(|_| StoreError::Crypto("decryption failed".into()))
-}
-
-pub fn normalize_relays(relays: &[String]) -> Vec<String> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for r in relays {
-        if let Some(norm) = normalize_relay_url(r)
-            && seen.insert(norm.clone())
-        {
-            out.push(norm);
-        }
-    }
-    out
 }
 
 pub fn normalize_http_urls(urls: &[String]) -> Vec<String> {

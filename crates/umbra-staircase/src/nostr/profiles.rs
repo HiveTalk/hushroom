@@ -424,7 +424,7 @@ pub fn extract_nevent_tokens(text: &str) -> Vec<EventRef> {
                 if data_len > 0 {
                     let token = &after[..7 + data_len];
                     if let Some(mut ev_ref) = EventRef::decode(token) {
-                        ev_ref.relays = crate::store::normalize_relays(&ev_ref.relays);
+                        ev_ref.relays = crate::nostr::relay::normalize_relays(&ev_ref.relays);
                         if seen_ids.insert(ev_ref.id_hex.clone()) {
                             out.push(ev_ref);
                         }
@@ -447,7 +447,7 @@ pub async fn fetch_note_from_relays(
     relays: &[String],
 ) -> Option<NotePreviewRecord> {
     let id = event_id.trim().to_ascii_lowercase();
-    let hinted = crate::store::normalize_relays(relays);
+    let hinted = crate::nostr::relay::normalize_relays(relays);
     if id.len() != 64 || hinted.is_empty() {
         return None;
     }

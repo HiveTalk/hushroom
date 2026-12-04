@@ -7,8 +7,9 @@ pub mod calls;
 pub mod chat;
 pub mod codec;
 pub mod contextvm;
-pub mod defaults;
 pub mod git;
+pub mod group_ref;
+pub mod instance;
 pub mod links;
 pub mod md;
 pub mod mls;
@@ -21,7 +22,7 @@ pub use store::can_restore;
 
 /// Minimal sanity symbol checked at startup by `umbra_core::check_build()`.
 pub fn smoke_check() {
-    let _ = defaults::DEFAULT_COORDINATOR;
+    let _ = instance::active().default_coordinator();
     let keys = nostr::NostrKeys::generate();
     let _ = mls::CordnGroup::create("smoke-gid", &keys.public_key_hex(), None);
 }

@@ -24,7 +24,7 @@ use super::bech32::normalize_pubkey;
 use super::event::{Filter, NostrEvent};
 use super::keys::NostrKeys;
 use super::relay::{now_unix_secs, RelayPool};
-use crate::store::normalize_relays;
+use crate::nostr::relay::normalize_relays;
 
 pub const NIP46_KIND: u16 = 24133;
 pub const DEFAULT_NIP46_RELAYS: &[&str] = &[

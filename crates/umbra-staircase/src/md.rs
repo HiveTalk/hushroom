@@ -4,14 +4,15 @@
 use crate::nostr::event::NostrEvent;
 use crate::nostr::keys::NostrKeys;
 use crate::nostr::nip44::{self, Nip44Error};
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
 use hkdf::Hkdf;
+use serde_json::json;
 use sha2::Sha256;
 use thiserror::Error;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-pub use crate::nostr::nip19::{
-    decode_connection_string, encode_connection_string, ConnectionPayload, Naddr,
-};
+pub use crate::nostr::nip19::Naddr;
 
 pub const TIP_OUTER_KIND: u16 = 30078;
 pub const TIP_INNER_KIND: u16 = 178;
@@ -19,11 +20,57 @@ pub const FOLDER_SALT: &str = "staircase/folders/v1";
 pub const SIGNING_ALT: &str =
     "private index that lets your other Staircase devices find the same chats";
 
-pub const DEFAULT_TIP_RELAYS: &[&str] = &[
-    "wss://newlay.relay.tools",
-    "wss://relay.nostr.net",
-    "wss://relay.primal.net",
-];
+/// What a pairing connection string carries: where the multi-device tip is, and the
+/// private key that opens it. Treat the string and this as secrets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectionPayload {
+    pub naddr: Naddr,
+    pub ephemeral_private_key_hex: String,
+}
+
+pub fn encode_connection_string(naddr: &Naddr, ephemeral_private_key_hex: &str) -> Option<String> {
+    let encoded_naddr = naddr.encode()?;
+    let payload = json!({
+        "naddr": encoded_naddr,
+        "ephemeralPrivateKey": ephemeral_private_key_hex,
+    })
+    .to_string();
+    Some(B64.encode(payload.as_bytes()))
+}
+
+pub fn decode_connection_string(s: &str) -> Result<ConnectionPayload, String> {
+    let decoded = B64
+        .decode(s.trim().as_bytes())
+        .map_err(|_| "Connection string is not base64".to_string())?;
+    let json_text = String::from_utf8(decoded)
+        .map_err(|_| "Connection string is not UTF-8 JSON".to_string())?;
+    let val: serde_json::Value = serde_json::from_str(&json_text)
+        .map_err(|_| "Connection string is not JSON".to_string())?;
+    let naddr_text = val
+        .get("naddr")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Connection string is missing the naddr or ephemeral key".to_string())?;
+    let ephem_hex = val
+        .get("ephemeralPrivateKey")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Connection string is missing the naddr or ephemeral key".to_string())?;
+    let naddr = Naddr::decode(naddr_text)
+        .ok_or_else(|| "Connection string naddr is invalid".to_string())?;
+    if naddr.kind != u32::from(TIP_OUTER_KIND) {
+        return Err("Connection string naddr does not point at a multi-device tip".to_string());
+    }
+    let key_bytes = hex::decode(ephem_hex.trim())
+        .map_err(|_| "Connection string ephemeral key is invalid".to_string())?;
+    if key_bytes.len() != 32 {
+        return Err("Connection string ephemeral key is invalid".to_string());
+    }
+    Ok(ConnectionPayload {
+        naddr,
+        ephemeral_private_key_hex: ephem_hex.trim().to_ascii_lowercase(),
+    })
+}
 
 #[derive(Debug, Error)]
 pub enum MdError {
@@ -308,5 +355,19 @@ mod tests {
         .unwrap();
         let parsed = Tip::parse_dek_from_outer(&outer, &owner).unwrap();
         assert_eq!(parsed.dek_private_key_hex, dek.dek_private_key_hex());
+    }
+
+    #[test]
+    fn connection_string_round_trip() {
+        let naddr = Naddr {
+            kind: u32::from(TIP_OUTER_KIND),
+            pubkey_hex: "3b".repeat(32),
+            identifier: "tip-d-tag".into(),
+            relays: vec!["wss://relay.example".into()],
+        };
+        let cs = encode_connection_string(&naddr, &"1".repeat(64)).unwrap();
+        let parsed = decode_connection_string(&cs).unwrap();
+        assert_eq!(parsed.naddr, naddr);
+        assert_eq!(parsed.ephemeral_private_key_hex, "1".repeat(64));
     }
 }

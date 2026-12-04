@@ -484,7 +484,9 @@ pub fn network_link(id: &str) -> String {
     }
     #[cfg(feature = "staircase")]
     if crate::staircase_chat::parse_room(id).is_some() {
-        return umbra_staircase::defaults::DEFAULT_GROUP_LINK.to_owned();
+        return umbra_staircase::instance::active()
+            .welcome_group_link
+            .to_owned();
     }
     match id.strip_prefix(discord::PREFIX) {
         Some(discord) => format!(

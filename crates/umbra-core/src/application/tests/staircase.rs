@@ -13,7 +13,7 @@ use crate::{
 use tokio::sync::mpsc::UnboundedReceiver;
 use umbra_staircase::{
     contextvm::client::test_support::{FakeCordnServer, InMemoryRelay},
-    defaults::DEFAULT_GROUP_LINK,
+    instance,
     runtime::TransportOverride,
 };
 
@@ -114,7 +114,7 @@ fn staircase_application_dispatch_and_events() {
         pubkey_hex: pk_hex.into(),
         npub: npub.into(),
         own_display_name: "Alice".into(),
-        default_group_link: DEFAULT_GROUP_LINK.into(),
+        default_group_link: instance::active().welcome_group_link.into(),
         ..Default::default()
     }));
     assert_eq!(app.state.account_name.as_deref(), Some("Alice"));
@@ -170,11 +170,11 @@ fn staircase_application_dispatch_and_events() {
 
     app.dispatch(Action::OpenJoinServer);
     assert!(app.state.join.is_some());
-    let join_effects = app.dispatch(Action::FindInvite(DEFAULT_GROUP_LINK.into()));
+    let join_effects = app.dispatch(Action::FindInvite(instance::active().welcome_group_link.into()));
     assert!(app.state.join.is_none());
     assert!(matches!(
         join_effects.as_slice(),
-        [Effect::Backend(Command::Staircase(StaircaseCommand::JoinByLink { link }))] if link == DEFAULT_GROUP_LINK
+        [Effect::Backend(Command::Staircase(StaircaseCommand::JoinByLink { link }))] if link == instance::active().welcome_group_link
     ));
 
     app.apply(Event::LoggedOut);

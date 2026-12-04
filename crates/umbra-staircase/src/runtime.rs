@@ -8,7 +8,7 @@ use crate::chat::folders::{FolderDoc, FOLDER_EVENT_KIND};
 use crate::chat::read_marks::{self, READ_EVENT_KIND, READ_SALT};
 use crate::md::{
     decode_connection_string, encode_connection_string, DekSeal, Naddr, Tip, TipDocKeys,
-    DEFAULT_TIP_RELAYS, FOLDER_SALT, TIP_OUTER_KIND,
+    FOLDER_SALT, TIP_OUTER_KIND,
 };
 use crate::chat::kinds::KIND_SYSTEM;
 use crate::chat::mentions;
@@ -29,7 +29,7 @@ use crate::contextvm::contracts::{
     ConsumedJoinRequest, ConsumedWelcome, GroupCursor, GroupMessageRecord,
 };
 use crate::contextvm::coordinator::{verify_taken_key_package, CordnCoordinatorApi};
-use crate::defaults::{DEFAULT_BLOSSOM_SERVERS, DEFAULT_COORDINATOR, DEFAULT_COORDINATOR_RELAYS};
+use crate::instance;
 use crate::links::{self, CordnLink};
 use crate::mls::codecs::{
     generate_cordn_key_package, inspect_key_package, CordnGroup, GroupMetadata, ProcessOutcome,
@@ -37,17 +37,20 @@ use crate::mls::codecs::{
 use crate::mls::messages::ProposalSummary;
 use crate::nostr::bech32::normalize_pubkey;
 use crate::nostr::event::Filter;
-use crate::nostr::nip19::{EventRef, GroupRef};
+use crate::group_ref::GroupRef;
+use crate::nostr::nip19::EventRef;
 use crate::nostr::nip46::{
     parse_bunker_or_nip05, AuthUrlCallback, Nip46Client, Nip46SessionConfig,
 };
 use crate::nostr::profiles::{self, NotePreviewRecord, ProfileDetails, ProfileRow};
-use crate::nostr::relay::{now_unix_millis, now_unix_secs, RelayPool, SubscriptionItem};
+use crate::nostr::relay::{
+    normalize_relays, now_unix_millis, now_unix_secs, RelayPool, SubscriptionItem,
+};
 use crate::nostr::signer::AccountSigner;
 use crate::nostr::NostrKeys;
 use crate::secret::SecretString;
 use crate::store::{
-    normalize_relays, AckRecord, CoordinatorRecord, GroupRecord, JoinRequestRecord,
+    AckRecord, CoordinatorRecord, GroupRecord, JoinRequestRecord,
     KeyPackageRecord, MessageRecord, OutboundEchoRecord, ProfileRecord, StaircaseStore,
     StoredAccountAuth, StoredMdConfig, WelcomeRecord,
 };
@@ -466,7 +469,11 @@ impl AccountRuntime {
         let disc = self.store_discovery_relays().unwrap_or_default();
         for src in [
             configured.to_vec(),
-            DEFAULT_TIP_RELAYS.iter().map(|s| (*s).to_string()).collect(),
+            instance::active()
+                .tip_relays
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
             disc,
         ] {
             for r in src {
@@ -1005,7 +1012,9 @@ impl AccountRuntime {
             if !hints.is_empty() {
                 hints
             } else {
-                DEFAULT_COORDINATOR_RELAYS
+                instance::active()
+                    .default_coordinator()
+                    .relays
                     .iter()
                     .map(|s| s.to_string())
                     .collect()
@@ -1016,7 +1025,7 @@ impl AccountRuntime {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .or(hint_label)
-            .or_else(|| crate::defaults::coordinator_label_for(&pk).map(str::to_string))
+            .or_else(|| instance::active().coordinator_label(&pk).map(str::to_string))
             .unwrap_or_else(|| pk[..8].to_string());
         let rec = CoordinatorRecord {
             pubkey: pk,
@@ -1064,7 +1073,9 @@ impl AccountRuntime {
             }
         }
         if chosen.is_empty() {
-            chosen = DEFAULT_COORDINATOR_RELAYS
+            chosen = instance::active()
+                .default_coordinator()
+                .relays
                 .iter()
                 .map(|s| s.to_string())
                 .collect();
@@ -1074,7 +1085,7 @@ impl AccountRuntime {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .or(hint_label)
-            .or_else(|| crate::defaults::coordinator_label_for(&pk).map(str::to_string))
+            .or_else(|| instance::active().coordinator_label(&pk).map(str::to_string))
             .unwrap_or_else(|| pk[..8].to_string());
         let rec = CoordinatorRecord {
             pubkey: pk.clone(),
@@ -1194,7 +1205,7 @@ impl AccountRuntime {
             .into_iter()
             .find(|c| c.is_default)
             .map(|c| c.pubkey)
-            .unwrap_or_else(|| DEFAULT_COORDINATOR.to_string()))
+            .unwrap_or_else(|| instance::active().default_coordinator().pubkey.to_string()))
     }
 
     pub async fn session(&self, coordinator_pubkey: &str) -> Result<CordnCoordinatorApi, RuntimeError> {
@@ -2566,7 +2577,7 @@ impl AccountRuntime {
     /// when a stale or trimmed server list caps out below video sizes.
     fn media_upload_servers(configured: Vec<String>) -> Vec<String> {
         let mut out = configured;
-        for server in DEFAULT_BLOSSOM_SERVERS {
+        for server in instance::active().blossom_servers {
             let trimmed = server.trim_end_matches('/');
             if !out.iter().any(|s| s.trim_end_matches('/') == trimmed) {
                 out.push(server.to_string());

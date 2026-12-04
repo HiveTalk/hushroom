@@ -32,7 +32,7 @@ use umbra_staircase::{
         imeta::{EmojiMedia, Imeta, MediaReference},
         nip30::{BuiltInPack, EmojiPack, Nip30, PackEmoji, UserGif, sanitize_shortcode},
     },
-    defaults::DEFAULT_BLOSSOM_SERVERS,
+    instance,
     links,
     mls::codecs::CordnGroup,
     nostr::{
@@ -68,7 +68,6 @@ pub const FOLDER_PREFIX: &str = "staircase:folder:";
 /// Message item prefix (`"s:<rumor_event_id>"`).
 pub const ITEM_PREFIX: &str = "s:";
 
-pub use umbra_staircase::defaults::DEFAULT_GROUP_LINK;
 pub use umbra_staircase::links::{InviteLinkStyle, restyle_group_link};
 
 /// Canonical Nostr `npub1` identity of Umbra's author.
@@ -2548,7 +2547,12 @@ impl Staircase {
             .store_blossom_servers()
             .ok()
             .and_then(|v| v.into_iter().next())
-            .or_else(|| DEFAULT_BLOSSOM_SERVERS.first().map(|s| (*s).to_owned()))
+            .or_else(|| {
+                instance::active()
+                    .blossom_servers
+                    .first()
+                    .map(|s| (*s).to_owned())
+            })
     }
 
     fn snapshot(&self) -> StaircaseSnapshot {
@@ -2653,7 +2657,7 @@ impl Staircase {
             npub: self.runtime.npub(),
             is_remote_signer: self.runtime.is_remote_signer(),
             nip46_relays: self.runtime.nip46_relays(),
-            default_group_link: DEFAULT_GROUP_LINK.to_string(),
+            default_group_link: instance::active().welcome_group_link.to_string(),
             coordinators,
             discovery_relays: self.runtime.store_discovery_relays().unwrap_or_default(),
             search_relays: self.runtime.store_search_relays().unwrap_or_default(),
@@ -2662,7 +2666,7 @@ impl Staircase {
             call_service_active: self
                 .runtime
                 .store_call_service_active()
-                .unwrap_or_else(|_| umbra_staircase::calls::DEFAULT_CALL_SERVICE.to_owned()),
+                .unwrap_or_else(|_| instance::active().call_service.to_owned()),
             admin_rooms,
             room_descriptions,
             contacts,

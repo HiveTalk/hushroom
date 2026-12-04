@@ -17,7 +17,7 @@ use umbra_core::{
     sounds::Sound,
     staircase_chat,
     voice::Device,
-    umbra_staircase::{links, nostr::nip19::GroupRef},
+    umbra_staircase::{group_ref::GroupRef, links},
 };
 
 use super::{
