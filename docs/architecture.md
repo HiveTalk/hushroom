@@ -62,6 +62,10 @@ The Staircase backend is `crates/umbra-core/src/staircase_chat.rs` and
 `staircase_voice.rs`, bridging `umbra_staircase::runtime::AccountRuntime` into
 `chat`'s `Event`/`Command` with `staircase:<group_id>` room ids,
 `staircase:coord:<coordinator_pubkey>` server ids and `s:<rumor_id>` item ids.
+`staircase_chat.rs` holds the adapter's types and its event loop; its work is
+in `staircase_chat/` by area: `commands` (the shared `Command`s),
+`account_commands` (the ones only this network has), `snapshot`, `rooms`,
+`timeline`, `expressions` and `video`.
 `crates/umbra-staircase` itself is organized by protocol layer:
 `nostr/` (keys, Schnorr, NIP-44, NIP-19/42, relays, profiles), `mls/` (the
 `0x0001` Cordn group, mls-quartz compatible), `contextvm/` (RPC client,
@@ -70,7 +74,9 @@ IMeta, NIP-30, backups), `chat/` (kinds, mentions, polls, folders, read
 marks), `blossom/` (media), `calls/` (call announcements), `group_ref.rs` (the
 `cordn1` group reference), `links.rs` (share links), `md.rs` (multi-device
 tips and pairing), plus `store.rs` (account persistence) and `runtime.rs`
-(the account's operations).
+(the account's operations, whose methods are in `runtime/` by area:
+`coordinators`, `groups`, `inbox`, `messaging`, `catch_up`, `people`,
+`multi_device` and `backup`).
 
 The layers depend downwards only: `nostr/` knows nothing of the layers above
 it, and neither the store nor the protocol modules name a server. Cordn
