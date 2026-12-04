@@ -22,9 +22,9 @@ flowchart LR
 ```
 
 The build is `desktop` + `cordn`, the two cargo features of the root
-package. Umbra once carried Matrix and Discord backends behind features of
-their own; they were removed, and
-[what they left behind](#what-matrix-and-discord-left-behind) is listed below.
+package. Umbra once carried Matrix and Discord backends too; they were
+removed, and [what is still shaped by them](#what-matrix-and-discord-left-behind)
+is listed below.
 
 ## Where things live
 
@@ -118,8 +118,8 @@ network's own lists. `dispatch` routes each action to a method in the module
 for its area, under
 [`application/`](../crates/umbra-core/src/application); the `mod` lines at the
 top of `application.rs` list them. For example, `compose` holds the composer,
-`aside` shows a Discord thread beside the open channel, and `places` builds
-the menus of servers, categories and channels.
+`members` the member list and what can be done to a member, and `places`
+builds the menus of servers, categories and channels.
 
 `UmbraStore::dispatch` in `src/ui/store.rs` flushes the live composer buffer
 into the draft, calls `Application::dispatch`, executes the returned effects
@@ -139,14 +139,13 @@ application can leave timelines meant for what showed before.
 message and its newest. `Command::Present` shows the newest again.
 
 Each `ChatRoom` carries its `network` and its `capabilities`, which its
-backend sets ([`network.rs`](../crates/umbra-core/src/network.rs)). The
-`Network` enum — `Cordn`, `Matrix`, `Discord` — is read from the room or
-server id's prefix (`staircase:`, the Discord prefix, otherwise Matrix), so
-the application and UI ask a room for these rather than reading its id.
-What a room can do is a capability, not a question about its network: for
-example `room_calls` (every room has a call) and `call_beside_chat` (a voice
-room always shows its messages) are set for Cordn rooms. A room whose network
-this build doesn't have is routed to no backend.
+backend sets ([`network.rs`](../crates/umbra-core/src/network.rs)). `Network`
+has one variant, `Cordn`. What a room can do is a capability, not a question
+about its network: for example `room_calls` (every room has a call) and
+`call_beside_chat` (a voice room always shows its messages) are set for Cordn
+rooms and not for the offline preview's sample rooms. A Cordn room's id starts
+with `staircase:`; an id without that prefix still reaches the Cordn backend,
+which refuses it.
 
 ## How a UI change flows through the code
 
@@ -231,29 +230,28 @@ directory. Windows runtime checks are in the [Windows guide](windows-beta.md).
 
 ## What Matrix and Discord left behind
 
-The Matrix and Discord backends, the `umbra-discord` crate, their cargo
-features, dependencies and vendored sources are gone. Their feature gates
-never held everything, so code shaped for them remains, compiled but with no
-backend behind it:
+The Matrix and Discord backends are gone, with their crates, features,
+commands, routes, network variants and the application modules only they
+used. What remains is smaller, and each item is its own change:
 
-- **Types in [`chat.rs`](../crates/umbra-core/src/chat.rs).** `DiscordCommand`
-  and the Discord-only types beside it (server settings, roles, audit log,
-  interactions, stickers), `Start::Login`, and `Command::Recover` and
-  `RefreshTrust` for Matrix. Cordn borrows a few, such as
-  `DiscordCommand::Pins`.
-- **Routes.** `Network::Matrix` and `Network::Discord`, `Route::Matrix` and
-  `Route::Discord`: an id without the `staircase:` prefix still reads as one
-  of them, and the actor drops what it is asked to do there.
-- **The application model.** Modules such as `discord_account`,
-  `server_settings`, `interactions` and `slash` under
-  [`application/`](../crates/umbra-core/src/application), their tests, and the
-  sign-in and recovery state for a homeserver.
-- **The desktop.** Views and settings that only a Discord or Matrix account
-  reached, and `discord:` link handling in `src/protocol.rs`.
-- **Docs and rigs.** Pages under `docs/` written for the earlier client still
-  describe Matrix and Discord behaviour, and some scripts under `scripts/`
-  and `testing/` drive them.
-
-`umbra-core` allows dead code for this reason. Removing each of these is its
-own change: find what still reaches it, move what Cordn borrows to a name of
-its own, then delete the rest.
+- **Controls that do nothing.** They were wired for the removed networks and
+  the desktop still shows them: messaging a person with whom there is no DM
+  yet, search (its panel opens and no results come), declining a call,
+  closing a DM and mark unread.
+- **Pickers shaped for Discord.** `gifs.rs`, `stickers.rs`, `cosmetics.rs`
+  and `reactions.rs` under
+  [`application/`](../crates/umbra-core/src/application).
+- **State nothing sets.** `AppState` fields such as `account_status`,
+  `account_decoration`, `profile_effects` and `favorite_gifs`; the
+  `discord` flag on `ChatServer` and `Contact`; and branches on room and
+  message fields Cordn never sets (`forum`, `parent`, `request`, `locked`,
+  `thread`).
+- **Commands nothing sends**, though the Cordn backend would carry them out:
+  `Reactors`, `Voters`, `CopyAttachment`, `FindPeople`, `Later`.
+- **The desktop.** The incoming-call banner, `discord:` link handling in
+  `src/protocol.rs`, and usage text for the removed `session` commands in
+  `src/main.rs`.
+- **Comments** in `chat.rs` and elsewhere that still describe Discord's
+  behaviour.
+- **Docs and rigs.** The build pages are marked partly stale, and packaging,
+  nix and the UI session rigs still name a `yapfast` binary.
