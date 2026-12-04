@@ -2018,6 +2018,7 @@ mod tests {
         assert_eq!(store.call_service_active().unwrap(), list[0]);
     }
 
+    #[test]
     fn store_persists_coordinator_health_and_relay_settings() {
         let dir = tempfile::tempdir().unwrap();
         let store = StaircaseStore::open(dir.path()).unwrap();
