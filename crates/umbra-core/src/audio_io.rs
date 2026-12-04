@@ -155,6 +155,12 @@ impl Format {
         usize::from(self.channels) * if self.float { 4 } else { 2 }
     }
 
+    /// The bytes `duration` of this takes. The PulseAudio and WASAPI
+    /// backends size their buffers with it; CoreAudio has no use for it.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub fn bytes(self, duration: Duration) -> usize {
+        (u128::from(self.rate) * duration.as_micros() / 1_000_000) as usize * self.frame_bytes()
+    }
 }
 
 /// Samples as the bytes they're made of.
