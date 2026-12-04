@@ -80,6 +80,12 @@ relays, media and call servers, and the web app its links open in.
 `instance::STAIRCASE` is the deployment Umbra ships with, read through
 `instance::active()`.
 
+A client doesn't depend on the protocol crate. `umbra-core` gives it
+`umbra_core::cordn` (share links, the `cordn1` group reference and the
+built-in emoji packs) and `umbra_core::git_links` (NIP-34 and forge links,
+commit headers and diffs, for the cards a message shows); everything else
+about an account goes through `chat`'s commands and events.
+
 The Discord connection is `crates/umbra-discord`, behind the `discord`
 feature: `client.rs`/`gateway.rs`/`api.rs` for the protocol, `call_*`/`rtp`/
 `opus` for voice. `crates/umbra-core/src/discord.rs`, `discord_text/`,

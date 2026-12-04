@@ -251,7 +251,7 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
                                 let relay =
                                     st.add_coord_relay_input.read(cx).content.trim().to_owned();
                                 let Some((pubkey, mut relays, parsed_label)) =
-                                    umbra_core::umbra_staircase::links::parse_coordinator_target(
+                                    umbra_core::cordn::links::parse_coordinator_target(
                                         &raw_input,
                                     )
                                 else {

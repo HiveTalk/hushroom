@@ -29,13 +29,13 @@ use gpui::{
 };
 use umbra_core::{
     chat::{Embed, Picture},
-    umbra_staircase::{
-        codec::nip30::{BuiltInPack, Nip30},
-        git::{
-            self, GIT_CARDS_FULL, GitLinkKind, GitRef, GitStatus, ParsedCommitHeader,
-            is_unified_diff, normalize_unified_diff, parse_commit_header,
-        },
+    cordn::{
+        BuiltInPack, Nip30,
         links::{self, CordnLink},
+    },
+    git_links::{
+        self as git, GIT_CARDS_FULL, GitLinkKind, GitRef, GitStatus, ParsedCommitHeader,
+        is_unified_diff, normalize_unified_diff, parse_commit_header,
     },
 };
 

@@ -13,9 +13,16 @@ use anyhow::Context;
 /// state themselves, as the UI's tests do.
 #[cfg(feature = "discord")]
 pub use umbra_discord;
-/// The Staircase Cordn engine, re-exported for UI and smoke tests.
+/// What a client may use of the Cordn protocol crate directly: parsing and
+/// building share links, and the built-in emoji packs. Everything else about
+/// an account goes through [`chat`]'s commands and events, so a client never
+/// holds the protocol's runtime or store.
 #[cfg(feature = "staircase")]
-pub use umbra_staircase;
+pub mod cordn {
+    pub use umbra_staircase::codec::nip30::{BuiltInPack, Nip30};
+    pub use umbra_staircase::group_ref::GroupRef;
+    pub use umbra_staircase::links;
+}
 
 pub mod application;
 mod audio_io;
@@ -52,6 +59,8 @@ pub mod encode;
 #[cfg(feature = "matrix")]
 pub mod experiment;
 pub mod frames;
+#[cfg(feature = "staircase")]
+pub mod git_links;
 pub mod leveling;
 pub mod links;
 pub mod logging;

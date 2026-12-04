@@ -16,7 +16,7 @@ default = ["staircase"]
 # Native WebRTC / LiveKit audio & video capture (used by MatrixRTC and Discord voice).
 voice = ["dep:livekit", "dep:webrtc-sys", "dep:cxx", "dep:cc", "dep:webrtc-sys-build"]
 # Staircase: native Cordn Nostr/MLS group & direct chats.
-staircase = ["voice", "dep:umbra-staircase"]
+staircase = ["voice", "dep:umbra-staircase", "dep:url"]
 # Matrix: sign-in, encrypted rooms and MatrixRTC voice.
 matrix = ["voice", "dep:keyring", "dep:matrix-sdk", "dep:matrix-sdk-ui", "dep:matrix-sdk-crypto", "dep:matrix-rtc-livekit", "dep:matrix-rtc-core", "dep:matrix-rtc-media", "dep:mime", "dep:url"]
 # Discord through the account linked on this device; see docs/discord/README.md.

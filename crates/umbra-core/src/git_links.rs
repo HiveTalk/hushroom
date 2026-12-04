@@ -1,7 +1,7 @@
 //! NIP-34 & GitWorkshop (`gitworkshop.dev`) plus Git Forge (GitHub/GitLab/Codeberg/Gitea/Relay)
 //! link, commit, issue, PR/patch, and unified diff utilities for Staircase & Umbra.
 
-use crate::nostr::{
+use umbra_staircase::nostr::{
     bech32,
     nip19::{decode_note, strip_nostr_prefix, EventRef, Naddr},
 };

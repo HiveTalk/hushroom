@@ -17,7 +17,7 @@ use umbra_core::{
     sounds::Sound,
     staircase_chat,
     voice::Device,
-    umbra_staircase::{group_ref::GroupRef, links},
+    cordn::{GroupRef, links},
 };
 
 use super::{
@@ -531,7 +531,7 @@ fn chat_markdown_preserves_shift_enter_line_breaks_and_parses_git_blocks() {
     use super::views::chat_markdown::{
         ChatBlock, extract_staircase_link, parse_chat_blocks,
     };
-    use umbra_core::umbra_staircase::git::{
+    use umbra_core::git_links::{
         extract_git_links, is_unified_diff, normalize_unified_diff,
     };
 

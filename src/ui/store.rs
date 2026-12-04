@@ -1763,7 +1763,7 @@ impl UmbraStore {
     pub fn open_staircase_link(&mut self, raw: &str, cx: &mut Context<Self>) -> bool {
         #[cfg(feature = "staircase")]
         {
-            use umbra_core::umbra_staircase::links::{self, CordnLink};
+            use umbra_core::cordn::links::{self, CordnLink};
 
             let trimmed = raw.trim();
             if trimmed.is_empty() {
