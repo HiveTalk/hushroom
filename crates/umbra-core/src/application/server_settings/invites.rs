@@ -88,21 +88,4 @@ impl InvitesPage {
             .is_some_and(|until| until > now)
     }
 
-    /// Discord paused or resumed; Security Actions closes, or shows why
-    /// not.
-    pub(super) fn paused_now(&mut self, result: Result<(Option<u64>, Option<u64>), String>) {
-        match result {
-            Ok((invites, dms)) => {
-                self.settings.invites_paused_until = invites;
-                self.settings.dms_paused_until = dms;
-                self.security = None;
-            }
-            Err(error) => {
-                if let Some(draft) = &mut self.security {
-                    draft.saving = false;
-                    draft.error = Some(error);
-                }
-            }
-        }
-    }
 }

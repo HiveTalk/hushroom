@@ -4,7 +4,7 @@
 //! and shows its server before anyone joins; joining waits for the click.
 
 use super::*;
-use crate::chat::{InvitePreview, JoinedServer};
+use crate::chat::InvitePreview;
 
 /// The Join a Server dialog, while it's open.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -85,104 +85,6 @@ impl Application {
         ))]
     }
 
-    pub(super) fn invite_resolved(
-        &mut self,
-        code: String,
-        result: Result<InvitePreview, String>,
-    ) -> Vec<Effect> {
-        let Some(join) = self
-            .state
-            .join
-            .as_mut()
-            .filter(|join| join.resolving && join.code.as_ref() == Some(&code))
-        else {
-            return vec![];
-        };
-        join.resolving = false;
-        let preview = match result {
-            Ok(preview) => preview,
-            Err(error) => {
-                join.error = Some(error);
-                return vec![];
-            }
-        };
-        join.member = self
-            .state
-            .servers
-            .iter()
-            .any(|server| server.id == preview.server);
-        // A clicked link to a server this account is in goes there, as in
-        // Discord.
-        if join.member && join.from_link {
-            return self.open_joined(&preview.server, preview.room);
-        }
-        join.preview = Some(preview);
-        vec![]
-    }
-
-    pub(super) fn join_captcha(&mut self, code: String, page: String) -> Vec<Effect> {
-        let Some(join) = self
-            .state
-            .join
-            .as_mut()
-            .filter(|join| join.joining && join.code.as_ref() == Some(&code))
-        else {
-            return vec![];
-        };
-        join.captcha = Some(page.clone());
-        vec![Effect::OpenPage(page)]
-    }
-
-    pub(super) fn server_joined(
-        &mut self,
-        code: String,
-        result: Result<JoinedServer, String>,
-    ) -> Vec<Effect> {
-        let Some(join) = self
-            .state
-            .join
-            .as_mut()
-            .filter(|join| join.joining && join.code.as_ref() == Some(&code))
-        else {
-            return vec![];
-        };
-        join.joining = false;
-        join.captcha = None;
-        let joined = match result {
-            Ok(joined) => joined,
-            Err(error) => {
-                join.error = Some(error);
-                return vec![];
-            }
-        };
-        if joined.form {
-            // The server lists once Discord sends it, and the dialog stays
-            // to send the form to the web app.
-            join.form = Some(match discord::parse_room(&joined.room) {
-                Some((guild, channel)) => {
-                    format!("https://discord.com/channels/{guild}/{channel}")
-                }
-                None => "https://discord.com/app".into(),
-            });
-            self.pending_open = Some(joined.room);
-            return vec![];
-        }
-        self.open_joined(&joined.server, joined.room)
-    }
-
-    /// Closes the dialog and opens the invite's channel, now or once it
-    /// lists, or else its server.
-    fn open_joined(&mut self, server: &str, room: String) -> Vec<Effect> {
-        self.state.join = None;
-        if self.state.rooms.iter().any(|listed| listed.id == room) {
-            return self.dispatch(Action::Open(room));
-        }
-        if self.state.servers.iter().any(|listed| listed.id == server) {
-            return self.dispatch(Action::Navigate(Navigation::Server(server.to_owned())));
-        }
-        self.pending_open = Some(room);
-        vec![]
-    }
 }
 
 /// The invite code in what someone typed, as Discord reads it.

@@ -4,7 +4,6 @@
 //! not out of focus, disconnected or long idle, nor with the cards hidden and
 //! a feed held.
 
-use std::sync::Arc;
 
 use super::*;
 
@@ -41,47 +40,11 @@ impl Application {
         vec![]
     }
 
-    pub(super) fn show_activity_feed(
-        &mut self,
-        entries: Arc<[crate::chat::FeedEntry]>,
-    ) -> Vec<Effect> {
-        // One asked for before signing out isn't this account's.
-        if !self.feed_asks.fetching {
-            return vec![];
-        }
-        self.feed_asks.fetching = false;
-        self.feed_asks.held = true;
-        self.feed_asks.people_asked = None;
-        self.state.activity_feed = entries;
-        self.ask_activity()
-    }
-
-    pub(super) fn activity_feed_due(&mut self) -> Vec<Effect> {
-        self.feed_asks.due = true;
-        self.ask_activity()
-    }
-
-    pub(super) fn show_activity_people(
-        &mut self,
-        room: String,
-        people: Arc<[crate::chat::FeedPerson]>,
-    ) {
-        if self.state.selected.as_deref() == Some(&room) {
-            self.state.activity_people = Some((room, people));
-        }
-    }
-
     pub(super) fn window_focused(&mut self, focused: bool) -> Vec<Effect> {
         self.window_unfocused = !focused;
         self.feed_asks.focused = focused;
         if focused { self.ask_activity() } else { vec![] }
     }
 
-    /// Lets the feed go with the account it was of.
-    pub(super) fn forget_activity_feed(&mut self) {
-        self.feed_asks = FeedAsks::default();
-        self.state.activity_feed = Arc::default();
-        self.state.activity_people = None;
-    }
 }
 

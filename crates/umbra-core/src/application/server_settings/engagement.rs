@@ -30,41 +30,10 @@ pub struct EngagementPage {
 }
 
 impl EngagementPage {
-    pub(super) fn new(original: GuildSettings) -> Self {
-        Self {
-            system_channel: original.system_channel.clone(),
-            system_flags: original.system_flags,
-            default_notifications: original.default_notifications,
-            afk_channel: original.afk_channel.clone(),
-            afk_timeout: original.afk_timeout,
-            original,
-        }
-    }
 
     /// Whether a system message is sent: its bit is off.
     pub fn sends(&self, bit: u64) -> bool {
         self.system_flags & bit == 0
-    }
-
-    /// Takes what changed elsewhere, unless the draft changed it.
-    pub(super) fn follow(&mut self, settings: GuildSettings) {
-        let old = &self.original;
-        if self.system_channel == old.system_channel {
-            self.system_channel.clone_from(&settings.system_channel);
-        }
-        if self.system_flags == old.system_flags {
-            self.system_flags = settings.system_flags;
-        }
-        if self.default_notifications == old.default_notifications {
-            self.default_notifications = settings.default_notifications;
-        }
-        if self.afk_channel == old.afk_channel {
-            self.afk_channel.clone_from(&settings.afk_channel);
-        }
-        if self.afk_timeout == old.afk_timeout {
-            self.afk_timeout = settings.afk_timeout;
-        }
-        self.original = settings;
     }
 
     /// What saving would change; none when nothing does.
@@ -102,36 +71,4 @@ impl EngagementPage {
 mod tests {
     use super::*;
 
-    fn page() -> EngagementPage {
-        EngagementPage::new(GuildSettings {
-            system_channel: Some("11".into()),
-            system_flags: 16,
-            afk_timeout: 300,
-            ..Default::default()
-        })
-    }
-
-    #[test]
-    fn a_change_elsewhere_follows_unless_the_draft_changed_it() {
-        let mut page = page();
-        page.afk_timeout = 900;
-        page.follow(GuildSettings {
-            system_channel: None,
-            afk_timeout: 60,
-            default_notifications: 1,
-            ..Default::default()
-        });
-        assert_eq!(page.system_channel, None);
-        assert_eq!(page.default_notifications, 1);
-        assert_eq!(page.afk_timeout, 900, "her own edit stays");
-        let Some(ServerSettingsChange::Guild {
-            afk_timeout,
-            system_channel,
-            ..
-        }) = page.change()
-        else {
-            panic!("a change");
-        };
-        assert_eq!((afk_timeout, system_channel), (Some(900), None));
-    }
 }

@@ -643,17 +643,6 @@ impl Application {
         ))]
     }
 
-    /// The thread [`Self::open_thread`] asked for couldn't be had.
-    pub(super) fn thread_opened(&mut self, room: String, result: Result<(), String>) {
-        if let Err(error) = result {
-            let opening = self.pending_open.take_if(|pending| *pending == room);
-            let beside = self.pending_aside.take_if(|pending| *pending == room);
-            if opening.is_some() || beside.is_some() {
-                self.state.notice = Some(error);
-            }
-        }
-    }
-
     /// A click on a conversation in the list. Clicking a voice channel joins
     /// it, or asks before leaving another call, and leaves what's on screen
     /// as it is, as Discord's client does: the call shows in the voice dock

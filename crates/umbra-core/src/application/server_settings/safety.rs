@@ -43,12 +43,6 @@ pub struct SafetyPage {
 }
 
 impl SafetyPage {
-    pub(super) fn new(settings: GuildSettings) -> Self {
-        Self {
-            settings,
-            choosing: None,
-        }
-    }
 
     /// A Community server, where Discord takes away the lowest choices.
     pub fn community(&self) -> bool {

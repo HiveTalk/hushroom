@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 
 use super::*;
-use crate::chat::{ForumTag, ListedThread, PostStarter, PostStarters};
+use crate::chat::{ForumTag, ListedThread, PostStarter};
 use threads::ThreadList;
 
 /// How many cards want their first messages at first, and how many more
@@ -127,61 +127,6 @@ impl Application {
             ))],
             None => vec![],
         }
-    }
-
-    /// Takes a page of posts for the forum, if it's the one it asked for,
-    /// with their first messages.
-    pub(super) fn forum_page_came(
-        &mut self,
-        room: String,
-        query: Option<String>,
-        offset: u32,
-        result: Result<(Vec<ListedThread>, bool), String>,
-        starters: PostStarters,
-    ) -> Vec<Effect> {
-        let Some(forum) = self
-            .state
-            .forum
-            .as_mut()
-            .filter(|forum| forum.list.room == room)
-        else {
-            return vec![];
-        };
-        forum.starters.extend(starters);
-        forum.list.came(query, offset, result);
-        self.ask_starters()
-    }
-
-    /// Takes first messages for the forum's cards, and asks for the next
-    /// ones they want.
-    pub(super) fn posts_came(
-        &mut self,
-        room: String,
-        result: Result<PostStarters, String>,
-    ) -> Vec<Effect> {
-        let Some(forum) = self
-            .state
-            .forum
-            .as_mut()
-            .filter(|forum| forum.list.room == room)
-        else {
-            return vec![];
-        };
-        let asked = std::mem::take(&mut forum.asking);
-        match result {
-            Ok(starters) => {
-                // One Discord didn't answer for was deleted.
-                for post in asked {
-                    forum.starters.entry(post).or_insert(None);
-                }
-                forum.starters.extend(starters);
-            }
-            Err(error) => {
-                tracing::debug!(%error, "a forum's first messages didn't come");
-                forum.stalled = true;
-            }
-        }
-        self.ask_starters()
     }
 
     /// Asks for the first messages the cards on top want, unless some are

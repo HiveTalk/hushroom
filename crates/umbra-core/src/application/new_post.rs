@@ -80,42 +80,4 @@ impl Application {
         }
     }
 
-    /// The post was made: it opens beside its forum, now if it lists, as
-    /// Discord tells of it before answering, else once it does.
-    pub(super) fn forum_posted(
-        &mut self,
-        room: String,
-        result: Result<String, String>,
-    ) -> Vec<Effect> {
-        let Some(post) = self
-            .state
-            .new_post
-            .as_mut()
-            .filter(|post| post.room == room && post.posting)
-        else {
-            return vec![];
-        };
-        match result {
-            Ok(made) => {
-                let sent = std::mem::take(&mut post.sent);
-                self.state.new_post = None;
-                if let Some(staged) = self.state.staged.get_mut(&room) {
-                    staged.retain(|file| !sent.contains(&file.path));
-                }
-                if self.state.selected.as_ref() != Some(&room) {
-                    return vec![];
-                }
-                if self.state.rooms.iter().any(|listed| listed.id == made) {
-                    return self.open_aside(made);
-                }
-                self.pending_aside = Some(made);
-                vec![]
-            }
-            Err(error) => {
-                post.posting = false;
-                post.error = Some(error);
-                vec![]
-            }
-        }
-    }
 }

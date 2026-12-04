@@ -118,13 +118,6 @@ impl EmojiPage {
         self.slots().saturating_sub(self.count(animated))
     }
 
-    /// A list Discord sent, unless more answers are still to come.
-    fn answered(&mut self, emojis: Option<Vec<ServerEmoji>>) {
-        self.pending = self.pending.saturating_sub(1);
-        if let Some(emojis) = emojis.filter(|_| self.pending == 0) {
-            self.emojis = emojis;
-        }
-    }
 }
 
 /// An emoji's name as Discord's client makes it: only letters, digits and
@@ -249,27 +242,6 @@ impl StickersPage {
             .collect()
     }
 
-    fn answered(&mut self, stickers: Option<Vec<ServerSticker>>) {
-        self.pending = self.pending.saturating_sub(1);
-        if let Some(stickers) = stickers.filter(|_| self.pending == 0) {
-            self.follow(stickers);
-        }
-    }
-
-    /// A new list, keeping who uploaded each sticker it already knew:
-    /// GUILD_STICKERS_UPDATE doesn't say.
-    pub(super) fn follow(&mut self, mut stickers: Vec<ServerSticker>) {
-        for sticker in stickers
-            .iter_mut()
-            .filter(|sticker| sticker.user_id.is_none())
-        {
-            if let Some(known) = self.stickers.iter().find(|known| known.id == sticker.id) {
-                sticker.user_id = known.user_id.clone();
-                sticker.user = known.user.clone();
-            }
-        }
-        self.stickers = stickers;
-    }
 }
 
 /// Whether this account may change an emoji or sticker uploaded by
@@ -298,99 +270,4 @@ impl Application {
         }
     }
 
-    pub(in crate::application) fn emojis_changed(
-        &mut self,
-        server: String,
-        upload: bool,
-        result: Result<(), String>,
-        emojis: Option<Vec<ServerEmoji>>,
-    ) {
-        if self.settings_server().as_deref() != Some(&server) {
-            return;
-        }
-        let mut error = None;
-        let Some(page) = self.emoji_page() else {
-            return;
-        };
-        page.answered(emojis);
-        match (upload, result) {
-            (true, Ok(())) => page.upload = None,
-            (true, Err(why)) => {
-                if let Some(upload) = &mut page.upload {
-                    upload.saving = false;
-                    upload.error = Some(why);
-                }
-            }
-            (false, result) => error = result.err(),
-        }
-        if let Some(settings) = &mut self.state.server_settings {
-            settings.error = error;
-        }
-    }
-
-    pub(in crate::application) fn stickers_changed(
-        &mut self,
-        server: String,
-        form: bool,
-        result: Result<(), String>,
-        stickers: Option<Vec<ServerSticker>>,
-    ) {
-        if self.settings_server().as_deref() != Some(&server) {
-            return;
-        }
-        let mut error = None;
-        let Some(page) = self.stickers_page() else {
-            return;
-        };
-        page.answered(stickers);
-        match (form, result) {
-            (true, Ok(())) => page.draft = None,
-            (true, Err(why)) => {
-                if let Some(draft) = &mut page.draft {
-                    draft.saving = false;
-                    draft.error = Some(why);
-                }
-            }
-            (false, result) => error = result.err(),
-        }
-        if let Some(settings) = &mut self.state.server_settings {
-            settings.error = error;
-        }
-    }
-
-    /// A server's stickers changed elsewhere, or by this account.
-    pub(in crate::application) fn server_stickers(
-        &mut self,
-        server: String,
-        stickers: Vec<ServerSticker>,
-    ) {
-        self.follow_picker_stickers(&server, &stickers);
-        if self.settings_server().as_deref() != Some(&server) {
-            return;
-        }
-        if let Some(page) = self.stickers_page().filter(|page| page.pending == 0) {
-            page.follow(stickers);
-        }
-    }
-
-    fn settings_server(&self) -> Option<String> {
-        self.state
-            .server_settings
-            .as_ref()
-            .map(|settings| settings.server.clone())
-    }
-
-    fn emoji_page(&mut self) -> Option<&mut EmojiPage> {
-        match self.state.server_settings.as_mut()?.page.as_mut()? {
-            Page::Emoji(page) => Some(page),
-            _ => None,
-        }
-    }
-
-    fn stickers_page(&mut self) -> Option<&mut StickersPage> {
-        match self.state.server_settings.as_mut()?.page.as_mut()? {
-            Page::Stickers(page) => Some(page),
-            _ => None,
-        }
-    }
 }

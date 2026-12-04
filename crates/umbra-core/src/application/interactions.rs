@@ -637,37 +637,6 @@ impl Application {
         Some(HashSet::new())
     }
 
-    pub(super) fn select_member_matches(
-        &mut self,
-        room: &str,
-        query: &str,
-        members: &[ChatMember],
-    ) {
-        let menu_room = self
-            .state
-            .select_menu
-            .as_ref()
-            .map(|menu| menu.room.clone());
-        let Some(menu) = &mut self.state.select_menu else {
-            return;
-        };
-        if !matches!(menu.kind, 5 | 7) || menu.query != query || menu_room.as_deref() != Some(room)
-        {
-            return;
-        }
-        for member in members {
-            if !menu.choices.iter().any(|choice| choice.value == member.id) {
-                menu.choices.push(SelectChoice {
-                    label: member.name.clone(),
-                    value: member.id.clone(),
-                    description: member.username.clone().unwrap_or_default(),
-                    selected: false,
-                    ..Default::default()
-                });
-            }
-        }
-    }
-
     /// Picks or unpicks the choice at `index` of the open menu. A menu of
     /// one option takes it at once, as Discord's does: under a message it
     /// is sent, in a form it is the field's.

@@ -115,39 +115,6 @@ fn send_command(effects: Vec<Effect>) -> Command {
 }
 
 #[test]
-fn typing_shows_for_the_open_conversation() {
-    let mut app = connected();
-    let typing = |app: &mut Application, room: &str, names: &[&str]| {
-        app.apply(Event::Typing {
-            room: room.into(),
-            names: names.iter().map(|name| (*name).to_owned()).collect(),
-        });
-        app.state.typing_line()
-    };
-    assert_eq!(typing(&mut app, "dm", &["Sam"]), "Sam is typing...");
-    assert_eq!(
-        typing(&mut app, "dm", &["Sam", "Riley"]),
-        "Sam and Riley are typing..."
-    );
-    assert_eq!(
-        typing(&mut app, "dm", &["A", "B", "C", "D"]),
-        "Several people are typing..."
-    );
-    // Typing elsewhere doesn't show here.
-    assert_eq!(
-        typing(&mut app, "games", &["Sam"]),
-        "Several people are typing..."
-    );
-    assert_eq!(typing(&mut app, "dm", &[]), "");
-    // Clearing the draft says this account stopped.
-    app.dispatch(Action::SetDraft("Hi".into()));
-    assert!(matches!(
-        app.dispatch(Action::SetDraft(String::new())).as_slice(),
-        [Effect::Backend(Command::Typing { typing: false, .. }), ..]
-    ));
-}
-
-#[test]
 fn notifications_name_the_place_and_open_it() {
     let mut app = connected();
     let notify = |app: &mut Application, room: &str| {
@@ -682,41 +649,6 @@ fn a_reply_mentions_its_author_unless_switched_off() {
             silent: false
         }
     );
-}
-
-#[test]
-fn replies_and_saved_drafts_share_one_composer() {
-    let mut app = connected();
-    app.apply(Event::Timeline {
-        room: "dm".into(),
-        messages: timeline(vec![message("e:$bob", false), message("e:$mine", true)]),
-    });
-    app.apply(Event::Draft {
-        room: "dm".into(),
-        body: "Saved earlier".into(),
-    });
-    assert_eq!(app.state.draft(), "Saved earlier");
-    app.dispatch(Action::SetDraft("Typed now".into()));
-    app.apply(Event::Draft {
-        room: "dm".into(),
-        body: "Stale".into(),
-    });
-    assert_eq!(app.state.draft(), "Typed now");
-
-    assert!(app.dispatch(Action::Edit("e:$bob".into())).is_empty());
-    assert!(app.state.edit().is_none(), "only own messages are editable");
-    app.dispatch(Action::Reply("e:$bob".into()));
-    assert!(matches!(app.state.compose(), Some(Compose::Reply { author, .. }) if author == "Bob"));
-    assert!(matches!(
-        send_command(app.dispatch(Action::Send)),
-        Command::Send { reply: Some(item), body, .. } if item == "e:$bob" && body == "Typed now"
-    ));
-    app.apply(Event::SendResult {
-        room: "dm".into(),
-        body: "Typed now".into(),
-        result: Ok(()),
-    });
-    assert!(app.state.compose().is_none() && app.state.draft().is_empty());
 }
 
 /// A room with a message of Bob's and one of this account's. An open edit is
@@ -2079,42 +2011,6 @@ fn a_call_moved_to_another_channel_takes_its_view_along() {
 }
 
 #[test]
-fn native_voice_switch_is_explicit_and_rechecks_trust_before_leaving() {
-    let mut app = connected();
-    app.apply(Event::Voice(voice::State {
-        phase: Phase::Connected,
-        room: Some("lounge".into()),
-        name: "Lounge".into(),
-        ..Default::default()
-    }));
-    app.dispatch(Action::Navigate(Navigation::Server("friends".into())));
-    assert_eq!(app.state.voice.room.as_deref(), Some("lounge"));
-    assert!(
-        app.dispatch(Action::RequestJoinVoice("party-voice".into()))
-            .is_empty()
-    );
-    assert_eq!(app.state.voice.room.as_deref(), Some("lounge"));
-    app.apply(Event::Trust {
-        trusted: false,
-        error: None,
-    });
-    assert!(app.dispatch(Action::ConfirmVoiceSwitch).is_empty());
-    assert!(app.state.switch_voice.is_none());
-    app.apply(Event::Trust {
-        trusted: true,
-        error: None,
-    });
-    app.dispatch(Action::RequestJoinVoice("party-voice".into()));
-    assert!(matches!(
-        app.dispatch(Action::ConfirmVoiceSwitch).as_slice(),
-        [
-            Effect::Backend(Command::Voice(voice::Command::Leave)),
-            Effect::Backend(Command::Voice(voice::Command::Join(id)))
-        ] if id == "party-voice"
-    ));
-}
-
-#[test]
 fn videos_play_in_the_open_room_until_it_closes() {
     let mut app = connected();
     let file = |name: &str, video: bool| chat::Attachment {
@@ -2625,101 +2521,6 @@ fn a_threads_default_name_is_discords() {
     assert_eq!(named(&"x".repeat(50)), format!("{}...", "x".repeat(40)));
 }
 
-#[test]
-fn discords_list_of_favourite_gifs_is_what_is_fetched_ahead() {
-    use crate::chat::{FavoriteGif, Gif};
-    let mut app = Application::default();
-    let gif = |name: &str, src: &str| Gif {
-        url: format!("https://klipy.com/gifs/{name}"),
-        src: src.into(),
-        ..Default::default()
-    };
-    let favorite = |name: &str, src: &str| FavoriteGif::of(&gif(name, src), &[]);
-    // The list kept on disk may be out of date, and fetches nothing.
-    let kept = app.apply(Event::KeptFavoriteGifs(vec![favorite("old", "old.webp")]));
-    assert!(kept.is_empty());
-    // Each picture once.
-    let effects = app.apply(Event::FavoriteGifs(Ok(vec![
-        favorite("one", "one.webp"),
-        favorite("again", "one.webp"),
-        favorite("two", "two.webp"),
-        favorite("none", ""),
-    ])));
-    assert!(matches!(
-        effects.as_slice(),
-        [Effect::Backend(Command::Discord(DiscordCommand::PrefetchFavorites(urls)))]
-            if urls == &["one.webp", "two.webp"]
-    ));
-}
-
-#[test]
-fn no_favourite_gifs_left_still_lets_go_of_those_kept() {
-    let mut app = Application::default();
-    let effects = app.apply(Event::FavoriteGifs(Ok(vec![])));
-    assert!(matches!(
-        effects.as_slice(),
-        [Effect::Backend(Command::Discord(DiscordCommand::PrefetchFavorites(urls)))]
-            if urls.is_empty()
-    ));
-}
-
-#[test]
-fn discord_emoji_favourites_and_uses_rank_and_last_through_partial_updates() {
-    let mut app = connected();
-    let now = crate::clock::now_ms();
-    let used = |total, days: &[u64]| crate::chat::PlaceUses {
-        total,
-        recent: days.iter().map(|days| now - days * 86_400_000).collect(),
-    };
-    app.apply(Event::DiscordEmojis(crate::chat::DiscordEmojis {
-        favorites: Some(vec!["skull_crossbones".into()]),
-        used: Some(vec![
-            ("thumbsup".into(), used(2, &[300])),
-            ("joy".into(), used(9, &[0, 0])),
-            ("sob".into(), used(1, &[])),
-        ]),
-        reactions: Some(vec![("fire".into(), used(1, &[0]))]),
-    }));
-    // Used most lately first; even an old use counts for something, but one
-    // with no recent uses isn't frequent.
-    let lists = &app.state.discord_emojis;
-    assert_eq!(lists.frequent, ["joy", "thumbsup"]);
-    assert_eq!(lists.reactions, ["fire"]);
-    // An update that leaves the uses out didn't change them.
-    app.apply(Event::DiscordEmojis(crate::chat::DiscordEmojis {
-        favorites: Some(vec!["heart".into()]),
-        ..Default::default()
-    }));
-    let lists = &app.state.discord_emojis;
-    assert_eq!(lists.favorites, ["heart"]);
-    assert_eq!(lists.frequent, ["joy", "thumbsup"]);
-    assert_eq!(lists.reactions, ["fire"]);
-}
-
-#[test]
-fn only_as_many_frequent_emoji_as_discord_keeps_stay() {
-    let mut app = connected();
-    let now = crate::clock::now_ms();
-    let used = (0..100)
-        .map(|index| {
-            (
-                format!("emoji{index:03}"),
-                crate::chat::PlaceUses {
-                    total: 100 - index,
-                    recent: vec![now],
-                },
-            )
-        })
-        .collect();
-    app.apply(Event::DiscordEmojis(crate::chat::DiscordEmojis {
-        used: Some(used),
-        ..Default::default()
-    }));
-    let frequent = &app.state.discord_emojis.frequent;
-    assert_eq!(frequent.len(), 42);
-    assert_eq!(frequent[0], "emoji000");
-}
-
 #[cfg(feature = "cordn")]
 mod cordn;
 
@@ -2799,41 +2600,5 @@ fn back_and_forward_walk_the_conversations_visited_without_recording_the_walk() 
     assert_eq!(app.state.selected.as_deref(), Some("games"));
     app.dispatch(Action::NavigateBack);
     assert_eq!(app.state.selected.as_deref(), Some("general"));
-}
-
-/// The account's card keeps its main profile: a card of the account opened
-/// in a server, whose banner, bio and theme are the server's, leaves it be.
-#[test]
-fn the_account_card_keeps_the_main_profile_not_a_servers() {
-    let mut app = Application::default();
-    app.state.discord_user = Some("1".into());
-    let main = Profile {
-        id: "1".into(),
-        bio: "main".into(),
-        theme: Some([1, 2]),
-        ..Default::default()
-    };
-    app.apply(Event::Profile {
-        user: "1".into(),
-        result: Ok(main.clone()),
-    });
-    app.apply(Event::KeptProfile {
-        user: "1".into(),
-        profile: Profile {
-            bio: "server".into(),
-            theme: Some([3, 4]),
-            joined: Some("1 September 2026".into()),
-            ..main.clone()
-        },
-    });
-    app.apply(Event::Profile {
-        user: "1".into(),
-        result: Ok(Profile {
-            bio: "server".into(),
-            joined: Some("1 September 2026".into()),
-            ..main.clone()
-        }),
-    });
-    assert_eq!(app.state.account_profile.as_deref(), Some(&main));
 }
 

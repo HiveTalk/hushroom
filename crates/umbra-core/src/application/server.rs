@@ -5,8 +5,7 @@
 
 use super::*;
 use crate::chat::{
-    Notifications, Permission, ServerNotifications,
-    ServerPreview, ServerRole, TagServerAnswer,
+    Notifications, Permission, ServerNotifications, ServerRole,
 };
 
 impl Application {
@@ -103,37 +102,4 @@ impl Application {
         None
     }
 
-    /// Keeps what Discord said a server's card shows, for the cards that open
-    /// again, or says it didn't answer.
-    pub(super) fn show_server_preview(
-        &mut self,
-        server: String,
-        result: Result<ServerPreview, String>,
-    ) {
-        match result {
-            Ok(preview) => {
-                self.state.server_previews.insert(server, preview);
-            }
-            Err(error) => {
-                tracing::warn!(%error, "could not show what a server's card shows");
-            }
-        }
-    }
-
-    /// Keeps what Discord said of a tag's server, for its card. A failure
-    /// leaves what an earlier answer for the same server said.
-    pub(super) fn show_tag_server(&mut self, server: String, result: TagServerAnswer) {
-        if let Err(error) = &result {
-            tracing::debug!(%error, "Discord didn't show a server tag's server");
-            if self
-                .state
-                .tag_server
-                .as_ref()
-                .is_some_and(|(shown, answer)| *shown == server && answer.is_ok())
-            {
-                return;
-            }
-        }
-        self.state.tag_server = Some((server, result));
-    }
 }

@@ -26,8 +26,6 @@ const FOUND: usize = 50;
 /// The most used places that count, and the uses of each kept.
 const FREQUENT: usize = 100;
 const SAMPLES: usize = 10;
-/// The emoji Discord's client keeps as frequently used.
-const FREQUENT_EMOJIS: usize = 42;
 const DAY_MS: i64 = 86_400_000;
 
 impl PlacesUsed {
@@ -51,23 +49,6 @@ impl PlacesUsed {
         };
         self.pending.push((channel.to_owned(), now));
         track(&mut self.uses, channel, now);
-    }
-
-    /// Takes Discord's counts in place of the old, with this session's uses
-    /// added again, as Discord's client does until it saves its own.
-    pub(super) fn came(&mut self, result: Result<Vec<(String, PlaceUses)>, String>) {
-        self.asked = false;
-        match result {
-            Ok(places) => {
-                self.fresh = true;
-                self.changes += 1;
-                self.uses = places.into_iter().collect();
-                for (id, at) in &self.pending {
-                    track(&mut self.uses, id, *at);
-                }
-            }
-            Err(error) => tracing::debug!(%error, "could not fetch the places used"),
-        }
     }
 
     /// Counts the changes to what ranks places, so a client can tell when
@@ -114,19 +95,6 @@ fn weight(days: i64) -> u32 {
     }
 }
 
-/// What a use of an emoji counts for by its age: Discord's client weighs
-/// these otherwise than places.
-fn emoji_weight(days: i64) -> u32 {
-    match days {
-        ..=3 => 100,
-        4..=15 => 70,
-        16..=30 => 50,
-        31..=45 => 30,
-        46..=80 => 10,
-        _ => 1,
-    }
-}
-
 /// A place's frecency: its uses in all, scaled by how recent the latest were;
 /// none for a place not used lately.
 fn frecency(uses: &PlaceUses, now: u64) -> u32 {
@@ -144,22 +112,6 @@ fn frecency_by(weight: fn(i64) -> u32, uses: &PlaceUses, now: u64) -> u32 {
         return 0;
     }
     (u64::from(uses.total) * u64::from(score)).div_ceil(uses.recent.len() as u64) as u32
-}
-
-/// `used`'s emoji as Discord's client ranks them, the most used lately first,
-/// and as many as it keeps.
-pub(super) fn rank_emojis(used: Vec<(String, PlaceUses)>, now: u64) -> Vec<String> {
-    let mut ranked: Vec<(String, u32)> = used
-        .into_iter()
-        .map(|(name, uses)| {
-            let frecency = frecency_by(emoji_weight, &uses, now);
-            (name, frecency)
-        })
-        .filter(|(_, frecency)| *frecency > 0)
-        .collect();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    ranked.truncate(FREQUENT_EMOJIS);
-    ranked.into_iter().map(|(name, _)| name).collect()
 }
 
 /// How well `name` matches `query`, both in lower case, as Discord's search
@@ -527,28 +479,6 @@ mod tests {
             (4 * 150u32).div_ceil(3)
         );
         assert_eq!(frecency(&uses(3, &[]), NOW), 0);
-    }
-
-    #[test]
-    fn tracking_keeps_the_latest_uses() {
-        let mut places = PlacesUsed::default();
-        for at in 0..12 {
-            places.visit("discord:1:2", NOW + at);
-        }
-        let uses = &places.uses["2"];
-        assert_eq!(uses.total, 12);
-        assert_eq!(uses.recent, (2..12).map(|at| NOW + at).collect::<Vec<_>>());
-        // Counts that come replace the old, with this session's added again.
-        places.came(Ok(vec![(
-            "2".into(),
-            PlaceUses {
-                total: 40,
-                recent: vec![NOW - 1],
-            },
-        )]));
-        assert_eq!(places.uses["2"].total, 52);
-        assert_eq!(places.uses["2"].recent.len(), SAMPLES);
-        assert_eq!(places.visited, ["discord:1:2"]);
     }
 
     #[test]

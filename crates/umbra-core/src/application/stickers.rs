@@ -234,93 +234,6 @@ impl AppState {
 
 impl Application {
 
-    /// The default packs as Discord answered them.
-    pub(super) fn sticker_packs_came(
-        &mut self,
-        result: Result<Vec<StickerCollection>, String>,
-    ) -> Vec<Effect> {
-        let picker = &mut self.state.stickers;
-        picker.loading = false;
-        match result {
-            Ok(packs) => {
-                picker.packs = packs;
-                picker.error = None;
-            }
-            // What Umbra kept stays, if anything did.
-            Err(error) => picker.error = Some(error),
-        }
-        self.prefetch_stickers()
-    }
-
-    /// The default packs as Umbra kept them, shown until Discord's come.
-    pub(super) fn kept_sticker_packs_came(&mut self, packs: Vec<StickerCollection>) -> Vec<Effect> {
-        let picker = &mut self.state.stickers;
-        picker.loading = false;
-        if !picker.packs.is_empty() {
-            return vec![];
-        }
-        picker.packs = packs;
-        // A start shows these without Discord's answer, so their pictures are
-        // fetched ahead here too.
-        self.prefetch_stickers()
-    }
-
-    /// Takes the server's stickers as a change gave them, when the picker
-    /// lists that server.
-    pub(super) fn follow_picker_stickers(
-        &mut self,
-        server: &str,
-        stickers: &[crate::chat::ServerSticker],
-    ) {
-        let _ = (server, stickers);
-    }
-
-    /// Fetches the pictures of every sticker the picker offers into the disk
-    /// cache, ahead of it showing them, once a collection: nothing is decoded
-    /// or held, and a tile then reads its picture from the disk.
-    pub(super) fn prefetch_stickers(&mut self) -> Vec<Effect> {
-        let picker = &mut self.state.stickers;
-        let mut wanted = vec![];
-        for pack in &picker.packs {
-            if picker.prefetched.insert(pack.id.clone()) {
-                wanted.extend(pictures(pack));
-            }
-        }
-        for sticker in &picker.favorites {
-            if picker.prefetched.insert(format!("favorite:{}", sticker.id)) {
-                wanted.push(sticker.picture.clone());
-            }
-        }
-        (!wanted.is_empty())
-            .then_some(Effect::Backend(Command::Discord(
-                DiscordCommand::PrefetchPictures(wanted),
-            )))
-            .into_iter()
-            .collect()
-    }
-
-    /// A sticker's picture came, or failed to.
-    pub(super) fn sticker_picture_came(&mut self, url: String, picture: Option<Arc<Picture>>) {
-        let picker = &mut self.state.stickers;
-        let Some(shown) = picker.pictures.get_mut(&url) else {
-            return;
-        };
-        *shown = match picture {
-            Some(picture) => StickerPicture::Shown(picture),
-            None => StickerPicture::Failed,
-        };
-    }
-
-    /// A sticker was sent, or why it couldn't be.
-    pub(super) fn sticker_sent(&mut self, room: String, result: Result<(), String>) {
-        if self.state.selected.as_ref() != Some(&room) {
-            return;
-        }
-        if let Err(error) = result {
-            self.state.notice = Some(error);
-        }
-    }
-
     /// The stickers this device sent, the most used first, for an adapter to
     /// keep across runs.
     pub fn sticker_uses(&self) -> &[StickerUse] {
@@ -357,15 +270,6 @@ impl Application {
             }
         }
     }
-}
-
-/// The pictures of a collection's stickers, at the size the picker's tiles
-/// show them.
-fn pictures(collection: &StickerCollection) -> impl Iterator<Item = String> + '_ {
-    collection
-        .stickers
-        .iter()
-        .map(|sticker| sticker.picture.clone())
 }
 
 #[cfg(test)]

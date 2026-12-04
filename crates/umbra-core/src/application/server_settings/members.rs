@@ -145,17 +145,6 @@ impl MembersPage {
         self.ask(None)
     }
 
-    /// Asks for the next chunk when the page shown goes past those
-    /// fetched.
-    pub(super) fn fetch_for_page(&mut self) -> Option<MembersQuery> {
-        let end = (self.page + 1) * self.page_size;
-        if end <= self.members.len() || !self.more || self.fetching() {
-            return None;
-        }
-        let after = self.after.clone()?;
-        Some(self.ask(Some(after)))
-    }
-
     fn ask(&mut self, after: Option<(u64, String)>) -> MembersQuery {
         let query = MembersQuery {
             text: self.text.clone(),

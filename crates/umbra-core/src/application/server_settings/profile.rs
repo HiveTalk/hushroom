@@ -32,14 +32,6 @@ pub struct ProfilePage {
 }
 
 impl ProfilePage {
-    pub(super) fn new(original: ServerProfile) -> Self {
-        Self {
-            name: original.name.clone(),
-            description: original.description.clone(),
-            icon: PictureEdit::Keep,
-            original,
-        }
-    }
 
     /// The icon as it would be saved: its address, a new one's preview, or
     /// neither.

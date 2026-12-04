@@ -4,9 +4,6 @@
 
 use super::*;
 
-/// How many messages a page of search results holds, as Discord sends them.
-const SEARCH_PAGE: u32 = 25;
-
 impl Application {
     pub(super) fn show_pins(&mut self, shown: bool) -> Vec<Effect> {
         self.state.pins = None;
@@ -74,43 +71,6 @@ impl Application {
             query: search.query.clone(),
             offset: search.next,
         }))]
-    }
-
-    /// Takes a page of results for the search on screen, if it's the page
-    /// it asked for.
-    pub(super) fn found(
-        &mut self,
-        place: String,
-        query: String,
-        offset: u32,
-        result: Result<(u32, Vec<chat::SearchHit>), String>,
-    ) {
-        let Some(search) = self.state.search.as_mut().filter(|search| {
-            search.loading
-                && search.place == place
-                && search.query == query
-                && search.next == offset
-        }) else {
-            return;
-        };
-        search.loading = false;
-        match result {
-            Ok((total, page)) => {
-                // Messages sent since the last page move the rest along.
-                for hit in page {
-                    if !search
-                        .results
-                        .iter()
-                        .any(|known| known.message.item == hit.message.item)
-                    {
-                        search.results.push(hit);
-                    }
-                }
-                search.total = total;
-                search.next = offset + SEARCH_PAGE;
-            }
-            Err(error) => search.error = Some(error),
-        }
     }
 
     pub(super) fn open_add_people(&mut self) -> Vec<Effect> {

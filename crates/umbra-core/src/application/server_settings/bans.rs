@@ -53,14 +53,6 @@ pub struct BansPage {
 }
 
 impl BansPage {
-    pub(super) fn new(bans: Vec<Ban>) -> Self {
-        Self {
-            more: bans.len() == BANS_BATCH,
-            after: bans.last().map(|ban| ban.user.id.clone()),
-            bans,
-            ..Default::default()
-        }
-    }
 
     /// The bans the search shows, or all of them.
     pub fn shown(&self) -> Vec<&Ban> {
@@ -107,49 +99,11 @@ impl BansPage {
             .collect()
     }
 
-    /// Takes a batch, or a search's bans, after those fetched.
-    pub(super) fn take(&mut self, bans: Vec<Ban>, searched: bool) {
-        self.fetching = false;
-        if !searched {
-            self.more = bans.len() == BANS_BATCH;
-            if let Some(last) = bans.last() {
-                self.after = Some(last.user.id.clone());
-            }
-        }
-        for ban in bans {
-            self.add(ban);
-        }
-    }
-
-    fn add(&mut self, ban: Ban) {
-        if !self.bans.iter().any(|known| known.user.id == ban.user.id) {
-            self.bans.push(ban);
-        }
-    }
-
-    /// A ban made or lifted, here or elsewhere.
-    pub(super) fn follow(&mut self, ban: Ban, banned: bool) {
-        if banned {
-            self.add(ban);
-            return;
-        }
-        self.bans.retain(|known| known.user.id != ban.user.id);
-        if self.open.as_ref() == Some(&ban.user.id) {
-            self.close();
-        }
-        self.page = self.page.min(self.pages().saturating_sub(1));
-    }
-
     pub fn open_ban(&self) -> Option<&Ban> {
         let open = self.open.as_ref()?;
         self.bans.iter().find(|ban| ban.user.id == *open)
     }
 
-    pub(super) fn close(&mut self) {
-        self.open = None;
-        self.unbanning = false;
-        self.open_error = None;
-    }
 }
 
 /// A search's user ids and names, split at commas as Discord's client

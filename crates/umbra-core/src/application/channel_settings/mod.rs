@@ -409,26 +409,6 @@ impl Application {
         self.menu_choices(room).contains(&MenuChoice::DeleteChannel)
     }
 
-    /// Takes a text channel's settings for Overview, if they're open.
-    pub(super) fn channel_settings_loaded(
-        &mut self,
-        room: &str,
-        result: Result<ChannelSettings, String>,
-    ) {
-        let Some(screen) = self
-            .state
-            .channel_settings
-            .as_mut()
-            .filter(|screen| screen.room == room && screen.overview.is_none())
-        else {
-            return;
-        };
-        match result {
-            Ok(settings) => screen.overview = Some((settings.clone(), settings)),
-            Err(error) => screen.error = Some(error),
-        }
-    }
-
     /// Takes Discord's answer to Overview's save, if it was the settings
     /// that saved. Whether it was.
     pub(super) fn channel_settings_saved(
@@ -455,68 +435,6 @@ impl Application {
             }
             Err(error) => screen.error = Some(error.clone()),
         }
-        true
-    }
-
-    pub(super) fn overwrites_changed(&mut self, room: String, result: Result<(), String>) {
-        let Some(screen) = self
-            .state
-            .channel_settings
-            .as_mut()
-            .filter(|screen| screen.room == room && screen.saving)
-        else {
-            return;
-        };
-        screen.saving = false;
-        let change = screen.permissions.pending.take();
-        match (result, change) {
-            (Ok(()), Some(change)) => screen.permissions.took(change),
-            (Ok(()), None) => {}
-            (Err(error), _) => {
-                screen.error = Some(error);
-                // A role or member Add put in isn't there after all.
-                let page = &mut screen.permissions;
-                if !page.has(&page.selected) {
-                    page.selected = page.everyone.clone();
-                }
-            }
-        }
-    }
-
-    pub(super) fn overwrite_names(&mut self, room: String, members: Vec<RoleMember>) {
-        if let Some(screen) = self
-            .state
-            .channel_settings
-            .as_mut()
-            .filter(|screen| screen.room == room)
-        {
-            for member in members {
-                let page = &mut screen.permissions;
-                page.names.retain(|known| known.id != member.id);
-                page.names.push(member);
-            }
-        }
-    }
-
-    /// Takes members the picker found, if it's still asking for them.
-    /// Whether it was.
-    pub(super) fn overwrite_candidates(
-        &mut self,
-        server: &str,
-        query: &str,
-        members: &[RoleMember],
-    ) -> bool {
-        let Some(adding) = self
-            .state
-            .channel_settings
-            .as_mut()
-            .filter(|screen| screen.server == server)
-            .and_then(|screen| screen.permissions.adding.as_mut())
-            .filter(|adding| adding.query == query)
-        else {
-            return false;
-        };
-        adding.found = members.to_vec();
         true
     }
 

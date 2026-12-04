@@ -13,9 +13,6 @@
 use super::*;
 use crate::chat::ListedThread;
 
-/// How many archived threads a page holds, as Discord's client asks.
-const THREAD_PAGE: u32 = 25;
-
 /// The longest a thread's name may be, in characters.
 pub const THREAD_NAME_LIMIT: usize = 100;
 /// How long a name Discord's client makes from a message may grow before
@@ -116,37 +113,6 @@ impl ThreadList {
         (list, effects)
     }
 
-    /// Takes a page, if it's the one asked for.
-    pub(super) fn came(
-        &mut self,
-        query: Option<String>,
-        offset: u32,
-        result: Result<(Vec<ListedThread>, bool), String>,
-    ) {
-        match query {
-            Some(query) => {
-                if let Some(search) = self.search.as_mut().filter(|search| search.query == query) {
-                    search.found = Some(result.map(|(threads, _)| threads));
-                }
-            }
-            None if self.loading && self.next == offset => {
-                self.loading = false;
-                match result {
-                    Ok((threads, more)) => {
-                        for thread in threads {
-                            if !self.archived.iter().any(|known| known.room == thread.room) {
-                                self.archived.push(thread);
-                            }
-                        }
-                        self.more = more;
-                        self.next = offset + THREAD_PAGE;
-                    }
-                    Err(error) => self.error = Some(error),
-                }
-            }
-            None => {}
-        }
-    }
 }
 
 /// What a list of threads shows, as Discord's client groups it.
@@ -250,23 +216,6 @@ impl Application {
             ))],
             None => vec![],
         }
-    }
-
-    /// Takes a page for the list on screen, or for the forum, if it's the
-    /// one it asked for.
-    pub(super) fn threads_came(
-        &mut self,
-        room: String,
-        query: Option<String>,
-        offset: u32,
-        result: Result<(Vec<ListedThread>, bool), String>,
-        starters: chat::PostStarters,
-    ) -> Vec<Effect> {
-        if let Some(list) = self.state.threads.as_mut().filter(|list| list.room == room) {
-            list.came(query, offset, result);
-            return vec![];
-        }
-        self.forum_page_came(room, query, offset, result, starters)
     }
 
     /// The list of threads on screen, by section: the active ones from the
@@ -401,42 +350,6 @@ impl Application {
             ..NewThread::default()
         });
         effects
-    }
-
-    /// The thread started: it opens beside its channel, now if it lists,
-    /// as Discord tells of it before answering, else once it does; the
-    /// form's first message goes into it once its timeline has come.
-    pub(super) fn thread_started(
-        &mut self,
-        room: String,
-        result: Result<String, String>,
-    ) -> Vec<Effect> {
-        let Some(form) = self
-            .state
-            .new_thread
-            .as_mut()
-            .filter(|form| form.room == room && form.starting)
-        else {
-            return vec![];
-        };
-        match result {
-            Ok(thread) => {
-                let body = std::mem::take(&mut form.body);
-                self.state.new_thread = None;
-                self.state.drafts.insert(thread.clone(), body);
-                self.first_message = Some(thread.clone());
-                if self.state.rooms.iter().any(|listed| listed.id == thread) {
-                    return self.open_aside(thread);
-                }
-                self.pending_aside = Some(thread);
-                vec![]
-            }
-            Err(error) => {
-                form.starting = false;
-                form.error = Some(error);
-                vec![]
-            }
-        }
     }
 
     /// The threads of a channel, by room id, that the server's snapshot

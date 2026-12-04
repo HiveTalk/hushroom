@@ -541,14 +541,6 @@ impl Application {
         choices.insert(at, MenuChoice::InviteToServer);
     }
 
-    /// Says why an invite didn't go. One that went shows in the DM, which
-    /// lists it, as Discord's client shows it.
-    pub(super) fn invite_sent(&mut self, result: Result<(), String>) {
-        if let Err(error) = result {
-            self.state.notice = Some(error);
-        }
-    }
-
     /// A category's menu: marking its channels read, then its notification
     /// choices, then copying its id, as Discord's has them.
     fn category_choices(&self, id: &str, listed: &[MenuChoice]) -> Vec<MenuChoice> {

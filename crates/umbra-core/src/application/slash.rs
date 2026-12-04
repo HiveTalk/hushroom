@@ -35,9 +35,6 @@ const MENTIONABLE: u64 = 9;
 const NUMBER: u64 = 10;
 const ATTACHMENT: u64 = 11;
 
-/// How many of an app's autocomplete answers a command being written keeps.
-const ANSWERS_KEPT: usize = 32;
-
 /// How many people, roles or channels an option offers at once.
 const OPTION_SUGGESTIONS: usize = 10;
 
@@ -573,15 +570,6 @@ impl Application {
         Some((picked, rest))
     }
 
-    /// The `/` picker is open in `room`.
-    pub(super) fn slash_open_in(&self, room: &str) -> bool {
-        self.state
-            .slash
-            .query
-            .as_ref()
-            .is_some_and(|(at, _)| at == room)
-    }
-
     /// The draft is `/` and `query` after it: the picker follows it, and
     /// the room's commands are asked for unless they're kept or on their
     /// way.
@@ -593,40 +581,6 @@ impl Application {
     /// [`Action::SlashQuery`]: as typing `/` and `query` would.
     pub(super) fn slash_query_action(&mut self, query: String) -> Vec<Effect> {
         self.set_draft(format!("/{query}"))
-    }
-
-    /// [`Event::AutocompleteChoices`]: the app's suggestions for the focused
-    /// option, if they answer the newest keystroke.
-    pub(super) fn slash_autocomplete(&mut self, nonce: &str, choices: &Value) -> Vec<Effect> {
-        let Some(command) = self.state.slash.command.as_mut() else {
-            return vec![];
-        };
-        let Some((_, option, typed)) = command.autocomplete.take_if(|(asked, ..)| asked == nonce)
-        else {
-            return vec![];
-        };
-        command.suggested = choices
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|choice| Suggestion {
-                name: choice
-                    .get("name_localized")
-                    .and_then(Value::as_str)
-                    .unwrap_or(text(choice, "name"))
-                    .to_owned(),
-                detail: String::new(),
-                picture: None,
-                value: choice.get("value").cloned().unwrap_or(Value::Null),
-            })
-            .collect();
-        if command.answered.len() >= ANSWERS_KEPT {
-            command.answered.remove(0);
-        }
-        command
-            .answered
-            .push((option, typed, command.suggested.clone()));
-        vec![]
     }
 
     /// [`Action::PickCommand`]: a command the picker offers, which the
@@ -1019,13 +973,6 @@ impl Application {
         {
             Some(index) => self.send_command(index),
             None => vec![],
-        }
-    }
-
-    /// [`Event::InteractionCreated`]: the id its answer will name.
-    pub(super) fn command_created(&mut self, nonce: &str, id: String) {
-        if let Some(sent) = self.sent_command(nonce) {
-            sent.interaction = Some(id);
         }
     }
 

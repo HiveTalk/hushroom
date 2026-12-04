@@ -110,7 +110,7 @@ pub use threads::{
 use calls::call_sounds;
 use compose::has_markdown;
 use preview::{preview_members, sample_actions};
-use profiles::{dm_profile, keep_board, names_games, same_board};
+use profiles::{dm_profile};
 
 /// How many people the composer suggests for an `@` word, and how many roles
 /// and groups after them.
@@ -2994,11 +2994,6 @@ impl Application {
             }
             Event::InteractionSucceeded(nonce) => self.interaction_answered(&nonce, None, false),
             Event::InteractionSettled(nonce) => self.interaction_answered(&nonce, None, true),
-            // Phase 1 of the bot commands: application/commands.rs.
-            Event::InteractionCreated { .. }
-            | Event::CommandIndex { .. }
-            | Event::CommandIndexChanged { .. }
-            | Event::AutocompleteChoices { .. } => return self.command_event(event),
             Event::Voice(state) => {
                 let sounds = call_sounds(&self.state.voice, &state);
                 // Someone moved the call to another channel, as a bot does
@@ -3066,10 +3061,6 @@ impl Application {
             Event::Video(video) => {
                 self.state.video = video.filter(|video| self.state.shows_room(&video.room));
             }
-            Event::VoiceMessage(playback) => {
-                self.state.voice_message =
-                    playback.filter(|playback| self.state.shows_room(&playback.room));
-            }
             // Do Not Disturb holds back message notifications, as in Discord. A
             // muted room does too: a channel mention still comes through, but a
             // muted DM or thread stays quiet even then.
@@ -3093,13 +3084,6 @@ impl Application {
                     Effect::Notify(self.alert(notification)),
                     Effect::Sound(sound),
                 ];
-            }
-            Event::Typing { room, names } => {
-                if names.is_empty() {
-                    self.state.typing.remove(&room);
-                } else {
-                    self.state.typing.insert(room, names);
-                }
             }
             Event::Timeline { room, messages }
                 if self
@@ -3140,25 +3124,6 @@ impl Application {
                     self.state.notice = Some(message);
                 }
             }
-            Event::Profile { user, result } => return self.show_fetched_profile(user, result),
-            Event::ActivityFeed(entries) => return self.show_activity_feed(entries),
-            Event::ActivityFeedDue => return self.activity_feed_due(),
-            Event::ActivityPeople { room, people } => self.show_activity_people(room, people),
-            Event::KeptProfile { user, profile } => return self.show_kept_profile(user, profile),
-            Event::Wishlist { id, wishlist } => self.wishlist_loaded(&id, wishlist),
-            Event::ProfileBoard { user, widgets } => self.profile_board_named(&user, widgets),
-            Event::ProfileRecent { user, recent } => self.profile_recent_came(&user, recent),
-            Event::BadgeLevels { user, badges } => self.show_badge_levels(&user, badges),
-            Event::ProfileFrame { user, frame } => self.show_profile_frame(&user, &frame),
-            Event::ProfileEffect(effect) => {
-                // The few of the cards seen lately.
-                let profile_effects = &mut self.state.profile_effects;
-                profile_effects.retain(|kept| kept.sku != effect.sku);
-                profile_effects.push(effect);
-                if profile_effects.len() > 8 {
-                    profile_effects.remove(0);
-                }
-            }
             Event::Members { room, members } => {
                 // A list that came stays when a later check finds none came.
                 let listed = members.is_err() && matches!(self.state.members, Some(Ok(_)));
@@ -3187,31 +3152,7 @@ impl Application {
                     self.pending_open = Some(room);
                 }
             }
-            Event::ThreadOpened { room, result } => self.thread_opened(room, result),
             Event::Pins { room, result } => self.pins_came(room, result),
-            Event::GifCategories(result) => self.gif_categories_came(result),
-            Event::Gifs { query, result } => self.gifs_came(query, result),
-            Event::GifSuggestions { query, terms } => self.gif_suggestions_came(query, terms),
-            Event::FavoriteGifs(result) => return self.favorite_gifs_came(result),
-            Event::KeptFavoriteGifs(favorites) => self.kept_favorite_gifs_came(favorites),
-            Event::PlacesUsed(result) => self.state.places_used.came(result),
-            Event::DiscordEmojis(emojis) => {
-                let (known, now) = (&mut self.state.discord_emojis, crate::clock::now_ms());
-                if let Some(favorites) = emojis.favorites {
-                    known.favorites = favorites;
-                }
-                if let Some(used) = emojis.used {
-                    known.frequent = place_search::rank_emojis(used, now);
-                }
-                if let Some(reactions) = emojis.reactions {
-                    known.reactions = place_search::rank_emojis(reactions, now);
-                }
-            }
-            Event::GifPicture { url, picture } => self.gif_picture_came(url, picture),
-            Event::StickerPacks(result) => return self.sticker_packs_came(result),
-            Event::KeptStickerPacks(packs) => return self.kept_sticker_packs_came(packs),
-            Event::StickerPicture { url, picture } => self.sticker_picture_came(url, picture),
-            Event::StickerSent { room, result } => self.sticker_sent(room, result),
             Event::Reactors {
                 item,
                 key,
@@ -3220,27 +3161,6 @@ impl Application {
                 result,
                 ..
             } => self.reactors_came(item, key, after, limit, result),
-            Event::Threads {
-                room,
-                query,
-                offset,
-                result,
-                starters,
-            } => return self.threads_came(room, query, offset, result, starters),
-            Event::Posts { room, result } => return self.posts_came(room, result),
-            Event::ThreadStarted { room, result } => return self.thread_started(room, result),
-            Event::ForumPosted { room, result } => return self.forum_posted(room, result),
-            Event::Found {
-                place,
-                query,
-                offset,
-                result,
-            } => self.found(place, query, offset, result),
-            Event::Topic { room, topic } => {
-                if self.state.selected.as_ref() == Some(&room) {
-                    self.state.topic = topic;
-                }
-            }
             Event::GroupChanged(result) => self.group_changed(result),
             Event::InviteMade { room, result } => {
                 let made = result.is_ok();
@@ -3249,161 +3169,17 @@ impl Application {
                     return self.invites_after(&room);
                 }
             }
-            Event::InviteSent { result, .. } => self.invite_sent(result),
-            Event::InviteResolved { code, result } => return self.invite_resolved(code, result),
-            Event::JoinCaptcha { code, page } => return self.join_captcha(code, page),
-            Event::ServerJoined { code, result } => return self.server_joined(code, result),
-            Event::OAuthResolved { query, result } => return self.oauth_resolved(query, result),
-            Event::OAuthAuthorized { query, result } => {
-                return self.oauth_authorized(query, result);
-            }
-            Event::EventResolved { event, result } => return self.event_resolved(event, result),
-            Event::EventInterestSet {
-                event,
-                interested,
-                result,
-            } => return self.event_interest_set(event, interested, result),
-            Event::GiftResolved { code, result } => return self.gift_resolved(code, result),
-            Event::GiftRedeemed { code, result } => return self.gift_redeemed(code, result),
-            Event::ChannelLoaded { room, result } => self.channel_settings_loaded(&room, result),
             Event::ChannelSaved(result) => {
                 if !self.channel_settings_saved(&result) {
                     self.channel_saved(result);
                 }
             }
-            Event::OverwritesChanged { room, result } => self.overwrites_changed(room, result),
-            Event::OverwriteNames { room, members } => self.overwrite_names(room, members),
             Event::Left { place, result } => self.left(place, result),
-            Event::ServerDeleted { server, result } => self.server_deleted(server, result),
-            Event::ServerTransferred { server, result } => self.server_transferred(server, result),
-            Event::ServerPincodeSent { server, result } => self.server_pincode_sent(server, result),
-            Event::OwnProfile { server, result } => return self.own_profile_loaded(server, result),
-            Event::ProfilePicture { kind, path, result } => {
-                self.profile_picture_read(kind, path, result);
-            }
             Event::ProfileSaved { server, result } => return self.profile_saved(server, result),
             // The harness has no backup-import surface; the desktop store toasts it.
             Event::BackupImported { .. } => {}
             // Likewise for an export: the desktop store says where it went.
             Event::BackupExported { .. } => {}
-            Event::MfaRequired { id, methods } => return self.mfa_required(id, methods),
-            Event::MfaFinished { id, result } => return self.mfa_finished(id, result),
-            Event::MfaTexted { id, result } => self.mfa_texted(id, result),
-            Event::ServerSettingsLoaded {
-                server,
-                section,
-                result,
-            } => self.server_settings_loaded(server, section, result),
-            Event::ServerPicture { kind, path, result } => {
-                self.server_picture_read(kind, path, result);
-            }
-            Event::ServerSettingsChanged { server, settings } => {
-                self.server_settings_changed(server, *settings);
-            }
-            Event::ServerSettingsSaved { server, result } => {
-                self.server_settings_saved(server, result);
-            }
-            Event::ServerRoleChanged { server, role } => {
-                self.server_role_changed(server, Some(*role), None);
-            }
-            Event::ServerRoleDeleted { server, role } => {
-                self.server_role_changed(server, None, Some(role));
-            }
-            Event::BansLoaded {
-                server,
-                searched,
-                result,
-            } => self.bans_loaded(server, searched, result),
-            Event::Unbanned {
-                server,
-                user,
-                result,
-            } => self.unbanned(server, user, result),
-            Event::AuditLogLoaded {
-                server,
-                query,
-                result,
-            } => self.audit_log_loaded(server, query, result),
-            Event::MembersFound {
-                server,
-                query,
-                result,
-            } => return self.members_found(server, query, result),
-            Event::MembersIndexing { server, query } => self.members_indexing(server, query),
-            Event::InvitesLoaded { server, result } => self.invites_loaded(server, result),
-            Event::InviteRevoked {
-                server,
-                code,
-                result,
-            } => self.invite_revoked(server, code, result),
-            Event::ServerPaused { server, result } => self.server_paused(server, result),
-            Event::ServerPreview { server, result } => self.show_server_preview(server, result),
-            Event::TagServer { server, result } => self.show_tag_server(server, result),
-            Event::EmojisChanged {
-                server,
-                upload,
-                result,
-                emojis,
-            } => self.emojis_changed(server, upload, result, emojis),
-            Event::StickersChanged {
-                server,
-                form,
-                result,
-                stickers,
-            } => self.stickers_changed(server, form, result, stickers),
-            Event::ServerStickers { server, stickers } => self.server_stickers(server, stickers),
-            Event::ServerBan {
-                server,
-                ban,
-                banned,
-            } => self.server_ban(server, *ban, banned),
-            Event::RoleHolders {
-                server,
-                role,
-                result,
-                count,
-            } => self.role_holders(server, role, result, count),
-            Event::RoleCandidates {
-                server,
-                query,
-                members,
-            } => {
-                if !self.overwrite_candidates(&server, &query, &members) {
-                    self.role_candidates(server, query, members);
-                }
-            }
-            Event::FriendAdded(outcome) => {
-                if let Some(dialog) = &mut self.state.add_friend {
-                    dialog.sending = false;
-                    dialog.outcome = Some(outcome);
-                }
-            }
-            Event::DiscordUnlinked => return self.forget_discord(),
-            Event::Note { user, result } => {
-                if let Ok(note) = &result {
-                    for view in [&mut self.state.profile, &mut self.state.panel_profile]
-                        .into_iter()
-                        .flatten()
-                        .filter(|view| view.profile.id == user)
-                    {
-                        view.profile.note.clone_from(note);
-                    }
-                }
-                if let Some(dialog) = self
-                    .state
-                    .person_dialog
-                    .as_mut()
-                    .filter(|dialog| dialog.user == user && dialog.ask == PersonAsk::Note)
-                {
-                    match result {
-                        Ok(note) => dialog.text = Some(note),
-                        Err(error) => {
-                            dialog.text = Some(String::new());
-                            dialog.error = Some(format!("Couldn't load your note: {error}"));
-                        }
-                    }
-                }
-            }
             Event::PersonSaved(result) => {
                 if let Some(dialog) = &mut self.state.person_dialog {
                     match result {
@@ -3419,51 +3195,6 @@ impl Application {
                     }
                 }
             }
-            Event::CustomStatusSet(Ok(())) => {
-                self.state.status_editor = None;
-            }
-            Event::StatusSet(result) => {
-                if let Err(error) = result {
-                    self.state.notice = Some(format!("Couldn't change your status: {error}"));
-                }
-            }
-            Event::SoundboardVolumeSet(Err(error)) => {
-                self.state.notice = Some(format!("Couldn't change the soundboard volume: {error}"));
-            }
-            Event::JoinSoundSet(Err(error)) => {
-                self.state.notice = Some(format!("Couldn't change your entrance sound: {error}"));
-            }
-            Event::SoundboardVolumeSet(Ok(())) | Event::JoinSoundSet(Ok(())) => {}
-            Event::SoundCatalog(result) => match result {
-                Ok(groups) => {
-                    // The sounds' custom emoji, for the chooser.
-                    let pictures = groups
-                        .iter()
-                        .flat_map(|group| &group.sounds)
-                        .filter_map(|sound| sound.picture.clone())
-                        .collect();
-                    self.state.sound_catalog = Some(groups);
-                    return self.load_pictures(pictures);
-                }
-                Err(error) => {
-                    self.state.notice =
-                        Some(format!("Couldn't list the soundboard's sounds: {error}"));
-                }
-            },
-            Event::ShowGameSet(result) => {
-                if let Err(error) = result {
-                    self.state.discord_show_game = !self.state.discord_show_game;
-                    self.state.notice = Some(format!(
-                        "Couldn't change sharing the game you play: {error}"
-                    ));
-                }
-            }
-            Event::CustomStatusSet(Err(error)) => {
-                if let Some(editor) = &mut self.state.status_editor {
-                    editor.saving = false;
-                    editor.error = Some(error);
-                }
-            }
             Event::DmStarted(Err(error)) => {
                 if let Some(new_dm) = &mut self.state.new_dm {
                     new_dm.starting = false;
@@ -3472,45 +3203,6 @@ impl Application {
                     self.pending_call = false;
                     self.pending_message = None;
                     self.state.notice = Some(error);
-                }
-            }
-            Event::RoleMembers {
-                room,
-                role,
-                name,
-                color,
-                members,
-            } => {
-                if self.state.selected.as_ref() == Some(&room)
-                    && let Some(view) = self.state.role.as_mut().filter(|view| view.id == role)
-                {
-                    view.name = name;
-                    view.color = color;
-                    view.members = Some(members);
-                }
-            }
-            Event::MentionGroups { room, groups } => {
-                if self.state.selected.as_ref() == Some(&room) {
-                    self.state.mention_groups = groups;
-                }
-            }
-            Event::MemberMatches {
-                room,
-                query,
-                members,
-            } => {
-                self.select_member_matches(&room, &query, &members);
-                if self.state.selected.as_ref() == Some(&room) {
-                    for member in members {
-                        if !self
-                            .state
-                            .found_members
-                            .iter()
-                            .any(|known| known.id == member.id)
-                        {
-                            self.state.found_members.push(member);
-                        }
-                    }
                 }
             }
             Event::HistoryLoaded {
@@ -3572,14 +3264,6 @@ impl Application {
             }
             Event::Forwarded { room, result } => self.forwarded(room, result),
             Event::PollPosted { room, result } => self.poll_posted(room, result),
-            Event::Draft { room, body } => {
-                // Text typed since opening the room wins over the saved draft.
-                if self.state.drafts.get(&room).is_none_or(String::is_empty)
-                    && !self.state.compose.contains_key(&room)
-                {
-                    self.state.drafts.insert(room, body);
-                }
-            }
             Event::Saved { room, name, result } => {
                 if self.state.selected.as_ref() == Some(&room) {
                     self.state.notice = Some(match result {
@@ -3593,13 +3277,6 @@ impl Application {
                 Ok(picture) => return vec![Effect::CopyPicture(picture)],
                 Err(error) => self.state.notice = Some(error.into()),
             },
-            Event::Trust { trusted, error } => {
-                self.state.busy = false;
-                self.state.trusted = trusted;
-                self.state.notice = error.map(str::to_owned).or_else(|| {
-                    (!trusted).then(|| "This device is still unverified. Verify it in another client or enter your recovery key.".into())
-                });
-            }
             Event::Sync(online) => self.state.online = online,
             Event::Error(error) => {
                 self.state.busy = false;

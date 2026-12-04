@@ -16,8 +16,6 @@ use crate::{
 pub const ROLE_NAME_LIMIT: usize = 100;
 /// The most members Add Members gives a role at once.
 pub const ADD_MEMBERS_LIMIT: usize = 30;
-/// The largest role icon Discord takes, in bytes.
-pub const ROLE_ICON_LIMIT: usize = 256 * 1024;
 /// Discord's default role colour, which it saves as none.
 pub const DEFAULT_ROLE_COLOR: u32 = 0x99aab5;
 /// The colours Discord offers a role, a bright row then a dark one.
@@ -93,23 +91,6 @@ pub struct AddMembers {
 }
 
 impl RoleDraft {
-    pub(super) fn new(role: &RoleDetail, tab: RoleTab) -> Self {
-        Self {
-            id: role.id.clone(),
-            tab,
-            name: role.name.clone(),
-            color: role.color,
-            secondary_color: role.secondary_color,
-            tertiary_color: role.tertiary_color,
-            hoist: role.hoist,
-            mentionable: role.mentionable,
-            permissions: role.permissions,
-            icon: PictureEdit::Keep,
-            emoji: role.unicode_emoji.clone(),
-            members: None,
-            member_search: String::new(),
-        }
-    }
 
     /// The role as saving it would send it, or none when nothing changed.
     fn change(&self, role: &RoleDetail) -> Option<RoleChange> {
@@ -144,72 +125,9 @@ impl RoleDraft {
         })
     }
 
-    /// Takes what changed elsewhere in `now`, against `was`, where the
-    /// draft kept what `was` had.
-    fn follow(&mut self, was: &RoleDetail, now: &RoleDetail) {
-        fn take<T: PartialEq + Clone>(draft: &mut T, was: &T, now: &T) {
-            if draft == was {
-                draft.clone_from(now);
-            }
-        }
-        take(&mut self.name, &was.name, &now.name);
-        take(&mut self.color, &was.color, &now.color);
-        take(
-            &mut self.secondary_color,
-            &was.secondary_color,
-            &now.secondary_color,
-        );
-        take(
-            &mut self.tertiary_color,
-            &was.tertiary_color,
-            &now.tertiary_color,
-        );
-        take(&mut self.hoist, &was.hoist, &now.hoist);
-        take(&mut self.mentionable, &was.mentionable, &now.mentionable);
-        take(&mut self.permissions, &was.permissions, &now.permissions);
-        // A picture chosen takes the emoji's place, whatever came since.
-        if !matches!(self.icon, PictureEdit::New(_)) {
-            take(&mut self.emoji, &was.unicode_emoji, &now.unicode_emoji);
-        }
-    }
 }
 
 impl RolesPage {
-    pub(super) fn new(original: ServerRoles) -> Self {
-        let order = order(&original.roles);
-        let open = original
-            .open
-            .as_deref()
-            .and_then(|id| original.roles.iter().find(|role| role.id == id))
-            .map(|role| RoleDraft::new(role, RoleTab::Display));
-        Self {
-            original,
-            order,
-            open,
-            search: String::new(),
-            permission_search: String::new(),
-            confirm: None,
-            adding: None,
-        }
-    }
-
-    /// The page as Discord now has it, keeping what `was` showed: its
-    /// searches, and the role it had open, on its tab, unless Discord's
-    /// answer opens another.
-    pub(super) fn carry(mut self, was: RolesPage) -> Self {
-        self.search = was.search;
-        self.permission_search = was.permission_search;
-        if self.open.is_none()
-            && let Some(open) = was.open
-            && let Some(role) = self.role(&open.id)
-        {
-            let mut draft = RoleDraft::new(role, open.tab);
-            draft.members = open.members;
-            draft.member_search = open.member_search;
-            self.open = Some(draft);
-        }
-        self
-    }
 
     /// A role by id.
     pub fn role(&self, id: &str) -> Option<&RoleDetail> {
@@ -306,56 +224,6 @@ impl RolesPage {
         }
     }
 
-    /// Takes a role made or changed elsewhere.
-    pub(super) fn follow(&mut self, mut role: RoleDetail) {
-        let at = self
-            .original
-            .roles
-            .iter()
-            .position(|known| known.id == role.id);
-        if let Some(at) = at {
-            role.members = self.original.roles[at].members;
-        }
-        let was = at.map(|at| self.original.roles[at].clone());
-        let ordered = self.order == order(&self.original.roles);
-        match at {
-            Some(at) => self.original.roles[at] = role.clone(),
-            None => self.original.roles.push(role.clone()),
-        }
-        sort(&mut self.original.roles);
-        if ordered {
-            self.order = order(&self.original.roles);
-        } else if !self.order.contains(&role.id) && !self.is_everyone(&role.id) {
-            // A new role goes where Discord put it, among the draft's.
-            let at = self
-                .order
-                .iter()
-                .position(|id| {
-                    self.role(id)
-                        .is_some_and(|known| known.position < role.position)
-                })
-                .unwrap_or(self.order.len());
-            self.order.insert(at, role.id.clone());
-        }
-        if let (Some(draft), Some(was)) = (self.open.as_mut(), was)
-            && draft.id == role.id
-        {
-            draft.follow(&was, &role);
-        }
-    }
-
-    /// Drops a role deleted elsewhere, and closes it if it was open.
-    pub(super) fn forget(&mut self, role: &str) {
-        self.original.roles.retain(|known| known.id != role);
-        self.order.retain(|id| id != role);
-        if self.open.as_ref().is_some_and(|draft| draft.id == role) {
-            self.open = None;
-        }
-        if matches!(&self.confirm, Some(RoleConfirm::Delete(id)) if id == role) {
-            self.confirm = None;
-        }
-    }
-
     /// The name Discord gives a copy of a role: " copy" added until no
     /// role has it.
     pub fn copy_name(&self, name: &str) -> String {
@@ -396,12 +264,6 @@ fn order(roles: &[RoleDetail]) -> Vec<String> {
     let mut ids: Vec<String> = roles.iter().map(|role| role.id.clone()).collect();
     ids.pop();
     ids
-}
-
-/// Highest first, @everyone, at 0, last; ties by id, as Discord's client
-/// breaks them.
-fn sort(roles: &mut [RoleDetail]) {
-    roles.sort_by(|a, b| b.position.cmp(&a.position).then_with(|| a.id.cmp(&b.id)));
 }
 
 /// What a role's locks are, as Discord's client works them out for this
@@ -471,47 +333,6 @@ impl RoleRules {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn role(id: &str, position: i64) -> RoleDetail {
-        RoleDetail {
-            id: id.into(),
-            name: format!("Role {id}"),
-            position,
-            ..Default::default()
-        }
-    }
-
-    fn page() -> RolesPage {
-        RolesPage::new(ServerRoles {
-            roles: vec![role("3", 3), role("2", 2), role("1", 1), role("0", 0)],
-            ..Default::default()
-        })
-    }
-
-    #[test]
-    fn a_change_elsewhere_reaches_what_the_draft_kept() {
-        let mut page = page();
-        page.open = Some(RoleDraft::new(page.role("2").unwrap(), RoleTab::Display));
-        page.open.as_mut().unwrap().name = "Mine".into();
-        let mut changed = role("2", 2);
-        changed.name = "Theirs".into();
-        changed.hoist = true;
-        page.follow(changed);
-        let draft = page.open.as_ref().unwrap();
-        assert_eq!((draft.name.as_str(), draft.hoist), ("Mine", true));
-        page.follow(role("4", 4));
-        assert_eq!(page.order, ["4", "3", "2", "1"]);
-        page.forget("2");
-        assert!(page.open.is_none());
-        assert_eq!(page.order, ["4", "3", "1"]);
-    }
-
-    #[test]
-    fn a_copy_is_named_until_no_role_has_its_name() {
-        let mut page = page();
-        page.original.roles[0].name = "Role 2 copy".into();
-        assert_eq!(page.copy_name("Role 2"), "Role 2 copy copy");
-    }
 
     #[test]
     fn locks_follow_this_accounts_highest_role() {

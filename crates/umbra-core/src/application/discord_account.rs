@@ -180,28 +180,4 @@ impl Application {
         vec![Effect::Backend(Command::Discord(command))]
     }
 
-    /// Forgets the Discord account after it was unlinked.
-    pub(super) fn forget_discord(&mut self) -> Vec<Effect> {
-        self.state.discord_linked = false;
-        self.state.discord_online = false;
-        self.state.discord_user = None;
-        self.state.discord_friends = Arc::default();
-        self.state.discord_blocked.clear();
-        self.state.discord_ignored = Arc::default();
-        self.forget_activity_feed();
-        self.state.person_dialog = None;
-        self.state.server_settings = None;
-        self.state.channel_settings = None;
-        self.state.browse = None;
-        self.state.mfa.clear();
-        self.state.friends.clear();
-        self.state.friend_requests.clear();
-        self.state.custom_status = None;
-        self.state.discord_show_game = false;
-        self.state.discord_playing = None;
-        self.state.discord_activities = Default::default();
-        self.state.join_sounds.clear();
-        self.state.sound_catalog = None;
-        self.show_lists()
-    }
 }

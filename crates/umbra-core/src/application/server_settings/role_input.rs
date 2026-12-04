@@ -3,7 +3,6 @@
 //! once, making, copying and deleting roles and giving them to members.
 
 use super::*;
-use crate::chat::{RoleDetail, RoleMember};
 
 /// Something done on Roles.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,93 +58,4 @@ impl Application {
         }
     }
 
-    /// The members holding a role, as Discord sent them, and how many hold
-    /// it, once a change to them makes it differ.
-    pub(crate) fn role_holders(
-        &mut self,
-        server: String,
-        role: String,
-        result: Result<Vec<RoleMember>, String>,
-        count: Option<u64>,
-    ) {
-        let Some(Page::Roles(page)) = self
-            .state
-            .server_settings
-            .as_mut()
-            .filter(|settings| settings.server == server)
-            .and_then(|settings| settings.page.as_mut())
-        else {
-            return;
-        };
-        if let Some(count) = count
-            && let Some(known) = page
-                .original
-                .roles
-                .iter_mut()
-                .find(|known| known.id == role)
-        {
-            known.members = count;
-        }
-        if let Some(draft) = page.open.as_mut().filter(|draft| draft.id == role) {
-            draft.members = Some(result);
-        }
-    }
-
-    /// Members Add Members found for its search, without those who hold
-    /// the role already.
-    pub(crate) fn role_candidates(
-        &mut self,
-        server: String,
-        query: String,
-        found: Vec<RoleMember>,
-    ) {
-        let Some(Page::Roles(page)) = self
-            .state
-            .server_settings
-            .as_mut()
-            .filter(|settings| settings.server == server)
-            .and_then(|settings| settings.page.as_mut())
-        else {
-            return;
-        };
-        let holding: Vec<String> = match &page.open {
-            Some(RoleDraft {
-                members: Some(Ok(members)),
-                ..
-            }) => members.iter().map(|member| member.id.clone()).collect(),
-            _ => vec![],
-        };
-        if let Some(adding) = page.adding.as_mut().filter(|adding| adding.query == query) {
-            adding.found = found
-                .into_iter()
-                .filter(|member| !holding.contains(&member.id))
-                .collect();
-        }
-    }
-
-    /// A role made, changed or deleted elsewhere, or by this account,
-    /// reaching an open Roles, even while Discord takes a change: one that
-    /// fails leaves the page as Discord now has it.
-    pub(crate) fn server_role_changed(
-        &mut self,
-        server: String,
-        role: Option<RoleDetail>,
-        gone: Option<String>,
-    ) {
-        let Some(Page::Roles(page)) = self
-            .state
-            .server_settings
-            .as_mut()
-            .filter(|settings| settings.server == server)
-            .and_then(|settings| settings.page.as_mut())
-        else {
-            return;
-        };
-        if let Some(role) = role {
-            page.follow(role);
-        }
-        if let Some(gone) = gone {
-            page.forget(&gone);
-        }
-    }
 }
