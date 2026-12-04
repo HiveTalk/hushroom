@@ -273,7 +273,8 @@ pub struct AppState {
     pub nav_walking: bool,
     pub account: Option<String>,
     #[cfg(feature = "cordn")]
-    pub cordn: Option<chat::CordnSnapshot>,
+    /// Shared, not copied: a view that wants all of it clones the `Arc`.
+    pub cordn: Option<Arc<chat::CordnSnapshot>>,
     /// The account's secret key while the person has asked to see it, and
     /// at no other time. It is kept out of the snapshot above, which is
     /// replaced and copied on every update.
@@ -2304,7 +2305,7 @@ impl Application {
                         chat::CordnCommand::FetchPictures { urls: vec![url] },
                     )));
                 }
-                self.state.cordn = Some(snapshot);
+                self.state.cordn = Some(Arc::new(snapshot));
                 return effects;
             }
             #[cfg(feature = "cordn")]

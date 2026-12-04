@@ -1160,7 +1160,7 @@ fn peer_avatar_url_resolves_across_member_account_messages_contacts_and_dm() {
         detail: String::new(),
         discord: false,
     });
-    app.state.cordn = Some(snap);
+    app.state.cordn = Some(std::sync::Arc::new(snap));
 
     let (url, is_own) = UmbraStore::resolve_peer_avatar_url(
         &app.state,
@@ -1172,7 +1172,7 @@ fn peer_avatar_url_resolves_across_member_account_messages_contacts_and_dm() {
     assert!(is_own);
 
     // Clear own_picture -> own account must NOT pick up DM room's remote avatar.
-    app.state.cordn.as_mut().unwrap().own_picture = None;
+    std::sync::Arc::make_mut(app.state.cordn.as_mut().unwrap()).own_picture = None;
     let (url, is_own) = UmbraStore::resolve_peer_avatar_url(
         &app.state,
         "npub1own",

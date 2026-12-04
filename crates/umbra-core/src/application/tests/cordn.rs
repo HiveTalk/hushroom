@@ -1231,11 +1231,11 @@ fn cordn_categories_preserve_folder_position_order_and_empty_folders() {
         boosts: None,
         events: vec![],
     }));
-    app.state.cordn = Some(crate::cordn_chat::CordnSnapshot {
+    app.state.cordn = Some(Arc::new(crate::cordn_chat::CordnSnapshot {
         pubkey_hex: "dev1".into(),
         folders,
         ..Default::default()
-    });
+    }));
 
     let cats = app.categories(&srv_id);
     assert_eq!(cats.len(), 2);
@@ -1331,13 +1331,13 @@ fn nip46_start_folder_mark_read_and_dismiss_answered_work() {
             events: vec![],
         }],
     }));
-    app.state.cordn = Some(crate::cordn_chat::CordnSnapshot {
+    app.state.cordn = Some(Arc::new(crate::cordn_chat::CordnSnapshot {
         pubkey_hex: "self".into(),
         folders: folder_doc,
         is_remote_signer: true,
         answered_join_requests: 3,
         ..Default::default()
-    });
+    }));
 
     assert_eq!(app.unread_in_category(&cat_id), vec![r1.clone()]);
     assert!(app.menu_choices(&cat_id).contains(&MenuChoice::MarkRead));
