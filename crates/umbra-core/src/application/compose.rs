@@ -117,7 +117,7 @@ impl Application {
         let Some(edit) = self.state.edit.clone() else {
             return vec![];
         };
-        if self.state.sending.is_some() || !self.state.can_write_in(&edit.room) {
+        if self.state.sending.contains(&edit.room) || !self.state.can_write_in(&edit.room) {
             return vec![];
         }
         if edit.text.trim() == edit.original.trim() {
@@ -146,7 +146,7 @@ impl Application {
             self.state.edit = None;
             return vec![];
         }
-        self.state.sending = Some(edit.room.clone());
+        self.state.sending.insert(edit.room.clone());
         self.state.notice = None;
         self.state.mention_query = None;
         vec![Effect::Backend(Command::Edit {
@@ -287,10 +287,10 @@ impl Application {
             self.state.compose.remove(&id);
             return vec![];
         }
-        self.state.sending = Some(id.clone());
+        self.state.sending.insert(id.clone());
         self.state.notice = None;
         self.state.mention_query = None;
-        self.sent_draft = Some(draft);
+        self.sent_draft.insert(id.clone(), draft);
         let files: Vec<chat::OutgoingFile> = self
             .state
             .staged
@@ -303,7 +303,8 @@ impl Application {
                 shrink_inline: file.shrink_inline,
             })
             .collect();
-        self.sent_files = files.iter().map(|file| file.path.clone()).collect();
+        self.sent_files
+            .insert(id.clone(), files.iter().map(|file| file.path.clone()).collect());
         // A message goes after the newest, which show again for it.
         let mut effects = if self.state.selected.as_ref() == Some(&id) {
             self.jump_to_present()

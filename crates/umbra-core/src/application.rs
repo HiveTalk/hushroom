@@ -386,7 +386,9 @@ pub struct AppState {
     /// The newest message was read since the "New" divider was placed, so
     /// the bar that jumps back to it is gone.
     pub caught_up: bool,
-    pub sending: Option<String>,
+    /// The rooms with a message or an edit on its way. Each waits on its
+    /// own coordinator, so one that is slow holds up only its own room.
+    pub sending: HashSet<String>,
     /// The selected room's message the user is asked to confirm deleting.
     pub confirm_delete: Option<String>,
     /// The message whose poll the user is asked to confirm closing now.
@@ -845,7 +847,10 @@ impl AppState {
     /// Text, or files to go with it.
     pub fn can_send(&self) -> bool {
         self.can_write()
-            && self.sending.is_none()
+            && !self
+                .selected
+                .as_ref()
+                .is_some_and(|room| self.sending.contains(room))
             && (!self.draft().trim().is_empty() || !self.staged().is_empty())
     }
 
@@ -1361,9 +1366,9 @@ pub struct Application {
     starting_dm: bool,
     /// The composer text of the message being sent, which `Event::SendResult` clears
     /// once sent; the backend has it with its mentions in the network's form.
-    sent_draft: Option<String>,
+    sent_draft: HashMap<String, String>,
     /// The files sent with it, which leave the composer once sent.
-    sent_files: Vec<PathBuf>,
+    sent_files: HashMap<String, Vec<PathBuf>>,
     /// The message [`Action::Jump`] or [`Action::JumpToUnread`] brings into
     /// view once the timeline has it.
     seeking: Option<Seeking>,
@@ -2226,11 +2231,9 @@ impl Application {
                 }
             }
             Event::SendResult { room, body, result } => {
-                if self.state.sending.as_ref() == Some(&room) {
-                    self.state.sending = None;
-                }
-                let sent = self.sent_draft.take().unwrap_or(body);
-                let files = std::mem::take(&mut self.sent_files);
+                self.state.sending.remove(&room);
+                let sent = self.sent_draft.remove(&room).unwrap_or(body);
+                let files = self.sent_files.remove(&room).unwrap_or_default();
                 match result {
                     Ok(()) => {
                         if self.state.drafts.get(&room) == Some(&sent) {
@@ -2248,9 +2251,7 @@ impl Application {
                 }
             }
             Event::EditResult { room, item, result } => {
-                if self.state.sending.as_ref() == Some(&room) {
-                    self.state.sending = None;
-                }
+                self.state.sending.remove(&room);
                 match result {
                     Ok(()) => {
                         if self

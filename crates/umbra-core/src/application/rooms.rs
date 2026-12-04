@@ -76,7 +76,7 @@ impl AppState {
             .staged
             .get(room)
             .is_some_and(|staged| !staged.is_empty());
-        self.can_write_in(room) && self.sending.is_none() && (!draft.trim().is_empty() || staged)
+        self.can_write_in(room) && !self.sending.contains(room) && (!draft.trim().is_empty() || staged)
     }
 
     /// What the menu of a listed server or conversation offers, in order;

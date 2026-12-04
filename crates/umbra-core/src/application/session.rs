@@ -4,7 +4,7 @@ use super::*;
 
 impl Application {
     pub(super) fn logout(&mut self) -> Vec<Effect> {
-        if self.state.busy || self.state.sending.is_some() {
+        if self.state.busy || !self.state.sending.is_empty() {
             return vec![];
         }
         if self.state.preview {
@@ -31,9 +31,7 @@ impl Application {
                 return;
             }
             Command::Send { room, .. } | Command::Edit { room, .. } => {
-                if self.state.sending.as_ref() == Some(room) {
-                    self.state.sending = None;
-                }
+                self.state.sending.remove(room);
             }
             Command::Earlier(room) => {
                 if self.state.selected.as_ref() == Some(room) {
@@ -55,7 +53,7 @@ impl Application {
         let was_busy = self.state.busy;
         self.state.busy = false;
         self.state.online = false;
-        self.state.sending = None;
+        self.state.sending.clear();
         self.state.loading_history = false;
         if self.state.account.is_some() && (self.state.notice.is_none() || was_busy) {
             self.state.notice = Some(STOPPED.into());

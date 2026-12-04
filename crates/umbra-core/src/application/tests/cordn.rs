@@ -472,7 +472,7 @@ fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
         &alice_backend,
         &mut alice_events,
         |a| {
-            a.state.sending.is_none()
+            a.state.sending.is_empty()
                 && a.state.messages.iter().any(|m| {
                     m.body == "Hello Bob" && m.delivery == crate::chat::Delivery::Sent
                 })

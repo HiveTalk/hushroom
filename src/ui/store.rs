@@ -1167,7 +1167,13 @@ impl UmbraStore {
         let is_send = matches!(action, Action::Send);
         let effects = self.app.dispatch(action);
         self.run_effects(effects, cx);
-        if is_send && (self.app.state.sending.is_some() || self.app.state.draft().is_empty()) {
+        let started = self
+            .app
+            .state
+            .selected
+            .as_ref()
+            .is_some_and(|room| self.app.state.sending.contains(room));
+        if is_send && (started || self.app.state.draft().is_empty()) {
             self.composer_input.update(cx, |s, cx| {
                 s.set_content("", cx);
                 s.visual_row_count = 1;

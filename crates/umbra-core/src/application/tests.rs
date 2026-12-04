@@ -478,7 +478,7 @@ fn failed_sends_keep_the_draft_and_newer_drafts_survive_confirmation() {
         result: Ok(()),
     });
     assert_eq!(app.state.draft(), "Next message");
-    assert!(app.state.sending.is_none());
+    assert!(app.state.sending.is_empty());
     app.dispatch(Action::Navigate(Navigation::Server("friends".into())));
     app.dispatch(Action::SetDraft("Other room draft".into()));
     app.apply(Event::SendResult {
@@ -487,6 +487,45 @@ fn failed_sends_keep_the_draft_and_newer_drafts_survive_confirmation() {
         result: Ok(()),
     });
     assert_eq!(app.state.draft(), "Other room draft");
+}
+
+#[test]
+fn a_send_in_one_room_leaves_the_others_free() {
+    let mut app = connected();
+    app.dispatch(Action::SetDraft("To the DM".into()));
+    send_command(app.dispatch(Action::Send));
+    app.dispatch(Action::Navigate(Navigation::Server("friends".into())));
+    let other = app.state.selected.clone().expect("a channel opens");
+    app.apply(Event::Timeline {
+        room: other,
+        messages: timeline(vec![]),
+    });
+    app.dispatch(Action::SetDraft("To the room".into()));
+    assert!(app.state.can_send(), "each room waits on its own send");
+    let Command::Send { room, .. } = send_command(app.dispatch(Action::Send)) else {
+        unreachable!()
+    };
+    assert_ne!(room, "dm");
+    assert!(app.dispatch(Action::Send).is_empty(), "one send at a time in a room");
+    assert_eq!(app.state.sending.len(), 2);
+    app.apply(Event::SendResult {
+        room: room.clone(),
+        body: "To the room".into(),
+        result: Ok(()),
+    });
+    assert_eq!(app.state.draft(), "");
+    assert!(app.state.sending.contains("dm"));
+    app.apply(Event::SendResult {
+        room: "dm".into(),
+        body: "To the DM".into(),
+        result: Err("offline".to_string()),
+    });
+    assert!(app.state.sending.is_empty());
+    assert_eq!(
+        app.state.drafts.get("dm").map(String::as_str),
+        Some("To the DM"),
+        "a failed send keeps its own room's draft"
+    );
 }
 
 #[test]
@@ -913,7 +952,7 @@ fn stopped_transport_unblocks_retry_and_failed_logout_keeps_session() {
     app.dispatch(Action::SetDraft("Retry me".into()));
     let first = send_command(app.dispatch(Action::Send));
     app.backend_failed(&first);
-    assert!(app.state.sending.is_none());
+    assert!(app.state.sending.is_empty());
     assert_eq!(app.state.draft(), "Retry me");
     let retry = send_command(app.dispatch(Action::Send));
     app.backend_failed(&retry);
