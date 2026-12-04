@@ -57,7 +57,7 @@ pub struct Participant {
     pub video: Option<crate::picture::Feed>,
     /// Their shared screen/window video feed, while streaming.
     pub stream_video: Option<crate::picture::Feed>,
-    /// The address of their avatar; see [`crate::chat::DiscordCommand::Pictures`].
+    /// The address of their avatar; see [`crate::chat::Command::Pictures`].
     pub avatar: Option<String>,
 }
 

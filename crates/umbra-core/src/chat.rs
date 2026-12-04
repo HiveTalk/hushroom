@@ -95,7 +95,7 @@ pub struct ChatRoom {
     /// A Discord DM call here is ringing this account.
     pub incoming: bool,
     /// The address of a Discord DM's picture: the other person's avatar or
-    /// the group's icon. See [`DiscordCommand::Pictures`].
+    /// the group's icon. See [`Command::Pictures`].
     pub avatar: Option<String>,
     /// The address of the decoration the other person in a one-to-one DM
     /// wears around their avatar, their nameplate, and how they draw their
@@ -245,7 +245,7 @@ pub struct FriendRequest {
     /// Their Discord user id.
     pub id: String,
     pub name: String,
-    /// The address of their avatar; see [`DiscordCommand::Pictures`].
+    /// The address of their avatar; see [`Command::Pictures`].
     pub avatar: Option<String>,
     /// Sent to this account, rather than by it.
     pub incoming: bool,
@@ -261,7 +261,7 @@ pub struct Blocked {
     pub name: String,
     /// Their username, such as `ann`, when their name is a display name.
     pub username: Option<String>,
-    /// The address of their avatar; see [`DiscordCommand::Pictures`].
+    /// The address of their avatar; see [`Command::Pictures`].
     pub avatar: Option<String>,
 }
 
@@ -273,7 +273,7 @@ pub struct Friend {
     /// The nickname this account gave them, else their name.
     pub name: String,
     pub nickname: Option<String>,
-    /// The address of their avatar; see [`DiscordCommand::Pictures`].
+    /// The address of their avatar; see [`Command::Pictures`].
     pub avatar: Option<String>,
     /// Whether they're around, when Discord says, and their custom status or
     /// what they're doing.
@@ -480,7 +480,7 @@ fn sync_with<T, I>(
 pub struct VoicePerson {
     pub id: String,
     pub name: String,
-    /// The address of their avatar; see [`DiscordCommand::Pictures`].
+    /// The address of their avatar; see [`Command::Pictures`].
     pub avatar: Option<String>,
     /// Muted or deafened, by themselves or by a Discord server.
     pub muted: bool,
@@ -508,7 +508,7 @@ pub struct ChatServer {
     pub muted: bool,
     /// Out of reach in a Discord outage, shown as last known until it's back.
     pub unavailable: bool,
-    /// The address of the server's icon; see [`DiscordCommand::Pictures`].
+    /// The address of the server's icon; see [`Command::Pictures`].
     pub icon: Option<String>,
     /// The tag its members can wear, if it offers one.
     pub tag: Option<ServerTag>,
@@ -721,7 +721,7 @@ pub enum Role {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ServerTag {
     pub text: Arc<str>,
-    /// The address of the badge's picture; see [`DiscordCommand::Pictures`].
+    /// The address of the badge's picture; see [`Command::Pictures`].
     pub badge: Option<Arc<str>>,
     /// The Discord server it's from, by its guild id, whose card it opens;
     /// none when that isn't known.
@@ -732,7 +732,7 @@ pub struct ServerTag {
 /// their row in a member list or their account card, in a palette's colour.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Nameplate {
-    /// The address of its picture; see [`DiscordCommand::Pictures`].
+    /// The address of its picture; see [`Command::Pictures`].
     pub picture: Arc<str>,
     /// The RGB colours its gradient takes from its palette, on a dark theme
     /// and on a light one; none leaves the picture bare.
@@ -774,7 +774,7 @@ impl NameStyle {
 /// when it loops. Times are milliseconds after the card opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EffectLayer {
-    /// The address of its picture; see [`DiscordCommand::Pictures`].
+    /// The address of its picture; see [`Command::Pictures`].
     pub src: String,
     pub x: i32,
     pub y: i32,
@@ -834,7 +834,7 @@ pub struct Profile {
     pub name: String,
     /// Their Discord username or Matrix ID.
     pub handle: String,
-    /// The address of their avatar; see [`DiscordCommand::Pictures`].
+    /// The address of their avatar; see [`Command::Pictures`].
     pub avatar: Option<String>,
     /// The address of the decoration they wear around it.
     pub decoration: Option<Arc<str>>,
@@ -989,7 +989,7 @@ pub struct ProfileConnection {
 pub struct ProfileBadge {
     /// What it says on hover.
     pub description: String,
-    /// The address of its picture; see [`DiscordCommand::Pictures`].
+    /// The address of its picture; see [`Command::Pictures`].
     pub icon: String,
     /// Where a click on it goes, when it goes anywhere.
     pub link: Option<String>,
@@ -1016,7 +1016,7 @@ pub struct ProfileServer {
     /// As in [`ChatServer::id`].
     pub id: String,
     pub name: String,
-    /// The addresses of its icon and banner; see [`DiscordCommand::Pictures`].
+    /// The addresses of its icon and banner; see [`Command::Pictures`].
     pub icon: Option<String>,
     pub banner: Option<String>,
     /// How many members it has, when known, and channels this account sees.
@@ -1032,7 +1032,7 @@ pub struct ProfileFriend {
     /// Their Discord user id.
     pub id: String,
     pub name: String,
-    /// The address of their avatar; see [`DiscordCommand::Pictures`].
+    /// The address of their avatar; see [`Command::Pictures`].
     pub avatar: Option<String>,
 }
 
@@ -1053,7 +1053,7 @@ pub struct ChatMember {
     /// Their Discord username, such as `ann`.
     pub username: Option<String>,
     pub role: Role,
-    /// The address of their avatar; see [`DiscordCommand::Pictures`].
+    /// The address of their avatar; see [`Command::Pictures`].
     pub avatar: Option<String>,
     /// The address of the decoration they wear around it, and their
     /// nameplate, which a member list draws behind their row.
@@ -1096,7 +1096,7 @@ pub struct Contact {
     /// Their Discord or Matrix user id.
     pub id: String,
     pub name: String,
-    /// The address of their avatar; see [`DiscordCommand::Pictures`].
+    /// The address of their avatar; see [`Command::Pictures`].
     pub avatar: Option<String>,
     /// Who they are to this account, such as "Discord friend", or their Matrix id.
     pub detail: String,
@@ -1149,7 +1149,7 @@ pub enum Delivery {
 pub struct Reply {
     pub author: String,
     /// The address of the author's avatar, where the network gives one; see
-    /// [`DiscordCommand::Pictures`].
+    /// [`Command::Pictures`].
     pub avatar: Option<String>,
     pub body: String,
     /// The original message's item, to jump to it; none when it's gone.
@@ -1166,7 +1166,7 @@ pub struct UsedCommand {
     /// which opens their card.
     pub user: String,
     pub sender: String,
-    /// The address of their avatar; see [`DiscordCommand::Pictures`].
+    /// The address of their avatar; see [`Command::Pictures`].
     pub avatar: Option<String>,
     /// Their role colour, where the network gives one.
     pub color: Option<u32>,
@@ -1291,7 +1291,7 @@ pub struct CustomEmoji {
     /// own server's still ones. The emoji picker shows the others greyed, as
     /// Discord's does.
     pub usable: bool,
-    /// The address of its picture; see [`DiscordCommand::Pictures`].
+    /// The address of its picture; see [`Command::Pictures`].
     pub picture: String,
 }
 
@@ -1843,7 +1843,7 @@ pub struct ChatMessage {
     pub sender: String,
     /// Its text hides what's between `||` until clicked, as Discord's does.
     pub spoilers: bool,
-    /// The address of the author's avatar; see [`DiscordCommand::Pictures`].
+    /// The address of the author's avatar; see [`Command::Pictures`].
     pub avatar: Option<String>,
     /// The address of the decoration the author wears around it, and how
     /// they draw their name.
@@ -2095,6 +2095,9 @@ pub enum Command {
     Voice(voice::Command),
     /// For the linked Discord account alone.
     Discord(DiscordCommand),
+    /// Download icons and avatars by address. Each that arrives comes back
+    /// as [`Event::Picture`]; one that fails doesn't.
+    Pictures(Vec<String>),
     #[cfg(feature = "cordn")]
     Cordn(CordnCommand),
     /// Show a room. Every network hears it, so each closes its own open room
@@ -2651,19 +2654,6 @@ pub struct CommandRun {
 /// Commands only the linked Discord account carries out.
 #[derive(Clone)]
 pub enum DiscordCommand {
-    /// Fetches the Activity panel's feed; [`Event::ActivityFeed`] follows,
-    /// and [`Event::ActivityFeedDue`] when it's time to ask again.
-    ActivityFeed,
-    /// Who of these people a channel's Activity panel may show;
-    /// [`Event::ActivityPeople`] follows.
-    ActivityPeople {
-        room: String,
-        users: Vec<Arc<str>>,
-    },
-    /// Downloads these pictures for the disk cache alone, decoding none and
-    /// holding none in memory: what a start prefetches so that the picker's
-    /// first look finds its emoji kept. See [`Pictures::prefetch`].
-    PrefetchPictures(Vec<String>),
     /// Uses a bot's button or select menu, or submits the form it opened,
     /// as the person just did. [`Event::InteractionSucceeded`],
     /// [`Event::InteractionFailed`], [`Event::InteractionModal`] or, with no
@@ -2690,96 +2680,18 @@ pub enum DiscordCommand {
     /// [`Event::AutocompleteChoices`] follows for the newest alone; an
     /// older one, or one the app didn't answer, gets nothing.
     Autocomplete(Box<CommandRun>),
-    /// Hides the ephemeral message `item` in `room`, as Discord's "Dismiss
-    /// message" does: only here, with no request, for good.
-    DismissEphemeral {
-        room: String,
-        item: String,
-    },
-    /// The GIF picker's home: trending terms with a GIF each, and a GIF for
-    /// "Trending GIFs"; [`Event::GifCategories`] follows.
-    GifCategories,
-    /// Fetches ahead the favourite GIFs at these addresses that are cheap to
-    /// keep, videos and small files; a tile makes the others'
-    /// thumbnails when it first shows. The list is the whole set: what's kept
-    /// of a GIF no longer favourited goes.
-    PrefetchFavorites(Vec<String>),
-    /// GIFs for a search, or with `None` those trending; [`Event::Gifs`]
-    /// follows.
-    Gifs(Option<String>),
-    /// Terms to search for instead of one; [`Event::GifSuggestions`] follows.
-    GifSuggestions(String),
-    /// Tell Discord's GIF provider a search for `query` led to the GIF `id`.
-    GifPicked {
-        id: String,
-        query: String,
-    },
-    /// Fetch the account's favourite GIFs; [`Event::FavoriteGifs`] follows,
-    /// after [`Event::DiscordEmojis`], from the same settings.
-    FavoriteGifs,
     /// Fetch which servers and channels the account used, and when, as
     /// Discord's clients count them; [`Event::PlacesUsed`] follows.
     PlacesUsed,
-    /// Keep these as the account's favourite GIFs, in place of the old.
-    SetFavoriteGifs(Vec<FavoriteGif>),
-    /// Keep these as the account's favourite emoji, in place of the old: each
-    /// a custom emoji's id or a Unicode emoji's Discord name.
-    SetFavoriteEmojis(Vec<String>),
-    /// Download a GIF's picture and decode it to fit `width` by `height`;
-    /// [`Event::GifPicture`] follows. A favourite's comes from a thumbnail
-    /// kept on disk, made the first time.
-    GifPicture {
-        url: String,
-        width: u32,
-        height: u32,
-        favorite: bool,
-    },
-    /// Discord's default sticker packs, as its own client offers them;
-    /// [`Event::StickerPacks`] follows, and [`Event::KeptStickerPacks`] first
-    /// when Umbra kept them.
-    StickerPacks,
-    /// Download a sticker's picture and decode it for the picker's tile, a
-    /// Lottie one drawn as it animates; [`Event::StickerPicture`] follows.
-    StickerPicture {
-        url: String,
-    },
-    /// Post sticker `id` in `room` as a message of its own, as Discord's
-    /// client does; the gateway shows it.
-    SendSticker {
-        room: String,
-        id: String,
-    },
-    /// The members of a Discord role in the room's server, as far as they're known;
-    /// [`Event::RoleMembers`] follows.
-    RoleMembers {
-        room: String,
-        role: String,
-    },
     /// Look for the room's members whose names start with `query`, beyond those
     /// listed; they arrive as [`Event::MemberMatches`]. Only Discord servers need it.
     SearchMembers {
         room: String,
         query: String,
     },
-    /// Accept a Discord message request, or ignore it.
-    AnswerRequest {
-        room: String,
-        accept: bool,
-    },
     /// Decline a Discord DM call ringing this account.
     DeclineCall {
         room: String,
-    },
-    /// Send a Discord user a friend request or accept theirs, or with
-    /// `add` false, ignore theirs or cancel this account's.
-    Friend {
-        user: String,
-        add: bool,
-    },
-    /// Send a friend request to whoever has this Discord username;
-    /// [`Event::FriendAdded`] follows.
-    AddFriend {
-        username: String,
     },
     /// Change how this account stands with a Discord user, from `location`
     /// in Discord's client, such as "ContextMenu"; ignoring sends none. The
@@ -2789,10 +2701,6 @@ pub enum DiscordCommand {
         user: String,
         change: RelationshipChange,
         location: &'static str,
-    },
-    /// Fetch this account's note on a Discord user; [`Event::Note`] follows.
-    Note {
-        user: String,
     },
     /// Set this account's note on a Discord user, or the nickname it gives a
     /// friend; empty clears it. [`Event::PersonSaved`] follows.
@@ -2842,27 +2750,6 @@ pub enum DiscordCommand {
         room: String,
         posts: Vec<String>,
     },
-    /// Start a thread in a Discord server channel, by its room id: from its
-    /// `message`, by item, or from none, a `private` one or not, from
-    /// `location` in Discord's client, such as "Message".
-    /// [`Event::ThreadStarted`] follows.
-    StartThread {
-        room: String,
-        message: Option<String>,
-        name: String,
-        private: bool,
-        location: &'static str,
-    },
-    /// Post in a Discord forum, by its room id: a post named `title` with
-    /// the forum's tags by id, and a first message of `body` and `files`.
-    /// [`Event::ForumPosted`] follows.
-    PostInForum {
-        room: String,
-        title: String,
-        tags: Vec<String>,
-        body: String,
-        files: Vec<OutgoingFile>,
-    },
     /// Look for messages a search box's `query`, filters and all, finds: in
     /// a Discord DM, by its room id, or a server, by its server id; a page
     /// from the `offset`th found. [`Event::Found`] follows.
@@ -2877,19 +2764,6 @@ pub enum DiscordCommand {
         room: Option<String>,
         users: Vec<String>,
     },
-    /// Mute a Discord DM or group DM, or unmute it.
-    Mute {
-        room: String,
-        muting: Muting,
-    },
-    /// Change this account's notification settings for a Discord server,
-    /// by its server id, or a channel or category in it, by its room id.
-    /// Snapshots show the change once Discord confirms it; a failure comes
-    /// back as [`Event::Error`].
-    Notifications {
-        place: String,
-        change: NotificationChange,
-    },
     /// Mark a Discord channel, by its room id, unread after the message
     /// `last`, a snowflake, with `mentions` of the messages after it calling
     /// on this account, in Umbra and with `sync` on Discord, as Mark
@@ -2900,119 +2774,12 @@ pub enum DiscordCommand {
         mentions: u64,
         sync: bool,
     },
-    /// Join a Discord thread, by its room id, or leave it with `join`
-    /// false, from the menu Discord's client names `location`; snapshots
-    /// show it once Discord confirms it, and a failure comes back as
-    /// [`Event::Error`].
-    JoinThread {
-        room: String,
-        join: bool,
-        location: &'static str,
-    },
-    /// Move a Discord server's channels and categories, by the server's id,
-    /// as dragging them in its channel list does, locking the permissions
-    /// of the channel `lock` names, by room id, to its new category's.
-    /// Snapshots show them moved at once, and as they were again if Discord
-    /// refuses, which comes back as [`Event::Error`].
-    MoveChannels {
-        server: String,
-        placements: Vec<ChannelPlacement>,
-        lock: Option<String>,
-    },
-    /// Set the flags of this account's override for a Discord server's
-    /// channel, by its room id, which pins it to the top of the channel
-    /// list or unpins it; snapshots show it once Discord confirms it, and a
-    /// failure comes back as [`Event::Error`].
-    PinChannel {
-        room: String,
-        flags: u64,
-    },
-    /// Set the flags of this account's override for a Discord server's
-    /// channel or category, by its room id, which add it to the channel
-    /// list or remove it; snapshots show it once Discord confirms it, and a
-    /// failure comes back as [`Event::Error`].
-    FollowChannel {
-        room: String,
-        flags: u64,
-    },
-    /// Set a Discord server's own flags in this account's settings for it,
-    /// by its server id, which turn Show All Channels on or off, with the
-    /// flags of the channels it `follow`s by id; snapshots show it once
-    /// Discord confirms it, and a failure comes back as [`Event::Error`].
-    ShowAllChannels {
-        server: String,
-        flags: u64,
-        follow: Vec<(String, u64)>,
-    },
-    /// Make an invite to a Discord server's channel, by its room id, that
-    /// lasts `max_age` seconds, 0 for good, and works `max_uses` times, 0
-    /// for any number; [`Event::InviteMade`] follows.
-    CreateInvite {
-        room: String,
-        max_age: u32,
-        max_uses: u32,
-    },
-    /// Invite a Discord user to a server: make an invite to its channel,
-    /// by its room id, that works once and lasts a day, and send its link
-    /// in a message to their DM, opening the DM if need be;
-    /// [`Event::InviteSent`] follows.
-    SendInvite {
-        user: String,
-        room: String,
-    },
     /// Look up an invite to a Discord server by its code, before joining
     /// by it; `typed` is what someone typed into Join a Server, if they
     /// did. [`Event::InviteResolved`] follows.
     ResolveInvite {
         code: String,
         typed: Option<String>,
-    },
-    /// Join a Discord server by the invite `preview` shows, from Join a
-    /// Server, or from a clicked invite link with `from_link`.
-    /// [`Event::JoinCaptcha`] follows for each captcha Discord asks for
-    /// first, and then [`Event::ServerJoined`].
-    JoinServer {
-        // Boxed: it's the largest command by far.
-        preview: Box<InvitePreview>,
-        from_link: bool,
-    },
-    /// Look up a Discord server's scheduled event by its server and
-    /// event ids, with whether this account is interested in it.
-    /// [`Event::EventResolved`] follows.
-    ResolveEvent {
-        guild: String,
-        event: String,
-    },
-    /// Mark this account interested in the scheduled event `preview`
-    /// shows, or no longer interested in it.
-    /// [`Event::EventInterestSet`] follows.
-    SetEventInterest {
-        preview: Box<EventPreview>,
-        interested: bool,
-    },
-    /// Look up a Discord gift by its code, before offering to redeem
-    /// it. [`Event::GiftResolved`] follows.
-    ResolveGift {
-        code: String,
-    },
-    /// Redeem the Discord gift with this code for this account, in the
-    /// room `room` names when its link was opened in one.
-    /// [`Event::GiftRedeemed`] follows.
-    RedeemGift {
-        code: String,
-        room: Option<String>,
-    },
-    /// Look up what authorizing a Discord application from the link
-    /// whose query this is would do. [`Event::OAuthResolved`] follows.
-    ResolveOAuth {
-        query: String,
-    },
-    /// Authorize the application the link whose query this is names,
-    /// in the server by its Discord id when it installs to one.
-    /// [`Event::OAuthAuthorized`] follows.
-    AuthorizeOAuth {
-        query: String,
-        guild: Option<String>,
     },
     /// Make a channel or category in a Discord server, by its server id,
     /// inside the category `parent` names by its room id, or a copy of
@@ -3030,21 +2797,8 @@ pub enum DiscordCommand {
     ChannelSettings {
         room: String,
     },
-    /// Change a Discord channel's or category's settings, or delete it;
-    /// [`Event::ChannelSaved`] follows.
-    EditChannel {
-        room: String,
-        kind: ChannelKind,
-        settings: Box<ChannelSettings>,
-    },
     DeleteChannel {
         room: String,
-    },
-    /// Change a Discord channel's or category's overwrites, by its room id;
-    /// [`Event::OverwritesChanged`] follows.
-    ChangeOverwrites {
-        room: String,
-        change: OverwriteChange,
     },
     /// The names of members a channel's overwrites are for, by their user
     /// ids; [`Event::OverwriteNames`] follows.
@@ -3063,61 +2817,9 @@ pub enum DiscordCommand {
         room: String,
         silent: bool,
     },
-    /// Delete a Discord server this account owns, confirming with
-    /// two-factor authentication if Discord asks; [`Event::ServerDeleted`]
-    /// follows.
-    DeleteServer {
-        server: String,
-    },
-    /// Give a Discord server this account owns to a member, by user id,
-    /// with the code Discord emailed or none, confirming with two-factor
-    /// authentication if Discord asks; [`Event::ServerTransferred`]
-    /// follows.
-    TransferServer {
-        server: String,
-        user: String,
-        code: Option<String>,
-    },
-    /// Have Discord email the code that gives a server away;
-    /// [`Event::ServerPincodeSent`] follows.
-    SendServerPincode {
-        server: String,
-    },
     /// Set the Discord custom status, or clear it with `None`;
     /// [`Event::CustomStatusSet`] follows.
     SetCustomStatus(Option<CustomStatus>),
-    /// Set the Discord status: `online`, `idle`, `dnd` or `invisible`;
-    /// [`Event::StatusSet`] follows.
-    SetStatus(String),
-    /// Share the game the Discord account plays, or stop;
-    /// [`Event::ShowGameSet`] follows.
-    ShowGame(bool),
-    /// Set how loud the soundboard plays, as Discord keeps it, from 0 to
-    /// 100; [`Event::SoundboardVolumeSet`] follows.
-    SoundboardVolume(f32),
-    /// List every sound the account may join calls with;
-    /// [`Event::SoundCatalog`] follows.
-    SoundCatalog,
-    /// Set the sound that plays as the account joins a voice channel of
-    /// `server`, or of every server without one of its own, or take it
-    /// away; `sound` is its id and its own server's, none for Discord's
-    /// own. [`Event::JoinSoundSet`] follows.
-    SetJoinSound {
-        server: Option<String>,
-        sound: Option<(String, Option<String>)>,
-    },
-    /// Nobody has used Umbra since then, in Unix milliseconds, or someone is
-    /// using it again; Discord goes AFK, and idle if `show_idle`, as its web
-    /// client does.
-    Inactive {
-        since: Option<u64>,
-        show_idle: bool,
-    },
-    /// Connect the Discord account that was just linked.
-    Start,
-    /// Forget the linked Discord account on this device, ending its session
-    /// on Discord; [`Event::DiscordUnlinked`] follows.
-    Unlink,
     /// Change a member of a Discord server, by its server id; a nickname,
     /// a timeout, a kick or a ban answers with [`Event::PersonSaved`], and
     /// a role with [`Event::Error`] when it fails.
@@ -3138,90 +2840,14 @@ pub enum DiscordCommand {
         effect: bool,
         frame: bool,
     },
-    /// Download server icons and avatars by address. Each that arrives comes
-    /// back as [`Event::Picture`]; one that fails doesn't.
-    Pictures(Vec<String>),
     /// Calls off the downloads of these pictures, asked for with
-    /// [`DiscordCommand::Pictures`], that haven't come yet: nothing will show
+    /// [`Command::Pictures`], that haven't come yet: nothing will show
     /// them.
     CancelPictures(Vec<String>),
-    /// A Discord wishlist by its id; [`Event::Wishlist`] follows.
-    Wishlist {
-        id: String,
-    },
-    /// Name the games and applications on someone's board, read-only;
-    /// [`Event::ProfileBoard`] follows.
-    ProfileBoard {
-        user: String,
-        widgets: Vec<ProfileWidget>,
-    },
-    /// What someone did lately, read-only; [`Event::ProfileRecent`] follows.
-    ProfileRecent {
-        user: String,
-    },
     /// This account's profile for its editor: in a Discord server, by its
     /// server id, or its main profile; [`Event::OwnProfile`] follows.
     OwnProfile {
         server: Option<String>,
-    },
-    /// Read the picture at `path` for a profile, as Discord takes it, with
-    /// a preview; [`Event::ProfilePicture`] follows.
-    ProfilePicture {
-        kind: ProfilePicture,
-        path: PathBuf,
-    },
-    /// Change this account's profile in a Discord server, by its server
-    /// id, or its main profile; [`Event::ProfileSaved`] follows.
-    SaveProfile {
-        server: Option<String>,
-        change: Box<ProfileChange>,
-    },
-    /// Confirm a request Discord held back for two-factor authentication,
-    /// by its prompt's id, with a code, password or backup code;
-    /// [`Event::MfaFinished`] follows, and the request goes again.
-    FinishMfa {
-        id: u64,
-        method: MfaMethod,
-        code: String,
-    },
-    /// Have Discord text a code for a prompt; [`Event::MfaTexted`] follows.
-    TextMfa(u64),
-    /// Give up on a prompt; the request waiting on it fails.
-    CancelMfa(u64),
-    /// A page of a Discord server's settings, by its server id, as it
-    /// opens; [`Event::ServerSettingsLoaded`] follows.
-    ServerSettings {
-        server: String,
-        section: SettingsSection,
-    },
-    /// Read the picture at `path` for a server, as Discord takes it, with a
-    /// preview; [`Event::ServerPicture`] follows.
-    ServerPicture {
-        kind: ServerPicture,
-        path: PathBuf,
-    },
-    /// Save what changed on a page of a Discord server's settings;
-    /// [`Event::ServerSettingsSaved`] follows.
-    SaveServerSettings {
-        server: String,
-        change: Box<ServerSettingsChange>,
-    },
-    /// Do something on Roles in a Discord server's settings that Discord's
-    /// client does at once, without the bar.
-    RoleAction {
-        server: String,
-        action: RoleAction,
-    },
-    /// Do something on Bans in a Discord server's settings.
-    Bans {
-        server: String,
-        action: BansAction,
-    },
-    /// A page of a Discord server's audit log; [`Event::AuditLogLoaded`]
-    /// follows.
-    AuditLog {
-        server: String,
-        query: AuditQuery,
     },
     /// A chunk of a Discord server's members, as Members searches them;
     /// [`Event::MembersFound`] follows, after [`Event::MembersIndexing`]
@@ -3235,29 +2861,6 @@ pub enum DiscordCommand {
     Invites {
         server: String,
         action: InvitesAction,
-    },
-    /// What Emoji asks of Discord; [`Event::EmojisChanged`] follows.
-    Emoji {
-        server: String,
-        action: EmojiAction,
-    },
-    /// A server's preview, for the card that an emoji of it opens: how many of
-    /// its members are online, and whether Discover lists it.
-    /// [`Event::ServerPreview`] follows.
-    ServerPreview {
-        server: String,
-    },
-    /// The profile of the server a server tag is from, for the tag's card.
-    /// [`Event::TagServer`] follows.
-    TagServer {
-        server: String,
-    },
-    /// What Stickers asks of Discord; [`Event::StickersChanged`] follows.
-    Stickers {
-        server: String,
-        /// Boxed: a new sticker's form and file would make every command
-        /// bigger.
-        action: Box<StickerAction>,
     },
 }
 
@@ -3754,7 +3357,7 @@ pub struct ServerProfile {
     pub name: String,
     pub description: String,
     /// The address of its icon, when it has one; see
-    /// [`DiscordCommand::Pictures`].
+    /// [`Command::Pictures`].
     pub icon: Option<String>,
 }
 
@@ -3802,7 +3405,7 @@ pub struct OwnProfile {
     pub pronouns: String,
     pub bio: String,
     /// The addresses of its avatar and banner, when set; see
-    /// [`DiscordCommand::Pictures`].
+    /// [`Command::Pictures`].
     pub avatar: Option<String>,
     pub banner: Option<String>,
     /// The main profile's banner colour; a server has none of its own.
@@ -3937,7 +3540,9 @@ impl Command {
             #[cfg(feature = "cordn")]
             Command::Cordn(_) => Route::Cordn,
             #[cfg(feature = "cordn")]
-            Command::Discord(DiscordCommand::Pictures(_)) => Route::Cordn,
+            Command::Pictures(_) => Route::Cordn,
+            #[cfg(not(feature = "cordn"))]
+            Command::Pictures(_) => Route::Unavailable,
             #[cfg(feature = "cordn")]
             Command::Discord(DiscordCommand::Pins { room })
                 if Network::of(room) == Network::Cordn =>
@@ -4093,7 +3698,7 @@ pub enum Event {
         room: String,
         result: Result<String, String>,
     },
-    /// A picture [`DiscordCommand::Pictures`] asked for, decoded.
+    /// A picture [`Command::Pictures`] asked for, decoded.
     Picture {
         url: String,
         picture: Arc<Picture>,
@@ -4622,7 +4227,7 @@ pub struct Notification {
     pub author: String,
     /// The message as plain text.
     pub body: String,
-    /// The address of the author's picture; see [`DiscordCommand::Pictures`].
+    /// The address of the author's picture; see [`Command::Pictures`].
     pub avatar: Option<String>,
     /// It mentions this account, rather than notifying as any message there does.
     pub mention: bool,

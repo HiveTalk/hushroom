@@ -24,7 +24,7 @@ impl Application {
     pub fn backend_failed(&mut self, command: &Command) {
         match command {
             // A missing picture leaves an initial; it says nothing new.
-            Command::Discord(DiscordCommand::Pictures(_) | DiscordCommand::CancelPictures(_)) => {
+            Command::Pictures(_) | Command::Discord(DiscordCommand::CancelPictures(_)) => {
                 return;
             }
             Command::Voice(_) => {

@@ -786,7 +786,7 @@ impl Cordn {
             Command::Cordn(sc) => {
                 self.handle_cordn_command(sc, events).await;
             }
-            Command::Discord(crate::chat::DiscordCommand::Pictures(urls)) => {
+            Command::Pictures(urls) => {
                 self.fetch_pictures(urls);
             }
             Command::Discord(crate::chat::DiscordCommand::Pins { room }) => {

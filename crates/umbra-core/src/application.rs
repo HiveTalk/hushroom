@@ -1776,7 +1776,7 @@ pub enum Action {
     /// of older ones.
     JumpToPresent,
     /// Download pictures that show outside the state, such as the emoji
-    /// picker's; see [`DiscordCommand::Pictures`].
+    /// picker's; see [`Command::Pictures`].
     LoadPictures(Vec<String>),
     Restore,
     RetrySync,
@@ -2579,9 +2579,7 @@ impl Application {
             }
             self.pictured_aside = aside.messages.clone();
         }
-        (!wanted.is_empty()).then_some(Effect::Backend(Command::Discord(DiscordCommand::Pictures(
-            wanted,
-        ))))
+        (!wanted.is_empty()).then_some(Effect::Backend(Command::Pictures(wanted)))
     }
 
     /// Keeps a picture that arrived, and once more than [`KEPT_PICTURES`]
