@@ -14,6 +14,7 @@ pub mod md;
 pub mod mls;
 pub mod nostr;
 pub mod runtime;
+pub mod secret;
 pub mod store;
 
 pub use store::can_restore;

@@ -591,36 +591,65 @@ fn staircase_backend_two_party_e2e_flow_and_backup_restore() {
         "bob pins loaded",
     );
 
-    // Backup export + restore into a fresh directory.
+    // The secret key comes once, on request, into its own field; the
+    // snapshot never holds it, and hiding it clears it.
+    assert!(alice.state.revealed_secret_key.is_none());
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Staircase(StaircaseCommand::RevealSecretKey { reveal: true }),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.revealed_secret_key.is_some(),
+        "alice secret key revealed",
+    );
+    let revealed = alice.state.revealed_secret_key.clone().unwrap();
+    assert!(revealed.expose().starts_with("nsec1"));
+    assert!(!format!("{:?}", alice.state.staircase).contains(revealed.expose()));
+    assert!(!format!("{revealed:?}").contains("nsec1"));
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Staircase(StaircaseCommand::RevealSecretKey { reveal: false }),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.revealed_secret_key.is_none(),
+        "alice secret key hidden",
+    );
+
+    // Backup export + restore into a fresh directory. The backup goes to the
+    // file it was asked for and to no state.
+    let backup_dir = tempfile::tempdir().unwrap();
+    let backup_path = backup_dir.path().join("exports").join("backup.json");
     dispatch_to_backend(
         &mut alice,
         &alice_backend,
         Action::Staircase(StaircaseCommand::ExportBackup {
             passphrase: Some("hunter2".into()),
             include_messages: true,
-            path: None,
+            path: backup_path.clone(),
         }),
     );
+    // A file still being written doesn't parse yet.
+    let read_backup = || {
+        std::fs::read_to_string(&backup_path)
+            .ok()
+            .filter(|json| serde_json::from_str::<serde_json::Value>(json).is_ok())
+    };
     pump_until(
         &mut alice,
         &alice_backend,
         &mut alice_events,
-        |a| {
-            a.state
-                .staircase
-                .as_ref()
-                .is_some_and(|s| s.last_backup_json.is_some())
-        },
+        |_| read_backup().is_some(),
         "alice backup exported",
     );
-    let backup_json = alice
-        .state
-        .staircase
-        .as_ref()
-        .unwrap()
-        .last_backup_json
-        .clone()
-        .unwrap();
+    let backup_json = read_backup().unwrap();
     let expected_npub = alice.state.staircase.as_ref().unwrap().npub.clone();
 
     let restored_dir = tempfile::tempdir().unwrap();
@@ -1327,4 +1356,46 @@ fn nip46_start_folder_mark_read_and_dismiss_answered_work() {
             StaircaseCommand::DismissAnsweredJoinRequests
         ))]
     ));
+}
+
+#[test]
+fn secrets_stay_out_of_the_snapshot_and_go_when_hidden_or_signed_out() {
+    use umbra_staircase::secret::SecretString;
+
+    let mut app = Application::default();
+    app.apply(Event::SecretKey(Some(SecretString::new(
+        "nsec1zzkeymarker".into(),
+    ))));
+    app.apply(Event::PairingUri(Some(SecretString::new(
+        "nostr+md://zzurimarker".into(),
+    ))));
+    // A snapshot arriving afterwards replaces neither.
+    app.apply(Event::Staircase(chat::StaircaseSnapshot {
+        multi_device_enabled: true,
+        ..Default::default()
+    }));
+    assert_eq!(
+        app.state.revealed_secret_key.as_ref().map(|key| key.expose()),
+        Some("nsec1zzkeymarker")
+    );
+    assert_eq!(
+        app.state.revealed_pairing_uri.as_ref().map(|uri| uri.expose()),
+        Some("nostr+md://zzurimarker")
+    );
+    let printed = format!(
+        "{:?} {:?} {:?}",
+        app.state.staircase, app.state.revealed_secret_key, app.state.revealed_pairing_uri
+    );
+    assert!(!printed.contains("zzkeymarker") && !printed.contains("zzurimarker"));
+
+    app.apply(Event::PairingUri(None));
+    assert!(app.state.revealed_pairing_uri.is_none());
+    assert!(app.state.revealed_secret_key.is_some());
+
+    app.apply(Event::PairingUri(Some(SecretString::new(
+        "nostr+md://zzurimarker".into(),
+    ))));
+    app.apply(Event::LoggedOut);
+    assert!(app.state.revealed_secret_key.is_none());
+    assert!(app.state.revealed_pairing_uri.is_none());
 }

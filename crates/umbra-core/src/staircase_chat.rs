@@ -41,6 +41,7 @@ use umbra_staircase::{
         profiles::{self, ProfileDetails},
     },
     runtime::{AccountRuntime, RuntimeError, RuntimeEvent, TransportOverride},
+    secret::SecretString,
     store::{
         CoordinatorRecord, GroupRecord, JoinRequestRecord, MessageRecord, ProfileRecord,
         WelcomeRecord,
@@ -261,6 +262,12 @@ pub enum StaircaseCommand {
         connection_string: String,
     },
     DisableMultiDevice,
+    /// Show the URI another device pairs with, or stop showing it. It holds
+    /// a private key, so it is answered with [`Event::PairingUri`], once,
+    /// and is in no snapshot. Enabling linked devices answers the same way.
+    RevealPairingUri {
+        reveal: bool,
+    },
     SyncFoldersNow,
     SaveProfile {
         display_name: String,
@@ -269,13 +276,17 @@ pub enum StaircaseCommand {
         picture: Option<String>,
         nip05: Option<String>,
     },
+    /// Show the account's secret key, or stop showing it. Answered with
+    /// [`Event::SecretKey`], once; the key is in no snapshot.
     RevealSecretKey {
         reveal: bool,
     },
+    /// Write a backup to `path`. Answered with [`Event::BackupExported`];
+    /// the backup's contents go to the file and nowhere else.
     ExportBackup {
         passphrase: Option<String>,
         include_messages: bool,
-        path: Option<PathBuf>,
+        path: PathBuf,
     },
     ImportBackup {
         backup_json: String,
@@ -345,6 +356,9 @@ pub struct StaircaseJoinRequest {
 }
 
 /// Non-sensitive Staircase account & inbox state synchronized to `AppState`.
+/// It is cloned on every publish and prints with `Debug`, so the secret key
+/// a backup's contents and the device pairing URI never go in it: see
+/// [`Event::SecretKey`], [`Event::BackupExported`] and [`Event::PairingUri`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StaircaseSnapshot {
     pub pubkey_hex: String,
@@ -352,8 +366,6 @@ pub struct StaircaseSnapshot {
     /// `true` when signing is delegated to an external NIP-46 bunker signer.
     pub is_remote_signer: bool,
     pub nip46_relays: Vec<String>,
-    /// Only populated transiently when the user explicitly requests "Reveal Secret Key".
-    pub revealed_nsec: Option<String>,
     pub default_group_link: String,
     pub coordinators: Vec<StaircaseCoordinator>,
     pub discovery_relays: Vec<String>,
@@ -370,15 +382,12 @@ pub struct StaircaseSnapshot {
     pub group_links: HashMap<String, String>,
     pub folders: FolderDoc,
     pub multi_device_enabled: bool,
-    pub multi_device_connection_string: Option<String>,
     pub multi_device_last_synced: Option<i64>,
     pub own_name: String,
     pub own_display_name: String,
     pub own_about: String,
     pub own_picture: Option<String>,
     pub own_nip05: Option<String>,
-    pub last_backup_json: Option<String>,
-    pub last_backup_path: Option<PathBuf>,
     pub emoji_packs: Vec<EmojiPack>,
     pub user_gifs: Vec<UserGif>,
     pub custom_emoji_pictures: HashMap<String, Arc<Picture>>,
@@ -541,8 +550,8 @@ pub(crate) enum Done {
         link: Result<String, String>,
     },
     BackupExported {
-        json: Result<String, String>,
-        path: Option<PathBuf>,
+        json: Result<SecretString, String>,
+        path: PathBuf,
     },
     BackupImported {
         result: Result<umbra_staircase::store::BackupMergeStats, String>,
@@ -562,6 +571,8 @@ pub(crate) enum Done {
         picture: Option<Arc<Picture>>,
     },
     RefreshSnapshot,
+    /// Linked devices were just enabled: the URI to pair the next one with.
+    PairingReady(SecretString),
     OperationNotice(Option<String>),
 }
 
@@ -572,10 +583,7 @@ pub(crate) struct Staircase {
     done_tx: UnboundedSender<Done>,
     done_rx: UnboundedReceiver<Done>,
     open_room: Option<String>,
-    revealed_nsec: bool,
     group_links: HashMap<String, String>,
-    last_backup_json: Option<String>,
-    last_backup_path: Option<PathBuf>,
     previews: HashMap<String, Option<Arc<Picture>>>,
     preview_inflight: HashSet<String>,
     avatar_inflight: HashSet<String>,
@@ -649,10 +657,7 @@ impl Staircase {
             done_tx,
             done_rx,
             open_room: None,
-            revealed_nsec: false,
             group_links: HashMap::new(),
-            last_backup_json: None,
-            last_backup_path: None,
             previews: HashMap::new(),
             preview_inflight: HashSet::new(),
             avatar_inflight: HashSet::new(),
@@ -918,25 +923,21 @@ impl Staircase {
                 },
                 Done::BackupExported { json, path } => match json {
                     Ok(content) => {
-                        if let Some(ref p) = path {
-                            if let Some(parent) = p.parent()
-                                && let Err(e) = std::fs::create_dir_all(parent)
-                            {
-                                let _ = events.send(Event::Error(format!(
-                                    "Couldn't create backup folder: {e}"
-                                )));
-                                return;
-                            }
-                            if let Err(e) = std::fs::write(p, &content) {
-                                let _ = events.send(Event::Error(format!(
-                                    "Couldn't write backup file: {e}"
-                                )));
-                                return;
-                            }
+                        if let Some(parent) = path.parent()
+                            && let Err(e) = std::fs::create_dir_all(parent)
+                        {
+                            let _ = events.send(Event::Error(format!(
+                                "Couldn't create backup folder: {e}"
+                            )));
+                            return;
                         }
-                        self.last_backup_json = Some(content);
-                        self.last_backup_path = path;
-                        self.publish_snapshot(events);
+                        if let Err(e) = std::fs::write(&path, content.expose()) {
+                            let _ = events.send(Event::Error(format!(
+                                "Couldn't write backup file: {e}"
+                            )));
+                            return;
+                        }
+                        let _ = events.send(Event::BackupExported { path });
                     }
                     Err(err) => {
                         let _ = events.send(Event::Error(err));
@@ -977,6 +978,9 @@ impl Staircase {
                 Done::RefreshSnapshot => {
                     self.publish_lists(events);
                     self.publish_snapshot(events);
+                }
+                Done::PairingReady(uri) => {
+                    let _ = events.send(Event::PairingUri(Some(uri)));
                 }
                 Done::OperationNotice(Some(msg)) => {
                     let _ = events.send(Event::Error(msg));
@@ -2202,7 +2206,8 @@ impl Staircase {
             StaircaseCommand::EnableMultiDevice => {
                 self.tasks.spawn(async move {
                     match rt.enable_multi_device().await {
-                        Ok(_) => {
+                        Ok(uri) => {
+                            let _ = done_tx.send(Done::PairingReady(SecretString::new(uri)));
                             let _ = rt.sync_multi_device_all().await;
                             let _ = done_tx.send(Done::RefreshSnapshot);
                         }
@@ -2235,8 +2240,22 @@ impl Staircase {
                         "Couldn't disable linked device sync: {e}"
                     )));
                 } else {
+                    let _ = events.send(Event::PairingUri(None));
                     self.publish_snapshot(events);
                 }
+            }
+            StaircaseCommand::RevealPairingUri { reveal } => {
+                let uri = if reveal {
+                    self.runtime
+                        .md_config()
+                        .ok()
+                        .filter(|cfg| cfg.enabled)
+                        .and_then(|cfg| cfg.connection_string)
+                        .map(SecretString::new)
+                } else {
+                    None
+                };
+                let _ = events.send(Event::PairingUri(uri));
             }
             StaircaseCommand::SyncFoldersNow => {
                 self.tasks.spawn(async move {
@@ -2272,8 +2291,8 @@ impl Staircase {
                 });
             }
             StaircaseCommand::RevealSecretKey { reveal } => {
-                self.revealed_nsec = reveal;
-                self.publish_snapshot(events);
+                let key = if reveal { self.runtime.nsec() } else { None };
+                let _ = events.send(Event::SecretKey(key));
             }
             StaircaseCommand::ExportBackup {
                 passphrase,
@@ -2288,6 +2307,7 @@ impl Staircase {
                         include_messages,
                         env!("CARGO_PKG_VERSION"),
                     )
+                    .map(SecretString::new)
                     .map_err(|e| format!("Couldn't export backup: {e}"));
                 let _ = self.done_tx.send(Done::BackupExported { json: res, path });
             }
@@ -2633,7 +2653,6 @@ impl Staircase {
             npub: self.runtime.npub(),
             is_remote_signer: self.runtime.is_remote_signer(),
             nip46_relays: self.runtime.nip46_relays(),
-            revealed_nsec: self.revealed_nsec.then(|| self.runtime.nsec()).flatten(),
             default_group_link: DEFAULT_GROUP_LINK.to_string(),
             coordinators,
             discovery_relays: self.runtime.store_discovery_relays().unwrap_or_default(),
@@ -2656,7 +2675,6 @@ impl Staircase {
             group_links: self.group_links.clone(),
             folders: self.runtime.store_folders().unwrap_or_default(),
             multi_device_enabled: md_cfg.enabled,
-            multi_device_connection_string: md_cfg.connection_string,
             multi_device_last_synced: md_cfg.last_synced_at,
             own_name: own_profile
                 .and_then(|p| p.details.name.clone())
@@ -2669,8 +2687,6 @@ impl Staircase {
                 .unwrap_or_default(),
             own_picture: own_profile.and_then(|p| p.details.picture.clone()),
             own_nip05: own_profile.and_then(|p| p.details.nip05.clone()),
-            last_backup_json: self.last_backup_json.clone(),
-            last_backup_path: self.last_backup_path.clone(),
             emoji_packs: self.emoji_packs.clone(),
             user_gifs: self.user_gifs.clone(),
             custom_emoji_pictures: self.custom_emoji_pictures.clone(),

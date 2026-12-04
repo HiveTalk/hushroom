@@ -597,6 +597,15 @@ pub struct AppState {
     pub account: Option<String>,
     #[cfg(feature = "staircase")]
     pub staircase: Option<chat::StaircaseSnapshot>,
+    /// The account's secret key while the person has asked to see it, and
+    /// at no other time. It is kept out of the snapshot above, which is
+    /// replaced and copied on every update.
+    #[cfg(feature = "staircase")]
+    pub revealed_secret_key: Option<umbra_staircase::secret::SecretString>,
+    /// The URI another device pairs with, kept the same way: here only
+    /// while the person has asked to see it.
+    #[cfg(feature = "staircase")]
+    pub revealed_pairing_uri: Option<umbra_staircase::secret::SecretString>,
     /// The account's name, avatar address and connection status, where the
     /// network gives them; a Discord-only build shows Discord's.
     pub account_name: Option<String>,
@@ -4597,6 +4606,8 @@ impl Application {
             Event::ProfileSaved { server, result } => return self.profile_saved(server, result),
             // The harness has no backup-import surface; the desktop store toasts it.
             Event::BackupImported { .. } => {}
+            // Likewise for an export: the desktop store says where it went.
+            Event::BackupExported { .. } => {}
             Event::MfaRequired { id, methods } => return self.mfa_required(id, methods),
             Event::MfaFinished { id, result } => return self.mfa_finished(id, result),
             Event::MfaTexted { id, result } => self.mfa_texted(id, result),
@@ -4942,6 +4953,10 @@ impl Application {
                 return effects;
             }
             #[cfg(feature = "staircase")]
+            Event::SecretKey(key) => self.state.revealed_secret_key = key,
+            #[cfg(feature = "staircase")]
+            Event::PairingUri(uri) => self.state.revealed_pairing_uri = uri,
+            #[cfg(feature = "staircase")]
             Event::AuthUrl(url) => return vec![Effect::OpenPage(url)],
             #[cfg(feature = "staircase")]
             Event::ChessNip64Received { .. } => {}
@@ -4950,6 +4965,8 @@ impl Application {
                 #[cfg(feature = "staircase")]
                 {
                     self.state.staircase = None;
+                    self.state.revealed_secret_key = None;
+                    self.state.revealed_pairing_uri = None;
                 }
             }
         }

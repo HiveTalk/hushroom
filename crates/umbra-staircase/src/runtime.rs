@@ -45,6 +45,7 @@ use crate::nostr::profiles::{self, NotePreviewRecord, ProfileDetails, ProfileRow
 use crate::nostr::relay::{now_unix_millis, now_unix_secs, RelayPool, SubscriptionItem};
 use crate::nostr::signer::AccountSigner;
 use crate::nostr::NostrKeys;
+use crate::secret::SecretString;
 use crate::store::{
     normalize_relays, AckRecord, CoordinatorRecord, GroupRecord, JoinRequestRecord,
     KeyPackageRecord, MessageRecord, OutboundEchoRecord, ProfileRecord, StaircaseStore,
@@ -314,8 +315,12 @@ impl AccountRuntime {
         self.signer.npub()
     }
 
-    pub fn nsec(&self) -> Option<String> {
-        self.signer.local_keys().map(|k| k.nsec())
+    /// This account's secret key, when this device holds it rather than a
+    /// remote signer.
+    pub fn nsec(&self) -> Option<SecretString> {
+        self.signer
+            .local_keys()
+            .map(|k| SecretString::new(k.nsec()))
     }
 
     pub fn keys(&self) -> &Arc<NostrKeys> {

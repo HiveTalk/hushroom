@@ -1394,6 +1394,13 @@ impl UmbraStore {
                                         toast_error("Backup import failed", Some(msg.clone()), cx);
                                     }
                                 },
+                                Event::BackupExported { path } => {
+                                    toast_success(
+                                        "Backup exported",
+                                        Some(format!("Saved to {}", path.display())),
+                                        cx,
+                                    );
+                                }
                                 Event::InviteMade { room, result } => {
                                     if store.pending_invite_copy.as_deref() == Some(room.as_str()) {
                                         store.pending_invite_copy = None;

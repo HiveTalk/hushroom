@@ -69,7 +69,15 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
     };
     let npub = snap.npub.clone();
     let pubkey_hex = snap.pubkey_hex.clone();
-    let revealed_nsec = snap.revealed_nsec.clone();
+    // The key is in the state only while the person asked to see it. This
+    // copy lives as long as the frame that draws it.
+    let revealed_nsec = store
+        .read(cx)
+        .app
+        .state
+        .revealed_secret_key
+        .as_ref()
+        .map(|key| key.expose().to_owned());
     let own_avatar = account_avatar_url
         .as_deref()
         .and_then(|u| {
@@ -86,7 +94,16 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
     let st_md_sync = store.clone();
     let st_md_disable = store.clone();
     let md_enabled = snap.multi_device_enabled;
-    let md_conn_uri = snap.multi_device_connection_string.clone();
+    // The pairing URI holds a private key, so it is in the state only while
+    // the person asked to see it, as the secret key is.
+    let md_conn_uri = store
+        .read(cx)
+        .app
+        .state
+        .revealed_pairing_uri
+        .as_ref()
+        .map(|uri| uri.expose().to_owned());
+    let st_md_reveal = store.clone();
     let md_last_synced = snap.multi_device_last_synced;
     let live_folder_count = snap.folders.live_folders().len();
 
@@ -477,7 +494,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                         .child(md_status),
                                 ),
                         )
-                        .when_some(md_conn_uri.clone(), |d, uri| {
+                        .when(md_enabled, |d| {
+                            let shown = md_conn_uri.is_some();
                             d.child(
                                 div()
                                     .p_2p5()
@@ -494,23 +512,47 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                             .flex_1()
                                             .min_w_0()
                                             .text_xs()
-                                            .text_color(p.text)
+                                            .text_color(if shown { p.text } else { p.muted })
                                             .truncate()
-                                            .child(uri.clone()),
+                                            .child(md_conn_uri.clone().unwrap_or_else(|| {
+                                                "Pairing URI hidden: it holds a private key."
+                                                    .to_owned()
+                                            })),
                                     )
                                     .child(
-                                        Button::new("acct-md-copy-uri", "Copy Pairing URI")
-                                            .size(ButtonSize::Xs)
-                                            .variant(ButtonVariant::Secondary)
-                                            .icon(Lucide::Copy)
-                                            .on_click(move |_, _, cx| {
-                                                copy_with_toast(
-                                                    "pairing URI",
-                                                    uri.clone(),
+                                        Button::new(
+                                            "acct-md-reveal-uri",
+                                            if shown { "Hide" } else { "Show Pairing URI" },
+                                        )
+                                        .size(ButtonSize::Xs)
+                                        .variant(ButtonVariant::Secondary)
+                                        .icon(if shown { Lucide::EyeOff } else { Lucide::Eye })
+                                        .on_click(move |_, _, cx| {
+                                            st_md_reveal.update(cx, |s, cx| {
+                                                s.staircase_cmd(
+                                                    StaircaseCommand::RevealPairingUri {
+                                                        reveal: !shown,
+                                                    },
                                                     cx,
                                                 );
-                                            }),
-                                    ),
+                                            });
+                                        }),
+                                    )
+                                    .when_some(md_conn_uri.clone(), |d, uri| {
+                                        d.child(
+                                            Button::new("acct-md-copy-uri", "Copy Pairing URI")
+                                                .size(ButtonSize::Xs)
+                                                .variant(ButtonVariant::Secondary)
+                                                .icon(Lucide::Copy)
+                                                .on_click(move |_, _, cx| {
+                                                    copy_with_toast(
+                                                        "pairing URI",
+                                                        uri.clone(),
+                                                        cx,
+                                                    );
+                                                }),
+                                        )
+                                    }),
                             )
                         })
                         .child(labeled_field(
@@ -623,7 +665,7 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                                         StaircaseCommand::ExportBackup {
                                             passphrase: (!pass.is_empty()).then_some(pass),
                                             include_messages: true,
-                                            path: Some(path),
+                                            path,
                                         },
                                         cx,
                                     );

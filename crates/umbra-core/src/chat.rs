@@ -4441,6 +4441,11 @@ pub enum Event {
     BackupImported {
         result: Result<(usize, usize, usize), String>,
     },
+    /// A Cordn backup was written to `path`. The backup's contents are in
+    /// that file alone: no event or state carries them.
+    BackupExported {
+        path: PathBuf,
+    },
     /// Discord holds a request back until this account confirms with
     /// two-factor authentication, by one of `methods` in Discord's order;
     /// [`DiscordCommand::FinishMfa`] or [`DiscordCommand::CancelMfa`]
@@ -4795,6 +4800,16 @@ pub enum Event {
     Error(String),
     #[cfg(feature = "staircase")]
     Staircase(StaircaseSnapshot),
+    /// The account's secret key, for the person who asked to see it, sent
+    /// this once; or `None` to stop showing it, which is also the answer
+    /// when a remote signer holds the key.
+    #[cfg(feature = "staircase")]
+    SecretKey(Option<umbra_staircase::secret::SecretString>),
+    /// The URI another device pairs with, which holds a private key: sent
+    /// once when asked for or when linked devices are enabled; or `None` to
+    /// stop showing it.
+    #[cfg(feature = "staircase")]
+    PairingUri(Option<umbra_staircase::secret::SecretString>),
     #[cfg(feature = "staircase")]
     AuthUrl(String),
     #[cfg(feature = "staircase")]
