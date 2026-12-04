@@ -1,0 +1,480 @@
+//! Linked devices: the multi-device tip, pairing, and the folders and read marks
+//! it carries between an account's devices.
+
+use super::*;
+
+impl AccountRuntime {
+    pub fn store_folders(&self) -> Result<FolderDoc, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.load_folders()?)
+    }
+
+    pub fn save_folders(&self, doc: &FolderDoc) -> Result<(), RuntimeError> {
+        let store = self.store.lock().unwrap();
+        store.save_folders(doc)?;
+        Ok(())
+    }
+
+    pub fn md_config(&self) -> Result<StoredMdConfig, RuntimeError> {
+        let store = self.store.lock().unwrap();
+        Ok(store.load_md_config()?)
+    }
+
+    pub fn disable_multi_device(&self) -> Result<(), RuntimeError> {
+        let mut cfg = self.md_config()?;
+        cfg.enabled = false;
+        self.store.lock().unwrap().save_md_config(&cfg)?;
+        let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
+        Ok(())
+    }
+
+    pub(super) fn effective_tip_relays(&self, configured: &[String]) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let disc = self.store_discovery_relays().unwrap_or_default();
+        for src in [
+            configured.to_vec(),
+            instance::active()
+                .tip_relays
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            disc,
+        ] {
+            for r in src {
+                if let Some(norm) = crate::nostr::relay::normalize_relay_url(&r)
+                    && seen.insert(norm.clone())
+                {
+                    out.push(norm);
+                }
+            }
+        }
+        out.truncate(6);
+        out
+    }
+
+    pub async fn enable_multi_device(&self) -> Result<String, RuntimeError> {
+        let mut cfg = self.md_config()?;
+        if cfg.dek_hex.is_empty() {
+            cfg.dek_hex = DekSeal::generate().dek_private_key_hex();
+        }
+        let eph_keys = if cfg.eph_hex.is_empty() {
+            let k = NostrKeys::generate();
+            cfg.eph_hex = k.secret_hex();
+            k
+        } else {
+            NostrKeys::parse_secret(&cfg.eph_hex).unwrap_or_else(|_| {
+                let k = NostrKeys::generate();
+                cfg.eph_hex = k.secret_hex();
+                k
+            })
+        };
+        if cfg.d_tag.is_empty() {
+            cfg.d_tag = crate::chat::folders::random_id();
+        }
+        let relays = self.effective_tip_relays(&cfg.relays);
+        let servers = if cfg.servers.is_empty() {
+            self.store_blossom_servers().unwrap_or_default()
+        } else {
+            cfg.servers.clone()
+        };
+        cfg.enabled = true;
+        cfg.relays = relays.clone();
+        cfg.servers = servers.clone();
+
+        let outer = Tip::build_outer_dek_tip_with_signer(
+            &self.signer,
+            &eph_keys,
+            &cfg.d_tag,
+            &cfg.dek_hex,
+            &servers,
+            now_unix_secs(),
+        )
+        .await
+        .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+        let naddr = Naddr {
+            kind: u32::from(TIP_OUTER_KIND),
+            pubkey_hex: eph_keys.public_key_hex().to_string(),
+            identifier: cfg.d_tag.clone(),
+            relays: relays.clone(),
+        };
+        let conn = encode_connection_string(&naddr, &cfg.eph_hex)
+            .ok_or_else(|| RuntimeError::Invalid("Failed to encode connection string".into()))?;
+        cfg.connection_string = Some(conn.clone());
+        cfg.last_synced_at = Some(now_unix_secs());
+        {
+            self.store.lock().unwrap().save_md_config(&cfg)?;
+        }
+        if matches!(self.transport_override, TransportOverride::RealRelays) {
+            let _ = self
+                .relays
+                .publish(&relays, outer, std::time::Duration::from_secs(6))
+                .await;
+            let _ = Box::pin(self.sync_multi_device_all()).await;
+        }
+        let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
+        Ok(conn)
+    }
+
+    pub async fn pair_multi_device(&self, raw_input: &str) -> Result<(), RuntimeError> {
+        let conn_str = match links::parse(raw_input).link {
+            Some(links::CordnLink::Connection {
+                connection_string, ..
+            }) => connection_string,
+            _ => raw_input.trim().to_string(),
+        };
+        let payload = decode_connection_string(&conn_str).map_err(RuntimeError::Invalid)?;
+        let query_relays = self.effective_tip_relays(&payload.naddr.relays);
+        let (outer_opt, _) = self
+            .relays
+            .query_replaceable_with_answered(
+                &query_relays,
+                &payload.naddr.pubkey_hex,
+                TIP_OUTER_KIND,
+                &payload.naddr.identifier,
+                std::time::Duration::from_secs(6),
+            )
+            .await
+            .map_err(RuntimeError::Coordinator)?;
+        let outer = outer_opt.ok_or_else(|| {
+            RuntimeError::Invalid("No Multi-Device tip found on relays for that link code".into())
+        })?;
+        let parsed = Tip::parse_dek_from_outer_with_signer(&outer, &self.signer)
+            .await
+            .ok_or_else(|| {
+                RuntimeError::Invalid(
+                    "Multi-Device tip could not be decrypted with this account".into(),
+                )
+            })?;
+        let cfg = StoredMdConfig {
+            enabled: true,
+            dek_hex: parsed.dek_private_key_hex,
+            eph_hex: payload.ephemeral_private_key_hex,
+            d_tag: payload.naddr.identifier,
+            relays: query_relays,
+            servers: parsed.servers,
+            connection_string: Some(conn_str),
+            last_synced_at: Some(now_unix_secs()),
+        };
+        self.store.lock().unwrap().save_md_config(&cfg)?;
+        let _ = Box::pin(self.sync_multi_device_all()).await;
+        let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
+        Ok(())
+    }
+
+    /// Syncs `FolderDoc` categories with Staircase & Umbra Android (`kind: 30078`, `salt: staircase/folders/v1`).
+    pub async fn sync_folders(&self) -> Result<bool, RuntimeError> {
+        let mut cfg = self.md_config()?;
+        if !cfg.enabled {
+            return Ok(false);
+        }
+        if cfg.dek_hex.is_empty()
+            && let Some(conn) = cfg.connection_string.clone()
+            && self.pair_multi_device(&conn).await.is_ok()
+        {
+            cfg = self.md_config()?;
+        }
+        if cfg.dek_hex.is_empty() {
+            return Ok(false);
+        }
+        if !matches!(self.transport_override, TransportOverride::RealRelays) {
+            return Ok(false);
+        }
+        let keys = TipDocKeys::derive(&cfg.dek_hex, FOLDER_SALT)
+            .ok_or_else(|| RuntimeError::Invalid("Invalid Multi-Device folder sync DEK".into()))?;
+        let relays = self.effective_tip_relays(&cfg.relays);
+        let (existing, answered) = self
+            .relays
+            .query_replaceable_with_answered(
+                &relays,
+                keys.author_pubkey_hex(),
+                FOLDER_EVENT_KIND,
+                &keys.d_tag,
+                std::time::Duration::from_secs(6),
+            )
+            .await
+            .map_err(RuntimeError::Coordinator)?;
+        if answered == 0 && existing.is_none() {
+            return Ok(false);
+        }
+
+        let remote_raw = match &existing {
+            Some(ev) => match keys.open(&ev.content) {
+                Ok(raw) => Some(raw),
+                Err(e) => {
+                    tracing::warn!(%e, "skipping folder sync: unreadable remote folder copy");
+                    return Ok(false);
+                }
+            },
+            None => None,
+        };
+        let remote_doc = remote_raw
+            .as_deref()
+            .map(FolderDoc::decode)
+            .unwrap_or_default();
+        let local_doc = self.store_folders()?;
+        let now_s = now_unix_secs();
+        let merged = FolderDoc::merge(&remote_doc, &local_doc).prune(now_s);
+        let wanted = merged.encode();
+        let changed_locally = merged != local_doc;
+        if changed_locally {
+            self.save_folders(&merged)?;
+        }
+
+        if remote_raw.as_deref() != Some(wanted.as_str())
+            && !(existing.is_none() && merged.folders.is_empty() && merged.chats.is_empty())
+        {
+            let at = now_s.max(existing.map(|e| e.created_at + 1).unwrap_or(0));
+            let ev = keys
+                .build_event(at, FOLDER_EVENT_KIND, &wanted)
+                .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+            let _ = self
+                .relays
+                .publish(&relays, ev, std::time::Duration::from_secs(6))
+                .await;
+        }
+        cfg.last_synced_at = Some(now_s);
+        let _ = self.store.lock().unwrap().save_md_config(&cfg);
+        if changed_locally {
+            let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
+        }
+        Ok(changed_locally)
+    }
+
+    /// Syncs per-chat `last_read_cursor` with Staircase & paired devices (`kind: 30078`, `salt: staircase/read/v1`).
+    pub async fn sync_read_marks(&self) -> Result<bool, RuntimeError> {
+        let mut cfg = self.md_config()?;
+        if !cfg.enabled || cfg.dek_hex.is_empty() {
+            return Ok(false);
+        }
+        if !matches!(self.transport_override, TransportOverride::RealRelays) {
+            return Ok(false);
+        }
+        let keys = TipDocKeys::derive(&cfg.dek_hex, READ_SALT)
+            .ok_or_else(|| RuntimeError::Invalid("Invalid Multi-Device read-mark sync DEK".into()))?;
+        let relays = self.effective_tip_relays(&cfg.relays);
+        let (existing, answered) = self
+            .relays
+            .query_replaceable_with_answered(
+                &relays,
+                keys.author_pubkey_hex(),
+                READ_EVENT_KIND,
+                &keys.d_tag,
+                std::time::Duration::from_secs(6),
+            )
+            .await
+            .map_err(RuntimeError::Coordinator)?;
+        if answered == 0 && existing.is_none() {
+            return Ok(false);
+        }
+
+        let remote_raw = match &existing {
+            Some(ev) => match keys.open(&ev.content) {
+                Ok(raw) => Some(raw),
+                Err(e) => {
+                    tracing::warn!(%e, "skipping read-mark sync: unreadable remote copy");
+                    return Ok(false);
+                }
+            },
+            None => None,
+        };
+        let remote_doc = remote_raw
+            .as_deref()
+            .map(read_marks::decode)
+            .unwrap_or_default();
+
+        let (changed_gids, rows) = {
+            let store = self.store.lock().unwrap();
+            let before = store.read_mark_rows()?;
+            let changed = if read_marks::ahead(&remote_doc, &before) {
+                store.raise_read_marks(&remote_doc)?
+            } else {
+                Vec::new()
+            };
+            let rows = if changed.is_empty() {
+                before
+            } else {
+                store.read_mark_rows()?
+            };
+            (changed, rows)
+        };
+        for gid in &changed_gids {
+            let _ = self.events_tx.send(RuntimeEvent::GroupUpdated { gid: gid.clone() });
+        }
+
+        let outgoing = read_marks::outgoing(&rows, &remote_doc, now_unix_millis());
+        let wanted = read_marks::encode(&outgoing);
+        let should_publish = if existing.is_none() && outgoing.marks.is_empty() {
+            false
+        } else {
+            !read_marks::covers(&remote_doc, &rows)
+                || remote_raw.as_deref() != Some(wanted.as_str())
+        };
+        if should_publish {
+            let at = now_unix_secs().max(existing.map(|e| e.created_at + 1).unwrap_or(0));
+            let ev = keys
+                .build_event(at, READ_EVENT_KIND, &wanted)
+                .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+            let _ = self
+                .relays
+                .publish(&relays, ev, std::time::Duration::from_secs(6))
+                .await;
+        }
+        cfg.last_synced_at = Some(now_unix_secs());
+        let _ = self.store.lock().unwrap().save_md_config(&cfg);
+        Ok(!changed_gids.is_empty())
+    }
+
+    pub async fn sync_multi_device_all(&self) -> Result<(), RuntimeError> {
+        let _ = self.sync_folders().await;
+        let _ = self.sync_read_marks().await;
+        Ok(())
+    }
+
+    /// Background live Multi-Device follow subscription (`kind: 30078` for folders + read markers).
+    pub fn start_multi_device_follow(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let rt = self.clone();
+        tokio::spawn(async move {
+            let mut rt_events = rt.subscribe();
+            loop {
+                if !matches!(rt.transport_override, TransportOverride::RealRelays) {
+                    return;
+                }
+                let cfg = rt.md_config().unwrap_or_default();
+                if !cfg.enabled || cfg.dek_hex.is_empty() {
+                    let mut deadline =
+                        std::pin::pin!(tokio::time::sleep(std::time::Duration::from_secs(15)));
+                    loop {
+                        tokio::select! {
+                            _ = &mut deadline => break,
+                            ev = rt_events.recv() => match ev {
+                                Ok(RuntimeEvent::SettingsChanged)
+                                | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                                _ => continue,
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                let Some(folder_keys) = TipDocKeys::derive(&cfg.dek_hex, FOLDER_SALT) else {
+                    tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                    continue;
+                };
+                let Some(read_keys) = TipDocKeys::derive(&cfg.dek_hex, READ_SALT) else {
+                    tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                    continue;
+                };
+                let relays = rt.effective_tip_relays(&cfg.relays);
+                let mut filter = Filter {
+                    kinds: Some(vec![FOLDER_EVENT_KIND]),
+                    authors: Some(vec![
+                        folder_keys.author_pubkey_hex().to_string(),
+                        read_keys.author_pubkey_hex().to_string(),
+                    ]),
+                    since: Some(now_unix_secs().saturating_sub(30)),
+                    ..Default::default()
+                };
+                filter.tags.insert(
+                    'd',
+                    vec![folder_keys.d_tag.clone(), read_keys.d_tag.clone()],
+                );
+
+                let peers = rt.relays.peers_for(&relays).await;
+                if peers.is_empty() {
+                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                    continue;
+                }
+                let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
+                let mut sub_tasks = Vec::with_capacity(peers.len());
+                for peer in peers {
+                    let mut sub = peer.subscribe(vec![filter.clone()]);
+                    let tx = ev_tx.clone();
+                    sub_tasks.push(tokio::spawn(async move {
+                        while let Some(item) = sub.recv().await {
+                            if let SubscriptionItem::Event(ev) = item {
+                                if ev.verify().is_ok() && tx.send(ev).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }));
+                }
+                drop(ev_tx);
+
+                let _ = rt.sync_multi_device_all().await;
+                let mut seen = HashSet::new();
+                let mut poll_tick = tokio::time::interval(std::time::Duration::from_secs(90));
+                poll_tick.tick().await;
+                loop {
+                    tokio::select! {
+                        maybe_ev = ev_rx.recv() => {
+                            let Some(ev) = maybe_ev else { break; };
+                            if !seen.insert(ev.id.clone()) {
+                                continue;
+                            }
+                            if ev.pubkey == folder_keys.author_pubkey_hex() && ev.d_tag() == folder_keys.d_tag {
+                                if let Ok(raw) = folder_keys.open(&ev.content) {
+                                    let remote = FolderDoc::decode(&raw);
+                                    let changed = {
+                                        let store = rt.store.lock().unwrap();
+                                        let local = store.load_folders().unwrap_or_default();
+                                        let merged = FolderDoc::merge(&remote, &local).prune(now_unix_secs());
+                                        let changed = merged != local;
+                                        if changed {
+                                            let _ = store.save_folders(&merged);
+                                        }
+                                        changed
+                                    };
+                                    if changed {
+                                        let _ = rt.events_tx.send(RuntimeEvent::SettingsChanged);
+                                    }
+                                }
+                            } else if ev.pubkey == read_keys.author_pubkey_hex() && ev.d_tag() == read_keys.d_tag {
+                                if let Ok(raw) = read_keys.open(&ev.content) {
+                                    let doc = read_marks::decode(&raw);
+                                    let changed_gids = rt
+                                        .store
+                                        .lock()
+                                        .unwrap()
+                                        .raise_read_marks(&doc)
+                                        .unwrap_or_default();
+                                    for gid in changed_gids {
+                                        let _ = rt.events_tx.send(RuntimeEvent::GroupUpdated { gid });
+                                    }
+                                }
+                            }
+                        }
+                        ev = rt_events.recv() => match ev {
+                            Ok(RuntimeEvent::SettingsChanged)
+                            | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                                let new_cfg = rt.md_config().unwrap_or_default();
+                                if !new_cfg.enabled || new_cfg.dek_hex != cfg.dek_hex {
+                                    break;
+                                }
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                                for h in sub_tasks { h.abort(); }
+                                return;
+                            }
+                            _ => {}
+                        },
+                        _ = poll_tick.tick() => {
+                            let _ = rt.sync_multi_device_all().await;
+                        }
+                    }
+                }
+                for h in sub_tasks {
+                    h.abort();
+                }
+            }
+        })
+    }
+
+    pub fn mark_group_read(&self, gid: &str) -> Result<(), RuntimeError> {
+        let store = self.store.lock().unwrap();
+        store.mark_group_read(gid)?;
+        Ok(())
+    }
+}

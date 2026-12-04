@@ -1,0 +1,452 @@
+//! Receiving from a group's stream: catching up on what was missed, applying
+//! commits and messages to the store, and following coordinators live.
+
+use super::*;
+
+impl AccountRuntime {
+    pub async fn catch_up_group(&self, gid: &str) -> Result<usize, RuntimeError> {
+        let lock = self.group_lock(gid).await;
+        let _guard = lock.lock().await;
+        self.catch_up_group_locked(gid).await
+    }
+
+    pub(super) async fn catch_up_group_locked(&self, gid: &str) -> Result<usize, RuntimeError> {
+        let record = self
+            .store_group(gid)?
+            .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
+        if record.status != "active" {
+            return Ok(0);
+        }
+        let api = self.session(&record.coordinator_pubkey).await?;
+        let out = match api
+            .msg_fetch_many(vec![GroupCursor {
+                gid: gid.to_string(),
+                after: (record.fetch_cursor > 0).then_some(record.fetch_cursor),
+            }])
+            .await
+        {
+            Ok(out) => {
+                self.record_coordinator_result(&record.coordinator_pubkey, Ok(()));
+                out
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                self.record_coordinator_result(&record.coordinator_pubkey, Err(&msg));
+                return Err(RuntimeError::Coordinator(msg));
+            }
+        };
+        self.ingest_messages_locked(gid, &out.messages)
+    }
+
+    pub async fn catch_up_coordinator(&self, coordinator_pubkey: &str) -> Result<usize, RuntimeError> {
+        let coord = coordinator_pubkey.trim().to_ascii_lowercase();
+        let groups: Vec<GroupRecord> = self
+            .store_snapshot_groups()?
+            .into_iter()
+            .filter(|g| g.status == "active" && g.coordinator_pubkey.eq_ignore_ascii_case(&coord))
+            .collect();
+        if groups.is_empty() {
+            return Ok(0);
+        }
+        let api = self.session(&coord).await?;
+        let cursors: Vec<GroupCursor> = groups
+            .iter()
+            .map(|g| GroupCursor {
+                gid: g.gid.clone(),
+                after: (g.fetch_cursor > 0).then_some(g.fetch_cursor),
+            })
+            .collect();
+        let out = match api.msg_fetch_many(cursors).await {
+            Ok(out) => {
+                self.record_coordinator_result(&coord, Ok(()));
+                out
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                self.record_coordinator_result(&coord, Err(&msg));
+                return Err(RuntimeError::Coordinator(msg));
+            }
+        };
+        let mut per_group: HashMap<String, Vec<GroupMessageRecord>> = HashMap::new();
+        for m in out.messages {
+            per_group.entry(m.gid.clone()).or_default().push(m);
+        }
+        let mut total_added = 0;
+        for (gid, msgs) in per_group {
+            let lock = self.group_lock(&gid).await;
+            let _guard = lock.lock().await;
+            if let Ok(added) = self.ingest_messages_locked(&gid, &msgs) {
+                total_added += added;
+            }
+        }
+        Ok(total_added)
+    }
+
+    pub async fn catch_up_all_groups(&self) -> Result<usize, RuntimeError> {
+        let groups = self.store_snapshot_groups()?;
+        let mut coords: BTreeSet<String> = BTreeSet::new();
+        for g in groups {
+            if g.status == "active" {
+                coords.insert(g.coordinator_pubkey.to_ascii_lowercase());
+            }
+        }
+        let mut total_added = 0;
+        for coord in coords {
+            if let Ok(added) = self.catch_up_coordinator(&coord).await {
+                total_added += added;
+            }
+        }
+        Ok(total_added)
+    }
+
+    pub async fn ingest_stream_message(&self, msg: GroupMessageRecord) -> Result<usize, RuntimeError> {
+        let gid = msg.gid.clone();
+        let lock = self.group_lock(&gid).await;
+        let _guard = lock.lock().await;
+        self.ingest_messages_locked(&gid, &[msg])
+    }
+
+    pub(super) fn ingest_messages_locked(
+        &self,
+        gid: &str,
+        incoming: &[GroupMessageRecord],
+    ) -> Result<usize, RuntimeError> {
+        if incoming.is_empty() {
+            return Ok(0);
+        }
+        let mut sorted = incoming.to_vec();
+        sorted.sort_by_key(|m| m.cursor);
+
+        let mut record = self
+            .store_group(gid)?
+            .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
+        let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let own_pk = self.signer.pubkey_hex();
+        let mut new_rows = Vec::new();
+        let mut new_unread = 0u32;
+        let mut new_mentions = 0u32;
+
+        for msg in sorted {
+            if msg.cursor <= record.fetch_cursor {
+                continue;
+            }
+            // Check outbound echo first (MLS cannot self-decrypt own PrivateMessage).
+            let echo = {
+                let store = self.store.lock().unwrap();
+                store.take_outbound_echo(&msg.msg_64)?
+            };
+            if let Some(echo) = echo {
+                let already = {
+                    let store = self.store.lock().unwrap();
+                    store.has_message_event(gid, &echo.event_id)?
+                        || store.has_message_cursor(gid, msg.cursor)?
+                };
+                if !already && echo.kind != KIND_SYSTEM {
+                    new_rows.push(MessageRecord {
+                        gid: gid.to_string(),
+                        cursor: msg.cursor,
+                        event_id: echo.event_id,
+                        sender: own_pk.to_string(),
+                        kind: echo.kind,
+                        created_at: echo.created_at,
+                        at_ms: msg.at,
+                        direction: "outbound".into(),
+                        content: echo.content,
+                        tags: echo.tags,
+                        media_key: echo.media_key,
+                    });
+                }
+                record.fetch_cursor = msg.cursor;
+                record.last_cursor = record.last_cursor.max(msg.cursor);
+                continue;
+            }
+
+            {
+                let store = self.store.lock().unwrap();
+                if store.has_message_cursor(gid, msg.cursor)? {
+                    record.fetch_cursor = msg.cursor;
+                    record.last_cursor = record.last_cursor.max(msg.cursor);
+                    continue;
+                }
+            }
+
+            // Unseal outer layer using current epoch or retained former epoch payload key.
+            let mls_bytes = match unseal_with_fallback(&group, &msg.msg_64) {
+                Some(bytes) => bytes,
+                None => {
+                    record.fetch_cursor = msg.cursor;
+                    record.last_cursor = record.last_cursor.max(msg.cursor);
+                    if record.behind_cursor.is_none() {
+                        record.behind_cursor = Some(msg.cursor);
+                        record.branch = Some("stale".into());
+                    }
+                    continue;
+                }
+            };
+
+            let members_before = group.members();
+            match group.process_with_admin_policy(&mls_bytes) {
+                ProcessOutcome::Application {
+                    sender_identity_hex,
+                    authenticated_data,
+                    payload,
+                    ..
+                } => {
+                    let Ok(aad_sender) = std::str::from_utf8(&authenticated_data) else {
+                        record.fetch_cursor = msg.cursor;
+                        continue;
+                    };
+                    if aad_sender.is_empty() || !aad_sender.eq_ignore_ascii_case(&sender_identity_hex) {
+                        record.fetch_cursor = msg.cursor;
+                        continue;
+                    }
+                    let Ok(env) = Envelope::decode(&payload) else {
+                        record.fetch_cursor = msg.cursor;
+                        continue;
+                    };
+                    if !env.pubkey.eq_ignore_ascii_case(&sender_identity_hex) {
+                        record.fetch_cursor = msg.cursor;
+                        continue;
+                    }
+                    let already = {
+                        let store = self.store.lock().unwrap();
+                        store.has_message_event(gid, &env.id)?
+                    };
+                    if !already {
+                        let media_key = carries_encrypted_media(&env.tags)
+                            .then(|| group.exporter_encrypted_media().ok())
+                            .flatten()
+                            .map(|k| k.to_vec());
+                        let is_own = sender_identity_hex.eq_ignore_ascii_case(&own_pk);
+                        let mentioned = !is_own
+                            && parse_mentions(&env.tags, &env.content)
+                                .iter()
+                                .any(|p| p.eq_ignore_ascii_case(&own_pk));
+                        let env_kind = i32::from(env.kind);
+                        if !is_own && !crate::chat::kinds::is_stream_hidden(env_kind) {
+                            new_unread = new_unread.saturating_add(1);
+                            if mentioned {
+                                new_mentions = new_mentions.saturating_add(1);
+                            }
+                        }
+                        new_rows.push(MessageRecord {
+                            gid: gid.to_string(),
+                            cursor: msg.cursor,
+                            event_id: env.id,
+                            sender: sender_identity_hex,
+                            kind: env_kind,
+                            created_at: env.created_at,
+                            at_ms: msg.at,
+                            direction: if is_own {
+                                "outbound".into()
+                            } else {
+                                "inbound".into()
+                            },
+                            content: env.content,
+                            tags: env.tags,
+                            media_key,
+                        });
+                    }
+                }
+                ProcessOutcome::CommitApplied {
+                    sender_identity_hex,
+                    proposals,
+                    removed_self,
+                    ..
+                } => {
+                    if removed_self {
+                        record.status = "removed".into();
+                    }
+                    record.behind_cursor = None;
+                    record.branch = None;
+                    let summary = summarize_commit(
+                        sender_identity_hex.as_deref(),
+                        &proposals,
+                        &members_before,
+                        &group.members(),
+                    );
+                    if !summary.is_empty() {
+                        new_rows.push(MessageRecord {
+                            gid: gid.to_string(),
+                            cursor: msg.cursor,
+                            event_id: format!("sys-commit-{}-{}", msg.cursor, msg.at),
+                            sender: sender_identity_hex.unwrap_or_default(),
+                            kind: KIND_SYSTEM,
+                            created_at: msg.at / 1000,
+                            at_ms: msg.at,
+                            direction: "inbound".into(),
+                            content: summary,
+                            tags: Vec::new(),
+                            media_key: None,
+                        });
+                    }
+                }
+                ProcessOutcome::ProposalStored { .. } => {}
+                ProcessOutcome::Rejected { .. } | ProcessOutcome::Failed(_) => {}
+            }
+            record.fetch_cursor = msg.cursor;
+            record.last_cursor = record.last_cursor.max(msg.cursor);
+        }
+
+        let snap = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        record.epoch = group.epoch();
+        record.metadata = group.metadata();
+        record.state_bytes = snap;
+        record.member_count = group.members().len();
+        record.other_member = group.other_member(&own_pk);
+        record.unread_count = record.unread_count.saturating_add(new_unread);
+        record.mention_count = record.mention_count.saturating_add(new_mentions);
+
+        let inserted = {
+            let store = self.store.lock().unwrap();
+            let count = store.insert_messages(&new_rows)?;
+            store.save_group(&record)?;
+            count
+        };
+        if !new_rows.is_empty() {
+            let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
+                gid: gid.to_string(),
+                messages: new_rows,
+            });
+        }
+        let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
+            gid: gid.to_string(),
+        });
+        Ok(inserted)
+    }
+
+    pub async fn start_stream_loop(
+        self: &Arc<Self>,
+        coordinator_pubkey: String,
+    ) -> Result<tokio::task::JoinHandle<()>, RuntimeError> {
+        let rt = self.clone();
+        let coord_pk = coordinator_pubkey.trim().to_ascii_lowercase();
+        let handle = tokio::spawn(async move {
+            let mut rt_events = rt.subscribe();
+            let active_gids = |runtime: &AccountRuntime| -> BTreeSet<String> {
+                runtime
+                    .store_snapshot_groups()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|g| {
+                        g.coordinator_pubkey.eq_ignore_ascii_case(&coord_pk)
+                            && g.status == "active"
+                    })
+                    .map(|g| g.gid)
+                    .collect()
+            };
+
+            loop {
+                let gids = active_gids(&rt);
+                if gids.is_empty() {
+                    let mut deadline =
+                        std::pin::pin!(tokio::time::sleep(std::time::Duration::from_secs(10)));
+                    loop {
+                        tokio::select! {
+                            _ = &mut deadline => break,
+                            ev = rt_events.recv() => match ev {
+                                Ok(RuntimeEvent::GroupUpdated { .. })
+                                | Ok(RuntimeEvent::WelcomesUpdated)
+                                | Ok(RuntimeEvent::CoordinatorsChanged)
+                                | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                                _ => continue,
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                let _ = rt.catch_up_coordinator(&coord_pk).await;
+                let current_gids = active_gids(&rt);
+                if current_gids.is_empty() {
+                    continue;
+                }
+                let cursors: Vec<GroupCursor> = rt
+                    .store_snapshot_groups()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|g| {
+                        g.coordinator_pubkey.eq_ignore_ascii_case(&coord_pk)
+                            && g.status == "active"
+                    })
+                    .map(|g| GroupCursor {
+                        gid: g.gid,
+                        after: (g.fetch_cursor > 0).then_some(g.fetch_cursor),
+                    })
+                    .collect();
+
+                let Ok(api) = rt.session(&coord_pk).await else {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    continue;
+                };
+                match api.msg_sub_many(cursors).await {
+                    Ok(mut stream) => {
+                        let mut sync_tick =
+                            tokio::time::interval(std::time::Duration::from_secs(20));
+                        sync_tick.tick().await;
+                        loop {
+                            tokio::select! {
+                                item = stream.items.recv() => {
+                                    match item {
+                                        Some(StreamItem::Chunk { data, .. }) => {
+                                            match serde_json::from_str::<Value>(&data).and_then(|val| {
+                                                serde_json::from_value::<GroupMessageRecord>(
+                                                    val.get("result").cloned().unwrap_or(val),
+                                                )
+                                            }) {
+                                                Ok(msg) => {
+                                                    let _ = rt.ingest_stream_message(msg).await;
+                                                }
+                                                Err(err) => {
+                                                    tracing::warn!(%err, "malformed msg_sub_many chunk");
+                                                }
+                                            }
+                                        }
+                                        None
+                                        | Some(StreamItem::Closed)
+                                        | Some(StreamItem::Result(_))
+                                        | Some(StreamItem::Error(_)) => break,
+                                    }
+                                }
+                                ev = rt_events.recv() => {
+                                    match ev {
+                                        Ok(RuntimeEvent::GroupUpdated { .. })
+                                        | Ok(RuntimeEvent::WelcomesUpdated)
+                                        | Ok(RuntimeEvent::CoordinatorsChanged)
+                                        | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                                            if active_gids(&rt) != current_gids {
+                                                stream.abort("groups changed");
+                                                break;
+                                            }
+                                        }
+                                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                                            stream.abort("runtime closed");
+                                            return;
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                _ = sync_tick.tick() => {
+                                    let _ = rt.catch_up_coordinator(&coord_pk).await;
+                                    if active_gids(&rt) != current_gids {
+                                        stream.abort("groups changed");
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        tracing::debug!(%err, coordinator = %coord_pk, "msg_sub_many subscribe failed");
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    }
+                }
+            }
+        });
+        Ok(handle)
+    }
+
+    // ---- Nostr Profiles, NIP-50 People Search, & Note Previews
+}
