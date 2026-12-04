@@ -1577,6 +1577,22 @@ impl UmbraStore {
         }));
     }
 
+    /// Brings Umbra and its main window to the front, restoring it if it
+    /// was minimized.
+    fn raise_main_window(&self, cx: &mut Context<Self>) {
+        cx.activate(true);
+        let popout = self.popout_window.map(|handle| handle.window_id());
+        let main = cx
+            .windows()
+            .into_iter()
+            .find(|window| Some(window.window_id()) != popout);
+        if let Some(main) = main {
+            cx.defer(move |cx| {
+                let _ = main.update(cx, |_, window, _| window.activate_window());
+            });
+        }
+    }
+
     fn handle_wake_event(&mut self, ev: UiWakeEvent, cx: &mut Context<Self>) {
         match ev {
             UiWakeEvent::OpenRoom(room) => {
@@ -1588,12 +1604,15 @@ impl UmbraStore {
                 }
             }
             UiWakeEvent::Launch(launch) => {
+                // Starting Umbra again asks for its window, link or not.
+                self.raise_main_window(cx);
                 if let Some(link) = launch.link {
                     self.handle_external_link(&link, cx);
                 }
             }
             UiWakeEvent::Tray(choice) => match choice {
-                TrayChoice::Open | TrayChoice::Available => {}
+                TrayChoice::Open => self.raise_main_window(cx),
+                TrayChoice::Available => {}
                 TrayChoice::Disconnect => {
                     self.dispatch(Action::Voice(voice::Command::Leave), cx);
                 }
