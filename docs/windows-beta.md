@@ -1,5 +1,9 @@
 # Windows
 
+> **Partly stale:** written for the earlier client. The sections on Matrix, Discord and
+> the Slint renderer were removed; what remains has not been re-checked against the GPUI
+> client. See [architecture](architecture.md) for how Umbra is built now.
+
 The portable package targets Intel/AMD PCs running 64-bit Windows 10 or 11.
 It comes in two flavours. The release is Discord-only; the full preview adds
 Matrix, with the homeserver prefilled as `https://matrix.org` and editable,
@@ -25,7 +29,7 @@ For the ZIP:
 2. Extract the whole ZIP, then double-click `yapfast.exe` in the extracted folder.
 3. Link Discord by its QR code, or, in the full preview, sign in with a Matrix
    account. Matrix voice needs a homeserver that offers MatrixRTC (see
-   [voice](voice.md)).
+   voice).
 4. Open an encrypted room for text, or a voice channel for voice.
 
 The package needs no Rust or Visual Studio installation. It includes the native
@@ -35,131 +39,17 @@ window and writes its diagnostics to `yapfast.log` in its data folder,
 grows across starts and starts over past 4 MiB. Started from a console, as
 `run-yapfast.cmd` does, Umbra writes there instead. If it closes immediately,
 run `run-yapfast.cmd` to keep the error visible. `run-yapfast.cmd --renderer
-gpu` or `--renderer software` picks the renderer for one start; see [Rendering
-on Windows](#rendering-on-windows).
+gpu` or `--renderer software` picks the renderer for one start.
 
 Passwords, recovery keys and saved sessions are excluded from the package.
 Session secrets use Windows Credential Manager. Encrypted SDK stores live under
 the user's application-data directory. Keep the first verified session while
 device verification and recovery are being tested.
 
-## Rendering on Windows
-
-Umbra renders with Skia Software unless "Render with the GPU" in Settings →
-Advanced is on. On Windows that setting asks Slint for Skia with Direct3D
-required, which draws through wgpu's Direct3D 12; Linux uses OpenGL. NVIDIA's
-OpenGL driver on Windows kept about one core busy while it waited for the
-screen, which is why Windows doesn't. If the GPU can't start, Umbra restarts
-itself with Skia Software, says so in the window and turns the setting off
-(`src/graphics.rs`, `src/ui.rs`).
-
-## First two-machine check
-
-With Alice signed in on Linux and Bob on Windows:
-
-1. Exchange messages in general and confirm they survive restarting Umbra.
-2. Alice joins Lounge, stays muted and waits. Bob joins later and should see Alice.
-3. Choose microphone and speakers in the voice settings. Use headphones.
-4. Unmute both people and confirm each can hear the other.
-5. Check mute, deafen, leaving, and rejoining. Browse general while voice stays connected.
-6. Choose a camera in the voice settings, try "Test video", then turn the camera
-   on in Lounge. Each should see the other's camera. Restart Umbra and check the
-   camera is still chosen.
-7. Record Windows version, GPU/driver, audio devices, cameras, input/copy/paste behavior,
-   window resizing, and any error text. Never include passwords or recovery keys.
-
-## Discord voice on Windows
-
-Discord voice, the input meter and the Discord input sensitivity meter,
-ringing, Umbra's sounds, and a watched stream's or a video's sound use WASAPI
-on Windows, in `crates/yapfast-core/src/audio_io/wasapi.rs`. Each stream is
-shared-mode and event-driven: the audio engine converts between Umbra's 48 kHz
-and the device's format, and reading or writing waits for its event on the
-thread that already did the reading or writing on Linux, copying straight
-between Umbra's buffers and the engine's. WebRTC's Windows device module names
-each device by its endpoint id (`{0.0.0.00000000}.{…}` for speakers,
-`{0.0.1.00000000}.{…}` for microphones), so the chosen device opens directly
-by that id; none is the console default. Go Live's sound is in
-[Go Live on Windows](#go-live-on-windows).
-
-Microphones open in raw mode (`AUDCLNT_STREAMOPTIONS_RAW`, through
-`IAudioClient2::SetClientProperties`), which skips the effects Windows and the
-sound driver run on them: what Sound settings calls "device default effects"
-or "audio enhancements", often the driver's own noise suppression or
-beamforming. Under Umbra's suppressor they muffled a voice that Discord's
-client left clear. A device without raw mode opens with its effects. Settings ›
-Voice's "Let Windows process your microphone in Discord calls"
-(`windows_microphone_effects`, off unless turned on, shown on Windows only)
-keeps them, for a laptop microphone that needs its driver's beamforming; a
-call's microphone opens again within 2 s of the switch. Matrix calls record
-through LiveKit's WebRTC, which opens the microphone itself, with the effects.
-
-A Discord call's threads join MMCSS tasks, the microphone's "Audio" and the
-call's and speakers' "Pro Audio", and while the call goes on the process opts
-out of power throttling and asks for a 1 ms timer; see
-Voice. Whether that keeps the
-microphone whole on a weak processor sharing its screen through x264, with
-Umbra's window minimized, needs checking on real Windows.
-
-Wine's capture starts 0.3–1 s after it's opened, so the first moments a
-microphone hears are lost there. Real Windows needs checking for that, along
-with Bluetooth headsets, a device unplugged during a call, a default device
-changed during a call, exclusive-mode applications, and whether the
-communications ducking setting turns other sound down during a call. Wine has
-no microphone effects, so raw mode, and a device without it, need checking on
-Windows too.
-
-## Go Live on Windows
-
-Sharing, watching and playing a video run in the stream worker, as on Linux:
-Umbra starts its own executable with `--stream-worker`, which writes its logs
-where Umbra does: Umbra's console, or Umbra's log file. The video frames reach
-the window through a temporary file both processes map. Windows won't delete
-a mapped file, so there Umbra creates it with `FILE_FLAG_DELETE_ON_CLOSE` and
-`FILE_ATTRIBUTE_TEMPORARY`, which keeps it in memory while it fits, and
-Windows removes it once both processes close it. On Linux it's still unlinked once the worker has it open.
-
-Windows has no screen sharing dialog for Umbra to use, so the share menu
-lists what there is to share above the resolution: the screens as pictures, two
-to a row, named "Entire screen" (or "Screen 1", "Screen 2", … with several),
-then each window with a title. Umbra's own windows aren't listed. libwebrtc's
-capturers make the list, on a short-lived thread as the menu opens, and the
-worker finds the picked one by its id. The menu opens with the screens' names;
-their pictures come from a worker job (`Job::Glance`) that takes one frame of
-each screen, scaled down to its card, and exits, so capturing them takes memory
-only until they're in. A window closed after it was listed ends sharing with
-"That screen or window is gone." Without a pick, Umbra shares the first
-screen.
-
-Go Live's sound comes from WASAPI process loopback: one stream of everything
-Windows plays except Umbra's own process tree, the Umbra window and its
-workers. It needs Windows 10's 2004 update or later. Unlike Linux, where
-each application is heard on its own and Discord's own client is left out,
-Windows mixes every other application into one stream and can leave out only
-Umbra. Where Windows refuses process loopback, Umbra shares without sound and
-logs why, as it does on Linux without a PulseAudio server.
-
-The stream's H264 goes to NVIDIA's NVENC, then AMD's AMF, through FFmpeg in
-`crates/yapfast-core/native/hwenc.c`, while "Encode streams with the GPU" is
-on, and to x264 when neither opens or the setting is off. Intel graphics
-encode with x264 on Windows. Where the card encodes AV1 or H265, the stream
-offers those first, in the same way. The camera always uses x264. AMF has
-run on AMD hardware only in a test of `native/hwenc.c` on its own, on an
-RX 7900 XTX. Encoding on the GPU has
-the rest.
-
-Real Windows needs checking for: the window list's contents and titles,
-sharing a window that's minimized, moved to another screen or closed while
-shared, screens on mixed-DPI setups, Windows Graphics Capture's yellow
-border, process loopback hearing other applications and leaving out Umbra's
-own voices, AMF on an AMD card in a whole Umbra (AV1 on an RX 7000 or
-newer), and the worker's start-up time from a
-packaged build.
-
 ## Cameras on Windows
 
 Cameras film through libwebrtc's DirectShow capture; see
-[Cameras](voice.md#cameras) for how, and how a camera's id is kept.
+Cameras for how, and how a camera's id is kept.
 
 Only real Windows can check a real camera through DirectShow's kernel
 streaming (MJPEG, YUY2 and NV12, and the capability chosen for 1280×720 at 30
@@ -230,8 +120,8 @@ and its dots rising; the same while resizing by a border.
 
 ## The window's size and place
 
-Umbra starts where it was left; see [Layout and
-look](chat-ui.md#layout-and-look). Slint makes the native window only once its
+Umbra starts where it was left; see Layout and
+look. Slint makes the native window only once its
 event loop runs, and shows it straight away, so there's no window to give
 `SetWindowPlacement` before it shows. Umbra gives Slint the size and place
 before `show()` instead, and keeps the un-maximized ones itself while the

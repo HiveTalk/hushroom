@@ -100,7 +100,6 @@ cargo test --bin umbra
 - [Development](docs/development.md)
 - [Architecture](docs/architecture.md)
 - [Building](docs/building.md)
-- [Voice & Video](docs/voice.md)
 
 ## License
 

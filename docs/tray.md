@@ -112,7 +112,7 @@ Software as the first does when the GPU fails.
 
 `src/ui/shell.rs` holds the window. Closing it drops the whole component, its
 renderer and its window, rather than hiding it: a hidden Slint window keeps
-all of that, and saves nothing ([measurements](measurements/README.md)).
+all of that, and saves nothing (measurements).
 What only the window used stops with it: the microphone meters and the camera
 test that Voice settings run, the image viewer's picture and an open file
 dialog. Half a second later Umbra gives freed memory back: `malloc_trim` on
