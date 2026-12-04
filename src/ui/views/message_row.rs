@@ -122,33 +122,6 @@ pub fn render_message_row(
         )
     };
 
-    if msg.blocked {
-        let st_show = store.clone();
-        return div()
-            .id(SharedString::from(format!("msg-row-{ix}")))
-            .w_full()
-            .px_4()
-            .py_1()
-            .text_xs()
-            .text_color(p.faint)
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(Icon::new(Lucide::Ban).size(px(12.0)).color(p.faint))
-            .child(format!("Blocked message from {}", msg.author))
-            .when_some(msg.reply.as_ref().and_then(|r| r.item.clone()), |d, rid| {
-                d.child(
-                    Button::new(SharedString::from(format!("blk-jmp-{ix}")), "Jump")
-                        .size(ButtonSize::Xs)
-                        .variant(ButtonVariant::Ghost)
-                        .on_click(move |_, _, cx| {
-                            st_show.update(cx, |s, cx| s.dispatch(Action::Jump(rid.clone()), cx));
-                        }),
-                )
-            })
-            .into_any_element();
-    }
-
     if let Some(ref notice) = msg.notice {
         let st_jmp = store.clone();
         let jump_target = match &notice.kind {

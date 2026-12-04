@@ -1542,8 +1542,6 @@ pub struct ChatMessage {
     pub own: bool,
     pub edited: bool,
     pub deleted: bool,
-    /// From someone this account blocked: it shows collapsed until asked for.
-    pub blocked: bool,
     /// Mentions this account or a group it's in, other than as a reply to
     /// its message. The timeline highlights it.
     pub mentions_me: bool,

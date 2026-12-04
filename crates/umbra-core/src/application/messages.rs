@@ -631,8 +631,8 @@ impl Application {
     }
 
     /// The newest messages came. When none after the last read one shows,
-    /// as when they were deleted, are of a kind Umbra doesn't show or are
-    /// hidden as blocked, there's no divider to wait for: the channel
+    /// as when they were deleted or are of a kind Umbra doesn't show,
+    /// there's no divider to wait for: the channel
     /// reads like any other once its newest message is in view.
     fn latest_loaded(&mut self, history: chat::History) -> Vec<Effect> {
         if history == chat::History::Failed
