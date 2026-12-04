@@ -769,7 +769,7 @@ pub fn render_status_bar(
     let zoom_pct = s.layout.zoom_pct().round() as u32;
     let invite_count = s.pending_invite_count();
 
-    let (coord_count, relay_count, own_npub) = s
+    let (coord_count, relay_count, unreachable_count, own_npub) = s
         .app
         .state
         .cordn
@@ -782,11 +782,19 @@ pub fn render_status_bar(
                 .flat_map(|c| c.relays.iter())
                 .chain(sc.discovery_relays.iter())
                 .map(|relay| relay.trim_end_matches('/'))
-                .collect::<std::collections::HashSet<_>>()
-                .len();
-            (sc.coordinators.len(), relays, sc.npub.clone())
+                .collect::<std::collections::HashSet<_>>();
+            // Those Umbra stopped trying, which settings can try again.
+            let unreachable = relays
+                .iter()
+                .filter(|relay| {
+                    sc.relay_health.get(**relay).is_some_and(|health| {
+                        health.state == umbra_core::chat::RelayState::Unreachable
+                    })
+                })
+                .count();
+            (sc.coordinators.len(), relays.len(), unreachable, sc.npub.clone())
         })
-        .unwrap_or((s.app.state.servers.len(), 0, String::new()));
+        .unwrap_or((s.app.state.servers.len(), 0, 0, String::new()));
 
     let (conn_label, conn_icon, conn_tone) = if signed_in {
         (
@@ -829,11 +837,20 @@ pub fn render_status_bar(
                 .tone(conn_tone),
         )
         .left(
-            StatusBarItem::new(format!(
-                "{coord_count} coordinator(s) · {relay_count} relay(s)"
-            ))
+            StatusBarItem::new(if unreachable_count > 0 {
+                format!(
+                    "{coord_count} coordinator(s) · {relay_count} relay(s) · {unreachable_count} unreachable"
+                )
+            } else {
+                format!("{coord_count} coordinator(s) · {relay_count} relay(s)")
+            })
             .id("sb-coords-status")
             .icon(Lucide::Server)
+            .tone(if unreachable_count > 0 {
+                StatusBarTone::Warning
+            } else {
+                StatusBarTone::Muted
+            })
             .on_click(move |_, _, cx| {
                 st_coords.update(cx, |st, cx| {
                     st.open_settings(SettingsSection::Coordinators, cx);

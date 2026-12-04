@@ -7,7 +7,8 @@ use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, toast_error,
 };
 use gpui::{App, Entity, SharedString, div, prelude::*};
-use umbra_core::chat::CordnCommand;
+use std::collections::HashMap;
+use umbra_core::chat::{CordnCommand, RelayHealth, RelayState};
 
 use crate::ui::{
     store::UmbraStore,
@@ -17,6 +18,96 @@ use crate::ui::{
         settings::labeled_field,
     },
 };
+
+/// A relay's entry in the snapshot's health, whose keys have no trailing slash.
+fn health_of<'a>(
+    health: &'a HashMap<String, RelayHealth>,
+    url: &str,
+) -> Option<&'a RelayHealth> {
+    health.get(url.trim().trim_end_matches('/'))
+}
+
+/// One relay of a list: its address, how it is doing, a way to try it again
+/// once Umbra has stopped trying by itself, and `trailing`, as a button that
+/// removes it. A relay not needed since sign-in says nothing of how it is.
+fn relay_row(
+    id: String,
+    url: &str,
+    health: Option<&RelayHealth>,
+    store: &Entity<UmbraStore>,
+    p: &UmbraPalette,
+    trailing: Option<gpui::AnyElement>,
+) -> gpui::AnyElement {
+    let state = health.map(|health| health.state);
+    let badge = state.map(|state| match state {
+        RelayState::Connected => Badge::new("Connected").variant(BadgeVariant::Success),
+        RelayState::Connecting => Badge::new("Connecting").variant(BadgeVariant::Outline),
+        RelayState::Reconnecting => Badge::new("Reconnecting").variant(BadgeVariant::Warning),
+        RelayState::Unreachable => Badge::new("Unreachable").variant(BadgeVariant::Destructive),
+    });
+    let unreachable = state == Some(RelayState::Unreachable);
+    let why = health
+        .filter(|_| unreachable)
+        .map(|health| match health.error.as_deref() {
+            Some(error) => format!(
+                "Couldn't be reached ({error}). Umbra won't try it again until you reconnect."
+            ),
+            None => "Couldn't be reached. Umbra won't try it again until you reconnect.".to_owned(),
+        });
+    let st_reconnect = store.clone();
+    let url_reconnect = url.to_owned();
+    div()
+        .w_full()
+        .px_2p5()
+        .py_1p5()
+        .rounded_md()
+        .bg(p.sunken)
+        .border_1()
+        .border_color(p.line)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(div().text_xs().text_color(p.text).truncate().child(url.to_owned()))
+                .when_some(why, |d, why| {
+                    d.child(div().text_xs().text_color(p.muted).child(why))
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .when_some(badge, |d, badge| d.child(badge))
+                .when(unreachable, |d| {
+                    d.child(
+                        Button::new(SharedString::from(format!("{id}-reconnect")), "Reconnect")
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::Secondary)
+                            .icon(Lucide::RefreshCw)
+                            .on_click(move |_, _, cx| {
+                                st_reconnect.update(cx, |s, cx| {
+                                    s.cordn_cmd(
+                                        CordnCommand::ReconnectRelay {
+                                            url: url_reconnect.clone(),
+                                        },
+                                        cx,
+                                    );
+                                });
+                            }),
+                    )
+                })
+                .when_some(trailing, |d, trailing| d.child(trailing)),
+        )
+        .into_any_element()
+}
 
 pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
     let p = cx.global::<UmbraPalette>().clone();
@@ -30,6 +121,9 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
     };
 
     let coords = snap.coordinators.clone();
+    let health = snap.relay_health.clone();
+    let editing = s.editing_coord_relays.clone();
+    let relay_edit_in = s.coord_relay_edit_input.clone();
     let pk_in = s.add_coord_pubkey_input.clone();
     let lbl_in = s.add_coord_label_input.clone();
     let rel_in = s.add_coord_relay_input.clone();
@@ -49,6 +143,58 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
             let pk_rm = c.pubkey.clone();
             let npub_cp = c.npub.clone();
             let link_cp = c.share_link.clone();
+            let is_editing = editing.as_deref() == Some(c.pubkey.as_str());
+            let st_edit = store.clone();
+            let pk_edit = c.pubkey.clone();
+            let st_add_relay = store.clone();
+            let pk_add_relay = c.pubkey.clone();
+            let relays_add = c.relays.clone();
+            let relay_edit_in = relay_edit_in.clone();
+            let relay_edit_read = relay_edit_in.clone();
+            // The last relay stays until another is added: a coordinator
+            // with none couldn't be reached at all.
+            let removable = is_editing && c.relays.len() > 1;
+            let relay_rows: Vec<gpui::AnyElement> = c
+                .relays
+                .iter()
+                .enumerate()
+                .map(|(rix, url)| {
+                    let remove = removable.then(|| {
+                        let st_rm_relay = store.clone();
+                        let pk_rm_relay = c.pubkey.clone();
+                        let mut rest = c.relays.clone();
+                        rest.remove(rix);
+                        icon_btn(
+                            SharedString::from(format!("coord-{ix}-relay-rm-{rix}")),
+                            Lucide::Trash2,
+                            "Remove relay",
+                            false,
+                            Side::Left,
+                            &p,
+                            move |_, cx| {
+                                st_rm_relay.update(cx, |s, cx| {
+                                    s.cordn_cmd(
+                                        CordnCommand::UpdateCoordinatorRelays {
+                                            pubkey: pk_rm_relay.clone(),
+                                            relays: rest.clone(),
+                                            pinned: true,
+                                        },
+                                        cx,
+                                    );
+                                });
+                            },
+                        )
+                    });
+                    relay_row(
+                        format!("coord-{ix}-relay-{rix}"),
+                        url,
+                        health_of(&health, url),
+                        store,
+                        &p,
+                        remove,
+                    )
+                })
+                .collect();
 
             Card::compact()
                 .density(CardDensity::Compact)
@@ -77,10 +223,71 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
                     div()
                         .w_full()
                         .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(c.relays.iter().map(|r| Badge::mono(r.clone()))),
+                        .flex_col()
+                        .gap_1p5()
+                        .children(relay_rows),
                 )
+                .when(is_editing, |card| {
+                    card.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(SharedString::from(format!("coord-{ix}-relay-in")))
+                                        .state(&relay_edit_in)
+                                        .placeholder("wss://relay.example.com"),
+                                ),
+                            )
+                            .child(
+                                Button::new(
+                                    SharedString::from(format!("coord-{ix}-relay-add")),
+                                    "Add Relay",
+                                )
+                                .size(ButtonSize::Sm)
+                                .icon(Lucide::Plus)
+                                .on_click(move |_, _, cx| {
+                                    let url = relay_edit_read
+                                        .read(cx)
+                                        .content
+                                        .trim()
+                                        .trim_end_matches('/')
+                                        .to_owned();
+                                    if url.is_empty() {
+                                        return;
+                                    }
+                                    if !url.starts_with("wss://") && !url.starts_with("ws://") {
+                                        toast_error(
+                                            "Relays are wss:// addresses",
+                                            Some(format!("'{url}' is missing the scheme")),
+                                            cx,
+                                        );
+                                        return;
+                                    }
+                                    let mut next = relays_add.clone();
+                                    if !next.iter().any(|r| r.trim_end_matches('/') == url) {
+                                        next.push(url);
+                                    }
+                                    relay_edit_read.update(cx, |i, cx| i.set_content("", cx));
+                                    st_add_relay.update(cx, |s, cx| {
+                                        s.cordn_cmd(
+                                            CordnCommand::UpdateCoordinatorRelays {
+                                                pubkey: pk_add_relay.clone(),
+                                                relays: next,
+                                                pinned: true,
+                                            },
+                                            cx,
+                                        );
+                                    });
+                                }),
+                            ),
+                    )
+                    .child(div().text_xs().text_color(p.muted).child(
+                        "A list you edit is pinned: Umbra keeps it as it is. Rediscover Relays replaces it with the list the coordinator publishes.",
+                    ))
+                })
                 .footer(
                     div()
                         .w_full()
@@ -108,6 +315,31 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
                                 }),
                             )
                         })
+                        .child(
+                            Button::new(
+                                SharedString::from(format!("coord-edit-relays-{ix}")),
+                                if is_editing { "Done" } else { "Edit Relays" },
+                            )
+                            .size(ButtonSize::Xs)
+                            .variant(if is_editing {
+                                ButtonVariant::Default
+                            } else {
+                                ButtonVariant::Secondary
+                            })
+                            .icon(Lucide::Pencil)
+                            .on_click(move |_, _, cx| {
+                                st_edit.update(cx, |s, cx| {
+                                    s.editing_coord_relays = if is_editing {
+                                        None
+                                    } else {
+                                        Some(pk_edit.clone())
+                                    };
+                                    s.coord_relay_edit_input
+                                        .update(cx, |i, cx| i.set_content("", cx));
+                                    cx.notify();
+                                });
+                            }),
+                        )
                         .child(
                             Button::new(
                                 SharedString::from(format!("coord-redisc-{ix}")),
@@ -303,6 +535,7 @@ pub fn render_relays(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
     let discovery = snap.discovery_relays.clone();
     let search = snap.search_relays.clone();
     let blossom = snap.blossom_servers.clone();
+    let health = snap.relay_health.clone();
 
     let add_rel_in = s.add_relay_input.clone();
     let add_sr_in = s.add_search_relay_input.clone();
@@ -350,39 +583,37 @@ pub fn render_relays(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                                 b_rm.remove(ix);
                             }
                         }
-                        div()
-                            .w_full()
-                            .px_2p5()
-                            .py_1p5()
-                            .rounded_md()
-                            .bg(p.sunken)
-                            .border_1()
-                            .border_color(p.line)
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(div().text_xs().text_color(p.text).truncate().child(url.clone()))
-                            .child(icon_btn(
-                                SharedString::from(format!("rel-rm-{kind}-{ix}")),
-                                Lucide::Trash2,
-                                "Remove",
-                                false,
-                                Side::Left,
-                                &p,
-                                move |_, cx| {
-                                    st_rm.update(cx, |st, cx| {
-                                        st.cordn_cmd(
-                                            CordnCommand::SaveRelaySettings {
-                                                discovery_relays: d_rm.clone(),
-                                                search_relays: s_rm.clone(),
-                                                blossom_servers: b_rm.clone(),
-                                            },
-                                            cx,
-                                        );
-                                    });
-                                },
-                            ))
+                        let remove = icon_btn(
+                            SharedString::from(format!("rel-rm-{kind}-{ix}")),
+                            Lucide::Trash2,
+                            "Remove",
+                            false,
+                            Side::Left,
+                            &p,
+                            move |_, cx| {
+                                st_rm.update(cx, |st, cx| {
+                                    st.cordn_cmd(
+                                        CordnCommand::SaveRelaySettings {
+                                            discovery_relays: d_rm.clone(),
+                                            search_relays: s_rm.clone(),
+                                            blossom_servers: b_rm.clone(),
+                                        },
+                                        cx,
+                                    );
+                                });
+                            },
+                        );
+                        // Blossom servers are plain HTTPS: there is no
+                        // connection to say anything about.
+                        let health = (kind != 2).then(|| health_of(&health, url)).flatten();
+                        relay_row(
+                            format!("rel-{kind}-{ix}"),
+                            url,
+                            health,
+                            store,
+                            &p,
+                            Some(remove),
+                        )
                     })),
             )
             .footer(

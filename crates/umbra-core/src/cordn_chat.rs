@@ -235,6 +235,11 @@ pub enum CordnCommand {
     RediscoverCoordinatorRelays {
         pubkey: String,
     },
+    /// Try a relay again that [`CordnSnapshot::relay_health`] says couldn't
+    /// be reached: Umbra leaves such a relay alone until asked.
+    ReconnectRelay {
+        url: String,
+    },
     ReconcileCoordinator {
         pubkey: String,
     },
@@ -330,6 +335,25 @@ pub enum CordnCommand {
     },
 }
 
+/// How a relay is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelayState {
+    Connecting,
+    Connected,
+    /// It dropped, or no relay can be reached, and it is tried again by itself.
+    Reconnecting,
+    /// It couldn't be reached while other relays could, and is left alone
+    /// until [`CordnCommand::ReconnectRelay`].
+    Unreachable,
+}
+
+/// How a relay is doing, and the last reason it couldn't be reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayHealth {
+    pub state: RelayState,
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CordnCoordinator {
     pub pubkey: String,
@@ -380,6 +404,9 @@ pub struct CordnSnapshot {
     pub coordinators: Vec<CordnCoordinator>,
     pub discovery_relays: Vec<String>,
     pub search_relays: Vec<String>,
+    /// How each relay used since sign-in is doing, by its address without a
+    /// trailing slash. A relay that wasn't needed yet has no entry.
+    pub relay_health: HashMap<String, RelayHealth>,
     pub blossom_servers: Vec<String>,
     pub call_servers: Vec<String>,
     pub call_service_active: String,
@@ -713,6 +740,20 @@ impl Cordn {
         this.tasks.spawn(async move {
             let handle = rt_md.start_multi_device_follow();
             let _ = handle.await;
+        });
+
+        // The settings show how each relay is doing, so a change in that
+        // sends the snapshot again; a burst of them, as at sign-in, once.
+        let mut relay_changes = this.runtime.relay_status_changes();
+        let done_relays = this.done_tx.clone();
+        this.tasks.spawn(async move {
+            while relay_changes.changed().await.is_ok() {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                relay_changes.borrow_and_update();
+                if done_relays.send(Done::RefreshSnapshot).is_err() {
+                    break;
+                }
+            }
         });
 
         // Kick off initial background sync + periodic inbox & group catch-up.

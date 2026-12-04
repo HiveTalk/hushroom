@@ -46,6 +46,10 @@ impl Cordn {
                 pinned,
             } => self.on_update_coordinator_relays(pubkey, relays, pinned).await,
             CordnCommand::RediscoverCoordinatorRelays { pubkey } => self.on_rediscover_coordinator_relays(pubkey).await,
+            CordnCommand::ReconnectRelay { url } => {
+                let rt = self.runtime.clone();
+                self.tasks.spawn(async move { rt.reconnect_relay(&url).await });
+            }
             CordnCommand::ReconcileCoordinator { pubkey } => self.on_reconcile_coordinator(pubkey).await,
             CordnCommand::SaveRelaySettings {
                 discovery_relays,

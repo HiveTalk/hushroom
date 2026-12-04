@@ -1728,7 +1728,7 @@ pub enum Direction {
 pub use crate::cordn_chat::{
     InviteLinkStyle, new_nostr_connect, restyle_group_link, wait_nostr_connect, CordnCommand,
     CordnCoordinator, CordnJoinRequest, CordnSnapshot, CordnStart,
-    CordnWelcome,
+    CordnWelcome, RelayHealth, RelayState,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]

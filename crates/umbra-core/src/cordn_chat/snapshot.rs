@@ -109,6 +109,7 @@ impl Cordn {
             default_group_link: instance::active().welcome_group_link.to_string(),
             coordinators,
             discovery_relays: self.runtime.store_discovery_relays().unwrap_or_default(),
+            relay_health: relay_health(self.runtime.relay_statuses()),
             search_relays: self.runtime.store_search_relays().unwrap_or_default(),
             blossom_servers: self.runtime.store_blossom_servers().unwrap_or_default(),
             call_servers: self.runtime.store_call_servers().unwrap_or_default(),
@@ -150,4 +151,30 @@ impl Cordn {
     pub(super) fn publish_snapshot(&self, events: &UnboundedSender<Event>) {
         let _ = events.send(Event::Cordn(self.snapshot()));
     }
+}
+
+/// The pool's word on each relay, as the snapshot says it.
+fn relay_health(
+    statuses: HashMap<String, umbra_cordn::nostr::relay::RelayStatus>,
+) -> HashMap<String, RelayHealth> {
+    use umbra_cordn::nostr::relay::PeerHealthState;
+    statuses
+        .into_iter()
+        .filter_map(|(url, status)| {
+            let state = match status.state {
+                PeerHealthState::Connecting => RelayState::Connecting,
+                PeerHealthState::Connected => RelayState::Connected,
+                PeerHealthState::Backoff => RelayState::Reconnecting,
+                PeerHealthState::Unreachable => RelayState::Unreachable,
+                PeerHealthState::Closed => return None,
+            };
+            Some((
+                url,
+                RelayHealth {
+                    state,
+                    error: status.error,
+                },
+            ))
+        })
+        .collect()
 }
