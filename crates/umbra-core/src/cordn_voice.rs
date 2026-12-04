@@ -773,7 +773,9 @@ pub(crate) async fn call(
 
     // Check if there is already an open call announcement in the group's timeline.
     let stored_msgs = runtime.store_messages(&gid).unwrap_or_default();
-    let (existing_live, _) = CallAnnouncement::active_in_messages(&stored_msgs);
+    let (existing_live, _) = CallAnnouncement::active_in_messages(
+        stored_msgs.iter().map(|m| (m.kind, m.tags.as_slice())),
+    );
     // When starting, the announcement is only sent after a token probe
     // succeeds: the winning Hushwire instance is written into the `service`
     // tag joiners follow, so probing must precede publishing.
@@ -1531,7 +1533,9 @@ pub(crate) async fn call(
                     }
                     Ok(RuntimeEvent::MessagesAdded { gid: ev_gid, .. }) if ev_gid == gid => {
                         if let Ok(msgs) = runtime.store_messages(&gid) {
-                            let (_, by_id) = CallAnnouncement::active_in_messages(&msgs);
+                            let (_, by_id) = CallAnnouncement::active_in_messages(
+                                msgs.iter().map(|m| (m.kind, m.tags.as_slice())),
+                            );
                             if by_id
                                 .get(&announcement.call_id)
                                 .is_some_and(|a| a.status != umbra_cordn::calls::CallStatus::Live)

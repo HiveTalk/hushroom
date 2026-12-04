@@ -15,7 +15,6 @@ use crate::{
     chat::kinds::KIND_CALL,
     codec::Envelope,
     nostr::{event::NostrEvent, relay::now_unix_secs, NostrKeys},
-    store::MessageRecord,
 };
 
 type HmacSha256 = Hmac<Sha256>;
@@ -201,14 +200,15 @@ impl CallAnnouncement {
     }
 
     /// Finds the newest announcement for each `d` tag in timeline order and returns the newest
-    /// `Live` call announcement (if any), plus all current call states by `call_id`.
-    pub fn active_in_messages(
-        messages: &[MessageRecord],
+    /// `Live` call announcement (if any), plus all current call states by `call_id`. Each
+    /// message is given as its kind and its tags, so this needs no stored record.
+    pub fn active_in_messages<'a>(
+        messages: impl IntoIterator<Item = (i32, &'a [Vec<String>])>,
     ) -> (Option<CallAnnouncement>, HashMap<String, CallAnnouncement>) {
         let mut by_id: HashMap<String, CallAnnouncement> = HashMap::new();
         let mut order: Vec<String> = Vec::new();
-        for m in messages {
-            if let Some(ann) = Self::decode(m.kind, &m.tags) {
+        for (kind, tags) in messages {
+            if let Some(ann) = Self::decode(kind, tags) {
                 if !by_id.contains_key(&ann.call_id) {
                     order.push(ann.call_id.clone());
                 } else {
