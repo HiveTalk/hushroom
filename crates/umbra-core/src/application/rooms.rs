@@ -993,8 +993,8 @@ impl Application {
         else {
             return vec![];
         };
-        // A voice channel shows its call, or with `chat` its messages (Staircase voice channels show both).
-        let chat = (chat || room.network == Network::Staircase) && room.voice_chat();
+        // A voice channel shows its call, or with `chat` its messages; some networks' show both.
+        let chat = (chat || room.capabilities.call_beside_chat) && room.voice_chat();
         let voice_room = room.voice && !chat;
         let locked = room.locked;
         let forum = room.forum;

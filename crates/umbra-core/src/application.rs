@@ -926,10 +926,10 @@ impl AppState {
     }
 
     /// Text channels and group DMs list their members; voice channels and
-    /// one-to-one DMs don't (except Staircase voice channels, which show both call and chat).
+    /// one-to-one DMs don't, except where a voice channel shows its call and its chat together.
     pub fn lists_members(&self) -> bool {
         self.selected_room().is_some_and(|room| {
-            (!room.voice || room.network == Network::Staircase)
+            (!room.voice || room.capabilities.call_beside_chat)
                 && !room.forum
                 && !(room.direct && room.members <= 2)
         })
@@ -1494,10 +1494,10 @@ impl AppState {
     }
 
     /// The selected room shows messages: it isn't a voice room, or it's a
-    /// voice channel showing its chat (Staircase voice channels always show chat below the call stage).
+    /// voice channel showing its chat, which some networks' voice channels always do, below the call stage.
     pub fn shows_text(&self) -> bool {
         self.selected_room().is_some_and(|room| {
-            !room.voice || self.voice_chat || room.network == Network::Staircase
+            !room.voice || self.voice_chat || room.capabilities.call_beside_chat
         })
     }
 
@@ -1614,9 +1614,10 @@ impl AppState {
         !matches!(self.voice.phase, Phase::Joining | Phase::Leaving)
             && self.rooms.iter().any(|room| {
                 room.id == id
-                    // A Discord DM or group DM has a call; every Staircase group/DM supports E2EE LiveKit calls.
+                    // A voice channel has a call; so does every room where the network gives each one,
+                    // and a DM or group DM where it gives those one.
                     && (room.voice
-                        || room.network == Network::Staircase
+                        || room.capabilities.room_calls
                         || (room.direct && room.capabilities.dm_calls && !room.request))
                     && !room.locked
                     && !room.join_locked

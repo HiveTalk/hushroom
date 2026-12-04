@@ -4047,6 +4047,10 @@ pub(crate) enum Route {
     Discord,
     #[cfg(feature = "staircase")]
     Staircase,
+    /// The room is on a network this build doesn't have: nobody carries
+    /// the command out, and no other network is handed it.
+    #[cfg(not(feature = "staircase"))]
+    Unavailable,
     /// Every network, each for its own rooms.
     Every,
 }
@@ -4061,7 +4065,7 @@ impl Command {
             #[cfg(feature = "staircase")]
             Network::Staircase => Route::Staircase,
             #[cfg(not(feature = "staircase"))]
-            Network::Staircase => Route::Matrix,
+            Network::Staircase => Route::Unavailable,
         };
         match self {
             Command::Voice(_) => Route::Voice,
@@ -5632,10 +5636,19 @@ async fn run_inner(
                         let _ = events.send(Event::LoggedOut);
                         break;
                     }
+                    // An id with no network's prefix reads as Matrix's, so
+                    // this is also where a malformed or stale id ends up.
+                    tracing::debug!("dropped a command for Matrix, which this build doesn't have");
                 }
                 // This build has no Discord to carry it out.
                 #[cfg(not(feature = "discord"))]
-                Route::Discord => {}
+                Route::Discord => {
+                    tracing::debug!("dropped a command for Discord, which this build doesn't have");
+                }
+                #[cfg(not(feature = "staircase"))]
+                Route::Unavailable => {
+                    tracing::debug!("dropped a command for a network this build doesn't have");
+                }
             },
             Wake::Voice(changed) => {
                 if changed {
@@ -5760,6 +5773,9 @@ mod tests {
             (send(&discord), Route::Discord),
             #[cfg(feature = "staircase")]
             (send(&"staircase:g1".to_owned()), Route::Staircase),
+            // A build without that network hands its rooms to nobody else.
+            #[cfg(not(feature = "staircase"))]
+            (send(&"staircase:g1".to_owned()), Route::Unavailable),
             (Command::Earlier(discord.clone()), Route::Discord),
             (Command::Later(matrix.clone()), Route::Matrix),
             (

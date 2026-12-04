@@ -157,6 +157,12 @@ backend sets ([`network.rs`](../crates/umbra-core/src/network.rs)). The
 `Network` enum — `Staircase`, `Matrix`, `Discord` — is read from the room or
 server id's prefix (`staircase:`, the Discord prefix, otherwise Matrix), so
 the application and UI ask a room for these rather than reading its id.
+What a room can do is a capability, not a question about its network: for
+example `room_calls` (every room has a call) and `call_beside_chat` (a voice
+room always shows its messages) are set for Cordn rooms. A room whose network
+this build doesn't have is routed to no backend. Giving the three backends
+one shape, and room ids that carry their network, is
+[proposed separately](backend-abstraction.md).
 
 ## How a UI change flows through the code
 

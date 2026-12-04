@@ -41,6 +41,8 @@ impl Network {
                 search: false,
                 group_dms: false,
                 threads: false,
+                room_calls: false,
+                call_beside_chat: false,
             },
             Self::Discord => Capabilities {
                 forward: true,
@@ -51,6 +53,8 @@ impl Network {
                 search: true,
                 group_dms: true,
                 threads: true,
+                room_calls: false,
+                call_beside_chat: false,
             },
             Self::Staircase => Capabilities {
                 forward: true,
@@ -61,6 +65,8 @@ impl Network {
                 search: true,
                 group_dms: true,
                 threads: false,
+                room_calls: true,
+                call_beside_chat: true,
             },
         }
     }
@@ -87,6 +93,11 @@ pub struct Capabilities {
     pub group_dms: bool,
     /// A server text channel lists its threads, and threads start in it.
     pub threads: bool,
+    /// Every room has a call of its own, not only voice channels and DMs.
+    pub room_calls: bool,
+    /// A voice room always shows its messages along with its call, and so
+    /// lists its members as a text channel does.
+    pub call_beside_chat: bool,
 }
 
 #[cfg(test)]
@@ -111,5 +122,15 @@ mod tests {
         );
         assert_eq!(Network::of("staircase:room1"), Network::Staircase);
         assert_eq!(Network::of(""), Network::Matrix);
+    }
+
+    #[test]
+    fn only_cordn_rooms_all_have_calls_and_show_chat_beside_them() {
+        let cordn = Network::Staircase.capabilities();
+        assert!(cordn.room_calls && cordn.call_beside_chat);
+        for network in [Network::Matrix, Network::Discord] {
+            let capabilities = network.capabilities();
+            assert!(!capabilities.room_calls && !capabilities.call_beside_chat);
+        }
     }
 }
