@@ -510,6 +510,8 @@ pub struct UmbraStore {
     pub rail_scroll: Entity<SmoothScrollState>,
     pub sidebar_scroll: Entity<SmoothScrollState>,
     pub right_panel_scroll: Entity<SmoothScrollState>,
+    /// The timeline item whose details the right pane shows, if any.
+    pub message_details: Option<String>,
     pub inbox_scroll: Entity<SmoothScrollState>,
     pub settings_nav_scroll: Entity<SmoothScrollState>,
     pub settings_body_scroll: Entity<SmoothScrollState>,
@@ -1012,6 +1014,7 @@ impl UmbraStore {
             rail_scroll,
             sidebar_scroll,
             right_panel_scroll,
+            message_details: None,
             inbox_scroll,
             settings_nav_scroll,
             settings_body_scroll,
@@ -1580,6 +1583,7 @@ impl UmbraStore {
             });
             self.timeline_list = new_timeline_list();
             self.timeline_list_sync = (0, None, None);
+            self.message_details = None;
             self.right_panel_scroll.update(cx, |s, _| s.set_scroll_y_synced(0.0));
         }
 

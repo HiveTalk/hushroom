@@ -1273,6 +1273,8 @@ pub fn render_message_row(
     let st_reply = store.clone();
     let st_edit = store.clone();
     let st_fwd = store.clone();
+    let st_info = store.clone();
+    let it_info = msg.item.clone();
     let it_up = msg.item.clone();
     let it_heart = msg.item.clone();
     let it_joy = msg.item.clone();
@@ -1428,6 +1430,22 @@ pub fn render_message_row(
                 move |_, cx| {
                     st_fwd.update(cx, |s, cx| {
                         s.dispatch(Action::StartForward(it_fwd.clone()), cx);
+                    });
+                },
+            ))
+        })
+        .when(msg.raw_event.is_some(), |d| {
+            d.child(icon_btn(
+                SharedString::from(format!("act-info-{ix}")),
+                Lucide::Info,
+                "Info",
+                false,
+                Side::Top,
+                &p,
+                move |_, cx| {
+                    st_info.update(cx, |s, cx| {
+                        s.message_details = Some(it_info.clone());
+                        cx.notify();
                     });
                 },
             ))

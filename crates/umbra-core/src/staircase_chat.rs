@@ -3342,6 +3342,20 @@ impl Staircase {
             let formatted = crate::application::compose::has_markdown(&body)
                 || !inline_emojis.is_empty();
 
+            let raw_event = serde_json::to_string_pretty(&serde_json::json!({
+                "cursor": m.cursor,
+                "createdAt": m.at_ms,
+                "eventCreatedAt": m.created_at,
+                "direction": m.direction,
+                "sender": m.sender,
+                "id": m.event_id,
+                "kind": m.kind,
+                "tags": m.tags,
+                "content": m.content,
+            }))
+            .ok()
+            .map(Arc::from);
+
             timeline.push(ChatMessage {
                 id: item_id(&m.event_id),
                 item: item_id(&m.event_id),
@@ -3372,6 +3386,7 @@ impl Staircase {
                 can_react: true,
                 can_forward: true,
                 can_pin: true,
+                raw_event,
                 ..Default::default()
             });
         }

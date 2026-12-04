@@ -76,8 +76,23 @@ pub fn render_right_panels(
         )
     };
 
+    let details = {
+        let s = store.read(cx);
+        s.message_details.as_ref().and_then(|item| {
+            let msg = s.app.state.messages.iter().find(|m| &m.item == item)?.clone();
+            let avatar = s
+                .app
+                .state
+                .person(&msg.sender)
+                .and_then(|m| m.avatar)
+                .or_else(|| msg.avatar.clone());
+            Some((msg, avatar))
+        })
+    };
+
     let vp = resolve_viewport(window, cx);
-    let panel_visible = search_shown.is_some()
+    let panel_visible = details.is_some()
+        || search_shown.is_some()
         || (lists_members && !members_hidden)
         || (one_to_one.is_some() && !profile_hidden);
     if !crate::ui::views::common::should_show_inline_inspector(
@@ -141,6 +156,212 @@ pub fn render_right_panels(
             .w(px(6.0))
             .child(drag_handle)
     };
+
+    // Message details (the "Info" hover action) take the pane until closed.
+    if let Some((msg, avatar_url)) = details {
+        let avatar =
+            avatar_url.and_then(|u| store.read(cx).images.get_or_queue(&u, &pictures));
+        let st_close = store.clone();
+        let raw = msg.raw_event.clone().unwrap_or_else(|| "".into());
+        let raw_copy = raw.to_string();
+        let ts = msg.timestamp;
+        let when = format!("{}, {}", umbra_core::clock::day(ts), umbra_core::clock::time(ts));
+        let label = |text: &'static str| {
+            div()
+                .text_size(px(11.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.muted)
+                .child(text)
+        };
+        let field = |text: &'static str, value: String| {
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(label(text))
+                .child(div().text_sm().text_color(p.text).child(value))
+        };
+        let author = div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(label("AUTHOR"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(render_avatar(avatar, &msg.author, 22.0, None, None, p.panel, &p))
+                    .child(div().text_sm().text_color(p.text).child(msg.author.clone())),
+            );
+        let card = || {
+            div()
+                .w_full()
+                .p_3()
+                .rounded_lg()
+                .bg(p.sunken)
+                .border_1()
+                .border_color(p.line)
+                .flex()
+                .flex_col()
+                .gap_3()
+        };
+        return div()
+            .id("message-details-panel")
+            .relative()
+            .w(px(panel_w))
+            .h_full()
+            .flex_shrink_0()
+            .bg(p.panel)
+            .border_l_1()
+            .border_color(p.line)
+            .flex()
+            .flex_col()
+            .child(make_resize_handle())
+            .child(
+                div()
+                    .w_full()
+                    .h(px(44.0))
+                    .px_3()
+                    .border_b_1()
+                    .border_color(p.line)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.text)
+                            .child("Message details"),
+                    )
+                    .child(icon_btn(
+                        "message-details-close",
+                        Lucide::X,
+                        "Close",
+                        false,
+                        Side::Bottom,
+                        &p,
+                        move |_, cx| {
+                            st_close.update(cx, |s, cx| {
+                                s.message_details = None;
+                                cx.notify();
+                            });
+                        },
+                    )),
+            )
+            .child(
+                div().flex_1().w_full().min_h_0().flex().flex_col().child(
+                    SmoothScrollViewport::new("message-details-scroll-vp", &scroll_state).child(
+                        div()
+                            .w_full()
+                            .p_2p5()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                card()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_baseline()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(p.text)
+                                                    .child(msg.author.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(p.muted)
+                                                    .child(msg.time.clone()),
+                                            ),
+                                    )
+                                    .child(
+                                        div().text_sm().text_color(p.text).child(msg.body.clone()),
+                                    ),
+                            )
+                            .child(
+                                card()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(p.text)
+                                            .child("Advanced"),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap_3()
+                                            .child(author)
+                                            .child(field("TIME", when)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap_3()
+                                            .child(field(
+                                                "STATUS",
+                                                if msg.edited { "Edited" } else { "Original" }
+                                                    .to_owned(),
+                                            ))
+                                            .child(field(
+                                                "DELIVERY",
+                                                if msg.own { "Sent" } else { "Received" }
+                                                    .to_owned(),
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                card()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(p.text)
+                                                    .child("Raw event envelope"),
+                                            )
+                                            .child(icon_btn(
+                                                "message-details-copy",
+                                                Lucide::Copy,
+                                                "Copy envelope",
+                                                false,
+                                                Side::Bottom,
+                                                &p,
+                                                move |_, cx| {
+                                                    copy_with_toast(
+                                                        "event envelope",
+                                                        raw_copy.clone(),
+                                                        cx,
+                                                    )
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .text_xs()
+                                            .font_family("Menlo")
+                                            .text_color(p.secondary)
+                                            .child(raw.to_string()),
+                                    ),
+                            ),
+                    ),
+                ),
+            )
+            .into_any_element();
+    }
 
     // Active header search results overlay the member list until cleared
     if let Some(search) = search_shown {
