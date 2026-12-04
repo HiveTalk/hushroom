@@ -82,6 +82,21 @@ relays, media and call servers, and the web app its links open in.
 `instance::STAIRCASE` is the deployment Umbra ships with, read through
 `instance::active()`.
 
+```mermaid
+flowchart TB
+    Runtime["runtime/ and store.rs<br/>the account's operations and its database"]
+    Instance["instance.rs<br/>STAIRCASE: coordinators, relays, servers"]
+    App["Staircase conventions<br/>md, chat/folders, chat/read_marks, backup extension"]
+    Cordn["Cordn protocol<br/>mls, contextvm, codec, group_ref, links, calls"]
+    Nostr["Nostr substrate<br/>nostr/, blossom"]
+    Runtime --> Instance
+    Runtime --> App
+    Runtime --> Cordn
+    App --> Cordn
+    Cordn --> Nostr
+    App --> Nostr
+```
+
 A client doesn't depend on the protocol crate. `umbra-core` gives it
 `umbra_core::cordn` (share links, the `cordn1` group reference and the
 built-in emoji packs) and `umbra_core::git_links` (NIP-34 and forge links,
