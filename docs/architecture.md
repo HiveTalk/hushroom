@@ -252,7 +252,8 @@ used. What remains is smaller, and each item is its own change:
 - **Controls that do nothing.** They were wired for the removed networks and
   the desktop still shows them: messaging a person with whom there is no DM
   yet, search (its panel opens and no results come), declining a call,
-  closing a DM and mark unread.
+  closing a DM, mark unread and the reply's @ON / @OFF switch. The plan for
+  search, and what the others wait for, is in [open work](open-work.md).
 - **Pickers shaped for Discord.** `gifs.rs`, `stickers.rs`, `cosmetics.rs`
   and `reactions.rs` under
   [`application/`](../crates/umbra-core/src/application).
@@ -263,10 +264,10 @@ used. What remains is smaller, and each item is its own change:
   `thread`).
 - **Commands nothing sends**, though the Cordn backend would carry them out:
   `Reactors`, `Voters`, `CopyAttachment`, `FindPeople`, `Later`.
-- **The desktop.** The incoming-call banner, `discord:` link handling in
-  `src/protocol.rs`, and usage text for the removed `session` commands in
-  `src/main.rs`.
+- **The desktop.** The incoming-call banner, and `discord:` link handling in
+  `src/protocol.rs` with the `--release-discord-links` option.
 - **Comments** in `chat.rs` and elsewhere that still describe Discord's
   behaviour.
-- **Docs and rigs.** The build pages are marked partly stale, and packaging,
-  nix and the UI session rigs still name a `yapfast` binary.
+- **Docs and rigs.** Six pages are marked partly stale, and packaging, nix
+  and the UI session rigs still name a `yapfast` binary; which ones, and how
+  each breaks, is in [open work](open-work.md#leftovers-found-and-not-fixed).

@@ -1,5 +1,9 @@
 # The tray
 
+> **Partly stale:** written for the earlier client. It still describes
+> closing to the tray, `yapfast` file names, Discord links or the Slint
+> window in places; see [open work](open-work.md#leftovers-found-and-not-fixed).
+
 Closing the window leaves Umbra running in the system tray: the session, a call, notifications, ringing and sounds go on. The
 tray icon is Umbra's logo in Yap's marigold, with a red dot cut into its
 corner while a mention or a DM waits unread, as Discord counts them. Clicking

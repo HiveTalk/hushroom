@@ -1,0 +1,179 @@
+# Open work
+
+What was looked at and deliberately left, so it can be picked up without
+finding it all again. Each section says what is known and what is undecided.
+File references were right on 2026-12-04.
+
+## Message search: a plan
+
+The search box in a conversation's header opens a panel that says
+"Searching..." and never fills. Nothing searches yet.
+
+**What is there already**
+
+- The header's search box dispatches `Action::Search(query)`
+  (`src/ui/views/header.rs`).
+- `Application::search` (`crates/umbra-core/src/application/header.rs`) sets
+  `state.search = Some(Search { loading: true, .. })` and emits nothing.
+- The results panel (`src/ui/views/right_panels.rs`) draws a `Search`: its
+  `total`, its `results` (`SearchHit { room, message }`), `next`, `loading`
+  and `error`. Clicking a hit dispatches `Action::JumpInRoom { room, item }`,
+  which works, because an open room's whole timeline is in memory.
+- `Action::MoreResults` exists and does nothing.
+- There is no `Command::Search` and no search event.
+
+**What decides the design**
+
+- Messages are held locally, in `<root>/staircase.sqlite3`. Their bodies and
+  tags are sealed column by column (`content_enc`, `tags_enc`, AES-256-GCM
+  with the key in `<root>/master.key`). SQL cannot match them, and SQLite's
+  FTS5, though compiled in, has nothing readable to index.
+- `CordnStore::messages(gid)` loads and decrypts a whole room at once, with
+  no paging, and `build_timeline` keeps the open room's messages in memory.
+- The search relays in settings are for finding people (NIP-50). Group
+  messages are MLS ciphertext to every relay, so no relay can search them.
+
+So search is a scan of decrypted messages on this device.
+
+**Stage 1: search the open conversation.** This alone makes the control work.
+
+1. Add `Command::Search { place, query, offset }` and
+   `Event::SearchResults { place, query, result }` to `chat.rs`, where the
+   result is a page (`total`, `hits`, `next`) or an error string.
+2. In the Cordn adapter, answer it off the UI thread: decrypt the room with
+   `store.messages(gid)`, build the same `ChatMessage`s the timeline shows,
+   keep those whose body contains every word of the query (compared in lower
+   case), skip deleted messages and notices, order newest first, and return
+   25 from `offset` with the total.
+3. `Application::search` emits the command. The event fills `state.search`
+   only if its place and query are still the open search's, so an answer to
+   an earlier query is dropped. `MoreResults` asks for the page at `next`.
+   An error fills `error` and clears `loading`.
+4. Tests: one in the core with a fake backend (results arrive, a stale answer
+   is ignored, more results append), one in the adapter over a store of
+   fixture messages (matching, order, paging).
+
+Its cost is one decryption pass over one room per query. Measure it on the
+largest room at hand before going further.
+
+**Stage 2: search every conversation.** A scope switch in the panel, this
+conversation or all of them. The adapter goes through the rooms one at a
+time and sends an event per room, so the first hits show while the rest are
+still being read; a newer query cancels the pass. `SearchHit` already names
+its room and `JumpInRoom` already crosses rooms.
+
+**Stage 3: an index, only if stage 2 measures too slow.** A plain-text index
+on disk would undo the sealing of the message columns, so the choices are an
+index built in memory at start (it costs memory and start-up time) or a
+sealed one of keyed word hashes (it matches whole words only, and shows how
+often a word occurs to anyone who reads the file). Neither is worth building
+before a measurement says the scan is not enough.
+
+**Undecided:** whether attachment file names match; whether to offer filters
+such as `from:`; whether pressing Enter or typing starts a search.
+
+## Controls waiting for a Cordn design
+
+These are shown and do nothing. Each was wired for Matrix or Discord, and
+each needs a decision about what it means in Cordn before any code. They
+were postponed on 2026-12-04, to revisit as Cordn features.
+
+- **Messaging a person with whom there is no DM yet.**
+- **Declining a call.**
+- **Closing a DM.**
+- **Mark unread.**
+- **The composer's @ON / @OFF switch on a reply.** It flips
+  `Compose::Reply.ping`, which becomes `SendOptions.quiet_reply` on
+  `Command::Send`; the Cordn adapter drops the options
+  (`cordn_chat/commands.rs`). `Action::ReplyPing(bool)` and
+  `AppState.reply_ping`, the default the switch starts from, have had no
+  setter since the preference was removed, so every reply starts at @OFF. If
+  Cordn replies should not notify differently, the switch, the action, the
+  state and `SendOptions` can all go together.
+
+## Desktop notifications on macOS
+
+Possible, and not done. `src/notify.rs` does nothing on macOS, and settings
+shows Notifications as unavailable there (`DESKTOP_ALERTS` in
+`src/ui/views/settings/preferences.rs`).
+
+GPUI at the pinned revision has what is needed: `cx.show_system_notification`
+with a tag, a title, a body and buttons; `cx.dismiss_system_notification`;
+and `cx.on_system_notification_response`, which gives the tag back when the
+notification is clicked. On macOS it uses `UNUserNotificationCenter`.
+
+What to know before building it:
+
+- It works only from an app bundle with a bundle id. A bare `target/.../umbra`
+  shows nothing, so it cannot be tried with `cargo run`.
+- macOS asks the user for permission the first time. Release builds are
+  signed ad hoc; whether the permission then survives an update has not been
+  tried.
+- There is no picture field, so no avatar on the notification.
+- The call site is the `Effect::Notify` arm in `src/ui/store.rs`. A click
+  should open the room and raise the window (`raise_main_window`).
+- There is no Dock badge for unread counts either; that is separate work.
+
+## Ideas raised and not started
+
+- **Skip the catch-up before a send when the room is current.** Each send
+  asks the coordinator for anything new before it posts, a round trip that
+  measured 0.2 to 0.6 seconds on most coordinators and about 1.6 on
+  `cordn.net`. The message now shows at once as sending, so the delay is no
+  longer felt, but the post itself would leave sooner if a room whose live
+  subscription is up to date skipped the catch-up.
+- **Queue a second message in a room while one is sending.** A send holds its
+  own room's composer until the coordinator answers. A queue would let the
+  next message be typed and sent meanwhile, kept in order.
+- **Close idle relay connections.** Looked at on 2026-12-04 and left, because
+  it does not slow the app. A connected relay's task sleeps until a command
+  or a frame arrives: there is no keep-alive timer and no polling, so an idle
+  connection costs a socket and a parked task. What did cost time was a relay
+  that could not be reached, retried for ever while every query waited out
+  its timeout on it; that is fixed (a relay never reached in its first five
+  seconds is left alone until asked, see `nostr/relay.rs`). Closing idle
+  connections would save sockets on coordinators not in use, at the price of
+  a reconnect before the next send to them. This was reasoned from the code,
+  not measured.
+
+## Leftovers found and not fixed
+
+**Starting Umbra again on Wayland.** A second launch now raises the first
+window. On Wayland a window may be raised only with the launcher's activation
+token; the second process sends it and the first ignores it
+(`instance::give_next_window` and `tray::take_activation_token` have no
+callers). The compositor may only flag the window as wanting attention.
+
+**`--release-discord-links`.** The Windows uninstaller still runs it
+(`packaging/windows/umbra.iss`) and `src/protocol.rs` still handles
+`discord:` links, which Umbra then drops. Removing it touches Windows
+registry code that cannot be built on the machine this was written on.
+
+**Packaging, nix and the test rigs still build `yapfast`.** None of this can
+be run on macOS, so none of it was changed. It breaks as it stands:
+
+- Features that no longer exist (`discord`, `matrix`, `live-preview`) are
+  passed by `packaging/arch/PKGBUILD`, `scripts/build-windows`,
+  `scripts/ui-session`, `scripts/package-windows.py` and `nix/package.nix`.
+- A `yapfast` binary, package or id is expected by
+  `scripts/install-desktop-entry`, `scripts/ui-session`,
+  `scripts/package-linux.py`, `scripts/package-windows.py`,
+  `scripts/package-arch`, `packaging/arch/PKGBUILD`, `nix/package.nix`,
+  `nix/appimage.nix` and the measuring scripts in `testing/`. The two
+  `package-*.py` scripts stop at once: they look for a cargo package named
+  `yapfast`.
+- `nix/skia-windows-builder/Cargo.lock` names the builder
+  `yapfast-skia-static-builder`; its `Cargo.toml` says `umbra-...`, and it is
+  built with `--locked`.
+- `testing/ui_session.py` and the `measure_*.py` scripts drive Umbra through
+  environment variables that no code reads any more.
+
+Names that only have to agree with each other (`YAPFAST_SKIA_*`,
+`YAPFAST_FRAMEWORK_*`) work and are cosmetic. Names kept on purpose are in
+[architecture](architecture.md#what-matrix-and-discord-left-behind).
+
+**Docs.** [building](building.md), [development](development.md) and
+[windows-beta](windows-beta.md) are marked partly stale.
+[tray](tray.md), [packaging](packaging.md) and [keybinds](keybinds.md) are
+marked now too: they still describe closing to the tray (closing the window
+quits), `yapfast` file names, Discord links and the Slint window.

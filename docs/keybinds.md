@@ -1,5 +1,9 @@
 # Keybinds
 
+> **Partly stale:** written for the earlier client. It still describes
+> closing to the tray, `yapfast` file names, Discord links or the Slint
+> window in places; see [open work](open-work.md#leftovers-found-and-not-fixed).
+
 Keys held together that do something in any app, as Discord's keybinds:
 push to talk, push to mute, toggling mute, deafen and the input mode. They
 work in Discord and Matrix calls alike.

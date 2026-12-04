@@ -1,5 +1,9 @@
 # Packaging and releases
 
+> **Partly stale:** written for the earlier client. It still describes
+> closing to the tray, `yapfast` file names, Discord links or the Slint
+> window in places; see [open work](open-work.md#leftovers-found-and-not-fixed).
+
 How the Linux and Windows releases are made and published. Building and
 checking Umbra for development is in [building](building.md).
 
