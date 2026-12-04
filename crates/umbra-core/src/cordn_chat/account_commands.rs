@@ -17,441 +17,58 @@ impl Cordn {
                 description,
                 coordinator,
                 voice,
-            } => {
-                let ev = events.clone();
-                let icon = voice.then(|| "voice".to_owned());
-                self.tasks.spawn(async move {
-                    match rt
-                        .create_group_with_icon(
-                            coordinator.as_deref(),
-                            &name,
-                            &description,
-                            vec![],
-                            None,
-                            icon,
-                        )
-                        .await
-                    {
-                        Ok(g) => {
-                            let _ = ev.send(Event::ChannelSaved(Ok(Some(room_id(&g.gid)))));
-                        }
-                        Err(e) => {
-                            let _ = ev.send(Event::ChannelSaved(Err(format!(
-                                "Couldn't create group: {e}"
-                            ))));
-                        }
-                    }
-                });
-            }
+            } => self.on_create_group(name, description, coordinator, voice, events).await,
             CordnCommand::StartDm {
                 target,
                 coordinator,
-            } => {
-                let ev = events.clone();
-                self.tasks.spawn(async move {
-                    let res = rt
-                        .create_dm(&target, coordinator.as_deref())
-                        .await
-                        .map(|g| room_id(&g.gid))
-                        .map_err(|e| format!("Couldn't start DM: {e}"));
-                    let _ = ev.send(Event::DmStarted(res));
-                });
-            }
-            CordnCommand::InviteMembers { room, targets } => {
-                let Some(gid) = parse_room(&room).map(str::to_owned) else {
-                    return;
-                };
-                let ev = events.clone();
-                self.tasks.spawn(async move {
-                    match rt.invite_members(&gid, &targets).await {
-                        Ok(_) => {
-                            let _ = ev.send(Event::GroupChanged(Ok(room)));
-                        }
-                        Err(e) => {
-                            let _ = ev.send(Event::GroupChanged(Err(format!(
-                                "Couldn't invite member(s): {e}"
-                            ))));
-                        }
-                    }
-                });
-            }
-            CordnCommand::ShareInviteLink { room, web_link } => {
-                let Some(gid) = parse_room(&room).map(str::to_owned) else {
-                    return;
-                };
-                let link = self
-                    .runtime
-                    .share_group_link(&gid, web_link)
-                    .map_err(|e| format!("Couldn't create invite link: {e}"));
-                let _ = done_tx.send(Done::InviteLink { room, link });
-            }
-            CordnCommand::JoinByLink { link } => {
-                self.tasks.spawn(async move {
-                    match rt.request_join_link(&link).await {
-                        Ok(_) => {
-                            let _ = rt.poll_inbox().await;
-                        }
-                        Err(e) => {
-                            let _ = done_tx.send(Done::OperationNotice(Some(format!(
-                                "Couldn't join group: {e}"
-                            ))));
-                        }
-                    }
-                });
-            }
-            CordnCommand::AcceptWelcome { kp_ref } => {
-                let Ok(welcomes) = self.runtime.store_pending_welcomes() else {
-                    return;
-                };
-                let Some(w) = welcomes.into_iter().find(|w| w.kp_ref == kp_ref) else {
-                    return;
-                };
-                let ev = events.clone();
-                self.tasks.spawn(async move {
-                    match rt.accept_welcome(&w).await {
-                        Ok(g) => {
-                            let _ = ev.send(Event::DmStarted(Ok(room_id(&g.gid))));
-                        }
-                        Err(e) => {
-                            let _ = done_tx.send(Done::OperationNotice(Some(format!(
-                                "Couldn't accept invite: {e}"
-                            ))));
-                        }
-                    }
-                });
-            }
-            CordnCommand::DeclineWelcome { kp_ref } => {
-                let Ok(welcomes) = self.runtime.store_pending_welcomes() else {
-                    return;
-                };
-                let Some(w) = welcomes.into_iter().find(|w| w.kp_ref == kp_ref) else {
-                    return;
-                };
-                if let Err(e) = self.runtime.decline_welcome(&w) {
-                    let _ = events.send(Event::Error(format!("Couldn't decline invite: {e}")));
-                } else {
-                    self.publish_snapshot(events);
-                }
-            }
-            CordnCommand::ApproveJoinRequest { gid, requester_pk } => {
-                let Ok(reqs) = self.runtime.store_pending_join_requests() else {
-                    return;
-                };
-                let Some(req) = reqs
-                    .into_iter()
-                    .find(|r| r.gid == gid && r.requester_pk == requester_pk)
-                else {
-                    return;
-                };
-                self.tasks.spawn(async move {
-                    if let Err(e) = rt.approve_join_request(&req).await {
-                        let _ = done_tx.send(Done::OperationNotice(Some(format!(
-                            "Couldn't approve join request: {e}"
-                        ))));
-                    }
-                });
-            }
-            CordnCommand::DeclineJoinRequest { gid, requester_pk } => {
-                let Ok(reqs) = self.runtime.store_pending_join_requests() else {
-                    return;
-                };
-                let Some(req) = reqs
-                    .into_iter()
-                    .find(|r| r.gid == gid && r.requester_pk == requester_pk)
-                else {
-                    return;
-                };
-                if let Err(e) = self.runtime.decline_join_request(&req) {
-                    let _ = events.send(Event::Error(format!(
-                        "Couldn't decline join request: {e}"
-                    )));
-                } else {
-                    self.publish_snapshot(events);
-                }
-            }
-            CordnCommand::PollInbox => {
-                self.tasks.spawn(async move {
-                    if let Err(e) = rt.poll_inbox().await {
-                        let _ = done_tx.send(Done::OperationNotice(Some(format!(
-                            "Inbox refresh failed: {e}"
-                        ))));
-                    }
-                    let _ = rt.catch_up_all_groups().await;
-                });
-            }
-            CordnCommand::DismissAnsweredJoinRequests => {
-                if let Err(e) = self.runtime.dismiss_answered_join_requests() {
-                    let _ = events.send(Event::Error(format!(
-                        "Couldn't dismiss answered join requests: {e}"
-                    )));
-                } else {
-                    self.publish_snapshot(events);
-                }
-            }
-            CordnCommand::Pins { room } => {
-                let pins = self.pinned_messages(&room);
-                let _ = done_tx.send(Done::PinsLoaded {
-                    room,
-                    result: Ok(pins),
-                });
-            }
+            } => self.on_start_dm(target, coordinator, events).await,
+            CordnCommand::InviteMembers { room, targets } => self.on_invite_members(room, targets, events).await,
+            CordnCommand::ShareInviteLink { room, web_link } => self.on_share_invite_link(room, web_link),
+            CordnCommand::JoinByLink { link } => self.on_join_by_link(link).await,
+            CordnCommand::AcceptWelcome { kp_ref } => self.on_accept_welcome(kp_ref, events).await,
+            CordnCommand::DeclineWelcome { kp_ref } => self.on_decline_welcome(kp_ref, events),
+            CordnCommand::ApproveJoinRequest { gid, requester_pk } => self.on_approve_join_request(gid, requester_pk).await,
+            CordnCommand::DeclineJoinRequest { gid, requester_pk } => self.on_decline_join_request(gid, requester_pk, events),
+            CordnCommand::PollInbox => self.on_poll_inbox().await,
+            CordnCommand::DismissAnsweredJoinRequests => self.on_dismiss_answered_join_requests(events),
+            CordnCommand::Pins { room } => self.on_pins(room),
             CordnCommand::AddCoordinator {
                 pubkey,
                 label,
                 relays,
                 is_default,
-            } => {
-                let lbl = label.trim().to_owned();
-                self.tasks.spawn(async move {
-                    let lbl_opt = (!lbl.is_empty()).then_some(lbl.as_str());
-                    let pinned = !relays.is_empty();
-                    match rt
-                        .add_coordinator_with_discovery(
-                            &pubkey,
-                            lbl_opt,
-                            relays,
-                            pinned,
-                            is_default,
-                        )
-                        .await
-                    {
-                        Ok(rec) => {
-                            let _ = rt.reconcile_key_packages(&rec.pubkey).await;
-                            let rt_loop = rt.clone();
-                            let pk_loop = rec.pubkey.clone();
-                            tokio::spawn(async move {
-                                let _ = rt_loop.start_stream_loop(pk_loop).await;
-                            });
-                            let _ = done_tx.send(Done::RefreshSnapshot);
-                        }
-                        Err(e) => {
-                            let _ = done_tx.send(Done::OperationNotice(Some(format!(
-                                "Couldn't add coordinator: {e}"
-                            ))));
-                        }
-                    }
-                });
-            }
-            CordnCommand::RemoveCoordinator { pubkey } => {
-                if let Err(e) = self.runtime.remove_coordinator(&pubkey).await {
-                    let _ = events.send(Event::Error(format!("Couldn't remove coordinator: {e}")));
-                } else {
-                    self.publish_lists(events);
-                    self.publish_snapshot(events);
-                }
-            }
-            CordnCommand::SetDefaultCoordinator { pubkey } => {
-                self.tasks.spawn(async move {
-                    if let Err(e) = rt.set_default_coordinator(&pubkey).await {
-                        let _ = done_tx.send(Done::OperationNotice(Some(format!(
-                            "Couldn't set default coordinator: {e}"
-                        ))));
-                    } else {
-                        let _ = done_tx.send(Done::RefreshSnapshot);
-                    }
-                });
-            }
+            } => self.on_add_coordinator(pubkey, label, relays, is_default).await,
+            CordnCommand::RemoveCoordinator { pubkey } => self.on_remove_coordinator(pubkey, events).await,
+            CordnCommand::SetDefaultCoordinator { pubkey } => self.on_set_default_coordinator(pubkey).await,
             CordnCommand::UpdateCoordinatorRelays {
                 pubkey,
                 relays,
                 pinned,
-            } => {
-                self.tasks.spawn(async move {
-                    if let Err(e) = rt.update_coordinator_relays(&pubkey, relays, pinned).await {
-                        let _ = done_tx.send(Done::OperationNotice(Some(format!(
-                            "Couldn't update coordinator relays: {e}"
-                        ))));
-                    } else {
-                        let _ = done_tx.send(Done::RefreshSnapshot);
-                    }
-                });
-            }
-            CordnCommand::RediscoverCoordinatorRelays { pubkey } => {
-                self.tasks.spawn(async move {
-                    if let Err(e) = rt.rediscover_coordinator_relays(&pubkey).await {
-                        let _ = done_tx.send(Done::OperationNotice(Some(format!(
-                            "Couldn't discover coordinator relays: {e}"
-                        ))));
-                    } else {
-                        let _ = done_tx.send(Done::RefreshSnapshot);
-                    }
-                });
-            }
-            CordnCommand::ReconcileCoordinator { pubkey } => {
-                self.tasks.spawn(async move {
-                    if let Err(e) = rt.reconcile_key_packages(&pubkey).await {
-                        let _ = done_tx.send(Done::OperationNotice(Some(format!(
-                            "Couldn't reconcile KeyPackages: {e}"
-                        ))));
-                    } else {
-                        let _ = done_tx.send(Done::RefreshSnapshot);
-                    }
-                });
-            }
+            } => self.on_update_coordinator_relays(pubkey, relays, pinned).await,
+            CordnCommand::RediscoverCoordinatorRelays { pubkey } => self.on_rediscover_coordinator_relays(pubkey).await,
+            CordnCommand::ReconcileCoordinator { pubkey } => self.on_reconcile_coordinator(pubkey).await,
             CordnCommand::SaveRelaySettings {
                 discovery_relays,
                 search_relays,
                 blossom_servers,
-            } => {
-                if let Err(e) = self.runtime.set_relay_settings(
-                    &discovery_relays,
-                    &search_relays,
-                    &blossom_servers,
-                ) {
-                    let _ = events.send(Event::Error(format!(
-                        "Couldn't save relay & media settings: {e}"
-                    )));
-                } else {
-                    self.publish_snapshot(events);
-                }
-            }
-            CordnCommand::SaveCallServers { servers, active } => {
-                let res = self.runtime.set_call_settings(&servers, &active);
-                if let Err(e) = res {
-                    let _ = events.send(Event::Error(format!("Couldn't save call servers: {e}")));
-                }
-                self.publish_snapshot(events);
-            }
-            CordnCommand::ResetRelaySettings => {
-                if let Err(e) = self.runtime.reset_relay_settings() {
-                    let _ = events.send(Event::Error(format!(
-                        "Couldn't reset relay & media settings: {e}"
-                    )));
-                } else {
-                    self.publish_snapshot(events);
-                }
-            }
+            } => self.on_save_relay_settings(discovery_relays, search_relays, blossom_servers, events),
+            CordnCommand::SaveCallServers { servers, active } => self.on_save_call_servers(servers, active, events),
+            CordnCommand::ResetRelaySettings => self.on_reset_relay_settings(events),
             CordnCommand::UpdateGroupMetadata {
                 room,
                 name,
                 description,
-            } => {
-                let Some(gid) = parse_room(&room).map(str::to_owned) else {
-                    return;
-                };
-                let ev = events.clone();
-                self.tasks.spawn(async move {
-                    match rt
-                        .update_group_metadata(&gid, name.as_deref(), description.as_deref())
-                        .await
-                    {
-                        Ok(_) => {
-                            let _ = ev.send(Event::ChannelSaved(Ok(None)));
-                        }
-                        Err(e) => {
-                            let _ = ev.send(Event::ChannelSaved(Err(format!(
-                                "Couldn't update group: {e}"
-                            ))));
-                        }
-                    }
-                });
-            }
-            CordnCommand::RemoveMember { room, member } => {
-                let Some(gid) = parse_room(&room).map(str::to_owned) else {
-                    return;
-                };
-                let ev = events.clone();
-                self.tasks.spawn(async move {
-                    let res = rt
-                        .remove_member(&gid, &member)
-                        .await
-                        .map(|_| ())
-                        .map_err(|e| format!("Couldn't remove member: {e}"));
-                    let _ = ev.send(Event::PersonSaved(res));
-                });
-            }
-            CordnCommand::LeaveGroup { room } => {
-                let Some(gid) = parse_room(&room).map(str::to_owned) else {
-                    return;
-                };
-                let ev = events.clone();
-                self.tasks.spawn(async move {
-                    let res = rt
-                        .leave_group(&gid)
-                        .await
-                        .map_err(|e| format!("Couldn't leave group: {e}"));
-                    let _ = ev.send(Event::Left {
-                        place: room,
-                        result: res,
-                    });
-                });
-            }
-            CordnCommand::MuteChannel { room, muted } => {
-                let Some(gid) = parse_room(&room).map(str::to_owned) else {
-                    return;
-                };
-                match self.runtime.store_folders() {
-                    Ok(folders) => {
-                        let stamp = (crate::clock::now_ms() / 1000) as i64;
-                        let pubkey = self.runtime.pubkey_hex();
-                        let by = pubkey.get(..8).unwrap_or(&pubkey);
-                        let until = if muted { MUTE_FOREVER } else { MUTE_NONE };
-                        self.persist_folders(folders.mute_chat(&gid, until, stamp, by), events);
-                    }
-                    Err(e) => {
-                        let _ = events.send(Event::Error(format!(
-                            "Couldn't load folder settings: {e}"
-                        )));
-                    }
-                }
-            }
+            } => self.on_update_group_metadata(room, name, description, events).await,
+            CordnCommand::RemoveMember { room, member } => self.on_remove_member(room, member, events).await,
+            CordnCommand::LeaveGroup { room } => self.on_leave_group(room, events).await,
+            CordnCommand::MuteChannel { room, muted } => self.on_mute_channel(room, muted, events),
             CordnCommand::SaveFolders { folders } => {
                 self.persist_folders(folders, events);
             }
-            CordnCommand::EnableMultiDevice => {
-                self.tasks.spawn(async move {
-                    match rt.enable_multi_device().await {
-                        Ok(uri) => {
-                            let _ = done_tx.send(Done::PairingReady(SecretString::new(uri)));
-                            let _ = rt.sync_multi_device_all().await;
-                            let _ = done_tx.send(Done::RefreshSnapshot);
-                        }
-                        Err(e) => {
-                            let _ = done_tx.send(Done::OperationNotice(Some(format!(
-                                "Couldn't enable linked device sync: {e}"
-                            ))));
-                        }
-                    }
-                });
-            }
-            CordnCommand::PairMultiDevice { connection_string } => {
-                self.tasks.spawn(async move {
-                    match rt.pair_multi_device(&connection_string).await {
-                        Ok(()) => {
-                            let _ = rt.sync_multi_device_all().await;
-                            let _ = done_tx.send(Done::RefreshSnapshot);
-                        }
-                        Err(e) => {
-                            let _ = done_tx.send(Done::OperationNotice(Some(format!(
-                                "Couldn't pair linked device sync: {e}"
-                            ))));
-                        }
-                    }
-                });
-            }
-            CordnCommand::DisableMultiDevice => {
-                if let Err(e) = self.runtime.disable_multi_device() {
-                    let _ = events.send(Event::Error(format!(
-                        "Couldn't disable linked device sync: {e}"
-                    )));
-                } else {
-                    let _ = events.send(Event::PairingUri(None));
-                    self.publish_snapshot(events);
-                }
-            }
-            CordnCommand::RevealPairingUri { reveal } => {
-                let uri = if reveal {
-                    self.runtime
-                        .md_config()
-                        .ok()
-                        .filter(|cfg| cfg.enabled)
-                        .and_then(|cfg| cfg.connection_string)
-                        .map(SecretString::new)
-                } else {
-                    None
-                };
-                let _ = events.send(Event::PairingUri(uri));
-            }
+            CordnCommand::EnableMultiDevice => self.on_enable_multi_device().await,
+            CordnCommand::PairMultiDevice { connection_string } => self.on_pair_multi_device(connection_string).await,
+            CordnCommand::DisableMultiDevice => self.on_disable_multi_device(events),
+            CordnCommand::RevealPairingUri { reveal } => self.on_reveal_pairing_uri(reveal, events),
             CordnCommand::SyncFoldersNow => {
                 self.tasks.spawn(async move {
                     let _ = rt.sync_multi_device_all().await;
@@ -464,27 +81,7 @@ impl Cordn {
                 about,
                 picture,
                 nip05,
-            } => {
-                let details = ProfileDetails {
-                    display_name: Some(display_name).filter(|s| !s.is_empty()),
-                    name: Some(name).filter(|s| !s.is_empty()),
-                    about: Some(about).filter(|s| !s.is_empty()),
-                    picture: picture.filter(|s| !s.is_empty()),
-                    nip05: nip05.filter(|s| !s.is_empty()),
-                    ..Default::default()
-                };
-                let ev = events.clone();
-                self.tasks.spawn(async move {
-                    let res = rt
-                        .publish_profile(&details)
-                        .await
-                        .map_err(|e| format!("Couldn't save profile: {e}"));
-                    let _ = ev.send(Event::ProfileSaved {
-                        server: None,
-                        result: res,
-                    });
-                });
-            }
+            } => self.on_save_profile(display_name, name, about, picture, nip05, events).await,
             CordnCommand::RevealSecretKey { reveal } => {
                 let key = if reveal { self.runtime.nsec() } else { None };
                 let _ = events.send(Event::SecretKey(key));
@@ -493,175 +90,785 @@ impl Cordn {
                 passphrase,
                 include_messages,
                 path,
-            } => {
-                let pass = passphrase.filter(|p| !p.trim().is_empty());
-                let res = self
-                    .runtime
-                    .export_backup_json(
-                        pass.as_deref(),
-                        include_messages,
-                        env!("CARGO_PKG_VERSION"),
-                    )
-                    .map(SecretString::new)
-                    .map_err(|e| format!("Couldn't export backup: {e}"));
-                let _ = self.done_tx.send(Done::BackupExported { json: res, path });
-            }
+            } => self.on_export_backup(passphrase, include_messages, path),
             CordnCommand::ImportBackup {
                 backup_json,
                 passphrase,
-            } => {
-                let pass = passphrase.filter(|p| !p.trim().is_empty());
-                let result = self
-                    .runtime
-                    .merge_backup_json(&backup_json, pass.as_deref())
-                    .map_err(|e| format!("Couldn't import backup: {e}"));
-                if result.is_ok() {
-                    self.publish_snapshot(events);
-                }
-                let _ = self.done_tx.send(Done::BackupImported { result });
-            }
+            } => self.on_import_backup(backup_json, passphrase, events),
             CordnCommand::FetchPictures { urls } => {
                 self.fetch_pictures(urls);
             }
-            CordnCommand::AddCustomEmoji { shortcode, url } => {
-                let sc = sanitize_shortcode(&shortcode);
-                let trimmed_url = url.trim().to_owned();
-                if !trimmed_url.is_empty() {
-                    self.register_custom_emoji_shortcode(&sc, &trimmed_url);
-                    self.queue_emoji_url_fetch(&sc, &trimmed_url);
-                    self.publish_snapshot(events);
-                }
-            }
+            CordnCommand::AddCustomEmoji { shortcode, url } => self.on_add_custom_emoji(shortcode, url, events),
             CordnCommand::AddUserGif {
                 shortcode,
                 title,
                 url,
-            } => {
-                let sc = sanitize_shortcode(&shortcode);
-                let trimmed_url = url.trim().to_owned();
-                if !trimmed_url.is_empty() {
-                    if !self.user_gifs.iter().any(|g| g.url == trimmed_url) {
-                        self.user_gifs.insert(
-                            0,
-                            UserGif {
-                                shortcode: sc.clone(),
-                                title: if title.trim().is_empty() {
-                                    sc.clone()
-                                } else {
-                                    title.trim().to_owned()
-                                },
-                                url: trimmed_url.clone(),
-                            },
-                        );
-                    }
-                    self.register_custom_emoji_shortcode(&sc, &trimmed_url);
-                    self.queue_emoji_url_fetch(&sc, &trimmed_url);
-                    self.publish_snapshot(events);
-                }
-            }
+            } => self.on_add_user_gif(shortcode, title, url, events),
             CordnCommand::SendInlineGif {
                 room,
                 shortcode,
                 url,
                 shrink_inline,
-            } => {
-                let Some(gid) = parse_room(&room).map(str::to_owned) else {
-                    return;
-                };
-                let sc = sanitize_shortcode(&shortcode);
-                let emoji_bytes_cache = self.custom_emoji_bytes.clone();
-                let ev = events.clone();
-                self.tasks.spawn(async move {
-                    let cached = emoji_bytes_cache
-                        .lock()
-                        .ok()
-                        .and_then(|g| g.get(&sc).cloned());
-                    let resolved = match cached {
-                        Some(pair) => Some(pair),
-                        None => {
-                            if (url.starts_with("http://") || url.starts_with("https://"))
-                                && let Ok(bytes) = rt.blossom_client().fetch(&url).await
-                            {
-                                Some(("image/gif".to_owned(), bytes))
-                            } else if let Ok(bytes) = std::fs::read(&url) {
-                                Some(("image/gif".to_owned(), bytes))
-                            } else {
-                                None
-                            }
-                        }
-                    };
-                    let Some((mime, bytes)) = resolved else {
-                        let _ = ev.send(Event::RoomError {
-                            room,
-                            message: "Couldn't load GIF media.".into(),
-                        });
-                        return;
-                    };
-                    let filename = format!("{sc}.gif");
-                    let res = if shrink_inline {
-                        match rt
-                            .prepare_emoji_media_tag(&gid, &sc, &filename, &mime, &bytes)
-                            .await
-                        {
-                            Ok(tag) => {
-                                let mut extra = vec![tag];
-                                if url.starts_with("http://") || url.starts_with("https://") {
-                                    extra.push(Nip30::build_tag(&sc, &url));
-                                }
-                                rt.send_text_with_extra_tags(
-                                    &gid,
-                                    &format!(":{sc}:"),
-                                    None,
-                                    extra,
-                                )
-                                .await
-                                .map(|_| ())
-                            }
-                            Err(e) => Err(e),
-                        }
-                    } else {
-                        rt.send_media(&gid, &filename, &mime, &bytes, "", None, None)
-                            .await
-                            .map(|_| ())
-                    };
-                    if let Err(e) = res {
-                        let _ = ev.send(Event::RoomError {
-                            room,
-                            message: format!("Couldn't send GIF: {e}"),
-                        });
-                    }
-                });
-            }
+            } => self.on_send_inline_gif(room, shortcode, url, shrink_inline, events).await,
             CordnCommand::SendChessNip64 {
                 room,
                 pgn,
                 alt,
                 game_id,
                 wire_json,
-            } => {
-                let Some(gid) = parse_room(&room).map(str::to_owned) else {
-                    return;
-                };
-                let mut tags = Vec::with_capacity(3);
-                if !alt.trim().is_empty() {
-                    tags.push(vec!["alt".to_owned(), alt]);
+            } => self.on_send_chess_nip64(room, pgn, alt, game_id, wire_json, events).await,
+        }
+    }
+}
+
+/// One method for each command above, carried out as it was in the match.
+impl Cordn {
+    async fn on_add_coordinator(
+        &mut self,
+        pubkey: String,
+        label: String,
+        relays: Vec<String>,
+        is_default: bool,
+    ) {
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        let lbl = label.trim().to_owned();
+        self.tasks.spawn(async move {
+            let lbl_opt = (!lbl.is_empty()).then_some(lbl.as_str());
+            let pinned = !relays.is_empty();
+            match rt
+                .add_coordinator_with_discovery(
+                    &pubkey,
+                    lbl_opt,
+                    relays,
+                    pinned,
+                    is_default,
+                )
+                .await
+            {
+                Ok(rec) => {
+                    let _ = rt.reconcile_key_packages(&rec.pubkey).await;
+                    let rt_loop = rt.clone();
+                    let pk_loop = rec.pubkey.clone();
+                    tokio::spawn(async move {
+                        let _ = rt_loop.start_stream_loop(pk_loop).await;
+                    });
+                    let _ = done_tx.send(Done::RefreshSnapshot);
                 }
-                if !game_id.trim().is_empty() {
-                    tags.push(vec!["d".to_owned(), game_id]);
+                Err(e) => {
+                    let _ = done_tx.send(Done::OperationNotice(Some(format!(
+                        "Couldn't add coordinator: {e}"
+                    ))));
                 }
-                if let Some(wj) = wire_json.filter(|s| !s.is_empty()) {
-                    tags.push(vec!["umbra-chess".to_owned(), wj]);
+            }
+        });
+    }
+
+    async fn on_remove_coordinator(&mut self, pubkey: String, events: &UnboundedSender<Event>) {
+        if let Err(e) = self.runtime.remove_coordinator(&pubkey).await {
+            let _ = events.send(Event::Error(format!("Couldn't remove coordinator: {e}")));
+        } else {
+            self.publish_lists(events);
+            self.publish_snapshot(events);
+        }
+    }
+
+    async fn on_set_default_coordinator(&mut self, pubkey: String) {
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            if let Err(e) = rt.set_default_coordinator(&pubkey).await {
+                let _ = done_tx.send(Done::OperationNotice(Some(format!(
+                    "Couldn't set default coordinator: {e}"
+                ))));
+            } else {
+                let _ = done_tx.send(Done::RefreshSnapshot);
+            }
+        });
+    }
+
+    async fn on_update_coordinator_relays(
+        &mut self,
+        pubkey: String,
+        relays: Vec<String>,
+        pinned: bool,
+    ) {
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            if let Err(e) = rt.update_coordinator_relays(&pubkey, relays, pinned).await {
+                let _ = done_tx.send(Done::OperationNotice(Some(format!(
+                    "Couldn't update coordinator relays: {e}"
+                ))));
+            } else {
+                let _ = done_tx.send(Done::RefreshSnapshot);
+            }
+        });
+    }
+
+    async fn on_rediscover_coordinator_relays(&mut self, pubkey: String) {
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            if let Err(e) = rt.rediscover_coordinator_relays(&pubkey).await {
+                let _ = done_tx.send(Done::OperationNotice(Some(format!(
+                    "Couldn't discover coordinator relays: {e}"
+                ))));
+            } else {
+                let _ = done_tx.send(Done::RefreshSnapshot);
+            }
+        });
+    }
+
+    async fn on_reconcile_coordinator(&mut self, pubkey: String) {
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            if let Err(e) = rt.reconcile_key_packages(&pubkey).await {
+                let _ = done_tx.send(Done::OperationNotice(Some(format!(
+                    "Couldn't reconcile KeyPackages: {e}"
+                ))));
+            } else {
+                let _ = done_tx.send(Done::RefreshSnapshot);
+            }
+        });
+    }
+
+    async fn on_create_group(
+        &mut self,
+        name: String,
+        description: String,
+        coordinator: Option<String>,
+        voice: bool,
+        events: &UnboundedSender<Event>,
+    ) {
+        let rt = self.runtime.clone();
+        let ev = events.clone();
+        let icon = voice.then(|| "voice".to_owned());
+        self.tasks.spawn(async move {
+            match rt
+                .create_group_with_icon(
+                    coordinator.as_deref(),
+                    &name,
+                    &description,
+                    vec![],
+                    None,
+                    icon,
+                )
+                .await
+            {
+                Ok(g) => {
+                    let _ = ev.send(Event::ChannelSaved(Ok(Some(room_id(&g.gid)))));
                 }
-                let ev = events.clone();
-                self.tasks.spawn(async move {
-                    if let Err(e) = rt.send_envelope(&gid, KIND_CHESS, &pgn, tags).await {
-                        let _ = ev.send(Event::RoomError {
-                            room,
-                            message: format!("Couldn't send NIP-64 chess move: {e}"),
-                        });
-                    }
-                });
+                Err(e) => {
+                    let _ = ev.send(Event::ChannelSaved(Err(format!(
+                        "Couldn't create group: {e}"
+                    ))));
+                }
+            }
+        });
+    }
+
+    async fn on_start_dm(
+        &mut self,
+        target: String,
+        coordinator: Option<String>,
+        events: &UnboundedSender<Event>,
+    ) {
+        let rt = self.runtime.clone();
+        let ev = events.clone();
+        self.tasks.spawn(async move {
+            let res = rt
+                .create_dm(&target, coordinator.as_deref())
+                .await
+                .map(|g| room_id(&g.gid))
+                .map_err(|e| format!("Couldn't start DM: {e}"));
+            let _ = ev.send(Event::DmStarted(res));
+        });
+    }
+
+    async fn on_invite_members(
+        &mut self,
+        room: String,
+        targets: Vec<String>,
+        events: &UnboundedSender<Event>,
+    ) {
+        let rt = self.runtime.clone();
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        let ev = events.clone();
+        self.tasks.spawn(async move {
+            match rt.invite_members(&gid, &targets).await {
+                Ok(_) => {
+                    let _ = ev.send(Event::GroupChanged(Ok(room)));
+                }
+                Err(e) => {
+                    let _ = ev.send(Event::GroupChanged(Err(format!(
+                        "Couldn't invite member(s): {e}"
+                    ))));
+                }
+            }
+        });
+    }
+
+    fn on_share_invite_link(&mut self, room: String, web_link: bool) {
+        let done_tx = self.done_tx.clone();
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        let link = self
+            .runtime
+            .share_group_link(&gid, web_link)
+            .map_err(|e| format!("Couldn't create invite link: {e}"));
+        let _ = done_tx.send(Done::InviteLink { room, link });
+    }
+
+    async fn on_join_by_link(&mut self, link: String) {
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            match rt.request_join_link(&link).await {
+                Ok(_) => {
+                    let _ = rt.poll_inbox().await;
+                }
+                Err(e) => {
+                    let _ = done_tx.send(Done::OperationNotice(Some(format!(
+                        "Couldn't join group: {e}"
+                    ))));
+                }
+            }
+        });
+    }
+
+    async fn on_accept_welcome(&mut self, kp_ref: String, events: &UnboundedSender<Event>) {
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        let Ok(welcomes) = self.runtime.store_pending_welcomes() else {
+            return;
+        };
+        let Some(w) = welcomes.into_iter().find(|w| w.kp_ref == kp_ref) else {
+            return;
+        };
+        let ev = events.clone();
+        self.tasks.spawn(async move {
+            match rt.accept_welcome(&w).await {
+                Ok(g) => {
+                    let _ = ev.send(Event::DmStarted(Ok(room_id(&g.gid))));
+                }
+                Err(e) => {
+                    let _ = done_tx.send(Done::OperationNotice(Some(format!(
+                        "Couldn't accept invite: {e}"
+                    ))));
+                }
+            }
+        });
+    }
+
+    fn on_decline_welcome(&mut self, kp_ref: String, events: &UnboundedSender<Event>) {
+        let Ok(welcomes) = self.runtime.store_pending_welcomes() else {
+            return;
+        };
+        let Some(w) = welcomes.into_iter().find(|w| w.kp_ref == kp_ref) else {
+            return;
+        };
+        if let Err(e) = self.runtime.decline_welcome(&w) {
+            let _ = events.send(Event::Error(format!("Couldn't decline invite: {e}")));
+        } else {
+            self.publish_snapshot(events);
+        }
+    }
+
+    async fn on_approve_join_request(&mut self, gid: String, requester_pk: String) {
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        let Ok(reqs) = self.runtime.store_pending_join_requests() else {
+            return;
+        };
+        let Some(req) = reqs
+            .into_iter()
+            .find(|r| r.gid == gid && r.requester_pk == requester_pk)
+        else {
+            return;
+        };
+        self.tasks.spawn(async move {
+            if let Err(e) = rt.approve_join_request(&req).await {
+                let _ = done_tx.send(Done::OperationNotice(Some(format!(
+                    "Couldn't approve join request: {e}"
+                ))));
+            }
+        });
+    }
+
+    fn on_decline_join_request(
+        &mut self,
+        gid: String,
+        requester_pk: String,
+        events: &UnboundedSender<Event>,
+    ) {
+        let Ok(reqs) = self.runtime.store_pending_join_requests() else {
+            return;
+        };
+        let Some(req) = reqs
+            .into_iter()
+            .find(|r| r.gid == gid && r.requester_pk == requester_pk)
+        else {
+            return;
+        };
+        if let Err(e) = self.runtime.decline_join_request(&req) {
+            let _ = events.send(Event::Error(format!(
+                "Couldn't decline join request: {e}"
+            )));
+        } else {
+            self.publish_snapshot(events);
+        }
+    }
+
+    async fn on_poll_inbox(&mut self) {
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            if let Err(e) = rt.poll_inbox().await {
+                let _ = done_tx.send(Done::OperationNotice(Some(format!(
+                    "Inbox refresh failed: {e}"
+                ))));
+            }
+            let _ = rt.catch_up_all_groups().await;
+        });
+    }
+
+    fn on_dismiss_answered_join_requests(&mut self, events: &UnboundedSender<Event>) {
+        if let Err(e) = self.runtime.dismiss_answered_join_requests() {
+            let _ = events.send(Event::Error(format!(
+                "Couldn't dismiss answered join requests: {e}"
+            )));
+        } else {
+            self.publish_snapshot(events);
+        }
+    }
+
+    fn on_pins(&mut self, room: String) {
+        let done_tx = self.done_tx.clone();
+        let pins = self.pinned_messages(&room);
+        let _ = done_tx.send(Done::PinsLoaded {
+            room,
+            result: Ok(pins),
+        });
+    }
+
+    fn on_save_relay_settings(
+        &mut self,
+        discovery_relays: Vec<String>,
+        search_relays: Vec<String>,
+        blossom_servers: Vec<String>,
+        events: &UnboundedSender<Event>,
+    ) {
+        if let Err(e) = self.runtime.set_relay_settings(
+            &discovery_relays,
+            &search_relays,
+            &blossom_servers,
+        ) {
+            let _ = events.send(Event::Error(format!(
+                "Couldn't save relay & media settings: {e}"
+            )));
+        } else {
+            self.publish_snapshot(events);
+        }
+    }
+
+    fn on_save_call_servers(
+        &mut self,
+        servers: Vec<String>,
+        active: String,
+        events: &UnboundedSender<Event>,
+    ) {
+        let res = self.runtime.set_call_settings(&servers, &active);
+        if let Err(e) = res {
+            let _ = events.send(Event::Error(format!("Couldn't save call servers: {e}")));
+        }
+        self.publish_snapshot(events);
+    }
+
+    fn on_reset_relay_settings(&mut self, events: &UnboundedSender<Event>) {
+        if let Err(e) = self.runtime.reset_relay_settings() {
+            let _ = events.send(Event::Error(format!(
+                "Couldn't reset relay & media settings: {e}"
+            )));
+        } else {
+            self.publish_snapshot(events);
+        }
+    }
+
+    async fn on_update_group_metadata(
+        &mut self,
+        room: String,
+        name: Option<String>,
+        description: Option<String>,
+        events: &UnboundedSender<Event>,
+    ) {
+        let rt = self.runtime.clone();
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        let ev = events.clone();
+        self.tasks.spawn(async move {
+            match rt
+                .update_group_metadata(&gid, name.as_deref(), description.as_deref())
+                .await
+            {
+                Ok(_) => {
+                    let _ = ev.send(Event::ChannelSaved(Ok(None)));
+                }
+                Err(e) => {
+                    let _ = ev.send(Event::ChannelSaved(Err(format!(
+                        "Couldn't update group: {e}"
+                    ))));
+                }
+            }
+        });
+    }
+
+    async fn on_remove_member(
+        &mut self,
+        room: String,
+        member: String,
+        events: &UnboundedSender<Event>,
+    ) {
+        let rt = self.runtime.clone();
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        let ev = events.clone();
+        self.tasks.spawn(async move {
+            let res = rt
+                .remove_member(&gid, &member)
+                .await
+                .map(|_| ())
+                .map_err(|e| format!("Couldn't remove member: {e}"));
+            let _ = ev.send(Event::PersonSaved(res));
+        });
+    }
+
+    async fn on_leave_group(&mut self, room: String, events: &UnboundedSender<Event>) {
+        let rt = self.runtime.clone();
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        let ev = events.clone();
+        self.tasks.spawn(async move {
+            let res = rt
+                .leave_group(&gid)
+                .await
+                .map_err(|e| format!("Couldn't leave group: {e}"));
+            let _ = ev.send(Event::Left {
+                place: room,
+                result: res,
+            });
+        });
+    }
+
+    fn on_mute_channel(&mut self, room: String, muted: bool, events: &UnboundedSender<Event>) {
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        match self.runtime.store_folders() {
+            Ok(folders) => {
+                let stamp = (crate::clock::now_ms() / 1000) as i64;
+                let pubkey = self.runtime.pubkey_hex();
+                let by = pubkey.get(..8).unwrap_or(&pubkey);
+                let until = if muted { MUTE_FOREVER } else { MUTE_NONE };
+                self.persist_folders(folders.mute_chat(&gid, until, stamp, by), events);
+            }
+            Err(e) => {
+                let _ = events.send(Event::Error(format!(
+                    "Couldn't load folder settings: {e}"
+                )));
             }
         }
+    }
+
+    async fn on_enable_multi_device(&mut self) {
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            match rt.enable_multi_device().await {
+                Ok(uri) => {
+                    let _ = done_tx.send(Done::PairingReady(SecretString::new(uri)));
+                    let _ = rt.sync_multi_device_all().await;
+                    let _ = done_tx.send(Done::RefreshSnapshot);
+                }
+                Err(e) => {
+                    let _ = done_tx.send(Done::OperationNotice(Some(format!(
+                        "Couldn't enable linked device sync: {e}"
+                    ))));
+                }
+            }
+        });
+    }
+
+    async fn on_pair_multi_device(&mut self, connection_string: String) {
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            match rt.pair_multi_device(&connection_string).await {
+                Ok(()) => {
+                    let _ = rt.sync_multi_device_all().await;
+                    let _ = done_tx.send(Done::RefreshSnapshot);
+                }
+                Err(e) => {
+                    let _ = done_tx.send(Done::OperationNotice(Some(format!(
+                        "Couldn't pair linked device sync: {e}"
+                    ))));
+                }
+            }
+        });
+    }
+
+    fn on_disable_multi_device(&mut self, events: &UnboundedSender<Event>) {
+        if let Err(e) = self.runtime.disable_multi_device() {
+            let _ = events.send(Event::Error(format!(
+                "Couldn't disable linked device sync: {e}"
+            )));
+        } else {
+            let _ = events.send(Event::PairingUri(None));
+            self.publish_snapshot(events);
+        }
+    }
+
+    fn on_reveal_pairing_uri(&mut self, reveal: bool, events: &UnboundedSender<Event>) {
+        let uri = if reveal {
+            self.runtime
+                .md_config()
+                .ok()
+                .filter(|cfg| cfg.enabled)
+                .and_then(|cfg| cfg.connection_string)
+                .map(SecretString::new)
+        } else {
+            None
+        };
+        let _ = events.send(Event::PairingUri(uri));
+    }
+
+    async fn on_save_profile(
+        &mut self,
+        display_name: String,
+        name: String,
+        about: String,
+        picture: Option<String>,
+        nip05: Option<String>,
+        events: &UnboundedSender<Event>,
+    ) {
+        let rt = self.runtime.clone();
+        let details = ProfileDetails {
+            display_name: Some(display_name).filter(|s| !s.is_empty()),
+            name: Some(name).filter(|s| !s.is_empty()),
+            about: Some(about).filter(|s| !s.is_empty()),
+            picture: picture.filter(|s| !s.is_empty()),
+            nip05: nip05.filter(|s| !s.is_empty()),
+            ..Default::default()
+        };
+        let ev = events.clone();
+        self.tasks.spawn(async move {
+            let res = rt
+                .publish_profile(&details)
+                .await
+                .map_err(|e| format!("Couldn't save profile: {e}"));
+            let _ = ev.send(Event::ProfileSaved {
+                server: None,
+                result: res,
+            });
+        });
+    }
+
+    fn on_export_backup(
+        &mut self,
+        passphrase: Option<String>,
+        include_messages: bool,
+        path: PathBuf,
+    ) {
+        let pass = passphrase.filter(|p| !p.trim().is_empty());
+        let res = self
+            .runtime
+            .export_backup_json(
+                pass.as_deref(),
+                include_messages,
+                env!("CARGO_PKG_VERSION"),
+            )
+            .map(SecretString::new)
+            .map_err(|e| format!("Couldn't export backup: {e}"));
+        let _ = self.done_tx.send(Done::BackupExported { json: res, path });
+    }
+
+    fn on_import_backup(
+        &mut self,
+        backup_json: String,
+        passphrase: Option<String>,
+        events: &UnboundedSender<Event>,
+    ) {
+        let pass = passphrase.filter(|p| !p.trim().is_empty());
+        let result = self
+            .runtime
+            .merge_backup_json(&backup_json, pass.as_deref())
+            .map_err(|e| format!("Couldn't import backup: {e}"));
+        if result.is_ok() {
+            self.publish_snapshot(events);
+        }
+        let _ = self.done_tx.send(Done::BackupImported { result });
+    }
+
+    fn on_add_custom_emoji(
+        &mut self,
+        shortcode: String,
+        url: String,
+        events: &UnboundedSender<Event>,
+    ) {
+        let sc = sanitize_shortcode(&shortcode);
+        let trimmed_url = url.trim().to_owned();
+        if !trimmed_url.is_empty() {
+            self.register_custom_emoji_shortcode(&sc, &trimmed_url);
+            self.queue_emoji_url_fetch(&sc, &trimmed_url);
+            self.publish_snapshot(events);
+        }
+    }
+
+    fn on_add_user_gif(
+        &mut self,
+        shortcode: String,
+        title: String,
+        url: String,
+        events: &UnboundedSender<Event>,
+    ) {
+        let sc = sanitize_shortcode(&shortcode);
+        let trimmed_url = url.trim().to_owned();
+        if !trimmed_url.is_empty() {
+            if !self.user_gifs.iter().any(|g| g.url == trimmed_url) {
+                self.user_gifs.insert(
+                    0,
+                    UserGif {
+                        shortcode: sc.clone(),
+                        title: if title.trim().is_empty() {
+                            sc.clone()
+                        } else {
+                            title.trim().to_owned()
+                        },
+                        url: trimmed_url.clone(),
+                    },
+                );
+            }
+            self.register_custom_emoji_shortcode(&sc, &trimmed_url);
+            self.queue_emoji_url_fetch(&sc, &trimmed_url);
+            self.publish_snapshot(events);
+        }
+    }
+
+    async fn on_send_inline_gif(
+        &mut self,
+        room: String,
+        shortcode: String,
+        url: String,
+        shrink_inline: bool,
+        events: &UnboundedSender<Event>,
+    ) {
+        let rt = self.runtime.clone();
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        let sc = sanitize_shortcode(&shortcode);
+        let emoji_bytes_cache = self.custom_emoji_bytes.clone();
+        let ev = events.clone();
+        self.tasks.spawn(async move {
+            let cached = emoji_bytes_cache
+                .lock()
+                .ok()
+                .and_then(|g| g.get(&sc).cloned());
+            let resolved = match cached {
+                Some(pair) => Some(pair),
+                None => {
+                    if (url.starts_with("http://") || url.starts_with("https://"))
+                        && let Ok(bytes) = rt.blossom_client().fetch(&url).await
+                    {
+                        Some(("image/gif".to_owned(), bytes))
+                    } else if let Ok(bytes) = std::fs::read(&url) {
+                        Some(("image/gif".to_owned(), bytes))
+                    } else {
+                        None
+                    }
+                }
+            };
+            let Some((mime, bytes)) = resolved else {
+                let _ = ev.send(Event::RoomError {
+                    room,
+                    message: "Couldn't load GIF media.".into(),
+                });
+                return;
+            };
+            let filename = format!("{sc}.gif");
+            let res = if shrink_inline {
+                match rt
+                    .prepare_emoji_media_tag(&gid, &sc, &filename, &mime, &bytes)
+                    .await
+                {
+                    Ok(tag) => {
+                        let mut extra = vec![tag];
+                        if url.starts_with("http://") || url.starts_with("https://") {
+                            extra.push(Nip30::build_tag(&sc, &url));
+                        }
+                        rt.send_text_with_extra_tags(
+                            &gid,
+                            &format!(":{sc}:"),
+                            None,
+                            extra,
+                        )
+                        .await
+                        .map(|_| ())
+                    }
+                    Err(e) => Err(e),
+                }
+            } else {
+                rt.send_media(&gid, &filename, &mime, &bytes, "", None, None)
+                    .await
+                    .map(|_| ())
+            };
+            if let Err(e) = res {
+                let _ = ev.send(Event::RoomError {
+                    room,
+                    message: format!("Couldn't send GIF: {e}"),
+                });
+            }
+        });
+    }
+
+    async fn on_send_chess_nip64(
+        &mut self,
+        room: String,
+        pgn: String,
+        alt: String,
+        game_id: String,
+        wire_json: Option<String>,
+        events: &UnboundedSender<Event>,
+    ) {
+        let rt = self.runtime.clone();
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        let mut tags = Vec::with_capacity(3);
+        if !alt.trim().is_empty() {
+            tags.push(vec!["alt".to_owned(), alt]);
+        }
+        if !game_id.trim().is_empty() {
+            tags.push(vec!["d".to_owned(), game_id]);
+        }
+        if let Some(wj) = wire_json.filter(|s| !s.is_empty()) {
+            tags.push(vec!["umbra-chess".to_owned(), wj]);
+        }
+        let ev = events.clone();
+        self.tasks.spawn(async move {
+            if let Err(e) = rt.send_envelope(&gid, KIND_CHESS, &pgn, tags).await {
+                let _ = ev.send(Event::RoomError {
+                    room,
+                    message: format!("Couldn't send NIP-64 chess move: {e}"),
+                });
+            }
+        });
     }
 }
