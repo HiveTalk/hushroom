@@ -8,7 +8,7 @@
 //! Starting a thread, from a message's menu, the list or the composer's
 //! menu, opens Discord's "New Thread" form beside the channel, in place of
 //! its member list: a name, whether it's private, and the first message,
-//! which Yapfast sends once the thread opens beside the channel.
+//! which Umbra sends once the thread opens beside the channel.
 
 use super::*;
 use crate::chat::ListedThread;
@@ -56,7 +56,7 @@ pub struct NewThread {
     /// What an empty name becomes: one made from the message, as Discord's
     /// client makes it; empty without one, when a name is required.
     pub default_name: String,
-    /// The first message, which Yapfast sends once the thread opens.
+    /// The first message, which Umbra sends once the thread opens.
     pub body: String,
     pub private: bool,
     /// The form offers a private thread, and offers only that.

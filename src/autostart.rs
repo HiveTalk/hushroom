@@ -1,11 +1,11 @@
-//! Starting Yapfast when the person signs in to their computer: a value in the
+//! Starting Umbra when the person signs in to their computer: a value in the
 //! registry's Run key on Windows, an XDG autostart entry on Linux. The entry is
 //! the setting, so one turned off in Task Manager, or a deleted file, shows as
-//! off in Settings too. It starts Yapfast with `--background`, in the tray.
+//! off in Settings too. It starts Umbra with `--background`, in the tray.
 
 use std::path::PathBuf;
 
-/// Whether this platform can start Yapfast at sign-in.
+/// Whether this platform can start Umbra at sign-in.
 pub const SUPPORTED: bool = cfg!(any(target_os = "linux", windows));
 
 /// The name the entry goes by: the Run key's value, and the Inno Setup
@@ -13,12 +13,12 @@ pub const SUPPORTED: bool = cfg!(any(target_os = "linux", windows));
 #[cfg(windows)]
 const NAME: &str = "Umbra";
 
-/// Whether Yapfast starts when the person signs in.
+/// Whether Umbra starts when the person signs in.
 pub fn enabled() -> bool {
     platform::enabled()
 }
 
-/// Starts Yapfast at sign-in, or stops it.
+/// Starts Umbra at sign-in, or stops it.
 pub fn set(on: bool) -> std::io::Result<()> {
     match on {
         true => platform::write(&command()?),
@@ -26,7 +26,7 @@ pub fn set(on: bool) -> std::io::Result<()> {
     }
 }
 
-/// Points an entry at this Yapfast, after its folder moved or an update.
+/// Points an entry at this Umbra, after its folder moved or an update.
 pub fn refresh() {
     if enabled()
         && let Err(error) = set(true)
@@ -35,7 +35,7 @@ pub fn refresh() {
     }
 }
 
-/// What starts Yapfast in the tray, with the data folder this one uses.
+/// What starts Umbra in the tray, with the data folder this one uses.
 fn command() -> std::io::Result<Vec<String>> {
     let program = std::env::current_exe()?;
     #[cfg(target_os = "linux")]

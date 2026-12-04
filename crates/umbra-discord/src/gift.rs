@@ -8,7 +8,7 @@
 use serde_json::Value;
 
 /// The gift code a link carries, as Discord's client reads it: letters,
-/// digits and dashes, with the dashes that may group them dropped. Yapfast
+/// digits and dashes, with the dashes that may group them dropped. Umbra
 /// takes eight to thirty-two letters and digits, which Discord's gift codes
 /// fall within; a shorter word after `/gifts/` stays an ordinary link.
 pub(crate) fn code(link: &str) -> Option<String> {

@@ -119,7 +119,7 @@ impl Decoder {
             ),
             // Not in DECODES, so Discord sends this viewer H264.
             #[cfg(not(hevcdec))]
-            Codec::H265 => bail!("this build of Yapfast can't decode H265"),
+            Codec::H265 => bail!("this build of Umbra can't decode H265"),
             Codec::Av1 => (
                 unsafe { yapfast_av1_new(threads) },
                 yapfast_av1_decode,

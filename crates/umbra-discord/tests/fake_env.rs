@@ -1,4 +1,4 @@
-//! Yapfast's Discord service against testing/fake_discord.ts running an
+//! Umbra's Discord service against testing/fake_discord.ts running an
 //! environment, testing/envs/example.json, in place of its fixture. Start the
 //! fake with `--env testing/envs/example.json`, then run with
 //! YAPFAST_DISCORD_TEST_SERVER pointing at it:

@@ -35,7 +35,7 @@ impl MfaPrompt {
         self.method == Some(MfaMethod::Backup) && !self.warned
     }
 
-    /// The methods Yapfast can confirm with: all but a passkey, which needs
+    /// The methods Umbra can confirm with: all but a passkey, which needs
     /// Discord's app.
     pub fn usable(&self) -> impl Iterator<Item = MfaMethod> + '_ {
         self.methods
@@ -78,7 +78,7 @@ impl Application {
     }
 
     /// Discord held a request back: a prompt opens, at the first method
-    /// Yapfast can use. A text goes out as Discord's client sends one when
+    /// Umbra can use. A text goes out as Discord's client sends one when
     /// it starts there.
     pub(super) fn mfa_required(&mut self, id: u64, methods: Vec<MfaMethod>) -> Vec<Effect> {
         let mut prompt = MfaPrompt {

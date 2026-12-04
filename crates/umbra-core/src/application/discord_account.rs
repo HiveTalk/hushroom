@@ -215,7 +215,7 @@ impl Application {
                 return vec![Effect::OpenPage(page)];
             }
             // A code that showed expired, so a new one replaces it. Without
-            // one, the service turned Yapfast away.
+            // one, the service turned Umbra away.
             Progress::Expired if *link == DiscordLink::Starting => {
                 *link = DiscordLink::Failed(
                     "Discord's login service closed the connection. Try again.".into(),
@@ -229,7 +229,7 @@ impl Application {
             Progress::Linked => {
                 self.state.discord_link = None;
                 self.state.discord_linked = true;
-                // A running Yapfast connects the account; one without Matrix
+                // A running Umbra connects the account; one without Matrix
                 // signs in with it.
                 return if self.state.account.is_some() {
                     vec![Effect::Backend(Command::Discord(DiscordCommand::Start))]

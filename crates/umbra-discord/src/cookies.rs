@@ -4,7 +4,7 @@
 //! bot management. Dropping them makes every request look like a new device.
 //!
 //! One jar serves every Discord request in the process, as a browser's does.
-//! Persistent cookies are saved in Yapfast's data directory and load on the next
+//! Persistent cookies are saved in Umbra's data directory and load on the next
 //! start; session cookies end with the process. With a test server the jar
 //! stays in memory.
 

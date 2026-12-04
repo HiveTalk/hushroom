@@ -665,7 +665,7 @@ fn thumbnail(url: &str, download: &std::path::Path, width: u32) -> Option<PathBu
 /// client offers it on any picture that moves: by the address it was linked
 /// by, a GIF's page or the picture's own, or an attached file's address.
 pub(crate) fn favorite_gif(attachment: &umbra_discord::message::Attachment) -> Option<Gif> {
-    // Messages kept before Yapfast knew what moves have the name to go by.
+    // Messages kept before Umbra knew what moves have the name to go by.
     let moves = attachment.animated
         || attachment.link_url.is_some()
         || attachment.name.to_lowercase().ends_with(".gif");
@@ -735,7 +735,7 @@ fn discord_host(host: &str, known: &str) -> bool {
             .is_some_and(|rest| !rest.is_empty())
 }
 
-/// The favourites another client changed, as Yapfast shows them.
+/// The favourites another client changed, as Umbra shows them.
 pub(super) fn favorites(favorites: &[umbra_discord::gifs::Favorite]) -> Vec<FavoriteGif> {
     favorites.iter().cloned().map(favorite).collect()
 }

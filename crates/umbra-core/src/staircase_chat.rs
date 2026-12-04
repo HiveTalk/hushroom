@@ -1,4 +1,4 @@
-//! Staircase (Cordn MLS over Nostr / ContextVM) backend for Yapfast.
+//! Staircase (Cordn MLS over Nostr / ContextVM) backend for Umbra.
 //!
 //! Bridges `umbra_staircase::runtime::AccountRuntime` into `crate::chat`
 //! (`Event`, `Command`, `RoomIndex`, `ChatMessage`) using non-secret
@@ -123,7 +123,7 @@ pub fn is_invite_link(link: &str) -> bool {
 const DEFAULT_UPLOAD_LIMIT: u64 = 100 * 1024 * 1024;
 const PREVIEW_MAX_BYTES: usize = 32 * 1024 * 1024;
 
-/// How Yapfast signs into or creates a Staircase identity.
+/// How Umbra signs into or creates a Staircase identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StaircaseStart {
     /// Sign in with an existing `nsec1...` or 64-character hex secret key.
@@ -565,7 +565,7 @@ pub(crate) enum Done {
     OperationNotice(Option<String>),
 }
 
-/// Active Staircase chat backend inside Yapfast's chat actor.
+/// Active Staircase chat backend inside Umbra's chat actor.
 pub(crate) struct Staircase {
     runtime: Arc<AccountRuntime>,
     runtime_events: broadcast::Receiver<RuntimeEvent>,
@@ -1713,8 +1713,8 @@ impl Staircase {
                             .ok()
                             .flatten()
                             .map(Arc::new)
-                            .ok_or("Yapfast can't show this image. Save it to open it elsewhere."),
-                        Err(_) => Err("Yapfast couldn't download and decrypt this image."),
+                            .ok_or("Umbra can't show this image. Save it to open it elsewhere."),
+                        Err(_) => Err("Umbra couldn't download and decrypt this image."),
                     };
                     let _ = done_tx.send(Done::ImageLoaded {
                         room,

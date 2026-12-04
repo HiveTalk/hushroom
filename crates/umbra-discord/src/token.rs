@@ -1,4 +1,4 @@
-//! The Discord token lives in the OS credential store, next to Yapfast's Matrix
+//! The Discord token lives in the OS credential store, next to Umbra's Matrix
 //! session, and never in Matrix. So does the key [`crate::cache`] encrypts
 //! its files with.
 
@@ -24,7 +24,7 @@ fn named(account: &str) -> Result<Entry> {
     Entry::new(SERVICE, account).map_err(|_| anyhow!("could not access the OS credential store"))
 }
 
-/// With the test server, the link lasts while Yapfast runs. It starts linked,
+/// With the test server, the link lasts while Umbra runs. It starts linked,
 /// with [`crate::client::TEST_TOKEN`], unless `YAPFAST_DISCORD_TEST_UNLINKED` is
 /// set, which shows linking against the fake.
 fn test_link() -> &'static Mutex<Option<String>> {

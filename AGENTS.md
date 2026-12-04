@@ -19,7 +19,7 @@
 - **Memory & Frame Budget**: Share immutable state across layers (`Arc` or borrows), restrict frame/event work to what changed, keep heavy media/network work off the GPUI UI thread, and stream large payloads rather than buffering copies.
 
 ## Local Workspace & Provenance Rules
-- **Isolated Target Cache**: Always `Set-Location` into this repository root before running `cargo --offline -j 2`. Do **not** repoint `.cargo/config.toml` to a shared `target-dir` — Windows builds require `-C target-feature=+crt-static` for LiveKit `libwebrtc`.
+- **Isolated Target Cache**: Always change into this repository root (`cd`, or `Set-Location` in PowerShell) before running `cargo --offline -j 2`. Do **not** repoint `.cargo/config.toml` to a shared `target-dir` — Windows builds require `-C target-feature=+crt-static` for LiveKit `libwebrtc`.
 - **Self-Contained Fixtures**: Keep all test fixtures inside `crates/*/tests/fixtures/` so GitHub CI runners never depend on sibling checkouts.
 - **Portable `Cargo.lock`**: The parent monorepo `.cargo/config.toml` `[patch]` rules strip Zed/`cozy-chess` `source` and `checksum` entries when Cargo runs locally without `--locked`; restore `Cargo.lock` (or `git checkout -- Cargo.lock` if dependencies didn't change) before committing.
 - **Commit Provenance**: Stage only explicitly modified paths, write `Summary:` + `Verification:` in the commit body, and end with `Agent-Harness: <harness>` and `Scope: umbra`.

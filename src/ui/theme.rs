@@ -1,4 +1,4 @@
-//! Yapfast's 10 built-in color palettes, JSON custom themes (`layout.json` compatible),
+//! Umbra's 10 built-in color palettes, JSON custom themes (`layout.json` compatible),
 //! full 12-palette Anthos Handbook `BaseColor` integration (Light & Dark), and GPUI
 //! `Theme` + `GlobalAppSettings` + `UmbraPalette` global synchronization.
 
@@ -10,7 +10,7 @@ use gpui::{App, Global, Hsla, SharedString, rgb, rgba};
 
 use super::layout_prefs::Layout;
 
-/// All color tokens defining Yapfast's 4-tier layered surface architecture.
+/// All color tokens defining Umbra's 4-tier layered surface architecture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UmbraPalette {
     pub dark: bool,
@@ -62,13 +62,15 @@ impl Default for UmbraPalette {
 }
 
 /// Active client chrome & message presentation style.
-/// - `Yapfast`: Full-width stream rows (Cozy or Compact) with hover action toolbar.
+/// - `Umbra`: Full-width stream rows (Cozy or Compact) with hover action toolbar.
 /// - `Classic`: Anthos Handbook `Message` + `Bubble` card layout with aligned peer/self bubbles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ClientStyle {
+    /// Saved as `yapfast`, the name `layout.json` has always used for it.
     #[default]
-    Yapfast,
+    #[serde(rename = "yapfast", alias = "umbra")]
+    Umbra,
     Classic,
 }
 
@@ -681,7 +683,7 @@ impl UmbraPalette {
 
     /// Synthesizes a 4-tier [`UmbraPalette`] directly from an [`kit::core::Theme`]
     /// so every Anthos Handbook `BaseColor` palette (in both Light and Dark appearances)
-    /// drives Yapfast's rail, sidebar, timeline, and composer with 100% token fidelity.
+    /// drives Umbra's rail, sidebar, timeline, and composer with 100% token fidelity.
     pub fn from_anthos_theme(t: &AnthosTheme) -> Self {
         let dark = t.is_dark;
         let rail = if dark {
@@ -850,7 +852,7 @@ pub fn next_custom_id(custom: &[CustomTheme]) -> String {
 }
 
 /// Converts a [`UmbraPalette`] into an [`kit::core::Theme`] so every Anthos
-/// Handbook component automatically renders inside Yapfast's chosen color palette.
+/// Handbook component automatically renders inside Umbra's chosen color palette.
 pub fn to_anthos_theme(
     p: &UmbraPalette,
     base: BaseColor,
@@ -945,7 +947,7 @@ pub fn resolve_layout_themes(layout: &Layout) -> (UmbraPalette, AnthosTheme, Str
     }
 }
 
-/// Applies the active Yapfast palette + Anthos theme globals directly from [`Layout`].
+/// Applies the active Umbra palette + Anthos theme globals directly from [`Layout`].
 pub fn apply_layout_globals(layout: &Layout, cx: &mut App) {
     let (palette, anthos_theme, _) = resolve_layout_themes(layout);
     let mut global_cfg = GlobalAppSettings::default();
@@ -963,7 +965,7 @@ pub fn apply_layout_globals(layout: &Layout, cx: &mut App) {
     cx.set_global(anthos_theme);
 }
 
-/// Applies the active Yapfast palette + Anthos theme globals.
+/// Applies the active Umbra palette + Anthos theme globals.
 pub fn apply_globals(
     theme_id: Option<&str>,
     custom: &[CustomTheme],

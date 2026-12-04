@@ -19,10 +19,10 @@ pub struct OAuthDialog {
     pub resolving: bool,
     pub authorizing: bool,
     /// Authorized, with nowhere else for Discord to send the person, or
-    /// with an address Yapfast doesn't open.
+    /// with an address Umbra doesn't open.
     pub done: bool,
     /// Where Discord sends the person next, when that isn't a web page,
-    /// such as an app's own `myapp://` address: Yapfast shows it to copy
+    /// such as an app's own `myapp://` address: Umbra shows it to copy
     /// and never opens it, as it opens no such link in a message.
     pub next: Option<String>,
     pub error: Option<String>,

@@ -1,5 +1,5 @@
-//! Yapfast's own sound on this machine, outside LiveKit's calls: Discord voice,
-//! the input meter, ringing, Yapfast's sounds, and a stream's or a video's sound.
+//! Umbra's own sound on this machine, outside LiveKit's calls: Discord voice,
+//! the input meter, ringing, Umbra's sounds, and a stream's or a video's sound.
 //! A device is named by its id from [`crate::voice::State`], as LiveKit lists
 //! it, and `None` is the system's default. Streams block on the caller's own
 //! thread: [`Input::read`] waits for the microphone, and [`Output::write`] for
@@ -224,7 +224,7 @@ fn bytes_mut<S: Sample>(samples: &mut [S]) -> &mut [u8] {
     unsafe { std::slice::from_raw_parts_mut(samples.as_mut_ptr().cast(), size_of_val(samples)) }
 }
 
-/// Speakers Yapfast plays to, until dropped.
+/// Speakers Umbra plays to, until dropped.
 pub struct Output<S: Sample> {
     stream: platform::Output,
     _samples: PhantomData<S>,
@@ -293,7 +293,7 @@ impl<S: Sample> Output<S> {
     }
 }
 
-/// A microphone Yapfast records, until dropped.
+/// A microphone Umbra records, until dropped.
 pub struct Input<S: Sample> {
     stream: platform::Input,
     _samples: PhantomData<S>,
@@ -343,7 +343,7 @@ pub enum Heard<'a> {
 }
 
 /// Hears what every other application plays, at [`RATE`] in stereo, on a
-/// thread of its own until `stop`. Yapfast's own processes are left out. On
+/// thread of its own until `stop`. Umbra's own processes are left out. On
 /// Linux each application comes on its own, and those whose name or program
 /// `skip` picks are left out too; Windows mixes them all into one.
 /// Returns once it hears, or with why it can't.

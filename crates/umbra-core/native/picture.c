@@ -1,5 +1,5 @@
 /* Showing a picture at the size it's shown: an I420 picture scaled and
- * converted to RGBA through the libyuv inside Yapfast's libwebrtc archive, into
+ * converted to RGBA through the libyuv inside Umbra's libwebrtc archive, into
  * buffers the caller keeps, so no frame needs a buffer of its own. */
 #include "libyuv/convert_argb.h"
 #include "libyuv/convert_from_argb.h"

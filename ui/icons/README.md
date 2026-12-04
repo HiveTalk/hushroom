@@ -26,7 +26,7 @@ glyphs such as check, x and chevrons.
   Solar's monitor with an arrow cut out of its screen, and screen-share-off
   that monitor with the slash; search is the
   Linear magnifier with a 2-unit stroke.
-- Drawn for Yapfast in Solar's manner: gif, hash, mic and mic-off, the
+- Drawn for Umbra in Solar's manner: gif, hash, mic and mic-off, the
   signal-high, signal-medium and signal-low bars, soundboard (the speaker of
   volume-2 with two sparkles), thread (a spool of thread,
   as Discord marks threads), user-minus, user-pen, user-plus and user-x, and
@@ -42,7 +42,7 @@ glyphs such as check, x and chevrons.
   cut from the icon: hash, megaphone, message-square-text, image, volume-2
   and stage with a small lock (`-lock`), and all but stage with a warning
   sign (`-warning`), for a private and an age-restricted channel. The
-  badges are drawn for Yapfast; the icons under them are the ones above.
+  badges are drawn for Umbra; the icons under them are the ones above.
 
 The rest are Lucide icons (https://lucide.dev/), under the accompanying
 LICENSE (ISC): calendar, check, chevron-down, chevron-left, chevron-right,
@@ -58,16 +58,16 @@ github.svg is GitHub's mark from Simple Icons 16.34.0 (CC0 1.0), filled
 white. It marks the GitHub link in About, and GitHub's logo guidelines apply to
 it rather than the ISC licence.
 
-logo.svg is the app's own mark, the Shout balloon from the Yapfast logo
+logo.svg is the app's own mark, the Shout balloon from the Umbra logo
 sketches: a comic shout balloon with typing dots cut out of it.
 
 scroll-up, scroll-down, scroll-left and scroll-right are the scrollbar arrows of
 Slint 1.18.1's Fluent style (https://slint.dev/), unmodified, under Slint's
 licence (GPL-3.0-only, the Royalty-free License 2.0 or the Software License 3.0).
 
-- Drawn for Yapfast: eyedropper, for the name style window's own colour.
-- Drawn for Yapfast: moon and sun, for the name style preview light and dark switch.
-- Drawn for Yapfast: shop, for the profile editor.
-- Drawn for Yapfast: pen, for the profile editor name field.
-- Drawn for Yapfast: brush and chevrons-right, for the profile editor's Show
+- Drawn for Umbra: eyedropper, for the name style window's own colour.
+- Drawn for Umbra: moon and sun, for the name style preview light and dark switch.
+- Drawn for Umbra: shop, for the profile editor.
+- Drawn for Umbra: pen, for the profile editor name field.
+- Drawn for Umbra: brush and chevrons-right, for the profile editor's Show
   Styles and Hide Styles.

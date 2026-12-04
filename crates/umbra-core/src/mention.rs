@@ -72,7 +72,7 @@ pub fn link(target: &Target) -> String {
     }
 }
 
-/// Who a clicked link mentions: Yapfast's mention links, and Matrix's links to a user.
+/// Who a clicked link mentions: Umbra's mention links, and Matrix's links to a user.
 pub fn target(link: &str) -> Option<Target> {
     if let Some(id) = link.strip_prefix(USER_LINK) {
         return Some(Target::User(id.to_owned()));

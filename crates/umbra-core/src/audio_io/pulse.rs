@@ -16,7 +16,7 @@ use libpulse_simple_binding::Simple;
 use super::Format;
 use crate::voice::NAMED;
 
-/// Real-time priority for Yapfast's audio threads: above every ordinary
+/// Real-time priority for Umbra's audio threads: above every ordinary
 /// thread, and below PipeWire's own, which run at 88 or more. A
 /// microphone's thread runs a step below those that play.
 #[cfg_attr(not(feature = "discord"), allow(dead_code))]
@@ -222,7 +222,7 @@ fn list(sinks: bool) -> Result<Vec<Listed>> {
         match context.get_state() {
             context::State::Ready => break,
             context::State::Failed | context::State::Terminated => {
-                bail!("the sound server refused Yapfast")
+                bail!("the sound server refused Umbra")
             }
             _ => {}
         }
@@ -419,7 +419,7 @@ mod others {
             });
         let _ = ready.send(Ok(()));
 
-        // Yapfast's own processes: this worker and the Yapfast that started it.
+        // Umbra's own processes: this worker and the Umbra that started it.
         let excluded = [std::process::id(), std::os::unix::process::parent_id()];
         let mut streams = Monitors::new();
         while !stop.load(Ordering::Relaxed) {

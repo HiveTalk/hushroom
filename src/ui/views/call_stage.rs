@@ -34,7 +34,7 @@ use crate::ui::{
     views::common::{attach_tooltip, copy_with_toast, render_avatar},
 };
 
-/// Computes responsive grid columns for a tile count matching Yapfast's stage geometry.
+/// Computes responsive grid columns for a tile count matching Umbra's stage geometry.
 pub fn grid_columns(tile_count: usize) -> usize {
     match tile_count {
         0 | 1 => 1,
@@ -3014,7 +3014,7 @@ pub fn render_call_controls_bar(
         .into_any_element()
 }
 
-/// Interactive Screen/Window + Resolution + FPS picker matching Yapfast's `ShareMenu`.
+/// Interactive Screen/Window + Resolution + FPS picker matching Umbra's `ShareMenu`.
 pub fn build_share_menu_content(
     store: &Entity<UmbraStore>,
     p: &UmbraPalette,

@@ -1,10 +1,10 @@
-//! Which network a room is on, and what that network lets Yapfast do there.
+//! Which network a room is on, and what that network lets Umbra do there.
 //! A room's id names its network: Discord's ids are built in
 //! [`crate::discord`], and every other id is a Matrix room's. Code that has
 //! only an id reads it with [`Network::of`]; a [`crate::chat::ChatRoom`]
 //! carries its network and capabilities, which the backend sets.
 
-/// Prefix used by all Staircase room/group identifiers in Yapfast.
+/// Prefix used by all Staircase room/group identifiers in Umbra.
 pub const STAIRCASE_PREFIX: &str = "staircase:";
 
 /// The network a room, a server or a call is on.
@@ -29,7 +29,7 @@ impl Network {
         }
     }
 
-    /// What Yapfast can do in this network's rooms.
+    /// What Umbra can do in this network's rooms.
     pub const fn capabilities(self) -> Capabilities {
         match self {
             Self::Matrix => Capabilities {
@@ -66,7 +66,7 @@ impl Network {
     }
 }
 
-/// What a room's network lets Yapfast do there, for the UI to follow rather
+/// What a room's network lets Umbra do there, for the UI to follow rather
 /// than asking which network the room is on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Capabilities {

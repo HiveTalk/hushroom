@@ -1,5 +1,5 @@
 /* Decoding Go Live video someone else streams: VP8 through libvpx and H264
- * through FFmpeg, both inside Yapfast's libwebrtc archive. Pictures come out
+ * through FFmpeg, both inside Umbra's libwebrtc archive. Pictures come out
  * as I420 planes that stay valid until the next call on the decoder. */
 #include <limits.h>
 #include <stdlib.h>
@@ -12,7 +12,7 @@
 enum { YAPFAST_VP8 = 0, YAPFAST_H264 = 1 };
 
 /* The widest or tallest picture a stream may send: a 4K stream fits, and a
- * stream can't make Yapfast take more memory than that by claiming a bigger one. */
+ * stream can't make Umbra take more memory than that by claiming a bigger one. */
 enum { MAX_SIDE = 8192 };
 
 struct yapfast_decoder {

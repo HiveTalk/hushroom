@@ -646,7 +646,7 @@ fn render_theme_studio_popover(
                     if idx == 1 {
                         ClientStyle::Classic
                     } else {
-                        ClientStyle::Yapfast
+                        ClientStyle::Umbra
                     },
                     cx,
                 );

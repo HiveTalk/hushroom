@@ -1,5 +1,5 @@
 //! Developer probe for Discord voice, run by hand with a test account.
-//! It is not part of Yapfast. See docs/discord/README.md#testing.
+//! It is not part of Umbra. See docs/discord/README.md#testing.
 
 use std::{
     collections::HashMap,
@@ -110,7 +110,7 @@ async fn servers() -> Result<()> {
     Ok(())
 }
 
-/// Prints the latest page of a text channel as Yapfast would show it. It reads only.
+/// Prints the latest page of a text channel as Umbra would show it. It reads only.
 async fn messages(channel_id: &str) -> Result<()> {
     let discord = Discord::start(token::load()?)?;
     let snapshot = online(&discord).await?;

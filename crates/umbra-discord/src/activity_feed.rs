@@ -92,7 +92,7 @@ pub struct Feed {
     pub stale_after_ms: Option<u64>,
 }
 
-/// Reads Discord's answer, leaving out entries Yapfast can't show.
+/// Reads Discord's answer, leaving out entries Umbra can't show.
 pub fn parse(value: &Value) -> Feed {
     let entries: Vec<Entry> = value["entries"]
         .as_array()

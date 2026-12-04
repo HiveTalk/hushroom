@@ -1349,7 +1349,7 @@ pub fn others(
     _: super::Hear,
     _: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<std::thread::JoinHandle<()>> {
-    bail!("Yapfast shares sound on Linux only for now")
+    bail!("Umbra shares sound on Linux only for now")
 }
 
 #[cfg(test)]

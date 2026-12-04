@@ -27,7 +27,7 @@ pub const INVALID_MFA: u64 = 60008;
 /// A way to confirm, as the ticket offers them, in the order Discord gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
-    /// A passkey or security key, which needs a browser; Yapfast can't.
+    /// A passkey or security key, which needs a browser; Umbra can't.
     Webauthn,
     /// A code from an authenticator app.
     Totp,
@@ -71,7 +71,7 @@ pub struct Required {
 
 impl Required {
     /// The ticket in a 401's body, as `{"code": 60003, "mfa": {...}}`
-    /// carries it; methods Yapfast doesn't know are dropped, as Discord's
+    /// carries it; methods Umbra doesn't know are dropped, as Discord's
     /// client drops them.
     pub(crate) fn from_body(body: &Value) -> Option<Self> {
         let mfa = &body["mfa"];

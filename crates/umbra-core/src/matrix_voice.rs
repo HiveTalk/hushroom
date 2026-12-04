@@ -35,7 +35,7 @@ use crate::{
     },
 };
 
-/// The MatrixRTC slot every Yapfast voice channel uses.
+/// The MatrixRTC slot every Umbra voice channel uses.
 const SLOT: &str = "m.call#ROOM";
 /// How long a membership survives without refreshes, for example after a
 /// crash. MSC4354 does not allow less than five minutes.
@@ -68,7 +68,7 @@ pub(crate) async fn call(
 }
 
 /// Removes memberships this device left in voice channels, for example after
-/// Yapfast was killed.
+/// Umbra was killed.
 pub(crate) async fn leave_stale(session: &SessionLease) {
     for room in session
         .client
@@ -235,7 +235,7 @@ fn call_options(room: &Room) -> Result<CallOptions> {
     });
     if let Some(url) = &fallback {
         let url = url::Url::parse(url)
-            .context("Invalid calling-service URL. Check Yapfast's configuration.")?;
+            .context("Invalid calling-service URL. Check Umbra's configuration.")?;
         let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
         ensure!(
             url.scheme() == "https" || (url.scheme() == "http" && local),
@@ -253,7 +253,7 @@ fn call_options(room: &Room) -> Result<CallOptions> {
     })
 }
 
-/// Chooses a microphone by Yapfast's device id, reopening capture if it was running.
+/// Chooses a microphone by Umbra's device id, reopening capture if it was running.
 fn use_microphone(audio: &PlatformAudio, id: &str) -> Result<()> {
     let index = audio
         .recording_devices()
@@ -272,7 +272,7 @@ fn use_microphone(audio: &PlatformAudio, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Chooses speakers by Yapfast's device id, reopening playout if it was running.
+/// Chooses speakers by Umbra's device id, reopening playout if it was running.
 fn use_speakers(audio: &PlatformAudio, id: &str) -> Result<()> {
     let index = audio
         .playout_devices()
@@ -323,7 +323,7 @@ async fn connected(
         let identity = matrix_rtc_livekit::identity_mapper(ElementCallCompat::default());
         // Key problems wait out the normal exchange after someone appears.
         let mut seen: HashMap<String, Instant> = HashMap::new();
-        // LiveKit lists a participant only while they publish, and Yapfast joins
+        // LiveKit lists a participant only while they publish, and Umbra joins
         // without a microphone track, so only a lost connection is visible.
         let mut published = HashSet::new();
         let mut device_problems: HashMap<String, Option<&'static str>> = HashMap::new();
@@ -343,7 +343,7 @@ async fn connected(
         let mut members: HashMap<String, String> = HashMap::new();
         state.can_film = cfg!(any(target_os = "linux", windows));
         state.phase = Phase::Connected;
-        // Yapfast joins only encrypted rooms' calls, whose media LiveKit
+        // Umbra joins only encrypted rooms' calls, whose media LiveKit
         // encrypts frame by frame with the call's keys.
         state.end_to_end = true;
         loop {
@@ -624,7 +624,7 @@ const KEY_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 /// Media keys normally arrive within a few seconds of someone joining.
 const KEY_GRACE: Duration = Duration::from_secs(10);
 
-/// Yapfast's media-key policy shares keys only with cross-signed devices, and the
+/// Umbra's media-key policy shares keys only with cross-signed devices, and the
 /// SDK reports withheld keys only in its log. Predict that outcome here so the
 /// user learns why someone cannot hear them, instead of hearing silence.
 async fn device_problem(
@@ -648,7 +648,7 @@ async fn device_problem(
     match client.encryption().get_device(&user, device.into()).await {
         Ok(Some(device)) if device.is_cross_signed_by_owner() => None,
         Ok(Some(_)) => {
-            Some("Unverified device. It can't receive your audio key, and Yapfast refuses its key.")
+            Some("Unverified device. It can't receive your audio key, and Umbra refuses its key.")
         }
         _ => Some("Unknown device; your audio key may not reach it."),
     }
@@ -1217,7 +1217,7 @@ mod tests {
     }
 
     /// Joins with a new, unverified device of a fixture account, as a client
-    /// with a looser key policy could. Yapfast's own identity-based policy
+    /// with a looser key policy could. Umbra's own identity-based policy
     /// refuses to send anything from an unverified device.
     #[test]
     #[ignore = "child process of testing/test_voice_reliability.py"]
@@ -1750,7 +1750,7 @@ mod tests {
             assert_eq!(first.states.borrow().phase, Phase::Connected);
             assert_eq!(first.states.borrow().participants.len(), 1);
             // Each client needs its own process: LiveKit shares an ADM within
-            // one process, unlike two friends running Yapfast on separate machines.
+            // one process, unlike two friends running Umbra on separate machines.
             let mut receiver = ReceiverProcess(std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "matrix_voice::tests::native_receiver", "--ignored", "--nocapture"])
                 .env("YAPFAST_TEST_VOICE_ROOT", &root).spawn().unwrap());

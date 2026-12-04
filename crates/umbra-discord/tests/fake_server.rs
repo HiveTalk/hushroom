@@ -1,4 +1,4 @@
-//! Yapfast's Discord service against testing/fake_discord.ts, which each
+//! Umbra's Discord service against testing/fake_discord.ts, which each
 //! test starts afresh with bun. `scripts/test-fake-discord [FILTER]` runs
 //! them, side by side under cargo nextest.
 
@@ -239,7 +239,7 @@ async fn say(microphone: &umbra_discord::voice::Microphone, frames: usize) {
     }
 }
 
-/// The recordings the fake streams as Bob, as Yapfast should reassemble them.
+/// The recordings the fake streams as Bob, as Umbra should reassemble them.
 fn recording(codec: Codec) -> Vec<Vec<u8>> {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testing/fixtures");
     match codec {
@@ -255,7 +255,7 @@ fn recording(codec: Codec) -> Vec<Vec<u8>> {
             }
             frames
         }
-        // OBUs, split into temporal units at their delimiters, as Yapfast
+        // OBUs, split into temporal units at their delimiters, as Umbra
         // reassembles them: without the delimiter, each OBU giving its size
         // but the last, as DAVE leaves it.
         Codec::Av1 => {
@@ -362,10 +362,10 @@ fn watch_frames(
     frames
 }
 
-/// Offers `gpu`, AV1 or H265, first, as a GPU encoder lets Yapfast:
+/// Offers `gpu`, AV1 or H265, first, as a GPU encoder lets Umbra:
 /// Discord chooses it, and when a viewer whose client decodes only H264 and
 /// VP8 starts watching, it switches the stream to H264 with op 14, and
-/// Yapfast asks for a keyframe to send in it.
+/// Umbra asks for a keyframe to send in it.
 async fn streams_gpu_codec_until_a_viewer_cant_decode_it(
     discord: &Discord,
     server: &str,
@@ -823,7 +823,7 @@ fn control(server: &str, method: &str, path: &str, body: &str) -> String {
     String::from_utf8(body).unwrap()
 }
 
-/// The presence Alice's session last sent the fake. Against it, Yapfast
+/// The presence Alice's session last sent the fake. Against it, Umbra
 /// holds presence updates back for 300 ms rather than Discord's 20 seconds,
 /// and looks for games every half second rather than 15.
 async fn presence_where(server: &str, check: impl Fn(&serde_json::Value) -> bool) {
@@ -1147,7 +1147,7 @@ fn waits_as_detected_game() {
 
 /// The fake Discord, started afresh for each test, so no test sees what
 /// another left. The first in a process lets the fake pick a free port and
-/// points Yapfast at it; the rest take turns on that port, as `cargo test`
+/// points Umbra at it; the rest take turns on that port, as `cargo test`
 /// runs them. `cargo nextest` runs each test in a process of its own, so
 /// there each test has a port of its own and they run side by side.
 struct Fake {
@@ -2401,7 +2401,7 @@ async fn types_and_mentions() {
     } = Fixture::start("types_and_mentions").await;
     let control = reqwest::Client::new();
     let mut live = discord.live();
-    // Bob starts typing, and Yapfast says Alice is typing.
+    // Bob starts typing, and Umbra says Alice is typing.
     control
         .post(format!("{server}/_control/typing"))
         .send()
@@ -2975,7 +2975,7 @@ async fn calls_and_goes_live() {
     };
     snapshot_where(&discord, |snapshot| in_lounge(snapshot).is_some()).await;
 
-    // Discord moves the call to another voice server, which Yapfast hears of
+    // Discord moves the call to another voice server, which Umbra hears of
     // and connects to, while the call goes on.
     post_control(server, "/_control/voice-move", "");
     let moved = live_where(&mut live, |event| match event {
@@ -3143,7 +3143,7 @@ async fn calls_and_goes_live() {
         "both reuse the voice session"
     );
     snapshot_where(&discord, |snapshot| in_lounge(snapshot) == Some(true)).await;
-    // The fake starts streams paused, and Yapfast unpauses its own at once.
+    // The fake starts streams paused, and Umbra unpauses its own at once.
     live_where(&mut live, |event| match event {
         Live::StreamUpdated {
             stream_key,
@@ -3174,7 +3174,7 @@ async fn calls_and_goes_live() {
         _ => None,
     })
     .await;
-    // Discord moves the stream to another server, which Yapfast hears of.
+    // Discord moves the stream to another server, which Umbra hears of.
     post_control(server, "/_control/stream-move", &mine.stream_key);
     let moved = live_where(&mut live, |event| match event {
         Live::StreamMoved(moved) if moved.stream_key == mine.stream_key => Some(moved),
@@ -3187,7 +3187,7 @@ async fn calls_and_goes_live() {
         (&mine.session_id, &mine.token)
     );
 
-    // The stream's video: the recording's first frames in the codec Yapfast
+    // The stream's video: the recording's first frames in the codec Umbra
     // sends, a 320x180 keyframe and then deltas, arrive decrypted and whole
     // at the fake.
     let sender = StreamSender::start(mine.clone(), 320, 180, 30, vec![SEND_CODEC]).unwrap();
@@ -3518,7 +3518,7 @@ async fn follows_the_call_across_rooms_and_clients() {
     } = Fixture::start("follows_the_call_across_rooms_and_clients").await;
     let mut live = discord.live();
     // Joining Create Room, a bot moves Alice to a room it makes, which puts
-    // her call on another voice server; Yapfast hears where, and connects there.
+    // her call on another voice server; Umbra hears where, and connects there.
     let voice_channel = |snapshot: &Snapshot, name: &str| {
         snapshot
             .servers
@@ -3588,7 +3588,7 @@ async fn follows_the_call_across_rooms_and_clients() {
         mine(&me, &lounge)(snapshot) == Some(false)
     })
     .await;
-    // The other client takes it back, which Yapfast hears of; leaving then
+    // The other client takes it back, which Umbra hears of; leaving then
     // sends Discord nothing, which would take her out of that call too.
     post_control(server, "/_control/elsewhere", "");
     live_where(&mut live, |event| match event {
@@ -4913,7 +4913,7 @@ async fn links_by_qr_code() {
         Some(&remote_auth::Stopped::Cancelled)
     );
 
-    // Discord asks for a captcha before it hands the login over: Yapfast
+    // Discord asks for a captcha before it hands the login over: Umbra
     // serves the challenge on a page of its own and trades the ticket again
     // with the solution the page posts back.
     post_control(server, "/_control/qr-captcha", "");
@@ -4943,7 +4943,7 @@ async fn links_by_qr_code() {
     let login = timeout(WAIT, linking).await.unwrap().unwrap().unwrap();
     assert_eq!(login, client::TEST_TOKEN);
 
-    // Yapfast sent back the device cookie the API set, once it had it: the API
+    // Umbra sent back the device cookie the API set, once it had it: the API
     // set it once, or twice if the first requests went together.
     let cookies: serde_json::Value =
         serde_json::from_str(&self::control(server, "GET", "/_control/cookies", "")).unwrap();
@@ -5669,7 +5669,7 @@ async fn refreshes_the_login_and_signs_out() {
         guild,
         ..
     } = Fixture::start("refreshes_the_login_and_signs_out").await;
-    // Discord refreshes the login in a READY: Yapfast asks with the new one
+    // Discord refreshes the login in a READY: Umbra asks with the new one
     // from then on, and keeps it. The fake takes only the latest, and hands
     // the first back the same way for the tests after these.
     for login in ["yapfast-refreshed-token", client::TEST_TOKEN] {

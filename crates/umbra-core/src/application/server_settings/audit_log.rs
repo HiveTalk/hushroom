@@ -744,7 +744,7 @@ impl Render<'_> {
             (None, None) => "Unknown User".to_owned(),
         };
         // AutoMod's rows show its avatar in Discord's client, not the
-        // user's; Yapfast has none to show.
+        // user's; Umbra has none to show.
         let automod = matches!(entry.action, 143..=146);
         Some(AuditRow {
             id: entry.id.parse().unwrap_or_default(),

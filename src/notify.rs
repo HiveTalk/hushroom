@@ -128,9 +128,9 @@ mod linux {
             }
             let mut hints = HashMap::<&str, Value>::new();
             hints.insert("category", Value::from("im.received"));
-            // Yapfast plays its own sounds, and rings for a call itself.
+            // Umbra plays its own sounds, and rings for a call itself.
             hints.insert("suppress-sound", Value::from(true));
-            // The server finds Yapfast's name and icon through its desktop entry.
+            // The server finds Umbra's name and icon through its desktop entry.
             hints.insert("desktop-entry", Value::from(crate::icon::APP_ID));
             if let Some(picture) = &alert.picture
                 && let Some(image) = image_data(picture)
@@ -235,7 +235,7 @@ mod linux {
     }
 }
 
-/// How many toasts a click still reaches Yapfast from: the notification center keeps
+/// How many toasts a click still reaches Umbra from: the notification center keeps
 /// as many of an app's.
 #[cfg(windows)]
 const KEPT: usize = 20;
@@ -308,7 +308,7 @@ mod windows {
     use super::{KEPT, Style};
 
     /// Shows each alert as a toast until the window closes, and opens the conversation
-    /// of one that's clicked while Yapfast runs.
+    /// of one that's clicked while Umbra runs.
     pub fn run(alerts: Receiver<(Alert, Style)>, opened: super::OpenedCallback, root: &Path) {
         let folder = root.join("notifications");
         // Toasts take their pictures by absolute paths.
@@ -348,7 +348,7 @@ mod windows {
         }
     }
 
-    /// Names Yapfast and its icon to Windows by its app ID, which a toast needs from
+    /// Names Umbra and its icon to Windows by its app ID, which a toast needs from
     /// an app without a package. The installer's Start menu shortcut can't do it, as
     /// a portable copy hasn't got one.
     fn register(folder: &Path) -> anyhow::Result<ToastNotifier> {
@@ -386,7 +386,7 @@ mod windows {
                 )
             })
             .unwrap_or_default();
-        // Yapfast plays its own sounds, and rings for a call itself.
+        // Umbra plays its own sounds, and rings for a call itself.
         let xml = format!(
             r#"<toast><visual><binding template="ToastGeneric">{picture}<text>{}</text><text>{}</text></binding></visual><audio silent="true"/></toast>"#,
             super::xml_text(&alert.title),

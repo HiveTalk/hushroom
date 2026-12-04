@@ -89,7 +89,7 @@ pub struct Preview {
 impl Preview {
     /// The preview of an invite object; none for one that isn't to a
     /// server's channel, such as a friend or group DM invite, which
-    /// Yapfast doesn't join.
+    /// Umbra doesn't join.
     pub fn of(invite: &Value) -> Option<Self> {
         let guild = &invite["guild"];
         let channel = &invite["channel"];

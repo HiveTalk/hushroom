@@ -369,7 +369,7 @@ impl StreamWatchTracker {
     }
 }
 
-/// Central reactive GPUI entity driving the entire Yapfast window.
+/// Central reactive GPUI entity driving the entire Umbra window.
 pub struct UmbraStore {
     pub app: Application,
     pub backend: Option<Backend>,

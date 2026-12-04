@@ -115,7 +115,7 @@ pub struct InviteDialog {
 
 impl Application {
     /// What the menu of a listed server, Discord category or conversation
-    /// offers, in order; nothing for one Yapfast doesn't know. A Discord
+    /// offers, in order; nothing for one Umbra doesn't know. A Discord
     /// server's and its categories' menus offer what this account may do
     /// there, as Discord's do.
     pub fn menu_choices(&self, id: &str) -> Vec<MenuChoice> {
@@ -269,7 +269,7 @@ impl Application {
     }
 
     /// Leaves the server or group DM the dialog asked about. A server's
-    /// GUILD_DELETE takes it out of the list, and Yapfast to the DMs if it
+    /// GUILD_DELETE takes it out of the list, and Umbra to the DMs if it
     /// was open; a group's CHANNEL_DELETE takes it out of the DM list.
     pub(super) fn leave(&mut self) -> Vec<Effect> {
         let Some(dialog) = self.state.leave.as_mut().filter(|dialog| !dialog.leaving) else {
@@ -435,7 +435,7 @@ impl Application {
     }
 
     /// Whether this account is in a Discord thread, by its room id; none for
-    /// a room that isn't a thread Yapfast knows.
+    /// a room that isn't a thread Umbra knows.
     /// Whether this account is in a Discord thread, and whether it's
     /// archived; none for a room that isn't a thread.
     pub(super) fn thread_state(&self, room: &str) -> Option<(bool, bool)> {

@@ -1,4 +1,4 @@
-//! The message events Yapfast passes on live, from the gateway's dispatches.
+//! The message events Umbra passes on live, from the gateway's dispatches.
 
 use std::sync::RwLock;
 

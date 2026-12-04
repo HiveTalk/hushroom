@@ -1,5 +1,5 @@
 //! Bundled font registration and composite GPUI `AssetSource` serving Anthos
-//! Lucide icons alongside Yapfast's embedded brand & channel SVGs.
+//! Lucide icons alongside Umbra's embedded brand & channel SVGs.
 
 use std::borrow::Cow;
 
@@ -11,7 +11,7 @@ use gpui::{App, AssetSource, SharedString};
 const DM_SANS_REGULAR: &[u8] = include_bytes!("../../ui/fonts/DMSans[opsz,wght].ttf");
 const DM_SANS_ITALIC: &[u8] = include_bytes!("../../ui/fonts/DMSans-Italic[opsz,wght].ttf");
 
-/// Registers Yapfast's bundled DM Sans typefaces with GPUI's text system.
+/// Registers Umbra's bundled DM Sans typefaces with GPUI's text system.
 pub fn register_fonts(cx: &App) {
     let fonts = vec![
         Cow::Borrowed(DM_SANS_REGULAR),

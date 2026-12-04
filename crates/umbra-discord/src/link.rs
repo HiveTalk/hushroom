@@ -1,4 +1,4 @@
-//! Discord's own links that Yapfast can open without a browser.
+//! Discord's own links that Umbra can open without a browser.
 
 use url::Url;
 
@@ -41,11 +41,11 @@ pub enum Route {
     User { user: String },
 }
 
-/// The route a Discord link names, when Yapfast can open it itself.
+/// The route a Discord link names, when Umbra can open it itself.
 ///
 /// This takes Discord's web links, `discord://-/...` app links, and the
-/// same paths under `yapfast://` for a caller handing a link to Yapfast.
-/// It deliberately leaves pages Yapfast has no screen for, such as the
+/// same paths under `yapfast://` for a caller handing a link to Umbra.
+/// It deliberately leaves pages Umbra has no screen for, such as the
 /// shop and server templates, for their own handling or the browser.
 pub fn parse(link: &str) -> Option<Route> {
     parse_written(link).map(|(route, _)| route)
@@ -140,7 +140,7 @@ fn from_segments(segments: &[&str]) -> Option<Route> {
         ["invite", code] => invite(code),
         ["gifts", code] => gift(code),
         // Discord's client adds the occurrence of a recurring event as a
-        // third id; Yapfast shows the series.
+        // third id; Umbra shows the series.
         ["events", guild, event, occurrence @ ..]
             if snowflake(guild)
                 && snowflake(event)
@@ -191,7 +191,7 @@ fn gift(code: &str) -> Option<Route> {
 }
 
 /// The guild part of a channel link: a server's snowflake, or `@me` for
-/// a DM. Discord's other pseudo-guilds name screens Yapfast has no
+/// a DM. Discord's other pseudo-guilds name screens Umbra has no
 /// equivalent for.
 fn place(guild: &str) -> bool {
     guild == "@me" || snowflake(guild)
@@ -344,7 +344,7 @@ mod tests {
     #[test]
     fn leaves_other_pages_and_look_alikes_alone() {
         for link in [
-            // Discord pages with no Yapfast screen behind this router.
+            // Discord pages with no Umbra screen behind this router.
             "https://discord.gift/gift",
             "https://discord.com/gifts/not_a_gift_code",
             "https://discord.gift/g-i-f-t",

@@ -2,7 +2,7 @@
 //! voice panel: the voice gateway's ping, the share of this account's
 //! packets lost on the way to Discord's server, and whether the call is
 //! end-to-end encrypted, with its voice privacy code. The call's thread
-//! writes it as heartbeats, RTCP and DAVE's messages come; Yapfast reads it
+//! writes it as heartbeats, RTCP and DAVE's messages come; Umbra reads it
 //! only while it shows it.
 
 use std::{

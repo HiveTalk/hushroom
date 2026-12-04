@@ -1,6 +1,6 @@
 # Development
 
-How to build Yapfast, try it, and test it locally. [Building](building.md)
+How to build Umbra, try it, and test it locally. [Building](building.md)
 covers the toolchain, Cargo features and packaging in depth; the
 [architecture](architecture.md) shows how the code fits together.
 
@@ -41,9 +41,9 @@ sign-in. Normal launch restores your saved session. Use `--data-dir PATH` for
 a separate test session. Passwords and recovery keys are entered in masked
 native fields.
 
-Closing the window leaves Yapfast running in the system tray, with any call,
-where its icon opens it again or quits; without a tray it quits Yapfast
-([the tray](tray.md)). For Yapfast's icon on its window and in the launcher,
+Closing the window leaves Umbra running in the system tray, with any call,
+where its icon opens it again or quits; without a tray it quits Umbra
+([the tray](tray.md)). For Umbra's icon on its window and in the launcher,
 run `scripts/install-desktop-entry` once after a release build
 ([the app icon](packaging.md#the-app-icon)).
 
@@ -53,7 +53,7 @@ display ([seeing the app](building.md#seeing-the-app)).
 
 ## Renderer
 
-Yapfast renders with Skia Software, which uses about half the memory of Skia
+Umbra renders with Skia Software, which uses about half the memory of Skia
 GPU. To use the GPU:
 
 ```sh
@@ -61,14 +61,14 @@ nix develop path:./nix --command cargo run --locked -- --preview --renderer gpu
 ```
 
 Omit `--preview` to sign in or restore your real account. If the GPU cannot
-start, Yapfast restarts itself with Skia Software and explains why
+start, Umbra restarts itself with Skia Software and explains why
 ([renderers](slint-client.md#renderers-and-native-builds)). Renderer
 selection does not change session storage, encryption or the native audio
 backend.
 
 ## Matrix
 
-Real sending requires a verified device and an encrypted room. Verify Yapfast
+Real sending requires a verified device and an encrypted room. Verify Umbra
 in another client and press "Check again", or enter your existing recovery
 key. Join rooms using another Matrix client for now. Messages support Markdown,
 replies, reactions, editing, deletion and encrypted attachments. Messages

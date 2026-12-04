@@ -1,4 +1,4 @@
-/* Cameras through libwebrtc's video capture module, inside Yapfast's libwebrtc
+/* Cameras through libwebrtc's video capture module, inside Umbra's libwebrtc
  * archive: V4L2 on Linux, and DirectShow on Windows. Frames arrive raw from
  * the device (YUY2, MJPEG, NV12 and so on), on the module's own capture
  * thread, and come out as I420 planes in buffers this camera reuses for every

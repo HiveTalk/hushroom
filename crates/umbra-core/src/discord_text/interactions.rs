@@ -16,13 +16,13 @@ const FAILED: &str = "This interaction failed";
 const TOO_FAST: &str = "Slow down! You're clicking too fast.";
 
 /// Why an interaction Discord didn't take failed, as Discord's client says
-/// it: a refusal in its words, anything else in Yapfast's.
+/// it: a refusal in its words, anything else in Umbra's.
 fn refused(error: &anyhow::Error) -> String {
     tracing::debug!("Discord refused an interaction: {error:#}");
     match error.downcast_ref::<umbra_discord::api::Refused>() {
         Some(refused) if refused.rate_limited() => TOO_FAST.to_owned(),
         Some(_) => FAILED.to_owned(),
-        // Not connected, a file not read, or asked too often: Yapfast's.
+        // Not connected, a file not read, or asked too often: Umbra's.
         None => error.to_string(),
     }
 }
@@ -90,7 +90,7 @@ fn interact(
                         let name = path.file_name().unwrap_or_default().to_string_lossy();
                         let _ = events.send(Event::InteractionFailed {
                             nonce,
-                            reason: format!("Yapfast could not read {name}."),
+                            reason: format!("Umbra could not read {name}."),
                         });
                         return;
                     }
@@ -146,7 +146,7 @@ fn run_command(run: CommandRun, discord: Result<&Discord, &str>, events: &Unboun
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
                     let _ = events.send(Event::InteractionFailed {
                         nonce,
-                        reason: format!("Yapfast could not read {name}."),
+                        reason: format!("Umbra could not read {name}."),
                     });
                     return;
                 }
@@ -297,7 +297,7 @@ pub(super) fn live(live: Live, events: &UnboundedSender<Event>) -> Option<Live> 
         Live::InteractionModal(form) => Event::InteractionModal(form),
         Live::InteractionPage(page) => Event::InteractionFailed {
             nonce: page["nonce"].as_str().unwrap_or_default().to_owned(),
-            reason: "This app opens a page Yapfast can't show. Use it in Discord.".into(),
+            reason: "This app opens a page Umbra can't show. Use it in Discord.".into(),
         },
         // Only the newest autocomplete's, which [`autocomplete`] passes on.
         Live::AutocompleteChoices { .. } => return None,

@@ -1,6 +1,6 @@
 > **Stale:** this documents the retired Slint interface. Umbra's UI is now GPUI; see [architecture](architecture.md).
 
-# Yapfast UI
+# Umbra UI
 
 The default presentation follows Discord's desktop client more closely. It is a
 presentation layer over the same Slint component tree, adapter and core: no

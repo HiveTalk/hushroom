@@ -31,7 +31,7 @@ const EMOJI_LIMIT: usize = 256 * 1024;
 const STICKER: u32 = 320;
 const STICKER_PREVIEW: u32 = 160;
 const STICKER_LIMIT: usize = 512 * 1024;
-/// The largest file Yapfast reads for a sticker before it shrinks it.
+/// The largest file Umbra reads for a sticker before it shrinks it.
 const STICKER_FILE: u64 = 10 * 1024 * 1024;
 
 /// Discord's codes for a server out of emoji slots, static or animated, and
@@ -310,7 +310,7 @@ pub(super) fn read_sticker(path: &Path) -> Result<PickedPicture, String> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let unreadable = || format!("Yapfast could not read {name}.");
+    let unreadable = || format!("Umbra could not read {name}.");
     let size = std::fs::metadata(path)
         .ok()
         .filter(std::fs::Metadata::is_file)

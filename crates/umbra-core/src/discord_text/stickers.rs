@@ -42,7 +42,7 @@ pub(super) fn command(
     match command {
         DiscordCommand::StickerPacks => {
             tokio::spawn(async move {
-                // What Yapfast kept shows at once, whether or not it is a
+                // What Umbra kept shows at once, whether or not it is a
                 // day old: Discord is asked only once it is.
                 let mut ask = true;
                 if let Some(kept) = discord.kept_sticker_packs().await {

@@ -1,6 +1,6 @@
 //! Favourite GIFs' thumbnails: an animation encoded as VP9 at a constant
 //! quality, through native/clip.c and the libvpx inside libwebrtc, in a WebM
-//! file of its own. Yapfast plays it as any video, at a fraction of a GIF's size
+//! file of its own. Umbra plays it as any video, at a fraction of a GIF's size
 //! and decoding work: a tenth of a WebP's size, measured on Tenor's GIFs.
 
 use std::ffi::{c_int, c_longlong, c_uchar, c_uint, c_ulong, c_void};

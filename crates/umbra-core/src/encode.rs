@@ -583,7 +583,7 @@ mod tests {
     }
 
     /// H265 on the GPU, where it has an encoder for it: parameter sets and
-    /// an IDR first, a delta, then a forced IDR. Yapfast can't decode H265,
+    /// an IDR first, a delta, then a forced IDR. Umbra can't decode H265,
     /// so this reads the units' types.
     #[test]
     fn encodes_h265_on_the_gpu() {

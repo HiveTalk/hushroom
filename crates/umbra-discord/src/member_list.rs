@@ -15,7 +15,7 @@ use crate::{
     ready::Server,
 };
 
-/// The rows Yapfast asks for, group headings included.
+/// The rows Umbra asks for, group headings included.
 pub const ROWS: usize = 100;
 
 /// One person in the list, ready to show.
@@ -52,7 +52,7 @@ pub struct ListedMember {
     /// Their roles' ids, shared with [`Names`]; empty outside a server.
     pub roles: Arc<[String]>,
     /// When their timeout ends, in Unix milliseconds, while they're timed
-    /// out as far as Yapfast knows.
+    /// out as far as Umbra knows.
     pub timed_out_until: Option<u64>,
     /// Since when they've boosted the server, in Unix milliseconds, while
     /// they do, as Discord's member list marks them.
@@ -132,7 +132,7 @@ pub struct MemberList {
     #[serde(default)]
     synced: bool,
     rows: Vec<Row>,
-    /// Each group's size, which may exceed the rows Yapfast asked for.
+    /// Each group's size, which may exceed the rows Umbra asked for.
     counts: HashMap<String, u64>,
     /// How many people can read the channel.
     count: Option<u64>,
@@ -205,7 +205,7 @@ impl MemberList {
             return false;
         }
         let ops = data["ops"].as_array().map_or(&[][..], Vec::as_slice);
-        // Operations on rows Yapfast doesn't have yet mean nothing.
+        // Operations on rows Umbra doesn't have yet mean nothing.
         self.synced |= ops.iter().any(|op| op["op"] == "SYNC");
         if !self.synced {
             return false;
@@ -265,7 +265,7 @@ impl MemberList {
                 (Some("DELETE"), Some(index), _) if index < self.rows.len() => {
                     self.rows.remove(index);
                 }
-                // INVALIDATE: Discord stops sending these rows, as when Yapfast
+                // INVALIDATE: Discord stops sending these rows, as when Umbra
                 // subscribes to another channel's list. They stay as last
                 // sent, shown when the channel is again, until a sync.
                 _ => {}
@@ -304,7 +304,7 @@ impl MemberList {
         changed
     }
 
-    /// The members in the rows Yapfast has, in Discord's order.
+    /// The members in the rows Umbra has, in Discord's order.
     pub fn members(&self, server: Option<&Server>, names: &Names) -> Vec<ListedMember> {
         let mut members = Vec::new();
         let mut group: Option<(&str, String)> = None;
@@ -613,7 +613,7 @@ mod tests {
                 ("bob".to_owned(), "Online — 2".to_owned())
             ]
         );
-        // Yapfast subscribes to another channel's list: Discord stops sending
+        // Umbra subscribes to another channel's list: Discord stops sending
         // this one, whose rows stay to show it again.
         assert!(list.apply(
             &json!({"guild_id": "10", "id": "everyone", "ops": [{"op": "INVALIDATE", "range": [0, 99]}]}),

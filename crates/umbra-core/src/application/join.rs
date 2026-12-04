@@ -22,7 +22,7 @@ pub struct JoinDialog {
     /// The page with the captcha Discord asked for before joining.
     pub captcha: Option<String>,
     /// The server, joined, asks new members to fill in its form first,
-    /// which Yapfast leaves to Discord's web app at this address.
+    /// which Umbra leaves to Discord's web app at this address.
     pub form: Option<String>,
     pub error: Option<String>,
 }

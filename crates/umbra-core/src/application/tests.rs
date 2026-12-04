@@ -3651,11 +3651,11 @@ fn a_picture_with_an_address_is_copied_to_the_clipboard() {
         [Effect::CopyPicture(picture)] if picture == b"png"
     ));
     app.apply(Event::Copied(Err(
-        "Yapfast couldn't copy this picture. Save it instead.",
+        "Umbra couldn't copy this picture. Save it instead.",
     )));
     assert_eq!(
         app.state.notice.as_deref(),
-        Some("Yapfast couldn't copy this picture. Save it instead.")
+        Some("Umbra couldn't copy this picture. Save it instead.")
     );
 }
 
@@ -4127,7 +4127,7 @@ fn discord_threads_open_once_listed() {
     app.apply(discord_event(snapshot(&[], &[], None)));
     app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
     app.dispatch(Action::SelectRoom("discord:10:21".into()));
-    // A thread this account isn't in isn't listed: Yapfast asks for it.
+    // A thread this account isn't in isn't listed: Umbra asks for it.
     let effects = app.dispatch(Action::Open("discord:10:30".into()));
     assert!(matches!(
         effects.as_slice(),
@@ -5199,7 +5199,7 @@ fn a_profile_card_messages_its_person_in_their_dm() {
     });
     assert_eq!(app.state.drafts["discord:@me:30"], "half written");
 
-    // Nothing goes empty, to oneself, or to someone Yapfast can't message.
+    // Nothing goes empty, to oneself, or to someone Umbra can't message.
     for (user, text) in [("2", "  "), ("1", "hi me"), ("9", "hi")] {
         assert!(app.dispatch(message(user, text)).is_empty(), "{user}");
     }
@@ -5537,7 +5537,7 @@ fn do_not_disturb_shows_a_call_without_notifying() {
 fn links_discord_by_qr_code_and_unlinks_it() {
     use crate::discord_link::Progress;
     use umbra_discord::service::{Snapshot, Status};
-    // Signed in to Matrix, Yapfast links Discord from settings and connects it.
+    // Signed in to Matrix, Umbra links Discord from settings and connects it.
     let mut app = connected();
     assert!(matches!(
         app.dispatch(Action::LinkDiscord).as_slice(),
@@ -6791,7 +6791,7 @@ fn mark_unread_reads_up_to_the_message_before_and_holds_until_the_channel_is_lef
             "107".into()
         ))
     );
-    // Reads stay in Yapfast here, so this does too.
+    // Reads stay in Umbra here, so this does too.
     assert!(matches!(
         app.dispatch(Action::MarkUnread("d:107".into())).as_slice(),
         [Effect::Backend(Command::Discord(DiscordCommand::MarkUnread {
@@ -6832,7 +6832,7 @@ fn a_channel_whose_new_messages_dont_show_reads_once_its_newest_came() {
             .any(|effect| matches!(effect, Effect::Backend(Command::MarkRead { room, .. }) if room == general))
     };
     let mut app = connected();
-    // Discord's newest message is 104, deleted, of a kind Yapfast doesn't
+    // Discord's newest message is 104, deleted, of a kind Umbra doesn't
     // show or hidden as blocked.
     app.apply(unread_channel(true, 103));
     app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
@@ -9066,7 +9066,7 @@ fn leaving_a_discord_server_asks_first_and_is_not_for_its_owner() {
         result: Ok(()),
     });
     assert!(app.state.leave.is_none());
-    // Its GUILD_DELETE takes it out of the list, and Yapfast back to the DMs.
+    // Its GUILD_DELETE takes it out of the list, and Umbra back to the DMs.
     app.apply(discord_event(umbra_discord::service::Snapshot {
         servers: vec![],
         ..umbra_discord::service::Snapshot::clone(app.discord.as_ref().unwrap())
@@ -13533,7 +13533,7 @@ fn a_user_option_takes_a_pasted_mention_and_asks_discord_for_names() {
     assert!(searched(&app.dispatch(Action::SetDraft("Car".into()))));
     app.dispatch(Action::SetDraft("Ca".into()));
     assert!(!searched(&app.dispatch(Action::SetDraft("Car".into()))));
-    // A mention pasted in names someone Yapfast didn't list.
+    // A mention pasted in names someone Umbra didn't list.
     app.dispatch(Action::SetDraft("<@140000000000000099>".into()));
     let command = app.state.command_draft().unwrap();
     assert_eq!(app.state.option_errors(command), [None]);

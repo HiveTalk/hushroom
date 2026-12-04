@@ -1,4 +1,4 @@
-//! The member lists Yapfast shows beside a channel: the one on screen, those
+//! The member lists Umbra shows beside a channel: the one on screen, those
 //! kept for channels shown lately, and the subscriptions that bring them.
 
 use std::{
@@ -42,7 +42,7 @@ pub(super) struct MemberLists {
     on_screen: Option<String>,
     /// The server and channel whose member list is on screen.
     listing: Option<(String, String)>,
-    /// The group DM on screen, whose members Yapfast lists itself.
+    /// The group DM on screen, whose members Umbra lists itself.
     group: Option<String>,
     /// Member lists of channels shown lately, newest last, to show again at
     /// once while Discord sends them afresh.

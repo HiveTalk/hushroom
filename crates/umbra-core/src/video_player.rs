@@ -1,5 +1,5 @@
 //! Plays a video file in the stream worker ([`crate::stream_worker::Job::Play`]),
-//! so FFmpeg reads files people sent outside Yapfast's window, and its memory
+//! so FFmpeg reads files people sent outside Umbra's window, and its memory
 //! goes when playing stops. The file may still be downloading, in any order
 //! ([`crate::playback`]): a read waits for the bytes it needs, and reports
 //! where it waits, so the download can go there.
@@ -7,7 +7,7 @@
 //! Three threads share one [`State`]: the decoder fills queues of pictures
 //! and sound, a few hundred milliseconds ahead; the sound thread plays the
 //! sound on PulseAudio, matched to the clock; and the job's own thread shows
-//! each picture when the clock reaches it, takes Yapfast's controls and reports
+//! each picture when the clock reaches it, takes Umbra's controls and reports
 //! back. The clock is the system's, held while there's nothing to play, as
 //! when the download falls behind.
 
@@ -79,7 +79,7 @@ pub enum Report {
     Finished,
 }
 
-/// What the sound plays at: 48 kHz stereo, as Yapfast's other sound does.
+/// What the sound plays at: 48 kHz stereo, as Umbra's other sound does.
 const RATE: u32 = 48_000;
 const CHANNELS: usize = 2;
 /// How far ahead the decoder fills its queues.
@@ -90,14 +90,14 @@ const SOUND_AHEAD_MS: u64 = 500;
 /// How far sound may stray from the clock before it's skipped or waited for.
 const SOUND_SLACK_MS: u64 = 80;
 
-/// A file Yapfast is still downloading, perhaps out of order: reading reads
-/// only the bytes Yapfast said arrived, and waits for the rest.
+/// A file Umbra is still downloading, perhaps out of order: reading reads
+/// only the bytes Umbra said arrived, and waits for the rest.
 struct Download {
     file: File,
     /// Where the next read starts, as the file's own position is.
     at: u64,
     progress: Arc<Progress>,
-    /// Set when a read should give up: Yapfast stops or moves elsewhere.
+    /// Set when a read should give up: Umbra stops or moves elsewhere.
     interrupt: Arc<AtomicBool>,
 }
 
@@ -141,7 +141,7 @@ impl Ranges {
     }
 }
 
-/// How a download is going, which Yapfast tells the worker.
+/// How a download is going, which Umbra tells the worker.
 #[derive(Default)]
 pub struct Progress {
     state: Mutex<Arrival>,
@@ -394,7 +394,7 @@ impl Shared {
 /// What the job needs besides its file.
 pub struct Playing {
     pub path: std::path::PathBuf,
-    /// The file's size, when Yapfast knows it before it's downloaded.
+    /// The file's size, when Umbra knows it before it's downloaded.
     pub size: Option<u64>,
     /// Pictures are drawn to fit this.
     pub width: u32,
@@ -405,7 +405,7 @@ pub struct Playing {
     pub volume: f32,
 }
 
-/// Plays the video until Yapfast stops it, reporting what it does.
+/// Plays the video until Umbra stops it, reporting what it does.
 pub fn play(
     job: Playing,
     mut writer: Writer,
@@ -479,7 +479,7 @@ pub fn play(
 }
 
 /// The job's own thread: shows pictures as the clock reaches them and takes
-/// Yapfast's controls, until it stops.
+/// Umbra's controls, until it stops.
 fn show(
     shared: &Shared,
     writer: &mut Writer,
@@ -568,7 +568,7 @@ fn show(
     Ok(())
 }
 
-/// Applies one of Yapfast's controls.
+/// Applies one of Umbra's controls.
 fn take(shared: &Shared, progress: &Progress, control: Control) {
     let mut state = shared.lock();
     match control {
@@ -637,7 +637,7 @@ fn decode_with_path(
     let Some(mut video) = opened else {
         let mut state = shared.lock();
         if !state.stop {
-            state.failed = Some("Yapfast can't play this video.".into());
+            state.failed = Some("Umbra can't play this video.".into());
         }
         return;
     };
@@ -1242,7 +1242,7 @@ mod tests {
     fn reading_waits_for_the_download() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("video");
-        // Bytes in the file count once Yapfast says they arrived: until
+        // Bytes in the file count once Umbra says they arrived: until
         // then, they may be a hole the download hasn't filled.
         std::fs::write(&path, b"abcdef").unwrap();
         let progress = Arc::new(Progress::new(None));

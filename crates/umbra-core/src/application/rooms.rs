@@ -181,7 +181,7 @@ impl AppState {
     }
 
     /// What someone's menu offers, by Discord user id or Matrix ID: their
-    /// profile when Yapfast knows them, a DM, Discord friendship and
+    /// profile when Umbra knows them, a DM, Discord friendship and
     /// blocking, never for this account; in their DM, what the DM's menu
     /// offers.
     pub fn person_choices(&self, user: &str) -> Vec<MenuChoice> {
@@ -231,7 +231,7 @@ impl AppState {
         choices
     }
 
-    /// Whether Yapfast can open a DM with someone: one that's listed, or a new
+    /// Whether Umbra can open a DM with someone: one that's listed, or a new
     /// one with a Discord friend, a member of the open Discord server's
     /// channel, or a Matrix user.
     pub(super) fn can_message(&self, user: &str) -> bool {
@@ -365,7 +365,7 @@ impl AppState {
             }
             choices.push(MenuChoice::LeaveGroup);
         }
-        // A thread's notifications are its own, which Yapfast doesn't change yet.
+        // A thread's notifications are its own, which Umbra doesn't change yet.
         if room.network == Network::Discord
             && !room.direct
             && !room.voice
@@ -626,7 +626,7 @@ impl Application {
     /// Opens a Discord thread that isn't listed, as a message's link to it
     /// or a notification from it does, in place of the open room or
     /// `beside` it: Discord tells a user account only of the threads it's
-    /// in, so Yapfast asks for it, and opens it once it lists.
+    /// in, so Umbra asks for it, and opens it once it lists.
     pub(super) fn open_thread(&mut self, id: String, beside: bool) -> Vec<Effect> {
         let in_server = discord::parse_room(&id).is_some_and(|(guild, _)| {
             guild != discord::DM_GUILD
@@ -1098,7 +1098,7 @@ impl Application {
             effects.extend(self.mark_discord_read());
         } else if locked {
             // Discord would refuse its messages, and refusals count against
-            // the account, so Yapfast doesn't ask.
+            // the account, so Umbra doesn't ask.
             self.state.room_ready = true;
             self.state.notice =
                 Some("Your roles on this Discord server don't let you read this channel.".into());

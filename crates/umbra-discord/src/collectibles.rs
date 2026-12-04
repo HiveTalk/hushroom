@@ -1,4 +1,4 @@
-//! What a person equips from Discord's shop, as it reaches Yapfast on user
+//! What a person equips from Discord's shop, as it reaches Umbra on user
 //! objects: an avatar decoration, drawn around their avatar, and a nameplate,
 //! drawn behind their row in a member list and on their account card. Both
 //! are pictures on the CDN's media path, named by the SKU they were sold as.
@@ -33,13 +33,13 @@ const PALETTES: [(&str, [u32; 2]); 12] = [
 pub struct Plate {
     /// The SKU it was sold as, which names its pictures.
     pub sku: u64,
-    /// Its palette, as an index into [`PALETTES`]; none for one Yapfast
+    /// Its palette, as an index into [`PALETTES`]; none for one Umbra
     /// doesn't know, whose plate shows its picture without the colour.
     palette: Option<u8>,
 }
 
 impl Plate {
-    /// Reads `collectibles.nameplate`, when it has a SKU. A palette Yapfast
+    /// Reads `collectibles.nameplate`, when it has a SKU. A palette Umbra
     /// doesn't know, such as a custom one, leaves the plate without a colour.
     pub fn parse(nameplate: &Value) -> Option<Self> {
         let sku = nameplate["sku_id"].as_str()?.parse().ok()?;
@@ -128,7 +128,7 @@ pub struct Nameplate {
     /// end, behind the name.
     pub picture: Arc<str>,
     /// The RGB colours its gradient takes from its palette, on a dark theme
-    /// and on a light one; none for a palette Yapfast doesn't know, which
+    /// and on a light one; none for a palette Umbra doesn't know, which
     /// leaves the picture bare.
     pub colors: Option<[u32; 2]>,
 }

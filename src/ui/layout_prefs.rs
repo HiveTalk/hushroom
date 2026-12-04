@@ -183,7 +183,7 @@ impl RadiusChoice {
     }
 }
 
-/// Complete Yapfast client configuration persisted in `<root>/layout.json`.
+/// Complete Umbra client configuration persisted in `<root>/layout.json`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {

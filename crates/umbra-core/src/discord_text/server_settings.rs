@@ -353,7 +353,7 @@ fn discord_method(method: MfaMethod) -> mfa::Method {
     }
 }
 
-/// A method of a prompt's as Yapfast names it.
+/// A method of a prompt's as Umbra names it.
 pub(super) fn method(method: mfa::Method) -> MfaMethod {
     match method {
         mfa::Method::Webauthn => MfaMethod::Passkey,
@@ -372,7 +372,7 @@ fn server_profile(profile: DiscordProfile) -> ServerProfile {
     }
 }
 
-/// A server's settings as Yapfast shows them.
+/// A server's settings as Umbra shows them.
 pub(super) fn guild_settings(settings: DiscordSettings) -> GuildSettings {
     GuildSettings {
         system_channel: settings.system_channel,

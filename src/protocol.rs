@@ -1,6 +1,6 @@
-//! Opening Discord's own protocol links in Yapfast: a current-user
+//! Opening Discord's own protocol links in Umbra: a current-user
 //! protocol registration on Windows, and the person's default
-//! applications on Linux. Yapfast's own `yapfast:` scheme is registered by
+//! applications on Linux. Umbra's own `yapfast:` scheme is registered by
 //! its installer or desktop entry; this claims `discord:` only when
 //! Settings says to, and gives the previous handler back when turned off.
 
@@ -9,17 +9,17 @@ use std::path::Path;
 /// Whether this platform can claim Discord's protocol links.
 pub const SUPPORTED: bool = cfg!(any(windows, target_os = "linux"));
 
-/// Whether Discord protocol links open in this Yapfast.
+/// Whether Discord protocol links open in this Umbra.
 pub fn discord_enabled(root: &Path) -> bool {
     platform::enabled(root)
 }
 
-/// Claims Discord protocol links for this Yapfast, or gives them back.
+/// Claims Discord protocol links for this Umbra, or gives them back.
 pub fn set_discord_enabled(root: &Path, enabled: bool) -> std::io::Result<()> {
     platform::set(root, enabled)
 }
 
-/// Points a claimed registration at this Yapfast after its folder moved
+/// Points a claimed registration at this Umbra after its folder moved
 /// or an update replaced it. A handler someone else chose since is left.
 pub fn refresh(root: &Path) {
     if let Err(error) = platform::refresh(root) {
@@ -27,7 +27,7 @@ pub fn refresh(root: &Path) {
     }
 }
 
-/// This Yapfast as a command: itself, its data folder when it isn't the
+/// This Umbra as a command: itself, its data folder when it isn't the
 /// usual one, then the link the desktop hands it.
 #[cfg(windows)]
 fn command(root: &Path) -> std::io::Result<Vec<String>> {
@@ -49,7 +49,7 @@ use linux as platform;
 use none as platform;
 #[cfg(windows)]
 use windows as platform;
-// src/notify.rs registers Yapfast's toasts with it.
+// src/notify.rs registers Umbra's toasts with it.
 #[cfg(windows)]
 pub(crate) use windows::set_string;
 
@@ -346,9 +346,9 @@ mod windows {
 #[cfg(target_os = "linux")]
 mod linux {
     //! The person's own `mimeapps.list` is the setting: it's on while its
-    //! default applications name Yapfast first for `discord:`. Yapfast's
+    //! default applications name Umbra first for `discord:`. Umbra's
     //! desktop entry declares only `yapfast:`, so without a Discord app
-    //! installed the desktop doesn't fall back to Yapfast for Discord's
+    //! installed the desktop doesn't fall back to Umbra for Discord's
     //! links; gio and xdg-open follow a default all the same.
 
     use std::{
@@ -358,12 +358,12 @@ mod linux {
 
     use crate::desktop_entry;
 
-    /// What the switch claims: Discord's links, and Yapfast's own, which
+    /// What the switch claims: Discord's links, and Umbra's own, which
     /// another app may have been chosen for.
     const SCHEMES: [&str; 2] = ["x-scheme-handler/discord", "x-scheme-handler/umbra"];
     const DEFAULTS: &str = "[Default Applications]";
     /// In the data folder: each scheme's line in `mimeapps.list` before
-    /// Yapfast claimed it, as it was, or nothing when there was none.
+    /// Umbra claimed it, as it was, or nothing when there was none.
     const PREVIOUS: &str = "discord-protocol-previous";
 
     fn desktop() -> String {
@@ -379,7 +379,7 @@ mod linux {
         if enabled {
             desktop_entry::install();
             if !desktop_exists() {
-                return Err(io::Error::other("Yapfast's desktop entry isn't installed"));
+                return Err(io::Error::other("Umbra's desktop entry isn't installed"));
             }
         }
         apply(&list, &root.join(PREVIOUS), enabled)
@@ -387,7 +387,7 @@ mod linux {
 
     pub fn refresh(_: &Path) -> io::Result<()> {
         // A package or the AppImage entry itself names the current
-        // Yapfast; the default names only that entry.
+        // Umbra; the default names only that entry.
         Ok(())
     }
 
@@ -397,7 +397,7 @@ mod linux {
     }
 
     /// Claims the schemes in `list`, keeping their lines in `previous`, or
-    /// puts those lines back where Yapfast still has them.
+    /// puts those lines back where Umbra still has them.
     fn apply(list: &Path, previous: &Path, enabled: bool) -> io::Result<()> {
         let current = match std::fs::read_to_string(list) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
@@ -405,7 +405,7 @@ mod linux {
         };
         let mut text = current.clone();
         if enabled {
-            // Kept from the first claim on: a line naming Yapfast is no
+            // Kept from the first claim on: a line naming Umbra is no
             // one else's to give back.
             if !previous.exists() {
                 let lines = SCHEMES.map(|scheme| {
@@ -442,7 +442,7 @@ mod linux {
         Ok(())
     }
 
-    /// Whether a default line names Yapfast first.
+    /// Whether a default line names Umbra first.
     fn names_yapfast(line: &str) -> bool {
         line.split_once('=')
             .and_then(|(_, value)| value.split(';').next())

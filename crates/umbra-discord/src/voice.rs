@@ -1,4 +1,4 @@
-//! Discord voice: a call over Yapfast's own voice connection
+//! Discord voice: a call over Umbra's own voice connection
 //! (`call_connection.rs`), with DAVE, using the voice server the gateway
 //! assigned. Cameras go both ways in the same connection
 //! (`call_video.rs`).
@@ -276,7 +276,7 @@ pub struct Input {
     dropped: Arc<AtomicU64>,
 }
 
-/// Where Yapfast writes the processed microphone, as mono f32 at 48 kHz.
+/// Where Umbra writes the processed microphone, as mono f32 at 48 kHz.
 #[derive(Clone)]
 pub struct Microphone {
     buffer: Arc<Mutex<VecDeque<f32>>>,
@@ -286,7 +286,7 @@ pub struct Microphone {
 
 /// At most this much microphone audio waits to be sent; older audio is dropped
 /// so a stall never turns into lasting delay. It leaves room for the 100 ms
-/// Yapfast sends from just before its voice gate opens.
+/// Umbra sends from just before its voice gate opens.
 const MICROPHONE_BACKLOG: usize = SAMPLE_RATE as usize / 4;
 
 impl Microphone {

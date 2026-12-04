@@ -1,4 +1,4 @@
-/* Favourite GIFs' thumbnails as VP9, through the libvpx inside Yapfast's
+/* Favourite GIFs' thumbnails as VP9, through the libvpx inside Umbra's
  * libwebrtc archive: a file encoder at a constant quality, unlike vp8.c's
  * realtime one. Rust wraps the frames in WebM. */
 #include <stdlib.h>

@@ -1,4 +1,4 @@
-//! Discord servers, channels and DMs in Yapfast's lists. They appear as servers,
+//! Discord servers, channels and DMs in Umbra's lists. They appear as servers,
 //! channels and DMs with ids that can't collide with Matrix ones, so the
 //! rail, channel list, DM list, timeline, voice dock and the one-call rule
 //! cover them. A DM's id takes `@me` for its server, as in Discord's links.
@@ -121,7 +121,7 @@ const LAST_WAIT: Duration = Duration::from_secs(5 * 60);
 pub const DM_GUILD: &str = "@me";
 
 /// A picture decoded from what was downloaded from `url`. When it's an
-/// animation and Yapfast keeps the file on disk, its frames read from there
+/// animation and Umbra keeps the file on disk, its frames read from there
 /// rather than from a copy in memory.
 #[cfg(feature = "discord")]
 pub(crate) fn read_kept(url: &str, mut picture: chat::Picture) -> chat::Picture {
@@ -145,7 +145,7 @@ pub fn room_id(guild: &str, channel: &str) -> String {
     format!("{PREFIX}{guild}:{channel}")
 }
 
-/// The sender of a Discord user's messages in Yapfast's timeline.
+/// The sender of a Discord user's messages in Umbra's timeline.
 pub fn sender_id(user: &str) -> String {
     format!("{PREFIX}{user}")
 }
@@ -164,13 +164,13 @@ pub fn parse_room(id: &str) -> Option<(&str, &str)> {
 #[cfg(feature = "discord")]
 pub use umbra_discord::link::Route as DiscordRoute;
 
-/// The Discord route a link names, when Yapfast can open it itself.
+/// The Discord route a link names, when Umbra can open it itself.
 #[cfg(feature = "discord")]
 pub fn discord_route(link: &str) -> Option<DiscordRoute> {
     umbra_discord::link::parse(link)
 }
 
-/// A link Yapfast can open itself, written as one word, as
+/// A link Umbra can open itself, written as one word, as
 /// [`umbra_discord::link::parse_written`] writes it.
 #[cfg(feature = "discord")]
 pub fn discord_link(link: &str) -> Option<String> {
@@ -233,7 +233,7 @@ fn in_voice(snapshot: &Snapshot, channel: &str) -> Vec<VoicePerson> {
 }
 
 #[cfg(feature = "discord")]
-/// A server tag as Yapfast's chat shows it.
+/// A server tag as Umbra's chat shows it.
 pub fn server_tag(tag: Option<umbra_discord::message::Tag>) -> Option<chat::ServerTag> {
     let tag = tag?;
     Some(chat::ServerTag {
@@ -244,7 +244,7 @@ pub fn server_tag(tag: Option<umbra_discord::message::Tag>) -> Option<chat::Serv
 }
 
 #[cfg(feature = "discord")]
-/// Discord's presence as Yapfast's chat names it.
+/// Discord's presence as Umbra's chat names it.
 pub fn presence(presence: umbra_discord::member_list::Presence) -> chat::Presence {
     use umbra_discord::member_list::Presence as Discord;
     match presence {
@@ -1300,7 +1300,7 @@ impl Drop for Turn {
 /// When pictures may next be downloaded, shared by every download. Each
 /// failure that may pass doubles the wait, from [`FIRST_WAIT`] to
 /// [`LAST_WAIT`], and a download that works ends it, so a CDN in trouble
-/// hears from Yapfast rarely rather than once per picture.
+/// hears from Umbra rarely rather than once per picture.
 #[cfg(feature = "discord")]
 #[derive(Debug, Default)]
 struct Backoff {

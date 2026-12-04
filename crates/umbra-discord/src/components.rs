@@ -101,7 +101,7 @@ pub enum Row {
         #[serde(default)]
         max_values: u64,
     },
-    /// Components of a kind Yapfast can't show, one or more.
+    /// Components of a kind Umbra can't show, one or more.
     Unknown,
 }
 
@@ -201,7 +201,7 @@ impl Parsed {
             .unwrap_or_default()
     }
 
-    /// Adds `component`'s row to `rows`, unless Yapfast can't show it.
+    /// Adds `component`'s row to `rows`, unless Umbra can't show it.
     fn row(&mut self, component: &Value, spoiler: bool, rows: &mut Vec<Row>) {
         let row = match component["type"].as_u64().unwrap_or_default() {
             TEXT_DISPLAY => text(component).map(|text| Row::Text { text, beside: None }),
@@ -282,7 +282,7 @@ impl Parsed {
                 }
             }
             // Content inventory entries, checkpoint cards and kinds newer
-            // than Yapfast, told of once for a run of them.
+            // than Umbra, told of once for a run of them.
             _ => (rows.last() != Some(&Row::Unknown)).then_some(Row::Unknown),
         };
         rows.extend(row);
@@ -538,7 +538,7 @@ mod tests {
         assert_eq!(buttons[1].custom_id.as_deref(), Some("yes"));
         assert_eq!(buttons[2].style, Style::Premium);
         assert_eq!(buttons[2].sku_id.as_deref(), Some("1"));
-        // Two kinds Yapfast doesn't know are told of once.
+        // Two kinds Umbra doesn't know are told of once.
         assert_eq!(
             below.rows,
             [

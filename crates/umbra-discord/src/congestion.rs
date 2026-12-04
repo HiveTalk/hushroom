@@ -1,6 +1,6 @@
 //! How fast a Go Live stream sends: a sender-side controller that keeps the
 //! uplink's queue short. Discord's client runs libwebrtc's delay-based
-//! control on transport-wide feedback; Yapfast reads the round trip and the
+//! control on transport-wide feedback; Umbra reads the round trip and the
 //! loss from the receiver reports Discord's stream server sends about the
 //! video, which a queue at the sender's router lengthens too.
 //!

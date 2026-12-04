@@ -7,7 +7,7 @@ use aes_gcm::{Aes256Gcm, KeyInit, aead::AeadInPlace};
 use anyhow::{Result, anyhow, bail};
 use chacha20poly1305::XChaCha20Poly1305;
 
-/// The payload types Yapfast offers Discord, as Discord's clients number them.
+/// The payload types Umbra offers Discord, as Discord's clients number them.
 pub const OPUS: u8 = 120;
 pub const H264: u8 = 101;
 pub const H264_RTX: u8 = 102;
@@ -18,7 +18,7 @@ pub const H265_RTX: u8 = 104;
 pub const AV1: u8 = 107;
 pub const AV1_RTX: u8 = 108;
 
-/// The video codecs Yapfast sends or receives.
+/// The video codecs Umbra sends or receives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Codec {
     Vp8,
@@ -81,8 +81,8 @@ pub const STREAM_RID: &str = "100";
 /// which isn't the numbering in Discord's WebRTC SDP: there id 5 is playout
 /// delay, here it's the transport-wide sequence number, and a packet with a
 /// malformed one is dropped. Discord's own clients also send a playout
-/// delay of 0/0 as id 6; from Yapfast, Discord's iOS app shows that stream
-/// black, so Yapfast leaves it out.
+/// delay of 0/0 as id 6; from Umbra, Discord's iOS app shows that stream
+/// black, so Umbra leaves it out.
 const TRANSPORT_SEQUENCE: u8 = 5;
 const CONTENT_TYPE: u8 = 7;
 const RID: u8 = 11;
@@ -1021,7 +1021,7 @@ pub struct Transport {
 const TAG: usize = 16;
 
 impl Transport {
-    /// The modes Yapfast asks for, best first.
+    /// The modes Umbra asks for, best first.
     pub const MODES: [&str; 2] = ["aead_aes256_gcm_rtpsize", "aead_xchacha20_poly1305_rtpsize"];
 
     pub fn new(mode: &str, key: &[u8]) -> Result<Self> {
@@ -1034,7 +1034,7 @@ impl Transport {
                 XChaCha20Poly1305::new_from_slice(key)
                     .map_err(|_| anyhow!("the stream key isn't 32 bytes"))?,
             ),
-            _ => bail!("Discord chose an encryption mode Yapfast doesn't know: {mode}"),
+            _ => bail!("Discord chose an encryption mode Umbra doesn't know: {mode}"),
         };
         Ok(Self {
             cipher,
@@ -2019,7 +2019,7 @@ mod tests {
         assert_eq!(turned(0xbede, &[]), None);
         // A value running past the block is no orientation, not a panic.
         assert_eq!(turned(0xbede, &[0x5f, 0]), None);
-        // Yapfast's own packets carry none.
+        // Umbra's own packets carry none.
         let mut packetizer = Packetizer::new(5, Codec::H264);
         let own = packetizer.packets(&[0, 0, 0, 1, 0x65, 1, 2], 0, true);
         assert_eq!(parse(&own[0]).unwrap().orientation, None);

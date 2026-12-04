@@ -57,7 +57,7 @@ struct Mapping {
 
 impl Mapping {
     fn open(file: &File) -> Result<Self> {
-        // SAFETY: only Yapfast's own processes open the file, and they touch the
+        // SAFETY: only Umbra's own processes open the file, and they touch the
         // slots through the triple buffer, never the same slot at once.
         let map = unsafe { MmapMut::map_mut(file) }.context("could not map the video frames")?;
         ensure!(map.len() >= HEADER, "the video frames file is too short");

@@ -36,7 +36,7 @@ const CHAT_BAR: &str = "slash_ui";
 /// The application command option type of a file.
 const ATTACHMENT: u64 = 11;
 
-/// A use of a bot's control or form, as Yapfast sends it.
+/// A use of a bot's control or form, as Umbra sends it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Interaction {
     /// A button clicked or options picked in a select menu under a message.

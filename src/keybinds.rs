@@ -2,7 +2,7 @@
 //! such as push to talk or toggling mute. One [`Watcher`] watches them all:
 //! through the GlobalShortcuts portal on Wayland, XInput 2's raw key events on
 //! X11, and low-level keyboard and mouse hooks on Windows. Where none of these
-//! works, they work while Yapfast's window has the focus, and settings say so.
+//! works, they work while Umbra's window has the focus, and settings say so.
 //!
 //! Holding keybinds (push to talk, push to mute) set
 //! [`umbra_core::push_to_talk`]'s atomics from the thread that hears the
@@ -67,7 +67,7 @@ pub struct Key {
     /// As settings show it, such as "V" or "Right Ctrl".
     pub name: String,
     /// Its XKB keysym name, such as "v" or "Control_R", from which the
-    /// GlobalShortcuts portal gets the shortcut Yapfast would like.
+    /// GlobalShortcuts portal gets the shortcut Umbra would like.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger: Option<String>,
 }
@@ -747,12 +747,12 @@ pub enum Reach {
     /// Asking the desktop for them.
     #[default]
     Asking,
-    /// In every app, as Yapfast hears every key.
+    /// In every app, as Umbra hears every key.
     Everywhere,
     /// In every app, as the desktop runs them: it may give them other keys,
     /// or none until it's asked to allow them; see [`Status::given`].
     Desktop,
-    /// Only while Yapfast's window has the focus, for this reason, which
+    /// Only while Umbra's window has the focus, for this reason, which
     /// the note goes on from.
     Focused(&'static str),
 }
@@ -771,7 +771,7 @@ impl Status {
     pub fn talk_note(&self) -> String {
         match &self.reach {
             Reach::Asking => {
-                "Asking your desktop to let Yapfast use the key in every app...".into()
+                "Asking your desktop to let Umbra use the key in every app...".into()
             }
             Reach::Everywhere => "Hold the key in any app to talk.".into(),
             Reach::Desktop => match self.given.get(TALK_SHORTCUT) {
@@ -781,7 +781,7 @@ impl Status {
                 _ => "Your desktop hasn't allowed this shortcut yet. Approve it in your system's global shortcuts settings.".into(),
             },
             Reach::Focused(why) => format!(
-                "{why}, so push to talk works only while Yapfast's window is in front."
+                "{why}, so push to talk works only while Umbra's window is in front."
             ),
         }
     }
@@ -790,12 +790,12 @@ impl Status {
     pub fn page_note(&self) -> String {
         match &self.reach {
             Reach::Asking => {
-                "Asking your desktop to let Yapfast use these keybinds in every app...".into()
+                "Asking your desktop to let Umbra use these keybinds in every app...".into()
             }
             Reach::Everywhere => "Keybinds work in any app.".into(),
             Reach::Desktop => "Your desktop runs these keybinds in every app: it may ask you to allow each, or give one other keys. Change them in your system's global shortcuts settings.".into(),
             Reach::Focused(why) => {
-                format!("{why}, so keybinds work only while Yapfast's window is in front.")
+                format!("{why}, so keybinds work only while Umbra's window is in front.")
             }
         }
     }
@@ -947,7 +947,7 @@ impl Watcher {
         {
             let _ = (runtime, sink);
             report(Status {
-                reach: Reach::Focused("Yapfast can't watch keys in other apps on this system yet"),
+                reach: Reach::Focused("Umbra can't watch keys in other apps on this system yet"),
                 given: HashMap::new(),
             });
         }
@@ -1023,7 +1023,7 @@ mod linux {
     }
 
     /// A shortcut to bind through the portal: its id, what settings call
-    /// it, and the keys Yapfast would like for it.
+    /// it, and the keys Umbra would like for it.
     pub(super) struct Wanted {
         pub id: String,
         pub description: &'static str,
@@ -1064,7 +1064,7 @@ mod linux {
                             );
                             report(Status {
                                 reach: Reach::Focused(
-                                    "Your desktop doesn't offer Yapfast global shortcuts",
+                                    "Your desktop doesn't offer Umbra global shortcuts",
                                 ),
                                 given: HashMap::new(),
                             });
@@ -1083,7 +1083,7 @@ mod linux {
                 Err(error) => {
                     tracing::info!(error = format!("{error:#}"), "no global keybinds on X11");
                     report(Status {
-                        reach: Reach::Focused("Yapfast couldn't watch keys in other apps"),
+                        reach: Reach::Focused("Umbra couldn't watch keys in other apps"),
                         given: HashMap::new(),
                     });
                     None
@@ -1106,7 +1106,7 @@ mod linux {
         report: &Report,
     ) -> Result<()> {
         let connection = Connection::session().await?;
-        // Names Yapfast to the portal, which outside a sandbox can't tell
+        // Names Umbra to the portal, which outside a sandbox can't tell
         // the app otherwise; older portals don't have it.
         let _ = connection
             .call_method(
@@ -1327,7 +1327,7 @@ mod linux {
                             Err(error) => {
                                 tracing::warn!(%error, "lost the X server's keys");
                                 report(Status {
-                                    reach: Reach::Focused("Yapfast lost the X server's keys"),
+                                    reach: Reach::Focused("Umbra lost the X server's keys"),
                                     given: HashMap::new(),
                                 });
                                 break;
@@ -1786,7 +1786,7 @@ mod windows {
                     tracing::warn!("Windows didn't install the keybind hooks");
                     report(Status {
                         reach: Reach::Focused(
-                            "Windows didn't let Yapfast watch keys in other apps",
+                            "Windows didn't let Umbra watch keys in other apps",
                         ),
                         given: HashMap::new(),
                     });
@@ -2647,11 +2647,11 @@ mod tests {
             status.given_note("keybind-2").as_deref(),
             Some("Your desktop hasn't allowed it yet.")
         );
-        status.reach = Reach::Focused("Your desktop doesn't offer Yapfast global shortcuts");
+        status.reach = Reach::Focused("Your desktop doesn't offer Umbra global shortcuts");
         assert_eq!(status.given_note("keybind-2"), None);
         assert_eq!(
             status.page_note(),
-            "Your desktop doesn't offer Yapfast global shortcuts, so keybinds work only while Yapfast's window is in front."
+            "Your desktop doesn't offer Umbra global shortcuts, so keybinds work only while Umbra's window is in front."
         );
     }
 }

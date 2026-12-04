@@ -1,4 +1,4 @@
-//! Camera video in Matrix calls, over LiveKit. Yapfast publishes its camera as a
+//! Camera video in Matrix calls, over LiveKit. Umbra publishes its camera as a
 //! simulcast video track, and shows each remote camera through a feed made
 //! at its tile's size. A camera whose tile is out of sight is paused at the
 //! server, so nothing arrives to decode.

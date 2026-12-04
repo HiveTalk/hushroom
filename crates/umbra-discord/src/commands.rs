@@ -309,7 +309,7 @@ pub struct Place<'a> {
 
 impl CommandIndex {
     /// An index as `GET .../application-command-index` gives it, with
-    /// `user_installed` for `/users/@me`'s. A command or app Yapfast can't
+    /// `user_installed` for `/users/@me`'s. A command or app Umbra can't
     /// read is left out.
     pub fn parse(value: &Value, user_installed: bool) -> Self {
         let each = |key: &str| value[key].as_array().into_iter().flatten();

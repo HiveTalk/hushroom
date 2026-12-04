@@ -357,7 +357,7 @@ impl Application {
     }
 
     /// Whether a member of the Discord server a place names is timed out
-    /// now, as far as Yapfast knows.
+    /// now, as far as Umbra knows.
     #[cfg(feature = "discord")]
     fn timed_out(&self, place: &str, user: &str) -> bool {
         let Some((server, _, _)) = self.discord_place(place) else {

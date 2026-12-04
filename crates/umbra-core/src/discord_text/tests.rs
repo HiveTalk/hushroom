@@ -158,7 +158,7 @@ fn ids(open: &OpenChannel) -> Vec<u64> {
     open.shown.messages.keys().copied().collect()
 }
 
-/// A page as Discord sends it, when Yapfast shows every message on it.
+/// A page as Discord sends it, when Umbra shows every message on it.
 fn shown(messages: Vec<Message>) -> Page {
     Page {
         oldest: messages.first().map(Message::order),
@@ -214,7 +214,7 @@ fn the_latest_page_fits_what_was_kept() {
 #[test]
 fn messages_yapfast_does_not_show_still_fill_a_page() {
     let mut open = OpenChannel::new("discord:10:11").unwrap();
-    // Discord sent fifty, the oldest a boost that Yapfast doesn't show.
+    // Discord sent fifty, the oldest a boost that Umbra doesn't show.
     let boosted = |messages| Page {
         messages,
         oldest: Some(1050),
@@ -1870,7 +1870,7 @@ async fn a_server_channels_pins_and_search_show_its_members() {
             .is_some_and(|avatar| avatar.contains("/avatars/1400000000000000002/"))
     );
 
-    // Filters name people and channels, which Yapfast finds by id.
+    // Filters name people and channels, which Umbra finds by id.
     let (total, hits) =
         found(run(Some(search("welcome from:bob in:#general has:link"))).await).unwrap();
     assert_eq!(total, 1, "Bob's welcome carries a link");

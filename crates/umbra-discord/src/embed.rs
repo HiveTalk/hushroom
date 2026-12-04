@@ -88,7 +88,7 @@ fn picture(value: &Value, shown: Shown, thumbnail: bool) -> Option<Attachment> {
 }
 
 /// A GIF link's picture, which plays from the GIF's video. Tenor, Giphy
-/// and others send GIFs as MP4s, which Yapfast shows as GIFs, as Discord does:
+/// and others send GIFs as MP4s, which Umbra shows as GIFs, as Discord does:
 /// the media proxy serves them whole. The picture, a still, stands in when
 /// the video can't play. The file is the video, by its own name. Without a
 /// video the proxy has, the picture plays, if it moves.
@@ -177,7 +177,7 @@ pub fn parse(embeds: &Value) -> Parsed {
             continue;
         }
         let index = parsed.embeds.len();
-        // A video file the media proxy has plays in Yapfast, whatever the
+        // A video file the media proxy has plays in Umbra, whatever the
         // embed's kind: vxtwitter's posts come as rich cards with one. Other
         // videos, such as YouTube's, open in the browser.
         let playable = embed["video"]["proxy_url"].as_str();

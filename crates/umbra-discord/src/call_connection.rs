@@ -1,5 +1,5 @@
 //! A call's media connection: this account's microphone out as Opus, and
-//! everyone else's in, decoded per speaker for Yapfast to mix; and cameras
+//! everyone else's in, decoded per speaker for Umbra to mix; and cameras
 //! both ways (`call_video.rs`). It runs on a thread of its own with a small
 //! runtime, as a Go Live stream does, over the same voice connection
 //! (`voice_connection.rs`).
@@ -31,7 +31,7 @@ use crate::{
 };
 
 /// The microphone's bit rate and mode: stereo at 128 kbit/s in Opus's music
-/// mode, as songbird sent it when it ran calls, and as Yapfast's voice
+/// mode, as songbird sent it when it ran calls, and as Umbra's voice
 /// processing was tuned with.
 const BITRATE: i32 = 128_000;
 /// 20 ms of Opus silence, which Discord's clients send five of when they
@@ -93,7 +93,7 @@ const LATE_STEPS: usize = 128;
 /// this many, 5 s of them.
 const SHORT_LOGGED: u32 = 250;
 
-/// What the microphone sends: written by Yapfast, read every 20 ms.
+/// What the microphone sends: written by Umbra, read every 20 ms.
 pub(crate) struct Sending {
     pub buffer: Arc<Mutex<VecDeque<f32>>>,
     pub playing: Arc<AtomicBool>,
@@ -324,7 +324,7 @@ struct Media {
     /// This account's camera, while it films, and everyone else's.
     filming: Option<call_video::Sending>,
     watching: Receiving,
-    /// How the connection is doing, for Yapfast to show, and what Discord's
+    /// How the connection is doing, for Umbra to show, and what Discord's
     /// last receiver reports said about this account's packets.
     stats: Arc<CallStats>,
     reported: Reported,
@@ -490,7 +490,7 @@ impl Media {
         let mut heartbeat = tokio::time::interval_at(Instant::now() + interval, interval);
         let mut ticks = tokio::time::interval(Duration::from_millis(20));
         // Windows wakes timers on its 15.6 ms clock unless the process asks
-        // for a finer one, as Yapfast does during calls, so a 20 ms tick
+        // for a finer one, as Umbra does during calls, so a 20 ms tick
         // can come at 31 ms. Catching up on the ticks missed keeps 50 frames a
         // second each way; delaying them sent and played two thirds of that.
         ticks.set_missed_tick_behavior(MissedTickBehavior::Burst);
@@ -637,7 +637,7 @@ impl Media {
     }
 
     /// Learns whose audio each SSRC carries from their speaking messages
-    /// and their video ones. Someone already talking when Yapfast joins may
+    /// and their video ones. Someone already talking when Umbra joins may
     /// send no speaking message again; their video message, sent for
     /// everyone in the call, names their audio too.
     fn learn(&mut self, op: u64, data: &Value) {
@@ -1388,7 +1388,7 @@ mod tests {
         let (frames, _) = channel::sync_channel(1);
         let mut media = Media::new(frames, Arc::default()).unwrap();
         media.learn(5, &json!({"user_id": "7", "ssrc": 100, "speaking": 1}));
-        // Already talking when Yapfast joined: only op 12 names their audio.
+        // Already talking when Umbra joined: only op 12 names their audio.
         media.learn(
             12,
             &json!({"user_id": "8", "audio_ssrc": 200, "video_ssrc": 0, "streams": []}),

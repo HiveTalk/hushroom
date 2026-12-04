@@ -31,7 +31,7 @@ use umbra_core::application::Action;
 use super::{store::UmbraStore, theme::UmbraPalette};
 use crate::keybinds::{self, Key};
 
-/// Root desktop window composing Yapfast's integrated title chrome, responsive
+/// Root desktop window composing Umbra's integrated title chrome, responsive
 /// `SidebarShell` (Coordinator Rail + Scoped Sidebar), center chat stage,
 /// multi-lens right inspector, floating inbox, modal dialogs, settings explorer,
 /// telemetry status bar, and `Toaster`.

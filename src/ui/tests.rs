@@ -1,4 +1,4 @@
-//! Unit tests covering Yapfast's GPUI + Anthos UI presentation helpers,
+//! Unit tests covering Umbra's GPUI + Anthos UI presentation helpers,
 //! palette & theme mapping, Voice & Video device catalog, Layout serialization,
 //! and Staircase Coordinator vs 2-party DM state routing.
 

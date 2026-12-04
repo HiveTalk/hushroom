@@ -1,7 +1,7 @@
 //! Settings -> Appearance & Theme Studio:
 //! - Anthos Handbook Curated & Shadcn Palettes (12 `BaseColor` families × Light & Dark split cards)
-//! - Yapfast Signature Themes (10 built-in + Custom Theme Builder with `ColorPicker` per slot)
-//! - Layout Geometry (`RadiusChoice`), Message Density (`Cozy` / `Compact`), Client Style (`Yapfast` Stream Rows vs `Classic` Chat Bubbles)
+//! - Umbra Signature Themes (10 built-in + Custom Theme Builder with `ColorPicker` per slot)
+//! - Layout Geometry (`RadiusChoice`), Message Density (`Cozy` / `Compact`), Client Style (`Umbra` Stream Rows vs `Classic` Chat Bubbles)
 //! - UI Zoom (`75%..=150%`), Telemetry Status Bar toggle, and Clock & Date formatting.
 
 use kit::core::{Appearance, Theme as AnthosTheme};
@@ -721,7 +721,7 @@ pub fn render(store: &Entity<UmbraStore>, window: &mut Window, cx: &App) -> gpui
                         SegmentedTab::new(
                             "sty-yap",
                             "Stream Rows",
-                            style == ClientStyle::Yapfast,
+                            style == ClientStyle::Umbra,
                         )
                         .icon(Lucide::Hash),
                         SegmentedTab::new(
@@ -736,7 +736,7 @@ pub fn render(store: &Entity<UmbraStore>, window: &mut Window, cx: &App) -> gpui
                         let next = if idx == 1 {
                             ClientStyle::Classic
                         } else {
-                            ClientStyle::Yapfast
+                            ClientStyle::Umbra
                         };
                         st_style.update(cx, |st, cx| st.set_client_style(next, cx));
                     },

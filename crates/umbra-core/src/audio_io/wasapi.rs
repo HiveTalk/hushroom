@@ -6,7 +6,7 @@
 //! Microphones open in raw mode unless [`super::set_windows_effects`] says
 //! otherwise: Windows then skips the effects it, or a driver, would run on
 //! them ("device default effects", "audio enhancements"), whose noise
-//! suppression muffles a voice that Yapfast's own suppressor works on again.
+//! suppression muffles a voice that Umbra's own suppressor works on again.
 //! A device without raw mode opens with its effects.
 //!
 //! WebRTC's Windows device module names each device by its endpoint id, as
@@ -134,7 +134,7 @@ pub fn full_speed(on: bool) {
         )
     };
     if let Err(error) = set {
-        tracing::debug!(%error, "Windows keeps its power throttling for Yapfast");
+        tracing::debug!(%error, "Windows keeps its power throttling for Umbra");
     }
     // SAFETY: plain calls, each timeBeginPeriod balanced by a timeEndPeriod.
     unsafe {
@@ -587,7 +587,7 @@ impl Input {
 pub use others::others;
 
 /// Other applications' sound, through process loopback: one stream of
-/// everything the system plays but Yapfast's own processes, from Windows 10's
+/// everything the system plays but Umbra's own processes, from Windows 10's
 /// 2004 update on. It can't leave out other applications, so `skip` has no
 /// effect here.
 #[cfg(feature = "discord")]
@@ -814,8 +814,8 @@ mod others {
         }
     }
 
-    /// The process whose tree is Yapfast's own: the Yapfast that started this
-    /// stream worker, or this process when it's Yapfast itself.
+    /// The process whose tree is Umbra's own: the Umbra that started this
+    /// stream worker, or this process when it's Umbra itself.
     fn yapfast_process() -> u32 {
         let own = std::process::id();
         // SAFETY: a snapshot this function owns, and entries sized as asked.

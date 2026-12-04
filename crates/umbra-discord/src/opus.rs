@@ -1,4 +1,4 @@
-//! Opus, from the libopus inside Yapfast's libwebrtc archive, which every Yapfast
+//! Opus, from the libopus inside Umbra's libwebrtc archive, which every Umbra
 //! build links already. A second libopus, such as `opus2` builds, would put
 //! the same symbols in the binary twice.
 

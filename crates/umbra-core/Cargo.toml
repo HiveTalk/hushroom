@@ -33,13 +33,13 @@ base64 = { version = "0.22", optional = true }
 # DeepFilterNet 3, through its Rust implementation libDF on tract: Discord
 # voice's noise suppression. crates.io only has 0.2.5, from before DeepFilterNet
 # 3, so this is the repository's last commit. `default-model` builds the model's
-# weights (MIT/Apache-2.0, 8 MB) into Yapfast.
+# weights (MIT/Apache-2.0, 8 MB) into Umbra.
 deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet", rev = "d375b2d8309e0935d165700c91da9de862a99c31", default-features = false, features = ["tract", "default-model"], optional = true }
 directories.workspace = true
 futures-util.workspace = true
 # Decode received images with bounded dimensions before the UI sees them.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
-# Discord's large badge pictures are SVGs; Slint already builds it.
+# Discord's large badge pictures are SVGs.
 resvg = { version = "0.49", default-features = false }
 # An animated GIF's frame timings, read without decoding its pictures; the
 # version the image crate decodes with.
@@ -49,7 +49,7 @@ livekit = { workspace = true, optional = true }
 # libDF's frames, at the version it uses.
 ndarray = { version = "0.15", optional = true }
 # The FFT for taking room reverb out of the Discord microphone, and for the
-# room around Yapfast's own sounds; libDF uses it too.
+# room around Umbra's own sounds; libDF uses it too.
 realfft = "3.5"
 # RNNoise, a Rust port: Discord voice's other noise suppressor, to compare.
 nnnoiseless = { version = "0.5.2", default-features = false, optional = true }
@@ -83,7 +83,7 @@ thorvg-sys = { version = "0.4", default-features = false, features = ["vendored"
 uuid.workspace = true
 url = { workspace = true, optional = true }
 # Levels the voice in LiveKit's calls, and sends the camera from pooled
-# buffers, through Yapfast's patch to its WebRTC bindings.
+# buffers, through Umbra's patch to its WebRTC bindings.
 webrtc-sys = { version = "=0.3.35", optional = true }
 # Holds the camera's video source from those bindings.
 cxx = { version = "1", optional = true }
@@ -103,8 +103,7 @@ libpulse-binding = { version = "2", default-features = false }
 libpulse-simple-binding = { version = "2", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-# Yapfast's own sound goes through WASAPI. Slint's wgpu already builds this
-# version of the crate for Windows.
+# Umbra's own sound goes through WASAPI.
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Media_Audio",

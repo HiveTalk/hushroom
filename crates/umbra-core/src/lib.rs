@@ -1,4 +1,4 @@
-//! Yapfast's application state and native network services, independent of the UI.
+//! Umbra's application state and native network services, independent of the UI.
 //! Staircase, Matrix, and Discord are the `staircase`, `matrix`, and `discord` Cargo features.
 // Matrix sync's encrypted-event futures exceed rustc's default trait depth.
 #![recursion_limit = "256"]

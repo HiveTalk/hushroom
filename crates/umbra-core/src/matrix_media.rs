@@ -1,6 +1,6 @@
 //! Matrix media downloaded with a size limit. The SDK reads a whole file into
 //! memory, however large the server sends it, and the size a message gives
-//! is only what its sender says. Yapfast streams the download instead, giving
+//! is only what its sender says. Umbra streams the download instead, giving
 //! up past a limit, and keeps the SDK's media cache.
 
 use std::{io::Write, path::Path};
@@ -24,7 +24,7 @@ pub(crate) enum Failed {
     Write,
 }
 
-/// The server Yapfast's own outgoing media is kept under until it's sent, as
+/// The server Umbra's own outgoing media is kept under until it's sent, as
 /// the SDK names it.
 const LOCAL_SERVER: &str = "send-queue.localhost";
 
@@ -39,7 +39,7 @@ pub(crate) async fn content(
         source: source.clone(),
         format: MediaFormat::File,
     };
-    // Yapfast's own, still sending, is only in the store.
+    // Umbra's own, still sending, is only in the store.
     if local(source) {
         return client
             .media()

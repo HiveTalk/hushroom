@@ -1,4 +1,4 @@
-//! How Yapfast presents itself to Discord. The gateway and HTTP API both carry the
+//! How Umbra presents itself to Discord. The gateway and HTTP API both carry the
 //! same description, matching a current desktop browser on the web client.
 
 use std::{
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 /// A local fake Discord for tests and measurements, such as
 /// `http://127.0.0.1:18400`; see testing/fake_discord.ts. While it is set,
-/// Yapfast talks only to it, with [`TEST_TOKEN`] instead of the saved login.
+/// Umbra talks only to it, with [`TEST_TOKEN`] instead of the saved login.
 pub fn test_server() -> Option<&'static str> {
     static SERVER: OnceLock<Option<String>> = OnceLock::new();
     SERVER
@@ -26,10 +26,10 @@ pub fn test_server() -> Option<&'static str> {
         .as_deref()
 }
 
-/// The token Yapfast uses with the test server.
+/// The token Umbra uses with the test server.
 pub const TEST_TOKEN: &str = "yapfast-test-token";
 
-/// The Firefox release Yapfast claims to be: one behind the newest, as most
+/// The Firefox release Umbra claims to be: one behind the newest, as most
 /// people's browsers are. Firefox 155 came on 1 September 2026, and one has
 /// come every two weeks since; revisit this if Mozilla changes the cadence
 /// again.
@@ -51,7 +51,7 @@ pub fn user_agent() -> &'static str {
     })
 }
 
-/// The web client's language, sent in `X-Discord-Locale`: Yapfast is in
+/// The web client's language, sent in `X-Discord-Locale`: Umbra is in
 /// English, as [`properties`]' `system_locale` says.
 pub const LOCALE: &str = "en-US";
 
@@ -67,7 +67,7 @@ pub fn timezone() -> Option<&'static str> {
         .as_deref()
 }
 
-/// The web client's build number when Yapfast last checked, for when its page
+/// The web client's build number when Umbra last checked, for when its page
 /// can't be read.
 const CLIENT_BUILD_NUMBER: u64 = 637268;
 /// The build number read from the web client's page, this run or the last
@@ -76,7 +76,7 @@ static BUILD_NUMBER: AtomicU64 = AtomicU64::new(0);
 /// [`BUILD_NUMBER`] was read from the page this run.
 static LEARNED: AtomicBool = AtomicBool::new(false);
 
-/// The build number Yapfast sends: the web client's current one once it's
+/// The build number Umbra sends: the web client's current one once it's
 /// known.
 fn build_number() -> u64 {
     match BUILD_NUMBER.load(Ordering::Relaxed) {
@@ -149,7 +149,7 @@ fn uuid(cleared: u128) -> String {
     )
 }
 
-/// Identifies this run of Yapfast, as a launch of the client.
+/// Identifies this run of Umbra, as a launch of the client.
 fn launch_id() -> &'static str {
     static ID: OnceLock<String> = OnceLock::new();
     ID.get_or_init(|| uuid(0))

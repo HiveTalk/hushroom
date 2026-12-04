@@ -9,7 +9,7 @@ pub fn init() {
         .try_init();
 }
 
-/// Logs to standard error, for a worker whose standard output is for Yapfast.
+/// Logs to standard error, for a worker whose standard output is for Umbra.
 pub fn init_to_stderr() {
     let _ = tracing_subscriber::registry()
         .with(
@@ -68,7 +68,7 @@ pub fn init_desktop(path: &Path, mirror_stderr: bool) {
     }
 }
 
-/// Where a worker Yapfast starts writes its logs: Yapfast's log file, or Yapfast's
+/// Where a worker Umbra starts writes its logs: Umbra's log file, or Umbra's
 /// own standard error.
 pub fn for_worker() -> Stdio {
     LOG_FILE

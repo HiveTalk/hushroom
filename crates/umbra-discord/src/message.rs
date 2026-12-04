@@ -1,4 +1,4 @@
-//! Discord messages as Yapfast shows them. Parsing keeps the raw content, and
+//! Discord messages as Umbra shows them. Parsing keeps the raw content, and
 //! rendering replaces mentions with the names known when it runs, so names
 //! learned later show on messages already loaded.
 
@@ -95,7 +95,7 @@ pub(crate) fn animated(media: &Value) -> bool {
 /// A page of a channel's history, oldest first.
 #[derive(Debug)]
 pub struct Page {
-    /// The messages Yapfast shows, which may be fewer than Discord sent.
+    /// The messages Umbra shows, which may be fewer than Discord sent.
     pub messages: Vec<Message>,
     /// The snowflake of the oldest message Discord sent, shown or not;
     /// earlier history is before it.
@@ -382,7 +382,7 @@ impl Poll {
 }
 
 /// A thread a message leads to, as the message carried it; the thread as
-/// Yapfast knows it now, if it does, is newer.
+/// Umbra knows it now, if it does, is newer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ThreadLink {
     pub id: String,
@@ -504,7 +504,7 @@ pub enum Shown {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Reaction {
-    /// What Yapfast shows: the emoji itself, or `:name:` for a custom one.
+    /// What Umbra shows: the emoji itself, or `:name:` for a custom one.
     pub key: String,
     /// What Discord's API takes: the emoji itself, or `name:id`.
     pub emoji: String,
@@ -705,7 +705,7 @@ pub enum Notice {
     PollResult,
 }
 
-/// A message object, from the API or the gateway. Kinds Yapfast doesn't show,
+/// A message object, from the API or the gateway. Kinds Umbra doesn't show,
 /// such as boosts, give `None`.
 pub fn parse(value: &Value) -> Option<Message> {
     let kind = value["type"].as_u64().unwrap_or(DEFAULT);
@@ -1060,7 +1060,7 @@ fn spoils_links(content: &str) -> bool {
         .any(|inside| inside.contains("http"))
 }
 
-/// The size Yapfast shows image previews at, at most: Discord's own cap for
+/// The size Umbra shows image previews at, at most: Discord's own cap for
 /// an attached picture, scaled by its aspect ratio.
 pub const PREVIEW_WIDTH: u64 = 550;
 pub const PREVIEW_HEIGHT: u64 = 400;
@@ -1163,7 +1163,7 @@ pub fn custom_emoji(content: &str) -> Vec<CustomEmoji> {
     found
 }
 
-/// A reaction's emoji object as Yapfast's key and the API's form.
+/// A reaction's emoji object as Umbra's key and the API's form.
 pub fn emoji(emoji: &Value) -> Option<(String, String)> {
     let name = emoji["name"].as_str()?;
     Some(match emoji["id"].as_str() {
@@ -1199,7 +1199,7 @@ pub struct Tag {
     /// The address of the picture of the server's tag badge, when it has one.
     pub badge: Option<Arc<str>>,
     /// The server it's from, by its id, which its card opens; none in a
-    /// profile saved before Yapfast kept it.
+    /// profile saved before Umbra kept it.
     #[serde(default)]
     pub guild: Option<NonZeroU64>,
 }
@@ -1478,10 +1478,10 @@ pub struct Names {
     /// Member lists and the core share each, rather than copying it.
     roles: HashMap<(Id, Id), Arc<[String]>>,
     /// When members' timeouts end, in Unix milliseconds, by server and user
-    /// id: only those timed out, while Yapfast runs.
+    /// id: only those timed out, while Umbra runs.
     timeouts: HashMap<(Id, Id), u64>,
     /// Since when members have boosted their server, in Unix milliseconds,
-    /// by server and user id: only those boosting it, while Yapfast runs.
+    /// by server and user id: only those boosting it, while Umbra runs.
     boosts: HashMap<(Id, Id), u64>,
     /// Changes whenever a name, avatar or role of someone known changes, so
     /// what was shown with them can tell it's out of date. Someone new
@@ -1494,7 +1494,7 @@ pub struct Names {
     ticks: AtomicU64,
 }
 
-/// People whose names are kept, at most. Yapfast shows the authors of the
+/// People whose names are kept, at most. Umbra shows the authors of the
 /// channels it keeps, 41 of up to 200 messages each, and 40 member lists of
 /// 100 rows; every message Discord sends from any server teaches it one
 /// more. One person in one server, with two roles, takes about 260 bytes.
@@ -1823,13 +1823,13 @@ impl Names {
     }
 
     /// When a member's timeout ends, in Unix milliseconds, if they're timed
-    /// out as far as Yapfast knows; it may have ended already.
+    /// out as far as Umbra knows; it may have ended already.
     pub fn timed_out_until(&self, guild: &str, user: &str) -> Option<u64> {
         self.timeouts.get(&member_key(guild, user)?).copied()
     }
 
     /// Since when a member has boosted their server, in Unix milliseconds,
-    /// if they do as far as Yapfast knows.
+    /// if they do as far as Umbra knows.
     pub fn boosting_since(&self, guild: &str, user: &str) -> Option<u64> {
         self.boosts.get(&member_key(guild, user)?).copied()
     }
@@ -2043,7 +2043,7 @@ impl Names {
         self.avatars.get(&user).map(String::as_str)
     }
 
-    /// Discord Markdown for Yapfast: mentions, custom emoji and timestamps
+    /// Discord Markdown for Umbra: mentions, custom emoji and timestamps
     /// become text.
     pub fn render(&self, server: Option<&Server>, content: &str) -> String {
         self.render_tags(server, content, |_, _, _| {})

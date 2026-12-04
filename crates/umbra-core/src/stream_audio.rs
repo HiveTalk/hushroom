@@ -1,5 +1,5 @@
 //! Go Live's sound. Sharing: what every other application plays, mixed
-//! into 20 ms Opus frames for the stream. Yapfast's own sound is left out, so
+//! into 20 ms Opus frames for the stream. Umbra's own sound is left out, so
 //! viewers never hear the call echoed back, as Discord's client and Vesktop
 //! do, and so are other Discord clients': their sound is a call too, which a
 //! stream would echo back. [`crate::audio_io::others`] hears the applications.
@@ -35,8 +35,8 @@ const BACKLOG: usize = FRAME * 10;
 /// What Discord's client gives a stream's sound.
 const BITRATE: i32 = 64_000;
 
-/// Whether an application, by its name or program, is Yapfast or a Discord
-/// client, whose sound is a call or a stream: Yapfast's other workers, such as
+/// Whether an application, by its name or program, is Umbra or a Discord
+/// client, whose sound is a call or a stream: Umbra's other workers, such as
 /// one playing a watched stream, and Discord's own client and those built
 /// on it.
 fn is_discord_client(name: &str) -> bool {
@@ -204,7 +204,7 @@ pub struct Player {
     thread: Option<JoinHandle<()>>,
 }
 
-/// How loud a watched stream plays, which Yapfast can change while it does.
+/// How loud a watched stream plays, which Umbra can change while it does.
 #[derive(Debug)]
 pub struct Volume(std::sync::atomic::AtomicU32);
 
@@ -398,7 +398,7 @@ mod tests {
         assert!(loudest > 0.0, "heard nothing");
     }
 
-    /// Plays a quiet tone from this process, as Yapfast plays a call, and hears
+    /// Plays a quiet tone from this process, as Umbra plays a call, and hears
     /// none of it.
     #[cfg(target_os = "linux")]
     #[test]
@@ -428,7 +428,7 @@ mod tests {
         let others = inputs.lock().unwrap().len();
         stop.store(true, Ordering::Relaxed);
         capture.join().unwrap();
-        assert_eq!(ours, 0, "Yapfast's own playback was captured");
+        assert_eq!(ours, 0, "Umbra's own playback was captured");
         eprintln!("monitored {others} other applications' streams");
     }
 

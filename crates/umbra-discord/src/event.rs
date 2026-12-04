@@ -4,11 +4,11 @@
 /// Declares [`Event`] from each event's variant and Discord's name for it.
 macro_rules! events {
     ($($(#[$doc:meta])* $variant:ident = $name:literal,)*) => {
-        /// A dispatched event's name: one Yapfast acts on, or another.
+        /// A dispatched event's name: one Umbra acts on, or another.
         #[derive(Clone, Debug, PartialEq, Eq)]
         pub enum Event {
             $($(#[$doc])* $variant,)*
-            /// One Yapfast doesn't act on, by Discord's name.
+            /// One Umbra doesn't act on, by Discord's name.
             Other(String),
         }
 
@@ -61,7 +61,7 @@ events! {
     MessageAck = "MESSAGE_ACK",
     MessageReactionAdd = "MESSAGE_REACTION_ADD",
     /// Reactions several people added within moments, in one event: the
-    /// web client's capabilities, which Yapfast sends, ask for these in
+    /// web client's capabilities, which Umbra sends, ask for these in
     /// place of a MESSAGE_REACTION_ADD each.
     MessageReactionAddMany = "MESSAGE_REACTION_ADD_MANY",
     MessageReactionRemove = "MESSAGE_REACTION_REMOVE",
@@ -78,11 +78,11 @@ events! {
     GuildMemberUpdate = "GUILD_MEMBER_UPDATE",
     /// Someone left a server, or was kicked or banned from it.
     GuildMemberRemove = "GUILD_MEMBER_REMOVE",
-    /// Members Yapfast asked for, by id or by a search.
+    /// Members Umbra asked for, by id or by a search.
     GuildMembersChunk = "GUILD_MEMBERS_CHUNK",
     /// Discord refused a gateway command for being sent too often.
     RateLimited = "RATE_LIMITED",
-    /// The member list of a channel Yapfast subscribed to.
+    /// The member list of a channel Umbra subscribed to.
     GuildMemberListUpdate = "GUILD_MEMBER_LIST_UPDATE",
     /// Someone was banned from a server, or unbanned.
     GuildBanAdd = "GUILD_BAN_ADD",

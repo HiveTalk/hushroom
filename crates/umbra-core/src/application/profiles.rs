@@ -224,7 +224,7 @@ impl Application {
         ))]
     }
 
-    /// Opens a profile card with what Yapfast knows, and fetches the rest of a
+    /// Opens a profile card with what Umbra knows, and fetches the rest of a
     /// Discord profile.
     pub(super) fn open_profile(
         &mut self,

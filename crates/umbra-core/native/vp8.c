@@ -1,4 +1,4 @@
-/* VP8 encoding for Discord Go Live, through the libvpx inside Yapfast's
+/* VP8 encoding for Discord Go Live, through the libvpx inside Umbra's
  * libwebrtc archive. Rust calls these few functions instead of libvpx's
  * configuration structs, whose layout only the headers know. */
 #include <stdlib.h>

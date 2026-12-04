@@ -40,7 +40,7 @@ pub struct Request {
     pub user_install: bool,
 }
 
-/// The fields of a link that Yapfast reads. A link naming one twice could
+/// The fields of a link that Umbra reads. A link naming one twice could
 /// show one value and send another, so it isn't taken.
 const FIELDS: [&str; 12] = [
     "client_id",
@@ -188,7 +188,7 @@ impl Request {
 }
 
 /// What a scope lets an application do, in the words of Discord's
-/// authorization page; none for a scope Yapfast leaves to that page, such
+/// authorization page; none for a scope Umbra leaves to that page, such
 /// as `webhook.incoming`, which needs a channel picked.
 pub fn scope_wants(scope: &str) -> Option<&'static str> {
     Some(match scope {
@@ -365,7 +365,7 @@ mod tests {
             format!("{app}&scope="),
             // A webhook needs a channel picked.
             format!("{app}&scope=webhook.incoming"),
-            // A scope Yapfast can't put in words.
+            // A scope Umbra can't put in words.
             format!("{app}&scope=identify%20applications.store.update"),
             // A field named twice shows one value and could send both.
             format!("{app}&scope=identify&scope=bot%20guilds.join"),

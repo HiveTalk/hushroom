@@ -1,4 +1,4 @@
-//! Full-window Settings modal (`ModalPortal`) housing all 11 Yapfast + Staircase sections.
+//! Full-window Settings modal (`ModalPortal`) housing all 11 Umbra + Staircase sections.
 
 pub mod account;
 pub mod appearance;

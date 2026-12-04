@@ -1,4 +1,4 @@
-//! The gateway session: connecting, then answering Yapfast's requests and
+//! The gateway session: connecting, then answering Umbra's requests and
 //! taking in Discord's events until the connection ends, and reconnecting.
 
 use std::{
@@ -30,7 +30,7 @@ use crate::{
     token,
 };
 
-/// What outlasts a session: the handle's channels and what Yapfast has on screen.
+/// What outlasts a session: the handle's channels and what Umbra has on screen.
 pub(super) struct Shared {
     pub(super) snapshots: watch::Sender<Arc<Snapshot>>,
     pub(super) live: broadcast::Sender<Live>,
@@ -50,7 +50,7 @@ pub(super) struct Shared {
     /// and those links, which READY and USER_CONNECTIONS_UPDATE give.
     pub(super) music: watch::Receiver<Option<Arc<Value>>>,
     pub(super) spotify: watch::Sender<crate::spotify::Accounts>,
-    /// Nobody has used Yapfast since then, in Unix milliseconds, and whether
+    /// Nobody has used Umbra since then, in Unix milliseconds, and whether
     /// it may show idle; see [`settings::Away`].
     pub(super) inactive: Option<(u64, bool)>,
     /// The server and channel or thread on screen, and a thread beside it,
@@ -118,7 +118,7 @@ pub(super) async fn run(
             Some("Discord refused the saved login. Link your Discord account again.")
         } else if error.downcast_ref::<TooManyIdentifies>().is_some() {
             Some(
-                "Discord keeps ending the connection, so Yapfast stopped reconnecting. Restart Yapfast to try again.",
+                "Discord keeps ending the connection, so Umbra stopped reconnecting. Restart Umbra to try again.",
             )
         } else {
             None
@@ -129,7 +129,7 @@ pub(super) async fn run(
                 snapshot.status = Status::Offline(reason.into());
                 snapshot.voice.clear();
             });
-            // Keep answering until Yapfast drops the handles.
+            // Keep answering until Umbra drops the handles.
             while let Some(request) = requests.recv().await {
                 refuse(request, &mut shared);
             }
@@ -154,7 +154,7 @@ pub(super) async fn run(
     }
 }
 
-/// Discord refreshed the login in READY, and the one Yapfast identified with
+/// Discord refreshed the login in READY, and the one Umbra identified with
 /// is to go: requests, identifying again, the credential store and the
 /// files kept all take the new one. The gateway takes it from READY itself.
 async fn relogin(api: &Api, token: &str) {

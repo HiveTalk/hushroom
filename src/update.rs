@@ -1,4 +1,4 @@
-//! Whether a newer Yapfast has been released, and how this one was installed.
+//! Whether a newer Umbra has been released, and how this one was installed.
 //!
 //! Settings' About page can look the releases up on GitHub, say what it found
 //! and, when a person presses Update and restart, install it ([`install`]).
@@ -6,7 +6,7 @@
 //! its program sits, so tests cover them without a network. [`check`] is the
 //! one small request when a person turns the check on or presses Check now.
 //!
-//! The check is off until it's turned on: Yapfast makes no request of its own
+//! The check is off until it's turned on: Umbra makes no request of its own
 //! to GitHub otherwise, and it installs only what a person asked for. See
 //! docs/packaging.md.
 
@@ -59,7 +59,7 @@ impl PartialOrd for Identifier {
 
 impl Version {
     /// Reads `0.4.0`, `v0.4.0` and `0.5.0-nightly.20261107.12`; anything else
-    /// is not a version of Yapfast's.
+    /// is not a version of Umbra's.
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         let text = text.strip_prefix('v').unwrap_or(text);
@@ -123,7 +123,7 @@ pub struct Asset {
     pub size: u64,
 }
 
-/// A published release of Yapfast.
+/// A published release of Umbra.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub version: Version,

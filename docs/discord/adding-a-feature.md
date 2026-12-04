@@ -10,7 +10,7 @@ whole path.
    on https://docs.discord.food. What its client shows and sends around
    them (which menu lists it, defaults, dialogs, query flags such as
    `silent`) is only in Discord's web bundle; see the area doc for what
-   Yapfast already matches.
+   Umbra already matches.
 2. **The call and the state, in `crates/yapfast-discord`.** The request
    goes in `src/api.rs`, wrapped by a method on `Discord` in
    `src/service.rs`. Anything the UI shows from the gateway is a field of

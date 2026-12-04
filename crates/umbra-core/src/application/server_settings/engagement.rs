@@ -6,7 +6,7 @@ use crate::chat::{GuildSettings, ServerSettingsChange};
 
 /// System messages' toggles, each the bit of `system_channel_flags` that
 /// turns it off: a welcome message when someone joins, a sticker reply to
-/// it, a message when someone boosts, and server setup tips. Bits Yapfast
+/// it, a message when someone boosts, and server setup tips. Bits Umbra
 /// doesn't show stay as they are.
 pub const WELCOME: u64 = 1;
 pub const WELCOME_STICKER: u64 = 8;

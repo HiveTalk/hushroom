@@ -757,7 +757,7 @@ pub(super) fn command(
                                 .unwrap_or_default();
                             let data = tokio::fs::read(&file.path)
                                 .await
-                                .map_err(|_| format!("Yapfast could not read {name}."))?;
+                                .map_err(|_| format!("Umbra could not read {name}."))?;
                             read.push((
                                 super::open_channel::upload_name(&name, file.spoiler),
                                 data,

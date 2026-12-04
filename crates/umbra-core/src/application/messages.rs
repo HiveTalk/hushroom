@@ -885,7 +885,7 @@ impl Application {
     }
 
     /// The newest messages came. When none after the last read one shows,
-    /// as when they were deleted, are of a kind Yapfast doesn't show or are
+    /// as when they were deleted, are of a kind Umbra doesn't show or are
     /// hidden as blocked, there's no divider to wait for: the channel
     /// reads like any other once its newest message is in view, as in
     /// Discord's client. A divider that waited for them is placed now, or
@@ -932,7 +932,7 @@ impl Application {
             }
         } else if !seeking.unread {
             self.state.notice =
-                Some("Yapfast couldn't find that message. It may have been deleted.".into());
+                Some("Umbra couldn't find that message. It may have been deleted.".into());
         }
         vec![]
     }

@@ -1,7 +1,7 @@
 //! 72px left-edge Coordinator / Server rail (`palette.rail`).
 //! Top button = Direct Messages (2-member chats); middle = Coordinators (`staircase:coord:<pk>`);
 //! bottom = Join / Create (`+`) and Inbox & Invitations.
-//! All rail tiles share original Yapfast's consistent 12px squircle geometry (`42x42` inside `48px` rows).
+//! All rail tiles share original Umbra's consistent 12px squircle geometry (`42x42` inside `48px` rows).
 
 use kit::base::StateStyle;
 use kit::icons::{Icon, Lucide};

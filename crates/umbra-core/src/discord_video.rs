@@ -1,5 +1,5 @@
 //! Camera video in Discord calls, over the call's own voice connection.
-//! Yapfast encodes its camera in H264 on the camera's thread and hands each
+//! Umbra encodes its camera in H264 on the camera's thread and hands each
 //! frame to the call. Everyone else's camera arrives as whole frames, which
 //! one thread decodes into a feed made at the size its tile shows. A camera
 //! whose tile is out of sight isn't asked for, and its decoder goes.

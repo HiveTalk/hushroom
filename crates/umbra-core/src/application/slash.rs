@@ -302,7 +302,7 @@ impl AppState {
     }
 
     /// The option's value as `/interactions` takes it, none when it's
-    /// empty, or why it can't be sent. The wording is Yapfast's: Discord's
+    /// empty, or why it can't be sent. The wording is Umbra's: Discord's
     /// own is not documented.
     fn option_value(&self, option: &OptionDraft) -> Result<Option<Value>, String> {
         self.option_value_among(option, &OnceCell::new())
@@ -379,7 +379,7 @@ impl AppState {
                 _ => Err("Pick True or False".into()),
             },
             USER | ROLE | MENTIONABLE | CHANNEL => {
-                // A mention or an id pasted in names one Yapfast may not
+                // A mention or an id pasted in names one Umbra may not
                 // have listed.
                 let id = mention_id(typed)
                     .or_else(|| {
@@ -410,7 +410,7 @@ impl AppState {
                         .into()
                     })
             }
-            _ => Err("Yapfast can't fill this option yet".into()),
+            _ => Err("Umbra can't fill this option yet".into()),
         }
     }
 

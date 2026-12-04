@@ -119,7 +119,7 @@ use profiles::{dm_profile, keep_board, names_games, same_board};
 const MENTION_SUGGESTIONS: usize = 8;
 const MENTION_GROUPS: usize = 4;
 
-const STOPPED: &str = "The connection has stopped. Restart Yapfast to restore your session.";
+const STOPPED: &str = "The connection has stopped. Restart Umbra to restore your session.";
 
 /// Reactions offered before someone has used any, in order.
 pub const DEFAULT_REACTIONS: [&str; 4] = ["👍", "❤️", "😂", "🎉"];
@@ -146,7 +146,7 @@ pub struct NewDm {
 /// Linking a Discord account by QR code or token, while it's under way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DiscordLink {
-    /// Yapfast is asking Discord for a code.
+    /// Umbra is asking Discord for a code.
     Starting,
     /// Discord is checking a pasted token.
     Checking,
@@ -375,7 +375,7 @@ pub struct ProfileView {
     pub large: bool,
     /// The rest of a Discord profile is on its way.
     pub loading: bool,
-    /// It shows the profile Yapfast kept from before while Discord's comes.
+    /// It shows the profile Umbra kept from before while Discord's comes.
     pub kept: bool,
     /// Why Discord didn't give the rest.
     pub note: Option<String>,
@@ -557,7 +557,7 @@ pub struct AppState {
     pub status_editor: Option<StatusEditor>,
     /// Whether Discord channels hidden from this account are listed, locked.
     pub show_hidden_channels: bool,
-    /// Reading a Discord channel in Yapfast marks it read on Discord too.
+    /// Reading a Discord channel in Umbra marks it read on Discord too.
     pub sync_discord_reads: bool,
     /// Whether a new reply notifies the person it replies to, until it's
     /// switched for that reply.
@@ -757,7 +757,7 @@ pub struct AppState {
     pub video: Option<chat::Video>,
     /// The voice message playing, or paused, in the selected room.
     pub voice_message: Option<chat::VoicePlayback>,
-    /// How fast and loud voice messages play, until Yapfast closes.
+    /// How fast and loud voice messages play, until Umbra closes.
     pub voice_tuning: chat::VoiceTuning,
     /// The profile card that's open.
     pub profile: Option<ProfileView>,
@@ -787,7 +787,7 @@ impl AppState {
             .find(|room| Some(&room.id) == self.selected.as_ref())
     }
 
-    /// Whether Yapfast can show the place one of Discord's links names, as
+    /// Whether Umbra can show the place one of Discord's links names, as
     /// the action it maps to would; the browser opens the rest, such as a
     /// server the account isn't in, or any link while Discord is offline.
     #[cfg(feature = "discord")]
@@ -1102,7 +1102,7 @@ impl AppState {
         }
     }
 
-    /// Someone in the selected room, as far as Yapfast knows them: listed, found by a
+    /// Someone in the selected room, as far as Umbra knows them: listed, found by a
     /// search, holding a role on show, writing lately, or only mentioned.
     pub fn person(&self, user: &str) -> Option<ChatMember> {
         let known = self
@@ -1492,7 +1492,7 @@ impl AppState {
         })
     }
 
-    /// Who is in the selected DM besides this account, as far as Yapfast knows:
+    /// Who is in the selected DM besides this account, as far as Umbra knows:
     /// the other person, or a group's members once they're listed.
     fn dm_people(&self) -> HashSet<&str> {
         let room = self.selected_room();
@@ -2316,7 +2316,7 @@ pub enum Action {
     /// Put a mention of someone in the open channel's composer.
     MentionPerson(String),
     /// Open the DM with someone and start its call, starting the DM first
-    /// with a friend Yapfast has none with.
+    /// with a friend Umbra has none with.
     CallPerson(String),
     /// Open a dialog about a member of a Discord server, by its server id
     /// or one of its channels' room ids, when this account may. With
@@ -2376,7 +2376,7 @@ pub enum Action {
         server: Option<String>,
         sound: Option<String>,
     },
-    /// Nobody has used Yapfast since then, in Unix milliseconds, or someone is
+    /// Nobody has used Umbra since then, in Unix milliseconds, or someone is
     /// using it again; and whether that may show Discord idle.
     Inactive {
         since: Option<u64>,
@@ -2439,7 +2439,7 @@ pub enum Action {
     /// pictures arrive, and a profile's effect once the profile is fetched
     /// again.
     SetCosmetics(Cosmetics),
-    /// Mark Discord channels read on Discord when reading them in Yapfast.
+    /// Mark Discord channels read on Discord when reading them in Umbra.
     SyncDiscordReads(bool),
     /// Accept the selected Discord message request, or ignore it.
     AnswerRequest(bool),
@@ -2481,9 +2481,9 @@ pub enum Action {
 pub enum Effect {
     Start(chat::Start),
     Backend(Command),
-    /// Notify the person of a new message, if they aren't looking at Yapfast.
+    /// Notify the person of a new message, if they aren't looking at Umbra.
     Notify(chat::Alert),
-    /// Play one of Yapfast's sounds, as the person set them.
+    /// Play one of Umbra's sounds, as the person set them.
     Sound(crate::sounds::Sound),
     /// List the system's audio devices for the preview, then report them
     /// through [`Application::preview_devices`].

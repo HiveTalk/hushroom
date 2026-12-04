@@ -133,7 +133,7 @@ pub struct Starter {
     pub spoiler: bool,
 }
 
-/// How large a thumbnail Yapfast asks for: its card shows it at 72px.
+/// How large a thumbnail Umbra asks for: its card shows it at 72px.
 const THUMBNAIL: u64 = 144;
 
 impl Starter {

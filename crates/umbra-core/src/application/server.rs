@@ -136,7 +136,7 @@ impl Application {
             let channel = id.and_then(|id| server.server.channel(id));
             let held = match (channel, id) {
                 (Some(channel), _) => server.channel_permissions(channel, me, roles),
-                // A category, or a channel Yapfast doesn't know.
+                // A category, or a channel Umbra doesn't know.
                 (None, Some(id)) => server
                     .category_permissions(id, me, roles)
                     .unwrap_or_else(|| server.server_permissions(me, roles)),

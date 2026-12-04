@@ -2,7 +2,7 @@
 //!
 //! Discord asks its GIF provider, Klipy now, through `/gifs/*`: trending
 //! categories for the picker's home, a search, and terms to suggest when a
-//! search finds little. Each GIF comes in the format asked for; Yapfast asks for
+//! search finds little. Each GIF comes in the format asked for; Umbra asks for
 //! `tinywebp`, as Discord's Linux client does, which its picture decoder
 //! animates. Favourites live in the second settings protobuf,
 //! `FrecencyUserSettings.favorite_gifs`, keyed by the GIF's page address.
@@ -27,7 +27,7 @@ pub const HOSTS: [&str; 6] = [
     "i.giphy.com",
 ];
 
-/// Whether `url` is a GIF provider's picture, which Yapfast may download.
+/// Whether `url` is a GIF provider's picture, which Umbra may download.
 pub fn provider_media(url: &str) -> bool {
     let host = url
         .strip_prefix("https://")

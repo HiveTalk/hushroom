@@ -1,7 +1,7 @@
 //! Someone's wishlist, from `GET /wishlists/{id}`, which Discord's client asks
 //! for both its own account's and others'. `wishlist_settings` in a profile
 //! holds the ids, by which `{updated_at, visibility}`; `POST
-//! /users/@me/wishlist/items` only adds, so Yapfast never sends it.
+//! /users/@me/wishlist/items` only adds, so Umbra never sends it.
 
 use serde_json::Value;
 

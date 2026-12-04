@@ -1,4 +1,4 @@
-//! Chat-native Markdown & Git/Developer component renderer for Yapfast (`chat_markdown.rs`):
+//! Chat-native Markdown & Git/Developer component renderer for Umbra (`chat_markdown.rs`):
 //! - Preserves single line breaks (`\n` from `Shift+Enter`) inside prose paragraphs and blockquotes
 //! - Renders headings, inline formatting (`**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[links](url)`),
 //!   clickable `||spoiler||` spans, bullet/numbered/task lists, GFM alert callouts (`> [!NOTE]`, etc.),

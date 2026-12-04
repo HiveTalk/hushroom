@@ -3,7 +3,7 @@
 //! `X-RateLimit-Remaining` more requests until `X-RateLimit-Reset-After`
 //! seconds pass, and a 429 marked global pauses every route. Routes about
 //! different channels, servers or webhooks share a bucket's name but not its
-//! count. Yapfast waits rather than sending a request Discord would refuse:
+//! count. Umbra waits rather than sending a request Discord would refuse:
 //! refusals count against the account, and too many of them get its address
 //! blocked for a while.
 
@@ -16,7 +16,7 @@ use std::{
 use reqwest::{Method, StatusCode, header::HeaderMap};
 use serde_json::Value;
 
-/// The longest Yapfast waits on a limit before giving up on the request.
+/// The longest Umbra waits on a limit before giving up on the request.
 pub const MAX_WAIT: Duration = Duration::from_secs(60);
 
 /// A time in seconds that Discord sent, held between `min` and `max`: a
@@ -68,13 +68,13 @@ impl Window {
 
 /// Discord blocks an address for an hour or more once 10,000 of its
 /// requests in 10 minutes were refused as unauthorized, forbidden or too
-/// many. Yapfast stops asking long before: at a tenth of that, something is
+/// many. Umbra stops asking long before: at a tenth of that, something is
 /// going wrong, and after a refused login nothing more can work.
 pub struct Refusals {
     inner: Mutex<(Window, bool)>,
 }
 
-/// How many refusals in [`REFUSAL_SPAN`] stop Yapfast's requests until fewer
+/// How many refusals in [`REFUSAL_SPAN`] stop Umbra's requests until fewer
 /// are recent.
 const REFUSAL_LIMIT: usize = 1000;
 const REFUSAL_SPAN: Duration = Duration::from_secs(10 * 60);
@@ -87,7 +87,7 @@ impl Default for Refusals {
     }
 }
 
-/// Why Yapfast didn't send a request.
+/// Why Umbra didn't send a request.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stopped {
     /// Discord refused the login.
