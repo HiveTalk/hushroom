@@ -452,7 +452,7 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                         })
                 }),
         )
-        // Linked Devices & Staircase Folder Sync
+        // Linked devices and Cordn sync: folders and read marks
         .child({
             let md_status = if md_enabled {
                 let synced_lbl = md_last_synced
@@ -465,8 +465,8 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
             };
             Card::new()
                 .density(CardDensity::Compact)
-                .title("Linked Devices & Staircase Sync")
-                .description("Sync channel categories and unread read-markers (Staircase NIP-78 encrypted) end-to-end across desktop and mobile.")
+                .title("Linked Devices & Cordn Sync")
+                .description("Sync channel categories and unread read-markers, end-to-end encrypted (NIP-78), across your desktop and mobile devices.")
                 .child(
                     div()
                         .w_full()
