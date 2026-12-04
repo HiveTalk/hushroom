@@ -79,14 +79,14 @@ it, and neither the store nor the protocol modules name a server. Cordn
 defines no servers of its own; a deployment supplies them, and
 `instance.rs` holds what one supplies as an `InstanceProfile`: coordinators,
 relays, media and call servers, and the web app its links open in.
-`instance::STAIRCASE` is the deployment Umbra ships with, read through
+`instance::UMBRA` is the instance Umbra ships with, read through
 `instance::active()`.
 
 ```mermaid
 flowchart TB
     Runtime["runtime/ and store.rs<br/>the account's operations and its database"]
-    Instance["instance.rs<br/>STAIRCASE: coordinators, relays, servers"]
-    App["Staircase conventions<br/>md, chat/folders, chat/read_marks, backup extension"]
+    Instance["instance.rs<br/>UMBRA: coordinators, relays, servers"]
+    App["Conventions shared with Staircase<br/>md, chat/folders, chat/read_marks, backup extension"]
     Cordn["Cordn protocol<br/>mls, contextvm, codec, group_ref, links, calls"]
     Nostr["Nostr substrate<br/>nostr/, blossom"]
     Runtime --> Instance

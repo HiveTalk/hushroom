@@ -3,9 +3,9 @@
 //! Cordn names no servers of its own. A deployment, here an *instance*, brings
 //! them: the coordinators a new account starts with, the relays profiles and
 //! multi-device tips are found on, the media and call servers, and the web app
-//! whose links it shares. Staircase is one instance, and the one Umbra ships
-//! with; another deployment is another [`InstanceProfile`], not another build
-//! of the protocol.
+//! whose links it shares. [`UMBRA`] is the instance Umbra ships with; another
+//! deployment is another [`InstanceProfile`], not another build of the
+//! protocol.
 
 /// A coordinator an instance offers to new accounts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,9 +58,12 @@ impl InstanceProfile {
     }
 }
 
-/// The Staircase deployment (`AppEnvironment.kt` and `StaircaseDefaults` upstream).
-pub const STAIRCASE: InstanceProfile = InstanceProfile {
-    name: "Staircase",
+/// Umbra's Cordn instance: what a new Umbra account starts with. The values
+/// began as the Staircase app's defaults (`AppEnvironment.kt` and
+/// `StaircaseDefaults` upstream), and its share links still open in
+/// Staircase's web app, so the two clients meet on the same coordinators.
+pub const UMBRA: InstanceProfile = InstanceProfile {
+    name: "Umbra",
     coordinators: &[
         DefaultCoordinator {
             pubkey: "40e03e4d9527cc3789c8eb024764db2cccc9210cfdae8981735561f13ceb16e1",
@@ -109,11 +112,11 @@ pub const STAIRCASE: InstanceProfile = InstanceProfile {
     ],
 };
 
-const _: () = assert!(!STAIRCASE.coordinators.is_empty());
+const _: () = assert!(!UMBRA.coordinators.is_empty());
 
 /// The instance this build is a client of.
 pub fn active() -> &'static InstanceProfile {
-    &STAIRCASE
+    &UMBRA
 }
 
 #[cfg(test)]
@@ -121,7 +124,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn staircase_names_its_own_coordinators_and_no_others() {
+    fn the_instance_names_its_own_coordinators_and_no_others() {
         let instance = active();
         let default = instance.default_coordinator();
         assert_eq!(instance.coordinator_label(default.pubkey), Some(default.label));
