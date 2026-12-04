@@ -324,6 +324,21 @@ impl AccountRuntime {
         self.events_tx.subscribe()
     }
 
+    /// How each relay this account has used is doing, by its address.
+    pub fn relay_statuses(&self) -> HashMap<String, crate::nostr::relay::RelayStatus> {
+        self.relays.statuses()
+    }
+
+    /// Changes whenever [`Self::relay_statuses`] would say something else.
+    pub fn relay_status_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.relays.status_changes()
+    }
+
+    /// Tries a relay that couldn't be reached again.
+    pub async fn reconnect_relay(&self, url: &str) {
+        self.relays.reconnect(url).await;
+    }
+
     pub fn signer(&self) -> &AccountSigner {
         &self.signer
     }

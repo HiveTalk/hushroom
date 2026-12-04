@@ -5,10 +5,10 @@ use crate::nostr::keys::NostrKeys;
 use crate::nostr::signer::AccountSigner;
 use futures_util::{SinkExt, StreamExt};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
+use tokio::sync::{mpsc, oneshot, watch, Mutex, Notify, RwLock};
 use tokio_tungstenite::tungstenite::Message;
 
 static SUB_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -73,8 +73,70 @@ pub enum SubscriptionItem {
 pub enum PeerHealthState {
     Connecting,
     Connected,
+    /// Not connected, and trying again by itself: a relay that was connected
+    /// and dropped, or any relay while none can be reached.
     Backoff,
+    /// Never reached while other relays were: it is left alone until
+    /// [`RelayPool::reconnect`] asks for it.
+    Unreachable,
     Closed,
+}
+
+/// How a relay of the pool is doing, and the last reason it couldn't be reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayStatus {
+    pub state: PeerHealthState,
+    pub error: Option<String>,
+}
+
+/// How long a relay gets to connect for the first time before the pool
+/// stops trying it by itself.
+const FIRST_REACH: Duration = Duration::from_secs(5);
+/// How long one attempt at connecting may take once a relay has been reached.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often relays are tried again while none of the pool can be reached,
+/// which is what being offline looks like.
+const OFFLINE_RETRY: Duration = Duration::from_secs(30);
+
+/// What the relays of a pool share: whether any is connected, which tells a
+/// relay that is down from a network that is, and how each is doing.
+struct PoolShared {
+    first_reach: Duration,
+    connected: AtomicUsize,
+    /// Some relay connected: the network is there.
+    network_up: Notify,
+    statuses: std::sync::Mutex<HashMap<String, RelayStatus>>,
+    changed: watch::Sender<u64>,
+}
+
+impl PoolShared {
+    fn new(first_reach: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            first_reach,
+            connected: AtomicUsize::new(0),
+            network_up: Notify::new(),
+            statuses: std::sync::Mutex::new(HashMap::new()),
+            changed: watch::channel(0).0,
+        })
+    }
+
+    fn note(&self, url: &str, state: PeerHealthState, error: Option<&str>) {
+        {
+            let mut statuses = self.statuses.lock().unwrap_or_else(|p| p.into_inner());
+            if state == PeerHealthState::Closed {
+                statuses.remove(url);
+            } else {
+                statuses.insert(
+                    url.to_string(),
+                    RelayStatus {
+                        state,
+                        error: error.map(str::to_string),
+                    },
+                );
+            }
+        }
+        self.changed.send_modify(|n| *n = n.wrapping_add(1));
+    }
 }
 
 enum PeerCmd {
@@ -90,6 +152,8 @@ enum PeerCmd {
     CloseSub {
         sub_id: String,
     },
+    /// Try an unreachable relay again.
+    Reconnect,
     Shutdown,
 }
 
@@ -112,6 +176,14 @@ impl RelayPeer {
     }
 
     pub fn connect_with_signer(url: impl Into<String>, auth_signer: Option<AccountSigner>) -> Self {
+        Self::connect_in(url, auth_signer, PoolShared::new(FIRST_REACH))
+    }
+
+    fn connect_in(
+        url: impl Into<String>,
+        auth_signer: Option<AccountSigner>,
+        shared: Arc<PoolShared>,
+    ) -> Self {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let url = normalize_relay_url(&url.into()).unwrap_or_default();
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -119,9 +191,15 @@ impl RelayPeer {
         let peer_url = url.clone();
         let peer_state = state.clone();
         tokio::spawn(async move {
-            run_peer_loop(peer_url, auth_signer, peer_state, cmd_rx).await;
+            run_peer_loop(peer_url, auth_signer, peer_state, shared, cmd_rx).await;
         });
         Self { url, cmd_tx, state }
+    }
+
+    /// Tries a relay the pool gave up on again; nothing for one that is
+    /// connected or already trying.
+    pub fn reconnect(&self) {
+        let _ = self.cmd_tx.send(PeerCmd::Reconnect);
     }
 
     pub async fn health(&self) -> PeerHealthState {
@@ -183,67 +261,159 @@ impl Drop for SubscriptionHandle {
     }
 }
 
+/// What ends a relay's wait between attempts at connecting.
+enum Wait {
+    /// The time is up.
+    Timer(Duration),
+    /// The time is up, or another relay connected: the network is back.
+    Network(Duration),
+    /// Somebody asks: the relay is left alone until then.
+    Asked,
+}
+
+enum Waited {
+    /// Try again; `asked` when it was asked for.
+    Retry { asked: bool },
+    Shutdown,
+}
+
+/// Waits out the time between two attempts at connecting. A publish is
+/// answered at once, as the relay is offline; subscriptions are kept for
+/// when it connects.
+async fn wait_offline(
+    url: &str,
+    err: &str,
+    wait: Wait,
+    shared: &PoolShared,
+    cmd_rx: &mut mpsc::UnboundedReceiver<PeerCmd>,
+    subs: &mut HashMap<String, ActiveSub>,
+) -> Waited {
+    let (time, network) = match wait {
+        Wait::Timer(time) => (Some(time), false),
+        Wait::Network(time) => (Some(time), true),
+        Wait::Asked => (None, false),
+    };
+    let timer = async {
+        match time {
+            Some(time) => tokio::time::sleep(time).await,
+            None => std::future::pending().await,
+        }
+    };
+    let network_up = async {
+        if network {
+            shared.network_up.notified().await
+        } else {
+            std::future::pending().await
+        }
+    };
+    tokio::pin!(timer);
+    tokio::pin!(network_up);
+    loop {
+        tokio::select! {
+            _ = &mut timer => return Waited::Retry { asked: false },
+            _ = &mut network_up => return Waited::Retry { asked: false },
+            cmd = cmd_rx.recv() => match cmd {
+                Some(PeerCmd::Publish { reply, .. }) => {
+                    let _ = reply.send(Err(format!("relay {url} offline: {err}")));
+                }
+                Some(PeerCmd::Subscribe { sub_id, filters, tx }) => {
+                    subs.insert(sub_id, ActiveSub { filters, tx, auth_held: false });
+                }
+                Some(PeerCmd::CloseSub { sub_id }) => {
+                    subs.remove(&sub_id);
+                }
+                Some(PeerCmd::Reconnect) => return Waited::Retry { asked: true },
+                Some(PeerCmd::Shutdown) | None => return Waited::Shutdown,
+            }
+        }
+    }
+}
+
 async fn run_peer_loop(
     url: String,
     auth_signer: Option<AccountSigner>,
     state: Arc<RwLock<PeerHealthState>>,
+    shared: Arc<PoolShared>,
     mut cmd_rx: mpsc::UnboundedReceiver<PeerCmd>,
 ) {
     let mut subs: HashMap<String, ActiveSub> = HashMap::new();
     let mut backoff_ms = 500u64;
+    // A relay that has been connected is tried again for as long as it
+    // takes. One that never was gets `first_reach` to connect, and then is
+    // left alone until it is asked for: see the failure arm below.
+    let mut ever_connected = false;
+    let mut first_try = tokio::time::Instant::now();
+    let set = |now: PeerHealthState, error: Option<&str>| {
+        let (state, shared, url) = (state.clone(), shared.clone(), url.clone());
+        let error = error.map(str::to_string);
+        async move {
+            *state.write().await = now;
+            shared.note(&url, now, error.as_deref());
+        }
+    };
 
     loop {
-        *state.write().await = PeerHealthState::Connecting;
+        set(PeerHealthState::Connecting, None).await;
+        let others_up = shared.connected.load(Ordering::Relaxed) > 0;
+        let limit = if ever_connected {
+            CONNECT_TIMEOUT
+        } else {
+            shared.first_reach
+        };
         let conn = if url.is_empty() {
             Err("empty relay url".to_string())
         } else {
-            tokio::time::timeout(
-                Duration::from_secs(10),
-                tokio_tungstenite::connect_async(&url),
-            )
-            .await
-            .map_err(|_| "connect timeout".to_string())
-            .and_then(|r| r.map(|(ws, _)| ws).map_err(|e| e.to_string()))
+            tokio::time::timeout(limit, tokio_tungstenite::connect_async(&url))
+                .await
+                .map_err(|_| "connect timeout".to_string())
+                .and_then(|r| r.map(|(ws, _)| ws).map_err(|e| e.to_string()))
         };
 
         let ws = match conn {
             Ok(ws) => {
                 backoff_ms = 500;
-                *state.write().await = PeerHealthState::Connected;
+                ever_connected = true;
+                shared.connected.fetch_add(1, Ordering::Relaxed);
+                set(PeerHealthState::Connected, None).await;
+                shared.network_up.notify_waiters();
                 ws
             }
             Err(err) => {
                 tracing::debug!(relay = %url, error = %err, "relay connect failed");
-                *state.write().await = PeerHealthState::Backoff;
-                let sleep_until = tokio::time::sleep(Duration::from_millis(backoff_ms));
-                tokio::pin!(sleep_until);
-                let mut shutdown = false;
-                loop {
-                    tokio::select! {
-                        _ = &mut sleep_until => break,
-                        cmd = cmd_rx.recv() => match cmd {
-                            Some(PeerCmd::Publish { reply, .. }) => {
-                                let _ = reply.send(Err(format!("relay {url} offline: {err}")));
-                            }
-                            Some(PeerCmd::Subscribe { sub_id, filters, tx }) => {
-                                subs.insert(sub_id, ActiveSub { filters, tx, auth_held: false });
-                            }
-                            Some(PeerCmd::CloseSub { sub_id }) => {
-                                subs.remove(&sub_id);
-                            }
-                            Some(PeerCmd::Shutdown) | None => {
-                                shutdown = true;
-                                break;
-                            }
+                let out_of_time = !ever_connected && first_try.elapsed() >= shared.first_reach;
+                let others_still_up = shared.connected.load(Ordering::Relaxed) > 0;
+                let wait = if !out_of_time {
+                    set(PeerHealthState::Backoff, Some(&err)).await;
+                    Wait::Timer(Duration::from_millis(backoff_ms))
+                } else if others_up && others_still_up {
+                    // Other relays were connected all through this attempt,
+                    // so it is this relay that can't be reached.
+                    set(PeerHealthState::Unreachable, Some(&err)).await;
+                    Wait::Asked
+                } else if others_still_up {
+                    // The network came back during the attempt: one more.
+                    set(PeerHealthState::Backoff, Some(&err)).await;
+                    Wait::Timer(Duration::from_millis(500))
+                } else {
+                    // No relay is connected: the network is down, not this relay.
+                    set(PeerHealthState::Backoff, Some(&err)).await;
+                    Wait::Network(OFFLINE_RETRY)
+                };
+                match wait_offline(&url, &err, wait, &shared, &mut cmd_rx, &mut subs).await {
+                    Waited::Shutdown => {
+                        set(PeerHealthState::Closed, None).await;
+                        return;
+                    }
+                    Waited::Retry { asked } => {
+                        if asked || out_of_time {
+                            first_try = tokio::time::Instant::now();
+                            backoff_ms = 500;
+                        } else {
+                            backoff_ms = (backoff_ms * 2).min(30_000);
                         }
+                        continue;
                     }
                 }
-                if shutdown {
-                    *state.write().await = PeerHealthState::Closed;
-                    return;
-                }
-                backoff_ms = (backoff_ms * 2).min(30_000);
-                continue;
             }
         };
 
@@ -293,6 +463,8 @@ async fn run_peer_loop(
                             let _ = ws_tx.send(Message::Text(encoded.into())).await;
                         }
                     }
+                    // Connected already.
+                    Some(PeerCmd::Reconnect) => {}
                     Some(PeerCmd::Shutdown) | None => {
                         shutdown = true;
                         let _ = ws_tx.close().await;
@@ -411,11 +583,12 @@ async fn run_peer_loop(
             }
         }
 
+        shared.connected.fetch_sub(1, Ordering::Relaxed);
         if shutdown {
-            *state.write().await = PeerHealthState::Closed;
+            set(PeerHealthState::Closed, None).await;
             return;
         }
-        *state.write().await = PeerHealthState::Backoff;
+        set(PeerHealthState::Backoff, Some("disconnected")).await;
         tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
         backoff_ms = (backoff_ms * 2).min(30_000);
     }
@@ -426,6 +599,7 @@ async fn run_peer_loop(
 pub struct RelayPool {
     auth_signer: Option<AccountSigner>,
     peers: Arc<Mutex<HashMap<String, RelayPeer>>>,
+    shared: Arc<PoolShared>,
 }
 
 /// Waits for the first publish attempt a relay accepts. Attempts still running
@@ -452,10 +626,45 @@ impl RelayPool {
     }
 
     pub fn with_signer(auth_signer: Option<AccountSigner>) -> Self {
+        Self::with_first_reach(auth_signer, FIRST_REACH)
+    }
+
+    fn with_first_reach(auth_signer: Option<AccountSigner>, first_reach: Duration) -> Self {
         Self {
             auth_signer,
             peers: Arc::new(Mutex::new(HashMap::new())),
+            shared: PoolShared::new(first_reach),
         }
+    }
+
+    /// How each relay the pool has used is doing, by its address.
+    pub fn statuses(&self) -> HashMap<String, RelayStatus> {
+        self.shared
+            .statuses
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    /// Changes whenever [`Self::statuses`] would say something else.
+    pub fn status_changes(&self) -> watch::Receiver<u64> {
+        self.shared.changed.subscribe()
+    }
+
+    /// Tries a relay the pool gave up on again: see [`PeerHealthState::Unreachable`].
+    pub async fn reconnect(&self, url: &str) {
+        if let Some(peer) = self.peer(url).await {
+            peer.reconnect();
+        }
+    }
+
+    fn unreachable(&self, url: &str) -> bool {
+        self.shared
+            .statuses
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(url)
+            .is_some_and(|status| status.state == PeerHealthState::Unreachable)
     }
 
     pub async fn peer(&self, url: &str) -> Option<RelayPeer> {
@@ -464,7 +673,8 @@ impl RelayPool {
         if let Some(existing) = guard.get(&norm) {
             return Some(existing.clone());
         }
-        let peer = RelayPeer::connect_with_signer(norm.clone(), self.auth_signer.clone());
+        let peer =
+            RelayPeer::connect_in(norm.clone(), self.auth_signer.clone(), self.shared.clone());
         guard.insert(norm, peer.clone());
         Some(peer)
     }
@@ -542,7 +752,14 @@ pub async fn query_relays(
     timeout: Duration,
     grace: Option<Duration>,
 ) -> QueryResult {
-    let peers = pool.peers_for(relays).await;
+    // A relay the pool gave up on answers nothing: asking it would only
+    // make the query wait out its whole timeout.
+    let peers: Vec<RelayPeer> = pool
+        .peers_for(relays)
+        .await
+        .into_iter()
+        .filter(|peer| !pool.unreachable(&peer.url))
+        .collect();
     if peers.is_empty() {
         return QueryResult {
             events: Vec::new(),
@@ -667,6 +884,122 @@ mod tests {
             accepted,
             message: if accepted { String::new() } else { "blocked".into() },
         })
+    }
+
+    /// A relay that takes connections and holds them open.
+    async fn live_relay() -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    if let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await {
+                        while let Some(Ok(_)) = ws.next().await {}
+                    }
+                });
+            }
+        });
+        format!("ws://{addr}")
+    }
+
+    /// A relay that hangs up on everyone, and counts who tried.
+    async fn dead_relay() -> (String, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let tries = Arc::new(AtomicUsize::new(0));
+        let counted = tries.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                counted.fetch_add(1, Ordering::Relaxed);
+                drop(stream);
+            }
+        });
+        (format!("ws://{addr}"), tries)
+    }
+
+    async fn becomes(pool: &RelayPool, url: &str, state: PeerHealthState) {
+        for _ in 0..250 {
+            if pool.statuses().get(url).map(|status| status.state) == Some(state) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{url} never became {state:?}: {:?}", pool.statuses().get(url));
+    }
+
+    const QUICK: Duration = Duration::from_millis(300);
+
+    #[tokio::test]
+    async fn a_relay_never_reached_is_left_alone_until_asked() {
+        let pool = RelayPool::with_first_reach(None, QUICK);
+        let live = live_relay().await;
+        let (dead, tries) = dead_relay().await;
+        pool.peer(&live).await.unwrap();
+        becomes(&pool, &live, PeerHealthState::Connected).await;
+        let peer = pool.peer(&dead).await.unwrap();
+        becomes(&pool, &dead, PeerHealthState::Unreachable).await;
+        assert!(pool.statuses()[&dead].error.is_some(), "it says why");
+
+        let tried = tries.load(Ordering::Relaxed);
+        assert!(tried >= 1);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(tries.load(Ordering::Relaxed), tried, "not tried again by itself");
+
+        // Nothing waits on it: a publish is refused at once and a query skips it.
+        let event = AccountSigner::from(Arc::new(NostrKeys::generate()))
+            .sign_event(now_unix_secs(), 1, vec![], "hi")
+            .await
+            .unwrap();
+        let refused = tokio::time::timeout(
+            Duration::from_millis(500),
+            peer.publish(event, Duration::from_secs(30)),
+        )
+        .await
+        .expect("answered at once");
+        assert!(refused.unwrap_err().contains("offline"));
+        let asked = tokio::time::timeout(
+            Duration::from_millis(500),
+            query_relays(
+                &pool,
+                std::slice::from_ref(&dead),
+                Filter::default(),
+                Duration::from_secs(30),
+                None,
+            ),
+        )
+        .await
+        .expect("an unreachable relay is not asked");
+        assert_eq!(asked.answered, 0);
+
+        pool.reconnect(&dead).await;
+        for _ in 0..100 {
+            if tries.load(Ordering::Relaxed) > tried {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(tries.load(Ordering::Relaxed) > tried, "tried again once asked");
+        becomes(&pool, &dead, PeerHealthState::Unreachable).await;
+    }
+
+    #[tokio::test]
+    async fn relays_keep_trying_while_none_is_reached_and_settle_once_one_is() {
+        let pool = RelayPool::with_first_reach(None, QUICK);
+        let (dead, tries) = dead_relay().await;
+        pool.peer(&dead).await.unwrap();
+        // With no relay connected this is what being offline looks like, so
+        // the relay waits for the network instead of being given up on.
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        assert_eq!(pool.statuses()[&dead].state, PeerHealthState::Backoff);
+        let tried = tries.load(Ordering::Relaxed);
+
+        // A relay connects: the network is there, so the other is tried
+        // again at once, and given up on when it still can't be reached.
+        let live = live_relay().await;
+        pool.peer(&live).await.unwrap();
+        becomes(&pool, &live, PeerHealthState::Connected).await;
+        becomes(&pool, &dead, PeerHealthState::Unreachable).await;
+        assert!(tries.load(Ordering::Relaxed) > tried);
     }
 
     #[tokio::test]
