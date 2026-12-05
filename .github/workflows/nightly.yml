@@ -78,7 +78,7 @@ jobs:
           ver = sys.argv[1]
           for fname, pat, repl in [
               ("Cargo.toml", r"(?m)^version = \"[^\"]+\"", f"version = \"{ver}\""),
-              ("Cargo.lock", r"(?m)(^name = \"umbra\"\r?\nversion = \")[^\"]+(\")", rf"\g<1>{ver}\g<2>"),
+              ("Cargo.lock", r"(?m)(^name = \"hushroom\"\r?\nversion = \")[^\"]+(\")", rf"\g<1>{ver}\g<2>"),
           ]:
               p = pathlib.Path(fname)
               if p.exists():
@@ -119,90 +119,90 @@ jobs:
 
       - name: Build release binary
         env:
-          UMBRA_COMMIT: ${{ needs.version.outputs.commit }}
-          UMBRA_RELEASE: "1"
-        run: cargo build --release --target ${{ matrix.target }} --bin umbra
+          HUSHROOM_COMMIT: ${{ needs.version.outputs.commit }}
+          HUSHROOM_RELEASE: "1"
+        run: cargo build --release --target ${{ matrix.target }} --bin hushroom
 
       - name: Package Linux tar.gz and AppImage
         if: runner.os == 'Linux'
         run: |
           ver="${{ needs.version.outputs.version }}"
-          bin="target/${{ matrix.target }}/release/umbra"
+          bin="target/${{ matrix.target }}/release/hushroom"
           mkdir -p dist AppDir/usr/bin AppDir/usr/share/applications \
                    AppDir/usr/share/icons/hicolor/scalable/apps \
                    AppDir/usr/share/metainfo
-          tar_stage="Umbra-${ver}-linux-x86_64"
+          tar_stage="Hushroom-${ver}-linux-x86_64"
           mkdir -p "$tar_stage"
-          cp "$bin" "$tar_stage/umbra"
+          cp "$bin" "$tar_stage/hushroom"
           cp LICENSE "$tar_stage/LICENSE.txt"
-          tar -czf "dist/Umbra-${ver}-linux-x86_64.tar.gz" "$tar_stage"
+          tar -czf "dist/Hushroom-${ver}-linux-x86_64.tar.gz" "$tar_stage"
 
-          install -m 755 "$bin" AppDir/usr/bin/umbra
-          install -m 644 packaging/linux/chat.umbra.Umbra.desktop AppDir/usr/share/applications/chat.umbra.Umbra.desktop
-          install -m 644 packaging/linux/chat.umbra.Umbra.desktop AppDir/chat.umbra.Umbra.desktop
-          install -m 644 packaging/icon.svg AppDir/usr/share/icons/hicolor/scalable/apps/chat.umbra.Umbra.svg
-          install -m 644 packaging/icon.svg AppDir/chat.umbra.Umbra.svg
-          install -m 644 packaging/linux/chat.umbra.Umbra.metainfo.xml AppDir/usr/share/metainfo/chat.umbra.Umbra.metainfo.xml
+          install -m 755 "$bin" AppDir/usr/bin/hushroom
+          install -m 644 packaging/linux/org.hivetalk.Hushroom.desktop AppDir/usr/share/applications/org.hivetalk.Hushroom.desktop
+          install -m 644 packaging/linux/org.hivetalk.Hushroom.desktop AppDir/org.hivetalk.Hushroom.desktop
+          install -m 644 packaging/icon.svg AppDir/usr/share/icons/hicolor/scalable/apps/org.hivetalk.Hushroom.svg
+          install -m 644 packaging/icon.svg AppDir/org.hivetalk.Hushroom.svg
+          install -m 644 packaging/linux/org.hivetalk.Hushroom.metainfo.xml AppDir/usr/share/metainfo/org.hivetalk.Hushroom.metainfo.xml
           cat > AppDir/AppRun <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
-          exec "$HERE/usr/bin/umbra" "$@"
+          exec "$HERE/usr/bin/hushroom" "$@"
           EOF
           chmod +x AppDir/AppRun
 
-          ln -sf chat.umbra.Umbra.svg AppDir/.DirIcon
+          ln -sf org.hivetalk.Hushroom.svg AppDir/.DirIcon
           curl -fsSL -o appimagetool.AppImage \
             "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
           chmod +x appimagetool.AppImage
-          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run --no-appstream AppDir "dist/Umbra-${ver}-x86_64.AppImage"
-          chmod +x "dist/Umbra-${ver}-x86_64.AppImage"
+          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run --no-appstream AppDir "dist/Hushroom-${ver}-x86_64.AppImage"
+          chmod +x "dist/Hushroom-${ver}-x86_64.AppImage"
 
-      - name: Package macOS Umbra.app archive
+      - name: Package macOS Hushroom.app archive
         if: runner.os == 'macOS'
         run: |
           ver="${{ needs.version.outputs.version }}"
           short_ver="${ver%%-*}"
-          bin="target/${{ matrix.target }}/release/umbra"
-          mkdir -p dist Umbra.app/Contents/MacOS Umbra.app/Contents/Resources
-          install -m 755 "$bin" Umbra.app/Contents/MacOS/umbra
-          install -m 644 packaging/macos/umbra.icns Umbra.app/Contents/Resources/umbra.icns
-          printf 'APPL????' > Umbra.app/Contents/PkgInfo
-          cat > Umbra.app/Contents/Info.plist <<EOF
+          bin="target/${{ matrix.target }}/release/hushroom"
+          mkdir -p dist Hushroom.app/Contents/MacOS Hushroom.app/Contents/Resources
+          install -m 755 "$bin" Hushroom.app/Contents/MacOS/hushroom
+          install -m 644 packaging/macos/hushroom.icns Hushroom.app/Contents/Resources/hushroom.icns
+          printf 'APPL????' > Hushroom.app/Contents/PkgInfo
+          cat > Hushroom.app/Contents/Info.plist <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
             <key>CFBundleDevelopmentRegion</key><string>en</string>
-            <key>CFBundleDisplayName</key><string>Umbra</string>
-            <key>CFBundleExecutable</key><string>umbra</string>
-            <key>CFBundleIconFile</key><string>umbra</string>
-            <key>CFBundleIdentifier</key><string>chat.umbra.Umbra</string>
+            <key>CFBundleDisplayName</key><string>Hushroom</string>
+            <key>CFBundleExecutable</key><string>hushroom</string>
+            <key>CFBundleIconFile</key><string>hushroom</string>
+            <key>CFBundleIdentifier</key><string>org.hivetalk.Hushroom</string>
             <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-            <key>CFBundleName</key><string>Umbra</string>
+            <key>CFBundleName</key><string>Hushroom</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>${short_ver}</string>
             <key>CFBundleVersion</key><string>${ver}</string>
             <key>LSMinimumSystemVersion</key><string>13.0</string>
             <key>NSHighResolutionCapable</key><true/>
-            <key>NSMicrophoneUsageDescription</key><string>Umbra uses the microphone for encrypted voice calls.</string>
-            <key>NSCameraUsageDescription</key><string>Umbra uses the camera for encrypted video calls.</string>
+            <key>NSMicrophoneUsageDescription</key><string>Hushroom uses the microphone for encrypted voice calls.</string>
+            <key>NSCameraUsageDescription</key><string>Hushroom uses the camera for encrypted video calls.</string>
             <key>CFBundleURLTypes</key>
             <array>
               <dict>
-                <key>CFBundleURLName</key><string>Umbra URL</string>
-                <key>CFBundleURLSchemes</key><array><string>umbra</string></array>
+                <key>CFBundleURLName</key><string>Hushroom URL</string>
+                <key>CFBundleURLSchemes</key><array><string>hushroom</string></array>
               </dict>
             </array>
           </dict>
           </plist>
           EOF
-          codesign --force --deep --sign - Umbra.app
-          tar -czf "dist/Umbra-${ver}-macos-arm64.tar.gz" Umbra.app
+          codesign --force --deep --sign - Hushroom.app
+          tar -czf "dist/Hushroom-${ver}-macos-arm64.tar.gz" Hushroom.app
           rm -rf dmg-stage
           mkdir dmg-stage
-          cp -R Umbra.app dmg-stage/
+          cp -R Hushroom.app dmg-stage/
           ln -s /Applications dmg-stage/Applications
-          hdiutil create -volname "Umbra ${ver}" -srcfolder dmg-stage -ov -format UDZO "dist/Umbra-${ver}-macos-arm64.dmg"
+          hdiutil create -volname "Hushroom ${ver}" -srcfolder dmg-stage -ov -format UDZO "dist/Hushroom-${ver}-macos-arm64.dmg"
 
       - name: Package Windows ZIP and Inno Setup installer
         if: runner.os == 'Windows'
@@ -210,11 +210,11 @@ jobs:
         run: |
           $ver = "${{ needs.version.outputs.version }}"
           $numVer = $ver.Split('-')[0]
-          $exe = "target\${{ matrix.target }}\release\umbra.exe"
+          $exe = "target\${{ matrix.target }}\release\hushroom.exe"
           New-Item -ItemType Directory -Force -Path dist, stage | Out-Null
-          Copy-Item $exe stage\umbra.exe
+          Copy-Item $exe stage\hushroom.exe
           Copy-Item LICENSE stage\LICENSE.txt
-          Compress-Archive -Path stage\* -DestinationPath "dist\Umbra-${ver}-windows-x64.zip" -Force
+          Compress-Archive -Path stage\* -DestinationPath "dist\Hushroom-${ver}-windows-x64.zip" -Force
 
           $iscc = @(
             "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
@@ -227,7 +227,7 @@ jobs:
           $stagePath = (Resolve-Path stage).Path
           $distPath = (Resolve-Path dist).Path
           $licPath = (Resolve-Path LICENSE).Path
-          & $iscc "/Q" "/DAppVersion=$ver" "/DVersionNumber=$numVer" "/DSourceDir=$stagePath" "/DLicenseFile=$licPath" "/O$distPath" "packaging\windows\umbra.iss"
+          & $iscc "/Q" "/DAppVersion=$ver" "/DVersionNumber=$numVer" "/DSourceDir=$stagePath" "/DLicenseFile=$licPath" "/O$distPath" "packaging\windows\hushroom.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v4
@@ -273,6 +273,6 @@ jobs:
           tag="${{ needs.version.outputs.tag }}"
           gh release create "$tag" release-assets/* \
             --target "${{ needs.version.outputs.commit }}" \
-            --title "Umbra ${{ needs.version.outputs.version }}" \
+            --title "Hushroom ${{ needs.version.outputs.version }}" \
             --notes "Automated nightly build of \`main\` at \`${{ needs.version.outputs.commit }}\`." \
             --prerelease

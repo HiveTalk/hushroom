@@ -1,4 +1,4 @@
-//! Full-window Settings modal (`ModalPortal`) housing all 11 Umbra + Cordn sections.
+//! Full-window Settings modal (`ModalPortal`) housing all 11 Hushroom + Cordn sections.
 
 pub mod account;
 pub mod appearance;
@@ -15,19 +15,19 @@ use kit::ui::{
     Separator, Sidebar, SidebarGroup, SidebarMenuButton, Switch,
 };
 use gpui::{App, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
-use umbra_core::application::Action;
+use hushroom_core::application::Action;
 
 use crate::ui::{
-    store::{SettingsSection, UmbraStore},
-    theme::UmbraPalette,
+    store::{SettingsSection, HushroomStore},
+    theme::HushroomPalette,
 };
 
 pub fn render_settings_modal(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let (active, search_input, search_q, signed_in, scroll_nav, scroll_body) = {
         let s = store.read(cx);
         if !s.settings_open {
@@ -113,7 +113,7 @@ pub fn render_settings_modal(
         })
         .collect();
 
-    ModalPortal::new("umbra-settings-modal")
+    ModalPortal::new("hushroom-settings-modal")
         .open(true)
         .layout(ModalLayout::Centered)
         .on_open_change(move |open, _, cx| {
@@ -349,7 +349,7 @@ pub fn toggle_row(
     title: impl Into<SharedString>,
     description: impl Into<SharedString>,
     checked: bool,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> gpui::AnyElement {
     let id = id.into();
@@ -398,7 +398,7 @@ pub fn unavailable_row(
     title: impl Into<SharedString>,
     description: impl Into<SharedString>,
     why: &'static str,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
 ) -> gpui::AnyElement {
     div()
         .w_full()
@@ -441,7 +441,7 @@ pub fn unavailable_row(
         .into_any_element()
 }
 
-/// Umbra does it on other systems and has no way to on this one yet.
+/// Hushroom does it on other systems and has no way to on this one yet.
 pub const NOT_ON_THIS_SYSTEM: &str = if cfg!(target_os = "macos") {
     "Not on macOS yet"
 } else {
@@ -451,7 +451,7 @@ pub const NOT_ON_THIS_SYSTEM: &str = if cfg!(target_os = "macos") {
 pub fn labeled_field(
     label: impl Into<SharedString>,
     child: impl IntoElement,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
 ) -> gpui::AnyElement {
     div()
         .w_full()

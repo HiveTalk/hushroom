@@ -27,21 +27,21 @@ use gpui::{
     Context, Entity, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, Render,
     Window, div, prelude::*,
 };
-use umbra_core::application::Action;
+use hushroom_core::application::Action;
 
-use super::{store::UmbraStore, theme::UmbraPalette};
+use super::{store::HushroomStore, theme::HushroomPalette};
 use crate::keybinds::{self, Key};
 
-/// Root desktop window composing Umbra's integrated title chrome, responsive
+/// Root desktop window composing Hushroom's integrated title chrome, responsive
 /// `SidebarShell` (Coordinator Rail + Scoped Sidebar), center chat stage,
 /// multi-lens right inspector, floating inbox, modal dialogs, settings explorer,
 /// telemetry status bar, and `Toaster`.
-pub struct UmbraRootView {
-    pub store: Entity<UmbraStore>,
+pub struct HushroomRootView {
+    pub store: Entity<HushroomStore>,
 }
 
-impl UmbraRootView {
-    pub fn new(store: Entity<UmbraStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+impl HushroomRootView {
+    pub fn new(store: Entity<HushroomStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         ensure_focus_keybindings(cx);
         ensure_input_keybindings(cx);
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
@@ -67,10 +67,10 @@ impl UmbraRootView {
 }
 
 fn handle_recorder_key(
-    store: &mut UmbraStore,
+    store: &mut HushroomStore,
     key: Option<Key>,
     pressed: bool,
-    cx: &mut Context<UmbraStore>,
+    cx: &mut Context<HushroomStore>,
 ) -> bool {
     if !store.recording_ptt && store.recording_keybind_id.is_none() {
         return false;
@@ -85,7 +85,7 @@ fn handle_recorder_key(
 }
 
 /// Saves the shortcut a recording ended with, as the key it was recorded for.
-fn save_recorded(store: &mut UmbraStore, shortcut: keybinds::Shortcut, cx: &mut Context<UmbraStore>) {
+fn save_recorded(store: &mut HushroomStore, shortcut: keybinds::Shortcut, cx: &mut Context<HushroomStore>) {
     if store.recording_ptt {
         store.layout.push_to_talk_key = Some(shortcut);
         store.recording_ptt = false;
@@ -104,10 +104,10 @@ fn save_recorded(store: &mut UmbraStore, shortcut: keybinds::Shortcut, cx: &mut 
 /// key-up for a key let go while Command is held, and the recorder would
 /// wait for it.
 fn handle_recorder_modifiers(
-    store: &mut UmbraStore,
+    store: &mut HushroomStore,
     changes: Vec<(Key, bool)>,
     none_held: bool,
-    cx: &mut Context<UmbraStore>,
+    cx: &mut Context<HushroomStore>,
 ) {
     for (key, down) in changes {
         handle_recorder_key(store, Some(key), down, cx);
@@ -122,14 +122,14 @@ fn handle_recorder_modifiers(
     }
 }
 
-impl Render for UmbraRootView {
+impl Render for HushroomRootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.store.read(cx).images.drain_dropped_images(window);
         let layout = self.store.read(cx).layout.clone();
         super::theme::apply_layout_globals(&layout, cx);
         window.set_rem_size(gpui::px(16.0 * layout.zoom_pct() / 100.0));
         let theme = cx.theme().clone();
-        let palette = cx.global::<UmbraPalette>().clone();
+        let palette = cx.global::<HushroomPalette>().clone();
         let compact_shell = common::is_compact_shell_width(resolve_viewport(window, cx).width_px);
         let (signed_in, show_system_titlebar, voice_stage_mode, mobile_drawer_open) = {
             let s = self.store.read(cx);
@@ -217,7 +217,7 @@ impl Render for UmbraRootView {
         let compact_drawer_portal = (signed_in && compact_shell && mobile_drawer_open).then(|| {
             let st_drawer_close = store_drawer.clone();
             let st_drawer_content = store_drawer.clone();
-            ModalPortal::new("umbra-compact-nav-drawer")
+            ModalPortal::new("hushroom-compact-nav-drawer")
                 .open(true)
                 .layout(ModalLayout::Edge(Side::Left))
                 .on_open_change(move |open, _, cx| {
@@ -234,7 +234,7 @@ impl Render for UmbraRootView {
                 .into_any_element()
         });
 
-        let mut shell = WorkspaceShell::new("umbra-workspace-shell").center(body);
+        let mut shell = WorkspaceShell::new("hushroom-workspace-shell").center(body);
         if !show_system_titlebar {
             shell = shell.top_bar(window_bar::render_window_bar(&self.store, window, cx));
         }
@@ -243,7 +243,7 @@ impl Render for UmbraRootView {
         }
 
         let root_el = div()
-            .id("umbra-root")
+            .id("hushroom-root")
             .relative()
             .size_full()
             .overflow_hidden()

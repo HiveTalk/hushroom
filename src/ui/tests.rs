@@ -1,4 +1,4 @@
-//! Unit tests covering Umbra's GPUI + Anthos UI presentation helpers,
+//! Unit tests covering Hushroom's GPUI + Anthos UI presentation helpers,
 //! palette & theme mapping, Voice & Video device catalog, Layout serialization,
 //! and Cordn Coordinator vs 2-party DM state routing.
 
@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use kit::core::RadiusPreset;
 use gpui::{RenderImage, hsla};
 use image::{Frame, RgbaImage};
-use umbra_core::{
+use hushroom_core::{
     application::{Action, Application, Navigation},
     chat::{
         ChatRoom, ChatServer, Event, Picture, Pixels, Reacts, RoomIndex, CordnJoinRequest,
@@ -24,7 +24,7 @@ use super::{
     images::{CACHED_URL_IMAGES, ImageCache, picture_to_render_image},
     layout_prefs::{AnthosBaseChoice, InputMode, Layout, MessageDensity, RadiusChoice},
     store::{
-        InboxTab, RightInspectorTab, SettingsSection, SwitcherFilter, UmbraStore, device_rows,
+        InboxTab, RightInspectorTab, SettingsSection, SwitcherFilter, HushroomStore, device_rows,
         lookup_room_invite_link, resolve_preferred_inbox_tab,
     },
     theme::{self, ClientStyle, CustomTheme},
@@ -190,7 +190,7 @@ fn settings_sections_include_coordinators_relays_and_voice() {
 }
 
 #[test]
-fn layout_json_round_trip_preserves_anthos_and_umbra_settings() {
+fn layout_json_round_trip_preserves_anthos_and_hushroom_settings() {
     let mut layout = Layout::default();
     layout.theme = Some("bonfire".to_owned());
     layout.client_style = ClientStyle::Classic;
@@ -204,7 +204,7 @@ fn layout_json_round_trip_preserves_anthos_and_umbra_settings() {
     layout.system_title_bar = Some(true);
 
     let dir = std::env::temp_dir().join(format!(
-        "umbra-layout-test-{}",
+        "hushroom-layout-test-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -437,7 +437,7 @@ fn image_cache_supports_readonly_render_lookups_and_queues_missing_urls() {
     let cache = ImageCache::default();
     let mut pictures = std::collections::HashMap::new();
 
-    // Missing URL is queued once via &self without mutating UmbraStore
+    // Missing URL is queued once via &self without mutating HushroomStore
     assert!(cache.get_or_queue("https://example.com/a.png", &pictures).is_none());
     assert!(cache.get_or_queue("https://example.com/a.png", &pictures).is_none());
     assert_eq!(
@@ -531,7 +531,7 @@ fn chat_markdown_preserves_shift_enter_line_breaks_and_parses_git_blocks() {
     use super::views::chat_markdown::{
         ChatBlock, extract_cordn_link, parse_chat_blocks,
     };
-    use umbra_core::git_links::{
+    use hushroom_core::git_links::{
         extract_git_links, is_unified_diff, normalize_unified_diff,
     };
 
@@ -633,7 +633,7 @@ fn chat_markdown_preserves_shift_enter_line_breaks_and_parses_git_blocks() {
 
 #[test]
 fn mention_letterlike_folding_and_nip05_matching_work() {
-    use umbra_core::mention::{Candidate, fold_letterlike, matching};
+    use hushroom_core::mention::{Candidate, fold_letterlike, matching};
 
     assert_eq!(fold_letterlike("₿²"), "b2");
     assert_eq!(fold_letterlike("Ａｌｉｃｅ"), "alice");
@@ -743,7 +743,7 @@ fn call_grid_layout_and_privacy_code_formatting() {
 
 #[test]
 fn image_cache_tracks_retired_feed_frames_for_gpu_eviction() {
-    use umbra_core::picture::Feed;
+    use hushroom_core::picture::Feed;
 
     let feed = Feed::default();
     feed.show_at(Some((1, 1)));
@@ -767,7 +767,7 @@ fn image_cache_tracks_retired_feed_frames_for_gpu_eviction() {
 
 #[test]
 fn layout_defaults_stream_quality_to_source_60fps_high_quality() {
-    use umbra_core::voice::{Resolution, StreamCodec};
+    use hushroom_core::voice::{Resolution, StreamCodec};
 
     let layout = Layout::default();
     assert_eq!(layout.effective_share_resolution(), Resolution::Source);
@@ -851,62 +851,62 @@ fn layout_persists_non_video_filter_and_call_chat_width() {
 #[test]
 fn account_voice_toggles_outside_calls_set_how_the_next_call_starts() {
     let mut layout = Layout::default();
-    assert_eq!(UmbraStore::join_voice_state(&layout), (false, false));
+    assert_eq!(HushroomStore::join_voice_state(&layout), (false, false));
 
-    assert_eq!(UmbraStore::toggle_join_mute(&mut layout), Sound::Mute);
-    assert_eq!(UmbraStore::join_voice_state(&layout), (true, false));
-    assert_eq!(UmbraStore::toggle_join_mute(&mut layout), Sound::Unmute);
-    assert_eq!(UmbraStore::join_voice_state(&layout), (false, false));
+    assert_eq!(HushroomStore::toggle_join_mute(&mut layout), Sound::Mute);
+    assert_eq!(HushroomStore::join_voice_state(&layout), (true, false));
+    assert_eq!(HushroomStore::toggle_join_mute(&mut layout), Sound::Unmute);
+    assert_eq!(HushroomStore::join_voice_state(&layout), (false, false));
 
-    assert_eq!(UmbraStore::toggle_join_deafen(&mut layout), Sound::Deafen);
-    assert_eq!(UmbraStore::join_voice_state(&layout), (true, true));
-    assert_eq!(UmbraStore::toggle_join_mute(&mut layout), Sound::Undeafen);
+    assert_eq!(HushroomStore::toggle_join_deafen(&mut layout), Sound::Deafen);
+    assert_eq!(HushroomStore::join_voice_state(&layout), (true, true));
+    assert_eq!(HushroomStore::toggle_join_mute(&mut layout), Sound::Undeafen);
     assert_eq!(
-        UmbraStore::join_voice_state(&layout),
+        HushroomStore::join_voice_state(&layout),
         (false, false),
         "unmuting a deafened join undeafens it too"
     );
 
     layout.deafen_on_join = true;
-    assert_eq!(UmbraStore::toggle_join_deafen(&mut layout), Sound::Undeafen);
-    assert_eq!(UmbraStore::join_voice_state(&layout), (false, false));
+    assert_eq!(HushroomStore::toggle_join_deafen(&mut layout), Sound::Undeafen);
+    assert_eq!(HushroomStore::join_voice_state(&layout), (false, false));
 }
 
 #[test]
 fn sound_effects_are_quiet_while_deafened_except_undeafening() {
-    let mut voice = umbra_core::voice::State::default();
-    assert!(UmbraStore::sound_effect_audible(&voice, Sound::Message));
-    voice.phase = umbra_core::voice::Phase::Connected;
+    let mut voice = hushroom_core::voice::State::default();
+    assert!(HushroomStore::sound_effect_audible(&voice, Sound::Message));
+    voice.phase = hushroom_core::voice::Phase::Connected;
     voice.deafened = true;
-    assert!(!UmbraStore::sound_effect_audible(&voice, Sound::Message));
-    assert!(!UmbraStore::sound_effect_audible(&voice, Sound::Join));
-    assert!(UmbraStore::sound_effect_audible(&voice, Sound::Deafen));
-    assert!(UmbraStore::sound_effect_audible(&voice, Sound::Undeafen));
+    assert!(!HushroomStore::sound_effect_audible(&voice, Sound::Message));
+    assert!(!HushroomStore::sound_effect_audible(&voice, Sound::Join));
+    assert!(HushroomStore::sound_effect_audible(&voice, Sound::Deafen));
+    assert!(HushroomStore::sound_effect_audible(&voice, Sound::Undeafen));
     voice.deafened = false;
-    assert!(UmbraStore::sound_effect_audible(&voice, Sound::Message));
+    assert!(HushroomStore::sound_effect_audible(&voice, Sound::Message));
 }
 
 #[test]
 fn sound_gain_follows_the_master_slider_and_per_sound_share() {
     let mut layout = Layout::default();
-    assert_eq!(UmbraStore::sound_gain(&layout, Sound::Message), 1.0);
+    assert_eq!(HushroomStore::sound_gain(&layout, Sound::Message), 1.0);
 
     layout.sound_volume = Some(50);
-    assert_eq!(UmbraStore::sound_gain(&layout, Sound::Message), 0.25);
+    assert_eq!(HushroomStore::sound_gain(&layout, Sound::Message), 0.25);
     layout.sound_volume = Some(200);
-    assert_eq!(UmbraStore::sound_gain(&layout, Sound::Message), 4.0);
+    assert_eq!(HushroomStore::sound_gain(&layout, Sound::Message), 4.0);
 
     layout.sound_volume = Some(100);
     layout.each_sound.insert(Sound::Message, 50);
     assert_eq!(
-        UmbraStore::sound_gain(&layout, Sound::Message),
+        HushroomStore::sound_gain(&layout, Sound::Message),
         1.0,
         "per-sound volumes wait for their adjustment setting"
     );
     layout.adjust_each_sound = true;
-    assert_eq!(UmbraStore::sound_gain(&layout, Sound::Message), 0.5);
+    assert_eq!(HushroomStore::sound_gain(&layout, Sound::Message), 0.5);
     layout.each_sound.insert(Sound::Message, 0);
-    assert_eq!(UmbraStore::sound_gain(&layout, Sound::Message), 0.0);
+    assert_eq!(HushroomStore::sound_gain(&layout, Sound::Message), 0.0);
 }
 
 #[test]
@@ -1095,14 +1095,14 @@ fn activities_catalog_filters_and_layout_records_recents() {
 #[test]
 fn peer_avatar_url_resolves_across_member_account_messages_contacts_and_dm() {
     use std::sync::Arc;
-    use umbra_core::chat::{ChatMember, ChatMessage, Contact, Role};
+    use hushroom_core::chat::{ChatMember, ChatMessage, Contact, Role};
 
     let mut app = Application::default();
     app.state.account = Some("npub1own".into());
     app.state.account_avatar = Some("https://cdn.example/own.png".into());
 
     // 1. Explicit non-empty URL always wins.
-    let (url, is_own) = UmbraStore::resolve_peer_avatar_url(
+    let (url, is_own) = HushroomStore::resolve_peer_avatar_url(
         &app.state,
         "npub1own",
         Some("https://cdn.example/explicit.png"),
@@ -1134,13 +1134,13 @@ fn peer_avatar_url_resolves_across_member_account_messages_contacts_and_dm() {
         tag: None,
         boosting_since: None,
     }])));
-    let (url, is_own) = UmbraStore::resolve_peer_avatar_url(&app.state, "npub1peer", Some("  "), None);
+    let (url, is_own) = HushroomStore::resolve_peer_avatar_url(&app.state, "npub1peer", Some("  "), None);
     assert_eq!(url.as_deref(), Some("https://cdn.example/member.png"));
     assert!(!is_own);
 
     // 3. Own account falls back to `account_avatar` (and `cordn.own_picture`) and ignores remote DM avatar.
     app.state.members = Some(Ok(Arc::new(vec![])));
-    let (url, is_own) = UmbraStore::resolve_peer_avatar_url(
+    let (url, is_own) = HushroomStore::resolve_peer_avatar_url(
         &app.state,
         "NPUB1OWN",
         None,
@@ -1162,7 +1162,7 @@ fn peer_avatar_url_resolves_across_member_account_messages_contacts_and_dm() {
     });
     app.state.cordn = Some(std::sync::Arc::new(snap));
 
-    let (url, is_own) = UmbraStore::resolve_peer_avatar_url(
+    let (url, is_own) = HushroomStore::resolve_peer_avatar_url(
         &app.state,
         "npub1staircase_own",
         None,
@@ -1173,7 +1173,7 @@ fn peer_avatar_url_resolves_across_member_account_messages_contacts_and_dm() {
 
     // Clear own_picture -> own account must NOT pick up DM room's remote avatar.
     std::sync::Arc::make_mut(app.state.cordn.as_mut().unwrap()).own_picture = None;
-    let (url, is_own) = UmbraStore::resolve_peer_avatar_url(
+    let (url, is_own) = HushroomStore::resolve_peer_avatar_url(
         &app.state,
         "npub1own",
         None,
@@ -1188,15 +1188,15 @@ fn peer_avatar_url_resolves_across_member_account_messages_contacts_and_dm() {
         avatar: Some("https://cdn.example/msg-author.png".into()),
         ..Default::default()
     })]);
-    let (url, _) = UmbraStore::resolve_peer_avatar_url(&app.state, "npub1author", None, None);
+    let (url, _) = HushroomStore::resolve_peer_avatar_url(&app.state, "npub1author", None, None);
     assert_eq!(url.as_deref(), Some("https://cdn.example/msg-author.png"));
 
     // 5. Cordn contacts fallback matches case-insensitively.
-    let (url, _) = UmbraStore::resolve_peer_avatar_url(&app.state, "npub1contact", None, None);
+    let (url, _) = HushroomStore::resolve_peer_avatar_url(&app.state, "npub1contact", None, None);
     assert_eq!(url.as_deref(), Some("https://cdn.example/contact.png"));
 
     // 6. Direct DM room avatar fallback applies for remote peers.
-    let (url, is_own) = UmbraStore::resolve_peer_avatar_url(
+    let (url, is_own) = HushroomStore::resolve_peer_avatar_url(
         &app.state,
         "npub1remote",
         None,
@@ -1208,7 +1208,7 @@ fn peer_avatar_url_resolves_across_member_account_messages_contacts_and_dm() {
 
 #[test]
 #[cfg_attr(target_os = "macos", ignore = "gpui_macos::MacPlatform requires AppKit's OS main thread, which libtest worker threads aren't")]
-fn chess_umbra_room_mode_defers_wire_emit_without_double_lease_panic() {
+fn chess_hushroom_room_mode_defers_wire_emit_without_double_lease_panic() {
     use std::sync::{Arc, Mutex};
     use chess_core::ChessWireMessage;
     use gpui::AppContext as _;
@@ -1222,7 +1222,7 @@ fn chess_umbra_room_mode_defers_wire_emit_without_double_lease_panic() {
         let captured_inner = Arc::clone(&captured_cb);
 
         chess.update(cx, |st, _| {
-            st.game_id = "chess-test-umbra".to_owned();
+            st.game_id = "chess-test-hushroom".to_owned();
             st.set_wire_sender(Some(Arc::new(move |outgoing, app| {
                 // Re-read the leased entity inside wire_sender (previously caused double_lease_panic).
                 let gid = chess_weak
@@ -1242,16 +1242,16 @@ fn chess_umbra_room_mode_defers_wire_emit_without_double_lease_panic() {
         .detach();
 
         chess.update(cx, |st, cx| {
-            st.set_mode(anthos_chess::GameMode::UmbraRoom, cx);
+            st.set_mode(anthos_chess::GameMode::HushroomRoom, cx);
         });
     });
 
     let events = captured.lock().unwrap();
-    assert_eq!(events.len(), 1, "expected Invite wire event from UmbraRoom switch");
-    assert_eq!(events[0].0, "chess-test-umbra");
+    assert_eq!(events.len(), 1, "expected Invite wire event from HushroomRoom switch");
+    assert_eq!(events[0].0, "chess-test-hushroom");
     assert!(matches!(
         events[0].1,
-        ChessWireMessage::Invite { ref game_id, .. } if game_id == "chess-test-umbra"
+        ChessWireMessage::Invite { ref game_id, .. } if game_id == "chess-test-hushroom"
     ));
 }
 
@@ -1291,7 +1291,7 @@ fn style_profile_persists_all_variants_and_defaults_on_legacy_json() {
 }
 
 #[test]
-fn style_profile_applies_to_anthos_theme_while_preserving_umbra_surface_tokens() {
+fn style_profile_applies_to_anthos_theme_while_preserving_hushroom_surface_tokens() {
     use kit::StyleProfile;
     use gpui::px;
 
@@ -1395,9 +1395,9 @@ fn video_time_formatting_and_timed_frame_cache_work() {
     assert_eq!(format_video_time(65_000), "1:05");
     assert_eq!(format_video_time(3_723_000), "1:02:03");
 
-    let frames = umbra_core::frames::Frames::create(4, 2).expect("frames");
+    let frames = hushroom_core::frames::Frames::create(4, 2).expect("frames");
     let path = frames.path().expect("frames path");
-    let mut writer = umbra_core::frames::Writer::open(&path).expect("writer");
+    let mut writer = hushroom_core::frames::Writer::open(&path).expect("writer");
     frames.unlink();
 
     let cache = ImageCache::default();

@@ -2,10 +2,10 @@
 //! such as push to talk or toggling mute. One [`Watcher`] watches them all:
 //! through the GlobalShortcuts portal on Wayland, XInput 2's raw key events on
 //! X11, and low-level keyboard and mouse hooks on Windows. Where none of these
-//! works, they work while Umbra's window has the focus, and settings say so.
+//! works, they work while Hushroom's window has the focus, and settings say so.
 //!
 //! Holding keybinds (push to talk, push to mute) set
-//! [`umbra_core::push_to_talk`]'s atomics from the thread that hears the
+//! [`hushroom_core::push_to_talk`]'s atomics from the thread that hears the
 //! key, so the microphone never waits on the window; the others go to the
 //! window's event loop through [`Toggled`].
 use std::{
@@ -18,7 +18,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use umbra_core::runtime::BackgroundRuntime;
+use hushroom_core::runtime::BackgroundRuntime;
 
 /// The most keys one keybind holds together.
 pub const MOST_KEYS: usize = 4;
@@ -65,7 +65,7 @@ pub struct Key {
     /// As settings show it, such as "V" or "Right Ctrl".
     pub name: String,
     /// Its XKB keysym name, such as "v" or "Control_R", from which the
-    /// GlobalShortcuts portal gets the shortcut Umbra would like.
+    /// GlobalShortcuts portal gets the shortcut Hushroom would like.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger: Option<String>,
 }
@@ -516,8 +516,8 @@ impl Sink {
     fn act(&self, action: Action, down: bool) {
         match action {
             Action::Unassigned => {}
-            Action::PushToTalk => umbra_core::push_to_talk::hold(down),
-            Action::PushToMute => umbra_core::push_to_talk::hold_mute(down),
+            Action::PushToTalk => hushroom_core::push_to_talk::hold(down),
+            Action::PushToMute => hushroom_core::push_to_talk::hold_mute(down),
             toggles if down => (self.toggled)(toggles),
             _ => {}
         }
@@ -752,12 +752,12 @@ pub enum Reach {
     /// Asking the desktop for them.
     #[default]
     Asking,
-    /// In every app, as Umbra hears every key.
+    /// In every app, as Hushroom hears every key.
     Everywhere,
     /// In every app, as the desktop runs them: it may give them other keys,
     /// or none until it's asked to allow them; see [`Status::given`].
     Desktop,
-    /// Only while Umbra's window has the focus, for this reason, which
+    /// Only while Hushroom's window has the focus, for this reason, which
     /// the note goes on from.
     Focused(&'static str),
 }
@@ -776,7 +776,7 @@ impl Status {
     pub fn talk_note(&self) -> String {
         match &self.reach {
             Reach::Asking => {
-                "Asking your desktop to let Umbra use the key in every app...".into()
+                "Asking your desktop to let Hushroom use the key in every app...".into()
             }
             Reach::Everywhere => "Hold the key in any app to talk.".into(),
             Reach::Desktop => match self.given.get(TALK_SHORTCUT) {
@@ -786,7 +786,7 @@ impl Status {
                 _ => "Your desktop hasn't allowed this shortcut yet. Approve it in your system's global shortcuts settings.".into(),
             },
             Reach::Focused(why) => format!(
-                "{why}, so push to talk works only while Umbra's window is in front."
+                "{why}, so push to talk works only while Hushroom's window is in front."
             ),
         }
     }
@@ -795,12 +795,12 @@ impl Status {
     pub fn page_note(&self) -> String {
         match &self.reach {
             Reach::Asking => {
-                "Asking your desktop to let Umbra use these keybinds in every app...".into()
+                "Asking your desktop to let Hushroom use these keybinds in every app...".into()
             }
             Reach::Everywhere => "Keybinds work in any app.".into(),
             Reach::Desktop => "Your desktop runs these keybinds in every app: it may ask you to allow each, or give one other keys. Change them in your system's global shortcuts settings.".into(),
             Reach::Focused(why) => {
-                format!("{why}, so keybinds work only while Umbra's window is in front.")
+                format!("{why}, so keybinds work only while Hushroom's window is in front.")
             }
         }
     }
@@ -1021,7 +1021,7 @@ impl Watcher {
         {
             let _ = (runtime, sink);
             report(Status {
-                reach: Reach::Focused("Umbra can't watch keys in other apps on this system yet"),
+                reach: Reach::Focused("Hushroom can't watch keys in other apps on this system yet"),
                 given: HashMap::new(),
             });
         }
@@ -1056,8 +1056,8 @@ impl Drop for Watcher {
         }
         TALK_CODES.take();
         PRESSED_TALK_KEY.store(false, Ordering::Relaxed);
-        umbra_core::push_to_talk::hold(false);
-        umbra_core::push_to_talk::hold_mute(false);
+        hushroom_core::push_to_talk::hold(false);
+        hushroom_core::push_to_talk::hold_mute(false);
     }
 }
 
@@ -1082,7 +1082,7 @@ mod linux {
         },
         rust_connection::RustConnection,
     };
-    use umbra_core::runtime::{BackgroundRuntime, BackgroundTask};
+    use hushroom_core::runtime::{BackgroundRuntime, BackgroundTask};
     use zbus::{
         Connection, MessageStream,
         zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value},
@@ -1097,7 +1097,7 @@ mod linux {
     }
 
     /// A shortcut to bind through the portal: its id, what settings call
-    /// it, and the keys Umbra would like for it.
+    /// it, and the keys Hushroom would like for it.
     pub(super) struct Wanted {
         pub id: String,
         pub description: &'static str,
@@ -1138,7 +1138,7 @@ mod linux {
                             );
                             report(Status {
                                 reach: Reach::Focused(
-                                    "Your desktop doesn't offer Umbra global shortcuts",
+                                    "Your desktop doesn't offer Hushroom global shortcuts",
                                 ),
                                 given: HashMap::new(),
                             });
@@ -1157,7 +1157,7 @@ mod linux {
                 Err(error) => {
                     tracing::info!(error = format!("{error:#}"), "no global keybinds on X11");
                     report(Status {
-                        reach: Reach::Focused("Umbra couldn't watch keys in other apps"),
+                        reach: Reach::Focused("Hushroom couldn't watch keys in other apps"),
                         given: HashMap::new(),
                     });
                     None
@@ -1180,7 +1180,7 @@ mod linux {
         report: &Report,
     ) -> Result<()> {
         let connection = Connection::session().await?;
-        // Names Umbra to the portal, which outside a sandbox can't tell
+        // Names Hushroom to the portal, which outside a sandbox can't tell
         // the app otherwise; older portals don't have it.
         let _ = connection
             .call_method(
@@ -1201,7 +1201,7 @@ mod linux {
             .context("no name on the session bus")?
             .trim_start_matches(':')
             .replace('.', "_");
-        let token = format!("umbra_{}", std::process::id());
+        let token = format!("hushroom_{}", std::process::id());
         let request = |step: &str| format!("{PATH}/request/{sender}/{token}_{step}");
 
         let options = HashMap::from([
@@ -1385,7 +1385,7 @@ mod linux {
             let stop = Arc::new(AtomicBool::new(false));
             let (waiting, stopped) = (connection.clone(), stop.clone());
             std::thread::Builder::new()
-                .name("umbra-keybinds".into())
+                .name("hushroom-keybinds".into())
                 .spawn(move || {
                     let out = &mut |action, down| sink.act(action, down);
                     while !stopped.load(Ordering::Relaxed) {
@@ -1401,7 +1401,7 @@ mod linux {
                             Err(error) => {
                                 tracing::warn!(%error, "lost the X server's keys");
                                 report(Status {
-                                    reach: Reach::Focused("Umbra lost the X server's keys"),
+                                    reach: Reach::Focused("Hushroom lost the X server's keys"),
                                     given: HashMap::new(),
                                 });
                                 break;
@@ -1445,7 +1445,7 @@ mod linux {
         /// Waits up to two seconds for push to talk to be `held` or not.
         fn wait_held(held: bool) {
             let until = Instant::now() + Duration::from_secs(2);
-            while umbra_core::push_to_talk::held() != held {
+            while hushroom_core::push_to_talk::held() != held {
                 assert!(Instant::now() < until, "the key wasn't held: {held}");
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -1502,7 +1502,7 @@ mod linux {
             // Another key leaves it alone.
             xdotool(&["key", "b"]);
             std::thread::sleep(Duration::from_millis(100));
-            assert!(!umbra_core::push_to_talk::held());
+            assert!(!hushroom_core::push_to_talk::held());
             // The right Ctrl holds the combination as well as the left.
             xdotool(&["key", "Control_R+m"]);
             xdotool(&["key", "m"]);
@@ -1677,7 +1677,7 @@ mod linux {
             let _task =
                 runtime.spawn(async move { portal(wanted, &mut matcher, &sink, &report).await });
             let until = Instant::now() + Duration::from_secs(5);
-            while !umbra_core::push_to_talk::held() {
+            while !hushroom_core::push_to_talk::held() {
                 assert!(
                     Instant::now() < until,
                     "the shortcut wasn't held: {:?}",
@@ -1792,7 +1792,7 @@ mod windows {
                 .collect();
             let (started, thread) = mpsc::sync_channel(1);
             let spawned = std::thread::Builder::new()
-                .name("umbra-keybinds".into())
+                .name("hushroom-keybinds".into())
                 .spawn(move || {
                     HOOKED.set(Some(Hooked {
                         matcher,
@@ -1860,7 +1860,7 @@ mod windows {
                     tracing::warn!("Windows didn't install the keybind hooks");
                     report(Status {
                         reach: Reach::Focused(
-                            "Windows didn't let Umbra watch keys in other apps",
+                            "Windows didn't let Hushroom watch keys in other apps",
                         ),
                         given: HashMap::new(),
                     });
@@ -2178,7 +2178,7 @@ mod windows {
 
         fn wait_held(held: bool) {
             let until = Instant::now() + Duration::from_secs(2);
-            while umbra_core::push_to_talk::held() != held {
+            while hushroom_core::push_to_talk::held() != held {
                 assert!(Instant::now() < until, "the key wasn't held: {held}");
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -2240,18 +2240,18 @@ mod windows {
                 Matcher::new(&[watched(Action::PushToTalk, &[0x2F])]),
                 sink().0,
             ); // V
-            umbra_core::push_to_talk::hold(false);
+            hushroom_core::push_to_talk::hold(false);
             key(WM_KEYDOWN, 0, 0x56, LLKHF_INJECTED); // VK_V
-            assert!(umbra_core::push_to_talk::held());
+            assert!(hushroom_core::push_to_talk::held());
             key(WM_KEYUP, 0, 0x56, LLKHF_INJECTED);
-            assert!(!umbra_core::push_to_talk::held());
+            assert!(!hushroom_core::push_to_talk::held());
             // The made-up Left Ctrl of AltGr holds nothing.
             hooked_here(
                 Matcher::new(&[watched(Action::PushToTalk, &[0x1D])]),
                 sink().0,
             );
             key(WM_KEYDOWN, 0x21D, 0xA2, 0);
-            assert!(!umbra_core::push_to_talk::held());
+            assert!(!hushroom_core::push_to_talk::held());
             HOOKED.take();
         }
 
@@ -2264,14 +2264,14 @@ mod windows {
                 Matcher::new(&[watched(Action::PushToTalk, &[0xE01D])]),
                 sink().0,
             ); // Right Ctrl
-            umbra_core::push_to_talk::hold(false);
+            hushroom_core::push_to_talk::hold(false);
             key(WM_KEYDOWN, 0x1D, 0xA2, 0);
-            assert!(!umbra_core::push_to_talk::held(), "Left Ctrl");
+            assert!(!hushroom_core::push_to_talk::held(), "Left Ctrl");
             key(WM_KEYUP, 0x1D, 0xA2, 0);
             key(WM_KEYDOWN, 0x1D, 0xA3, LLKHF_EXTENDED);
-            assert!(umbra_core::push_to_talk::held());
+            assert!(hushroom_core::push_to_talk::held());
             key(WM_KEYUP, 0x1D, 0xA3, LLKHF_EXTENDED);
-            assert!(!umbra_core::push_to_talk::held());
+            assert!(!hushroom_core::push_to_talk::held());
             HOOKED.take();
         }
 
@@ -2295,28 +2295,28 @@ mod windows {
                 }
             }
 
-            umbra_core::push_to_talk::hold(false);
+            hushroom_core::push_to_talk::hold(false);
             hooked_here(
                 Matcher::new(&[watched(Action::PushToTalk, &[MOUSE_4])]),
                 sink().0,
             );
             event(WM_XBUTTONDOWN, XBUTTON2);
-            assert!(!umbra_core::push_to_talk::held());
+            assert!(!hushroom_core::push_to_talk::held());
             event(WM_XBUTTONDOWN, XBUTTON1);
-            assert!(umbra_core::push_to_talk::held());
+            assert!(hushroom_core::push_to_talk::held());
             event(WM_XBUTTONUP, XBUTTON2);
-            assert!(umbra_core::push_to_talk::held());
+            assert!(hushroom_core::push_to_talk::held());
             event(WM_XBUTTONUP, XBUTTON1);
-            assert!(!umbra_core::push_to_talk::held());
+            assert!(!hushroom_core::push_to_talk::held());
 
             hooked_here(
                 Matcher::new(&[watched(Action::PushToTalk, &[MOUSE_5])]),
                 sink().0,
             );
             event(WM_XBUTTONDOWN, XBUTTON2);
-            assert!(umbra_core::push_to_talk::held());
+            assert!(hushroom_core::push_to_talk::held());
             event(WM_XBUTTONUP, XBUTTON2);
-            assert!(!umbra_core::push_to_talk::held());
+            assert!(!hushroom_core::push_to_talk::held());
             HOOKED.take();
         }
 
@@ -2341,7 +2341,7 @@ mod windows {
             send_mouse(XBUTTON2, false);
             send_mouse(XBUTTON2, true);
             std::thread::sleep(Duration::from_millis(100));
-            assert!(!umbra_core::push_to_talk::held());
+            assert!(!hushroom_core::push_to_talk::held());
             drop(hook);
         }
 
@@ -2371,7 +2371,7 @@ mod windows {
             send(0x30, false); // B
             send(0x30, true);
             std::thread::sleep(Duration::from_millis(100));
-            assert!(!umbra_core::push_to_talk::held());
+            assert!(!hushroom_core::push_to_talk::held());
             send(0x1D, false);
             send(0x32, false);
             send(0x32, false); // a repeat
@@ -2781,11 +2781,11 @@ mod tests {
             status.given_note("keybind-2").as_deref(),
             Some("Your desktop hasn't allowed it yet.")
         );
-        status.reach = Reach::Focused("Your desktop doesn't offer Umbra global shortcuts");
+        status.reach = Reach::Focused("Your desktop doesn't offer Hushroom global shortcuts");
         assert_eq!(status.given_note("keybind-2"), None);
         assert_eq!(
             status.page_note(),
-            "Your desktop doesn't offer Umbra global shortcuts, so keybinds work only while Umbra's window is in front."
+            "Your desktop doesn't offer Hushroom global shortcuts, so keybinds work only while Hushroom's window is in front."
         );
     }
 }

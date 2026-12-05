@@ -9,7 +9,7 @@ use kit::ui::{
     SegmentedControl, Select, Slider, TabsList,
 };
 use gpui::{App, Entity, FontWeight, div, img, prelude::*, px};
-use umbra_core::{
+use hushroom_core::{
     application::Action,
     noise::{Strength, Suppressor},
     push_to_talk,
@@ -18,13 +18,13 @@ use umbra_core::{
 
 use crate::ui::{
     layout_prefs::InputMode,
-    store::{UmbraStore, device_rows},
-    theme::UmbraPalette,
+    store::{HushroomStore, device_rows},
+    theme::HushroomPalette,
     views::settings::{labeled_field, toggle_row},
 };
 
-pub fn render(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+pub fn render(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<HushroomPalette>().clone();
     let s = store.read(cx);
 
     let v = &s.app.state.voice;

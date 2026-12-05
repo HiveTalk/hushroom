@@ -11,12 +11,12 @@ use kit::{
     core::{BaseColor, RadiusPreset},
 };
 use serde::{Deserialize, Serialize};
-use umbra_core::{
+use hushroom_core::{
     application::Cosmetics,
     clock,
     sounds::{Sound, SoundSet},
 };
-use umbra_core::cordn_chat::InviteLinkStyle;
+use hushroom_core::cordn_chat::InviteLinkStyle;
 
 use super::theme::{self, ClientStyle, CustomTheme};
 
@@ -183,7 +183,7 @@ impl RadiusChoice {
     }
 }
 
-/// Complete Umbra client configuration persisted in `<root>/layout.json`.
+/// Complete Hushroom client configuration persisted in `<root>/layout.json`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
@@ -238,8 +238,8 @@ pub struct Layout {
     pub unmute_on_join: Option<bool>,
     pub deafen_on_join: bool,
     pub level_voice: Option<bool>,
-    pub noise_suppression: umbra_core::noise::Suppressor,
-    pub noise_strength: umbra_core::noise::Strength,
+    pub noise_suppression: hushroom_core::noise::Suppressor,
+    pub noise_strength: hushroom_core::noise::Strength,
     pub reduce_room_echo: bool,
     pub windows_microphone_effects: bool,
     pub input_sensitivity: Option<i32>,
@@ -271,7 +271,7 @@ pub struct Layout {
     pub system_title_bar: Option<bool>,
     pub window: Option<WindowPlacement>,
     #[serde(default)]
-    pub share_resolution: Option<umbra_core::voice::Resolution>,
+    pub share_resolution: Option<hushroom_core::voice::Resolution>,
     #[serde(default)]
     pub share_fps: Option<u32>,
     #[serde(default)]
@@ -279,7 +279,7 @@ pub struct Layout {
     #[serde(default)]
     pub share_max_bitrate_mbps: Option<u32>,
     #[serde(default)]
-    pub share_codec: Option<umbra_core::voice::StreamCodec>,
+    pub share_codec: Option<hushroom_core::voice::StreamCodec>,
     #[serde(default)]
     pub share_include_cursor: Option<bool>,
     #[serde(default)]
@@ -342,9 +342,9 @@ impl Layout {
         self.zoom.unwrap_or(100.0).clamp(75.0, 150.0)
     }
 
-    pub fn effective_share_resolution(&self) -> umbra_core::voice::Resolution {
+    pub fn effective_share_resolution(&self) -> hushroom_core::voice::Resolution {
         self.share_resolution
-            .unwrap_or(umbra_core::voice::Resolution::Source)
+            .unwrap_or(hushroom_core::voice::Resolution::Source)
     }
 
     pub fn effective_share_fps(&self) -> u32 {
@@ -359,9 +359,9 @@ impl Layout {
         self.share_max_bitrate_mbps.unwrap_or(15).clamp(2, 25)
     }
 
-    pub fn effective_share_codec(&self) -> umbra_core::voice::StreamCodec {
+    pub fn effective_share_codec(&self) -> hushroom_core::voice::StreamCodec {
         self.share_codec
-            .unwrap_or(umbra_core::voice::StreamCodec::Vp8)
+            .unwrap_or(hushroom_core::voice::StreamCodec::Vp8)
     }
 
     pub fn effective_share_include_cursor(&self) -> bool {
@@ -406,14 +406,14 @@ impl Layout {
 
     pub fn sensitivity(&self) -> i32 {
         self.input_sensitivity
-            .unwrap_or(umbra_core::noise::DEFAULT_SENSITIVITY as i32)
+            .unwrap_or(hushroom_core::noise::DEFAULT_SENSITIVITY as i32)
             .clamp(-80, 0)
     }
 
     pub fn release_delay(&self) -> u32 {
         self.push_to_talk_release_delay
-            .unwrap_or(umbra_core::push_to_talk::DEFAULT_RELEASE_DELAY)
-            .min(umbra_core::push_to_talk::MOST_RELEASE_DELAY)
+            .unwrap_or(hushroom_core::push_to_talk::DEFAULT_RELEASE_DELAY)
+            .min(hushroom_core::push_to_talk::MOST_RELEASE_DELAY)
     }
 
     pub fn mic_vol(&self) -> u8 {
@@ -450,20 +450,20 @@ impl Layout {
     }
 
     pub fn apply_audio(&self) {
-        umbra_core::volume::set_microphone(umbra_core::volume::from_slider(
+        hushroom_core::volume::set_microphone(hushroom_core::volume::from_slider(
             f32::from(self.mic_vol()),
         ));
-        umbra_core::volume::set_speakers(umbra_core::volume::from_slider(
+        hushroom_core::volume::set_speakers(hushroom_core::volume::from_slider(
             f32::from(self.speaker_vol()),
         ));
-        umbra_core::noise::set_sensitivity(self.sensitivity() as f32);
-        umbra_core::noise::set(self.noise_suppression);
-        umbra_core::noise::set_strength(self.noise_strength);
-        umbra_core::noise::set_dereverb(self.reduce_room_echo);
-        umbra_core::leveling::set_enabled(self.level_voice.unwrap_or(true));
-        umbra_core::set_windows_effects(self.windows_microphone_effects);
-        umbra_core::push_to_talk::set_on(self.input_mode == InputMode::PushToTalk);
-        umbra_core::push_to_talk::set_release_delay(self.release_delay());
+        hushroom_core::noise::set_sensitivity(self.sensitivity() as f32);
+        hushroom_core::noise::set(self.noise_suppression);
+        hushroom_core::noise::set_strength(self.noise_strength);
+        hushroom_core::noise::set_dereverb(self.reduce_room_echo);
+        hushroom_core::leveling::set_enabled(self.level_voice.unwrap_or(true));
+        hushroom_core::set_windows_effects(self.windows_microphone_effects);
+        hushroom_core::push_to_talk::set_on(self.input_mode == InputMode::PushToTalk);
+        hushroom_core::push_to_talk::set_release_delay(self.release_delay());
     }
 
     pub fn watched_keybinds(&self) -> Vec<crate::keybinds::Watched> {

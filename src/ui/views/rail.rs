@@ -1,7 +1,7 @@
 //! 72px left-edge Coordinator / Server rail (`palette.rail`).
 //! Top button = Direct Messages (2-member chats); middle = Coordinators (`staircase:coord:<pk>`);
 //! bottom = Join / Create (`+`) and Inbox & Invitations.
-//! All rail tiles share original Umbra's consistent 12px squircle geometry (`42x42` inside `48px` rows).
+//! All rail tiles share original Hushroom's consistent 12px squircle geometry (`42x42` inside `48px` rows).
 
 use kit::base::StateStyle;
 use kit::icons::{Icon, Lucide};
@@ -10,20 +10,20 @@ use kit::ui::{ContextMenu, DropdownMenuItem, Pressable, Separator};
 use gpui::{
     App, Entity, Role, SharedString, Window, div, prelude::*, px,
 };
-use umbra_core::application::{Action, Navigation};
+use hushroom_core::application::{Action, Navigation};
 
 use crate::ui::{
-    store::{JoinTab, SettingsSection, UmbraStore},
-    theme::UmbraPalette,
+    store::{JoinTab, SettingsSection, HushroomStore},
+    theme::HushroomPalette,
     views::common::{attach_tooltip, copy_with_toast, render_avatar, unread_pill},
 };
 
 pub fn render_rail(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     _window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
 
     let (
         scroll_state,

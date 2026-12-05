@@ -245,7 +245,7 @@ fn render_side_panel(
     let outcome = s.session.outcome;
     let draw_offered_by = s.session.draw_offered_by;
     let bot_thinking = s.bot_thinking;
-    let is_umbra = s.mode == GameMode::UmbraRoom;
+    let is_hushroom = s.mode == GameMode::HushroomRoom;
     let is_vs_bot = s.mode == GameMode::VsBot;
     let local_color = s.local_color;
     let show_coords = s.show_coords;
@@ -720,7 +720,7 @@ fn render_side_panel(
                 .size(ButtonSize::Xs)
                 .variant(ButtonVariant::Outline)
                 .icon(Lucide::RotateCcw)
-                .disabled(is_umbra || total_plies == 0)
+                .disabled(is_hushroom || total_plies == 0)
                 .on_click({
                     let st = state.clone();
                     move |_, _, app| st.update(app, |st, cx| st.undo(cx))
@@ -830,7 +830,7 @@ fn render_side_panel(
         .into_any_element()
 }
 
-/// Renders the drop-in Anthos / Umbra Chess Activity (`board + player bars + SAN move sidebar`).
+/// Renders the drop-in Anthos / Hushroom Chess Activity (`board + player bars + SAN move sidebar`).
 pub fn render_chess_activity(
     state: &Entity<ChessActivityState>,
     on_close: Option<Arc<dyn Fn(&mut Window, &mut App) + 'static>>,

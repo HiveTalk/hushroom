@@ -1,4 +1,4 @@
-//! Chat-native Markdown & Git/Developer component renderer for Umbra (`chat_markdown.rs`):
+//! Chat-native Markdown & Git/Developer component renderer for Hushroom (`chat_markdown.rs`):
 //! - Preserves single line breaks (`\n` from `Shift+Enter`) inside prose paragraphs and blockquotes
 //! - Renders headings, inline formatting (`**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[links](url)`),
 //!   clickable `||spoiler||` spans, bullet/numbered/task lists, GFM alert callouts (`> [!NOTE]`, etc.),
@@ -27,7 +27,7 @@ use gpui::{
     AnyElement, App, Entity, FontWeight, HighlightStyle, Hsla, MouseButton, RenderImage,
     SharedString, StyledText, div, img, prelude::*, px,
 };
-use umbra_core::{
+use hushroom_core::{
     chat::{Embed, Picture},
     cordn::{
         BuiltInPack, Nip30,
@@ -40,8 +40,8 @@ use umbra_core::{
 };
 
 use crate::ui::{
-    store::UmbraStore,
-    theme::UmbraPalette,
+    store::HushroomStore,
+    theme::HushroomPalette,
     views::common::copy_with_toast,
 };
 
@@ -474,7 +474,7 @@ fn extract_links_cached(
 /// and Nostr note embeds.
 #[allow(clippy::too_many_arguments)]
 pub fn render_chat_message_content(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     ix: usize,
     item_id: &str,
     body: &str,
@@ -482,7 +482,7 @@ pub fn render_chat_message_content(
     inline_emojis: &HashMap<String, Arc<Picture>>,
     revealed_spoilers: &HashSet<(String, usize)>,
     edited: bool,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme().clone();
@@ -976,7 +976,7 @@ fn render_blocks_into(
     markdown: &str,
     emoji_images: &HashMap<String, Arc<RenderImage>>,
     theme: &Theme,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
 ) {
     let blocks = parse_chat_blocks_cached(markdown);
     let base_fg = theme.foreground;
@@ -1275,7 +1275,7 @@ fn render_commit_header_card(
     msg_ix: usize,
     code_ix: usize,
     hdr: &ParsedCommitHeader,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
 ) -> AnyElement {
     let short_sha = if hdr.sha.len() > 8 {
         hdr.sha[..8].to_string()
@@ -1379,7 +1379,7 @@ fn git_ref_icon(git_ref: &GitRef) -> Lucide {
     }
 }
 
-fn render_git_status_pill(status: GitStatus, is_pr: bool, p: &UmbraPalette) -> AnyElement {
+fn render_git_status_pill(status: GitStatus, is_pr: bool, p: &HushroomPalette) -> AnyElement {
     let (bg, fg) = match status {
         GitStatus::Open => (p.accent_soft, p.accent),
         GitStatus::Resolved => (p.live.opacity(0.16), p.live),
@@ -1405,12 +1405,12 @@ fn render_git_status_pill(status: GitStatus, is_pr: bool, p: &UmbraPalette) -> A
 }
 
 fn render_git_card(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     msg_ix: usize,
     git_ix: usize,
     raw_link: &str,
     git_ref: &GitRef,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
 ) -> AnyElement {
     let icon = git_ref_icon(git_ref);
     let repo_label = git_ref.repo_display();
@@ -1523,10 +1523,10 @@ fn render_git_card(
 }
 
 fn render_git_list_card(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     msg_ix: usize,
     refs: &[(String, GitRef)],
-    p: &UmbraPalette,
+    p: &HushroomPalette,
 ) -> AnyElement {
     let rows: Vec<AnyElement> = refs
         .iter()
@@ -1619,7 +1619,7 @@ fn render_embed_card(
     msg_ix: usize,
     emb_ix: usize,
     emb: &Embed,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
 ) -> AnyElement {
     let header_label = if !emb.provider.is_empty() && !emb.author.is_empty() {
         format!("{} · {}", emb.provider, emb.author)

@@ -3131,6 +3131,115 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
+name = "hushroom"
+version = "0.0.1"
+dependencies = [
+ "anthos-chess",
+ "anthos-kit",
+ "anyhow",
+ "arboard",
+ "chess-core",
+ "emojis",
+ "futures-util",
+ "gpui",
+ "gpui_platform",
+ "hushroom-core",
+ "image",
+ "ksni",
+ "libc",
+ "minisign-verify",
+ "reqwest 0.13.5",
+ "rfd",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "smallvec",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "wayland-client",
+ "wayland-scanner",
+ "webbrowser",
+ "windows 0.62.2",
+ "windows-sys 0.61.2",
+ "wl-clipboard-rs",
+ "x11rb",
+ "xkeysym",
+ "zbus 5.19.0",
+]
+
+[[package]]
+name = "hushroom-cordn"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "anyhow",
+ "base64 0.22.1",
+ "chacha20 0.9.1",
+ "chacha20poly1305",
+ "ed25519-dalek",
+ "futures-util",
+ "hex",
+ "hkdf",
+ "hmac",
+ "k256",
+ "pbkdf2",
+ "rand 0.9.5",
+ "reqwest 0.13.5",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "url",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "hushroom-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cc",
+ "chrono",
+ "cxx",
+ "directories",
+ "futures-util",
+ "gif",
+ "hushroom-cordn",
+ "image",
+ "libc",
+ "libpulse-binding",
+ "libpulse-simple-binding",
+ "livekit",
+ "memmap2",
+ "png 0.18.1",
+ "pulldown-cmark",
+ "realfft",
+ "resvg 0.49.0",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+ "webrtc-sys",
+ "webrtc-sys-build",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
 name = "hyper"
 version = "1.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7448,115 +7557,6 @@ dependencies = [
  "memoffset",
  "tempfile",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "umbra"
-version = "0.0.1"
-dependencies = [
- "anthos-chess",
- "anthos-kit",
- "anyhow",
- "arboard",
- "chess-core",
- "emojis",
- "futures-util",
- "gpui",
- "gpui_platform",
- "image",
- "ksni",
- "libc",
- "minisign-verify",
- "reqwest 0.13.5",
- "rfd",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "smallvec",
- "tempfile",
- "tokio",
- "tracing",
- "umbra-core",
- "wayland-client",
- "wayland-scanner",
- "webbrowser",
- "windows 0.62.2",
- "windows-sys 0.61.2",
- "wl-clipboard-rs",
- "x11rb",
- "xkeysym",
- "zbus 5.19.0",
-]
-
-[[package]]
-name = "umbra-cordn"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "anyhow",
- "base64 0.22.1",
- "chacha20 0.9.1",
- "chacha20poly1305",
- "ed25519-dalek",
- "futures-util",
- "hex",
- "hkdf",
- "hmac",
- "k256",
- "pbkdf2",
- "rand 0.9.5",
- "reqwest 0.13.5",
- "rusqlite",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "tracing",
- "url",
- "x25519-dalek",
- "zeroize",
-]
-
-[[package]]
-name = "umbra-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "cc",
- "chrono",
- "cxx",
- "directories",
- "futures-util",
- "gif",
- "image",
- "libc",
- "libpulse-binding",
- "libpulse-simple-binding",
- "livekit",
- "memmap2",
- "png 0.18.1",
- "pulldown-cmark",
- "realfft",
- "resvg 0.49.0",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "umbra-cordn",
- "url",
- "uuid",
- "webrtc-sys",
- "webrtc-sys-build",
- "windows 0.62.2",
- "windows-core 0.62.2",
 ]
 
 [[package]]

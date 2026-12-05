@@ -1,4 +1,4 @@
-//! Central GPUI state store wrapping [`umbra_core::application::Application`],
+//! Central GPUI state store wrapping [`hushroom_core::application::Application`],
 //! [`Backend`], `layout.json`, BGRA image cache, live audio/camera devices,
 //! keybinds watcher, tray icon, notifications, and Anthos text `InputState` handles.
 
@@ -21,7 +21,7 @@ use gpui::{
     FollowMode, ListAlignment, ListState,
 };
 use tokio::sync::mpsc::{self, UnboundedSender};
-use umbra_core::{
+use hushroom_core::{
     application::{Action, Application, Effect},
     backend::Backend,
     camera::Camera,
@@ -365,8 +365,8 @@ impl StreamWatchTracker {
     }
 }
 
-/// Central reactive GPUI entity driving the entire Umbra window.
-pub struct UmbraStore {
+/// Central reactive GPUI entity driving the entire Hushroom window.
+pub struct HushroomStore {
     pub app: Application,
     pub backend: Option<Backend>,
     pub runtime: Arc<BackgroundRuntime>,
@@ -631,7 +631,7 @@ fn new_timeline_list() -> ListState {
     state
 }
 
-fn observed_scroll(sticky: bool, cx: &mut Context<UmbraStore>) -> Entity<SmoothScrollState> {
+fn observed_scroll(sticky: bool, cx: &mut Context<HushroomStore>) -> Entity<SmoothScrollState> {
     let entity = cx.new(|_| {
         if sticky {
             SmoothScrollState::new_sticky()
@@ -643,7 +643,7 @@ fn observed_scroll(sticky: bool, cx: &mut Context<UmbraStore>) -> Entity<SmoothS
     entity
 }
 
-impl UmbraStore {
+impl HushroomStore {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         runtime: Arc<BackgroundRuntime>,
@@ -1592,7 +1592,7 @@ impl UmbraStore {
         }));
     }
 
-    /// Brings Umbra and its main window to the front, restoring it if it
+    /// Brings Hushroom and its main window to the front, restoring it if it
     /// was minimized.
     fn raise_main_window(&self, cx: &mut Context<Self>) {
         cx.activate(true);
@@ -1619,7 +1619,7 @@ impl UmbraStore {
                 }
             }
             UiWakeEvent::Launch(launch) => {
-                // Starting Umbra again asks for its window, link or not.
+                // Starting Hushroom again asks for its window, link or not.
                 self.raise_main_window(cx);
                 if let Some(link) = launch.link {
                     self.handle_external_link(&link, cx);
@@ -1827,7 +1827,7 @@ impl UmbraStore {
     pub fn open_cordn_link(&mut self, raw: &str, cx: &mut Context<Self>) -> bool {
         #[cfg(feature = "cordn")]
         {
-            use umbra_core::cordn::links::{self, CordnLink};
+            use hushroom_core::cordn::links::{self, CordnLink};
 
             let trimmed = raw.trim();
             if trimmed.is_empty() {
@@ -2215,7 +2215,7 @@ impl UmbraStore {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(Size::new(px(360.0), px(240.0))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some(format!("Umbra — {call_name} (Pop Out)").into()),
+                    title: Some(format!("Hushroom — {call_name} (Pop Out)").into()),
                     appears_transparent: false,
                     traffic_light_position: None,
                 }),
@@ -2274,7 +2274,7 @@ impl UmbraStore {
     pub fn open_edit_or_overview_for_room(&mut self, room_id: &str, cx: &mut Context<Self>) {
         self.synced_channel_dialog_room = None;
         self.dispatch(
-            Action::AskChannel(umbra_core::application::ChannelAsk::Edit(
+            Action::AskChannel(hushroom_core::application::ChannelAsk::Edit(
                 room_id.to_owned(),
             )),
             cx,
@@ -2581,7 +2581,7 @@ impl UmbraStore {
                 (840, 560)
             };
             self.dispatch(
-                Action::Video(umbra_core::chat::VideoCommand::Size { width, height }),
+                Action::Video(hushroom_core::chat::VideoCommand::Size { width, height }),
                 cx,
             );
         }
@@ -2853,7 +2853,7 @@ impl UmbraStore {
                     if !store.settings_open {
                         toast_info(
                             "Update available",
-                            Some(format!("Umbra {} is ready in Settings -> About", rel.tag)),
+                            Some(format!("Hushroom {} is ready in Settings -> About", rel.tag)),
                             cx,
                         );
                     }
@@ -2971,7 +2971,7 @@ impl UmbraStore {
             self.author_fetching = true;
             let handle = self
                 .runtime
-                .spawn(umbra_core::cordn_chat::fetch_umbra_author_profile());
+                .spawn(hushroom_core::cordn_chat::fetch_hushroom_author_profile());
             cx.spawn(async move |this, cx| {
                 let res = handle.await.ok().flatten();
                 let _ = this.update(cx, |store, cx| {
@@ -3125,7 +3125,7 @@ impl UmbraStore {
     /// Resolves the best avatar URL for `peer_id` across explicit URL, member directory,
     /// own account metadata, recent messages, Cordn contacts, and DM room metadata.
     pub fn resolve_peer_avatar_url(
-        state: &umbra_core::application::AppState,
+        state: &hushroom_core::application::AppState,
         peer_id: &str,
         explicit_avatar: Option<&str>,
         direct_room_avatar: Option<&str>,
@@ -3260,7 +3260,7 @@ impl UmbraStore {
         let is_invite = matches!(outgoing.wire, chess_core::ChessWireMessage::Invite { .. });
 
         #[cfg(feature = "cordn")]
-        if room.starts_with(umbra_core::network::CORDN_PREFIX) {
+        if room.starts_with(hushroom_core::network::CORDN_PREFIX) {
             if self.backend.is_none() {
                 return;
             }
@@ -3378,7 +3378,7 @@ impl UmbraStore {
         let own_name = self.own_display_label();
         let active_gid = self.chess_activity.update(cx, |st, cx| {
             if st.game_id == "chess-local" || switching_rooms {
-                let ms = umbra_core::clock::now_ms();
+                let ms = hushroom_core::clock::now_ms();
                 st.game_id = format!("chess-{ms:x}");
             }
             if st.mode == anthos_chess::GameMode::VsBot {
@@ -3430,7 +3430,7 @@ impl UmbraStore {
                 if !chess.pgn.trim().is_empty() {
                     st.import_pgn(&chess.pgn, cx);
                 }
-                st.mode = anthos_chess::GameMode::UmbraRoom;
+                st.mode = anthos_chess::GameMode::HushroomRoom;
                 cx.notify();
             } else {
                 st.apply_nip64_envelope(&chess.pgn, wire, author, &own_name, cx);

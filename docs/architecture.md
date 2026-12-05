@@ -1,10 +1,10 @@
 # Application core and client UI
 
-Umbra's Cargo workspace has four library members plus the root `umbra`
-executable, all in one process. The root `umbra` package is the GPUI desktop
+Hushroom's Cargo workspace has four library members plus the root `hushroom`
+executable, all in one process. The root `hushroom` package is the GPUI desktop
 shell and the command-line entry point.
-[`crates/umbra-core`](../crates/umbra-core) holds application behavior and the
-native Cordn backend. [`crates/umbra-cordn`](../crates/umbra-cordn)
+[`crates/hushroom-core`](../crates/hushroom-core) holds application behavior and the
+native Cordn backend. [`crates/hushroom-cordn`](../crates/hushroom-cordn)
 is the Cordn protocol: Nostr keys and relays, MLS `0x0001` groups,
 ContextVM RPC, Blossom media and call announcements.
 [`crates/chess-core`](../crates/chess-core) is the in-room chess engine —
@@ -15,14 +15,14 @@ rules, session state, NIP-64 PGN and an Alpha-Beta bot — and
 flowchart LR
     UI[GPUI views and Anthos Kit widgets] -->|Actions| App[Application model]
     App -->|State| UI
-    App -->|Effects| Store[UmbraStore event loop]
+    App -->|Effects| Store[HushroomStore event loop]
     Store -->|Commands| Backend[Cordn and voice backends]
     Backend -->|Events| Store
     Store -->|Apply events| App
 ```
 
 The build is `desktop` + `cordn`, the two cargo features of the root
-package. Umbra once carried Matrix and Discord backends too; they were
+package. Hushroom once carried Matrix and Discord backends too; they were
 removed, and [what is still shaped by them](#what-matrix-and-discord-left-behind)
 is listed below.
 
@@ -36,7 +36,7 @@ Sans, registered by `src/ui/assets.rs`) and `ui/icons/` (brand and channel
 SVGs).
 
 [`src/ui.rs`](../src/ui.rs) opens the root window;
-[`src/ui/store.rs`](../src/ui/store.rs) `UmbraStore` is the GPUI entity that
+[`src/ui/store.rs`](../src/ui/store.rs) `HushroomStore` is the GPUI entity that
 owns everything session-scoped: the `Application`, the `Backend` handle, the
 composer `InputState`s, the image cache, devices, keybinds, tray and
 notifications. [`src/ui/views/`](../src/ui/views) holds one module per area —
@@ -44,25 +44,25 @@ notifications. [`src/ui/views/`](../src/ui/views) holds one module per area —
 `right_panels`, `settings`, `sign_in`, `dialogs`, `header`, `window_bar`,
 `message_row`, `chat_markdown`, `activities` — rendered from `AppState` and
 notifying through `cx.notify()`. Shared pieces are in `common.rs`; colours and
-styles are `UmbraPalette`/`ClientStyle`/`CustomTheme` in
+styles are `HushroomPalette`/`ClientStyle`/`CustomTheme` in
 [`src/ui/theme.rs`](../src/ui/theme.rs).
 
 The rest of `src/` is the desktop shell: `main.rs` parses arguments and starts
 the runtime, `tray.rs`/`notify.rs`/`autostart.rs`/`instance.rs` are the
-platform integration, `protocol.rs` handles `umbra:`/`yapfast:`/`nostr:`/
+platform integration, `protocol.rs` handles `hushroom:`/`yapfast:`/`nostr:`/
 `cordn1`/`discord:` links (see `link_arguments` in `main.rs`), `keybinds.rs` maps keys to `Action`s, `paste.rs`/`copy.rs` the clipboard,
 `update/` the minisign-verified self-updater, `build_info.rs` the version
 stamp.
 
-The Cordn backend is `crates/umbra-core/src/cordn_chat.rs` and
-`cordn_voice.rs`, bridging `umbra_cordn::runtime::AccountRuntime` into
+The Cordn backend is `crates/hushroom-core/src/cordn_chat.rs` and
+`cordn_voice.rs`, bridging `hushroom_cordn::runtime::AccountRuntime` into
 `chat`'s `Event`/`Command` with `staircase:<group_id>` room ids,
 `staircase:coord:<coordinator_pubkey>` server ids and `s:<rumor_id>` item ids.
 `cordn_chat.rs` holds the adapter's types and its event loop; its work is
 in `cordn_chat/` by area: `commands` (the shared `Command`s),
 `account_commands` (the ones only this network has), `snapshot`, `rooms`,
 `timeline`, `expressions` and `video`.
-`crates/umbra-cordn` itself is organized by protocol layer:
+`crates/hushroom-cordn` itself is organized by protocol layer:
 `nostr/` (keys, Schnorr, NIP-44, NIP-19/42, relays, profiles), `mls/` (the
 `0x0001` Cordn group, mls-quartz compatible), `contextvm/` (RPC client,
 coordinator, CEP-22/41 contracts, giftwrap), `codec/` (sealed envelopes,
@@ -79,13 +79,13 @@ it, and neither the store nor the protocol modules name a server. Cordn
 defines no servers of its own; a deployment supplies them, and
 `instance.rs` holds what one supplies as an `InstanceProfile`: coordinators,
 relays, media and call servers, and the web app its links open in.
-`instance::UMBRA` is the instance Umbra ships with, read through
+`instance::HUSHROOM` is the instance Hushroom ships with, read through
 `instance::active()`.
 
 ```mermaid
 flowchart TB
     Runtime["runtime/ and store.rs<br/>the account's operations and its database"]
-    Instance["instance.rs<br/>UMBRA: coordinators, relays, servers"]
+    Instance["instance.rs<br/>HUSHROOM: coordinators, relays, servers"]
     App["Conventions shared with Staircase<br/>md, chat/folders, chat/read_marks, backup extension"]
     Cordn["Cordn protocol<br/>mls, contextvm, codec, group_ref, links, calls"]
     Nostr["Nostr substrate<br/>nostr/, blossom"]
@@ -97,15 +97,15 @@ flowchart TB
     App --> Nostr
 ```
 
-A client doesn't depend on the protocol crate. `umbra-core` gives it
-`umbra_core::cordn` (share links, the `cordn1` group reference and the
-built-in emoji packs) and `umbra_core::git_links` (NIP-34 and forge links,
+A client doesn't depend on the protocol crate. `hushroom-core` gives it
+`hushroom_core::cordn` (share links, the `cordn1` group reference and the
+built-in emoji packs) and `hushroom_core::git_links` (NIP-34 and forge links,
 commit headers and diffs, for the cards a message shows); everything else
 about an account goes through `chat`'s commands and events.
 
-Media in `crates/umbra-core/src/`: `video_player.rs` plays video in the
+Media in `crates/hushroom-core/src/`: `video_player.rs` plays video in the
 conversation view, in process; the C/C++ in `native/` beside `src/` reads
-video files, converts pictures and opens cameras; `audio_io/` is Umbra's own
+video files, converts pictures and opens cameras; `audio_io/` is Hushroom's own
 sound devices outside LiveKit's calls.
 
 `vendor/` holds patched and vendored sources: `webrtc-sys` (see its
@@ -115,7 +115,7 @@ crates.io.
 
 ## Shared application behavior
 
-[`application.rs`](../crates/umbra-core/src/application.rs) owns navigation,
+[`application.rs`](../crates/hushroom-core/src/application.rs) owns navigation,
 remembered channels, per-room drafts, replies, the message being edited,
 delete confirmation, selected timelines, account and trust status, history
 loading, call controls and voice-switch confirmation. The backend saves drafts
@@ -131,12 +131,12 @@ for rendering, including shared timeline storage through
 they didn't change. Its rooms and servers are `Arc`s shared with each
 network's own lists. `dispatch` routes each action to a method in the module
 for its area, under
-[`application/`](../crates/umbra-core/src/application); the `mod` lines at the
+[`application/`](../crates/hushroom-core/src/application); the `mod` lines at the
 top of `application.rs` list them. For example, `compose` holds the composer,
 `members` the member list and what can be done to a member, and `places`
 builds the menus of servers, categories and channels.
 
-`UmbraStore::dispatch` in `src/ui/store.rs` flushes the live composer buffer
+`HushroomStore::dispatch` in `src/ui/store.rs` flushes the live composer buffer
 into the draft, calls `Application::dispatch`, executes the returned effects
 (`run_effects`), then lets GPUI re-render what `cx.notify()` marks dirty.
 A composer keystroke refreshes only the composer; a backend event shows only
@@ -154,7 +154,7 @@ application can leave timelines meant for what showed before.
 message and its newest. `Command::Present` shows the newest again.
 
 Each `ChatRoom` carries its `network` and its `capabilities`, which its
-backend sets ([`network.rs`](../crates/umbra-core/src/network.rs)). `Network`
+backend sets ([`network.rs`](../crates/hushroom-core/src/network.rs)). `Network`
 has one variant, `Cordn`. What a room can do is a capability, not a question
 about its network: for example `room_calls` (every room has a call) and
 `call_beside_chat` (a voice room always shows its messages) are set for Cordn
@@ -168,28 +168,28 @@ A visible change usually touches each of these steps:
 
 1. **View.** A module in `src/ui/views/` renders its area from the store's
    `AppState`. Shared row and panel pieces live in `common.rs`, `message_row.rs`
-   and `right_panels.rs`; colours come from `UmbraPalette` in `theme.rs`.
-2. **State.** `UmbraStore` owns the `Application` and exposes `AppState` to
+   and `right_panels.rs`; colours come from `HushroomPalette` in `theme.rs`.
+2. **State.** `HushroomStore` owns the `Application` and exposes `AppState` to
    the views. GPUI re-renders an entity when its code calls `cx.notify()`;
-   `UmbraStore` notifies after `Application::apply`/`dispatch` and after
+   `HushroomStore` notifies after `Application::apply`/`dispatch` and after
    running effects.
 3. **Input.** Keybinds arrive through `src/keybinds.rs` as
    `UiWakeEvent::KeybindAction`, and widgets build `Action`s — for example
-   `UmbraStore::dispatch` for composer sends, which first flushes the live
+   `HushroomStore::dispatch` for composer sends, which first flushes the live
    `InputState` buffer into `AppState::draft`.
-4. **Application.** `UmbraStore::dispatch` calls `Application::dispatch`,
+4. **Application.** `HushroomStore::dispatch` calls `Application::dispatch`,
    executes the returned effects, then notifies. `Action` and `dispatch` are
-   in `crates/umbra-core/src/application.rs`, which routes each action to the
-   module for its area in `crates/umbra-core/src/application/`.
+   in `crates/hushroom-core/src/application.rs`, which routes each action to the
+   module for its area in `crates/hushroom-core/src/application/`.
 5. **Backend.** An `Effect::Backend(Command)` goes through `Backend::send` to
-   the chat actor in `crates/umbra-core/src/chat.rs`, which routes it to the
+   the chat actor in `crates/hushroom-core/src/chat.rs`, which routes it to the
    network its room id names, or to voice. Cordn lives in
    `cordn_chat.rs`/`cordn_voice.rs`. Backend events come back through
    `Application::apply`.
 
-Umbra's own sound outside LiveKit's calls goes through
-[`audio_io.rs`](../crates/umbra-core/src/audio_io.rs): the input meter,
-Umbra's sounds and a video's sound. It opens a microphone or speakers
+Hushroom's own sound outside LiveKit's calls goes through
+[`audio_io.rs`](../crates/hushroom-core/src/audio_io.rs): the input meter,
+Hushroom's sounds and a video's sound. It opens a microphone or speakers
 by the device id LiveKit lists, `None` being the system's default, and reads
 or writes on the caller's thread in the caller's own buffers. On Linux that's
 PulseAudio, or PipeWire's PulseAudio server; on Windows it's WASAPI in shared
@@ -197,11 +197,11 @@ mode, with WebRTC's device ids naming its endpoints.
 
 ## Native backend ownership
 
-[`backend.rs`](../crates/umbra-core/src/backend.rs) starts the chat actor and owns
+[`backend.rs`](../crates/hushroom-core/src/backend.rs) starts the chat actor and owns
 its command sender, background task and runtime reference. The client retains
 this handle for the session, independently of the selected text or voice channel.
 Incoming events arrive through a Tokio receiver, batched in
-`UmbraStore::_backend_task`, so each UI framework can choose how to wake its
+`HushroomStore::_backend_task`, so each UI framework can choose how to wake its
 event loop.
 
 The GPUI client waits on that receiver inside `cx.spawn` and applies events on
@@ -222,7 +222,7 @@ Android.
 
 ## Adding another native UI
 
-1. Depend on `umbra-core` and render its `AppState`.
+1. Depend on `hushroom-core` and render its `AppState`.
 2. Dispatch user actions and execute returned effects. For a start effect, retain
    the `Backend` handle and receive its events. For a command effect, call `send`.
 3. Feed rejected commands to `Application::backend_failed` and closed event streams
@@ -231,7 +231,7 @@ Android.
    change or re-selection; `reset_version` identifies a return to sign-in. Compare
    timeline `Arc` identities to detect timeline replacement without copying it.
 
-Framework experiments can use the shared preview (`umbra --preview`) first and
+Framework experiments can use the shared preview (`hushroom --preview`) first and
 connect to the same native backend afterward. They must preserve the model's
 behavior rather than implement their own drafts, send handling or voice
 lifecycle.
@@ -239,7 +239,7 @@ lifecycle.
 ## Checks and packaging
 
 `scripts/check [--fast]` runs fmt, doc links, Clippy, tests, a build and
-`umbra --smoke-test`. Library tests keep disposable fixtures under the workspace's
+`hushroom --smoke-test`. Library tests keep disposable fixtures under the workspace's
 ignored `.local` directory even though Cargo runs them from the crate
 directory. Windows runtime checks are in the [Windows guide](windows-beta.md).
 
@@ -256,7 +256,7 @@ used. What remains is smaller, and each item is its own change:
   search, and what the others wait for, is in [open work](open-work.md).
 - **Pickers shaped for Discord.** `gifs.rs`, `stickers.rs`, `cosmetics.rs`
   and `reactions.rs` under
-  [`application/`](../crates/umbra-core/src/application).
+  [`application/`](../crates/hushroom-core/src/application).
 - **State nothing sets.** `AppState` fields such as `account_status`,
   `account_decoration`, `profile_effects` and `favorite_gifs`; the
   `discord` flag on `ChatServer` and `Contact`; and branches on room and

@@ -40,7 +40,7 @@ fn detached(program: &str, path: &std::path::Path) -> std::io::Result<()> {
         .map(drop)
 }
 
-/// Starts `xdg-open` without `LD_LIBRARY_PATH`: the libraries Umbra was
+/// Starts `xdg-open` without `LD_LIBRARY_PATH`: the libraries Hushroom was
 /// started to find, as from its development shell or a Nix wrapper, are
 /// other versions than the browser's, and Firefox exits at once on them.
 /// A thread waits for `xdg-open`, which waits for a browser that wasn't

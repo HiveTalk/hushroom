@@ -4,7 +4,7 @@
 
 use std::{path::Path, sync::Arc};
 
-use umbra_core::chat::Alert;
+use hushroom_core::chat::Alert;
 
 /// Callback invoked when the user activates/clicks a desktop notification for a room.
 pub type OpenedCallback = Arc<dyn Fn(String) + Send + Sync>;
@@ -38,7 +38,7 @@ impl Notifier {
             #[cfg(windows)]
             let root = root.to_owned();
             let started = std::thread::Builder::new()
-                .name("umbra-notify".into())
+                .name("hushroom-notify".into())
                 .spawn(move || {
                     #[cfg(target_os = "linux")]
                     linux::run(alerts, opened);
@@ -83,7 +83,7 @@ mod linux {
         sync::{Arc, Mutex, mpsc::Receiver},
     };
 
-    use umbra_core::chat::Alert;
+    use hushroom_core::chat::Alert;
     use zbus::{
         blocking::{Connection, MessageIterator},
         zvariant::{StructureBuilder, Value},
@@ -116,7 +116,7 @@ mod linux {
         let clicks = connection.clone();
         let rooms = shown.clone();
         let listening = std::thread::Builder::new()
-            .name("umbra-notify-clicks".into())
+            .name("hushroom-notify-clicks".into())
             .spawn(move || listen(&clicks, &rooms, opened));
         if let Err(error) = listening {
             tracing::warn!(%error, "notifications can't open their conversations");
@@ -128,9 +128,9 @@ mod linux {
             }
             let mut hints = HashMap::<&str, Value>::new();
             hints.insert("category", Value::from("im.received"));
-            // Umbra plays its own sounds, and rings for a call itself.
+            // Hushroom plays its own sounds, and rings for a call itself.
             hints.insert("suppress-sound", Value::from(true));
-            // The server finds Umbra's name and icon through its desktop entry.
+            // The server finds Hushroom's name and icon through its desktop entry.
             hints.insert("desktop-entry", Value::from(crate::icon::APP_ID));
             if let Some(picture) = &alert.picture
                 && let Some(image) = image_data(picture)
@@ -139,7 +139,7 @@ mod linux {
             }
             let actions = ["default", "Open"];
             let request = (
-                "Umbra",
+                "Hushroom",
                 0u32,
                 "",
                 alert.title.as_str(),
@@ -211,7 +211,7 @@ mod linux {
     }
 
     /// The author's picture, as the specification's `(iiibiiay)` image.
-    fn image_data(picture: &umbra_core::chat::Picture) -> Option<Value<'static>> {
+    fn image_data(picture: &hushroom_core::chat::Picture) -> Option<Value<'static>> {
         let width = i32::try_from(picture.width).ok()?;
         let height = i32::try_from(picture.height).ok()?;
         let structure = StructureBuilder::new()
@@ -235,15 +235,15 @@ mod linux {
     }
 }
 
-/// How many toasts a click still reaches Umbra from: the notification center keeps
+/// How many toasts a click still reaches Hushroom from: the notification center keeps
 /// as many of an app's.
 #[cfg(windows)]
 const KEPT: usize = 20;
 
-/// The 256-pixel picture in Umbra's icon file, which is stored as a PNG.
+/// The 256-pixel picture in Hushroom's icon file, which is stored as a PNG.
 #[cfg(any(windows, test))]
 fn icon_png() -> Option<&'static [u8]> {
-    const ICON: &[u8] = include_bytes!("../packaging/windows/umbra.ico");
+    const ICON: &[u8] = include_bytes!("../packaging/windows/hushroom.ico");
     let count = u16::from_le_bytes(ICON.get(4..6)?.try_into().ok()?);
     (0..usize::from(count)).find_map(|index| {
         let entry = ICON.get(6 + index * 16..)?.get(..16)?;
@@ -303,12 +303,12 @@ mod windows {
     };
     use anyhow::Context;
     use image::ImageEncoder;
-    use umbra_core::chat::{Alert, Picture};
+    use hushroom_core::chat::{Alert, Picture};
 
     use super::{KEPT, Style};
 
     /// Shows each alert as a toast until the window closes, and opens the conversation
-    /// of one that's clicked while Umbra runs.
+    /// of one that's clicked while Hushroom runs.
     pub fn run(alerts: Receiver<(Alert, Style)>, opened: super::OpenedCallback, root: &Path) {
         let folder = root.join("notifications");
         // Toasts take their pictures by absolute paths.
@@ -348,24 +348,24 @@ mod windows {
         }
     }
 
-    /// Names Umbra and its icon to Windows by its app ID, which a toast needs from
+    /// Names Hushroom and its icon to Windows by its app ID, which a toast needs from
     /// an app without a package. The installer's Start menu shortcut can't do it, as
     /// a portable copy hasn't got one.
     fn register(folder: &Path) -> anyhow::Result<ToastNotifier> {
         std::fs::create_dir_all(folder).context("making the notifications folder")?;
         let icon = folder.join("icon.png");
-        let png = super::icon_png().context("Umbra's icon has no 256-pixel picture")?;
+        let png = super::icon_png().context("Hushroom's icon has no 256-pixel picture")?;
         if std::fs::read(&icon).ok().as_deref() != Some(png) {
             std::fs::write(&icon, png).context("writing the notification icon")?;
         }
         let key = format!(r"Software\Classes\AppUserModelId\{}", crate::icon::APP_ID);
-        crate::protocol::set_string(&key, Some("DisplayName"), "Umbra")
-            .context("registering Umbra's name")?;
+        crate::protocol::set_string(&key, Some("DisplayName"), "Hushroom")
+            .context("registering Hushroom's name")?;
         let icon = icon
             .to_str()
             .context("the data folder's path isn't Unicode")?;
         crate::protocol::set_string(&key, Some("IconUri"), icon)
-            .context("registering Umbra's icon")?;
+            .context("registering Hushroom's icon")?;
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(crate::icon::APP_ID))
             .context("starting toasts")
     }
@@ -386,7 +386,7 @@ mod windows {
                 )
             })
             .unwrap_or_default();
-        // Umbra plays its own sounds, and rings for a call itself.
+        // Hushroom plays its own sounds, and rings for a call itself.
         let xml = format!(
             r#"<toast><visual><binding template="ToastGeneric">{picture}<text>{}</text><text>{}</text></binding></visual><audio silent="true"/></toast>"#,
             super::xml_text(&alert.title),

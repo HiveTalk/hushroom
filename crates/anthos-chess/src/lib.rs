@@ -1,4 +1,4 @@
-//! Reusable MIT GPUI Chess Board & Umbra Activity built over `chess-core` (`cozy-chess`).
+//! Reusable MIT GPUI Chess Board & Hushroom Activity built over `chess-core` (`cozy-chess`).
 
 pub mod activity_view;
 pub mod board_texture;

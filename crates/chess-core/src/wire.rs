@@ -3,8 +3,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::session::TimeControl;
 
-/// Structured prefix carried in Umbra / Cordn MLS / Nostr E2EE chat messages for interactive Chess sync.
-pub const UMBRA_CHESS_PREFIX: &str = "umbra-chess:v1:";
+/// Structured prefix carried in Hushroom / Cordn MLS / Nostr E2EE chat messages for interactive Chess sync.
+/// It keeps the name of Umbra, the app this format comes from, so games still
+/// play across the two apps.
+pub const CHESS_WIRE_PREFIX: &str = "umbra-chess:v1:";
 
 mod color_serde {
     use super::*;
@@ -79,11 +81,11 @@ impl ChessWireMessage {
 
     pub fn encode_for_room(&self) -> String {
         let json = serde_json::to_string(self).unwrap_or_default();
-        format!("{UMBRA_CHESS_PREFIX}{json}")
+        format!("{CHESS_WIRE_PREFIX}{json}")
     }
 
     pub fn decode_from_room(raw: &str) -> Option<Self> {
-        let payload = raw.trim().strip_prefix(UMBRA_CHESS_PREFIX)?;
+        let payload = raw.trim().strip_prefix(CHESS_WIRE_PREFIX)?;
         serde_json::from_str(payload).ok()
     }
 }

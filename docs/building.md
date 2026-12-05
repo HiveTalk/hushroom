@@ -2,7 +2,7 @@
 
 > **Partly stale:** written for the earlier client. The sections on Matrix, Discord and
 > the Slint renderer were removed; what remains has not been re-checked against the GPUI
-> client. See [architecture](architecture.md) for how Umbra is built now.
+> client. See [architecture](architecture.md) for how Hushroom is built now.
 
 ## Shells
 
@@ -36,7 +36,7 @@ formatting; `scripts/check-doc-links`, which fails on a Markdown link to a
 missing file or heading; Clippy with warnings denied and the tests for the whole workspace
 (the UI crate is outside the workspace, so Clippy checks it only as a
 dependency, with plain rustc, and doesn't lint its generated code); a
-build; and the desktop smoke test, which runs `target/<profile>/umbra`
+build; and the desktop smoke test, which runs `target/<profile>/hushroom`
 from that build. Each step prints `=== step` and `rc=N` when it ends,
 with Rust's errors when it fails, and keeps its full log under `target/check/`.
 The script runs every step and exits non-zero if any failed.
@@ -59,13 +59,13 @@ checks formatting only, so commits stay quick.
 
 ## Seeing the app
 
-`scripts/ui-session` runs Umbra on a private Weston display, for screenshots and
+`scripts/ui-session` runs Hushroom on a private Weston display, for screenshots and
 checks by hand, without touching the desktop or a real account:
 
 ```sh
 scripts/ui-session start      # the preview; --discord for the fake Discord
 scripts/ui-session do 'click 40 100' 'type hello' 'key enter' 'shot sent'
-scripts/ui-session relaunch   # rebuild and restart Umbra on the same display
+scripts/ui-session relaunch   # rebuild and restart Hushroom on the same display
 scripts/ui-session stop
 ```
 
@@ -91,7 +91,7 @@ scripts/ui-session do 'record start tour' 'glide 400 600' 'click 170 264 glide' 
 
 `testing/record_host.rs` takes the frames through Weston's capture protocol
 and ffmpeg encodes them to `.local/ui-session/videos/tour.mp4`, which later
-starts keep. `--zoom` opens Umbra at that zoom level, `--cursor` shows the
+starts keep. `--zoom` opens Hushroom at that zoom level, `--cursor` shows the
 pointer, `glide` and `click … glide` move it as a hand would, and `scroll
 PIXELS SECONDS` scrolls smoothly. Weston's headless display repaints about
 58.5 times a second at most, so about one frame in 40 repeats the one
@@ -103,7 +103,7 @@ The Linux cross-build and portable ZIP route is documented in the
 [Windows beta guide](windows-beta.md). It supplies the matching Windows WebRTC
 archive and checksum-pinned Skia source through the Windows Nix shell.
 `scripts/build-windows` prepares and caches a static-runtime Skia build before
-compiling Umbra. The executable uses static CRT linkage to match LiveKit.
+compiling Hushroom. The executable uses static CRT linkage to match LiveKit.
 `scripts/build-windows [discord|full] [options]` builds the Discord-only release,
 the default, or the full preview with Matrix, and passes the options to
 `scripts/package-windows.py`, such as `--no-installer`.
@@ -178,9 +178,9 @@ on the tester's actual GPU.
 
 ## Logs
 
-Umbra logs only its own operational events at info level and above. Dependency
+Hushroom logs only its own operational events at info level and above. Dependency
 logs are disabled on purpose, because they can expose authentication data or
-message content. Umbra ignores `RUST_LOG`; `YAPFAST_LOG=debug` turns on Umbra's own
+message content. Hushroom ignores `RUST_LOG`; `YAPFAST_LOG=debug` turns on Hushroom's own
 debug logs (`crates/yapfast-core/src/logging.rs`).
 Typed text never enters the log. Future errors must use fixed event
 names and safe classifications rather than raw protocol responses or SDK Debug

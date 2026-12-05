@@ -1,4 +1,4 @@
-//! GPUI + Anthos Handbook presentation layer driving `umbra_core::application::Application`.
+//! GPUI + Anthos Handbook presentation layer driving `hushroom_core::application::Application`.
 
 use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
@@ -6,7 +6,7 @@ use kit::base::open_root_window;
 use anyhow::Result;
 use gpui::{AppContext, Bounds, Size, TitlebarOptions, WindowBounds, WindowOptions, px};
 use gpui_platform::application;
-use umbra_core::runtime::BackgroundRuntime;
+use hushroom_core::runtime::BackgroundRuntime;
 
 use crate::graphics;
 
@@ -80,7 +80,7 @@ pub fn run(
             };
 
             let store = cx.new(|cx| {
-                store::UmbraStore::new(
+                store::HushroomStore::new(
                     runtime.clone(),
                     root.clone(),
                     preview,
@@ -98,7 +98,7 @@ pub fn run(
                     window_bounds: Some(window_bounds),
                     window_min_size: Some(Size::new(px(480.0), px(460.0))),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("Umbra — Sovereign Cordn & MLS Messenger".into()),
+                        title: Some("Hushroom — Sovereign Cordn & MLS Messenger".into()),
                         appears_transparent: !system_title_bar,
                         traffic_light_position: if cfg!(target_os = "macos") && !system_title_bar {
                             Some(gpui::point(px(12.0), px(10.0)))
@@ -116,10 +116,10 @@ pub fn run(
                         cx.quit();
                         true
                     });
-                    views::UmbraRootView::new(store.clone(), window, cx)
+                    views::HushroomRootView::new(store.clone(), window, cx)
                 },
             ) {
-                tracing::error!(%error, "could not open GPUI Umbra window");
+                tracing::error!(%error, "could not open GPUI Hushroom window");
                 cx.quit();
             }
         });

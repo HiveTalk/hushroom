@@ -16,14 +16,14 @@ use gpui::{
     App, Entity, FontWeight, KeyDownEvent, MouseButton, Role, SharedString, Window, div, img,
     prelude::*, px,
 };
-use umbra_core::{
+use hushroom_core::{
     application::{Action, ChannelAsk, Place, PollEdit},
     chat::{ChannelSettings, CordnCommand},
 };
 
 use crate::ui::{
-    store::{JoinTab, SwitcherFilter, UmbraStore, lookup_room_invite_link},
-    theme::UmbraPalette,
+    store::{JoinTab, SwitcherFilter, HushroomStore, lookup_room_invite_link},
+    theme::HushroomPalette,
     views::{
         call_stage,
         common::{invite_copy_label, SegmentedTab, copy_with_toast, render_avatar, segmented_tabs, short_id},
@@ -32,11 +32,11 @@ use crate::ui::{
 };
 
 pub fn render_dialogs(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let s = store.read(cx);
 
     let mut nodes: Vec<gpui::AnyElement> = Vec::new();
@@ -373,7 +373,7 @@ pub fn render_dialogs(
         let rid_link = rid.clone();
         let rid_code = rid.clone();
 
-        let kv_row = |label: &'static str, value: String, p: &UmbraPalette| {
+        let kv_row = |label: &'static str, value: String, p: &HushroomPalette| {
             div()
                 .w_full()
                 .px_3()
@@ -671,8 +671,8 @@ pub fn render_dialogs(
                         &coordinators,
                         store,
                         &p,
-                        |st: &mut UmbraStore, v: Option<String>| st.create_group_coordinator = v,
-                        |st: &mut UmbraStore, v: bool| st.create_group_show_advanced = v,
+                        |st: &mut HushroomStore, v: Option<String>| st.create_group_coordinator = v,
+                        |st: &mut HushroomStore, v: bool| st.create_group_show_advanced = v,
                     ))
                     .into_any_element()
             }
@@ -787,8 +787,8 @@ pub fn render_dialogs(
                     &coordinators,
                     store,
                     &p,
-                    |st: &mut UmbraStore, v: Option<String>| st.new_dm_coordinator = v,
-                    |st: &mut UmbraStore, v: bool| st.new_dm_show_advanced = v,
+                    |st: &mut HushroomStore, v: Option<String>| st.new_dm_coordinator = v,
+                    |st: &mut HushroomStore, v: bool| st.new_dm_show_advanced = v,
                 ))
                 .into_any_element(),
 
@@ -903,7 +903,7 @@ pub fn render_dialogs(
                                 let relay =
                                     st.add_coord_relay_input.read(cx).content.trim().to_owned();
                                 let Some((pubkey, mut relays, parsed_label)) =
-                                    umbra_core::cordn::links::parse_coordinator_target(
+                                    hushroom_core::cordn::links::parse_coordinator_target(
                                         &raw_input,
                                     )
                                 else {
@@ -990,7 +990,7 @@ pub fn render_dialogs(
         let ch_topic_in = s.channel_topic_input.clone();
         let ask = ch_dlg.ask.clone();
         let kind = ch_dlg.kind;
-        let is_cat = kind == umbra_core::chat::ChannelKind::Category
+        let is_cat = kind == hushroom_core::chat::ChannelKind::Category
             || matches!(&ask, ChannelAsk::Edit(r) | ChannelAsk::Delete(r) if r.starts_with("staircase:folder:"));
         let (dlg_title, confirm_lbl) = match (&ask, is_cat) {
             (ChannelAsk::Create { .. }, true) => ("Create Category", "Create"),
@@ -1728,7 +1728,7 @@ pub fn render_dialogs(
         let st_ok = store.clone();
         let st_cancel = store.clone();
         nodes.push(
-            AlertDialog::new("confirm-sign-out", "Sign Out of Umbra")
+            AlertDialog::new("confirm-sign-out", "Sign Out of Hushroom")
                 .open(true)
                 .description("Your local encrypted store will remain until removed or replaced on next login.")
                 .confirm_label("Sign Out")
@@ -1994,7 +1994,7 @@ pub fn render_dialogs(
                                         div()
                                             .text_size(px(10.5))
                                             .text_color(p.muted)
-                                            .child("Scan with Staircase or Umbra"),
+                                            .child("Scan with Staircase or Hushroom"),
                                     ),
                             )
                         })
@@ -2193,11 +2193,11 @@ fn coordinator_disclosure(
     id_prefix: &str,
     show: bool,
     selected: Option<&str>,
-    coordinators: &[umbra_core::cordn_chat::CordnCoordinator],
-    store: &Entity<UmbraStore>,
-    p: &UmbraPalette,
-    set_selected: fn(&mut UmbraStore, Option<String>),
-    set_show: fn(&mut UmbraStore, bool),
+    coordinators: &[hushroom_core::cordn_chat::CordnCoordinator],
+    store: &Entity<HushroomStore>,
+    p: &HushroomPalette,
+    set_selected: fn(&mut HushroomStore, Option<String>),
+    set_show: fn(&mut HushroomStore, bool),
 ) -> gpui::AnyElement {
     let sel_label = selected.and_then(|pk| {
         coordinators.iter().find(|c| c.pubkey == pk).map(|c| {
@@ -2355,7 +2355,7 @@ fn coordinator_disclosure(
         .into_any_element()
 }
 
-fn submit_universal_invite(store: &Entity<UmbraStore>, rid: &str, cx: &mut App) {
+fn submit_universal_invite(store: &Entity<HushroomStore>, rid: &str, cx: &mut App) {
     store.update(cx, |st, cx| {
         let val = st.invite_member_input.read(cx).content.trim().to_owned();
         if val.is_empty() {
@@ -2390,7 +2390,7 @@ fn submit_universal_invite(store: &Entity<UmbraStore>, rid: &str, cx: &mut App) 
 fn dialog_kv_row(
     label: &'static str,
     val: impl Into<SharedString>,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
 ) -> gpui::AnyElement {
     div()
         .w_full()
@@ -2423,7 +2423,7 @@ fn dialog_kv_row(
 /// Expanded pop-out viewer for the active inline chat video, with scrubbable
 /// progress bar, play/pause, mute, and Esc / click-outside dismissal.
 pub fn render_video_popout(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
@@ -2448,7 +2448,7 @@ pub fn render_video_popout(
         (vid, title)
     };
 
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let vp = resolve_viewport(window, cx);
     let modal_w = (vp.width_px * 0.88).clamp(520.0, 1440.0);
     let modal_h = (vp.height_px * 0.84).clamp(340.0, 920.0);
@@ -2480,9 +2480,9 @@ pub fn render_video_popout(
                 st_toggle.update(cx, |s, cx| {
                     s.dispatch(
                         Action::Video(if playing {
-                            umbra_core::chat::VideoCommand::Pause
+                            hushroom_core::chat::VideoCommand::Pause
                         } else {
-                            umbra_core::chat::VideoCommand::Play
+                            hushroom_core::chat::VideoCommand::Play
                         }),
                         cx,
                     );
@@ -2587,7 +2587,7 @@ pub fn render_video_popout(
                                                 s.video_popout_open = false;
                                                 s.dispatch(
                                                     Action::Video(
-                                                        umbra_core::chat::VideoCommand::Stop,
+                                                        hushroom_core::chat::VideoCommand::Stop,
                                                     ),
                                                     cx,
                                                 );

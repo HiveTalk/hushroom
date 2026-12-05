@@ -1,4 +1,4 @@
-﻿# Cut and push an annotated Umbra release tag (`vX.Y.Z`) to trigger GitHub Releases.
+﻿# Cut and push an annotated Hushroom release tag (`vX.Y.Z`) to trigger GitHub Releases.
 param(
     [Parameter(Mandatory = $true)]
     [string]$Version,
@@ -56,7 +56,7 @@ if ($updatedCargo -ne $cargoText) {
         $lockText = Get-Content -Raw -Encoding utf8 $lockPath
         $updatedLock = [regex]::Replace(
             $lockText,
-            '(?m)(^name = "umbra"\r?\nversion = ")[^"]+(")',
+            '(?m)(^name = "hushroom"\r?\nversion = ")[^"]+(")',
             "`${1}$CleanVersion`${2}",
             1
         )
@@ -68,7 +68,7 @@ if ($updatedCargo -ne $cargoText) {
 
     if ($CleanVersion -notmatch '-') {
         $today = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
-        $metaPath = Join-Path $RepoRoot "packaging/linux/chat.umbra.Umbra.metainfo.xml"
+        $metaPath = Join-Path $RepoRoot "packaging/linux/org.hivetalk.Hushroom.metainfo.xml"
         if (Test-Path $metaPath) {
             $metaText = Get-Content -Raw -Encoding utf8 $metaPath
             if ($metaText -notmatch [regex]::Escape("version=`"$CleanVersion`"")) {
@@ -81,7 +81,7 @@ if ($updatedCargo -ne $cargoText) {
                 )
                 if ($updatedMeta -ne $metaText) {
                     [System.IO.File]::WriteAllText($metaPath, $updatedMeta, $utf8NoBom)
-                    $staged += "packaging/linux/chat.umbra.Umbra.metainfo.xml"
+                    $staged += "packaging/linux/org.hivetalk.Hushroom.metainfo.xml"
                 }
             }
         }
@@ -102,8 +102,8 @@ if ($updatedCargo -ne $cargoText) {
             $agentsText = Get-Content -Raw -Encoding utf8 $agentsPath
             $updatedAgents = [regex]::Replace(
                 $agentsText,
-                '\*\*Umbra\*\* \(`v[^`]+`\)',
-                "**Umbra** (``v$CleanVersion``)",
+                '\*\*Hushroom\*\* \(`v[^`]+`\)',
+                "**Hushroom** (``v$CleanVersion``)",
                 1
             )
             if ($updatedAgents -ne $agentsText) {
@@ -118,7 +118,7 @@ if ($updatedCargo -ne $cargoText) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-git tag -a $Tag -m "Umbra $Tag"
+git tag -a $Tag -m "Hushroom $Tag"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Host "Created tag $Tag in $RepoRoot"
 

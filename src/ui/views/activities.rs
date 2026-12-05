@@ -14,8 +14,8 @@ use gpui::{
 };
 
 use crate::ui::{
-    store::UmbraStore,
-    theme::UmbraPalette,
+    store::HushroomStore,
+    theme::HushroomPalette,
     views::common::attach_tooltip,
 };
 
@@ -95,7 +95,7 @@ fn activity_squircle(id: &str, size_px: f32) -> gpui::AnyElement {
     }
 }
 
-fn launch_activity_by_id(id: &str, store: &mut UmbraStore, cx: &mut gpui::Context<UmbraStore>) {
+fn launch_activity_by_id(id: &str, store: &mut HushroomStore, cx: &mut gpui::Context<HushroomStore>) {
     match id {
         "chess" => store.launch_chess_activity(None, cx),
         _ => {}
@@ -103,7 +103,7 @@ fn launch_activity_by_id(id: &str, store: &mut UmbraStore, cx: &mut gpui::Contex
 }
 
 pub fn render_activities_modal(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     _window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
@@ -125,7 +125,7 @@ pub fn render_activities_modal(
         return div().into_any_element();
     }
 
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let matches = matching_activities(&query);
     let recents: Vec<&'static ActivityEntry> = if query.trim().is_empty() {
         recent_ids

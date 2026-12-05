@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pure-Python stdlib minisign (Ed25519 + BLAKE2b) signer and key generator for Umbra releases.
+"""Pure-Python stdlib minisign (Ed25519 + BLAKE2b) signer and key generator for Hushroom releases.
 
 Implements RFC 8032 Ed25519 over BLAKE2b-512 prehashed payloads (`ED` signature algorithm)
 matching `minisign` >= 0.8 and `minisign-verify` with zero third-party dependencies.
@@ -169,7 +169,7 @@ def generate_keypair(name: str, secret_out: Path, pub_out: Path) -> None:
     secret_out.parent.mkdir(parents=True, exist_ok=True)
     pub_out.parent.mkdir(parents=True, exist_ok=True)
     secret_out.write_text(
-        f"untrusted comment: Umbra {name} secret key\n"
+        f"untrusted comment: Hushroom {name} secret key\n"
         f"{base64.b64encode(sec_blob).decode('ascii')}\n",
         encoding="utf-8",
         newline="\n",
@@ -192,7 +192,7 @@ def sign_sums(
     tag: str,
     secret_text: str,
     pub_path: Path | None,
-    comment_prefix: str = "umbra",
+    comment_prefix: str = "hushroom",
     out_path: Path | None = None,
 ) -> Path:
     keynum, seed32, pub32 = _parse_secret_key(secret_text)
@@ -218,7 +218,7 @@ def sign_sums(
     sig_line = base64.b64encode(b"ED" + keynum + sig64).decode("ascii")
     global_line = base64.b64encode(global_sig64).decode("ascii")
     target.write_text(
-        f"untrusted comment: signature from Umbra {comment_prefix} key\n"
+        f"untrusted comment: signature from Hushroom {comment_prefix} key\n"
         f"{sig_line}\n"
         f"trusted comment: {trusted}\n"
         f"{global_line}\n",
@@ -267,7 +267,7 @@ def main() -> int:
     sg.add_argument("--key-file", type=Path)
     sg.add_argument("--key-env")
     sg.add_argument("--pub", type=Path)
-    sg.add_argument("--comment-prefix", default="umbra")
+    sg.add_argument("--comment-prefix", default="hushroom")
     sg.add_argument("--out", type=Path)
 
     args = parser.parse_args()

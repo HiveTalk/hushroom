@@ -11,7 +11,7 @@
 //!   filesystem. The running copy keeps working from the file it has open.
 //! - **Windows' installer** put the program in a folder with its uninstaller
 //!   beside it. The release's installer is downloaded to the temporary folder
-//!   and checked; after Umbra has quit, a hidden `cmd` runs it silently,
+//!   and checked; after Hushroom has quit, a hidden `cmd` runs it silently,
 //!   waits, and starts the program again, as a silent Inno Setup run starts
 //!   nothing itself.
 //!
@@ -32,7 +32,7 @@ use std::{
 };
 
 use sha2::{Digest, Sha256};
-use umbra_core::runtime::BackgroundRuntime;
+use hushroom_core::runtime::BackgroundRuntime;
 
 use super::{Asset, Release, Source, signature};
 
@@ -41,7 +41,7 @@ use super::{Asset, Release, Source, signature};
 pub enum Target {
     /// The AppImage at this path.
     AppImage { asset: Asset, current: PathBuf },
-    /// A macOS `.app` bundle holding the running binary (`.../Umbra.app`).
+    /// A macOS `.app` bundle holding the running binary (`.../Hushroom.app`).
     MacApp {
         asset: Asset,
         bundle: PathBuf,
@@ -65,9 +65,9 @@ impl Target {
     /// or macOS bundle tarball.
     pub fn part(&self) -> PathBuf {
         match self {
-            Target::AppImage { current, .. } => current.with_file_name(".umbra-update.part"),
+            Target::AppImage { current, .. } => current.with_file_name(".hushroom-update.part"),
             Target::MacApp { asset, .. } | Target::Installer { asset, .. } => std::env::temp_dir()
-                .join("umbra-update")
+                .join("hushroom-update")
                 .join(&asset.name),
         }
     }
@@ -132,16 +132,16 @@ pub fn target_for(
                 .to_path_buf();
             let folder = current.parent().ok_or("The AppImage has no folder.")?;
             if !writable(folder) {
-                return Err("Umbra can't write to the AppImage's folder.".into());
+                return Err("Hushroom can't write to the AppImage's folder.".into());
             }
             Ok(Target::AppImage { asset, current })
         }
         Source::MacApp => {
             let bundle = mac_bundle_of(program)
-                .ok_or("Umbra's .app bundle location isn't known.")?;
-            let folder = bundle.parent().ok_or("Umbra.app has no parent folder.")?;
+                .ok_or("Hushroom's .app bundle location isn't known.")?;
+            let folder = bundle.parent().ok_or("Hushroom.app has no parent folder.")?;
             if !writable(folder) {
-                return Err("Umbra can't write to the Applications folder.".into());
+                return Err("Hushroom can't write to the Applications folder.".into());
             }
             Ok(Target::MacApp {
                 asset,
@@ -150,7 +150,7 @@ pub fn target_for(
             })
         }
         _ => {
-            let folder = program.parent().ok_or("Umbra has no folder.")?;
+            let folder = program.parent().ok_or("Hushroom has no folder.")?;
             // The installer left its uninstaller there; a folder without one
             // was unpacked by hand or installed by something else.
             if !folder.join("unins000.exe").is_file() {
@@ -160,7 +160,7 @@ pub fn target_for(
                 );
             }
             if !writable(folder) {
-                return Err("Umbra can't write to its own folder.".into());
+                return Err("Hushroom can't write to its own folder.".into());
             }
             Ok(Target::Installer {
                 asset,
@@ -191,7 +191,7 @@ pub fn target(release: &Release) -> Result<Target, String> {
 /// Whether a file can be made in `folder`.
 fn writable(folder: &Path) -> bool {
     tempfile::Builder::new()
-        .prefix(".umbra-write-test")
+        .prefix(".hushroom-write-test")
         .tempfile_in(folder)
         .is_ok()
 }
@@ -465,10 +465,10 @@ async fn prepare_in(
                 let bin_rel = program
                     .strip_prefix(&bundle)
                     .map(Path::to_path_buf)
-                    .unwrap_or_else(|_| PathBuf::from("Contents/MacOS/umbra"));
+                    .unwrap_or_else(|_| PathBuf::from("Contents/MacOS/hushroom"));
                 runtime
                     .spawn_blocking(move || {
-                        let stage = bundle.with_file_name(".umbra-update-stage");
+                        let stage = bundle.with_file_name(".hushroom-update-stage");
                         let _ = std::fs::remove_dir_all(&stage);
                         std::fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
                         let status = std::process::Command::new("tar")
@@ -482,16 +482,16 @@ async fn prepare_in(
                             let _ = std::fs::remove_dir_all(&stage);
                             return Err("failed to unpack the macOS release archive.".into());
                         }
-                        let staged_app = stage.join("Umbra.app");
+                        let staged_app = stage.join("Hushroom.app");
                         if !staged_app.is_dir() {
                             let _ = std::fs::remove_dir_all(&stage);
-                            return Err("macOS update archive did not contain Umbra.app.".into());
+                            return Err("macOS update archive did not contain Hushroom.app.".into());
                         }
                         if let Err(err) = smoke_test(&staged_app.join(&bin_rel)) {
                             let _ = std::fs::remove_dir_all(&stage);
                             return Err(err);
                         }
-                        let backup = bundle.with_file_name(".umbra-old.app");
+                        let backup = bundle.with_file_name(".hushroom-old.app");
                         let _ = std::fs::remove_dir_all(&backup);
                         std::fs::rename(&bundle, &backup).map_err(|e| {
                             let _ = std::fs::remove_dir_all(&stage);
@@ -564,7 +564,7 @@ pub fn windows_command(
     ))
 }
 
-/// Runs the installer once Umbra has quit, then starts the program again.
+/// Runs the installer once Hushroom has quit, then starts the program again.
 /// The caller returns right after, so the files can be replaced.
 #[cfg(windows)]
 pub fn run_installer(installer: &Path, program: &Path, arguments: &[String]) -> Result<(), String> {
@@ -596,7 +596,7 @@ pub fn run_installer(_: &Path, _: &Path, _: &[String]) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::update::Version;
-    use umbra_core::runtime::BackgroundRuntime;
+    use hushroom_core::runtime::BackgroundRuntime;
 
     fn asset(name: &str) -> Asset {
         Asset {
@@ -613,13 +613,13 @@ mod tests {
             page: String::new(),
             notes: String::new(),
             assets: vec![
-                asset("Umbra-0.4.1-x86_64.AppImage"),
-                asset("Umbra-0.4.1-x86_64.AppImage.zsync"),
-                asset("Umbra-0.4.1-macos-arm64.tar.gz"),
-                asset("Umbra-0.4.1-macos-x86_64.tar.gz"),
+                asset("Hushroom-0.4.1-x86_64.AppImage"),
+                asset("Hushroom-0.4.1-x86_64.AppImage.zsync"),
+                asset("Hushroom-0.4.1-macos-arm64.tar.gz"),
+                asset("Hushroom-0.4.1-macos-x86_64.tar.gz"),
                 asset("Yapfast-0.4.1-x86_64.AppImage"),
                 asset("Yapfast-0.4.1-windows-x64-setup.exe"),
-                asset("Umbra-0.4.1-windows-x64.zip"),
+                asset("Hushroom-0.4.1-windows-x64.zip"),
                 asset("SHA256SUMS.txt"),
                 asset("SHA256SUMS.txt.minisig"),
             ],
@@ -640,9 +640,9 @@ mod tests {
         if !cfg!(target_arch = "x86_64") {
             return;
         }
-        // A macOS .app bundle resolves its outer Umbra.app directory cleanly.
-        let mac_app = folder.path().join("Umbra.app");
-        let mac_bin = mac_app.join("Contents/MacOS/umbra");
+        // A macOS .app bundle resolves its outer Hushroom.app directory cleanly.
+        let mac_app = folder.path().join("Hushroom.app");
+        let mac_bin = mac_app.join("Contents/MacOS/hushroom");
         std::fs::create_dir_all(mac_bin.parent().unwrap()).unwrap();
         assert_eq!(mac_bundle_of(&mac_bin), Some(mac_app.clone()));
         if cfg!(target_arch = "aarch64") || cfg!(target_arch = "x86_64") {
@@ -652,8 +652,8 @@ mod tests {
 
         // An AppImage in a folder that can be written to.
         let target = target_for(&release, Source::AppImage, &program, Some(&app)).unwrap();
-        assert_eq!(target.asset().name, "Umbra-0.4.1-x86_64.AppImage");
-        assert_eq!(target.part(), folder.path().join(".umbra-update.part"));
+        assert_eq!(target.asset().name, "Hushroom-0.4.1-x86_64.AppImage");
+        assert_eq!(target.part(), folder.path().join(".hushroom-update.part"));
         assert!(
             target_for(&release, Source::AppImage, &program, None)
                 .unwrap_err()
@@ -670,10 +670,10 @@ mod tests {
         assert!(
             target
                 .part()
-                .ends_with("umbra-update/Yapfast-0.4.1-windows-x64-setup.exe")
+                .ends_with("hushroom-update/Yapfast-0.4.1-windows-x64-setup.exe")
                 || target
                     .part()
-                    .ends_with(r"umbra-update\Yapfast-0.4.1-windows-x64-setup.exe")
+                    .ends_with(r"hushroom-update\Yapfast-0.4.1-windows-x64-setup.exe")
         );
     }
 
@@ -730,17 +730,17 @@ mod tests {
     #[test]
     fn the_windows_command_quotes_every_path_and_refuses_odd_ones() {
         let line = windows_command(
-            Path::new(r"C:\Temp\umbra-update\Setup.exe"),
-            Path::new(r"C:\Users\Jörg Müller\AppData\Local\Programs\Umbra\umbra.exe"),
+            Path::new(r"C:\Temp\hushroom-update\Setup.exe"),
+            Path::new(r"C:\Users\Jörg Müller\AppData\Local\Programs\Hushroom\hushroom.exe"),
             &[],
-            Path::new(r"C:\Temp\umbra-update\Setup.log"),
+            Path::new(r"C:\Temp\hushroom-update\Setup.log"),
         )
         .unwrap();
         assert_eq!(
             line,
-            "start \"\" /wait \"C:\\Temp\\umbra-update\\Setup.exe\" /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=\"C:\\Temp\\umbra-update\\Setup.log\" & start \"\" \"C:\\Users\\Jörg Müller\\AppData\\Local\\Programs\\Umbra\\umbra.exe\" & del /q \"C:\\Temp\\umbra-update\\Setup.exe\""
+            "start \"\" /wait \"C:\\Temp\\hushroom-update\\Setup.exe\" /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=\"C:\\Temp\\hushroom-update\\Setup.log\" & start \"\" \"C:\\Users\\Jörg Müller\\AppData\\Local\\Programs\\Hushroom\\hushroom.exe\" & del /q \"C:\\Temp\\hushroom-update\\Setup.exe\""
         );
-        for odd in [r"C:\100%\umbra.exe", "C:\\a\"b\\umbra.exe"] {
+        for odd in [r"C:\100%\hushroom.exe", "C:\\a\"b\\hushroom.exe"] {
             assert_eq!(
                 windows_command(Path::new("s.exe"), Path::new(odd), &[], Path::new("s.log")),
                 None

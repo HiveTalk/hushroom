@@ -1,6 +1,6 @@
-//! Umbra's 10 built-in color palettes, JSON custom themes (`layout.json` compatible),
+//! Hushroom's 10 built-in color palettes, JSON custom themes (`layout.json` compatible),
 //! full 12-palette Anthos Handbook `BaseColor` integration (Light & Dark), and GPUI
-//! `Theme` + `GlobalAppSettings` + `UmbraPalette` global synchronization.
+//! `Theme` + `GlobalAppSettings` + `HushroomPalette` global synchronization.
 
 use kit::core::{
     Appearance, BaseColor, GlobalAppSettings, RadiusPreset, StyleProfile, Theme as AnthosTheme,
@@ -10,9 +10,9 @@ use gpui::{App, Global, Hsla, SharedString, rgb, rgba};
 
 use super::layout_prefs::Layout;
 
-/// All color tokens defining Umbra's 4-tier layered surface architecture.
+/// All color tokens defining Hushroom's 4-tier layered surface architecture.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct UmbraPalette {
+pub struct HushroomPalette {
     pub dark: bool,
     pub rail: Hsla,
     pub sidebar: Hsla,
@@ -53,16 +53,16 @@ pub struct UmbraPalette {
     pub avatar: Hsla,
 }
 
-impl Global for UmbraPalette {}
+impl Global for HushroomPalette {}
 
-impl Default for UmbraPalette {
+impl Default for HushroomPalette {
     fn default() -> Self {
         YAP.palette
     }
 }
 
 /// Active client chrome & message presentation style.
-/// - `Umbra`: Full-width stream rows (Cozy or Compact) with hover action toolbar.
+/// - `Hushroom`: Full-width stream rows (Cozy or Compact) with hover action toolbar.
 /// - `Classic`: Anthos Handbook `Message` + `Bubble` card layout with aligned peer/self bubbles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -70,7 +70,7 @@ pub enum ClientStyle {
     /// Saved as `yapfast`, the name `layout.json` has always used for it.
     #[default]
     #[serde(rename = "yapfast", alias = "umbra")]
-    Umbra,
+    Hushroom,
     Classic,
 }
 
@@ -78,7 +78,7 @@ pub enum ClientStyle {
 pub struct BuiltInTheme {
     pub id: &'static str,
     pub name: &'static str,
-    pub palette: UmbraPalette,
+    pub palette: HushroomPalette,
 }
 
 const fn hex_rgb(v: u32) -> Hsla {
@@ -165,7 +165,7 @@ pub fn parse_hex(text: &str) -> Option<Hsla> {
 pub const YAP: BuiltInTheme = BuiltInTheme {
     id: "yap",
     name: "Yap",
-    palette: UmbraPalette {
+    palette: HushroomPalette {
         dark: true,
         rail: hex_rgb(0x111215),
         sidebar: hex_rgb(0x17181c),
@@ -210,7 +210,7 @@ pub const YAP: BuiltInTheme = BuiltInTheme {
 pub const BONFIRE: BuiltInTheme = BuiltInTheme {
     id: "bonfire",
     name: "Bonfire",
-    palette: UmbraPalette {
+    palette: HushroomPalette {
         dark: true,
         rail: hex_rgb(0x121214),
         sidebar: hex_rgb(0x121214),
@@ -255,7 +255,7 @@ pub const BONFIRE: BuiltInTheme = BuiltInTheme {
 pub const CATPPUCCIN_MOCHA: BuiltInTheme = BuiltInTheme {
     id: "catppuccin-mocha",
     name: "Catppuccin Mocha",
-    palette: UmbraPalette {
+    palette: HushroomPalette {
         dark: true,
         rail: hex_rgb(0x11111b),
         sidebar: hex_rgb(0x181825),
@@ -300,7 +300,7 @@ pub const CATPPUCCIN_MOCHA: BuiltInTheme = BuiltInTheme {
 pub const DRACULA: BuiltInTheme = BuiltInTheme {
     id: "dracula",
     name: "Dracula",
-    palette: UmbraPalette {
+    palette: HushroomPalette {
         dark: true,
         rail: hex_rgb(0x191a21),
         sidebar: hex_rgb(0x21222c),
@@ -345,7 +345,7 @@ pub const DRACULA: BuiltInTheme = BuiltInTheme {
 pub const NORD: BuiltInTheme = BuiltInTheme {
     id: "nord",
     name: "Nord",
-    palette: UmbraPalette {
+    palette: HushroomPalette {
         dark: true,
         rail: hex_rgb(0x242932),
         sidebar: hex_rgb(0x292e39),
@@ -390,7 +390,7 @@ pub const NORD: BuiltInTheme = BuiltInTheme {
 pub const GRUVBOX_DARK: BuiltInTheme = BuiltInTheme {
     id: "gruvbox-dark",
     name: "Gruvbox Dark",
-    palette: UmbraPalette {
+    palette: HushroomPalette {
         dark: true,
         rail: hex_rgb(0x1d2021),
         sidebar: hex_rgb(0x222424),
@@ -435,7 +435,7 @@ pub const GRUVBOX_DARK: BuiltInTheme = BuiltInTheme {
 pub const TOKYO_NIGHT: BuiltInTheme = BuiltInTheme {
     id: "tokyo-night",
     name: "Tokyo Night",
-    palette: UmbraPalette {
+    palette: HushroomPalette {
         dark: true,
         rail: hex_rgb(0x13131a),
         sidebar: hex_rgb(0x16161e),
@@ -480,7 +480,7 @@ pub const TOKYO_NIGHT: BuiltInTheme = BuiltInTheme {
 pub const CATPPUCCIN_LATTE: BuiltInTheme = BuiltInTheme {
     id: "catppuccin-latte",
     name: "Catppuccin Latte",
-    palette: UmbraPalette {
+    palette: HushroomPalette {
         dark: false,
         rail: hex_rgb(0xdce0e8),
         sidebar: hex_rgb(0xe6e9ef),
@@ -525,7 +525,7 @@ pub const CATPPUCCIN_LATTE: BuiltInTheme = BuiltInTheme {
 pub const ROSE_PINE_DAWN: BuiltInTheme = BuiltInTheme {
     id: "rose-pine-dawn",
     name: "Rose Pine Dawn",
-    palette: UmbraPalette {
+    palette: HushroomPalette {
         dark: false,
         rail: hex_rgb(0xdfdad9),
         sidebar: hex_rgb(0xf2e9e1),
@@ -570,7 +570,7 @@ pub const ROSE_PINE_DAWN: BuiltInTheme = BuiltInTheme {
 pub const SAKURA: BuiltInTheme = BuiltInTheme {
     id: "sakura",
     name: "Sakura",
-    palette: UmbraPalette {
+    palette: HushroomPalette {
         dark: false,
         rail: hex_rgb(0xf6dbe5),
         sidebar: hex_rgb(0xfcecf2),
@@ -631,10 +631,10 @@ pub struct CustomTheme {
     pub id: String,
     pub name: String,
     pub base: &'static str,
-    pub palette: UmbraPalette,
+    pub palette: HushroomPalette,
 }
 
-impl UmbraPalette {
+impl HushroomPalette {
     pub const SLOT_NAMES: [&'static str; 6] = [
         "rail",
         "sidebar",
@@ -681,9 +681,9 @@ impl UmbraPalette {
         }
     }
 
-    /// Synthesizes a 4-tier [`UmbraPalette`] directly from an [`kit::core::Theme`]
+    /// Synthesizes a 4-tier [`HushroomPalette`] directly from an [`kit::core::Theme`]
     /// so every Anthos Handbook `BaseColor` palette (in both Light and Dark appearances)
-    /// drives Umbra's rail, sidebar, timeline, and composer with 100% token fidelity.
+    /// drives Hushroom's rail, sidebar, timeline, and composer with 100% token fidelity.
     pub fn from_anthos_theme(t: &AnthosTheme) -> Self {
         let dark = t.is_dark;
         let rail = if dark {
@@ -767,7 +767,7 @@ impl From<StoredCustomTheme> for CustomTheme {
             .unwrap_or(&YAP);
         let mut palette = base.palette;
         palette.dark = stored.dark.unwrap_or(palette.dark);
-        for (idx, name) in UmbraPalette::SLOT_NAMES.iter().enumerate() {
+        for (idx, name) in HushroomPalette::SLOT_NAMES.iter().enumerate() {
             if let Some(hex) = stored.colours.get(*name)
                 && let Some(c) = parse_hex(hex)
             {
@@ -786,7 +786,7 @@ impl From<StoredCustomTheme> for CustomTheme {
 impl From<&CustomTheme> for StoredCustomTheme {
     fn from(custom: &CustomTheme) -> Self {
         let mut colours = std::collections::BTreeMap::new();
-        for (idx, name) in UmbraPalette::SLOT_NAMES.iter().enumerate() {
+        for (idx, name) in HushroomPalette::SLOT_NAMES.iter().enumerate() {
             if let Some(c) = custom.palette.slot(idx) {
                 colours.insert((*name).to_owned(), hsla_to_hex(c));
             }
@@ -813,7 +813,7 @@ impl<'de> serde::Deserialize<'de> for CustomTheme {
     }
 }
 
-pub fn lookup(id: Option<&str>, custom: &[CustomTheme]) -> (&'static str, UmbraPalette, String) {
+pub fn lookup(id: Option<&str>, custom: &[CustomTheme]) -> (&'static str, HushroomPalette, String) {
     let Some(id) = id else {
         return (YAP.id, YAP.palette, YAP.name.to_owned());
     };
@@ -851,20 +851,20 @@ pub fn next_custom_id(custom: &[CustomTheme]) -> String {
     format!("custom:{}", max + 1)
 }
 
-/// Converts a [`UmbraPalette`] into an [`kit::core::Theme`] so every Anthos
-/// Handbook component automatically renders inside Umbra's chosen color palette.
+/// Converts a [`HushroomPalette`] into an [`kit::core::Theme`] so every Anthos
+/// Handbook component automatically renders inside Hushroom's chosen color palette.
 pub fn to_anthos_theme(
-    p: &UmbraPalette,
+    p: &HushroomPalette,
     base: BaseColor,
     radius: RadiusPreset,
 ) -> AnthosTheme {
     to_anthos_theme_with_profile(p, base, radius, StyleProfile::Crisp)
 }
 
-/// Converts a [`UmbraPalette`] into an [`kit::core::Theme`] with an explicit [`StyleProfile`],
-/// preserving Umbra's custom dark input/surface tokens while honoring profile scales.
+/// Converts a [`HushroomPalette`] into an [`kit::core::Theme`] with an explicit [`StyleProfile`],
+/// preserving Hushroom's custom dark input/surface tokens while honoring profile scales.
 pub fn to_anthos_theme_with_profile(
-    p: &UmbraPalette,
+    p: &HushroomPalette,
     base: BaseColor,
     radius: RadiusPreset,
     profile: StyleProfile,
@@ -921,8 +921,8 @@ pub fn to_anthos_theme_with_profile(
     t
 }
 
-/// Resolves the active `(UmbraPalette, AnthosTheme, display_name)` from a [`Layout`].
-pub fn resolve_layout_themes(layout: &Layout) -> (UmbraPalette, AnthosTheme, String) {
+/// Resolves the active `(HushroomPalette, AnthosTheme, display_name)` from a [`Layout`].
+pub fn resolve_layout_themes(layout: &Layout) -> (HushroomPalette, AnthosTheme, String) {
     let base = layout.anthos_base.into_base_color();
     let radius = layout.radius_preset.into_preset();
     let profile = layout.style_profile;
@@ -937,7 +937,7 @@ pub fn resolve_layout_themes(layout: &Layout) -> (UmbraPalette, AnthosTheme, Str
             .with_profile(profile);
         anthos_theme.font_sans = SharedString::from("DM Sans");
         anthos_theme.font_mono = SharedString::from("Consolas");
-        let palette = UmbraPalette::from_anthos_theme(&anthos_theme);
+        let palette = HushroomPalette::from_anthos_theme(&anthos_theme);
         let name = base.variant_name(appearance).to_owned();
         (palette, anthos_theme, name)
     } else {
@@ -947,7 +947,7 @@ pub fn resolve_layout_themes(layout: &Layout) -> (UmbraPalette, AnthosTheme, Str
     }
 }
 
-/// Applies the active Umbra palette + Anthos theme globals directly from [`Layout`].
+/// Applies the active Hushroom palette + Anthos theme globals directly from [`Layout`].
 pub fn apply_layout_globals(layout: &Layout, cx: &mut App) {
     let (palette, anthos_theme, _) = resolve_layout_themes(layout);
     let mut global_cfg = GlobalAppSettings::default();
@@ -965,7 +965,7 @@ pub fn apply_layout_globals(layout: &Layout, cx: &mut App) {
     cx.set_global(anthos_theme);
 }
 
-/// Applies the active Umbra palette + Anthos theme globals.
+/// Applies the active Hushroom palette + Anthos theme globals.
 pub fn apply_globals(
     theme_id: Option<&str>,
     custom: &[CustomTheme],

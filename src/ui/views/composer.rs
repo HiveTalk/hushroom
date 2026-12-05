@@ -18,20 +18,20 @@ use gpui::{
     KeyBinding, KeyDownEvent, MouseButton, RenderImage, Role, SharedString, Window, div, img,
     prelude::*, px,
 };
-use umbra_core::{
+use hushroom_core::{
     application::{Action, Compose},
     chat, mention,
 };
 
 use crate::ui::{
     emoji_catalog::{self, EmojiEntry},
-    store::{EmojiTarget, ExpressionTab, UmbraStore},
-    theme::UmbraPalette,
+    store::{EmojiTarget, ExpressionTab, HushroomStore},
+    theme::HushroomPalette,
     views::common::{attach_tooltip, icon_btn, pick_files_async},
 };
 
 gpui::actions!(
-    umbra_composer,
+    hushroom_composer,
     [
         ComposerSubmit,
         ComposerNewline,
@@ -73,8 +73,8 @@ enum ColonCandidate {
     },
 }
 
-/// Registers higher-precedence keybindings for the multiline chat composer (`UmbraChatComposer > AnthosInput`)
-/// and inline message editor (`UmbraEditInput > AnthosInput`) so bare `Enter` submits while `Shift+Enter`
+/// Registers higher-precedence keybindings for the multiline chat composer (`HushroomChatComposer > AnthosInput`)
+/// and inline message editor (`HushroomEditInput > AnthosInput`) so bare `Enter` submits while `Shift+Enter`
 /// inserts a newline (`\n`).
 pub fn ensure_composer_keybindings(cx: &mut App) {
     ensure_input_keybindings(cx);
@@ -87,64 +87,64 @@ pub fn ensure_composer_keybindings(cx: &mut App) {
         KeyBinding::new(
             "enter",
             ComposerSubmit,
-            Some("UmbraChatComposer > AnthosInput"),
+            Some("HushroomChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "shift-enter",
             ComposerNewline,
-            Some("UmbraChatComposer > AnthosInput"),
+            Some("HushroomChatComposer > AnthosInput"),
         ),
-        KeyBinding::new("up", ComposerUp, Some("UmbraChatComposer > AnthosInput")),
+        KeyBinding::new("up", ComposerUp, Some("HushroomChatComposer > AnthosInput")),
         KeyBinding::new(
             "down",
             ComposerDown,
-            Some("UmbraChatComposer > AnthosInput"),
+            Some("HushroomChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "tab",
             ComposerTab,
-            Some("UmbraChatComposer > AnthosInput"),
+            Some("HushroomChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "ctrl-v",
             ComposerPaste,
-            Some("UmbraChatComposer > AnthosInput"),
+            Some("HushroomChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "cmd-v",
             ComposerPaste,
-            Some("UmbraChatComposer > AnthosInput"),
+            Some("HushroomChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "escape",
             ComposerEscape,
-            Some("UmbraChatComposer > AnthosInput"),
+            Some("HushroomChatComposer > AnthosInput"),
         ),
         KeyBinding::new(
             "enter",
             ComposerSubmit,
-            Some("UmbraEditInput > AnthosInput"),
+            Some("HushroomEditInput > AnthosInput"),
         ),
         KeyBinding::new(
             "shift-enter",
             ComposerNewline,
-            Some("UmbraEditInput > AnthosInput"),
+            Some("HushroomEditInput > AnthosInput"),
         ),
         KeyBinding::new(
             "escape",
             ComposerEscape,
-            Some("UmbraEditInput > AnthosInput"),
+            Some("HushroomEditInput > AnthosInput"),
         ),
     ]);
 }
 
 pub fn render_composer(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
     ensure_composer_keybindings(cx);
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let emoji_cat_state = window.use_keyed_state("emoji-picker-cat", cx, |_, _| 0usize);
     let emoji_cat_idx = *emoji_cat_state.read(cx);
 
@@ -1224,7 +1224,7 @@ pub fn render_composer(
                         .child(
                             div()
                                 .id("composer-text-wrap")
-                                .key_context("UmbraChatComposer")
+                                .key_context("HushroomChatComposer")
                                 .role(Role::TextInput)
                                 .flex_1()
                                 .min_w_0()
@@ -1579,8 +1579,8 @@ pub fn render_composer(
 
 #[allow(clippy::too_many_arguments)]
 fn build_expression_picker_popover(
-    store: &Entity<UmbraStore>,
-    p: &UmbraPalette,
+    store: &Entity<HushroomStore>,
+    p: &HushroomPalette,
     emoji_picker: Option<EmojiTarget>,
     expression_tab: ExpressionTab,
     gif_shrink_inline: bool,
@@ -2617,7 +2617,7 @@ fn active_colon_query(text: &str, cursor: usize) -> Option<String> {
 }
 
 fn build_colon_candidates(
-    store: &UmbraStore,
+    store: &HushroomStore,
     query: &str,
     limit: usize,
 ) -> Vec<ColonCandidate> {
@@ -2696,7 +2696,7 @@ fn build_colon_candidates(
     out
 }
 
-fn accept_active_autocomplete(store: &mut UmbraStore, cx: &mut Context<UmbraStore>) {
+fn accept_active_autocomplete(store: &mut HushroomStore, cx: &mut Context<HushroomStore>) {
     let suggestions = store.app.state.mention_suggestions();
     if !suggestions.is_empty() {
         let idx = store.autocomplete_idx.min(suggestions.len() - 1);
@@ -2731,9 +2731,9 @@ fn accept_active_autocomplete(store: &mut UmbraStore, cx: &mut Context<UmbraStor
 }
 
 fn apply_mention_insertion(
-    store: &mut UmbraStore,
+    store: &mut HushroomStore,
     mention_text: &str,
-    cx: &mut Context<UmbraStore>,
+    cx: &mut Context<HushroomStore>,
 ) {
     let (current, cursor) = {
         let inp = store.composer_input.read(cx);
@@ -2758,9 +2758,9 @@ fn apply_mention_insertion(
 }
 
 fn apply_colon_emoji_insertion(
-    store: &mut UmbraStore,
+    store: &mut HushroomStore,
     replacement: &str,
-    cx: &mut Context<UmbraStore>,
+    cx: &mut Context<HushroomStore>,
 ) {
     let (current, cursor) = {
         let inp = store.composer_input.read(cx);

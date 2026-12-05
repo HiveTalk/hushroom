@@ -1,8 +1,8 @@
-//! Converts decoded RGBA8 [`umbra_core::chat::Picture`] buffers into GPUI
+//! Converts decoded RGBA8 [`hushroom_core::chat::Picture`] buffers into GPUI
 //! BGRA8 [`gpui::RenderImage`] textures and caches them keyed by address and pointer.
 //!
 //! Uses interior mutability (`RefCell`) so view render passes can look up or queue
-//! images via read-only `store.read(cx).images` without mutating `UmbraStore` mid-frame.
+//! images via read-only `store.read(cx).images` without mutating `HushroomStore` mid-frame.
 
 use std::{
     cell::RefCell,
@@ -13,7 +13,7 @@ use std::{
 
 use gpui::RenderImage;
 use smallvec::smallvec;
-use umbra_core::chat::Picture;
+use hushroom_core::chat::Picture;
 
 /// Converts an RGBA8 [`Picture`] into a GPU-ready BGRA8 [`RenderImage`].
 ///
@@ -58,7 +58,7 @@ pub fn path_to_thumbnail(path: &Path, max_dim: u32) -> Option<Arc<RenderImage>> 
 /// The most URL-keyed images held converted at once. Entries still on screen
 /// are asked for every frame, so they stay recent; past this many, the least
 /// recently shown go to `stale_images` for GPU atlas eviction. Sized with the
-/// backing store's own horizon (umbra-core's `KEPT_PICTURES` of 400) plus room
+/// backing store's own horizon (hushroom-core's `KEPT_PICTURES` of 400) plus room
 /// for the hundreds of small pictures the emoji picker shows.
 pub(crate) const CACHED_URL_IMAGES: usize = 512;
 
@@ -205,13 +205,13 @@ impl ImageCache {
         std::mem::take(&mut self.inner.borrow_mut().pending_fetch)
     }
 
-    /// Announces the display size `(width, height)` to a live camera/video [`umbra_core::picture::Feed`],
+    /// Announces the display size `(width, height)` to a live camera/video [`hushroom_core::picture::Feed`],
     /// takes any newly decoded frame (converting RGBA8 to BGRA8 [`RenderImage`]), and returns the
     /// latest frame for `feed_key`.
     pub fn get_feed_frame(
         &self,
         feed_key: &str,
-        feed: &umbra_core::picture::Feed,
+        feed: &hushroom_core::picture::Feed,
         width: u32,
         height: u32,
     ) -> Option<Arc<RenderImage>> {
@@ -242,14 +242,14 @@ impl ImageCache {
         inner.feed_frames.get(feed_key).cloned()
     }
 
-    /// Takes the newest frame of a playing video file ([`umbra_core::frames::Frames`]),
+    /// Takes the newest frame of a playing video file ([`hushroom_core::frames::Frames`]),
     /// caching it under `feed_key` like a live feed frame and returning both the
     /// image and its playback position in milliseconds. Returns the cached frame
     /// and timestamp when none arrived since the last call.
     pub fn get_video_file_frame_timed(
         &self,
         feed_key: &str,
-        frames: &umbra_core::frames::Frames,
+        frames: &hushroom_core::frames::Frames,
     ) -> (Option<Arc<RenderImage>>, u64) {
         let fresh = frames.take_timed(|w, h, src| {
             let expected = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;

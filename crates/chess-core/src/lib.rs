@@ -15,7 +15,7 @@ pub use rules::{
 pub use session::{
     ChessSession, ClockState, EndReason, MatchOutcome, MoveRecord, TimeControl,
 };
-pub use wire::{ChessWireMessage, UMBRA_CHESS_PREFIX};
+pub use wire::{ChessWireMessage, CHESS_WIRE_PREFIX};
 
 #[cfg(test)]
 mod tests {
@@ -173,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn wire_codec_roundtrips_umbra_room_payload() {
+    fn wire_codec_roundtrips_hushroom_room_payload() {
         let msg = ChessWireMessage::MovePlayed {
             game_id: "g-42".into(),
             ply: 1,
@@ -182,7 +182,7 @@ mod tests {
             black_ms: 180_000,
         };
         let raw = msg.encode_for_room();
-        assert!(raw.starts_with(UMBRA_CHESS_PREFIX));
+        assert!(raw.starts_with(CHESS_WIRE_PREFIX));
         assert_eq!(ChessWireMessage::decode_from_room(&raw), Some(msg));
         assert_eq!(ChessWireMessage::decode_from_room("hello world"), None);
     }

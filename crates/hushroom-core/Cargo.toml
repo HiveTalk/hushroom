@@ -1,0 +1,93 @@
+[package]
+name = "hushroom-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+license = "GPL-3.0-or-later"
+
+[lib]
+# No documentation examples run as tests: rustdoc would read the whole
+# crate on every `cargo test` for none.
+doctest = false
+
+[features]
+default = ["cordn"]
+# Native WebRTC / LiveKit audio & video capture, for calls.
+voice = ["dep:livekit", "dep:webrtc-sys", "dep:cxx", "dep:cc", "dep:webrtc-sys-build"]
+# Cordn: native Nostr/MLS group & direct chats.
+cordn = ["voice", "dep:hushroom-cordn", "dep:url"]
+# Sample states other crates' tests start from.
+test-fixtures = []
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+directories.workspace = true
+futures-util.workspace = true
+# Decode received images with bounded dimensions before the UI sees them.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# Discord's large badge pictures are SVGs.
+resvg = { version = "0.49", default-features = false }
+# An animated GIF's frame timings, read without decoding its pictures; the
+# version the image crate decodes with.
+gif = "0.14"
+livekit = { workspace = true, optional = true }
+# The FFT for taking room reverb out of the Discord microphone, and for the
+# room around Hushroom's own sounds; libDF uses it too.
+realfft = "3.5"
+# The stream worker hands video frames to the UI through a shared mapping.
+memmap2 = "0.9"
+# Plain-text reply snippets from Markdown.
+pulldown-cmark = { version = "0.13", default-features = false }
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hushroom-cordn = { workspace = true, optional = true }
+tempfile.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+url = { workspace = true, optional = true }
+# Levels the voice in LiveKit's calls, and sends the camera from pooled
+# buffers, through Hushroom's patch to its WebRTC bindings.
+webrtc-sys = { version = "=0.3.35", optional = true }
+# Holds the camera's video source from those bindings.
+cxx = { version = "1", optional = true }
+
+[build-dependencies]
+# The video reader and the cameras compile against the headers in
+# libwebrtc's archive.
+cc = { version = "1", optional = true }
+webrtc-sys-build = { version = "0.3.18", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Real-time priority for the audio threads.
+libc = "0.2"
+# The input meter reads the microphone locally through PulseAudio, the sound
+# server WebRTC already uses on Linux, without involving a call.
+libpulse-binding = { version = "2", default-features = false }
+libpulse-simple-binding = { version = "2", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# Hushroom's own sound goes through WASAPI.
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+] }
+# What `#[implement]` expands to names it.
+windows-core = "0.62"
+
+[dev-dependencies]
+# Animated PNGs to read frame timings from, the version the image crate uses.
+png = "0.18"

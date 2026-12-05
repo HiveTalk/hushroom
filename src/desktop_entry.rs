@@ -1,10 +1,10 @@
-//! Desktop entries on Linux: the one that starts Umbra at sign-in
+//! Desktop entries on Linux: the one that starts Hushroom at sign-in
 //! (`crate::autostart`), and the one an AppImage installs for itself.
 //!
 //! Desktops find a window's icon through the desktop entry its app ID names.
 //! On Wayland that's the only place they look, so without an entry the
 //! taskbar and title bar show a generic icon. A package installs the entry and
-//! the icon; an AppImage installs nothing, so Umbra run from one writes both
+//! the icon; an AppImage installs nothing, so Hushroom run from one writes both
 //! to the person's data folder before it opens its window, which also puts it
 //! in the app menu. The entry runs the AppImage where it is now, and its
 //! TryExec hides the entry once the AppImage is deleted.
@@ -17,19 +17,19 @@ use std::{
 use crate::icon::APP_ID;
 
 /// The entry a package installs, whose Exec line names the AppImage instead.
-const ENTRY: &str = include_str!("../packaging/linux/chat.umbra.Umbra.desktop");
+const ENTRY: &str = include_str!("../packaging/linux/org.hivetalk.Hushroom.desktop");
 const ICON: &[u8] = include_bytes!("../packaging/icon.svg");
 
-/// The AppImage this Umbra runs from. An AppImage runs from a temporary
+/// The AppImage this Hushroom runs from. An AppImage runs from a temporary
 /// mount, APPDIR, and names its file in APPIMAGE. Programs it starts inherit
-/// both, so they're Umbra's only when Umbra runs from inside that mount.
+/// both, so they're Hushroom's only when Hushroom runs from inside that mount.
 pub fn appimage(exe: &Path) -> Option<PathBuf> {
     let mount = std::env::var_os("APPDIR")?;
     let image = std::env::var_os("APPIMAGE")?;
     exe.starts_with(mount).then(|| PathBuf::from(image))
 }
 
-/// Puts Umbra's entry and icon in the person's data folder when it runs
+/// Puts Hushroom's entry and icon in the person's data folder when it runs
 /// from an AppImage, unless a package or an AppImage manager already did.
 pub fn install() {
     let Some(image) = std::env::current_exe().ok().and_then(|exe| appimage(&exe)) else {
@@ -39,9 +39,9 @@ pub fn install() {
         return;
     };
     match install_in(&data, &data_dirs(), &image) {
-        Ok(true) => tracing::info!(appimage = %image.display(), "added Umbra to the app menu"),
+        Ok(true) => tracing::info!(appimage = %image.display(), "added Hushroom to the app menu"),
         Ok(false) => {}
-        Err(error) => tracing::warn!(%error, "could not add Umbra to the app menu"),
+        Err(error) => tracing::warn!(%error, "could not add Hushroom to the app menu"),
     }
 }
 
@@ -85,13 +85,13 @@ pub(crate) fn install_in(data: &Path, system: &[PathBuf], image: &Path) -> io::R
 fn entry(image: &str) -> String {
     let tried = image.replace('\\', "\\\\");
     ENTRY.replace(
-        "\nExec=umbra --open-link %u\n",
+        "\nExec=hushroom --open-link %u\n",
         &format!("\nTryExec={tried}\nExec={} --open-link %u\n", quoted(image)),
     )
 }
 
 /// Whether an AppImage manager, such as Gear Lever or AppImageLauncher, gave
-/// this AppImage an entry of its own, which Umbra's would show twice.
+/// this AppImage an entry of its own, which Hushroom's would show twice.
 fn managed(applications: &Path, ours: &str, image: &str) -> io::Result<bool> {
     let entries = match std::fs::read_dir(applications) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -173,7 +173,7 @@ pub(crate) fn quoted(argument: &str) -> String {
 mod tests {
     use super::*;
 
-    const IMAGE: &str = "/home/a/Apps/Umbra 0.4.AppImage";
+    const IMAGE: &str = "/home/a/Apps/Hushroom 0.4.AppImage";
 
     fn entry_in(data: &Path) -> String {
         std::fs::read_to_string(data.join(format!("applications/{APP_ID}.desktop"))).unwrap()
@@ -187,7 +187,7 @@ mod tests {
         assert!(text.contains(&format!(
             "\nTryExec={IMAGE}\nExec=\"{IMAGE}\" --open-link %u\n"
         )));
-        assert!(text.contains("\nMimeType=x-scheme-handler/umbra;\n"));
+        assert!(text.contains("\nMimeType=x-scheme-handler/hushroom;\n"));
         assert!(text.contains(&format!("\nIcon={APP_ID}\n")));
         let icon = data
             .path()

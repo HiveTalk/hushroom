@@ -47,7 +47,7 @@ pub const KEYS: Keys = Keys {
 
 /// The trusted comment a signature of `tag`'s sums carries.
 pub fn comment(tag: &str) -> String {
-    format!("umbra {tag} SHA256SUMS.txt")
+    format!("hushroom {tag} SHA256SUMS.txt")
 }
 
 /// Whether `signature` is one of `keys` for `release`'s kind over `sums`, with
@@ -69,7 +69,7 @@ pub fn verify(keys: &Keys, sums: &[u8], signature: &str, release: &Release) -> R
         return Err(BAD.into());
     }
     // The trusted comment is signed too, so it's checked only once the
-    // signature is. Accept legacy `yapfast` release comments alongside `umbra`.
+    // signature is. Accept legacy `yapfast` release comments alongside `hushroom`.
     let legacy_comment = format!("yapfast {} SHA256SUMS.txt", release.tag);
     if signature.trusted_comment() != comment(&release.tag)
         && signature.trusted_comment() != legacy_comment

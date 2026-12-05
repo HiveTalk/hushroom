@@ -3,7 +3,7 @@ name = "anthos-chess"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "Reusable GPUI chess board, Staunton SVG piece assets, drag-and-drop / click-to-move interaction, clocks, SAN move list, and Umbra Activity widget."
+description = "Reusable GPUI chess board, Staunton SVG piece assets, drag-and-drop / click-to-move interaction, clocks, SAN move list, and Hushroom Activity widget."
 
 [dependencies]
 chess-core = { path = "../chess-core" }

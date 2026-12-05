@@ -3,7 +3,7 @@ name = "chess-core"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "Zero-unsafe MIT chess rules, session state, FIDE draw detection, NIP-64 PGN, Umbra room wire protocol, and off-thread Alpha-Beta bot built over cozy-chess."
+description = "Zero-unsafe MIT chess rules, session state, FIDE draw detection, NIP-64 PGN, Hushroom room wire protocol, and off-thread Alpha-Beta bot built over cozy-chess."
 
 [dependencies]
 cozy-chess = "0.3.4"

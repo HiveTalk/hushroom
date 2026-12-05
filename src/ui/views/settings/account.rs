@@ -9,11 +9,11 @@ use kit::ui::{
     DescriptionList, DescriptionText, QrCode, Tag, Textarea, toast_error,
 };
 use gpui::{App, Entity, FontWeight, div, prelude::*, px};
-use umbra_core::chat::{InviteLinkStyle, CordnCommand};
+use hushroom_core::chat::{InviteLinkStyle, CordnCommand};
 
 use crate::ui::{
-    store::UmbraStore,
-    theme::UmbraPalette,
+    store::HushroomStore,
+    theme::HushroomPalette,
     views::{
         common::{
             SegmentedTab, copy_with_toast, pick_file_async, render_avatar, save_file_async,
@@ -23,8 +23,8 @@ use crate::ui::{
     },
 };
 
-pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
+    let p = cx.global::<HushroomPalette>().clone();
     let (
         snap,
         account_avatar_url,
@@ -559,7 +559,7 @@ pub fn render(store: &Entity<UmbraStore>, cx: &mut App) -> gpui::AnyElement {
                             "Pair With Existing Device",
                             Input::new("acct-md-conn-in")
                                 .state(&md_in)
-                                .placeholder("Paste the pairing code from another Umbra or Staircase device"),
+                                .placeholder("Paste the pairing code from another Hushroom or Staircase device"),
                             &p,
                         )),
                 )

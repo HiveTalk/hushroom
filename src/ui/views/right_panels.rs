@@ -14,14 +14,14 @@ use kit::ui::{
     DropdownMenuItem,
 };
 use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
-use umbra_core::{
+use hushroom_core::{
     application::Action,
     chat::{self, ChatMember, Role, CordnCommand},
 };
 
 use crate::ui::{
-    store::UmbraStore,
-    theme::UmbraPalette,
+    store::HushroomStore,
+    theme::HushroomPalette,
     views::{
         call_stage,
         common::{copy_with_toast, icon_btn, render_avatar, short_id},
@@ -29,11 +29,11 @@ use crate::ui::{
 };
 
 pub fn render_right_panels(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let resizing_state = window.use_keyed_state("right-panel-resizing", cx, |_, _| false);
     let is_resizing = *resizing_state.read(cx);
 
@@ -165,7 +165,7 @@ pub fn render_right_panels(
         let raw = msg.raw_event.clone().unwrap_or_else(|| "".into());
         let raw_copy = raw.to_string();
         let ts = msg.timestamp;
-        let when = format!("{}, {}", umbra_core::clock::day(ts), umbra_core::clock::time(ts));
+        let when = format!("{}, {}", hushroom_core::clock::day(ts), hushroom_core::clock::time(ts));
         let label = |text: &'static str| {
             div()
                 .text_size(px(11.0))
@@ -760,13 +760,13 @@ pub fn render_right_panels(
 
 #[allow(clippy::too_many_arguments)]
 fn render_member_row(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     ix: usize,
     member: &ChatMember,
     room_id: &str,
     is_room_admin: bool,
     pictures: &std::collections::HashMap<String, std::sync::Arc<chat::Picture>>,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
     cx: &mut App,
 ) -> gpui::AnyElement {
     let avatar_img = store.read(cx).resolve_peer_avatar_image(
@@ -906,7 +906,7 @@ fn render_member_row(
 /// Right-side slide-out Chat Drawer (`call_chat_open == true`) for Voice & Video call channels,
 /// animated via R0 element-scoped `TransitionExt::with_transition`.
 pub fn render_call_chat_drawer(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
@@ -919,7 +919,7 @@ pub fn render_call_chat_drawer(
         )
     };
 
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let resizing_state = window.use_keyed_state("call-chat-resizing", cx, |_, _| false);
     let is_resizing = *resizing_state.read(cx);
     let resize_start = resizing_state.clone();

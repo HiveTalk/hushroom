@@ -9,16 +9,16 @@ use kit::ui::{Button, ButtonSize, ButtonVariant};
 use gpui::{
     App, Entity, FontWeight, ListOffset, MouseButton, Window, div, list, prelude::*, px, svg,
 };
-use umbra_core::application::Action;
+use hushroom_core::application::Action;
 
 use crate::ui::{
-    store::UmbraStore,
-    theme::UmbraPalette,
+    store::HushroomStore,
+    theme::HushroomPalette,
     views::{call_stage::render_in_room_call_stage, message_row::render_message_row},
 };
 
 pub fn render_timeline(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
@@ -26,12 +26,12 @@ pub fn render_timeline(
 }
 
 pub fn render_timeline_with_options(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     show_in_room_call_stage: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let (
         selected_room,
         messages,
@@ -204,7 +204,7 @@ pub fn render_timeline_with_options(
         });
         let date_pill = {
             let scrolling = store.read(cx).timeline_last_scroll.is_some_and(|t| {
-                t.elapsed() < crate::ui::store::UmbraStore::SCROLL_DATE_LINGER
+                t.elapsed() < crate::ui::store::HushroomStore::SCROLL_DATE_LINGER
             });
             let top_ix = timeline_list
                 .logical_scroll_top()
@@ -212,7 +212,7 @@ pub fn render_timeline_with_options(
                 .min(messages.len().saturating_sub(1));
             let label = messages
                 .get(top_ix)
-                .map(|m| umbra_core::clock::day(m.timestamp))
+                .map(|m| hushroom_core::clock::day(m.timestamp))
                 .filter(|d| !d.is_empty());
             (scrolling && !timeline_list.is_following_tail())
                 .then_some(label)
@@ -424,7 +424,7 @@ fn render_room_welcome(
     name: &str,
     direct: bool,
     encrypted: bool,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
 ) -> gpui::AnyElement {
     div()
         .flex_1()
@@ -487,7 +487,7 @@ fn render_room_welcome(
         .into_any_element()
 }
 
-fn render_no_room_selected(p: &UmbraPalette) -> gpui::AnyElement {
+fn render_no_room_selected(p: &HushroomPalette) -> gpui::AnyElement {
     div()
         .flex_1()
         .w_full()
@@ -501,7 +501,7 @@ fn render_no_room_selected(p: &UmbraPalette) -> gpui::AnyElement {
         .p_6()
         .child(
             svg()
-                .path("brand/umbra-symbolic.svg")
+                .path("brand/hushroom-symbolic.svg")
                 .size(px(44.0))
                 .text_color(p.faint),
         )

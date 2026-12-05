@@ -1,6 +1,6 @@
 // Matrix sync's encrypted-event futures exceed rustc's default trait depth.
 #![recursion_limit = "256"]
-// Opened from Explorer, Umbra opens no console window beside its own; see
+// Opened from Explorer, Hushroom opens no console window beside its own; see
 // `has_console`.
 #![cfg_attr(all(windows, feature = "desktop"), windows_subsystem = "windows")]
 
@@ -38,12 +38,12 @@ mod ui;
 mod update;
 
 use anyhow::{Context, Result, bail};
-use umbra_core::{cli, logging, runtime::BackgroundRuntime};
+use hushroom_core::{cli, logging, runtime::BackgroundRuntime};
 
 /// glibc maps a block of 128 KiB or more on its own and unmaps it when freed,
 /// but each such free raises that threshold to the block's size, up to 32 MiB:
 /// after the first decoded picture, every later one stayed in the heap. With a
-/// fixed threshold and glibc's own count of arenas, Umbra held 9.3 MiB less in
+/// fixed threshold and glibc's own count of arenas, Hushroom held 9.3 MiB less in
 /// a call than with two arenas, and 5.1 MiB less after it; see
 /// docs/measurements/README.md. The environment's own setting wins.
 fn fix_mmap_threshold() {
@@ -56,7 +56,7 @@ fn fix_mmap_threshold() {
         unsafe extern "C" {
             fn mallopt(parameter: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
         }
-        // SAFETY: this runs first in main, before Umbra starts any other thread.
+        // SAFETY: this runs first in main, before Hushroom starts any other thread.
         unsafe { mallopt(M_MMAP_THRESHOLD, 128 * 1024) };
     }
 }
@@ -78,7 +78,7 @@ fn main() -> Result<()> {
     #[cfg(all(windows, feature = "desktop"))]
     match data_directory(&arguments) {
         Some(directory) if gui_session => {
-            logging::init_desktop(&directory.join("umbra.log"), has_console());
+            logging::init_desktop(&directory.join("hushroom.log"), has_console());
         }
         _ => logging::init(),
     }
@@ -86,7 +86,7 @@ fn main() -> Result<()> {
     logging::init();
     install_panic_logging_hook();
     if gui_session {
-        tracing::info!(build = %build_info::current().summary(), "starting Umbra desktop");
+        tracing::info!(build = %build_info::current().summary(), "starting Hushroom desktop");
     }
     if let Err(refused) = handed {
         tracing::warn!(
@@ -97,11 +97,11 @@ fn main() -> Result<()> {
     let open_link = links.pop().and_then(|link| {
         let written = written_link(&link);
         if written.is_none() {
-            tracing::info!("Umbra has no place for the link it was handed; starting without it");
+            tracing::info!("Hushroom has no place for the link it was handed; starting without it");
         }
         written
     });
-    umbra_core::init_tls()?;
+    hushroom_core::init_tls()?;
 
     let runtime = BackgroundRuntime::new().context("could not start background workers")?;
     let start = Start {
@@ -111,9 +111,9 @@ fn main() -> Result<()> {
         open_link,
     };
     match arguments.as_slice() {
-        [] => launch(runtime, umbra_core::default_directory()?, false, start),
+        [] => launch(runtime, hushroom_core::default_directory()?, false, start),
         [argument] if argument == "--preview" => {
-            launch(runtime, umbra_core::default_directory()?, true, start)
+            launch(runtime, hushroom_core::default_directory()?, true, start)
         }
         [argument, path] if argument == "--data-dir" => launch(runtime, path.into(), false, start),
         [preview, argument, path] if preview == "--preview" && argument == "--data-dir" => {
@@ -121,13 +121,13 @@ fn main() -> Result<()> {
         }
         #[cfg(feature = "desktop")]
         [argument] if argument == RELEASE_DISCORD_LINKS => {
-            protocol::set_discord_enabled(&umbra_core::default_directory()?, false)
+            protocol::set_discord_enabled(&hushroom_core::default_directory()?, false)
                 .context("could not give Discord links back")
         }
         [argument] if argument == "--smoke-test" => {
-            runtime.block_on(runtime.spawn(umbra_core::check_build()))?;
+            runtime.block_on(runtime.spawn(hushroom_core::check_build()))?;
             println!(
-                "Umbra {}: Tokio{} build check passed.",
+                "Hushroom {}: Tokio{} build check passed.",
                 env!("CARGO_PKG_VERSION"),
                 // Cordn brings LiveKit with it, for calls.
                 if cfg!(feature = "cordn") {
@@ -145,11 +145,11 @@ fn main() -> Result<()> {
         }
         [argument] if argument == "--help" || argument == "-h" => {
             println!(
-                "Usage: umbra [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [LINK]\n       umbra [--smoke-test | --audio-devices | --version | --help]\n\nWithout arguments, opens Umbra and signs in to the identity saved on this device.\n--background is what starting at sign-in passes: if Umbra already runs, nothing more happens.\nLINK opens a Cordn link (cordn1..., nostr:, https://cordn.net/ or https://staircase.chat/) in Umbra.\n--preview opens local sample conversations without connecting to the network.\n--smoke-test checks the linked stack without signing in or opening audio devices.\n--version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n--audio-devices lists native audio devices and cameras without recording."
+                "Usage: hushroom [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [LINK]\n       hushroom [--smoke-test | --audio-devices | --version | --help]\n\nWithout arguments, opens Hushroom and signs in to the identity saved on this device.\n--background is what starting at sign-in passes: if Hushroom already runs, nothing more happens.\nLINK opens a Cordn link (cordn1..., nostr:, https://cordn.net/ or https://staircase.chat/) in Hushroom.\n--preview opens local sample conversations without connecting to the network.\n--smoke-test checks the linked stack without signing in or opening audio devices.\n--version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n--audio-devices lists native audio devices and cameras without recording."
             );
             Ok(())
         }
-        _ => bail!("unknown argument; run umbra --help"),
+        _ => bail!("unknown argument; run hushroom --help"),
     }
 }
 
@@ -170,7 +170,7 @@ fn is_cli_subcommand(arguments: &[String]) -> bool {
     )
 }
 
-/// Logs panic payloads, source locations, and backtraces directly to `umbra.log`
+/// Logs panic payloads, source locations, and backtraces directly to `hushroom.log`
 /// and `tracing::error!` so desktop crashes always leave diagnostics on disk.
 fn install_panic_logging_hook() {
     let default_hook = std::panic::take_hook();
@@ -192,15 +192,15 @@ fn install_panic_logging_hook() {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let banner =
-            format!("\n=== UMBRA PANIC (unix={ts}) at {location}: {payload} ===\n{bt}\n");
-        umbra_core::logging::write_crash_line(&banner);
-        tracing::error!(%location, %payload, "umbra panicked:\n{bt}");
-        umbra_core::logging::flush();
+            format!("\n=== HUSHROOM PANIC (unix={ts}) at {location}: {payload} ===\n{bt}\n");
+        hushroom_core::logging::write_crash_line(&banner);
+        tracing::error!(%location, %payload, "hushroom panicked:\n{bt}");
+        hushroom_core::logging::flush();
         default_hook(info);
     }));
 }
 
-/// Whether Umbra's output reaches someone: a file or pipe it was given, or
+/// Whether Hushroom's output reaches someone: a file or pipe it was given, or
 /// the console it was started from, which it joins. A Windows program
 /// without a console of its own gets neither when opened from Explorer.
 #[cfg(all(windows, feature = "desktop"))]
@@ -209,7 +209,7 @@ fn has_console() -> bool {
         Foundation::INVALID_HANDLE_VALUE,
         System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE},
     };
-    // SAFETY: neither call takes a pointer; Umbra's other threads haven't started.
+    // SAFETY: neither call takes a pointer; Hushroom's other threads haven't started.
     unsafe {
         let output = GetStdHandle(STD_OUTPUT_HANDLE);
         (!output.is_null() && output != INVALID_HANDLE_VALUE)
@@ -217,7 +217,7 @@ fn has_console() -> bool {
     }
 }
 
-/// The folder Umbra keeps its files in, which holds the log without a console.
+/// The folder Hushroom keeps its files in, which holds the log without a console.
 #[cfg(all(windows, feature = "desktop"))]
 fn data_directory(arguments: &[String]) -> Option<std::path::PathBuf> {
     match arguments
@@ -225,15 +225,15 @@ fn data_directory(arguments: &[String]) -> Option<std::path::PathBuf> {
         .position(|argument| argument == "--data-dir")
     {
         Some(index) => arguments.get(index + 1).map(Into::into),
-        None => umbra_core::default_directory().ok(),
+        None => hushroom_core::default_directory().ok(),
     }
 }
 
 /// Set only for a process that replaces a failed GPU start.
 #[cfg(feature = "desktop")]
-const GPU_FALLBACK_REASON: &str = "UMBRA_GPU_FALLBACK_REASON";
+const GPU_FALLBACK_REASON: &str = "HUSHROOM_GPU_FALLBACK_REASON";
 
-/// How Umbra starts its window, besides its folder and the preview.
+/// How Hushroom starts its window, besides its folder and the preview.
 #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 struct Start<'a> {
     renderer: Option<&'static str>,
@@ -303,7 +303,7 @@ fn finish_update(prepared: update::install::Prepared, arguments: &[String]) -> R
 /// so a restart follows the setting, nor `--background`: the window shows.
 #[cfg(feature = "desktop")]
 fn relaunch(arguments: &[String], gpu_failure: Option<&str>, link: Option<&str>) -> Result<()> {
-    let program = std::env::current_exe().context("could not find Umbra to restart it")?;
+    let program = std::env::current_exe().context("could not find Hushroom to restart it")?;
     relaunch_program(&program, arguments, gpu_failure, link)
 }
 
@@ -331,13 +331,13 @@ fn relaunch_program(
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        Err(command.exec()).context("could not restart Umbra")
+        Err(command.exec()).context("could not restart Hushroom")
     }
     #[cfg(not(unix))]
     {
         // Waiting for the replacement would keep this process and its stopped
         // window alive until the new client closes.
-        command.spawn().context("could not restart Umbra")?;
+        command.spawn().context("could not restart Hushroom")?;
         std::process::exit(0);
     }
 }
@@ -356,7 +356,7 @@ fn flag_argument(arguments: &mut Vec<String>, flag: &str) -> bool {
     arguments.len() != before
 }
 
-/// Comes before the link a desktop hands Umbra, as its registrations
+/// Comes before the link a desktop hands Hushroom, as its registrations
 /// write it: `yapfast --open-link LINK`.
 const OPEN_LINK: &str = "--open-link";
 
@@ -383,13 +383,15 @@ fn handed_link(arguments: &mut Vec<String>) -> Result<Option<String>, usize> {
 }
 
 /// Links given as arguments, taking them out of `arguments`: anything
-/// under `discord:`, `yapfast:`, or `nostr:`, bare `cordn1...` links,
+/// under `discord:`, `hushroom:`, `umbra:`, `yapfast:`, or `nostr:`, bare
+/// `cordn1...` links,
 /// and Cordn or Discord web links that it has.
 fn link_arguments(arguments: &mut Vec<String>) -> Vec<String> {
     arguments
         .extract_if(.., |argument| {
             argument.split_once(':').is_some_and(|(scheme, _)| {
                 scheme.eq_ignore_ascii_case("discord")
+                    || scheme.eq_ignore_ascii_case("hushroom")
                     || scheme.eq_ignore_ascii_case("umbra")
                     || scheme.eq_ignore_ascii_case("yapfast")
                     || scheme.eq_ignore_ascii_case("nostr")
@@ -399,7 +401,7 @@ fn link_arguments(arguments: &mut Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// A link as one word, when it names a place this Umbra can open.
+/// A link as one word, when it names a place this Hushroom can open.
 fn written_link(link: &str) -> Option<String> {
     if link.starts_with("cordn1")
         || link.starts_with("nostr:")

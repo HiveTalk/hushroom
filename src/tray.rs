@@ -1,14 +1,14 @@
-//! Umbra's icon in the system tray, which keeps Umbra running with its window
-//! closed: a StatusNotifierItem on Linux, on the session bus Umbra is given,
+//! Hushroom's icon in the system tray, which keeps Hushroom running with its window
+//! closed: a StatusNotifierItem on Linux, on the session bus Hushroom is given,
 //! and a notification-area icon on Windows. Clicking it opens the window; its
-//! menu opens Umbra, leaves a call and quits.
+//! menu opens Hushroom, leaves a call and quits.
 
 use std::{cell::Cell, sync::Arc};
 
 /// Callback invoked when a tray menu item or click chooses an action.
 pub type ChosenCallback = Arc<dyn Fn(Choice) + Send + Sync>;
 
-/// The xdg-activation token of the tray click or Open Umbra that is
+/// The xdg-activation token of the tray click or Open Hushroom that is
 /// opening the window, which lets a Wayland window come to the front.
 #[cfg(target_os = "linux")]
 static TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -53,7 +53,7 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// Puts Umbra's icon in the tray. `chosen` runs with what the person picked.
+    /// Puts Hushroom's icon in the tray. `chosen` runs with what the person picked.
     /// Returns `None` where there's no tray to use.
     pub fn start(chosen: impl Fn(Choice) + Send + Sync + 'static) -> Option<Self> {
         let chosen: ChosenCallback = Arc::new(chosen);
@@ -112,7 +112,7 @@ fn in_circle(vx: f32, vy: f32, cx: f32, cy: f32, r: f32) -> bool {
     dx * dx + dy * dy <= r * r
 }
 
-/// Umbra's eclipse crescent in Umbra violet (`#8b5cf6`), `size` pixels square,
+/// Hushroom's eclipse crescent in Hushroom violet (`#8b5cf6`), `size` pixels square,
 /// with a red dot (`#f0545e`) for unread messages cut into its corner.
 fn logo(size: u32, unread: bool) -> Option<LogoPixels> {
     if size == 0 {
@@ -224,7 +224,7 @@ mod linux {
             let (updates, shown) = mpsc::channel();
             // Registering waits on the bus, and so does each update.
             let started = std::thread::Builder::new()
-                .name("umbra-tray".into())
+                .name("hushroom-tray".into())
                 .spawn(move || run(item, shown));
             if let Err(error) = started {
                 tracing::warn!(%error, "could not start the tray icon");
@@ -251,7 +251,7 @@ mod linux {
             Ok(handle) => handle,
             Err(error) => {
                 online.store(false, Ordering::Relaxed);
-                tracing::info!(%error, "no tray icon; closing the window quits Umbra");
+                tracing::info!(%error, "no tray icon; closing the window quits Hushroom");
                 return;
             }
         };
@@ -285,11 +285,11 @@ mod linux {
 
     impl ksni::Tray for Item {
         fn id(&self) -> String {
-            "umbra".into()
+            "hushroom".into()
         }
 
         fn title(&self) -> String {
-            "Umbra".into()
+            "Hushroom".into()
         }
 
         fn category(&self) -> ksni::Category {
@@ -302,7 +302,7 @@ mod linux {
 
         fn tool_tip(&self) -> ksni::ToolTip {
             ksni::ToolTip {
-                title: "Umbra".into(),
+                title: "Hushroom".into(),
                 description: if self.shown.unread {
                     "Unread messages".into()
                 } else {
@@ -325,7 +325,7 @@ mod linux {
                 }
                 .into()
             };
-            let mut menu = vec![item("Open Umbra", Choice::Open)];
+            let mut menu = vec![item("Open Hushroom", Choice::Open)];
             if self.shown.call {
                 menu.push(item("Disconnect", Choice::Disconnect));
             }
@@ -415,7 +415,7 @@ mod windows {
                 let class = WNDCLASSW {
                     lpfnWndProc: Some(procedure),
                     hInstance: instance,
-                    lpszClassName: w!("UmbraTray"),
+                    lpszClassName: w!("HushroomTray"),
                     ..std::mem::zeroed()
                 };
                 RegisterClassW(&class);
@@ -423,8 +423,8 @@ mod windows {
                 // which wouldn't hear that Explorer restarted.
                 let window = CreateWindowExW(
                     0,
-                    w!("UmbraTray"),
-                    w!("Umbra"),
+                    w!("HushroomTray"),
+                    w!("Hushroom"),
                     WS_OVERLAPPED,
                     0,
                     0,
@@ -451,12 +451,12 @@ mod windows {
                     hIcon: icons[0],
                     ..std::mem::zeroed()
                 };
-                for (place, unit) in data.szTip.iter_mut().zip("Umbra".encode_utf16()) {
+                for (place, unit) in data.szTip.iter_mut().zip("Hushroom".encode_utf16()) {
                     *place = unit;
                 }
                 let added = notify(NIM_ADD, &data);
                 if !added {
-                    tracing::info!("no notification area; closing the window quits Umbra");
+                    tracing::info!("no notification area; closing the window quits Hushroom");
                 }
                 ICON.set(Some(Icon {
                     data,
@@ -577,7 +577,7 @@ mod windows {
         // this thread.
         let picked = unsafe {
             let menu = CreatePopupMenu();
-            AppendMenuW(menu, MF_STRING, OPEN, w!("Open Umbra"));
+            AppendMenuW(menu, MF_STRING, OPEN, w!("Open Hushroom"));
             if call {
                 AppendMenuW(menu, MF_STRING, DISCONNECT, w!("Disconnect"));
             }
@@ -634,7 +634,7 @@ mod tests {
     use super::RgbaPixel;
 
     #[test]
-    fn the_logo_is_umbra_violet_and_unread_adds_a_red_dot() {
+    fn the_logo_is_hushroom_violet_and_unread_adds_a_red_dot() {
         let plain = super::logo(32, false).unwrap();
         let unread = super::logo(32, true).unwrap();
         assert_eq!((plain.width(), plain.height()), (32, 32));

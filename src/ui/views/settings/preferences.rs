@@ -7,7 +7,7 @@ use kit::ui::{
     Select, Slider,
 };
 use gpui::{App, Entity, FontWeight, SharedString, div, prelude::*, px};
-use umbra_core::{
+use hushroom_core::{
     application::Action,
     sounds::{Sound, SoundSet},
 };
@@ -16,8 +16,8 @@ use crate::{
     autostart, build_info, keybinds,
     ui::{
         browser,
-        store::UmbraStore,
-        theme::UmbraPalette,
+        store::HushroomStore,
+        theme::HushroomPalette,
         updates::UpdateStatus,
         views::{
             common::{copy_with_toast, render_avatar},
@@ -26,8 +26,8 @@ use crate::{
     },
 };
 
-pub fn render_messages(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+pub fn render_messages(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<HushroomPalette>().clone();
     let s = store.read(cx);
 
     let strip_tracking = s.layout.strip_tracking.unwrap_or(true);
@@ -57,8 +57,8 @@ pub fn render_messages(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement
 /// Windows do, as `notify` and `tray` are written for them alone.
 const DESKTOP_ALERTS: bool = cfg!(any(target_os = "linux", windows));
 
-pub fn render_notifications(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<HushroomPalette>().clone();
     let s = store.read(cx);
 
     let notifs = s.layout.notifications.unwrap_or(true);
@@ -157,8 +157,8 @@ pub fn render_notifications(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEl
     card.into_any_element()
 }
 
-pub fn render_sounds(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+pub fn render_sounds(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<HushroomPalette>().clone();
     let s = store.read(cx);
 
     let set_idx = SoundSet::ALL
@@ -289,8 +289,8 @@ pub fn render_sounds(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
         .into_any_element()
 }
 
-pub fn render_keybinds(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+pub fn render_keybinds(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<HushroomPalette>().clone();
     let s = store.read(cx);
 
     let status = s.keybind_status.clone();
@@ -449,8 +449,8 @@ pub fn render_keybinds(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement
         .into_any_element()
 }
 
-pub fn render_advanced(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+pub fn render_advanced(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<HushroomPalette>().clone();
     let s = store.read(cx);
 
     let sys_bar = s.layout.system_title_bar.unwrap_or(false);
@@ -469,7 +469,7 @@ pub fn render_advanced(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement
         .child(toggle_row(
             "adv-sys-bar",
             "Use Native OS Title Bar",
-            "Replace Umbra's 34px integrated title bar with the OS window chrome (takes effect next launch).",
+            "Replace Hushroom's 34px integrated title bar with the OS window chrome (takes effect next launch).",
             sys_bar,
             &p,
             move |checked, _, cx| {
@@ -483,7 +483,7 @@ pub fn render_advanced(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement
         .child(toggle_row(
             "adv-multi-win",
             "Allow Multiple Windows",
-            "Permit launching additional Umbra windows instead of focusing the running instance.",
+            "Permit launching additional Hushroom windows instead of focusing the running instance.",
             multi_win,
             &p,
             move |checked, _, cx| {
@@ -497,8 +497,8 @@ pub fn render_advanced(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement
         .when(auto_supported, |c| {
             c.child(toggle_row(
                 "adv-autostart",
-                "Start Umbra on Login",
-                "Launch Umbra automatically when signing into your OS.",
+                "Start Hushroom on Login",
+                "Launch Hushroom automatically when signing into your OS.",
                 auto_on,
                 &p,
                 move |checked, _, cx| {
@@ -533,8 +533,8 @@ pub fn render_advanced(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement
         .into_any_element()
 }
 
-pub fn render_about(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<HushroomPalette>().clone();
     let s = store.read(cx);
 
     let info = build_info::current();
@@ -544,8 +544,8 @@ pub fn render_about(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
     let nightlies = s.layout.update_nightlies;
     let check_auto = s.layout.check_for_updates;
 
-    let author_npub = umbra_core::cordn_chat::UMBRA_AUTHOR_NPUB;
-    let staircase_repo_url = umbra_core::cordn_chat::STAIRCASE_GITWORKSHOP_URL;
+    let author_npub = hushroom_core::cordn_chat::HUSHROOM_AUTHOR_NPUB;
+    let staircase_repo_url = hushroom_core::cordn_chat::STAIRCASE_GITWORKSHOP_URL;
 
     let (session_author_name, session_author_avatar_url, session_author_about) = s
         .app
@@ -623,7 +623,7 @@ pub fn render_about(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                 .density(CardDensity::Compact)
                 .title("Authored By")
                 .description("Fetched live from Nostr profile relays (kind 0 metadata).")
-                .header_action(Badge::new("Umbra Author").variant(BadgeVariant::Active))
+                .header_action(Badge::new("Hushroom Author").variant(BadgeVariant::Active))
                 .child(
                     div()
                         .w_full()
@@ -640,7 +640,7 @@ pub fn render_about(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                             &author_name,
                             48.0,
                             None,
-                            Some(umbra_core::chat::Presence::Online),
+                            Some(hushroom_core::chat::Presence::Online),
                             p.sunken,
                             &p,
                         ))
@@ -717,7 +717,7 @@ pub fn render_about(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                 .density(CardDensity::Compact)
                 .title("Lineage & Cordn Specification")
                 .description(
-                    "Umbra is a fork of Yapfast which trails the upstream repository Staircase for the Cordn spec.",
+                    "Hushroom is a fork of Yapfast which trails the upstream repository Staircase for the Cordn spec.",
                 )
                 .header_action(Badge::new("Cordn MLS · RFC 9420").variant(BadgeVariant::Success))
                 .child(
@@ -792,7 +792,7 @@ pub fn render_about(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                     };
                     c.child(
                         Alert::default_variant()
-                            .title(format!("Umbra {} is available", release.tag))
+                            .title(format!("Hushroom {} is available", release.tag))
                             .description(desc),
                     )
                 })
@@ -812,7 +812,7 @@ pub fn render_about(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                             None => "Downloading release...".to_owned(),
                         },
                         Stage::Testing => "Verifying downloaded build...".to_owned(),
-                        Stage::Installing => "Installing & restarting Umbra...".to_owned(),
+                        Stage::Installing => "Installing & restarting Hushroom...".to_owned(),
                     };
                     let bar = match frac {
                         Some(f) => Progress::new((f * 100.0).clamp(0.0, 100.0)).id("about-inst-prog"),
@@ -836,7 +836,7 @@ pub fn render_about(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
                 .child(toggle_row(
                     "about-auto-upd",
                     "Check for Updates on Launch",
-                    "Query releases in the background when Umbra starts.",
+                    "Query releases in the background when Hushroom starts.",
                     check_auto,
                     &p,
                     move |checked, _, cx| {

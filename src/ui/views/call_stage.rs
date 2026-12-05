@@ -21,7 +21,7 @@ use gpui::{
     Render, RenderImage, Role, SharedString, Window, canvas, div, fill, hsla, linear_color_stop,
     linear_gradient, point, prelude::*, px, relative, size, svg,
 };
-use umbra_core::{
+use hushroom_core::{
     application::Action,
     chat::ChatRoom,
     voice::{self, CameraPhase, Phase, Quality, Resolution},
@@ -29,12 +29,12 @@ use umbra_core::{
 };
 
 use crate::ui::{
-    store::{CallPopoverAnchor, SettingsSection, UmbraStore},
-    theme::UmbraPalette,
+    store::{CallPopoverAnchor, SettingsSection, HushroomStore},
+    theme::HushroomPalette,
     views::common::{attach_tooltip, copy_with_toast, render_avatar},
 };
 
-/// Computes responsive grid columns for a tile count matching Umbra's stage geometry.
+/// Computes responsive grid columns for a tile count matching Hushroom's stage geometry.
 pub fn grid_columns(tile_count: usize) -> usize {
     match tile_count {
         0 | 1 => 1,
@@ -79,7 +79,7 @@ pub fn compute_contained_rect(
     }
 }
 
-/// Deterministic surface color for non-video participant cards (matching Discord/Umbra tiles).
+/// Deterministic surface color for non-video participant cards (matching Discord/Hushroom tiles).
 pub fn participant_tile_color(seed: &str, is_dark: bool) -> Hsla {
     const DARK_PALETTE: [(f32, f32, f32); 8] = [
         (46.0 / 360.0, 0.24, 0.28),
@@ -254,7 +254,7 @@ struct StageTileData {
 }
 
 fn collect_stage_tiles(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     voice_state: &voice::State,
     focused_key: Option<&str>,
     in_fullscreen: bool,
@@ -406,11 +406,11 @@ fn collect_stage_tiles(
 /// with header title, live elapsed duration timer, participant filter chip, right-side Chat toggle,
 /// video grid / focused view with animated member strip, and three-zone call controls bar.
 pub fn render_full_call_stage_view(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let theme = cx.theme().clone();
     let (
         room_opt,
@@ -988,13 +988,13 @@ pub fn render_full_call_stage_view(
 /// above the selected room's chat timeline.
 #[allow(clippy::too_many_arguments)]
 pub fn render_in_room_call_stage(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     room: &ChatRoom,
     voice_state: &voice::State,
     in_call_here: bool,
     has_active_call_ann: bool,
     window: &mut Window,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
     cx: &mut App,
 ) -> gpui::AnyElement {
     if !in_call_here {
@@ -1234,7 +1234,7 @@ pub fn render_in_room_call_stage(
     stage_col.into_any_element()
 }
 
-fn render_call_error_strip(err: String, p: &UmbraPalette) -> gpui::AnyElement {
+fn render_call_error_strip(err: String, p: &HushroomPalette) -> gpui::AnyElement {
     div()
         .w_full()
         .px_3()
@@ -1254,10 +1254,10 @@ fn render_call_error_strip(err: String, p: &UmbraPalette) -> gpui::AnyElement {
 }
 
 fn render_unjoined_banner(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     room: &ChatRoom,
     has_active_call_ann: bool,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
     cx: &App,
 ) -> gpui::AnyElement {
     let st_join_voice = store.clone();
@@ -1406,12 +1406,12 @@ struct MemberStripAnim {
 }
 
 fn render_participant_grid(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     tiles: &[StageTileData],
     focused_key: Option<&str>,
     is_fullscreen: bool,
     window: &mut Window,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
     theme: &kit::core::Theme,
     cx: &mut App,
 ) -> gpui::AnyElement {
@@ -1845,13 +1845,13 @@ fn render_participant_grid(
 
 #[allow(clippy::too_many_arguments)]
 fn render_stage_tile(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     tile: &StageTileData,
     is_focused: bool,
     is_fullscreen: bool,
     is_thumb: bool,
     explicit_size: Option<(f32, f32)>,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
     theme: &kit::core::Theme,
     cx: &App,
 ) -> gpui::AnyElement {
@@ -2018,7 +2018,7 @@ fn render_stage_tile(
                                             })
                                             .child(
                                                 svg()
-                                                    .path("umbra/eye-plus.svg")
+                                                    .path("hushroom/eye-plus.svg")
                                                     .size(px(icon_sz))
                                                     .text_color(btn_fg),
                                             ),
@@ -2291,7 +2291,7 @@ fn render_stage_tile(
 }
 
 fn wrap_participant_context_menu(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     tile: &StageTileData,
     trigger: impl IntoElement,
     is_fullscreen: bool,
@@ -2534,8 +2534,8 @@ pub fn render_volume_popover_content(
     person_id: &str,
     display_name: &str,
     show_stream_slider: bool,
-    store: &Entity<UmbraStore>,
-    p: &UmbraPalette,
+    store: &Entity<HushroomStore>,
+    p: &HushroomPalette,
 ) -> gpui::AnyElement {
     let user_pct = volume::to_slider(volume::get(volume::Kind::Voice, person_id)).clamp(0.0, 200.0);
     let stream_pct =
@@ -2634,14 +2634,14 @@ pub fn render_volume_popover_content(
         .into_any_element()
 }
 
-/// Three-zone floating pill Call Controls bar matching Discord/Umbra layout:
+/// Three-zone floating pill Call Controls bar matching Discord/Hushroom layout:
 /// Left: Invite; Center: Audio/Video pills + Disconnect; Right: Pop Out & Fullscreen.
 pub fn render_call_controls_bar(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     room_id: &str,
     voice_state: &voice::State,
     in_fullscreen: bool,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
     cx: &mut App,
 ) -> gpui::AnyElement {
     let muted = voice_state.muted;
@@ -3014,10 +3014,10 @@ pub fn render_call_controls_bar(
         .into_any_element()
 }
 
-/// Interactive Screen/Window + Resolution + FPS picker matching Umbra's `ShareMenu`.
+/// Interactive Screen/Window + Resolution + FPS picker matching Hushroom's `ShareMenu`.
 pub fn build_share_menu_content(
-    store: &Entity<UmbraStore>,
-    p: &UmbraPalette,
+    store: &Entity<HushroomStore>,
+    p: &HushroomPalette,
     cx: &App,
 ) -> gpui::AnyElement {
     let (sources, selected_idx, res, fps, share_scroll) = {
@@ -3303,8 +3303,8 @@ pub fn build_share_menu_content(
 
 /// Connection telemetry + 30-digit OpenMLS E2EE Voice Privacy Code card (`CallLinkCard`).
 pub fn build_call_link_card_content(
-    store: &Entity<UmbraStore>,
-    p: &UmbraPalette,
+    store: &Entity<HushroomStore>,
+    p: &HushroomPalette,
     cx: &App,
 ) -> gpui::AnyElement {
     let s = store.read(cx);
@@ -3507,7 +3507,7 @@ pub fn build_call_link_card_content(
 
 /// Edge-to-edge Fullscreen Call Stage overlay (`call_fullscreen == true`).
 pub fn render_fullscreen_call_portal(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
@@ -3523,7 +3523,7 @@ pub fn render_fullscreen_call_portal(
     let elapsed = s
         .room_call_elapsed_text(&room_id)
         .unwrap_or_else(|| s.call_elapsed_text());
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let theme = cx.theme().clone();
     let tiles = if chess_open_here {
         Vec::new()
@@ -3669,7 +3669,7 @@ fn pip_corner_target(
 /// Floating corner Picture-in-Picture player when navigating away from a video/screen-share call.
 /// Draggable across the window with underdamped corner-snapping spring bounce and hover overlay controls.
 pub fn render_stream_pip(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
@@ -3732,7 +3732,7 @@ pub fn render_stream_pip(
         return div().into_any_element();
     }
 
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let viewer_count = voice_state.participants.len().max(1);
     let vp_size = window.viewport_size();
     let win_w = f32::from(vp_size.width).max(PIP_W + 40.0);
@@ -4030,14 +4030,14 @@ pub fn render_stream_pip(
 }
 
 /// Standalone Pop-Out Stream Player window (`Pop Out`), maintaining its own GPU texture
-/// eviction on its dedicated `Window` while staying live-synced to `UmbraStore`.
+/// eviction on its dedicated `Window` while staying live-synced to `HushroomStore`.
 pub struct StreamPopoutView {
-    store: Entity<UmbraStore>,
+    store: Entity<HushroomStore>,
     seen_frame: Option<Arc<RenderImage>>,
 }
 
 impl StreamPopoutView {
-    pub fn new(store: Entity<UmbraStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<HushroomStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         let store_close = store.clone();
         window.on_window_should_close(cx, move |_, cx| {
@@ -4062,7 +4062,7 @@ impl Render for StreamPopoutView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = self.store.read(cx).layout.clone();
         crate::ui::theme::apply_layout_globals(&layout, cx);
-        let p = cx.global::<UmbraPalette>().clone();
+        let p = cx.global::<HushroomPalette>().clone();
 
         let (voice_state, target_key, room_id, elapsed) = {
             let s = self.store.read(cx);
@@ -4306,7 +4306,7 @@ impl Render for StreamPopoutView {
 
 /// Floating Incoming Call banner when another room is ringing (`room.incoming == true`).
 pub fn render_incoming_call_banner(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     cx: &App,
 ) -> gpui::AnyElement {
     let incoming_room = {
@@ -4321,7 +4321,7 @@ pub fn render_incoming_call_banner(
     let Some(room) = incoming_room else {
         return div().into_any_element();
     };
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let avatar_img = room
         .avatar
         .as_deref()

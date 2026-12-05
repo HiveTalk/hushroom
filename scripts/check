@@ -58,9 +58,9 @@ run clippy "${clippy[@]}" "${workspace[@]}" -- -D warnings
 run test cargo test --locked "${profile[@]}" "${workspace[@]}"
 run build cargo build --locked "${profile[@]}" "${workspace[@]}"
 # The binary the build step made: `cargo run` would resolve the dependencies'
-# features for umbra alone, not the workspace, and compile it again.
+# features for hushroom alone, not the workspace, and compile it again.
 if [[ "$(cat "$logs/build.rc")" == 0 ]]; then
-  run smoke "target/$profile_dir/umbra" --smoke-test
+  run smoke "target/$profile_dir/hushroom" --smoke-test
 else
   echo "=== smoke: skipped, as the build failed"
 fi

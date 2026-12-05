@@ -5,7 +5,7 @@
 > window in places; see [open work](open-work.md#leftovers-found-and-not-fixed).
 
 How the Linux and Windows releases are made and published. Building and
-checking Umbra for development is in [building](building.md).
+checking Hushroom for development is in [building](building.md).
 
 ## Linux AppImage
 
@@ -86,7 +86,7 @@ Releases are built locally, but a nightly of `main` builds on GitHub: Actions,
 Nightly, Run workflow. `.github/workflows/nightly.yml` names it after the next
 minor version, the day (UTC) and the workflow's run number, such as
 `v0.2.0-nightly.20261020.5`, and titles it as the stable releases are, with the
-commit: `Umbra 0.2.0-nightly.20261020.5 (396abe2)`. The run number puts two
+commit: `Hushroom 0.2.0-nightly.20261020.5 (396abe2)`. The run number puts two
 nightlies of one day in order, as a commit hash wouldn't, and gives a second
 run on one commit a tag of its own. `scripts/set-version` writes that version
 into `Cargo.toml` and `Cargo.lock` before building, so the app reports it and
@@ -116,7 +116,7 @@ a stable release, a nightly or a build from source, and whether that has a fix
 or a feature. A click on the lines copies them as one line for a bug report:
 
 ```
-Umbra v0.4.0-nightly.20261107.12 · Nightly · 59391f96 · 2026-11-07
+Hushroom v0.4.0-nightly.20261107.12 · Nightly · 59391f96 · 2026-11-07
 ```
 
 The channel is Stable, Nightly, Pre-release (a release whose version has some
@@ -154,10 +154,10 @@ newer one comes. It also links to the website, the GitHub project and the
 Discord server, each button with its mark.
 
 The look is off until a person turns on Check for updates, so a fresh install
-makes no request to GitHub. On, Umbra looks when it starts and every six
+makes no request to GitHub. On, Hushroom looks when it starts and every six
 hours while it runs, with one request for the list of releases
 (`api.github.com/repos/yapfast/yapfast/releases`) that carries only
-`Umbra/VERSION` as its user agent and no account or identifier. A look nobody
+`Hushroom/VERSION` as its user agent and no account or identifier. A look nobody
 asked for tells of a newer release in a notification, once for each release
 (`announced_update` in `layout.json`), unless notifications are off or the
 release was skipped; clicking it opens About. Check now looks once, whatever
@@ -173,7 +173,7 @@ what to offer, in functions the tests call without a network;
 fills the `Updates` global. The saved choices are `check_for_updates`,
 `update_nightlies` and `skipped_update` in `layout.json`.
 
-It also works out how Umbra was installed, from the program's path and the
+It also works out how Hushroom was installed, from the program's path and the
 `APPIMAGE` and `FLATPAK_ID` variables: Scoop, Chocolatey, WinGet, the Microsoft
 Store, Nix, Snap, Homebrew, Flatpak and a distribution's `/usr` are managed, and
 About then says to update through that package manager.
@@ -202,19 +202,19 @@ About's "Install updates automatically" switch stays greyed out and off.
   deleted. It
   then runs once with `--smoke-test` (a minute at most), so a build that
   can't start on this computer never replaces one that can. It is renamed
-  over the old file, which is atomic on one filesystem, and Umbra
+  over the old file, which is atomic on one filesystem, and Hushroom
   restarts into that path. The running program keeps the old file open
   until then.
 - **Windows' installer**, when `unins000.exe` is beside the program (the
   installer wrote it) and the folder can be written to. The release's
   `Yapfast-VERSION-windows-x64-setup.exe` is downloaded to
-  `%TEMP%\yapfast-update` and checked the same way. Umbra quits, and a
+  `%TEMP%\yapfast-update` and checked the same way. Hushroom quits, and a
   hidden `cmd` runs the installer with `/SILENT /SUPPRESSMSGBOXES /NORESTART
-  /CLOSEAPPLICATIONS`, waits for it, starts Umbra again and deletes the
+  /CLOSEAPPLICATIONS`, waits for it, starts Hushroom again and deletes the
   installer; the installer's log stays beside it. A silent run of the
   installer starts nothing itself, so that `cmd` does. A path that holds a `%`
   or `"` is refused, as `cmd` would read it as more than a name. If `cmd`
-  can't start, the old Umbra starts again.
+  can't start, the old Hushroom starts again.
 
 Everything else is left alone, with the reason on the page: a package manager's
 or Flatpak's copy (it updates it), a portable ZIP or a build of one's own, a
@@ -222,7 +222,7 @@ release without the file for this install (nightlies carry no Windows
 installer, so a Windows install is offered View release for them), a release
 without `SHA256SUMS.txt` or its signature, and a folder that can't be written
 to. Any failure (no network, a signature or sum that doesn't match, a failed
-start-up check) is shown on the page with the old Umbra still running and
+start-up check) is shown on the page with the old Hushroom still running and
 the downloaded file removed. Cancel stops a download that is still going.
 Before anything is downloaded, `src/update/signature.rs` checks the sums'
 signature, so a release someone changed on GitHub isn't installed; the sums
@@ -291,7 +291,7 @@ changes what it serves.
 
 ## The app icon
 
-`packaging/icon.svg` is Umbra's icon: the logo in marigold, its dots in
+`packaging/icon.svg` is Hushroom's icon: the logo in marigold, its dots in
 on-accent ink, so it reads on a light taskbar as well as a dark one. The UI
 keeps drawing `ui/icons/logo.svg`.
 
@@ -300,7 +300,7 @@ Wayland desktops show a window's icon only through the desktop entry of that
 name, `packaging/linux/io.github.yapfast.Yapfast.desktop`;
 `scripts/install-desktop-entry [EXECUTABLE]` installs it and the icon for
 this user, running `target/release/yapfast` unless told otherwise. The
-AppImage installs nothing, so Umbra run from one writes the entry and the
+AppImage installs nothing, so Hushroom run from one writes the entry and the
 icon to `~/.local/share` itself before it opens its window
 (`src/desktop_entry.rs`), with Exec and TryExec naming the AppImage. It
 rewrites them when the AppImage has moved, and leaves them alone when a package

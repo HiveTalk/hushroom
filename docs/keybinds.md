@@ -87,7 +87,7 @@ On Windows the hook names a key as winit does, so it matches what the window
 recorded: a key with a scan code of 0, as keyboard software and remappers
 send, takes it from its virtual key in the focused window's keyboard layout,
 and every code goes through winit's own mapping. Before this the hook missed
-such keys altogether, in other apps and in Umbra. Windows' made-up Left
+such keys altogether, in other apps and in Hushroom. Windows' made-up Left
 Ctrl that AltGr sends holds nothing.
 
 Windows may never send a key-up: the secure desktop (UAC, the lock screen)
@@ -103,7 +103,7 @@ scan code); other keys are never logged.
 
 Where none of these works, as on a wlroots desktop such as Sway, which has no
 GlobalShortcuts, the window's own key events stand in, so keybinds work while
-Umbra is in front, and settings say so, as Discord's browser client does.
+Hushroom is in front, and settings say so, as Discord's browser client does.
 The watcher runs while any keybind is set, in calls or not, and with the
 window closed to the tray: a thread blocked on the X server or in the hooks'
 message loop, or the portal's task on the network runtime. Changing a keybind

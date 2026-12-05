@@ -19,14 +19,14 @@ use gpui::{
     App, Entity, FontWeight, MouseButton, RenderImage, Role, SharedString, div, prelude::*, px,
     svg,
 };
-use umbra_core::{
+use hushroom_core::{
     application::{Action, ChannelAsk},
     chat::CordnCommand,
 };
 
 use crate::ui::{
-    store::{UmbraStore, lookup_room_invite_link},
-    theme::UmbraPalette,
+    store::{HushroomStore, lookup_room_invite_link},
+    theme::HushroomPalette,
     views::common::{attach_tooltip, icon_btn, invite_copy_label, popover_icon_trigger, render_avatar},
 };
 
@@ -35,15 +35,15 @@ struct HeaderPeer {
     id: String,
     name: String,
     avatar_img: Option<Arc<RenderImage>>,
-    presence: Option<umbra_core::chat::Presence>,
+    presence: Option<hushroom_core::chat::Presence>,
 }
 
 pub fn render_header(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut gpui::Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let topic_open_state = window.use_keyed_state("hdr-topic-open", cx, |_, _| false);
 
     let (
@@ -105,7 +105,7 @@ pub fn render_header(
                             pt.avatar.as_deref(),
                             dm_avatar,
                         ),
-                        presence: Some(umbra_core::chat::Presence::Online),
+                        presence: Some(hushroom_core::chat::Presence::Online),
                     })
                     .collect(),
                 v.participants.len(),
@@ -232,7 +232,7 @@ pub fn render_header(
             let s = store.read(cx);
             let v = &s.app.state.voice;
             let here = v.active() && v.room.as_deref() == Some(rid.as_str());
-            let cam = here && v.camera_phase != umbra_core::voice::CameraPhase::Off;
+            let cam = here && v.camera_phase != hushroom_core::voice::CameraPhase::Off;
             let timer = s.room_call_elapsed_text(&rid);
             (here, cam, s.call_elapsed_text(), timer)
         };
@@ -622,7 +622,7 @@ pub fn render_header(
                                         div()
                                             .text_size(px(10.0))
                                             .text_color(p.muted)
-                                            .child("Scan with Staircase or Umbra"),
+                                            .child("Scan with Staircase or Hushroom"),
                                     ),
                             )
                         })
@@ -691,7 +691,7 @@ pub fn render_header(
                     .into_any_element()
             } else {
                 svg()
-                    .path("umbra/hash.svg")
+                    .path("hushroom/hash.svg")
                     .size(px(17.0))
                     .text_color(p.muted)
                     .into_any_element()
@@ -937,7 +937,7 @@ pub fn render_header(
                         store_call.update(cx, |st, cx| {
                             if in_call_here {
                                 st.dispatch(
-                                    Action::Voice(umbra_core::voice::Command::Leave),
+                                    Action::Voice(hushroom_core::voice::Command::Leave),
                                     cx,
                                 );
                             } else {
@@ -967,7 +967,7 @@ pub fn render_header(
                         store_vid.update(cx, |st, cx| {
                             if in_call_here {
                                 st.dispatch(
-                                    Action::Voice(umbra_core::voice::Command::Video(!cam_active)),
+                                    Action::Voice(hushroom_core::voice::Command::Video(!cam_active)),
                                     cx,
                                 );
                             } else {
@@ -1103,7 +1103,7 @@ pub fn render_header(
                             st_c.update(cx, |st, cx| {
                                 if in_call_here {
                                     st.dispatch(
-                                        Action::Voice(umbra_core::voice::Command::Leave),
+                                        Action::Voice(hushroom_core::voice::Command::Leave),
                                         cx,
                                     );
                                 } else {
@@ -1131,7 +1131,7 @@ pub fn render_header(
                             st_v.update(cx, |st, cx| {
                                 if in_call_here {
                                     st.dispatch(
-                                        Action::Voice(umbra_core::voice::Command::Video(
+                                        Action::Voice(hushroom_core::voice::Command::Video(
                                             !cam_active,
                                         )),
                                         cx,
@@ -1318,7 +1318,7 @@ pub fn render_header(
     wrapper.into_any_element()
 }
 
-fn submit_manual_invite(store: &Entity<UmbraStore>, rid: &str, cx: &mut App) {
+fn submit_manual_invite(store: &Entity<HushroomStore>, rid: &str, cx: &mut App) {
     store.update(cx, |st, cx| {
         let val = st.invite_member_input.read(cx).content.trim().to_owned();
         if val.is_empty() {

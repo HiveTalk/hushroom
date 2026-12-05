@@ -2,7 +2,7 @@
 
 > **Partly stale:** written for the earlier client. The sections on Matrix, Discord and
 > the Slint renderer were removed; what remains has not been re-checked against the GPUI
-> client. See [architecture](architecture.md) for how Umbra is built now.
+> client. See [architecture](architecture.md) for how Hushroom is built now.
 
 The portable package targets Intel/AMD PCs running 64-bit Windows 10 or 11.
 It comes in two flavours. The release is Discord-only; the full preview adds
@@ -16,7 +16,7 @@ installing one replaces the other, and both keep one data folder.
 `Yapfast-VERSION-windows-x64-setup.exe`; `target/dist/full` the preview's,
 `Yapfast-VERSION-full-preview-windows-x64-setup.exe`. The installer needs no administrator
 rights: it installs for the current user into `%LOCALAPPDATA%\Programs\Yapfast`,
-adds Umbra to the Start menu, optionally to the desktop, and starts it when
+adds Hushroom to the Start menu, optionally to the desktop, and starts it when
 the person signs in unless they untick that. Settings → Advanced turns that
 on and off later ([the tray](tray.md#starting-at-sign-in)). Uninstalling,
 from Settings → Apps, removes the program and the sign-in entry and keeps the
@@ -33,11 +33,11 @@ For the ZIP:
 4. Open an encrypted room for text, or a voice channel for voice.
 
 The package needs no Rust or Visual Studio installation. It includes the native
-media code and Skia renderer. Opened from Explorer, Umbra shows only its
+media code and Skia renderer. Opened from Explorer, Hushroom shows only its
 window and writes its diagnostics to `yapfast.log` in its data folder,
 `%LOCALAPPDATA%\Yapfast\Yapfast\data`, or the `--data-dir` folder. The log
 grows across starts and starts over past 4 MiB. Started from a console, as
-`run-yapfast.cmd` does, Umbra writes there instead. If it closes immediately,
+`run-yapfast.cmd` does, Hushroom writes there instead. If it closes immediately,
 run `run-yapfast.cmd` to keep the error visible. `run-yapfast.cmd --renderer
 gpu` or `--renderer software` picks the renderer for one start.
 
@@ -65,11 +65,11 @@ The notification-area icon is `Shell_NotifyIconW` on a hidden window of the
 UI thread; see [the tray](tray.md#windows).
 
 Under Wine, closing the window to the tray and opening it again from the
-icon work. A right click reaches Umbra (`WM_RBUTTONDOWN`, `WM_RBUTTONUP`) and
+icon work. A right click reaches Hushroom (`WM_RBUTTONDOWN`, `WM_RBUTTONUP`) and
 `TrackPopupMenu` runs, but Wine's Wayland driver never shows the menu,
 most likely because its owner is a window that was never shown. Until the
-menu closes, its loop holds Umbra's UI thread, as every Win32 menu does; on
-Windows a click anywhere else closes it. So Open Umbra, Disconnect and Quit
+menu closes, its loop holds Hushroom's UI thread, as every Win32 menu does; on
+Windows a click anywhere else closes it. So Open Hushroom, Disconnect and Quit
 in the menu are untested on Windows.
 
 [The tray](tray.md#windows) lists what to check on real Windows.
@@ -81,25 +81,25 @@ Desktop notifications are WinRT toasts, shown from a thread of their own
 one on the process would also have to go on the Start menu shortcut, or the
 taskbar would group the window apart from it, and a portable copy has no
 shortcut. So each start registers `io.github.yapfast.Yapfast` under
-`HKCU\Software\Classes\AppUserModelId` instead, with Umbra's name and the
+`HKCU\Software\Classes\AppUserModelId` instead, with Hushroom's name and the
 256-pixel picture from its icon, written to `notifications\icon.png` in the
 data folder; uninstalling removes the key. Each toast's author picture goes in
-`notifications\0.png` to `19.png`, in turn. Toasts are silent, since Umbra
+`notifications\0.png` to `19.png`, in turn. Toasts are silent, since Hushroom
 plays its own sounds.
 
-Clicking a toast while Umbra runs opens its conversation, through the toast's
+Clicking a toast while Hushroom runs opens its conversation, through the toast's
 `Activated` event, for the last 20 shown: as many as the notification center
-keeps of an app's. Umbra registers no COM activator, so a toast clicked after
+keeps of an app's. Hushroom registers no COM activator, so a toast clicked after
 it quit doesn't start it.
 
-Wine has no toast service: Umbra logs `starting toasts: 0x80040154` (class
+Wine has no toast service: Hushroom logs `starting toasts: 0x80040154` (class
 not registered) as it starts and goes on without notifications. The app ID's
 registry key and `icon.png` are still written, so that much can be checked
 there.
 
 Real Windows needs checking for: a toast's name, icon and picture; a click
 bringing the window forward from behind another and from the tray; Focus
-assist and Do Not Disturb; and Umbra in Settings > System > Notifications.
+assist and Do Not Disturb; and Hushroom in Settings > System > Notifications.
 
 ## Dragging the window
 
@@ -120,20 +120,20 @@ and its dots rising; the same while resizing by a border.
 
 ## The window's size and place
 
-Umbra starts where it was left; see Layout and
+Hushroom starts where it was left; see Layout and
 look. Slint makes the native window only once its
 event loop runs, and shows it straight away, so there's no window to give
-`SetWindowPlacement` before it shows. Umbra gives Slint the size and place
+`SetWindowPlacement` before it shows. Hushroom gives Slint the size and place
 before `show()` instead, and keeps the un-maximized ones itself while the
 window is maximized. `MonitorFromRect` and `GetMonitorInfoW`
 (`src/ui/placement.rs`) check them against the monitors: if the title bar would
-show on no monitor, Umbra forgets the place and Windows puts the window on
+show on no monitor, Hushroom forgets the place and Windows puts the window on
 the primary monitor, and a window too big for its monitor's work area shrinks
 to it.
 
 Check on real Windows: two monitors at different scales, starting on the
 one that isn't the primary, maximized and not; a monitor unplugged while
-Umbra is closed; a window snapped to half the screen, which comes back at
+Hushroom is closed; a window snapped to half the screen, which comes back at
 the snapped size; and the taskbar at the top or the left.
 
 ## Rebuild from Linux
@@ -272,13 +272,13 @@ There are two ways to show the window, and each misses something:
   larger than the configured fullscreen state", since the desktop's frame
   doesn't fit the kiosk window. Screen capture gets no frames, the preview of
   a share is black, Weston's kiosk shell ignores moves and resizes, and the
-  tray's menu never shows. Start the session with `--desktop`: Umbra's own
+  tray's menu never shows. Start the session with `--desktop`: Hushroom's own
   title bar leaves the window frameless, so the kiosk shell sizes it to the
   whole display. Wine then confines the pointer to it, as to any fullscreen
   window, and moving that lock trips an assertion in Weston 14
   (`weston_coord_surface_to_global`). Weston quits, and Wine's Wayland driver
   ends every process with exit code 1 ("Failed to read events from the
-  compositor"), a few seconds after Umbra starts.
+  compositor"), a few seconds after Hushroom starts.
 - Wine's X11 driver, on a rootful Xwayland inside the session: the script
   starts `Xwayland :58 -geometry 1120x760` (the session's size; not
   `-fullscreen`, which gives 640×480 stretched), then, with `DISPLAY=:58`,

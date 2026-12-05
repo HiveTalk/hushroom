@@ -22,15 +22,15 @@ use gpui::{
     App, CursorStyle, Entity, EntityInputHandler, FontWeight, KeyDownEvent, MouseButton, Role,
     SharedString, Window, div, img, prelude::*, px, rgb,
 };
-use umbra_core::{
+use hushroom_core::{
     application::Action,
     chat::{self, ChatMessage, Delivery},
 };
 
 use crate::ui::{
     layout_prefs::MessageDensity,
-    store::{EmojiTarget, UmbraStore},
-    theme::{ClientStyle, UmbraPalette},
+    store::{EmojiTarget, HushroomStore},
+    theme::{ClientStyle, HushroomPalette},
     views::{
         chat_markdown::render_chat_message_content,
         common::{attach_tooltip, copy_with_toast, icon_btn, render_avatar, save_file_async},
@@ -58,15 +58,15 @@ pub fn is_cozy_head(prev: Option<&ChatMessage>, cur: &ChatMessage, is_first_unre
 /// Whether `cur` falls on a different local calendar day than `prev` (or is the first row),
 /// so a day divider belongs above it. Rows with an unknown timestamp never start a day.
 pub fn starts_new_day(prev: Option<&ChatMessage>, cur: &ChatMessage) -> bool {
-    let Some(day) = umbra_core::clock::date(cur.timestamp) else {
+    let Some(day) = hushroom_core::clock::date(cur.timestamp) else {
         return false;
     };
-    prev.and_then(|p| umbra_core::clock::date(p.timestamp)) != Some(day)
+    prev.and_then(|p| hushroom_core::clock::date(p.timestamp)) != Some(day)
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn render_message_row(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     ix: usize,
     msg: &ChatMessage,
     prev: Option<&ChatMessage>,
@@ -75,12 +75,12 @@ pub fn render_message_row(
     _window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let item_id = msg.item.clone();
     let is_first_unread = first_unread_item == Some(item_id.as_str());
     let is_jumped = highlighted_item == Some(item_id.as_str());
     let day_label: Option<SharedString> = starts_new_day(prev, msg)
-        .then(|| SharedString::from(umbra_core::clock::day(msg.timestamp)));
+        .then(|| SharedString::from(hushroom_core::clock::day(msg.timestamp)));
 
     let (
         density,
@@ -237,7 +237,7 @@ pub fn render_message_row(
             };
             chat::ChessNip64 {
                 pgn,
-                alt: Some("Umbra Chess Session".to_owned()),
+                alt: Some("Hushroom Chess Session".to_owned()),
                 game_id: Some(wire.game_id().to_owned()),
                 wire_json: serde_json::to_string(&wire).ok(),
             }
@@ -260,7 +260,7 @@ pub fn render_message_row(
 
         div()
             .id(SharedString::from(format!("msg-edit-box-{ix}")))
-            .key_context("UmbraEditInput")
+            .key_context("HushroomEditInput")
             .role(Role::TextInput)
             .w_full()
             .min_w_0()
@@ -1802,12 +1802,12 @@ pub(crate) fn format_video_time(ms: u64) -> String {
 }
 
 pub(crate) fn render_video_controls_bar(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     id_prefix: &str,
     vid: &chat::Video,
     pos_ms: u64,
     popped_out: bool,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
 ) -> gpui::AnyElement {
     let duration_ms = vid.duration_ms;
     let shown_ms = match duration_ms {

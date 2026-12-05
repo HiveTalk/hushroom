@@ -20,17 +20,17 @@ pub enum GameMode {
     #[default]
     VsBot,
     PassAndPlay,
-    UmbraRoom,
+    HushroomRoom,
 }
 
 impl GameMode {
-    pub const ALL: [Self; 3] = [Self::VsBot, Self::PassAndPlay, Self::UmbraRoom];
+    pub const ALL: [Self; 3] = [Self::VsBot, Self::PassAndPlay, Self::HushroomRoom];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::VsBot => "vs CPU",
             Self::PassAndPlay => "Local 2P",
-            Self::UmbraRoom => "Umbra Room",
+            Self::HushroomRoom => "Hushroom Room",
         }
     }
 }
@@ -68,7 +68,7 @@ pub struct OutgoingChessEvent {
 
 pub type WireSendCallback = Arc<dyn Fn(OutgoingChessEvent, &mut App) + 'static>;
 
-/// Complete state & async orchestration entity for the standalone or embedded Umbra `'chess'` Activity.
+/// Complete state & async orchestration entity for the standalone or embedded Hushroom `'chess'` Activity.
 pub struct ChessActivityState {
     pub game_id: String,
     pub session: ChessSession,
@@ -169,7 +169,7 @@ impl ChessActivityState {
         }
         match self.mode {
             GameMode::PassAndPlay => true,
-            GameMode::VsBot | GameMode::UmbraRoom => side == self.local_color,
+            GameMode::VsBot | GameMode::HushroomRoom => side == self.local_color,
         }
     }
 
@@ -202,11 +202,11 @@ impl ChessActivityState {
         self._bot_task = None;
         self._anim_task = None;
         self.flipped = match self.mode {
-            GameMode::VsBot | GameMode::UmbraRoom => self.local_color == Color::Black,
+            GameMode::VsBot | GameMode::HushroomRoom => self.local_color == Color::Black,
             GameMode::PassAndPlay => false,
         };
         self.sync_player_labels();
-        if self.mode == GameMode::UmbraRoom {
+        if self.mode == GameMode::HushroomRoom {
             self.emit_wire(
                 ChessWireMessage::Invite {
                     game_id: self.game_id.clone(),
@@ -233,7 +233,7 @@ impl ChessActivityState {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
-        if self.mode == GameMode::UmbraRoom {
+        if self.mode == GameMode::HushroomRoom {
             return;
         }
         self.game_seq = self.game_seq.wrapping_add(1);
@@ -262,13 +262,13 @@ impl ChessActivityState {
         }
         let actor = match self.mode {
             GameMode::PassAndPlay => self.session.side_to_move(),
-            GameMode::VsBot | GameMode::UmbraRoom => self.local_color,
+            GameMode::VsBot | GameMode::HushroomRoom => self.local_color,
         };
         if let Some(offerer) = self.session.draw_offered_by
             && offerer != actor
         {
             self.session.accept_draw();
-            if self.mode == GameMode::UmbraRoom {
+            if self.mode == GameMode::HushroomRoom {
                 self.emit_wire(
                     ChessWireMessage::AcceptDraw {
                         game_id: self.game_id.clone(),
@@ -278,7 +278,7 @@ impl ChessActivityState {
             }
         } else {
             self.session.offer_draw(actor);
-            if self.mode == GameMode::UmbraRoom {
+            if self.mode == GameMode::HushroomRoom {
                 self.emit_wire(
                     ChessWireMessage::OfferDraw {
                         game_id: self.game_id.clone(),
@@ -297,10 +297,10 @@ impl ChessActivityState {
         }
         let actor = match self.mode {
             GameMode::PassAndPlay => self.session.side_to_move(),
-            GameMode::VsBot | GameMode::UmbraRoom => self.local_color,
+            GameMode::VsBot | GameMode::HushroomRoom => self.local_color,
         };
         self.session.resign(actor);
-        if self.mode == GameMode::UmbraRoom {
+        if self.mode == GameMode::HushroomRoom {
             self.emit_wire(
                 ChessWireMessage::Resign {
                     game_id: self.game_id.clone(),
@@ -320,7 +320,7 @@ impl ChessActivityState {
         to_pgn(
             &self.session,
             &PgnHeaders {
-                event: "Umbra Chess Activity".into(),
+                event: "Hushroom Chess Activity".into(),
                 site: "Cordn MLS (NIP-64)".into(),
                 white: self.white_name.clone(),
                 black: self.black_name.clone(),
@@ -427,7 +427,7 @@ impl ChessActivityState {
                 if let Ok(sess) = loaded {
                     self.game_seq = self.game_seq.wrapping_add(1);
                     self.game_id = game_id;
-                    self.mode = GameMode::UmbraRoom;
+                    self.mode = GameMode::HushroomRoom;
                     self.local_color = !host_color;
                     self.flipped = self.local_color == Color::Black;
                     self.session = sess;
@@ -475,7 +475,7 @@ impl ChessActivityState {
                     }
                     self.game_seq = self.game_seq.wrapping_add(1);
                     self.game_id = msg_gid;
-                    self.mode = GameMode::UmbraRoom;
+                    self.mode = GameMode::HushroomRoom;
                     self.session = sess;
                     if !headers.white.trim().is_empty() {
                         self.white_name = headers.white;
@@ -534,7 +534,7 @@ impl ChessActivityState {
         }
     }
 
-    /// Applies an incoming message from an Umbra DM/channel into this board cleanly.
+    /// Applies an incoming message from a Hushroom DM/channel into this board cleanly.
     pub fn apply_wire_message(&mut self, msg: ChessWireMessage, cx: &mut Context<Self>) {
         if msg.game_id() != self.game_id {
             return;
@@ -548,7 +548,7 @@ impl ChessActivityState {
             } => {
                 if let Ok(sess) = ChessSession::from_fen(&initial_fen, time_control) {
                     self.game_seq = self.game_seq.wrapping_add(1);
-                    self.mode = GameMode::UmbraRoom;
+                    self.mode = GameMode::HushroomRoom;
                     self.local_color = !host_color;
                     self.flipped = self.local_color == Color::Black;
                     self.session = sess;
@@ -760,7 +760,7 @@ impl ChessActivityState {
             {
                 self.start_move_anim(rec.from, rec.display_to, rec.color, piece, cx);
             }
-            if self.mode == GameMode::UmbraRoom {
+            if self.mode == GameMode::HushroomRoom {
                 self.emit_wire(
                     ChessWireMessage::MovePlayed {
                         game_id: self.game_id.clone(),
@@ -890,7 +890,7 @@ impl ChessActivityState {
                 self.white_name = "White".into();
                 self.black_name = "Black".into();
             }
-            GameMode::UmbraRoom => {
+            GameMode::HushroomRoom => {
                 if self.local_color == Color::White {
                     self.white_name = "You (White)".into();
                     self.black_name = "Opponent".into();

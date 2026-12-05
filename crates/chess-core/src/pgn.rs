@@ -21,8 +21,8 @@ pub struct PgnHeaders {
 impl Default for PgnHeaders {
     fn default() -> Self {
         Self {
-            event: "Umbra Casual Game".into(),
-            site: "Umbra".into(),
+            event: "Hushroom Casual Game".into(),
+            site: "Hushroom".into(),
             date: "2026.11.22".into(),
             round: "-".into(),
             white: "White".into(),

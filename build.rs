@@ -1,4 +1,4 @@
-//! Gives the Windows executable its icon: compiles packaging/windows/umbra.rc
+//! Gives the Windows executable its icon: compiles packaging/windows/hushroom.rc
 //! with the available resource compiler and links the result, and captures git
 //! build metadata for Settings -> About and `--version`.
 
@@ -16,7 +16,7 @@ fn main() {
     }
     // webrtc-sys asks for -ObjC so ld64 loads libwebrtc.a's Objective-C
     // classes and categories (NSString+StdString among them), but its
-    // rustc-link-arg stops at the umbra-core rlib and never reaches this
+    // rustc-link-arg stops at the hushroom-core rlib and never reaches this
     // binary's link; without it the app crashes on launch looking up
     // +[NSString stringForAbslStringView:]. Re-emit it here, where it does.
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
@@ -26,9 +26,9 @@ fn main() {
 
 /// Captures git commit and commit date for build_info and `--version`.
 fn build_info() {
-    println!("cargo:rerun-if-env-changed=UMBRA_COMMIT");
-    println!("cargo:rerun-if-env-changed=UMBRA_COMMIT_DATE");
-    println!("cargo:rerun-if-env-changed=UMBRA_RELEASE");
+    println!("cargo:rerun-if-env-changed=HUSHROOM_COMMIT");
+    println!("cargo:rerun-if-env-changed=HUSHROOM_COMMIT_DATE");
+    println!("cargo:rerun-if-env-changed=HUSHROOM_RELEASE");
     println!("cargo:rerun-if-env-changed=YAPFAST_COMMIT");
     println!("cargo:rerun-if-env-changed=YAPFAST_COMMIT_DATE");
     println!("cargo:rerun-if-env-changed=YAPFAST_RELEASE");
@@ -42,12 +42,12 @@ fn build_info() {
             }
         }
     }
-    let commit = env::var("UMBRA_COMMIT")
+    let commit = env::var("HUSHROOM_COMMIT")
         .ok()
         .filter(|commit| !commit.is_empty())
         .or_else(|| env::var("YAPFAST_COMMIT").ok().filter(|commit| !commit.is_empty()))
         .or_else(|| git(&["rev-parse", "HEAD"]).filter(|_| checkout));
-    let date = env::var("UMBRA_COMMIT_DATE")
+    let date = env::var("HUSHROOM_COMMIT_DATE")
         .ok()
         .filter(|date| !date.is_empty())
         .or_else(|| {
@@ -66,15 +66,15 @@ fn build_info() {
                 .map(|date| date.trim().to_owned())
         });
     if let Some(commit) = commit.filter(|commit| !commit.is_empty()) {
-        println!("cargo:rustc-env=UMBRA_BUILD_COMMIT={commit}");
+        println!("cargo:rustc-env=HUSHROOM_BUILD_COMMIT={commit}");
     }
     if let Some(date) = date.filter(|date| !date.is_empty()) {
-        println!("cargo:rustc-env=UMBRA_BUILD_DATE={date}");
+        println!("cargo:rustc-env=HUSHROOM_BUILD_DATE={date}");
     }
-    if env::var_os("UMBRA_RELEASE").is_some_and(|release| !release.is_empty())
+    if env::var_os("HUSHROOM_RELEASE").is_some_and(|release| !release.is_empty())
         || env::var_os("YAPFAST_RELEASE").is_some_and(|release| !release.is_empty())
     {
-        println!("cargo:rustc-env=UMBRA_BUILD_RELEASE=1");
+        println!("cargo:rustc-env=HUSHROOM_BUILD_RELEASE=1");
     }
 }
 
@@ -88,12 +88,12 @@ fn git(arguments: &[&str]) -> Option<String> {
 }
 
 fn windows_icon() {
-    let resources = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("umbra.res");
+    let resources = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("hushroom.res");
     let status = match Command::new("llvm-rc")
         .current_dir("packaging/windows")
         .args(["-no-preprocess", "-FO"])
         .arg(&resources)
-        .arg("umbra.rc")
+        .arg("hushroom.rc")
         .status()
     {
         Ok(status) => status,
@@ -105,7 +105,7 @@ fn windows_icon() {
                 .current_dir("packaging/windows")
                 .args(["/fo"])
                 .arg(&resources)
-                .arg("umbra.rc")
+                .arg("hushroom.rc")
                 .status()
                 .unwrap_or_else(|error| panic!("could not run the Windows SDK's rc.exe: {error}"))
         }
@@ -113,7 +113,7 @@ fn windows_icon() {
     };
     assert!(
         status.success(),
-        "resource compiler could not compile umbra.rc"
+        "resource compiler could not compile hushroom.rc"
     );
     println!("cargo:rustc-link-arg-bins={}", resources.display());
 }

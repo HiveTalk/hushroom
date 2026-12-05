@@ -2,9 +2,9 @@
 
 > **Partly stale:** written for the earlier client. The sections on Matrix, Discord and
 > the Slint renderer were removed; what remains has not been re-checked against the GPUI
-> client. See [architecture](architecture.md) for how Umbra is built now.
+> client. See [architecture](architecture.md) for how Hushroom is built now.
 
-How to build Umbra, try it, and test it locally. [Building](building.md)
+How to build Hushroom, try it, and test it locally. [Building](building.md)
 covers the toolchain, Cargo features and packaging in depth; the
 [architecture](architecture.md) shows how the code fits together.
 
@@ -45,9 +45,9 @@ sign-in. Normal launch restores your saved session. Use `--data-dir PATH` for
 a separate test session. Passwords and recovery keys are entered in masked
 native fields.
 
-Closing the window leaves Umbra running in the system tray, with any call,
-where its icon opens it again or quits; without a tray it quits Umbra
-([the tray](tray.md)). For Umbra's icon on its window and in the launcher,
+Closing the window leaves Hushroom running in the system tray, with any call,
+where its icon opens it again or quits; without a tray it quits Hushroom
+([the tray](tray.md)). For Hushroom's icon on its window and in the launcher,
 run `scripts/install-desktop-entry` once after a release build
 ([the app icon](packaging.md#the-app-icon)).
 

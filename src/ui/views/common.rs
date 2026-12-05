@@ -12,9 +12,9 @@ use gpui::{
     App, Context, ElementId, Entity, FontWeight, Hsla, IntoElement, MouseButton, RenderImage,
     SharedString, Window, div, img, prelude::*, px,
 };
-use umbra_core::chat::Presence;
+use hushroom_core::chat::Presence;
 
-use crate::ui::{store::UmbraStore, theme::UmbraPalette};
+use crate::ui::{store::HushroomStore, theme::HushroomPalette};
 
 /// Extracts up to two uppercase initials for fallback avatars.
 pub const COMPACT_SHELL_MAX_PX: f32 = 760.0;
@@ -52,7 +52,7 @@ pub fn initials(name: &str) -> SharedString {
 }
 
 /// Deterministic pleasing pastel/saturated fill when no avatar picture exists.
-pub fn fallback_avatar_color(seed: &str, p: &UmbraPalette) -> Hsla {
+pub fn fallback_avatar_color(seed: &str, p: &HushroomPalette) -> Hsla {
     if seed.is_empty() {
         return p.avatar;
     }
@@ -89,7 +89,7 @@ pub fn short_id(id: &str) -> String {
 }
 
 /// Maps a presence state onto the active palette's semantic dot color.
-pub fn presence_color(presence: Presence, p: &UmbraPalette) -> Hsla {
+pub fn presence_color(presence: Presence, p: &HushroomPalette) -> Hsla {
     match presence {
         Presence::Online | Presence::Mobile => p.live,
         Presence::Idle => p.loud,
@@ -105,10 +105,10 @@ pub fn presence_color(presence: Presence, p: &UmbraPalette) -> Hsla {
 /// a cordn.net or raw one. The explicit "Copy cordn1 Code" item is separate
 /// and unchanged.
 pub fn invite_copy_label(
-    style: umbra_core::chat::InviteLinkStyle,
+    style: hushroom_core::chat::InviteLinkStyle,
     custom_origin: &str,
 ) -> String {
-    use umbra_core::chat::InviteLinkStyle as S;
+    use hushroom_core::chat::InviteLinkStyle as S;
     match style {
         S::Raw => "Copy cordn1 Invite Code".to_owned(),
         S::StaircaseWeb => "Copy Staircase Invite Link".to_owned(),
@@ -136,7 +136,7 @@ pub fn render_avatar(
     rounded_px: Option<f32>,
     presence: Option<Presence>,
     ring_bg: Hsla,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
 ) -> gpui::AnyElement {
     let bg = fallback_avatar_color(name, p);
     // GPUI content masks are rectangular, so rounding a wrapper with
@@ -206,7 +206,7 @@ pub fn render_avatar(
 }
 
 /// Compact unread / mention counter pill.
-pub fn unread_pill(count: u64, accent: bool, p: &UmbraPalette) -> gpui::AnyElement {
+pub fn unread_pill(count: u64, accent: bool, p: &HushroomPalette) -> gpui::AnyElement {
     let text = if count > 99 {
         "99+".to_owned()
     } else {
@@ -234,7 +234,7 @@ fn icon_btn_box(
     id: ElementId,
     icon: Lucide,
     active: bool,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
 ) -> gpui::Stateful<gpui::Div> {
     let btn_bg = if active { p.active } else { gpui::transparent_black() };
     let icon_color = if active { p.accent } else { p.secondary };
@@ -293,7 +293,7 @@ pub fn icon_btn(
     tooltip: impl Into<SharedString>,
     active: bool,
     _side: Side,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::AnyElement {
     let id: ElementId = id.into();
@@ -322,7 +322,7 @@ pub fn popover_icon_trigger(
     tooltip: impl Into<SharedString>,
     active: bool,
     _side: Side,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
 ) -> gpui::AnyElement {
     let id: ElementId = id.into();
     let tip_id = SharedString::from(format!("tip-{}", id));
@@ -370,7 +370,7 @@ impl SegmentedTab {
 pub fn segmented_tabs(
     id: impl Into<ElementId>,
     tabs: Vec<SegmentedTab>,
-    _p: &UmbraPalette,
+    _p: &HushroomPalette,
     on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> gpui::AnyElement {
     let selected = tabs.iter().position(|t| t.active).unwrap_or(0);
@@ -418,9 +418,9 @@ pub fn copy_with_toast(label: &str, value: String, cx: &mut App) {
 /// Spawns a non-blocking native single-file chooser dialog on GPUI's background executor.
 pub fn pick_file_async(
     title: &'static str,
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     cx: &mut App,
-    on_picked: impl FnOnce(PathBuf, &mut UmbraStore, &mut Context<UmbraStore>) + 'static,
+    on_picked: impl FnOnce(PathBuf, &mut HushroomStore, &mut Context<HushroomStore>) + 'static,
 ) {
     let store = store.clone();
     let bg = cx.background_executor().clone();
@@ -441,9 +441,9 @@ pub fn pick_file_async(
 /// Spawns a non-blocking native multi-file chooser dialog on GPUI's background executor.
 pub fn pick_files_async(
     title: &'static str,
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     cx: &mut App,
-    on_picked: impl FnOnce(Vec<PathBuf>, &mut UmbraStore, &mut Context<UmbraStore>) + 'static,
+    on_picked: impl FnOnce(Vec<PathBuf>, &mut HushroomStore, &mut Context<HushroomStore>) + 'static,
 ) {
     let store = store.clone();
     let bg = cx.background_executor().clone();
@@ -467,9 +467,9 @@ pub fn pick_files_async(
 pub fn save_file_async(
     title: &'static str,
     default_name: String,
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     cx: &mut App,
-    on_picked: impl FnOnce(PathBuf, &mut UmbraStore, &mut Context<UmbraStore>) + 'static,
+    on_picked: impl FnOnce(PathBuf, &mut HushroomStore, &mut Context<HushroomStore>) + 'static,
 ) {
     let store = store.clone();
     let bg = cx.background_executor().clone();

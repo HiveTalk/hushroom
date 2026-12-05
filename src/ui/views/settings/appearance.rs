@@ -1,7 +1,7 @@
 //! Settings -> Appearance & Theme Studio:
 //! - Anthos Handbook Curated & Shadcn Palettes (12 `BaseColor` families × Light & Dark split cards)
-//! - Umbra Signature Themes (10 built-in + Custom Theme Builder with `ColorPicker` per slot)
-//! - Layout Geometry (`RadiusChoice`), Message Density (`Cozy` / `Compact`), Client Style (`Umbra` Stream Rows vs `Classic` Chat Bubbles)
+//! - Hushroom Signature Themes (10 built-in + Custom Theme Builder with `ColorPicker` per slot)
+//! - Layout Geometry (`RadiusChoice`), Message Density (`Cozy` / `Compact`), Client Style (`Hushroom` Stream Rows vs `Classic` Chat Bubbles)
 //! - UI Zoom (`75%..=150%`), Telemetry Status Bar toggle, and Clock & Date formatting.
 
 use kit::core::{Appearance, Theme as AnthosTheme};
@@ -15,21 +15,21 @@ use kit::ui::{
 };
 use kit::{StyleProfile, wcag_contrast};
 use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
-use umbra_core::clock::DateFormat;
+use hushroom_core::clock::DateFormat;
 
 use crate::ui::{
     layout_prefs::{AnthosBaseChoice, MessageDensity, RadiusChoice},
-    store::UmbraStore,
-    theme::{self, ClientStyle, CustomTheme, UmbraPalette},
+    store::HushroomStore,
+    theme::{self, ClientStyle, CustomTheme, HushroomPalette},
     views::{
         common::{SegmentedTab, segmented_tabs},
         settings::{labeled_field, toggle_row},
     },
 };
 
-pub fn render(store: &Entity<UmbraStore>, window: &mut Window, cx: &App) -> gpui::AnyElement {
+pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> gpui::AnyElement {
     let _ = window;
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let s = store.read(cx);
 
     let (active_id, _, _) = theme::lookup(s.layout.theme.as_deref(), &s.layout.custom_themes);
@@ -340,7 +340,7 @@ pub fn render(store: &Entity<UmbraStore>, window: &mut Window, cx: &App) -> gpui
         let st_dark = store.clone();
         let dark_flag = draft.palette.dark;
 
-        let slot_pickers: Vec<gpui::AnyElement> = UmbraPalette::SLOT_NAMES
+        let slot_pickers: Vec<gpui::AnyElement> = HushroomPalette::SLOT_NAMES
             .iter()
             .enumerate()
             .filter_map(|(six, sname)| {
@@ -721,7 +721,7 @@ pub fn render(store: &Entity<UmbraStore>, window: &mut Window, cx: &App) -> gpui
                         SegmentedTab::new(
                             "sty-yap",
                             "Stream Rows",
-                            style == ClientStyle::Umbra,
+                            style == ClientStyle::Hushroom,
                         )
                         .icon(Lucide::Hash),
                         SegmentedTab::new(
@@ -736,7 +736,7 @@ pub fn render(store: &Entity<UmbraStore>, window: &mut Window, cx: &App) -> gpui
                         let next = if idx == 1 {
                             ClientStyle::Classic
                         } else {
-                            ClientStyle::Umbra
+                            ClientStyle::Hushroom
                         };
                         st_style.update(cx, |st, cx| st.set_client_style(next, cx));
                     },

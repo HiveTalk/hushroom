@@ -12,24 +12,24 @@ use kit::ui::{
     Tag, toast_error,
 };
 use gpui::{App, Entity, FontWeight, SharedString, Window, div, prelude::*, px, svg};
-use umbra_core::{
+use hushroom_core::{
     application::Action,
     chat::{self, CordnStart},
 };
 
 use crate::ui::{
-    store::{SettingsSection, SignInTab, UmbraStore},
-    theme::UmbraPalette,
+    store::{SettingsSection, SignInTab, HushroomStore},
+    theme::HushroomPalette,
     views::common::{SegmentedTab, copy_with_toast, pick_file_async, segmented_tabs},
 };
 
 pub fn render_sign_in(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &Window,
     cx: &App,
 ) -> gpui::AnyElement {
     let s = store.read(cx);
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let theme = cx.theme().clone();
     let vp = resolve_viewport(window, cx);
     let show_split_panel = vp.width_px >= 780.0;
@@ -524,7 +524,7 @@ pub fn render_sign_in(
                                         .justify_center()
                                         .child(
                                             svg()
-                                                .path("umbra/logo.svg")
+                                                .path("hushroom/logo.svg")
                                                 .size(px(24.0))
                                                 .text_color(p.accent),
                                         ),
@@ -539,7 +539,7 @@ pub fn render_sign_in(
                                                 .text_lg()
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(theme.foreground)
-                                                .child("Welcome to Umbra"),
+                                                .child("Welcome to Hushroom"),
                                         )
                                         .child(
                                             div()
@@ -708,7 +708,7 @@ pub fn render_sign_in(
                                 .text_center()
                                 .line_height(px(17.0))
                                 .text_color(theme.muted_foreground)
-                                .child("Share cordn1... invite links and exchange messages bidirectionally across Staircase and Umbra."),
+                                .child("Share cordn1... invite links and exchange messages bidirectionally across Staircase and Hushroom."),
                         )
                 }
             })

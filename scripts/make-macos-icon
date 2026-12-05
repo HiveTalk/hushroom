@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Draws packaging/macos/umbra.icns from packaging/icon.svg, at every size
+# Draws packaging/macos/hushroom.icns from packaging/icon.svg, at every size
 # macOS asks for, from 16 px in Finder lists to 1024 px on Retina displays.
 #
 # The logo is three primitives (rounded tile, purple disc, offset dark disc),
@@ -27,7 +27,7 @@ d.rounded_rectangle([6*sc, 6*sc, 102*sc, 102*sc], radius=24*sc, fill=(17, 17, 22
 d.ellipse([(54-32)*sc, (54-32)*sc, (54+32)*sc, (54+32)*sc], fill=(139, 92, 246, 255))
 d.ellipse([(63-23)*sc, (46-23)*sc, (63+23)*sc, (46+23)*sc], fill=(17, 17, 22, 255))
 
-iconset = os.path.join(work, 'umbra.iconset')
+iconset = os.path.join(work, 'hushroom.iconset')
 os.makedirs(iconset, exist_ok=True)
 specs = {
     'icon_16x16.png': 16, 'icon_16x16@2x.png': 32,
@@ -40,4 +40,4 @@ for name, size in specs.items():
     img.resize((size, size), Image.LANCZOS).save(os.path.join(iconset, name))
 PYEOF
 
-iconutil -c icns "$work/umbra.iconset" -o packaging/macos/umbra.icns
+iconutil -c icns "$work/hushroom.iconset" -o packaging/macos/hushroom.icns

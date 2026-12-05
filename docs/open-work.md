@@ -13,7 +13,7 @@ The search box in a conversation's header opens a panel that says
 
 - The header's search box dispatches `Action::Search(query)`
   (`src/ui/views/header.rs`).
-- `Application::search` (`crates/umbra-core/src/application/header.rs`) sets
+- `Application::search` (`crates/hushroom-core/src/application/header.rs`) sets
   `state.search = Some(Search { loading: true, .. })` and emits nothing.
 - The results panel (`src/ui/views/right_panels.rs`) draws a `Search`: its
   `total`, its `results` (`SearchHit { room, message }`), `next`, `loading`
@@ -104,7 +104,7 @@ notification is clicked. On macOS it uses `UNUserNotificationCenter`.
 
 What to know before building it:
 
-- It works only from an app bundle with a bundle id. A bare `target/.../umbra`
+- It works only from an app bundle with a bundle id. A bare `target/.../hushroom`
   shows nothing, so it cannot be tried with `cargo run`.
 - macOS asks the user for permission the first time. Release builds are
   signed ad hoc; whether the permission then survives an update has not been
@@ -138,15 +138,15 @@ What to know before building it:
 
 ## Leftovers found and not fixed
 
-**Starting Umbra again on Wayland.** A second launch now raises the first
+**Starting Hushroom again on Wayland.** A second launch now raises the first
 window. On Wayland a window may be raised only with the launcher's activation
 token; the second process sends it and the first ignores it
 (`instance::give_next_window` and `tray::take_activation_token` have no
 callers). The compositor may only flag the window as wanting attention.
 
 **`--release-discord-links`.** The Windows uninstaller still runs it
-(`packaging/windows/umbra.iss`) and `src/protocol.rs` still handles
-`discord:` links, which Umbra then drops. Removing it touches Windows
+(`packaging/windows/hushroom.iss`) and `src/protocol.rs` still handles
+`discord:` links, which Hushroom then drops. Removing it touches Windows
 registry code that cannot be built on the machine this was written on.
 
 **Packaging, nix and the test rigs still build `yapfast`.** None of this can
@@ -163,9 +163,9 @@ be run on macOS, so none of it was changed. It breaks as it stands:
   `package-*.py` scripts stop at once: they look for a cargo package named
   `yapfast`.
 - `nix/skia-windows-builder/Cargo.lock` names the builder
-  `yapfast-skia-static-builder`; its `Cargo.toml` says `umbra-...`, and it is
+  `yapfast-skia-static-builder`; its `Cargo.toml` says `hushroom-...`, and it is
   built with `--locked`.
-- `testing/ui_session.py` and the `measure_*.py` scripts drive Umbra through
+- `testing/ui_session.py` and the `measure_*.py` scripts drive Hushroom through
   environment variables that no code reads any more.
 
 Names that only have to agree with each other (`YAPFAST_SKIA_*`,

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="packaging/icon.svg" width="96" height="96" alt="Umbra logo">
+  <img src="packaging/icon.svg" width="96" height="96" alt="Hushroom logo">
 </p>
 
-<h1 align="center">Umbra</h1>
+<h1 align="center">Hushroom</h1>
 
 <p align="center">
   <a href="#build-from-source"><img src="https://img.shields.io/badge/macOS%20%7C%20Linux%20%7C%20Windows-0078D4" alt="macOS, Linux, and Windows"></a>
@@ -18,18 +18,18 @@
 
 ## Highlights
 
-- **Sovereign Group & DM Messaging (`crates/umbra-cordn`)**: Native Cordn MLS (`RFC 9420`, cipher suite `0x0001`), ContextVM (`25910` / `NIP-59` gift wraps), Staircase `NIP-78` synced channel folders and categories, and **Blossom** (`BUD-01`..`12`) media uploads.
-- **Voice, Video & Screen Sharing (`crates/umbra-core`)**: LiveKit end-to-end encrypted audio/video calls, per-participant volume controls, camera capture, screen/window sharing, and DeepFilterNet / RNNoise audio options.
+- **Sovereign Group & DM Messaging (`crates/hushroom-cordn`)**: Native Cordn MLS (`RFC 9420`, cipher suite `0x0001`), ContextVM (`25910` / `NIP-59` gift wraps), Staircase `NIP-78` synced channel folders and categories, and **Blossom** (`BUD-01`..`12`) media uploads.
+- **Voice, Video & Screen Sharing (`crates/hushroom-core`)**: LiveKit end-to-end encrypted audio/video calls, per-participant volume controls, camera capture, screen/window sharing, and DeepFilterNet / RNNoise audio options.
 - **Embedded Room Activities (`anthos-chess`)**: Interactive in-call multiplayer chess synced over `NIP-64` PGN room messages.
-- **Fast GPUI + Anthos Kit Interface (`src/ui`)**: 10 built-in Umbra palettes plus Anthos Theme Studio presets (light & dark), compact/cozy density modes, responsive collapsible drawer (`< 760px`), Quick Switcher (`Ctrl+K` / `⌘K`), floating Inbox, and native window chrome (including macOS traffic-light integration).
+- **Fast GPUI + Anthos Kit Interface (`src/ui`)**: 10 built-in Hushroom palettes plus Anthos Theme Studio presets (light & dark), compact/cozy density modes, responsive collapsible drawer (`< 760px`), Quick Switcher (`Ctrl+K` / `⌘K`), floating Inbox, and native window chrome (including macOS traffic-light integration).
 
 ## Architecture
 
 | Crate / Path | Role |
 | --- | --- |
-| `umbra` (`src/`) | GPUI + `anthos-kit` desktop client, theme engine, shortcuts, clipboard, tray & notifications |
-| `crates/umbra-core` | Multi-network state machine (`Application`), audio/video shims, noise suppression, media cache |
-| `crates/umbra-cordn` | Pure-Rust Cordn MLS, ContextVM RPC, Coordinator discovery, Blossom media, LiveKit call bridge |
+| `hushroom` (`src/`) | GPUI + `anthos-kit` desktop client, theme engine, shortcuts, clipboard, tray & notifications |
+| `crates/hushroom-core` | Multi-network state machine (`Application`), audio/video shims, noise suppression, media cache |
+| `crates/hushroom-cordn` | Pure-Rust Cordn MLS, ContextVM RPC, Coordinator discovery, Blossom media, LiveKit call bridge |
 | `crates/chess-core` | Pure-Rust chess rules, FIDE draw detection, NIP-64 PGN, wire protocol, and Alpha-Beta CPU |
 | `crates/anthos-chess` | Interactive GPUI chess board, clocks, move list, and room activity UI |
 | `vendor/anthos/*` | Vendored `anthos-kit` GPUI component framework crates |
@@ -48,7 +48,7 @@ Upstream UI foundation:
 
 ```sh
 brew install cmake protobuf
-cargo build --release --bin umbra
+cargo build --release --bin hushroom
 ```
 
 #### Linux (`x86_64-unknown-linux-gnu`)
@@ -62,7 +62,7 @@ sudo apt-get install -y \
   libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev \
   libxkbcommon-dev libxkbcommon-x11-dev \
   libpulse-dev libasound2-dev libvulkan-dev libssl-dev
-cargo build --release --bin umbra
+cargo build --release --bin hushroom
 ```
 
 You can also use the pinned Nix shell on Linux (`nix develop path:./nix`).
@@ -72,7 +72,7 @@ You can also use the pinned Nix shell on Linux (`nix develop path:./nix`).
 Install Visual Studio Build Tools (MSVC C++ workload + Windows 10/11 SDK) and LLVM (`clang-cl` + `llvm-rc` in `PATH`):
 
 ```powershell
-cargo build --release --bin umbra
+cargo build --release --bin hushroom
 ```
 
 > `.cargo/config.toml` automatically sets `-C target-feature=+crt-static` on `x86_64-pc-windows-msvc` to match `libwebrtc`'s static CRT linkage.
@@ -81,17 +81,17 @@ cargo build --release --bin umbra
 
 ```sh
 # Launch UI preview without signing in
-cargo run --bin umbra -- --preview
+cargo run --bin hushroom -- --preview
 
 # Launch the default desktop client
-cargo run --bin umbra
+cargo run --bin hushroom
 ```
 
 ### Tests
 
 ```sh
-cargo test -p umbra-core -p umbra-cordn -p chess-core
-cargo test --bin umbra
+cargo test -p hushroom-core -p hushroom-cordn -p chess-core
+cargo test --bin hushroom
 ```
 
 ## Documentation
@@ -103,4 +103,4 @@ cargo test --bin umbra
 
 ## License
 
-Umbra is free software licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). Evolved from Yapfast onto GPUI + `anthos-kit` and Cordn MLS.
+Hushroom is free software licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). Evolved from Yapfast onto GPUI + `anthos-kit` and Cordn MLS.

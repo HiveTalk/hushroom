@@ -12,20 +12,20 @@ use gpui::{
     App, Entity, FontWeight, MouseButton, SharedString, Window, anchored, deferred, div, point,
     prelude::*, px,
 };
-use umbra_core::{application::Action, chat::CordnCommand};
+use hushroom_core::{application::Action, chat::CordnCommand};
 
 use crate::ui::{
-    store::{InboxTab, UmbraStore},
-    theme::UmbraPalette,
+    store::{InboxTab, HushroomStore},
+    theme::HushroomPalette,
     views::common::{SegmentedTab, icon_btn, segmented_tabs, short_id, unread_pill},
 };
 
 pub fn render_inbox_popout(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let (
         scroll_state,
         tab,
@@ -660,7 +660,7 @@ pub fn render_inbox_popout(
         .into_any_element()
 }
 
-fn empty_note(text: &str, p: &UmbraPalette) -> gpui::AnyElement {
+fn empty_note(text: &str, p: &HushroomPalette) -> gpui::AnyElement {
     div()
         .w_full()
         .py_6()

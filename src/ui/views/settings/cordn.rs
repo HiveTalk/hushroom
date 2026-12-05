@@ -8,11 +8,11 @@ use kit::ui::{
 };
 use gpui::{App, Entity, SharedString, div, prelude::*};
 use std::collections::HashMap;
-use umbra_core::chat::{CordnCommand, RelayHealth, RelayState};
+use hushroom_core::chat::{CordnCommand, RelayHealth, RelayState};
 
 use crate::ui::{
-    store::UmbraStore,
-    theme::UmbraPalette,
+    store::HushroomStore,
+    theme::HushroomPalette,
     views::{
         common::{copy_with_toast, icon_btn, short_id},
         settings::labeled_field,
@@ -28,14 +28,14 @@ fn health_of<'a>(
 }
 
 /// One relay of a list: its address, how it is doing, a way to try it again
-/// once Umbra has stopped trying by itself, and `trailing`, as a button that
+/// once Hushroom has stopped trying by itself, and `trailing`, as a button that
 /// removes it. A relay not needed since sign-in says nothing of how it is.
 fn relay_row(
     id: String,
     url: &str,
     health: Option<&RelayHealth>,
-    store: &Entity<UmbraStore>,
-    p: &UmbraPalette,
+    store: &Entity<HushroomStore>,
+    p: &HushroomPalette,
     trailing: Option<gpui::AnyElement>,
 ) -> gpui::AnyElement {
     let state = health.map(|health| health.state);
@@ -50,9 +50,9 @@ fn relay_row(
         .filter(|_| unreachable)
         .map(|health| match health.error.as_deref() {
             Some(error) => format!(
-                "Couldn't be reached ({error}). Umbra won't try it again until you reconnect."
+                "Couldn't be reached ({error}). Hushroom won't try it again until you reconnect."
             ),
-            None => "Couldn't be reached. Umbra won't try it again until you reconnect.".to_owned(),
+            None => "Couldn't be reached. Hushroom won't try it again until you reconnect.".to_owned(),
         });
     let st_reconnect = store.clone();
     let url_reconnect = url.to_owned();
@@ -109,8 +109,8 @@ fn relay_row(
         .into_any_element()
 }
 
-pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<HushroomPalette>().clone();
     let s = store.read(cx);
 
     let Some(ref snap) = s.app.state.cordn else {
@@ -285,7 +285,7 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
                             ),
                     )
                     .child(div().text_xs().text_color(p.muted).child(
-                        "A list you edit is pinned: Umbra keeps it as it is. Rediscover Relays replaces it with the list the coordinator publishes.",
+                        "A list you edit is pinned: Hushroom keeps it as it is. Rediscover Relays replaces it with the list the coordinator publishes.",
                     ))
                 })
                 .footer(
@@ -483,7 +483,7 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
                                 let relay =
                                     st.add_coord_relay_input.read(cx).content.trim().to_owned();
                                 let Some((pubkey, mut relays, parsed_label)) =
-                                    umbra_core::cordn::links::parse_coordinator_target(
+                                    hushroom_core::cordn::links::parse_coordinator_target(
                                         &raw_input,
                                     )
                                 else {
@@ -521,8 +521,8 @@ pub fn render_coordinators(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyEle
         .into_any_element()
 }
 
-pub fn render_relays(store: &Entity<UmbraStore>, cx: &App) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+pub fn render_relays(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<HushroomPalette>().clone();
     let s = store.read(cx);
 
     let Some(ref snap) = s.app.state.cordn else {

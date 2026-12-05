@@ -2,17 +2,17 @@
 #
 # Builds the Discord-only release the way nix/package.nix does, with Arch's toolchain.
 
-pkgname=umbra
+pkgname=hushroom
 # The release to build, by its tag; scripts/set-version keeps it at Cargo.toml's version.
 pkgver=0.0.1
 pkgrel=1
-_id=chat.umbra.Umbra
+_id=org.hivetalk.Hushroom
 # The prebuilt native parts nix/native.nix pins.
 _webrtc=webrtc-51ef663
 _skia=skia-binaries-30669978c3f39a73e8a7-$CARCH-unknown-linux-gnu-ftembed-ganesh-gl-jpegd-jpege-pdf-textlayout.tar.gz
 pkgdesc='Native Discord client that stays light on memory'
 arch=(x86_64)
-url='https://github.com/mycelium-apps/umbra'
+url='https://github.com/HiveTalk/hushroom'
 license=(GPL-3.0-or-later)
 # The binary links glib2, fontconfig, libpulse, libstdc++, libgcc and glibc; Skia brings its own FreeType. Its one ld-linux entry is
 # real: it imports __tls_get_addr from the loader, which namcap reports as an unused library.
@@ -44,7 +44,7 @@ makedepends=(cargo clang cmake curl git llvm21 nasm pkgconf protobuf python)
 # webrtc-sys compiles C++ with cc; Arch's LTO flags would leave it unlinkable.
 options=(!lto)
 source=(
-  "$pkgname::git+https://github.com/mycelium-apps/umbra.git#tag=v$pkgver"
+  "$pkgname::git+https://github.com/HiveTalk/hushroom.git#tag=v$pkgver"
   "$_webrtc-linux-x64-release.zip::https://github.com/livekit/rust-sdks/releases/download/$_webrtc/webrtc-linux-x64-release.zip"
   "https://github.com/rust-skia/skia-binaries/releases/download/0.157.0/$_skia"
 )

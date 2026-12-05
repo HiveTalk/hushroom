@@ -1,5 +1,5 @@
 [package]
-name = "umbra"
+name = "hushroom"
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.97"
@@ -7,7 +7,7 @@ publish = false
 license = "GPL-3.0-or-later"
 
 [workspace]
-members = ["crates/umbra-core", "crates/umbra-cordn", "crates/chess-core", "crates/anthos-chess"]
+members = ["crates/hushroom-core", "crates/hushroom-cordn", "crates/chess-core", "crates/anthos-chess"]
 default-members = ["."]
 exclude = [
     "vendor/webrtc-sys",
@@ -31,7 +31,7 @@ resolver = "3"
 [features]
 # The release's features: Cordn on the desktop.
 default = ["desktop", "cordn"]
-cordn = ["umbra-core/cordn"]
+cordn = ["hushroom-core/cordn"]
 desktop = [
     "dep:gpui",
     "dep:gpui_platform",
@@ -74,7 +74,7 @@ tokio = { workspace = true, optional = true }
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"], optional = true }
 # Names and categories for the emoji picker.
 emojis = { version = "0.9", optional = true }
-umbra-core = { path = "crates/umbra-core", default-features = false }
+hushroom-core = { path = "crates/hushroom-core", default-features = false }
 # Opens links clicked in messages in the default browser.
 webbrowser = { version = "1", optional = true }
 # Pictures copied from messages.
@@ -122,7 +122,7 @@ path = "testing/record_host.rs"
 required-features = ["desktop"]
 
 [dev-dependencies]
-umbra-core = { path = "crates/umbra-core", default-features = false, features = ["test-fixtures"] }
+hushroom-core = { path = "crates/hushroom-core", default-features = false, features = ["test-fixtures"] }
 tempfile.workspace = true
 
 # testing/record_host.rs: Weston's capture protocol, and signals and poll.
@@ -147,7 +147,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 url = "2"
-umbra-cordn = { path = "crates/umbra-cordn" }
+hushroom-cordn = { path = "crates/hushroom-cordn" }
 
 # Cargo does not inherit patches through path/git dependencies.
 [patch.crates-io]

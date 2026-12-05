@@ -14,18 +14,18 @@ use gpui::{
     App, Entity, FontWeight, MouseButton, SharedString, Window, WindowControlArea, div,
     prelude::*, px, svg,
 };
-use umbra_core::application::{Action, Navigation};
+use hushroom_core::application::{Action, Navigation};
 
 use crate::ui::{
     Exit,
     layout_prefs::{AnthosBaseChoice, MessageDensity, RadiusChoice},
-    store::{SettingsSection, UmbraStore},
-    theme::{self, ClientStyle, UmbraPalette},
+    store::{SettingsSection, HushroomStore},
+    theme::{self, ClientStyle, HushroomPalette},
     views::common::{attach_tooltip, icon_btn, short_id, unread_pill},
 };
 
 pub fn render_window_bar(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &Window,
     cx: &App,
 ) -> gpui::AnyElement {
@@ -34,7 +34,7 @@ pub fn render_window_bar(
         return div().into_any_element();
     }
 
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let theme = cx.theme().clone();
     let vp = resolve_viewport(window, cx);
     let is_narrow = vp.width_px < 720.0;
@@ -154,7 +154,7 @@ pub fn render_window_bar(
                         .window_control_area(WindowControlArea::Drag)
                         .child(
                             svg()
-                                .path("umbra/logo.svg")
+                                .path("hushroom/logo.svg")
                                 .size(px(15.0))
                                 .text_color(p.accent),
                         )
@@ -163,7 +163,7 @@ pub fn render_window_bar(
                                 .text_xs()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(p.text)
-                                .child("Umbra"),
+                                .child("Hushroom"),
                         ),
                 )
                 .when(signed_in, |d| {
@@ -383,7 +383,7 @@ pub fn render_window_bar(
                     d.child(icon_btn(
                         "title-about-btn",
                         Lucide::Info,
-                        "About Umbra",
+                        "About Hushroom",
                         false,
                         Side::Bottom,
                         &p,
@@ -466,7 +466,7 @@ pub fn render_window_bar(
 
 /// Handbook-inspired Quick Theme Studio Popover mounted in the window header bar.
 fn render_theme_studio_popover(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     theme_open: bool,
     compact_trigger: bool,
     cx: &App,
@@ -483,7 +483,7 @@ fn render_theme_studio_popover(
     let cur_style = s.layout.client_style;
 
     // Polarity selector: Light (0) | Dark (1)
-    let want_dark = cx.global::<UmbraPalette>().dark;
+    let want_dark = cx.global::<HushroomPalette>().dark;
     let mode_idx = if want_dark { 1 } else { 0 };
     let st_mode = store.clone();
     let mode_seg = SegmentedControl::new("winbar-theme-family-seg")
@@ -638,7 +638,7 @@ fn render_theme_studio_popover(
         .with_control_size(ControlSize::Xs)
         .full_width(true)
         .selected(if cur_style == ClientStyle::Classic { 1 } else { 0 })
-        .item(SegmentItem::new("umbra", "Stream Rows"))
+        .item(SegmentItem::new("hushroom", "Stream Rows"))
         .item(SegmentItem::new("classic", "Chat Bubbles"))
         .on_select(move |idx, _, cx| {
             st_sty.update(cx, |st, cx| {
@@ -646,7 +646,7 @@ fn render_theme_studio_popover(
                     if idx == 1 {
                         ClientStyle::Classic
                     } else {
-                        ClientStyle::Umbra
+                        ClientStyle::Hushroom
                     },
                     cx,
                 );
@@ -754,7 +754,7 @@ fn render_theme_studio_popover(
 /// Optional `26px` bottom Anthos [`StatusBar`] showing live Cordn MLS, relay,
 /// audio, and theme telemetry.
 pub fn render_status_bar(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     _window: &Window,
     cx: &App,
 ) -> Option<gpui::AnyElement> {
@@ -783,12 +783,12 @@ pub fn render_status_bar(
                 .chain(sc.discovery_relays.iter())
                 .map(|relay| relay.trim_end_matches('/'))
                 .collect::<std::collections::HashSet<_>>();
-            // Those Umbra stopped trying, which settings can try again.
+            // Those Hushroom stopped trying, which settings can try again.
             let unreachable = relays
                 .iter()
                 .filter(|relay| {
                     sc.relay_health.get(**relay).is_some_and(|health| {
-                        health.state == umbra_core::chat::RelayState::Unreachable
+                        health.state == hushroom_core::chat::RelayState::Unreachable
                     })
                 })
                 .count();
@@ -829,7 +829,7 @@ pub fn render_status_bar(
     let st_voice = store.clone();
     let st_appear = store.clone();
 
-    let mut bar = StatusBar::new("umbra-status-bar")
+    let mut bar = StatusBar::new("hushroom-status-bar")
         .left(
             StatusBarItem::new(conn_label)
                 .id("sb-conn-status")

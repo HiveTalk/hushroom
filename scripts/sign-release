@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 usage="usage: scripts/sign-release DIR TAG"
 dir=${1:?$usage} tag=${2:?$usage}
-key=${UMBRA_SIGNING_KEY_FILE:-${YAPFAST_SIGNING_KEY:-$HOME/.minisign/umbra-stable.key}}
+key=${HUSHROOM_SIGNING_KEY_FILE:-${YAPFAST_SIGNING_KEY:-$HOME/.minisign/hushroom-stable.key}}
 if [[ $tag != v* || $tag == *-nightly.* ]]; then
   echo "scripts/sign-release: $tag isn't the tag of a release the stable key signs" >&2
   exit 2
@@ -20,8 +20,8 @@ minisign() {
   if type -P minisign > /dev/null; then command minisign "$@"
   else nix shell nixpkgs#minisign -c minisign "$@"; fi
 }
-comment="umbra $tag SHA256SUMS.txt"
-minisign -S -s "$key" -m "$sums" -t "$comment" -c "Umbra $tag"
+comment="hushroom $tag SHA256SUMS.txt"
+minisign -S -s "$key" -m "$sums" -t "$comment" -c "Hushroom $tag"
 for public in packaging/keys/stable.pub packaging/keys/stable-backup.pub; do
   if [[ $(minisign -V -p "$public" -m "$sums" -Q 2> /dev/null) == "$comment" ]]; then
     echo "Signed $sums for $tag, checked with $public."

@@ -13,7 +13,7 @@ use kit::ui::{
 use gpui::{
     App, Entity, FontWeight, MouseButton, Role, SharedString, Window, div, prelude::*, px, svg,
 };
-use umbra_core::{
+use hushroom_core::{
     application::{Action, Navigation},
     chat::{self, ChatRoom, Presence, CordnCommand},
     voice::{self, Quality},
@@ -21,8 +21,8 @@ use umbra_core::{
 };
 
 use crate::ui::{
-    store::{CallPopoverAnchor, JoinTab, SettingsSection, UmbraStore, device_rows},
-    theme::UmbraPalette,
+    store::{CallPopoverAnchor, JoinTab, SettingsSection, HushroomStore, device_rows},
+    theme::HushroomPalette,
     views::{
         call_stage,
         common::{
@@ -33,11 +33,11 @@ use crate::ui::{
 };
 
 pub fn render_left_navigation(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let resizing_state = window.use_keyed_state("sidebar-resizing", cx, |_, _| false);
     let is_resizing = *resizing_state.read(cx);
     let (width_px, sidebar_open) = {
@@ -129,11 +129,11 @@ pub fn render_left_navigation(
 }
 
 pub fn render_compact_navigation_drawer(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let drawer_w = 316.0f32.min((f32::from(window.viewport_size().width) - 36.0).max(240.0));
     let rail_el = super::rail::render_rail(store, window, cx);
     let (sidebar_el, bottom_dock_el) = render_sidebar_and_dock(store, true, window, cx);
@@ -162,7 +162,7 @@ pub fn render_compact_navigation_drawer(
 }
 
 pub fn render_sidebar(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
@@ -170,12 +170,12 @@ pub fn render_sidebar(
 }
 
 fn render_sidebar_and_dock(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     sidebar_open: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> (gpui::AnyElement, gpui::AnyElement) {
-    let p = cx.global::<UmbraPalette>().clone();
+    let p = cx.global::<HushroomPalette>().clone();
     let dev_pop_open = window.use_keyed_state("account-quick-dev-open", cx, |_, _| false);
     let coord_hdr_menu_open = window.use_keyed_state("coord-hdr-menu-open", cx, |_, _| false);
 
@@ -266,7 +266,7 @@ fn render_sidebar_and_dock(
                     short_id(&own_npub)
                 }
             });
-        let (join_muted, join_deafened) = UmbraStore::join_voice_state(&s.layout);
+        let (join_muted, join_deafened) = HushroomStore::join_voice_state(&s.layout);
         (
             s.sidebar_scroll.clone(),
             s.layout.sidebar_px(),
@@ -944,8 +944,8 @@ fn render_sidebar_and_dock(
                                     .on_click(move |_, cx| {
                                         st_up.update(cx, |st, cx| {
                                             if let Some(snap) = st.app.state.cordn.as_ref() {
-                                                let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
-                                                let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
+                                                let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
+                                                let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
                                                 let mut order: Vec<String> = snap
                                                     .folders
                                                     .live_folders()
@@ -974,8 +974,8 @@ fn render_sidebar_and_dock(
                                     .on_click(move |_, cx| {
                                         st_dn.update(cx, |st, cx| {
                                             if let Some(snap) = st.app.state.cordn.as_ref() {
-                                                let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
-                                                let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
+                                                let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
+                                                let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
                                                 let mut order: Vec<String> = snap
                                                     .folders
                                                     .live_folders()
@@ -1006,8 +1006,8 @@ fn render_sidebar_and_dock(
                                     .on_click(move |_, cx| {
                                         st_del.update(cx, |st, cx| {
                                             if let Some(snap) = st.app.state.cordn.as_ref() {
-                                                let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
-                                                let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
+                                                let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
+                                                let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
                                                 let next = snap.folders.delete_folder(&fid_del, stamp, by);
                                                 st.cordn_cmd(
                                                     CordnCommand::SaveFolders { folders: next },
@@ -1192,7 +1192,7 @@ fn render_sidebar_and_dock(
                         icon: Lucide,
                         tip: SharedString,
                         active: bool,
-                        p: &UmbraPalette,
+                        p: &HushroomPalette,
                         on_click: Box<dyn Fn(&mut Window, &mut App) + 'static>| {
             let hover_bg = if active { p.accent } else { p.hover };
             div().flex_1().min_w_0().flex().child(attach_tooltip(
@@ -2113,13 +2113,13 @@ fn render_sidebar_and_dock(
 
 #[allow(clippy::too_many_arguments)]
 fn render_dm_row(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     ix: usize,
     room: &ChatRoom,
     active: bool,
     is_pinned: bool,
     pictures: &std::collections::HashMap<String, std::sync::Arc<chat::Picture>>,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
     cx: &App,
 ) -> gpui::AnyElement {
     let rid = room.id.clone();
@@ -2327,7 +2327,7 @@ fn render_dm_row(
                     });
                 }),
         );
-    if room.network == umbra_core::network::Network::Cordn {
+    if room.network == hushroom_core::network::Network::Cordn {
         ctx = ctx.item(
             DropdownMenuItem::new(if muted {
                 "Unmute Conversation"
@@ -2400,13 +2400,13 @@ fn render_dm_row(
 }
 
 fn render_channel_row(
-    store: &Entity<UmbraStore>,
+    store: &Entity<HushroomStore>,
     ix: usize,
     room: &ChatRoom,
     active: bool,
     _is_admin: bool,
     voice_state: &voice::State,
-    p: &UmbraPalette,
+    p: &HushroomPalette,
     cx: &App,
 ) -> gpui::AnyElement {
     let rid = room.id.clone();
@@ -2530,13 +2530,13 @@ fn render_channel_row(
             .into_any_element()
     } else if room.locked {
         svg()
-            .path("umbra/hash-lock.svg")
+            .path("hushroom/hash-lock.svg")
             .size(px(15.0))
             .text_color(if active { p.text } else { p.muted })
             .into_any_element()
     } else {
         svg()
-            .path("umbra/hash.svg")
+            .path("hushroom/hash.svg")
             .size(px(15.0))
             .text_color(if active { p.text } else { p.muted })
             .into_any_element()
@@ -2738,7 +2738,7 @@ fn render_channel_row(
                     });
                 }),
         );
-    if room.network == umbra_core::network::Network::Cordn {
+    if room.network == hushroom_core::network::Network::Cordn {
         ctx = ctx.item(
             DropdownMenuItem::new(if muted { "Unmute Channel" } else { "Mute Channel" })
                 .icon(if muted { Lucide::Bell } else { Lucide::BellOff })
@@ -2755,7 +2755,7 @@ fn render_channel_row(
                 }),
         );
     }
-    if room.network == umbra_core::network::Network::Cordn && !room.direct {
+    if room.network == hushroom_core::network::Network::Cordn && !room.direct {
         let (live_cats, cur_cat_id): (Vec<(String, String)>, Option<String>) = {
             let s = store.read(cx);
             let cats = s
@@ -2795,8 +2795,8 @@ fn render_channel_row(
                         .on_click(move |_, cx| {
                             st_mv.update(cx, |st, cx| {
                                 if let Some(snap) = st.app.state.cordn.as_ref() {
-                                    let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
-                                    let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
+                                    let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
+                                    let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
                                     let next = snap.folders.move_chat(&gid_mv, Some(&fid_mv), stamp, by);
                                     st.cordn_cmd(CordnCommand::SaveFolders { folders: next }, cx);
                                 }
@@ -2813,8 +2813,8 @@ fn render_channel_row(
                         .on_click(move |_, cx| {
                             st_rm.update(cx, |st, cx| {
                                 if let Some(snap) = st.app.state.cordn.as_ref() {
-                                    let stamp = (umbra_core::clock::now_ms() / 1000) as i64;
-                                    let by = snap.pubkey_hex.get(..8).unwrap_or("umbra");
+                                    let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
+                                    let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
                                     let next = snap.folders.move_chat(&gid_rm, None, stamp, by);
                                     st.cordn_cmd(CordnCommand::SaveFolders { folders: next }, cx);
                                 }
@@ -3151,7 +3151,7 @@ fn render_channel_row(
     }
 }
 
-fn open_room_invite_popover(store: &Entity<UmbraStore>, rid: &str, cx: &mut App) {
+fn open_room_invite_popover(store: &Entity<HushroomStore>, rid: &str, cx: &mut App) {
     store.update(cx, |st, cx| {
         st.open_invite_for_room(rid, cx);
     });
