@@ -81,3 +81,61 @@ jobs:
 
       - name: Run desktop binary unit tests
         run: cargo test --target ${{ matrix.target }} --bin hushroom
+
+  # Hushroom against the reference Cordn client and coordinator, each side
+  # running the group in turn (crates/hushroom-cordn/tests/interop_reference.rs).
+  interop:
+    name: Cordn reference client (Linux)
+    runs-on: ubuntu-latest
+    env:
+      # The commit of https://github.com/Cordn-msg/cordn this is checked
+      # against. Move it on purpose: a newer one can change what the two
+      # sides have to agree on.
+      CORDN_REFERENCE_COMMIT: 4754fb63f5f52bb0b7c363dfe823871a7dbc6479
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check out the reference client
+        uses: actions/checkout@v5
+        with:
+          repository: Cordn-msg/cordn
+          ref: ${{ env.CORDN_REFERENCE_COMMIT }}
+          path: cordn-reference
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.98.1"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: interop
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: cordn-reference/package.json
+
+      # Node runs the reference client's TypeScript as it is, which needs 24.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # Its lockfile fixes every package; none of their install scripts run.
+      - name: Install the reference client's dependencies
+        working-directory: cordn-reference
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      # The tests pass without doing anything when no checkout is named, so
+      # a run that skipped is a failure here.
+      - name: Run Hushroom against the reference client
+        shell: bash
+        env:
+          HUSHROOM_CORDN_REFERENCE: ${{ github.workspace }}/cordn-reference
+        run: |
+          cargo test -p hushroom-cordn --test interop_reference -- --nocapture 2>&1 | tee interop.log
+          if grep -q '^skipped:' interop.log; then
+            echo "the interop tests did not run" >&2
+            exit 1
+          fi
