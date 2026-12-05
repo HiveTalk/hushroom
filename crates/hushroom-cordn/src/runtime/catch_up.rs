@@ -3,6 +3,44 @@
 
 use super::*;
 
+/// What the timeline says where the stream held something this device could
+/// not read.
+pub const UNREADABLE_NOTICE: &str = "A message here could not be decrypted on this device. If more go missing, leave the group and join it again.";
+
+/// How the stored row holding that notice is told from other system rows:
+/// its event id starts with this.
+pub const UNREADABLE_EVENT_PREFIX: &str = "sys-unreadable-";
+
+/// Records that `msg` could not be read. A device with nowhere else to fetch
+/// the group's state from must say so in sight rather than pass over it
+/// (Cordn multi-device section 10.6), so the timeline gets one line for each
+/// run of them: the first puts it there and marks the group stale, and the
+/// mark stays until the group is followed again.
+fn note_unreadable(
+    record: &mut GroupRecord,
+    rows: &mut Vec<MessageRecord>,
+    msg: &GroupMessageRecord,
+) {
+    if record.behind_cursor.is_some() {
+        return;
+    }
+    record.behind_cursor = Some(msg.cursor);
+    record.branch = Some("stale".into());
+    rows.push(MessageRecord {
+        gid: record.gid.clone(),
+        cursor: msg.cursor,
+        event_id: format!("{UNREADABLE_EVENT_PREFIX}{}", msg.cursor),
+        sender: String::new(),
+        kind: KIND_SYSTEM,
+        created_at: msg.at / 1000,
+        at_ms: msg.at,
+        direction: "inbound".into(),
+        content: UNREADABLE_NOTICE.into(),
+        tags: Vec::new(),
+        media_key: None,
+    });
+}
+
 impl AccountRuntime {
     pub async fn catch_up_group(&self, gid: &str) -> Result<usize, RuntimeError> {
         let lock = self.group_lock(gid).await;
@@ -177,22 +215,27 @@ impl AccountRuntime {
                 None => {
                     record.fetch_cursor = msg.cursor;
                     record.last_cursor = record.last_cursor.max(msg.cursor);
-                    if record.behind_cursor.is_none() {
-                        record.behind_cursor = Some(msg.cursor);
-                        record.branch = Some("stale".into());
-                    }
+                    note_unreadable(&mut record, &mut new_rows, &msg);
                     continue;
                 }
             };
 
             let members_before = group.members();
+            let epoch_before = group.epoch();
             match group.process_with_admin_policy(&mls_bytes) {
                 ProcessOutcome::Application {
                     sender_identity_hex,
                     authenticated_data,
                     payload,
+                    former_epoch,
                     ..
                 } => {
+                    // A message of the current epoch opened: this device
+                    // follows the group again.
+                    if !former_epoch {
+                        record.behind_cursor = None;
+                        record.branch = None;
+                    }
                     let Ok(aad_sender) = std::str::from_utf8(&authenticated_data) else {
                         record.fetch_cursor = msg.cursor;
                         continue;
@@ -283,7 +326,25 @@ impl AccountRuntime {
                     }
                 }
                 ProcessOutcome::ProposalStored { .. } => {}
-                ProcessOutcome::Rejected { .. } | ProcessOutcome::Failed(_) => {}
+                // A commit the group's rules refuse is left out by every
+                // member; what follows it, if others took it, shows below.
+                ProcessOutcome::Rejected { .. } => {}
+                ProcessOutcome::Failed(_) => {
+                    use crate::mls::framing::ContentType;
+                    // Words that could not be read, or a step of the group
+                    // that could not be taken, are lost to this device. A
+                    // commit or proposal of an epoch already left lost a
+                    // race and is nobody's loss; bytes that are no MLS
+                    // message are nobody's either.
+                    let lost = CordnGroup::message_header(&mls_bytes).is_some_and(
+                        |(epoch, content)| {
+                            content == ContentType::Application || epoch >= epoch_before
+                        },
+                    );
+                    if lost {
+                        note_unreadable(&mut record, &mut new_rows, &msg);
+                    }
+                }
             }
             record.fetch_cursor = msg.cursor;
             record.last_cursor = record.last_cursor.max(msg.cursor);
@@ -315,6 +376,8 @@ impl AccountRuntime {
         });
         Ok(inserted)
     }
+
+    // ---- Following coordinators live
 
     pub async fn start_stream_loop(
         self: &Arc<Self>,

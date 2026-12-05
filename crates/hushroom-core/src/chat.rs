@@ -1609,6 +1609,9 @@ pub enum NoticeKind {
     ThreadStarted,
     Call,
     PollResult,
+    /// Something at this point of the conversation could not be read on
+    /// this device. It has no author.
+    SyncIssue,
 }
 
 /// A NIP-64 (`kind: 64`) Chess game PGN envelope carried inside Cordn MLS.

@@ -70,6 +70,7 @@ mod groups;
 mod inbox;
 mod messaging;
 mod catch_up;
+pub use catch_up::{UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE};
 mod people;
 
 #[derive(Debug, Error)]

@@ -908,6 +908,25 @@ impl CordnGroup {
             .commit(Some((EXPORTER_LABEL_CORDN, EXPORTER_CTX_GROUP_PAYLOAD)))
     }
 
+    /// The epoch and kind a framed MLS message states for itself, before
+    /// anything about it is checked; `None` when it is not one.
+    pub fn message_header(mls_bytes: &[u8]) -> Option<(u64, crate::mls::framing::ContentType)> {
+        use crate::mls::framing::{MlsMessage, PrivateMessage, PublicMessage, WireFormat};
+        let message = MlsMessage::decode_tls(&mut TlsReader::new(mls_bytes)).ok()?;
+        let mut payload = TlsReader::new(&message.payload);
+        match message.wire_format {
+            WireFormat::PrivateMessage => {
+                let private = PrivateMessage::decode_tls(&mut payload).ok()?;
+                Some((private.epoch, private.content_type))
+            }
+            WireFormat::PublicMessage => {
+                let public = PublicMessage::decode_tls(&mut payload).ok()?;
+                Some((public.epoch, public.content_type))
+            }
+            _ => None,
+        }
+    }
+
     pub fn process_with_admin_policy(&mut self, mls_bytes: &[u8]) -> ProcessOutcome {
         let meta = self.metadata();
         let own_leaf = self.inner.my_leaf_index;

@@ -102,6 +102,27 @@ impl Cordn {
                 }
                 continue;
             }
+            // Where the stream held something this device could not read,
+            // the conversation says so in place.
+            if m.event_id
+                .starts_with(hushroom_cordn::runtime::UNREADABLE_EVENT_PREFIX)
+            {
+                let timestamp = m.created_at.max(0) as u64;
+                timeline.push(ChatMessage {
+                    id: item_id(&m.event_id),
+                    item: item_id(&m.event_id),
+                    body: m.content.clone(),
+                    time: crate::clock::time(timestamp),
+                    timestamp,
+                    delivery: Delivery::Sent,
+                    notice: Some(Notice {
+                        kind: NoticeKind::SyncIssue,
+                        text: m.content.clone(),
+                    }),
+                    ..Default::default()
+                });
+                continue;
+            }
             let is_chat_kind = m.kind == kinds::KIND_TEXT
                 || m.kind == kinds::KIND_THREAD_REPLY
                 || m.kind == KIND_POLL

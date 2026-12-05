@@ -128,6 +128,7 @@ pub fn render_message_row(
             chat::NoticeKind::Pinned(Some(target)) => Some(target.clone()),
             _ => None,
         };
+        let sync_issue = matches!(notice.kind, chat::NoticeKind::SyncIssue);
         return div()
             .id(SharedString::from(format!("msg-notice-{ix}")))
             .w_full()
@@ -150,14 +151,25 @@ pub fn render_message_row(
                     .gap_2()
                     .text_xs()
                     .text_color(p.muted)
-                    .child(Icon::new(Lucide::Info).size(px(14.0)).color(p.accent))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(msg.author.clone()),
-                    )
-                    .child(notice.text.clone())
+                    .child(if sync_issue {
+                        Icon::new(Lucide::TriangleAlert).size(px(14.0)).color(p.danger)
+                    } else {
+                        Icon::new(Lucide::Info).size(px(14.0)).color(p.accent)
+                    })
+                    .when(!sync_issue, |d| {
+                        d.child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text)
+                                .child(msg.author.clone()),
+                        )
+                    })
+                    .child(if sync_issue {
+                        // It has no author, and is long enough to wrap.
+                        div().flex_1().min_w_0().child(notice.text.clone())
+                    } else {
+                        div().child(notice.text.clone())
+                    })
                     .when_some(jump_target, |d, tid| {
                         d.child(
                             Button::new(SharedString::from(format!("ntc-jmp-{ix}")), "Jump")

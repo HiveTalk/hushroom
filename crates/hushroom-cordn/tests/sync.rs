@@ -3,16 +3,43 @@
 
 use std::sync::Arc;
 
+use hushroom_cordn::chat::kinds::KIND_SYSTEM;
+use hushroom_cordn::codec::sealed::SealedPayload;
 use hushroom_cordn::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay};
-use hushroom_cordn::runtime::{AccountRuntime, TransportOverride};
+use hushroom_cordn::contextvm::client::{ContextVmClient, ContextVmConfig};
+use hushroom_cordn::contextvm::coordinator::CordnCoordinatorApi;
+use hushroom_cordn::nostr::NostrKeys;
+use hushroom_cordn::runtime::{AccountRuntime, TransportOverride, UNREADABLE_NOTICE};
 
 /// Two accounts on one fake coordinator, in one group Alice made.
 struct Pair {
     alice: Arc<AccountRuntime>,
     bob: Arc<AccountRuntime>,
     gid: String,
-    _coordinator: Arc<FakeCordnServer>,
+    relay: Arc<InMemoryRelay>,
+    coordinator: Arc<FakeCordnServer>,
     _dirs: Vec<tempfile::TempDir>,
+}
+
+impl Pair {
+    /// Posts a payload sealed under a key the group does not have, as a
+    /// message of an epoch this device never reached would be. Anyone who
+    /// knows the group's id can post: the coordinator does not check.
+    async fn post_unopenable(&self, bytes: &[u8]) {
+        let sealed = SealedPayload::seal(&[9u8; 32], bytes).unwrap();
+        let client = || {
+            ContextVmClient::new(
+                self.coordinator.keys.public_key_hex(),
+                Arc::new(NostrKeys::generate()),
+                self.relay.clone(),
+                ContextVmConfig::default(),
+            )
+        };
+        CordnCoordinatorApi::new(client(), client())
+            .msg_post(&self.gid, &sealed)
+            .await
+            .unwrap();
+    }
 }
 
 async fn pair() -> Pair {
@@ -51,7 +78,8 @@ async fn pair() -> Pair {
         alice,
         bob,
         gid: created.gid,
-        _coordinator: coordinator,
+        relay,
+        coordinator,
         _dirs: dirs,
     }
 }
@@ -121,4 +149,47 @@ async fn changing_the_group_does_not_skip_what_others_posted_first() {
         texts(bob, gid),
         vec!["from bob, before the rename", "after the rename"]
     );
+}
+
+fn notices(runtime: &AccountRuntime, gid: &str) -> usize {
+    runtime
+        .store_messages(gid)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.kind == KIND_SYSTEM && m.content == UNREADABLE_NOTICE)
+        .count()
+}
+
+fn branch(runtime: &AccountRuntime, gid: &str) -> Option<String> {
+    runtime.store_group(gid).unwrap().unwrap().branch
+}
+
+#[tokio::test]
+async fn what_cannot_be_read_is_said_once_and_reading_goes_on() {
+    let pair = pair().await;
+    let Pair { alice, bob, gid, .. } = &pair;
+    bob.send_text(gid, "before", None).await.unwrap();
+    alice.catch_up_group(gid).await.unwrap();
+    assert_eq!(notices(alice, gid), 0);
+    assert_eq!(branch(alice, gid), None);
+
+    // Three payloads in a row that no key of the group opens.
+    for payload in [&b"one"[..], b"two", b"three"] {
+        pair.post_unopenable(payload).await;
+    }
+    alice.catch_up_group(gid).await.unwrap();
+    assert_eq!(notices(alice, gid), 1, "one line for the run, not one each");
+    assert_eq!(branch(alice, gid).as_deref(), Some("stale"));
+
+    // The stream is read past them, and a message that opens clears the mark.
+    bob.send_text(gid, "after", None).await.unwrap();
+    alice.catch_up_group(gid).await.unwrap();
+    assert_eq!(texts(alice, gid), vec!["before", "after"]);
+    assert_eq!(branch(alice, gid), None);
+
+    // A later one is said again, and fetching twice does not repeat it.
+    pair.post_unopenable(b"another").await;
+    alice.catch_up_group(gid).await.unwrap();
+    alice.catch_up_group(gid).await.unwrap();
+    assert_eq!(notices(alice, gid), 2);
 }
