@@ -18,7 +18,7 @@ use crate::mls::schedule::{
     self, EpochSecrets, GroupContext, KeyNonceGeneration, SecretTree,
     SenderRatchetState,
 };
-use crate::mls::tls::{TlsEncode, TlsReader, TlsWriter};
+use crate::mls::tls::{TlsEncode, TlsError, TlsReader, TlsWriter};
 use crate::mls::tree::{
     Capabilities, Credential, LeafNode, LeafNodeSource, Lifetime, RatchetTree,
 };
@@ -325,8 +325,7 @@ impl MlsGroup {
         if msg.wire_format != WireFormat::Welcome {
             return Err(GroupError::Invalid("expected Welcome wire format".into()));
         }
-        let mut wr = TlsReader::new(&msg.payload);
-        let welcome = Welcome::decode_tls(&mut wr)?;
+        let welcome = decode_whole(&msg.payload, Welcome::decode_tls)?;
         if welcome.cipher_suite != bundle.key_package.cipher_suite {
             return Err(GroupError::Invalid("Welcome ciphersuite mismatch".into()));
         }
@@ -1017,7 +1016,7 @@ impl MlsGroup {
         payload: &[u8],
         policy: Option<CommitPolicyFn<'_>>,
     ) -> Result<DecryptedMessage, GroupError> {
-        let pm = PrivateMessage::decode_tls(&mut TlsReader::new(payload))?;
+        let pm = decode_whole(payload, PrivateMessage::decode_tls)?;
         if pm.group_id != self.group_context.group_id {
             return Err(GroupError::Invalid("group_id mismatch".into()));
         }
@@ -1037,12 +1036,20 @@ impl MlsGroup {
             return self.decrypt_former_epoch(&pm);
         }
 
+        // The keys are used up on a copy, kept only once the signature holds.
+        // Every member can derive every sender's message keys, so a message
+        // that opens proves only that a member made it, not which one: kept
+        // any sooner, a forged or damaged message naming a sender would spend
+        // the key that sender's real message needs. A commit keeps nothing:
+        // one that holds starts an epoch with keys of its own.
+        let mut secret_tree = self.secret_tree.clone();
+        let mut sent_keys = self.sent_keys.clone();
         let (sender_leaf, pmc_plain) = open_private_message(
             &pm,
             &self.epoch_secrets.sender_data_secret,
             &self.tree,
-            &mut self.secret_tree,
-            Some((self.my_leaf_index, &mut self.sent_keys)),
+            &mut secret_tree,
+            Some((self.my_leaf_index, &mut sent_keys)),
         )?;
 
         let mut pr = TlsReader::new(&pmc_plain);
@@ -1073,6 +1080,8 @@ impl MlsGroup {
                         "Invalid FramedContentTBS signature on application message".into(),
                     ));
                 }
+                self.secret_tree = secret_tree;
+                self.sent_keys = sent_keys;
                 Ok(DecryptedMessage {
                     sender_leaf_index: sender_leaf,
                     content_type: ContentType::Application,
@@ -1138,6 +1147,8 @@ impl MlsGroup {
                 {
                     return Err(GroupError::Undecryptable("Invalid proposal signature".into()));
                 }
+                self.secret_tree = secret_tree;
+                self.sent_keys = sent_keys;
                 let ac = build_authenticated_proposal_content(
                     WireFormat::PrivateMessage,
                     &pm.group_id,
@@ -1175,7 +1186,7 @@ impl MlsGroup {
         payload: &[u8],
         policy: Option<CommitPolicyFn<'_>>,
     ) -> Result<DecryptedMessage, GroupError> {
-        let pm = PublicMessage::decode_tls(&mut TlsReader::new(payload))?;
+        let pm = decode_whole(payload, PublicMessage::decode_tls)?;
         if pm.group_id != self.group_context.group_id {
             return Err(GroupError::Invalid("group_id mismatch".into()));
         }
@@ -1794,6 +1805,21 @@ fn build_leaf_node(
     Ok(ln)
 }
 
+/// Reads all of `bytes` as one value. Bytes left over mean this is not the
+/// encoding of one, and it is refused: read past them, the same message
+/// could arrive in any number of spellings.
+fn decode_whole<T>(
+    bytes: &[u8],
+    read: impl FnOnce(&mut TlsReader<'_>) -> Result<T, TlsError>,
+) -> Result<T, GroupError> {
+    let mut r = TlsReader::new(bytes);
+    let value = read(&mut r)?;
+    if r.has_remaining() {
+        return Err(TlsError::TrailingBytes(r.remaining()).into());
+    }
+    Ok(value)
+}
+
 fn open_private_message(
     pm: &PrivateMessage,
     sender_data_secret: &[u8],
@@ -2073,6 +2099,10 @@ fn summarize_proposal(p: &Proposal, tree: &RatchetTree) -> ProposalSummary {
 }
 
 #[cfg(test)]
+#[path = "../../tests/support/mutate.rs"]
+mod mutate;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2142,6 +2172,155 @@ mod tests {
         }
         assert_eq!(alice.group_context.epoch, epoch);
         assert!(alice.tree.get_leaf(1).is_some());
+    }
+
+    /// Alice at leaf 0 with Bob and Carol, whom she added in one commit.
+    fn trio() -> (MlsGroup, MlsGroup, MlsGroup) {
+        let mut alice = MlsGroup::create(
+            b"alice".to_vec(),
+            b"group".to_vec(),
+            Vec::new(),
+            Capabilities::default(),
+            HashSet::new(),
+        )
+        .unwrap();
+        let bundles: Vec<KeyPackageBundle> = [&b"bob"[..], b"carol"]
+            .into_iter()
+            .map(|name| {
+                MlsGroup::generate_key_package(name.to_vec(), Capabilities::default(), Vec::new(), None)
+                    .unwrap()
+            })
+            .collect();
+        for bundle in &bundles {
+            alice.propose_add(&bundle.key_package.to_tls_bytes()).unwrap();
+        }
+        let added = alice.commit(None).unwrap();
+        let join = |bundle: &KeyPackageBundle| {
+            MlsGroup::process_welcome(
+                added.welcome_bytes.as_deref().unwrap(),
+                bundle,
+                None,
+                HashSet::new(),
+            )
+            .unwrap()
+        };
+        let (bob, carol) = (join(&bundles[0]), join(&bundles[1]));
+        (alice, bob, carol)
+    }
+
+    /// Bob writes messages in Alice's name. He can encrypt them, since every
+    /// member can derive every sender's keys, but he cannot sign them. Carol
+    /// turns them down, and that must not use up the keys Alice's own
+    /// messages need, or Bob could make Alice unreadable to the group.
+    #[test]
+    fn a_message_forged_in_a_members_name_does_not_spend_their_keys() {
+        let (mut alice, bob, mut carol) = trio();
+        let mut forger = bob.clone();
+        forger.my_leaf_index = alice.my_leaf_index;
+        let forged: Vec<Vec<u8>> = (0..6).map(|_| forger.encrypt(b"not alice", b"").unwrap()).collect();
+
+        // Out of order, so the last one asks Carol to skip five keys ahead.
+        for message in forged.iter().rev() {
+            match carol.process(message, None) {
+                Err(GroupError::Undecryptable(why)) => assert!(why.contains("signature"), "{why}"),
+                other => panic!("a forged message was not refused: {other:?}"),
+            }
+        }
+        assert!(carol.secret_tree.skipped_app().is_empty(), "refused messages left keys behind");
+
+        for text in [&b"first"[..], b"second", b"third"] {
+            let real = alice.encrypt(text, b"").unwrap();
+            let read = carol.process(&real, None).expect("Alice's own message is still read");
+            assert_eq!(read.content, text);
+            assert_eq!(read.sender_leaf_index, alice.my_leaf_index);
+        }
+    }
+
+    /// `commit_bytes` as a public commit from `member`: signed with their
+    /// key and tagged with the group's membership key, as only a member can.
+    /// The confirmation tag is whatever `tag` says.
+    fn commit_from(member: &MlsGroup, commit_bytes: &[u8], tag: &[u8]) -> Vec<u8> {
+        let tbs = build_commit_framed_content_tbs(
+            &member.group_context.group_id,
+            member.group_context.epoch,
+            member.my_leaf_index,
+            commit_bytes,
+            &member.group_context.to_tls_bytes(),
+            WireFormat::PublicMessage,
+        );
+        let signature =
+            crypto::sign_with_label(&member.signing_private_key, "FramedContentTBS", &tbs).unwrap();
+        frame_public_message_commit(
+            &member.group_context.group_id,
+            member.group_context.epoch,
+            member.my_leaf_index,
+            commit_bytes,
+            tag,
+            &signature,
+            &member.epoch_secrets.membership_key,
+            &tbs,
+        )
+    }
+
+    /// What a member in good standing can do to the others with a commit.
+    /// Bob's real commits are damaged, then signed and tagged properly, so
+    /// each one passes every check an outsider's would fail and reaches the
+    /// code that applies proposals and merges the path. Unless it removes
+    /// her, Alice must turn each one down without a panic, stay exactly as
+    /// she was, and still take Bob's real commit afterwards.
+    #[test]
+    fn a_members_damaged_commit_is_refused_without_harm() {
+        let (alice, bob, carol) = trio();
+        let dave =
+            MlsGroup::generate_key_package(b"dave".to_vec(), Capabilities::default(), Vec::new(), None)
+                .unwrap();
+        let made: Vec<CommitResult> = vec![
+            bob.clone().commit(None).unwrap(),
+            {
+                let mut bob = bob.clone();
+                bob.propose_remove(carol.my_leaf_index).unwrap();
+                bob.commit(None).unwrap()
+            },
+            {
+                let mut bob = bob.clone();
+                bob.propose_add(&dave.key_package.to_tls_bytes()).unwrap();
+                bob.commit(None).unwrap()
+            },
+            {
+                let mut bob = bob.clone();
+                bob.propose_remove(carol.my_leaf_index).unwrap();
+                bob.propose_add(&dave.key_package.to_tls_bytes()).unwrap();
+                bob.propose_group_context_extensions(Vec::new());
+                bob.commit(None).unwrap()
+            },
+        ];
+        let bodies: Vec<Vec<u8>> = made.iter().map(|m| m.commit_bytes.clone()).collect();
+        for result in &made {
+            alice.clone().process(&result.framed_commit_bytes, None).expect("Bob's real commit");
+        }
+        let tree_before = alice.tree.to_tls_bytes();
+        let context_before = alice.group_context.to_tls_bytes();
+
+        mutate::fuzz("member commits", &bodies, 3_000, |body, which| {
+            if body == bodies[which].as_slice() {
+                return;
+            }
+            let mut receiver = alice.clone();
+            match receiver.process(&commit_from(&bob, body, &[7; 32]), None) {
+                // The damage can turn Bob's commit into one that removes
+                // Alice. He signed it, and the member a commit removes has
+                // no key to check its confirmation tag with, so she goes.
+                Ok(applied) if applied.removed_self => return,
+                Ok(_) => panic!("a commit with a made-up confirmation tag was applied"),
+                Err(_) => {}
+            }
+            assert_eq!(receiver.tree.to_tls_bytes(), tree_before, "a refused commit changed the tree");
+            assert_eq!(receiver.group_context.to_tls_bytes(), context_before);
+            assert!(receiver.pending_proposals.is_empty(), "a refused commit left proposals behind");
+            receiver
+                .process(&made[which].framed_commit_bytes, None)
+                .expect("Bob's real commit, after a damaged one was refused");
+        });
     }
 
     #[test]

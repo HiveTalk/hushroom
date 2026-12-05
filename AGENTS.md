@@ -10,6 +10,7 @@
 
 ## Testing & Check Scripts
 - **Targeted Suites**: Run `cargo test -p hushroom-core -p hushroom-cordn -p chess-core` and `cargo test --bin hushroom`.
+- **Fuzz Tests**: `crates/hushroom-cordn/tests/fuzz_decoders.rs` and the member-commit test in `mls/group.rs` feed damaged input to the decoders and to a live group under plain `cargo test`; after changing a decoder or message handling, run them long with `HUSHROOM_FUZZ_ITERS=400000 cargo test --profile fast -p hushroom-cordn` (`HUSHROOM_FUZZ_SEED=<n>` picks other cases).
 - **Full Check Gate (Linux/macOS)**: Run `scripts/check --fast` before the final commit of a feature; `python scripts/check-doc-links` checks internal Markdown links and headings across `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, and `docs/`.
 
 ## Conventions (Logging, Privacy & Performance)

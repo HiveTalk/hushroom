@@ -418,6 +418,11 @@ fn get_leaf_secret(
     leaf_count: usize,
     leaf_index: u32,
 ) -> Result<Vec<u8>, ScheduleError> {
+    // Asked for a leaf the tree does not have, the walk below would run off
+    // its edge. Saved state can say such a thing; a message cannot.
+    if leaf_index as usize >= leaf_count {
+        return Err(ScheduleError::MissingNodeSecret(leaf_index));
+    }
     let target_node = tree_math::leaf_to_node(leaf_index as usize);
     if let Some(s) = node_secrets.remove(&target_node) {
         return Ok(s);

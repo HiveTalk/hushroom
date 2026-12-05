@@ -433,7 +433,13 @@ fn read_secret_tree(r: &mut TlsReader<'_>) -> Result<ReadSecretTree, TlsError> {
     let mut skipped_app = BTreeMap::new();
     let mut skipped_hs = BTreeMap::new();
     while rec.has_remaining() {
-        let leaf = tree_math::node_to_leaf(rec.read_u32()? as usize) as u32;
+        let node = rec.read_u32()? as usize;
+        if !tree_math::is_leaf(node) {
+            return Err(TlsError::InvalidValue(format!(
+                "saved sender keys are filed under node {node}, which is not a leaf"
+            )));
+        }
+        let leaf = tree_math::node_to_leaf(node) as u32;
         let hs = rec.read_opaque_varint()?;
         let hg = rec.read_u32()?;
         for (g, sec) in read_number_record_u32(&mut rec)? {

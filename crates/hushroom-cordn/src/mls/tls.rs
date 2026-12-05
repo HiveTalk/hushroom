@@ -16,6 +16,8 @@ pub enum TlsError {
     OpaqueTooLarge(usize),
     #[error("TLS varint value out of range: {0}")]
     VarIntRange(usize),
+    #[error("TLS varint {0} is not written in its shortest form")]
+    VarIntNotShortest(usize),
     #[error("unsupported TLS VarInt prefix: 0x{0:02x}")]
     BadVarIntPrefix(u8),
     #[error("invalid TLS enum or discriminant: {0}")]
@@ -220,25 +222,33 @@ impl<'a> TlsReader<'a> {
         slice.to_vec()
     }
 
+    /// A length, in one, two or four bytes. Only the shortest form that
+    /// holds the number is taken (RFC 9420, section 2.1.2): a longer one is
+    /// a second spelling of the same message, which a signature made over
+    /// the first spelling would still cover.
     pub fn read_varint(&mut self) -> Result<usize, TlsError> {
         let first = self.read_u8()?;
-        let val = match first >> 6 {
-            0 => usize::from(first),
+        let (val, least) = match first >> 6 {
+            0 => (usize::from(first), 0),
             1 => {
                 let b1 = self.read_u8()?;
-                ((usize::from(first & 0x3F)) << 8) | usize::from(b1)
+                (((usize::from(first & 0x3F)) << 8) | usize::from(b1), 1 << 6)
             }
             2 => {
                 let b1 = self.read_u8()?;
                 let b2 = self.read_u8()?;
                 let b3 = self.read_u8()?;
-                ((usize::from(first & 0x3F)) << 24)
+                let val = ((usize::from(first & 0x3F)) << 24)
                     | (usize::from(b1) << 16)
                     | (usize::from(b2) << 8)
-                    | usize::from(b3)
+                    | usize::from(b3);
+                (val, 1 << 14)
             }
             _ => return Err(TlsError::BadVarIntPrefix(first)),
         };
+        if val < least {
+            return Err(TlsError::VarIntNotShortest(val));
+        }
         Ok(val)
     }
 
@@ -287,6 +297,37 @@ impl<'a> TlsReader<'a> {
             Ok(Some(read_val(self)?))
         } else {
             Ok(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_length_is_read_only_in_its_shortest_form() {
+        let shortest: [(&[u8], usize); 5] = [
+            (&[0x00], 0),
+            (&[0x3f], 63),
+            (&[0x40, 0x40], 64),
+            (&[0x7f, 0xff], 16_383),
+            (&[0x80, 0x00, 0x40, 0x00], 16_384),
+        ];
+        for (bytes, value) in shortest {
+            assert_eq!(TlsReader::new(bytes).read_varint().unwrap(), value);
+        }
+        let longer: [&[u8]; 4] = [&[0x40, 0x02], &[0x40, 0x3f], &[0x80, 0x00, 0x00, 0x02], &[0x80, 0x00, 0x3f, 0xff]];
+        for bytes in longer {
+            assert!(
+                matches!(TlsReader::new(bytes).read_varint(), Err(TlsError::VarIntNotShortest(_))),
+                "{bytes:02x?} was read"
+            );
+        }
+        for value in [0, 63, 64, 16_383, 16_384, 1_000_000] {
+            let mut w = TlsWriter::default();
+            w.put_varint(value);
+            assert_eq!(TlsReader::new(w.as_slice()).read_varint().unwrap(), value);
         }
     }
 }
