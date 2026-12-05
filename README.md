@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/hushroom.jpg" width="200" height="200" alt="Hushroom logo: a mushroom house whose cap is a speech balloon holding a night sky">
+  <img src="docs/images/hushroom.png" width="200" height="200" alt="Hushroom logo: a glowing mushroom house with a keyhole door, its cap shaped like a speech balloon">
 </p>
 
 <h1 align="center">Hushroom</h1>

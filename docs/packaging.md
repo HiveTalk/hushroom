@@ -291,13 +291,14 @@ changes what it serves.
 
 ## The app icon
 
-`packaging/icon.svg` is Hushroom's icon: the mushroom in colour on a dark
-rounded tile. `packaging/icon-light.svg` is the same on a light tile, for
-light pages; no package uses it. The UI draws the one-colour mark,
-`ui/icons/logo.svg`, in the theme's own colours, and the tray icon is drawn
-from `ui/icons/logo-256.png`. The README's picture is
-`docs/images/hushroom.jpg`, the first artwork, which the one-colour mark was
-traced from; the two tiles are a later, cleaner drawing of the same mushroom.
+`packaging/icon.svg` is Hushroom's icon: a glowing mushroom house with a
+keyhole door, on a dark rounded tile. The artwork is a painted picture, not
+line art, so the file is the tile's shape round that picture at 1024 pixels.
+`packaging/icon-light.svg` is the same on a light tile, for light pages; no
+package uses it. The UI draws the one-colour mark, `ui/icons/logo.svg`, in
+the theme's own colours, and the tray icon is drawn from
+`ui/icons/logo-256.png`. The README's picture is `docs/images/hushroom.png`,
+which is `icon.svg` drawn at 400 pixels.
 
 On Linux the window's app ID is `org.hivetalk.Hushroom` (`src/icon.rs`).
 Wayland desktops show a window's icon only through the desktop entry of that
@@ -319,4 +320,4 @@ and links the icon into `hushroom.exe`, for Explorer and shortcuts; the window
 loads it from there for its title bar and the taskbar, each at the size
 Windows draws it. After changing `icon.svg`, run `scripts/make-windows-icon`
 (it needs ImageMagick) to draw `hushroom.ico` again, and `scripts/make-macos-icon` on a Mac for
-`packaging/macos/hushroom.icns`.
+`packaging/macos/hushroom.icns`; the README's picture is drawn by hand.
