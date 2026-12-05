@@ -81,13 +81,12 @@ pub const ITEM_PREFIX: &str = "s:";
 
 pub use hushroom_cordn::links::{InviteLinkStyle, restyle_group_link};
 
-/// Canonical Nostr `npub1` identity of Hushroom's author.
+/// Canonical Nostr `npub1` identity of Hushroom's author, the HiveTalk group.
 pub const HUSHROOM_AUTHOR_NPUB: &str =
-    "npub12zqf55l7l9vsg5f6ssx5pq4f9dzu6hcmnepkm8ftj25fecy379jqkq99h8";
+    "npub1z0lcg9p2v5nzg5fycxq0k56ze6snp42clmrafzqpn5w6u74v5x9q708ldk";
 
-/// Upstream Staircase repository URL on GitWorkshop (NIP-34).
-pub const STAIRCASE_GITWORKSHOP_URL: &str =
-    "https://gitworkshop.dev/npub1sht0nuy83g6gu0dae0nkmh5n2r68kyvvat6r3hrdc0y2c5y8latsk2jm0v/cordn.feeds.relay.tools/staircase";
+/// The Cordn protocol's upstream repository: its specification and reference client.
+pub const CORDN_REPOSITORY_URL: &str = "https://github.com/Cordn-msg/cordn";
 
 /// Queries Nostr discovery/profile relays for the Hushroom author's (`HUSHROOM_AUTHOR_NPUB`)
 /// `kind 0` metadata and downloads their avatar picture if available.

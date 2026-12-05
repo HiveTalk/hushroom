@@ -34,8 +34,9 @@
 | `crates/anthos-chess` | Interactive GPUI chess board, clocks, move list, and room activity UI |
 | `vendor/anthos/*` | Vendored `anthos-kit` GPUI component framework crates |
 
-Upstream UI foundation:
-- [`zed-industries/zed`](https://github.com/zed-industries/zed) (`gpui`, `gpui_platform`)
+Upstream:
+- [`Cordn-msg/cordn`](https://github.com/Cordn-msg/cordn): the Cordn protocol's specification and reference client
+- [`zed-industries/zed`](https://github.com/zed-industries/zed) (`gpui`, `gpui_platform`): the UI foundation
 
 ## Build from Source
 
@@ -103,4 +104,4 @@ cargo test --bin hushroom
 
 ## License
 
-Hushroom is free software licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). Evolved from Yapfast onto GPUI + `anthos-kit` and Cordn MLS.
+Hushroom is free software licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). It is a fork of [Umbra](https://github.com/mycelium-apps/umbra), maintained by [HiveTalk](https://github.com/HiveTalk); Umbra evolved from Yapfast onto GPUI + `anthos-kit` and Cordn MLS. The history of both is kept in this repository.

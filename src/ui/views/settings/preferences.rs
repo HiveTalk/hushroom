@@ -545,7 +545,7 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
     let check_auto = s.layout.check_for_updates;
 
     let author_npub = hushroom_core::cordn_chat::HUSHROOM_AUTHOR_NPUB;
-    let staircase_repo_url = hushroom_core::cordn_chat::STAIRCASE_GITWORKSHOP_URL;
+    let cordn_repo_url = hushroom_core::cordn_chat::CORDN_REPOSITORY_URL;
 
     let (session_author_name, session_author_avatar_url, session_author_about) = s
         .app
@@ -579,7 +579,7 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
         .author_display_name
         .clone()
         .or(session_author_name)
-        .unwrap_or_else(|| "Tekkadan".to_owned());
+        .unwrap_or_else(|| "HiveTalk".to_owned());
     let author_about = s.author_about.clone().or(session_author_about);
     let author_avatar_img = s.author_avatar.clone().or_else(|| {
         session_author_avatar_url
@@ -717,7 +717,7 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
                 .density(CardDensity::Compact)
                 .title("Lineage & Cordn Specification")
                 .description(
-                    "Hushroom is a fork of Yapfast which trails the upstream repository Staircase for the Cordn spec.",
+                    "Hushroom is a fork of Umbra, which grew out of Yapfast, and implements the Cordn protocol.",
                 )
                 .header_action(Badge::new("Cordn MLS · RFC 9420").variant(BadgeVariant::Success))
                 .child(
@@ -736,14 +736,14 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.text)
-                                .child("Upstream Staircase Repository (NIP-34 GitWorkshop)"),
+                                .child("Cordn Protocol Repository (specification and reference client)"),
                         )
                         .child(
                             div()
                                 .text_size(px(11.0))
                                 .text_color(p.link)
                                 .truncate()
-                                .child(staircase_repo_url),
+                                .child(cordn_repo_url),
                         ),
                 )
                 .footer(
@@ -752,21 +752,21 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
                         .items_center()
                         .gap_2()
                         .child(
-                            Button::new("about-open-staircase-repo", "Open Staircase Repository")
+                            Button::new("about-open-cordn-repo", "Open Cordn Repository")
                                 .size(ButtonSize::Sm)
                                 .variant(ButtonVariant::Default)
                                 .icon(Lucide::ExternalLink)
-                                .on_click(move |_, _, _| browser::open(staircase_repo_url)),
+                                .on_click(move |_, _, _| browser::open(cordn_repo_url)),
                         )
                         .child(
-                            Button::new("about-copy-staircase-repo", "Copy Repository URL")
+                            Button::new("about-copy-cordn-repo", "Copy Repository URL")
                                 .size(ButtonSize::Sm)
                                 .variant(ButtonVariant::Secondary)
                                 .icon(Lucide::Copy)
                                 .on_click(move |_, _, cx| {
                                     copy_with_toast(
                                         "repository link",
-                                        staircase_repo_url.to_owned(),
+                                        cordn_repo_url.to_owned(),
                                         cx,
                                     );
                                 }),
