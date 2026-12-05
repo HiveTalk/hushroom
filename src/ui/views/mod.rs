@@ -24,8 +24,8 @@ use kit::primitives::{ModalLayout, ModalPortal, Side, ensure_focus_keybindings};
 use kit::text::ensure_input_keybindings;
 use kit::ui::{Toaster, WorkspaceShell};
 use gpui::{
-    Context, Entity, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton, Render,
-    Window, div, prelude::*,
+    Context, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton,
+    Render, Window, div, prelude::*,
 };
 use hushroom_core::application::Action;
 
@@ -38,6 +38,11 @@ use crate::keybinds::{self, Key};
 /// telemetry status bar, and `Toaster`.
 pub struct HushroomRootView {
     pub store: Entity<HushroomStore>,
+    /// The window's own focus. A key press goes to the focused element and
+    /// up through what holds it, so with nothing focused the shortcuts below
+    /// (the quick switcher, the sidebar, zoom, Escape) would never be asked.
+    /// The root takes the focus whenever nothing else has it.
+    focus: FocusHandle,
 }
 
 impl HushroomRootView {
@@ -62,7 +67,14 @@ impl HushroomRootView {
             });
         })
         .detach();
-        Self { store }
+        // The field or button that had the focus went away, as the composer
+        // does when its conversation closes.
+        cx.on_focus_lost(window, |view, window, cx| window.focus(&view.focus, cx))
+            .detach();
+        Self {
+            store,
+            focus: cx.focus_handle(),
+        }
     }
 }
 
@@ -140,6 +152,12 @@ fn escape_reaches_conversation(store: &HushroomStore) -> bool {
 
 impl Render for HushroomRootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Nothing has the focus when the window opens, or once something
+        // gave it up.
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
+        let root_focus = self.focus.clone();
         self.store.read(cx).images.drain_dropped_images(window);
         let layout = self.store.read(cx).layout.clone();
         super::theme::apply_layout_globals(&layout, cx);
@@ -260,6 +278,7 @@ impl Render for HushroomRootView {
 
         let root_el = div()
             .id("hushroom-root")
+            .track_focus(&self.focus)
             .relative()
             .size_full()
             .overflow_hidden()
@@ -435,8 +454,10 @@ impl Render for HushroomRootView {
                 });
             })
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                // A click on nothing takes the focus off a field, and leaves
+                // it with the window so its shortcuts go on working.
                 if !window.default_prevented() {
-                    window.blur(cx);
+                    window.focus(&root_focus, cx);
                 }
             })
             .child(shell)
