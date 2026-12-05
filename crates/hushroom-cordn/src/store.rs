@@ -1771,6 +1771,7 @@ impl CordnStore {
                         .get("imageUrl")
                         .and_then(Value::as_str)
                         .map(str::to_string),
+                    trailing: Vec::new(),
                 })
             });
             self.save_group(&GroupRecord {
@@ -1906,6 +1907,7 @@ fn parse_metadata_json(s: &str) -> Option<GroupMetadata> {
             .get("imageUrl")
             .and_then(Value::as_str)
             .map(str::to_string),
+        trailing: Vec::new(),
     })
 }
 

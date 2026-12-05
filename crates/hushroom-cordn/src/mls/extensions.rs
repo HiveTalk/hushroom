@@ -193,6 +193,12 @@ pub struct GroupMetadata {
     pub icon: Option<String>,
     #[serde(rename = "imageUrl", default)]
     pub image_url: Option<String>,
+    /// The fields after `image_url`, as they came: `coordinator_routing`,
+    /// which current Cordn clients always write, and any a later version
+    /// adds (Cordn spec/01 section 4). They are not read here, and an edit
+    /// writes them back as they were.
+    #[serde(skip)]
+    pub trailing: Vec<u8>,
 }
 
 impl GroupMetadata {
@@ -239,6 +245,7 @@ impl GroupMetadata {
         push_field(&mut out, &admin_bytes)?;
         push_field(&mut out, self.icon.as_deref().map(str::trim).unwrap_or("").as_bytes())?;
         push_field(&mut out, self.image_url.as_deref().map(str::trim).unwrap_or("").as_bytes())?;
+        out.extend_from_slice(&self.trailing);
         Ok(out)
     }
 
@@ -276,8 +283,11 @@ impl GroupMetadata {
         let admin_bytes = read_field(&mut at)?;
         let icon = read_str(&mut at)?;
         let image_url = read_str(&mut at)?;
-        if at != bytes.len() {
-            return Err("Invalid Cordn metadata: trailing bytes".into());
+        // Later fields are appended and kept unread. The first of them must
+        // still be a whole field, as the reference decoder requires.
+        let trailing = bytes[at..].to_vec();
+        if !trailing.is_empty() {
+            read_field(&mut at)?;
         }
         if !admin_bytes.len().is_multiple_of(32) {
             return Err("Invalid Cordn metadata: admin pubkeys not 32-byte multiples".into());
@@ -295,6 +305,7 @@ impl GroupMetadata {
             admin_pubkeys,
             icon: (!icon.is_empty()).then_some(icon),
             image_url: (!image_url.is_empty()).then_some(image_url),
+            trailing,
         })
     }
 

@@ -787,11 +787,32 @@ impl CordnGroup {
     }
 
     pub fn metadata(&self) -> Option<GroupMetadata> {
+        self.read_metadata().and_then(Result::ok)
+    }
+
+    /// The group's metadata extension: `None` when the group has none, and
+    /// an error when it has one this build cannot read.
+    pub fn read_metadata(&self) -> Option<Result<GroupMetadata, String>> {
         self.inner
             .extensions()
             .iter()
             .find(|e| e.extension_type == GROUP_METADATA_EXTENSION_TYPE)
-            .and_then(|e| GroupMetadata::decode(&e.extension_data).ok())
+            .map(|e| GroupMetadata::decode(&e.extension_data))
+    }
+
+    /// The metadata an edit of the group's name or description starts from.
+    /// A group without the extension is one whose members are all equal
+    /// (Cordn spec/01), and stays so. One whose extension cannot be read is
+    /// not edited at all: writing a fresh one in its place would drop its
+    /// admins and everything else it holds.
+    pub fn editable_metadata(&self) -> Result<GroupMetadata, GroupError> {
+        match self.read_metadata() {
+            Some(Ok(metadata)) => Ok(metadata),
+            Some(Err(reason)) => Err(GroupError::Invalid(format!(
+                "this group's settings cannot be read by this version, so they are left as they are ({reason})"
+            ))),
+            None => Ok(GroupMetadata::default()),
+        }
     }
 
     pub fn is_admin(&self, pk_hex: &str) -> bool {

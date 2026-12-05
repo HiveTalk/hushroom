@@ -47,6 +47,7 @@ impl AccountRuntime {
             admin_pubkeys: admins,
             icon,
             image_url: None,
+            trailing: Vec::new(),
         };
         let group = CordnGroup::create(&gid, &own_pk, Some(&meta))
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
@@ -319,13 +320,16 @@ impl AccountRuntime {
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
         let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        let mut meta = group.metadata().unwrap_or_else(|| GroupMetadata {
-            name: String::new(),
-            description: None,
-            admin_pubkeys: vec![self.signer.pubkey_hex().to_string()],
-            icon: None,
-            image_url: None,
-        });
+        // The other members refuse a change of settings from anyone but an
+        // admin, and this client would go on alone with it.
+        if !group.is_admin(self.signer.pubkey_hex()) {
+            return Err(RuntimeError::Invalid(
+                "Only group admins can change group settings".into(),
+            ));
+        }
+        let mut meta = group
+            .editable_metadata()
+            .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
         if let Some(n) = name {
             meta.name = n.trim().to_string();
         }
