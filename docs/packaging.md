@@ -296,7 +296,8 @@ rounded tile. `packaging/icon-light.svg` is the same on a light tile, for
 light pages; no package uses it. The UI draws the one-colour mark,
 `ui/icons/logo.svg`, in the theme's own colours, and the tray icon is drawn
 from `ui/icons/logo-256.png`. The README's picture is
-`docs/images/hushroom.jpg`, the artwork the icons were traced from.
+`docs/images/hushroom.jpg`, the first artwork, which the one-colour mark was
+traced from; the two tiles are a later, cleaner drawing of the same mushroom.
 
 On Linux the window's app ID is `org.hivetalk.Hushroom` (`src/icon.rs`).
 Wayland desktops show a window's icon only through the desktop entry of that
@@ -317,5 +318,5 @@ or the Windows SDK's `rc.exe` where there is none,
 and links the icon into `hushroom.exe`, for Explorer and shortcuts; the window
 loads it from there for its title bar and the taskbar, each at the size
 Windows draws it. After changing `icon.svg`, run `scripts/make-windows-icon`
-to draw `hushroom.ico` again, and `scripts/make-macos-icon` on a Mac for
+(it needs ImageMagick) to draw `hushroom.ico` again, and `scripts/make-macos-icon` on a Mac for
 `packaging/macos/hushroom.icns`.
