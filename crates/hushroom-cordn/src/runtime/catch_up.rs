@@ -56,24 +56,27 @@ impl AccountRuntime {
             return Ok(0);
         }
         let api = self.session(&record.coordinator_pubkey).await?;
-        let out = match api
-            .msg_fetch_many(vec![GroupCursor {
-                gid: gid.to_string(),
-                after: (record.fetch_cursor > 0).then_some(record.fetch_cursor),
-            }])
-            .await
-        {
-            Ok(out) => {
-                self.record_coordinator_result(&record.coordinator_pubkey, Ok(()));
-                out
+        let mut pages = api.msg_fetch_pages(vec![GroupCursor {
+            gid: gid.to_string(),
+            after: (record.fetch_cursor > 0).then_some(record.fetch_cursor),
+        }]);
+        // Each page is taken in before the next is asked for: a long backlog
+        // is not held whole, and a page that fails costs only what follows it.
+        let mut added = 0;
+        loop {
+            match pages.next_page().await {
+                Ok(Some(messages)) => {
+                    self.record_coordinator_result(&record.coordinator_pubkey, Ok(()));
+                    added += self.ingest_messages_locked(gid, &messages)?;
+                }
+                Ok(None) => return Ok(added),
+                Err(e) => {
+                    let msg = e.to_string();
+                    self.record_coordinator_result(&record.coordinator_pubkey, Err(&msg));
+                    return Err(RuntimeError::Coordinator(msg));
+                }
             }
-            Err(e) => {
-                let msg = e.to_string();
-                self.record_coordinator_result(&record.coordinator_pubkey, Err(&msg));
-                return Err(RuntimeError::Coordinator(msg));
-            }
-        };
-        self.ingest_messages_locked(gid, &out.messages)
+        }
     }
 
     pub async fn catch_up_coordinator(&self, coordinator_pubkey: &str) -> Result<usize, RuntimeError> {
@@ -94,30 +97,42 @@ impl AccountRuntime {
                 after: (g.fetch_cursor > 0).then_some(g.fetch_cursor),
             })
             .collect();
-        let out = match api.msg_fetch_many(cursors).await {
-            Ok(out) => {
-                self.record_coordinator_result(&coord, Ok(()));
-                out
-            }
-            Err(e) => {
-                let msg = e.to_string();
-                self.record_coordinator_result(&coord, Err(&msg));
-                return Err(RuntimeError::Coordinator(msg));
-            }
-        };
-        let mut per_group: HashMap<String, Vec<GroupMessageRecord>> = HashMap::new();
-        for m in out.messages {
-            per_group.entry(m.gid.clone()).or_default().push(m);
-        }
+        let mut pages = api.msg_fetch_pages(cursors);
         let mut total_added = 0;
-        for (gid, msgs) in per_group {
-            let lock = self.group_lock(&gid).await;
-            let _guard = lock.lock().await;
-            if let Ok(added) = self.ingest_messages_locked(&gid, &msgs) {
-                total_added += added;
+        // A group whose page could not be taken in is left where it stood:
+        // taking in its later pages would move it past what it missed.
+        let mut stopped: HashSet<String> = HashSet::new();
+        loop {
+            let messages = match pages.next_page().await {
+                Ok(Some(messages)) => {
+                    self.record_coordinator_result(&coord, Ok(()));
+                    messages
+                }
+                Ok(None) => return Ok(total_added),
+                Err(e) => {
+                    let msg = e.to_string();
+                    self.record_coordinator_result(&coord, Err(&msg));
+                    return Err(RuntimeError::Coordinator(msg));
+                }
+            };
+            let mut per_group: HashMap<String, Vec<GroupMessageRecord>> = HashMap::new();
+            for m in messages {
+                per_group.entry(m.gid.clone()).or_default().push(m);
+            }
+            for (gid, msgs) in per_group {
+                if stopped.contains(&gid) {
+                    continue;
+                }
+                let lock = self.group_lock(&gid).await;
+                let _guard = lock.lock().await;
+                match self.ingest_messages_locked(&gid, &msgs) {
+                    Ok(added) => total_added += added,
+                    Err(_) => {
+                        stopped.insert(gid);
+                    }
+                }
             }
         }
-        Ok(total_added)
     }
 
     pub async fn catch_up_all_groups(&self) -> Result<usize, RuntimeError> {

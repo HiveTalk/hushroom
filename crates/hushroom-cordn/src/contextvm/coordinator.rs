@@ -7,6 +7,115 @@ use crate::nostr::event::NostrEvent;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use serde_json::{json, Value};
+use std::collections::HashSet;
+
+/// How many records one page asks for. A coordinator may give fewer, and
+/// one from before bounded pages ignores the number and sends everything.
+pub const PAGE_LIMIT: usize = 500;
+/// The most acknowledgements one request carries; the reference coordinator
+/// refuses a request with more.
+pub const ACKS_PER_REQUEST: usize = 500;
+
+/// One bounded read, followed a page at a time (spec/00 section 5.1).
+///
+/// The coordinator answers a page with `next`, the whole request for the
+/// page after it. That request is sent back as it came: it holds the upper
+/// bound taken when the read began, which nothing here could rebuild.
+struct Pages {
+    client: ContextVmClient,
+    tool: &'static str,
+    next: Option<Value>,
+    asked: HashSet<String>,
+}
+
+impl Pages {
+    fn new(client: &ContextVmClient, tool: &'static str, mut first: Value) -> Self {
+        first["limit"] = json!(PAGE_LIMIT);
+        Self {
+            client: client.clone(),
+            tool,
+            next: Some(first),
+            asked: HashSet::new(),
+        }
+    }
+
+    /// The next page, or `None` once the last answer named no continuation.
+    async fn page<O: serde::de::DeserializeOwned>(&mut self) -> Result<Option<O>, ContextVmError> {
+        let Some(request) = self.next.take() else {
+            return Ok(None);
+        };
+        let tool = self.tool;
+        if !self.asked.insert(request.to_string()) {
+            return Err(ContextVmError::Protocol(format!(
+                "coordinator returned a repeating {tool} continuation"
+            )));
+        }
+        let opts = CallOptions::from_config(&ContextVmClient_default_cfg(true), true);
+        let raw = self.client.call(tool, request, Some(opts)).await?;
+        self.next = raw.get("next").filter(|next| !next.is_null()).cloned();
+        serde_json::from_value(raw)
+            .map(Some)
+            .map_err(|e| ContextVmError::Protocol(format!("decode {tool}: {e}")))
+    }
+
+    /// Every page's records, in the order the coordinator gave them.
+    async fn all<O, T>(mut self, records: impl Fn(O) -> Vec<T>) -> Result<Vec<T>, ContextVmError>
+    where
+        O: serde::de::DeserializeOwned,
+    {
+        let mut all = Vec::new();
+        while let Some(page) = self.page::<O>().await? {
+            all.extend(records(page));
+        }
+        Ok(all)
+    }
+}
+
+/// A group-message read in progress. Each page can be taken in before the
+/// next is asked for, so a long backlog is neither held in memory at once
+/// nor lost whole when a later page fails.
+pub struct MessagePages(Pages);
+
+impl MessagePages {
+    /// The next page of messages, or `None` when the read is complete.
+    pub async fn next_page(&mut self) -> Result<Option<Vec<GroupMessageRecord>>, ContextVmError> {
+        Ok(self
+            .0
+            .page::<MsgFetchManyOutput>()
+            .await?
+            .map(|page| page.messages))
+    }
+}
+
+/// Sends acknowledgements that will not fit one request ahead of the read.
+///
+/// Each part rides a read of one record, which is thrown away: it was not
+/// acknowledged, so the read that follows returns it again. What is left
+/// to send with that read is returned.
+async fn send_leading_acks<A: serde::Serialize>(
+    client: &ContextVmClient,
+    tool: &'static str,
+    request: &Value,
+    mut consumed: Vec<A>,
+) -> Result<Vec<A>, ContextVmError> {
+    while consumed.len() > ACKS_PER_REQUEST {
+        let rest = consumed.split_off(ACKS_PER_REQUEST);
+        let mut part = request.clone();
+        part["consumed"] = serde_json::to_value(&consumed)
+            .map_err(|e| ContextVmError::Protocol(format!("serialize {tool}: {e}")))?;
+        part["limit"] = json!(1);
+        let opts = CallOptions::from_config(&ContextVmClient_default_cfg(true), true);
+        client.call(tool, part, Some(opts)).await?;
+        consumed = rest;
+    }
+    Ok(consumed)
+}
+
+/// `input` as the JSON a request starts from.
+fn request_of<I: serde::Serialize>(tool: &str, input: &I) -> Result<Value, ContextVmError> {
+    serde_json::to_value(input)
+        .map_err(|e| ContextVmError::Protocol(format!("serialize {tool}: {e}")))
+}
 
 #[derive(Clone)]
 pub struct CordnCoordinatorApi {
@@ -50,8 +159,16 @@ impl CordnCoordinatorApi {
         .await
     }
 
+    /// Every key package the coordinator lists, read in pages.
+    ///
+    /// This asks for all identities and never names one with `search`: the
+    /// call goes out under the key that reads groups, and naming our own
+    /// identity there would tie the two together.
     pub async fn kp_list(&self) -> Result<KpListOutput, ContextVmError> {
-        Self::call_typed(&self.ephemeral, tools::KP_LIST, &json!({}), true).await
+        let key_packages = Pages::new(&self.ephemeral, tools::KP_LIST, json!({}))
+            .all(|page: KpListOutput| page.key_packages)
+            .await?;
+        Ok(KpListOutput { key_packages })
     }
 
     pub async fn kp_take(&self, id: &str) -> Result<KpTakeOutput, ContextVmError> {
@@ -99,13 +216,13 @@ impl CordnCoordinatorApi {
         &self,
         consumed: Vec<ConsumedWelcome>,
     ) -> Result<WelcomeTakeOutput, ContextVmError> {
-        Self::call_typed(
-            &self.stable,
-            tools::WELCOME_TAKE,
-            &WelcomeTakeInput { consumed },
-            true,
-        )
-        .await
+        let tool = tools::WELCOME_TAKE;
+        let consumed = send_leading_acks(&self.stable, tool, &json!({}), consumed).await?;
+        let first = request_of(tool, &WelcomeTakeInput { consumed })?;
+        let welcomes = Pages::new(&self.stable, tool, first)
+            .all(|page: WelcomeTakeOutput| page.welcomes)
+            .await?;
+        Ok(WelcomeTakeOutput { welcomes })
     }
 
     pub async fn join_request_store(
@@ -130,14 +247,15 @@ impl CordnCoordinatorApi {
         groups: Vec<String>,
         consumed: Vec<ConsumedJoinRequest>,
     ) -> Result<JoinRequestTakeManyOutput, ContextVmError> {
-        let g = groups.into_iter().map(|gid| GroupIdRef { gid }).collect();
-        Self::call_typed(
-            &self.ephemeral,
-            tools::JOIN_REQUEST_TAKE_MANY,
-            &JoinRequestTakeManyInput { groups: g, consumed },
-            true,
-        )
-        .await
+        let tool = tools::JOIN_REQUEST_TAKE_MANY;
+        let groups: Vec<GroupIdRef> = groups.into_iter().map(|gid| GroupIdRef { gid }).collect();
+        let consumed =
+            send_leading_acks(&self.ephemeral, tool, &json!({ "groups": groups }), consumed).await?;
+        let first = request_of(tool, &JoinRequestTakeManyInput { groups, consumed })?;
+        let requests = Pages::new(&self.ephemeral, tool, first)
+            .all(|page: JoinRequestTakeManyOutput| page.requests)
+            .await?;
+        Ok(JoinRequestTakeManyOutput { requests })
     }
 
     pub async fn msg_post(&self, gid: &str, msg_64: &str) -> Result<MsgPostOutput, ContextVmError> {
@@ -154,17 +272,27 @@ impl CordnCoordinatorApi {
         .await
     }
 
+    /// Starts reading what the groups hold after their cursors, a page at
+    /// a time. Nothing is asked of the coordinator until the first page is.
+    pub fn msg_fetch_pages(&self, groups: Vec<GroupCursor>) -> MessagePages {
+        MessagePages(Pages::new(
+            &self.ephemeral,
+            tools::MSG_FETCH_MANY,
+            json!({ "groups": groups }),
+        ))
+    }
+
+    /// Everything the groups hold after their cursors, all pages together.
     pub async fn msg_fetch_many(
         &self,
         groups: Vec<GroupCursor>,
     ) -> Result<MsgFetchManyOutput, ContextVmError> {
-        Self::call_typed(
-            &self.ephemeral,
-            tools::MSG_FETCH_MANY,
-            &MsgFetchManyInput { groups },
-            true,
-        )
-        .await
+        let mut pages = self.msg_fetch_pages(groups);
+        let mut messages = Vec::new();
+        while let Some(page) = pages.next_page().await? {
+            messages.extend(page);
+        }
+        Ok(MsgFetchManyOutput { messages })
     }
 
     pub async fn msg_sub_many(&self, groups: Vec<GroupCursor>) -> Result<StreamHandle, ContextVmError> {
@@ -327,5 +455,188 @@ mod tests {
         let pkg = taken.key_package.unwrap();
         let refused = verify_taken_key_package(&pkg, mallory.public_key_hex()).unwrap_err();
         assert!(refused.contains("malformed key package"), "{refused}");
+    }
+
+    use crate::contextvm::client::test_support::{JoinRecordStored, WelcomeRecordStored};
+    use std::sync::atomic::Ordering;
+
+    /// A fake coordinator that gives at most `page` records a page, and an
+    /// API on it for a new identity.
+    fn paging(page: u64) -> (Arc<FakeCordnServer>, Arc<NostrKeys>, CordnCoordinatorApi) {
+        let relay = Arc::new(InMemoryRelay::new());
+        let coordinator = FakeCordnServer::start(relay.clone());
+        coordinator.page_cap.store(page, Ordering::Relaxed);
+        let keys = Arc::new(NostrKeys::generate());
+        let api = api_for(keys.clone(), &coordinator, &relay);
+        (coordinator, keys, api)
+    }
+
+    fn cursors_of(messages: &[GroupMessageRecord]) -> Vec<(String, i64)> {
+        messages.iter().map(|m| (m.gid.clone(), m.cursor)).collect()
+    }
+
+    #[tokio::test]
+    async fn a_backlog_is_read_in_pages_with_the_coordinators_own_continuation() {
+        let (coordinator, _, api) = paging(3);
+        for _ in 0..5 {
+            api.msg_post("a", "AA==").await.unwrap();
+        }
+        for _ in 0..2 {
+            api.msg_post("b", "AA==").await.unwrap();
+        }
+        let groups = || {
+            vec![
+                GroupCursor { gid: "a".into(), after: Some(1) },
+                GroupCursor { gid: "b".into(), after: None },
+            ]
+        };
+
+        let mut pages = api.msg_fetch_pages(groups());
+        let first = pages.next_page().await.unwrap().unwrap();
+        assert_eq!(cursors_of(&first).len(), 3);
+        // Posted after the read began: it belongs to the next read, not to
+        // this one's later pages.
+        api.msg_post("b", "AA==").await.unwrap();
+        let mut rest = Vec::new();
+        while let Some(page) = pages.next_page().await.unwrap() {
+            rest.extend(page);
+        }
+        let all: Vec<(String, i64)> = cursors_of(&first).into_iter().chain(cursors_of(&rest)).collect();
+        let expected: Vec<(String, i64)> = [("a", 2), ("a", 3), ("a", 4), ("a", 5), ("b", 1), ("b", 2)]
+            .into_iter()
+            .map(|(gid, cursor)| (gid.to_string(), cursor))
+            .collect();
+        assert_eq!(all, expected);
+
+        let calls = coordinator.calls_to(tools::MSG_FETCH_MANY).await;
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[0],
+            json!({ "groups": [{ "gid": "a", "after": 1 }, { "gid": "b" }], "limit": PAGE_LIMIT })
+        );
+        // The second request is the coordinator's `next`, bounds and all.
+        assert_eq!(
+            calls[1],
+            json!({
+                "groups": [{ "gid": "a", "after": 4, "before": 6 }, { "gid": "b", "before": 3 }],
+                "limit": PAGE_LIMIT
+            })
+        );
+
+        // All pages together, for callers that want the whole answer.
+        let whole = api.msg_fetch_many(groups()).await.unwrap();
+        assert_eq!(whole.messages.len(), 7);
+    }
+
+    #[tokio::test]
+    async fn a_coordinator_without_pages_answers_once_with_everything() {
+        let (coordinator, _, api) = paging(0);
+        for _ in 0..4 {
+            api.msg_post("a", "AA==").await.unwrap();
+        }
+        let whole = api
+            .msg_fetch_many(vec![GroupCursor { gid: "a".into(), after: None }])
+            .await
+            .unwrap();
+        assert_eq!(whole.messages.len(), 4);
+        assert_eq!(coordinator.calls_to(tools::MSG_FETCH_MANY).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_continuation_that_repeats_is_refused() {
+        let (coordinator, _, api) = paging(2);
+        coordinator.repeat_pages.store(true, Ordering::Relaxed);
+        api.msg_post("a", "AA==").await.unwrap();
+        let refused = api
+            .msg_fetch_many(vec![GroupCursor { gid: "a".into(), after: None }])
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains("repeating msg_fetch_many continuation"), "{refused}");
+        assert_eq!(coordinator.calls_to(tools::MSG_FETCH_MANY).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn welcomes_and_join_requests_are_read_to_the_last_page() {
+        let (coordinator, keys, api) = paging(2);
+        for n in 0..5 {
+            coordinator.welcomes.lock().await.push(WelcomeRecordStored {
+                target_pk: keys.public_key_hex().to_string(),
+                kp_ref: format!("ref-{n}"),
+                welcome_64: "AA==".into(),
+                at: n,
+                after: None,
+            });
+        }
+        let welcomes = api.welcome_take(vec![]).await.unwrap().welcomes;
+        let refs: Vec<&str> = welcomes.iter().map(|w| w.kp_ref.as_str()).collect();
+        assert_eq!(refs, ["ref-0", "ref-1", "ref-2", "ref-3", "ref-4"]);
+        assert_eq!(coordinator.calls_to(tools::WELCOME_TAKE).await.len(), 3);
+
+        for (gid, pk) in [("a", "p1"), ("b", "p2"), ("a", "p3"), ("a", "p4"), ("b", "p5")] {
+            coordinator.joins.lock().await.push(JoinRecordStored {
+                gid: gid.into(),
+                pk: pk.into(),
+                kp_ref: String::new(),
+                at: 1,
+            });
+        }
+        let requests = api
+            .join_request_take_many(vec!["a".into(), "b".into()], vec![])
+            .await
+            .unwrap()
+            .requests;
+        let who: Vec<&str> = requests.iter().map(|r| r.pk.as_str()).collect();
+        assert_eq!(who, ["p1", "p3", "p4", "p2", "p5"]);
+        let calls = coordinator.calls_to(tools::JOIN_REQUEST_TAKE_MANY).await;
+        assert_eq!(calls.len(), 3);
+        // Each group keeps its own place: "b" was not reached by page one.
+        assert_eq!(
+            calls[1]["groups"],
+            json!([{ "gid": "a", "cursor": "at:2" }, { "gid": "b", "cursor": "at:0" }])
+        );
+    }
+
+    #[tokio::test]
+    async fn more_acknowledgements_than_one_request_takes_go_in_parts() {
+        let (coordinator, keys, api) = paging(500);
+        coordinator.welcomes.lock().await.push(WelcomeRecordStored {
+            target_pk: keys.public_key_hex().to_string(),
+            kp_ref: "kept".into(),
+            welcome_64: "AA==".into(),
+            at: 7,
+            after: None,
+        });
+        let consumed: Vec<ConsumedWelcome> = (0..1203)
+            .map(|n| ConsumedWelcome { kp_ref: format!("old-{n}"), at: n })
+            .collect();
+        // The one welcome not acknowledged is still returned, once, though
+        // the two leading requests each read and dropped it.
+        let welcomes = api.welcome_take(consumed).await.unwrap().welcomes;
+        assert_eq!(welcomes.len(), 1);
+        assert_eq!(welcomes[0].kp_ref, "kept");
+
+        let calls = coordinator.calls_to(tools::WELCOME_TAKE).await;
+        let shape: Vec<(usize, u64)> = calls
+            .iter()
+            .map(|call| {
+                (
+                    call["consumed"].as_array().map_or(0, Vec::len),
+                    call["limit"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(shape, [(500, 1), (500, 1), (203, PAGE_LIMIT as u64)]);
+        assert_eq!(calls[1]["consumed"][0]["kp_ref"], "old-500");
+
+        // Join requests the same way, each part naming the groups.
+        let consumed: Vec<ConsumedJoinRequest> = (0..501)
+            .map(|n| ConsumedJoinRequest { gid: "a".into(), pk: format!("p{n}"), at: n })
+            .collect();
+        api.join_request_take_many(vec!["a".into()], consumed).await.unwrap();
+        let calls = coordinator.calls_to(tools::JOIN_REQUEST_TAKE_MANY).await;
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0]["groups"], json!([{ "gid": "a" }]));
+        assert_eq!(calls[0]["consumed"].as_array().unwrap().len(), 500);
+        assert_eq!(calls[1]["consumed"].as_array().unwrap().len(), 1);
     }
 }

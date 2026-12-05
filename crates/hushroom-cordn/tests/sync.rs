@@ -193,3 +193,29 @@ async fn what_cannot_be_read_is_said_once_and_reading_goes_on() {
     alice.catch_up_group(gid).await.unwrap();
     assert_eq!(notices(alice, gid), 2);
 }
+
+#[tokio::test]
+async fn a_long_backlog_comes_in_pages_and_keeps_what_arrived() {
+    use std::sync::atomic::Ordering;
+    let pair = pair().await;
+    let Pair { alice, bob, gid, coordinator, .. } = &pair;
+    let sent: Vec<String> = (1..=5).map(|n| format!("message {n}")).collect();
+    for text in &sent {
+        alice.send_text(gid, text, None).await.unwrap();
+    }
+    coordinator.page_cap.store(2, Ordering::Relaxed);
+
+    // The coordinator breaks after its first page. The page that arrived
+    // is kept, and the read is given up, not repeated without end.
+    coordinator.repeat_pages.store(true, Ordering::Relaxed);
+    bob.catch_up_group(gid).await.unwrap_err();
+    assert_eq!(texts(bob, gid), sent[..2]);
+
+    // Mended, the next read goes on from there to the end.
+    coordinator.repeat_pages.store(false, Ordering::Relaxed);
+    let coordinator_pk = coordinator.keys.public_key_hex().to_string();
+    bob.catch_up_coordinator(&coordinator_pk).await.unwrap();
+    assert_eq!(texts(bob, gid), sent);
+    let fetches = coordinator.calls_to("msg_fetch_many").await;
+    assert!(fetches.iter().all(|call| call["limit"] == 500), "every read is bounded");
+}

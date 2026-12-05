@@ -928,6 +928,8 @@ fn parse_rpc_body(body: &Value) -> Result<Value, ContextVmError> {
 pub mod test_support {
     use super::*;
     use crate::contextvm::cep22::StrictOversizedReceiver;
+    use crate::contextvm::contracts::tools;
+    use std::sync::atomic::AtomicBool;
     use tokio::sync::broadcast;
 
     /// In-memory pub/sub relay matching `FakeRelay.kt` semantics for tests.
@@ -998,6 +1000,16 @@ pub mod test_support {
         }
     }
 
+    /// The position a fake coordinator's cursor (`at:<n>`) stands for; the
+    /// start when there is none.
+    fn position_of(cursor: Option<&Value>) -> usize {
+        cursor
+            .and_then(Value::as_str)
+            .and_then(|cursor| cursor.strip_prefix("at:"))
+            .and_then(|position| position.parse().ok())
+            .unwrap_or(0)
+    }
+
     /// Minimal in-memory Cordn + built-in tool test coordinator for ContextVM & E2E suites.
     pub struct FakeCordnServer {
         pub keys: Arc<NostrKeys>,
@@ -1008,6 +1020,17 @@ pub mod test_support {
         pub stream_subscribers: Mutex<Vec<(HashSet<String>, mpsc::UnboundedSender<MsgRecordStored>)>>,
         pub seen_rpc_ids: Mutex<Vec<String>>,
         pub flaky_calls: AtomicU64,
+        /// The most records one page holds, as the reference coordinator's
+        /// 500. At 0 this is a coordinator from before bounded pages: it
+        /// ignores `limit` and answers with everything at once.
+        pub page_cap: AtomicU64,
+        /// The most acknowledgements one request may carry.
+        pub max_acks: AtomicU64,
+        /// Makes every page name its own request as the one to follow, as a
+        /// broken coordinator might.
+        pub repeat_pages: AtomicBool,
+        /// Every tool call received, with its arguments, in order.
+        pub calls: Mutex<Vec<(String, Value)>>,
     }
 
     #[derive(Clone)]
@@ -1064,6 +1087,10 @@ pub mod test_support {
                 stream_subscribers: Mutex::new(Vec::new()),
                 seen_rpc_ids: Mutex::new(Vec::new()),
                 flaky_calls: AtomicU64::new(0),
+                page_cap: AtomicU64::new(500),
+                max_acks: AtomicU64::new(500),
+                repeat_pages: AtomicBool::new(false),
+                calls: Mutex::new(Vec::new()),
             });
             let srv = server.clone();
             let mut rx = relay.subscribe_all();
@@ -1109,6 +1136,70 @@ pub mod test_support {
                 }
             });
             server
+        }
+
+        /// The calls made to `tool` so far, each with its arguments.
+        pub async fn calls_to(&self, tool: &str) -> Vec<Value> {
+            self.calls
+                .lock()
+                .await
+                .iter()
+                .filter(|(name, _)| name == tool)
+                .map(|(_, args)| args.clone())
+                .collect()
+        }
+
+        /// How many records a request's page holds: its `limit` under this
+        /// coordinator's cap, or `None` for a read with no bound.
+        fn page_size(&self, args: &Value) -> Option<usize> {
+            let cap = self.page_cap.load(Ordering::Relaxed) as usize;
+            let limit = args.get("limit").and_then(Value::as_u64)? as usize;
+            (cap > 0).then(|| limit.clamp(1, cap))
+        }
+
+        /// Why a paged request is refused, if it is: the rules of spec/00
+        /// section 5.1 a client can break.
+        fn refusal(&self, args: &Value) -> Option<&'static str> {
+            let consumed = args.get("consumed").and_then(Value::as_array);
+            if consumed.is_some_and(|acks| acks.len() as u64 > self.max_acks.load(Ordering::Relaxed)) {
+                return Some("Too many acks in one request");
+            }
+            if self.page_cap.load(Ordering::Relaxed) == 0 {
+                return None;
+            }
+            let groups = args.get("groups").and_then(Value::as_array);
+            let continued = args.get("cursor").is_some()
+                || groups.is_some_and(|groups| {
+                    groups
+                        .iter()
+                        .any(|g| g.get("cursor").is_some() || g.get("before").is_some())
+                });
+            if continued && args.get("limit").is_none() {
+                return Some("cursor requires limit");
+            }
+            if continued && consumed.is_some() {
+                return Some("consumed requires the first page");
+            }
+            None
+        }
+
+        /// One page of a list read in insertion order, and the request for
+        /// the page after it. The cursor here is a plain position, which is
+        /// enough for a list no test changes between pages.
+        fn list_page(items: Vec<Value>, args: &Value, size: Option<usize>) -> (Vec<Value>, Option<Value>) {
+            let Some(size) = size else {
+                return (items, None);
+            };
+            let from = position_of(args.get("cursor")).min(items.len());
+            let to = (from + size).min(items.len());
+            let next = (to < items.len()).then(|| {
+                let mut next = json!({ "cursor": format!("at:{to}"), "limit": args["limit"] });
+                if let Some(search) = args.get("search") {
+                    next["search"] = search.clone();
+                }
+                next
+            });
+            (items[from..to].to_vec(), next)
         }
 
         async fn send_reply(
@@ -1171,6 +1262,7 @@ pub mod test_support {
             let params = &body["params"];
             let tool = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = &params["arguments"];
+            self.calls.lock().await.push((tool.to_string(), args.clone()));
             let token = params["_meta"]
                 .get("progressToken")
                 .and_then(Value::as_str)
@@ -1191,7 +1283,32 @@ pub mod test_support {
                 })
             };
 
+            // A page's answer: its records and, when more are left, the
+            // request that reads on.
+            let repeat = self.repeat_pages.load(Ordering::Relaxed) && args.get("limit").is_some();
+            let paged = |mut records: Value, next: Option<Value>| {
+                let next = if repeat {
+                    let mut again = args.clone();
+                    if let Some(again) = again.as_object_mut() {
+                        again.remove("consumed");
+                    }
+                    Some(again)
+                } else {
+                    next
+                };
+                if let Some(next) = next {
+                    records["next"] = next;
+                }
+                ok(records)
+            };
+            let size = self.page_size(args);
+
             let resp = match tool {
+                tools::KP_LIST | tools::WELCOME_TAKE | tools::JOIN_REQUEST_TAKE_MANY | tools::MSG_FETCH_MANY
+                    if self.refusal(args).is_some() =>
+                {
+                    tool_err(self.refusal(args).unwrap_or_default())
+                }
                 "echo" => ok(args.clone()),
                 "big" => ok(json!({ "blob": "x".repeat(120_000) })),
                 "err" => tool_err("err: boom"),
@@ -1265,7 +1382,8 @@ pub mod test_support {
                             })
                         })
                         .collect();
-                    ok(json!({ "keyPackages": items }))
+                    let (items, next) = Self::list_page(items, args, size);
+                    paged(json!({ "keyPackages": items }), next)
                 }
                 crate::contextvm::contracts::tools::KP_TAKE => {
                     let id_arg = args["id"].as_str().unwrap_or("");
@@ -1359,7 +1477,8 @@ pub mod test_support {
                             obj
                         })
                         .collect();
-                    ok(json!({ "welcomes": mine }))
+                    let (mine, next) = Self::list_page(mine, args, size);
+                    paged(json!({ "welcomes": mine }), next)
                 }
                 crate::contextvm::contracts::tools::JOIN_REQUEST_STORE => {
                     let gid = args["gid"].as_str().unwrap_or("").to_string();
@@ -1401,16 +1520,27 @@ pub mod test_support {
                             js.retain(|j| !(j.gid == gid && j.pk == pk && j.at == at));
                         }
                     }
-                    let gids: HashSet<String> = args["groups"]
-                        .as_array()
-                        .map(|a| a.iter().filter_map(|g| g["gid"].as_str().map(str::to_string)).collect())
-                        .unwrap_or_default();
-                    let items: Vec<Value> = js
-                        .iter()
-                        .filter(|j| gids.contains(&j.gid))
-                        .map(|j| json!({ "gid": j.gid, "pk": j.pk, "kp_ref": j.kp_ref, "at": j.at }))
-                        .collect();
-                    ok(json!({ "requests": items }))
+                    // In the order the groups were asked for, each group
+                    // with a position of its own.
+                    let mut items = Vec::new();
+                    let mut unfinished = Vec::new();
+                    for g in args["groups"].as_array().into_iter().flatten() {
+                        let gid = g["gid"].as_str().unwrap_or("");
+                        let of_group: Vec<&JoinRecordStored> =
+                            js.iter().filter(|j| j.gid == gid).collect();
+                        let from = position_of(g.get("cursor")).min(of_group.len());
+                        let room = size.map_or(usize::MAX, |size| size - items.len());
+                        let to = from.saturating_add(room).min(of_group.len());
+                        for j in &of_group[from..to] {
+                            items.push(json!({ "gid": j.gid, "pk": j.pk, "kp_ref": j.kp_ref, "at": j.at }));
+                        }
+                        if size.is_some() && (room == 0 || to < of_group.len()) {
+                            unfinished.push(json!({ "gid": gid, "cursor": format!("at:{to}") }));
+                        }
+                    }
+                    let next = (!unfinished.is_empty())
+                        .then(|| json!({ "groups": unfinished, "limit": args["limit"] }));
+                    paged(json!({ "requests": items }), next)
                 }
                 crate::contextvm::contracts::tools::MSG_POST => {
                     let gid = args["gid"].as_str().unwrap_or("").to_string();
@@ -1442,20 +1572,43 @@ pub mod test_support {
                 crate::contextvm::contracts::tools::MSG_FETCH_MANY => {
                     let msgs = self.messages.lock().await;
                     let mut out = Vec::new();
-                    if let Some(groups) = args["groups"].as_array() {
-                        for g in groups {
-                            let gid = g["gid"].as_str().unwrap_or("");
-                            let after = g.get("after").and_then(Value::as_i64).unwrap_or(0);
-                            if let Some(list) = msgs.get(gid) {
-                                for m in list.iter().filter(|m| m.cursor > after) {
-                                    out.push(json!({
-                                        "cursor": m.cursor, "gid": m.gid, "msg_64": m.msg_64, "at": m.at
-                                    }));
-                                }
+                    let mut unfinished = Vec::new();
+                    for g in args["groups"].as_array().into_iter().flatten() {
+                        let gid = g["gid"].as_str().unwrap_or("");
+                        let after = g.get("after").and_then(Value::as_i64);
+                        let list = msgs.get(gid).map(Vec::as_slice).unwrap_or_default();
+                        // The upper bound is taken when the read begins and
+                        // every continuation keeps it, for the groups the
+                        // first page did not reach as well.
+                        let before = match size {
+                            None => i64::MAX,
+                            Some(_) => g
+                                .get("before")
+                                .and_then(Value::as_i64)
+                                .unwrap_or_else(|| list.last().map_or(1, |m| m.cursor + 1)),
+                        };
+                        let room = size.map_or(usize::MAX, |size| size - out.len());
+                        let mut wanted = list
+                            .iter()
+                            .filter(|m| m.cursor > after.unwrap_or(0) && m.cursor < before);
+                        let mut reached = after;
+                        for m in wanted.by_ref().take(room) {
+                            out.push(json!({
+                                "cursor": m.cursor, "gid": m.gid, "msg_64": m.msg_64, "at": m.at
+                            }));
+                            reached = Some(m.cursor);
+                        }
+                        if size.is_some() && (room == 0 || wanted.next().is_some()) {
+                            let mut group = json!({ "gid": gid, "before": before });
+                            if let Some(reached) = reached {
+                                group["after"] = json!(reached);
                             }
+                            unfinished.push(group);
                         }
                     }
-                    ok(json!({ "messages": out }))
+                    let next = (!unfinished.is_empty())
+                        .then(|| json!({ "groups": unfinished, "limit": args["limit"] }));
+                    paged(json!({ "messages": out }), next)
                 }
                 crate::contextvm::contracts::tools::MSG_SUB_MANY => {
                     let tok = token.clone().unwrap_or_else(|| id.clone());
