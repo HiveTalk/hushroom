@@ -70,7 +70,7 @@ pub fn render_sign_in(
                     .text_xs()
                     .line_height(px(18.0))
                     .text_color(theme.muted_foreground)
-                    .child("Provision a fresh Nostr keypair + OpenMLS key package locally on this device. Your private key never leaves your machine."),
+                    .child("Provision a fresh Nostr keypair + MLS key package locally on this device. Your private key never leaves your machine."),
             )
             .child(
                 div()
@@ -545,7 +545,7 @@ pub fn render_sign_in(
                                             div()
                                                 .text_xs()
                                                 .text_color(theme.muted_foreground)
-                                                .child("Sovereign Cordn & OpenMLS Desktop Client"),
+                                                .child("Sovereign Cordn MLS Desktop Client"),
                                         ),
                                 ),
                         )
@@ -720,7 +720,7 @@ pub fn render_sign_in(
                     .with_control_size(ControlSize::Xs)
                     .item(
                         "Encryption",
-                        DescriptionText::element(Tag::success("OpenMLS RFC 9420").pill(true)),
+                        DescriptionText::element(Tag::success("MLS RFC 9420").pill(true)),
                         1,
                     )
                     .item(

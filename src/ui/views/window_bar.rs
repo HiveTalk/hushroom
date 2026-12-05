@@ -888,7 +888,7 @@ pub fn render_status_bar(
 
     bar = bar
         .right(
-            StatusBarItem::new("OpenMLS RFC 9420 · NIP-59")
+            StatusBarItem::new("MLS RFC 9420 · NIP-59")
                 .id("sb-e2ee-spec")
                 .icon(Lucide::Lock)
                 .tone(StatusBarTone::Muted),

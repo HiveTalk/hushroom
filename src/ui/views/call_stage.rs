@@ -531,7 +531,7 @@ pub fn render_full_call_stage_view(
                             .child(
                                 Pressable::new("stage-hdr-e2ee-btn")
                                     .role(Role::Button)
-                                    .aria_label("End-to-End Encrypted (OpenMLS)")
+                                    .aria_label("End-to-End Encrypted (MLS)")
                                     .p_1()
                                     .rounded_sm()
                                     .on_click(move |_, _, cx| {
@@ -540,7 +540,7 @@ pub fn render_full_call_stage_view(
                                     .child(Icon::new(Lucide::Shield).size(px(13.0)).color(p.live)),
                             ),
                         "stage-hdr-e2ee-tip",
-                        "End-to-End Encrypted (OpenMLS)",
+                        "End-to-End Encrypted (MLS)",
                     ))
                 }),
         )
@@ -935,7 +935,7 @@ pub fn render_full_call_stage_view(
                         div()
                             .text_xs()
                             .text_color(p.muted)
-                            .child("End-to-end encrypted VOIP, camera & screen share via OpenMLS"),
+                            .child("End-to-end encrypted VOIP, camera & screen share via MLS"),
                     ),
             )
             .child(
@@ -1068,7 +1068,7 @@ pub fn render_in_room_call_stage(
                         ),
                 )
                 .when(voice_state.end_to_end, |d| {
-                    d.child(Badge::new("OpenMLS E2EE").variant(BadgeVariant::Success))
+                    d.child(Badge::new("MLS E2EE").variant(BadgeVariant::Success))
                 }),
         )
         .child(
@@ -1350,7 +1350,7 @@ fn render_unjoined_banner(
                                 .child(if !peer_avatars.is_empty() {
                                     format!("{} participant(s) in call", room.people.len())
                                 } else {
-                                    "End-to-end encrypted VOIP, camera & screen share via OpenMLS"
+                                    "End-to-end encrypted VOIP, camera & screen share via MLS"
                                         .to_owned()
                                 }),
                         ),
@@ -3301,7 +3301,7 @@ pub fn build_share_menu_content(
         .into_any_element()
 }
 
-/// Connection telemetry + 30-digit OpenMLS E2EE Voice Privacy Code card (`CallLinkCard`).
+/// Connection telemetry + 30-digit MLS E2EE Voice Privacy Code card (`CallLinkCard`).
 pub fn build_call_link_card_content(
     store: &Entity<HushroomStore>,
     p: &HushroomPalette,
@@ -3600,7 +3600,7 @@ pub fn render_fullscreen_call_portal(
                                         .color(theme.muted_foreground),
                                 ),
                         )
-                        .child(Badge::new("OpenMLS E2EE").variant(BadgeVariant::Success)),
+                        .child(Badge::new("MLS E2EE").variant(BadgeVariant::Success)),
                 )
                 .child(
                     Button::new("fs-call-exit", "Exit Fullscreen (Esc)")

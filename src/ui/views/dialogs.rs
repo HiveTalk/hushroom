@@ -339,7 +339,7 @@ pub fn render_dialogs(
         );
     }
 
-    // 1b. Security, OpenMLS Ratchet & Invite QR Modal (opened from Top-Left Server Dropdown / E2EE Shield)
+    // 1b. Security, MLS Ratchet & Invite QR Modal (opened from Top-Left Server Dropdown / E2EE Shield)
     if s.security_modal_open {
         let selected_room = s.app.state.selected_room().cloned();
         let one_to_one = s.app.state.one_to_one().cloned();
@@ -410,7 +410,7 @@ pub fn render_dialogs(
             .open(true)
             .width(px(420.0))
             .title(sec_title)
-            .description("End-to-End Encrypted OpenMLS Ratchet")
+            .description("End-to-End Encrypted MLS Ratchet")
             .show_close_button(true)
             .on_open_change(move |open, _, cx| {
                 if !open {
@@ -475,7 +475,7 @@ pub fn render_dialogs(
                                     .child("Protocol"),
                             )
                             .child(
-                                Badge::new("OpenMLS 0.8.1 (RFC 9420) · NIP-59")
+                                Badge::new("MLS (RFC 9420) · NIP-59")
                                     .variant(BadgeVariant::Success),
                             ),
                     )
@@ -2115,7 +2115,7 @@ pub fn render_dialogs(
                                 .child(dialog_kv_row(
                                     "Encryption",
                                     if ov_encrypted {
-                                        "OpenMLS RFC 9420 + NIP-59"
+                                        "MLS RFC 9420 + NIP-59"
                                     } else {
                                         "Standard"
                                     },

@@ -616,7 +616,7 @@ impl ScreenSharing {
                         let prev = ls.stream.as_ref();
                         ls.stream = Some(StreamStats {
                             engine: "WebRTC".to_owned(),
-                            codec: format!("{codec_label} / OpenMLS E2EE"),
+                            codec: format!("{codec_label} / MLS E2EE"),
                             width: w,
                             height: h,
                             fps,

@@ -213,7 +213,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                                                 .item(
                                                     "MLS Cipher Suite",
                                                     DescriptionText::element(
-                                                        Tag::success("OpenMLS 0.8.1 + NIP-44v2")
+                                                        Tag::success("MLS RFC 9420 + NIP-44v2")
                                                             .pill(true),
                                                     ),
                                                     1,

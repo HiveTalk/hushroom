@@ -481,7 +481,7 @@ fn render_room_welcome(
                     .text_xs()
                     .text_color(p.live)
                     .child(Icon::new(Lucide::Shield).size(px(14.0)).color(p.live))
-                    .child("End-to-end encrypted with OpenMLS (RFC 9420) & NIP-59 gift-wrap"),
+                    .child("End-to-end encrypted with MLS (RFC 9420) & NIP-59 gift-wrap"),
             )
         })
         .into_any_element()
