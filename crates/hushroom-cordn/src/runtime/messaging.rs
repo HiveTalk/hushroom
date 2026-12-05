@@ -428,6 +428,11 @@ impl AccountRuntime {
                 record.status
             )));
         }
+        // A message sealed under an epoch only this account has reached
+        // could be read by nobody if that epoch never comes to be.
+        if self.has_unsettled_commit(gid)? {
+            return Err(RuntimeError::Invalid(commits::UNSETTLED_CHANGE_ERROR.into()));
+        }
         let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let own_pk = self.signer.pubkey_hex().trim().to_ascii_lowercase();

@@ -316,71 +316,29 @@ impl AccountRuntime {
         };
         let sealed_commit = SealedPayload::seal(&pre_key, &commit_res.framed_commit_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        let own_pk = self.signer.pubkey_hex();
-        let post_snap = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        {
-            let store = self.store.lock().unwrap();
-            store.save_group(&GroupRecord {
-                gid: req.gid.clone(),
-                coordinator_pubkey: record.coordinator_pubkey.clone(),
-                epoch: group.epoch(),
-                last_cursor: record.last_cursor,
-                fetch_cursor: record.fetch_cursor,
-                join_epoch: record.join_epoch,
-                status: record.status.clone(),
-                metadata: group.metadata(),
-                state_bytes: post_snap,
-                created_at: record.created_at,
-                unread_count: record.unread_count,
-                mention_count: record.mention_count,
-                last_read_cursor: record.last_read_cursor,
-                member_count: group.members().len(),
-                other_member: group.other_member(&own_pk),
-                behind_cursor: record.behind_cursor,
-                branch: record.branch.clone(),
-            })?;
-            store.record_outbound_echo(&OutboundEchoRecord {
-                sealed_b64: sealed_commit.clone(),
-                gid: req.gid.clone(),
-                event_id: format!("join-{}", now_unix_millis()),
-                kind: KIND_SYSTEM,
-                created_at: now_unix_secs(),
-                content: "Approved join request".into(),
-                tags: Vec::new(),
-                media_key: None,
-            })?;
-        }
-        let posted = api
-            .msg_post(&req.gid, &sealed_commit)
-            .await
-            .map_err(|e| RuntimeError::Coordinator(e.to_string()))?;
-        if let Some(wb) = commit_res.welcome_bytes.as_deref() {
-            api.welcome_store(
-                &req.requester_pk,
-                &info.kp_ref_hex,
-                &B64.encode(wb),
-                Some(posted.cursor),
-            )
-            .await
-            .map_err(|e| RuntimeError::Coordinator(e.to_string()))?;
-        }
-        {
-            let store = self.store.lock().unwrap();
-            store.set_join_request_status(
-                &req.coordinator,
-                &req.gid,
-                &req.requester_pk,
-                req.at_ms,
-                "approved",
-            )?;
-            store.add_ack(&AckRecord {
-                coordinator: req.coordinator.clone(),
-                kind: "join".into(),
-                gid: req.gid.clone(),
-                ref_id: req.requester_pk.clone(),
-                at_ms: req.at_ms,
-            })?;
-        }
+        // Once the commit is seen to have landed, the requester gets the
+        // welcome and the request is marked answered; a commit that lost
+        // leaves the request as it was, to be approved again.
+        self.post_commit_locked(
+            &api,
+            &record,
+            &group,
+            commits::StagedCommit {
+                sealed: sealed_commit,
+                echo_event_id: format!("join-{}", now_unix_millis()),
+                label: "Approved join request".into(),
+                followup: commits::CommitFollowup {
+                    welcome_64: commit_res.welcome_bytes.as_deref().map(|bytes| B64.encode(bytes)),
+                    welcomes: vec![(req.requester_pk.clone(), info.kp_ref_hex.clone())],
+                    join_request: Some(commits::AnsweredJoinRequest {
+                        coordinator: req.coordinator.clone(),
+                        requester_pk: req.requester_pk.clone(),
+                        at_ms: req.at_ms,
+                    }),
+                },
+            },
+        )
+        .await?;
         let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
             gid: req.gid.clone(),
         });

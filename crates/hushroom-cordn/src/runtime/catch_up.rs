@@ -43,12 +43,25 @@ fn note_unreadable(
 
 impl AccountRuntime {
     pub async fn catch_up_group(&self, gid: &str) -> Result<usize, RuntimeError> {
-        let lock = self.group_lock(gid).await;
-        let _guard = lock.lock().await;
-        self.catch_up_group_locked(gid).await
+        let added = {
+            let lock = self.group_lock(gid).await;
+            let _guard = lock.lock().await;
+            self.catch_up_group_locked(gid).await
+        };
+        self.finish_settled_commits(gid).await;
+        added
     }
 
+    /// Reads the group's stream to its end. A commit of this account's that
+    /// the whole read did not hold never landed, and is undone.
     pub(super) async fn catch_up_group_locked(&self, gid: &str) -> Result<usize, RuntimeError> {
+        let added = self.read_group_locked(gid).await?;
+        self.withdraw_unlanded_commit(gid, true)?;
+        Ok(added)
+    }
+
+    /// Reads the group's stream to its end and takes in what it holds.
+    pub(super) async fn read_group_locked(&self, gid: &str) -> Result<usize, RuntimeError> {
         let record = self
             .store_group(gid)?
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
@@ -108,7 +121,7 @@ impl AccountRuntime {
                     self.record_coordinator_result(&coord, Ok(()));
                     messages
                 }
-                Ok(None) => return Ok(total_added),
+                Ok(None) => break,
                 Err(e) => {
                     let msg = e.to_string();
                     self.record_coordinator_result(&coord, Err(&msg));
@@ -133,6 +146,26 @@ impl AccountRuntime {
                 }
             }
         }
+        // This read began at no known moment relative to a commit's post,
+        // so it cannot say a commit never landed. A read of the one group
+        // under its lock can.
+        let with_commits = {
+            let store = self.store.lock().unwrap();
+            store.groups_with_pending_commits().unwrap_or_default()
+        };
+        for gid in with_commits {
+            if !groups.iter().any(|g| g.gid == gid) {
+                continue;
+            }
+            if self.has_unsettled_commit(&gid).unwrap_or(false) {
+                if let Ok(added) = self.catch_up_group(&gid).await {
+                    total_added += added;
+                }
+            } else {
+                self.finish_settled_commits(&gid).await;
+            }
+        }
+        Ok(total_added)
     }
 
     pub async fn catch_up_all_groups(&self) -> Result<usize, RuntimeError> {
@@ -154,9 +187,13 @@ impl AccountRuntime {
 
     pub async fn ingest_stream_message(&self, msg: GroupMessageRecord) -> Result<usize, RuntimeError> {
         let gid = msg.gid.clone();
-        let lock = self.group_lock(&gid).await;
-        let _guard = lock.lock().await;
-        self.ingest_messages_locked(&gid, &[msg])
+        let added = {
+            let lock = self.group_lock(&gid).await;
+            let _guard = lock.lock().await;
+            self.ingest_messages_locked(&gid, &[msg])
+        };
+        self.finish_settled_commits(&gid).await;
+        added
     }
 
     pub(super) fn ingest_messages_locked(
@@ -179,10 +216,18 @@ impl AccountRuntime {
         let mut new_rows = Vec::new();
         let mut new_unread = 0u32;
         let mut new_mentions = 0u32;
+        // Commits of this account's whose fate the stream has yet to show.
+        let mut commits = {
+            let store = self.store.lock().unwrap();
+            store.pending_commits(gid)?
+        };
 
         for msg in sorted {
             if msg.cursor <= record.fetch_cursor {
                 continue;
+            }
+            if !commits.is_empty() {
+                self.settle_commits_at(&mut commits, &msg, &mut group)?;
             }
             // Check outbound echo first (MLS cannot self-decrypt own PrivateMessage).
             let echo = {

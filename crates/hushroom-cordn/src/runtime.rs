@@ -71,6 +71,8 @@ mod inbox;
 mod messaging;
 mod catch_up;
 pub use catch_up::{UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE};
+mod commits;
+pub use commits::{CHANGE_NOTICE_EVENT_PREFIX, LOST_CHANGE_NOTICE, UNDONE_CHANGE_NOTICE};
 mod people;
 
 #[derive(Debug, Error)]

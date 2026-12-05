@@ -103,9 +103,12 @@ impl Cordn {
                 continue;
             }
             // Where the stream held something this device could not read,
-            // the conversation says so in place.
+            // or a change this account made did not hold, the conversation
+            // says so in place.
             if m.event_id
                 .starts_with(hushroom_cordn::runtime::UNREADABLE_EVENT_PREFIX)
+                || m.event_id
+                    .starts_with(hushroom_cordn::runtime::CHANGE_NOTICE_EVENT_PREFIX)
             {
                 let timestamp = m.created_at.max(0) as u64;
                 timeline.push(ChatMessage {

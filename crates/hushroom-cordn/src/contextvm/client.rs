@@ -1031,6 +1031,32 @@ pub mod test_support {
         pub repeat_pages: AtomicBool,
         /// Every tool call received, with its arguments, in order.
         pub calls: Mutex<Vec<(String, Value)>>,
+        /// How `msg_post` behaves; see [`PostFault`].
+        pub post_fault: Mutex<PostFault>,
+        /// Refuses every read of messages.
+        pub refuse_reads: AtomicBool,
+        /// Sets `refuse_reads` as soon as a post has been handled, so that
+        /// the sender cannot read the stream to see what became of it.
+        pub blind_after_post: AtomicBool,
+        /// Posts taken while [`PostFault::Held`] was set. They go into the
+        /// stream ahead of the next post that is kept, as a post by another
+        /// member that reached the coordinator first.
+        pub held_posts: Mutex<Vec<(String, String)>>,
+    }
+
+    /// What goes wrong with a post to a fake coordinator.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum PostFault {
+        /// Nothing: the post is kept and answered.
+        #[default]
+        None,
+        /// The post is refused and not kept.
+        Refused,
+        /// The post is kept, and the answer says it failed: all the sender
+        /// knows is that it does not know.
+        AnswerLost,
+        /// The post is refused for now and kept aside; see `held_posts`.
+        Held,
     }
 
     #[derive(Clone)]
@@ -1091,6 +1117,10 @@ pub mod test_support {
                 max_acks: AtomicU64::new(500),
                 repeat_pages: AtomicBool::new(false),
                 calls: Mutex::new(Vec::new()),
+                post_fault: Mutex::new(PostFault::None),
+                refuse_reads: AtomicBool::new(false),
+                blind_after_post: AtomicBool::new(false),
+                held_posts: Mutex::new(Vec::new()),
             });
             let srv = server.clone();
             let mut rx = relay.subscribe_all();
@@ -1147,6 +1177,33 @@ pub mod test_support {
                 .filter(|(name, _)| name == tool)
                 .map(|(_, args)| args.clone())
                 .collect()
+        }
+
+        /// Puts a post at the end of its group's stream and tells whoever
+        /// follows the group.
+        async fn keep_post(&self, gid: String, msg_64: String) -> MsgRecordStored {
+            let rec = {
+                let mut msgs = self.messages.lock().await;
+                let list = msgs.entry(gid.clone()).or_default();
+                let cursor = list.last().map(|m| m.cursor + 1).unwrap_or(1);
+                let r = MsgRecordStored {
+                    cursor,
+                    gid,
+                    msg_64,
+                    at: now_unix_millis(),
+                };
+                list.push(r.clone());
+                r
+            };
+            let mut subs = self.stream_subscribers.lock().await;
+            subs.retain(|(gids, ch)| {
+                if gids.contains(&rec.gid) {
+                    ch.send(rec.clone()).is_ok()
+                } else {
+                    !ch.is_closed()
+                }
+            });
+            rec
         }
 
         /// How many records a request's page holds: its `limit` under this
@@ -1304,6 +1361,9 @@ pub mod test_support {
             let size = self.page_size(args);
 
             let resp = match tool {
+                tools::MSG_FETCH_MANY if self.refuse_reads.load(Ordering::Relaxed) => {
+                    tool_err("read refused")
+                }
                 tools::KP_LIST | tools::WELCOME_TAKE | tools::JOIN_REQUEST_TAKE_MANY | tools::MSG_FETCH_MANY
                     if self.refusal(args).is_some() =>
                 {
@@ -1545,29 +1605,30 @@ pub mod test_support {
                 crate::contextvm::contracts::tools::MSG_POST => {
                     let gid = args["gid"].as_str().unwrap_or("").to_string();
                     let msg_64 = args["msg_64"].as_str().unwrap_or("").to_string();
-                    let at = now_unix_millis();
-                    let rec = {
-                        let mut msgs = self.messages.lock().await;
-                        let list = msgs.entry(gid.clone()).or_default();
-                        let cursor = list.last().map(|m| m.cursor + 1).unwrap_or(1);
-                        let r = MsgRecordStored {
-                            cursor,
-                            gid: gid.clone(),
-                            msg_64,
-                            at,
-                        };
-                        list.push(r.clone());
-                        r
-                    };
-                    let mut subs = self.stream_subscribers.lock().await;
-                    subs.retain(|(gids, ch)| {
-                        if gids.contains(&rec.gid) {
-                            ch.send(rec.clone()).is_ok()
-                        } else {
-                            !ch.is_closed()
+                    let fault = *self.post_fault.lock().await;
+                    if self.blind_after_post.load(Ordering::Relaxed) {
+                        self.refuse_reads.store(true, Ordering::Relaxed);
+                    }
+                    match fault {
+                        PostFault::Refused => tool_err("post refused"),
+                        PostFault::Held => {
+                            self.held_posts.lock().await.push((gid, msg_64));
+                            tool_err("post refused")
                         }
-                    });
-                    ok(json!({ "cursor": rec.cursor, "gid": rec.gid, "at": rec.at }))
+                        PostFault::None | PostFault::AnswerLost => {
+                            let earlier: Vec<(String, String)> =
+                                self.held_posts.lock().await.drain(..).collect();
+                            for (gid, msg_64) in earlier {
+                                self.keep_post(gid, msg_64).await;
+                            }
+                            let rec = self.keep_post(gid, msg_64).await;
+                            if fault == PostFault::AnswerLost {
+                                tool_err("the answer was lost")
+                            } else {
+                                ok(json!({ "cursor": rec.cursor, "gid": rec.gid, "at": rec.at }))
+                            }
+                        }
+                    }
                 }
                 crate::contextvm::contracts::tools::MSG_FETCH_MANY => {
                     let msgs = self.messages.lock().await;

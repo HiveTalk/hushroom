@@ -211,73 +211,37 @@ impl AccountRuntime {
         let sealed_commit = SealedPayload::seal(&pre_key, &commit_res.framed_commit_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
 
-        // Persist post-commit MLS state BEFORE posting commit.
+        // The welcome goes out only once the commit is seen to have landed:
+        // a welcome to a commit that lost would lead into a group nobody
+        // else is in.
         let own_pk = self.signer.pubkey_hex();
-        let post_snap = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        let members_now = group.members();
-        let other = group.other_member(&own_pk);
-        let meta = group.metadata();
-        {
-            let store = self.store.lock().unwrap();
-            store.save_group(&GroupRecord {
-                gid: gid.to_string(),
-                coordinator_pubkey: record.coordinator_pubkey.clone(),
-                epoch: group.epoch(),
-                last_cursor: record.last_cursor,
-                fetch_cursor: record.fetch_cursor,
-                join_epoch: record.join_epoch,
-                status: record.status.clone(),
-                metadata: meta.clone(),
-                state_bytes: post_snap,
-                created_at: record.created_at,
-                unread_count: record.unread_count,
-                mention_count: record.mention_count,
-                last_read_cursor: record.last_read_cursor,
-                member_count: members_now.len(),
-                other_member: other,
-                behind_cursor: record.behind_cursor,
-                branch: record.branch.clone(),
-            })?;
-            // Store empty echo record so our own echoed commit advances cleanly without decryption error.
-            store.record_outbound_echo(&OutboundEchoRecord {
-                sealed_b64: sealed_commit.clone(),
-                gid: gid.to_string(),
-                event_id: format!("commit-{}", now_unix_millis()),
-                kind: KIND_SYSTEM,
-                created_at: now_unix_secs(),
-                content: format!(
-                    "Added {}",
-                    taken
-                        .iter()
-                        .map(|(pk, _, _)| format!("nostr:{}", crate::nostr::bech32::encode_npub(pk).unwrap_or_else(|| pk.clone())))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                tags: Vec::new(),
-                media_key: None,
-            })?;
-        }
-
-        let posted = match api.msg_post(gid, &sealed_commit).await {
-            Ok(p) => {
-                self.record_coordinator_result(&record.coordinator_pubkey, Ok(()));
-                p
-            }
-            Err(e) => {
-                let msg = e.to_string();
-                self.record_coordinator_result(&record.coordinator_pubkey, Err(&msg));
-                return Err(RuntimeError::Coordinator(msg));
-            }
-        };
-
-        if let Some(welcome_bytes) = commit_res.welcome_bytes.as_deref() {
-            let welcome_64 = B64.encode(welcome_bytes);
-            for (pk, kp_ref, _) in &taken {
-                api.welcome_store(pk, kp_ref, &welcome_64, Some(posted.cursor))
-                    .await
-                    .map_err(|e| RuntimeError::Coordinator(e.to_string()))?;
-            }
-        }
+        let posted = self
+            .post_commit_locked(
+                &api,
+                &record,
+                &group,
+                commits::StagedCommit {
+                    sealed: sealed_commit,
+                    echo_event_id: format!("commit-{}", now_unix_millis()),
+                    label: format!(
+                        "Added {}",
+                        taken
+                            .iter()
+                            .map(|(pk, _, _)| format!("nostr:{}", crate::nostr::bech32::encode_npub(pk).unwrap_or_else(|| pk.clone())))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    followup: commits::CommitFollowup {
+                        welcome_64: commit_res.welcome_bytes.as_deref().map(|bytes| B64.encode(bytes)),
+                        welcomes: taken
+                            .iter()
+                            .map(|(pk, kp_ref, _)| (pk.clone(), kp_ref.clone()))
+                            .collect(),
+                        join_request: None,
+                    },
+                },
+            )
+            .await?;
 
         // Persist local system message + updated cursor.
         let sys_msg = MessageRecord {
@@ -296,13 +260,6 @@ impl AccountRuntime {
         {
             let store = self.store.lock().unwrap();
             store.insert_messages(&[sys_msg.clone()])?;
-            if let Some(mut g) = store.load_group(gid)? {
-                g.last_cursor = g.last_cursor.max(posted.cursor);
-                // The fetch cursor stays where reading got to: others may
-                // have posted between that and this post, and this post
-                // comes back through the stream as its own echo.
-                store.save_group(&g)?;
-            }
         }
         let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
             gid: gid.to_string(),
@@ -357,47 +314,19 @@ impl AccountRuntime {
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let sealed_commit = SealedPayload::seal(&pre_key, &commit_res.framed_commit_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        let snap = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        {
-            let store = self.store.lock().unwrap();
-            let mut updated = record.clone();
-            updated.epoch = group.epoch();
-            updated.metadata = Some(meta.clone());
-            updated.state_bytes = snap;
-            store.save_group(&updated)?;
-            store.record_outbound_echo(&OutboundEchoRecord {
-                sealed_b64: sealed_commit.clone(),
-                gid: gid.to_string(),
-                event_id: format!("meta-{}", now_unix_millis()),
-                kind: KIND_SYSTEM,
-                created_at: now_unix_secs(),
-                content: "Updated group details".into(),
-                tags: Vec::new(),
-                media_key: None,
-            })?;
-        }
         let api = self.session(&record.coordinator_pubkey).await?;
-        let posted = match api.msg_post(gid, &sealed_commit).await {
-            Ok(p) => {
-                self.record_coordinator_result(&record.coordinator_pubkey, Ok(()));
-                p
-            }
-            Err(e) => {
-                let msg = e.to_string();
-                self.record_coordinator_result(&record.coordinator_pubkey, Err(&msg));
-                return Err(RuntimeError::Coordinator(msg));
-            }
-        };
-        {
-            let store = self.store.lock().unwrap();
-            if let Some(mut g) = store.load_group(gid)? {
-                g.last_cursor = g.last_cursor.max(posted.cursor);
-                // The fetch cursor stays where reading got to: others may
-                // have posted between that and this post, and this post
-                // comes back through the stream as its own echo.
-                store.save_group(&g)?;
-            }
-        }
+        self.post_commit_locked(
+            &api,
+            &record,
+            &group,
+            commits::StagedCommit {
+                sealed: sealed_commit,
+                echo_event_id: format!("meta-{}", now_unix_millis()),
+                label: "Updated group details".into(),
+                followup: commits::CommitFollowup::default(),
+            },
+        )
+        .await?;
         let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
             gid: gid.to_string(),
         });
@@ -459,55 +388,20 @@ impl AccountRuntime {
         let sealed_commit = SealedPayload::seal(&pre_key, &commit_res.framed_commit_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
 
-        let post_snap = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        let members_now = group.members();
-        let other = group.other_member(&own_pk);
-        let meta = group.metadata();
-        {
-            let store = self.store.lock().unwrap();
-            store.save_group(&GroupRecord {
-                gid: gid.to_string(),
-                coordinator_pubkey: record.coordinator_pubkey.clone(),
-                epoch: group.epoch(),
-                last_cursor: record.last_cursor,
-                fetch_cursor: record.fetch_cursor,
-                join_epoch: record.join_epoch,
-                status: record.status.clone(),
-                metadata: meta,
-                state_bytes: post_snap,
-                created_at: record.created_at,
-                unread_count: record.unread_count,
-                mention_count: record.mention_count,
-                last_read_cursor: record.last_read_cursor,
-                member_count: members_now.len(),
-                other_member: other,
-                behind_cursor: record.behind_cursor,
-                branch: record.branch.clone(),
-            })?;
-            store.record_outbound_echo(&OutboundEchoRecord {
-                sealed_b64: sealed_commit.clone(),
-                gid: gid.to_string(),
-                event_id: format!("rm-{}", now_unix_millis()),
-                kind: KIND_SYSTEM,
-                created_at: now_unix_secs(),
-                content: "Removed member".into(),
-                tags: Vec::new(),
-                media_key: None,
-            })?;
-        }
-
         let api = self.session(&record.coordinator_pubkey).await?;
-        let posted = match api.msg_post(gid, &sealed_commit).await {
-            Ok(p) => {
-                self.record_coordinator_result(&record.coordinator_pubkey, Ok(()));
-                p
-            }
-            Err(e) => {
-                let msg = e.to_string();
-                self.record_coordinator_result(&record.coordinator_pubkey, Err(&msg));
-                return Err(RuntimeError::Coordinator(msg));
-            }
-        };
+        let posted = self
+            .post_commit_locked(
+                &api,
+                &record,
+                &group,
+                commits::StagedCommit {
+                    sealed: sealed_commit,
+                    echo_event_id: format!("rm-{}", now_unix_millis()),
+                    label: "Removed member".into(),
+                    followup: commits::CommitFollowup::default(),
+                },
+            )
+            .await?;
 
         let sys_msg = MessageRecord {
             gid: gid.to_string(),
@@ -525,13 +419,6 @@ impl AccountRuntime {
         {
             let store = self.store.lock().unwrap();
             store.insert_messages(&[sys_msg.clone()])?;
-            if let Some(mut g) = store.load_group(gid)? {
-                g.last_cursor = g.last_cursor.max(posted.cursor);
-                // The fetch cursor stays where reading got to: others may
-                // have posted between that and this post, and this post
-                // comes back through the stream as its own echo.
-                store.save_group(&g)?;
-            }
         }
         let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
             gid: gid.to_string(),

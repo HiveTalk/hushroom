@@ -71,8 +71,16 @@ marks), `blossom/` (media), `calls/` (call announcements), `group_ref.rs` (the
 `cordn1` group reference), `links.rs` (share links), `md.rs` (multi-device
 tips and pairing), plus `store.rs` (account persistence) and `runtime.rs`
 (the account's operations, whose methods are in `runtime/` by area:
-`coordinators`, `groups`, `inbox`, `messaging`, `catch_up`, `people`,
-`multi_device` and `backup`).
+`coordinators`, `groups`, `inbox`, `messaging`, `catch_up`, `commits`,
+`people`, `multi_device` and `backup`).
+
+A commit this account makes (an invite, a removal, a change of settings, an
+approved join request) goes through `runtime/commits.rs`. The state after
+the commit is stored before the post, with the commit's bytes and the state
+before it. The group's stream then says what became of it: it comes back and
+has landed, another member's commit came first and the group goes back and
+follows that one, or a whole read does not hold it and the group goes back.
+Welcomes are sent only for a commit that landed.
 
 The layers depend downwards only: `nostr/` knows nothing of the layers above
 it, and neither the store nor the protocol modules name a server. Cordn

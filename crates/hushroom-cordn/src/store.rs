@@ -154,6 +154,45 @@ pub struct OutboundEchoRecord {
     pub media_key: Option<Vec<u8>>,
 }
 
+/// A commit this account made, kept from before it is posted until the
+/// group's stream has shown what became of it (Cordn multi-device section
+/// 10.5: the commit's exact bytes, and the state before it to go back to).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingCommitRecord {
+    pub gid: String,
+    /// The commit as posted. The stream gives the same text back.
+    pub sealed_b64: String,
+    /// The epoch the commit was made from.
+    pub pre_epoch: u64,
+    /// The group's state before the commit: where to go back to.
+    pub pre_state: Vec<u8>,
+    /// The group's state after it, which holds the only copy of the keys
+    /// the commit made.
+    pub post_state: Vec<u8>,
+    /// See [`commit_status`].
+    pub status: String,
+    /// Where the commit sits in the stream, once it has been seen there.
+    pub landed_cursor: Option<i64>,
+    pub landed_at: Option<i64>,
+    /// What is owed once the commit has landed, as the runtime wrote it.
+    pub followup: Vec<u8>,
+    pub created_at: i64,
+}
+
+/// What is known of a commit's fate.
+pub mod commit_status {
+    /// Posted, or about to be; the stream has not shown it yet. The group
+    /// runs on the state after the commit.
+    pub const PENDING: &str = "pending";
+    /// A whole read of the stream did not hold it, so the group went back
+    /// to the state before. Kept in case the post arrives late.
+    pub const WITHDRAWN: &str = "withdrawn";
+    /// Seen in the stream on the state it was made from.
+    pub const LANDED: &str = "landed";
+    /// Another member's commit came first, and the group follows that one.
+    pub const LOST: &str = "lost";
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AckRecord {
     pub coordinator: String,
@@ -297,6 +336,19 @@ impl CordnStore {
                  content_enc BLOB NOT NULL,
                  tags_enc BLOB NOT NULL,
                  media_key_enc BLOB
+             );
+             CREATE TABLE IF NOT EXISTS pending_commits (
+                 gid TEXT NOT NULL,
+                 sealed_b64 TEXT NOT NULL,
+                 pre_epoch INTEGER NOT NULL,
+                 pre_state_enc BLOB NOT NULL,
+                 post_state_enc BLOB NOT NULL,
+                 status TEXT NOT NULL,
+                 landed_cursor INTEGER,
+                 landed_at INTEGER,
+                 followup_enc BLOB NOT NULL,
+                 created_at INTEGER NOT NULL,
+                 PRIMARY KEY (gid, sealed_b64)
              );
              CREATE TABLE IF NOT EXISTS key_packages (
                  kp_ref TEXT PRIMARY KEY,
@@ -1051,6 +1103,88 @@ impl CordnStore {
                 tags_enc,
                 media_key_enc,
             ],
+        )?;
+        Ok(())
+    }
+
+    /// Writes a commit's record, replacing the one for the same commit.
+    pub fn save_pending_commit(&self, commit: &PendingCommitRecord) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO pending_commits
+             (gid, sealed_b64, pre_epoch, pre_state_enc, post_state_enc, status,
+              landed_cursor, landed_at, followup_enc, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                commit.gid,
+                commit.sealed_b64,
+                commit.pre_epoch as i64,
+                self.seal(&commit.pre_state)?,
+                self.seal(&commit.post_state)?,
+                commit.status,
+                commit.landed_cursor,
+                commit.landed_at,
+                self.seal(&commit.followup)?,
+                commit.created_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The commits of this account whose fate in `gid` is not yet closed,
+    /// oldest first. Nearly always none.
+    pub fn pending_commits(&self, gid: &str) -> Result<Vec<PendingCommitRecord>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT gid, sealed_b64, pre_epoch, pre_state_enc, post_state_enc, status,
+                    landed_cursor, landed_at, followup_enc, created_at
+             FROM pending_commits WHERE gid = ?1 ORDER BY created_at, rowid",
+        )?;
+        let rows = stmt.query_map(params![gid], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, Vec<u8>>(3)?,
+                r.get::<_, Vec<u8>>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, Option<i64>>(6)?,
+                r.get::<_, Option<i64>>(7)?,
+                r.get::<_, Vec<u8>>(8)?,
+                r.get::<_, i64>(9)?,
+            ))
+        })?;
+        let mut commits = Vec::new();
+        for row in rows {
+            let (gid, sealed_b64, pre_epoch, pre, post, status, landed_cursor, landed_at, followup, created_at) =
+                row?;
+            commits.push(PendingCommitRecord {
+                gid,
+                sealed_b64,
+                pre_epoch: pre_epoch as u64,
+                pre_state: self.open_blob(&pre)?,
+                post_state: self.open_blob(&post)?,
+                status,
+                landed_cursor,
+                landed_at,
+                followup: self.open_blob(&followup)?,
+                created_at,
+            });
+        }
+        Ok(commits)
+    }
+
+    /// The groups that have a commit record of any status.
+    pub fn groups_with_pending_commits(&self) -> Result<Vec<String>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT DISTINCT gid FROM pending_commits")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn delete_pending_commit(&self, gid: &str, sealed_b64: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "DELETE FROM pending_commits WHERE gid = ?1 AND sealed_b64 = ?2",
+            params![gid, sealed_b64],
         )?;
         Ok(())
     }
