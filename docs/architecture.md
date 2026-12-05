@@ -64,7 +64,8 @@ in `cordn_chat/` by area: `commands` (the shared `Command`s),
 `timeline`, `expressions` and `video`.
 `crates/hushroom-cordn` itself is organized by protocol layer:
 `nostr/` (keys, Schnorr, NIP-44, NIP-19/42, relays, profiles), `mls/` (the
-`0x0001` Cordn group, mls-quartz compatible), `contextvm/` (RPC client,
+`0x0001` Cordn group, mls-quartz compatible; its `treekem` module holds the
+path-secret rules that both the group and the RFC 9420 test vectors run), `contextvm/` (RPC client,
 coordinator, CEP-22/41 contracts, giftwrap), `codec/` (sealed envelopes,
 IMeta, NIP-30, backups), `chat/` (kinds, mentions, polls, folders, read
 marks), `blossom/` (media), `calls/` (call announcements), `group_ref.rs` (the

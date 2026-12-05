@@ -16,9 +16,18 @@ use hushroom_cordn::mls::framing::MlsMessage;
 use hushroom_cordn::mls::messages::{
     Commit, GroupInfo, GroupSecrets, MlsKeyPackage, Proposal, Welcome,
 };
-use hushroom_cordn::mls::schedule::{derive_epoch_secrets, mls_exporter, SecretTree};
+use hushroom_cordn::mls::framing::{ContentType, Sender, WireFormat};
+use hushroom_cordn::mls::group::{
+    build_confirmed_transcript_hash_input, compute_confirmation_tag, GroupError,
+};
+use hushroom_cordn::mls::messages::{KeyPackageBundle, UpdatePath};
+use hushroom_cordn::mls::schedule::{
+    derive_epoch_secrets, mls_exporter, GroupContext, SecretTree,
+};
 use hushroom_cordn::mls::tls::{TlsEncode, TlsReader};
-use hushroom_cordn::mls::tree::RatchetTree;
+use hushroom_cordn::mls::tree::{LeafNode, LeafNodeSource, RatchetTree, TreeNode};
+use hushroom_cordn::mls::treekem;
+use std::collections::HashSet;
 use hushroom_cordn::mls::{generate_cordn_key_package, inspect_key_package, tree_math, MlsGroup, ProposalSummary};
 
 fn mls_vectors_dir() -> PathBuf {
@@ -227,18 +236,53 @@ fn vector_secret_tree_and_transcript_hashes() {
         }
     }
 
+    let mut transcripts = 0usize;
     for v in load_json("transcript-hashes.json") {
         if v["cipher_suite"].as_u64() != Some(1) {
             continue;
         }
-        let conf_key = unhex(&v["confirmation_key"]);
+        transcripts += 1;
+        // AuthenticatedContent: wire_format, FramedContent, then the
+        // signature and confirmation tag of FramedContentAuthData.
         let ac = unhex(&v["authenticated_content"]);
-        // AuthenticatedContent = wire_format(2) || FramedContent || FramedContentAuthData(sig || conf_tag)
-        // transcript-hashes checks H(interim_before || conf_input) & H(conf_after || conf_tag)
-        let msg = MlsMessage::decode_tls(&mut TlsReader::new(&ac));
-        // transcript-hashes stores raw AuthenticatedContent, just test interim update check if parseable:
-        let _ = (conf_key, msg);
+        let mut r = TlsReader::new(&ac);
+        let wire_format = WireFormat::from_u16(r.read_u16().unwrap()).unwrap();
+        let group_id = r.read_opaque_varint().unwrap();
+        let epoch = r.read_u64().unwrap();
+        let sender = Sender::decode_tls(&mut r).unwrap();
+        let authenticated_data = r.read_opaque_varint().unwrap();
+        assert!(authenticated_data.is_empty());
+        assert_eq!(r.read_u8().unwrap(), ContentType::Commit as u8);
+        let commit = Commit::decode_tls(&mut r).unwrap();
+        let signature = r.read_opaque_varint().unwrap();
+        let confirmation_tag = r.read_opaque_varint().unwrap();
+        assert!(!r.has_remaining());
+
+        let mut confirmed_in = unhex(&v["interim_transcript_hash_before"]);
+        confirmed_in.extend(build_confirmed_transcript_hash_input(
+            &commit,
+            sender.leaf_index,
+            &group_id,
+            epoch,
+            &signature,
+            wire_format,
+        ));
+        let confirmed = crypto::sha256(&confirmed_in).to_vec();
+        assert_eq!(confirmed, unhex(&v["confirmed_transcript_hash_after"]));
+        assert_eq!(
+            compute_confirmation_tag(&unhex(&v["confirmation_key"]), &confirmed),
+            confirmation_tag
+        );
+
+        let mut interim_in = confirmed;
+        interim_in.push(confirmation_tag.len() as u8);
+        interim_in.extend(&confirmation_tag);
+        assert_eq!(
+            crypto::sha256(&interim_in).to_vec(),
+            unhex(&v["interim_transcript_hash_after"])
+        );
     }
+    assert!(transcripts > 0);
 }
 
 #[test]
@@ -249,6 +293,16 @@ fn vector_tree_validation_and_operations() {
         }
         let tree_hex = unhex(&v["tree"]);
         let tree = RatchetTree::decode_tls(&mut TlsReader::new(&tree_hex)).unwrap();
+        assert_eq!(treekem::parent_hash_fault(&tree), None);
+        let group_id = unhex(&v["group_id"]);
+        for leaf in 0..tree.leaf_count {
+            if let Some(node) = tree.get_leaf(leaf) {
+                assert!(
+                    node.verify_signature(Some(&group_id), Some(leaf as u32)),
+                    "leaf {leaf} signature"
+                );
+            }
+        }
 
         let expected_hashes = v["tree_hashes"].as_array().unwrap();
         for (idx, exp_h) in expected_hashes.iter().enumerate() {
@@ -335,6 +389,7 @@ fn vector_messages_round_trip() {
 
 #[test]
 fn vector_passive_client_welcome() {
+    let mut joined = 0usize;
     for (i, v) in load_json("passive-client-welcome.json").into_iter().enumerate() {
         if v["cipher_suite"].as_u64() != Some(1) {
             continue;
@@ -367,62 +422,495 @@ fn vector_passive_client_welcome() {
             g.epoch_secrets.epoch_authenticator,
             unhex(&v["initial_epoch_authenticator"])
         );
+        joined += 1;
+    }
+    // Half of the suite's eight cases need a pre-shared key.
+    assert_eq!(joined, 4);
+}
+
+fn bundle_of(v: &Value) -> KeyPackageBundle {
+    let kp_msg = MlsMessage::decode_tls(&mut TlsReader::new(&unhex(&v["key_package"]))).unwrap();
+    let kp = MlsKeyPackage::decode_tls(&mut TlsReader::new(&kp_msg.payload)).unwrap();
+    let sig_seed: [u8; 32] = unhex(&v["signature_priv"]).try_into().unwrap();
+    KeyPackageBundle {
+        key_package: kp,
+        init_private_key: unhex(&v["init_priv"]),
+        encryption_private_key: unhex(&v["encryption_priv"]),
+        signature_private_key: crypto::ed25519_keypair_from_seed(&sig_seed).private_key,
     }
 }
 
-#[test]
-fn vector_passive_client_handling_commit() {
-    for (i, v) in load_json("passive-client-handling-commit.json")
-        .into_iter()
-        .enumerate()
-    {
+/// Joins by the Welcome of each suite-1 case and follows every epoch after
+/// it. Returns how many cases and how many commits were followed.
+fn follow_passive_client(file: &str) -> (usize, usize) {
+    let (mut cases, mut commits) = (0usize, 0usize);
+    for (i, v) in load_json(file).into_iter().enumerate() {
         if v["cipher_suite"].as_u64() != Some(CIPHERSUITE_ID as u64) {
             continue;
         }
         if !v["external_psks"].as_array().unwrap().is_empty() {
             continue;
         }
-        let kp_msg = MlsMessage::decode_tls(&mut TlsReader::new(&unhex(&v["key_package"]))).unwrap();
-        let kp = MlsKeyPackage::decode_tls(&mut TlsReader::new(&kp_msg.payload)).unwrap();
-        let sig_seed: [u8; 32] = unhex(&v["signature_priv"]).try_into().unwrap();
-        let sig_kp = crypto::ed25519_keypair_from_seed(&sig_seed);
-        let bundle = hushroom_cordn::mls::messages::KeyPackageBundle {
-            key_package: kp,
-            init_private_key: unhex(&v["init_priv"]),
-            encryption_private_key: unhex(&v["encryption_priv"]),
-            signature_private_key: sig_kp.private_key,
-        };
+        cases += 1;
         let ext_tree = v.get("ratchet_tree").and_then(Value::as_str).map(|s| {
             let raw = hex::decode(s).unwrap();
             RatchetTree::decode_tls(&mut TlsReader::new(&raw)).unwrap()
         });
         let mut g = MlsGroup::process_welcome(
             &unhex(&v["welcome"]),
-            &bundle,
+            &bundle_of(&v),
             ext_tree.as_ref(),
             Default::default(),
         )
-        .unwrap();
+        .unwrap_or_else(|e| panic!("{file} case {i} welcome failed: {e}"));
         g.enforce_lifetimes = false;
         assert_eq!(
             g.epoch_secrets.epoch_authenticator,
             unhex(&v["initial_epoch_authenticator"])
         );
-        for ep in v["epochs"].as_array().unwrap() {
+        for (n, ep) in v["epochs"].as_array().unwrap().iter().enumerate() {
             for p_hex in ep["proposals"].as_array().unwrap() {
                 g.process(&unhex(p_hex), None)
-                    .unwrap_or_else(|e| panic!("case {i} proposal failed: {e}"));
+                    .unwrap_or_else(|e| panic!("{file} case {i} epoch {n} proposal failed: {e}"));
             }
-            let c_hex = unhex(&ep["commit"]);
-            g.process(&c_hex, None)
-                .unwrap_or_else(|e| panic!("case {i} commit failed: {e}"));
+            g.process(&unhex(&ep["commit"]), None)
+                .unwrap_or_else(|e| panic!("{file} case {i} epoch {n} commit failed: {e}"));
             assert_eq!(
                 g.epoch_secrets.epoch_authenticator,
                 unhex(&ep["epoch_authenticator"]),
-                "case {i} authenticator mismatch"
+                "{file} case {i} epoch {n} authenticator mismatch"
             );
+            commits += 1;
         }
     }
+    (cases, commits)
+}
+
+/// Every case of this file for our suite joins with a pre-shared key
+/// (RFC 9420 section 8.4), which this client does not have, so none of them
+/// can be followed. The test stays, ignored, as the record of that: it used
+/// to pass by skipping all of them.
+#[test]
+#[ignore = "needs pre-shared keys, which this client does not support"]
+fn vector_passive_client_handling_commit() {
+    let cases: Vec<Value> = load_json("passive-client-handling-commit.json")
+        .into_iter()
+        .filter(|v| v["cipher_suite"].as_u64() == Some(CIPHERSUITE_ID as u64))
+        .collect();
+    assert!(!cases.is_empty());
+    for v in &cases {
+        MlsGroup::process_welcome(&unhex(&v["welcome"]), &bundle_of(v), None, Default::default())
+            .expect("a Welcome that needs a pre-shared key");
+    }
+}
+
+/// Two hundred epochs of adds, updates and removes in one group: the tree
+/// gains and loses whole branches, which the short cases never do.
+#[test]
+fn vector_passive_client_random() {
+    let (cases, commits) = follow_passive_client("passive-client-random.json");
+    assert_eq!((cases, commits), (1, 200));
+}
+
+// =========================================================================
+// TreeKEM (RFC 9420 section 7) against treekem.json
+// =========================================================================
+
+struct TreeMember {
+    index: usize,
+    encryption_priv: Vec<u8>,
+    signature_priv: Vec<u8>,
+    path_keys: BTreeMap<usize, Vec<u8>>,
+}
+
+fn parent_key(tree: &RatchetTree, node: usize) -> Vec<u8> {
+    match tree.get_node(node) {
+        Some(TreeNode::Parent(parent)) => parent.encryption_key.clone(),
+        other => panic!("node {node} is not a parent: {other:?}"),
+    }
+}
+
+#[test]
+fn vector_treekem() {
+    let (mut cases, mut paths, mut skipped_nodes) = (0usize, 0usize, 0usize);
+    for (i, v) in load_json("treekem.json").into_iter().enumerate() {
+        if v["cipher_suite"].as_u64() != Some(CIPHERSUITE_ID as u64) {
+            continue;
+        }
+        cases += 1;
+        let group_id = unhex(&v["group_id"]);
+        let tree =
+            RatchetTree::decode_tls(&mut TlsReader::new(&unhex(&v["ratchet_tree"]))).unwrap();
+        assert_eq!(treekem::parent_hash_fault(&tree), None, "case {i}");
+        let context = |tree_hash: Vec<u8>| {
+            GroupContext {
+                version: 1,
+                cipher_suite: CIPHERSUITE_ID,
+                group_id: group_id.clone(),
+                epoch: v["epoch"].as_u64().unwrap(),
+                tree_hash,
+                confirmed_transcript_hash: unhex(&v["confirmed_transcript_hash"]),
+                extensions: Vec::new(),
+            }
+            .to_tls_bytes()
+        };
+
+        // Each member's private state fits the public tree.
+        let members: Vec<TreeMember> = v["leaves_private"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                let index = m["index"].as_u64().unwrap() as usize;
+                let encryption_priv = unhex(&m["encryption_priv"]);
+                assert_eq!(
+                    crypto::x25519_public_from_private(&encryption_priv).unwrap(),
+                    tree.get_leaf(index).unwrap().encryption_key
+                );
+                let mut path_keys = BTreeMap::new();
+                for held in m["path_secrets"].as_array().unwrap() {
+                    let node = held["node"].as_u64().unwrap() as usize;
+                    let node_secret =
+                        crypto::derive_secret(&unhex(&held["path_secret"]), "node").unwrap();
+                    let pair = crypto::hpke_derive_key_pair(&node_secret).unwrap();
+                    assert_eq!(pair.public_key, parent_key(&tree, node), "case {i} node {node}");
+                    path_keys.insert(node, pair.private_key);
+                }
+                TreeMember {
+                    index,
+                    encryption_priv,
+                    signature_priv: unhex(&m["signature_priv"]),
+                    path_keys,
+                }
+            })
+            .collect();
+
+        for u in v["update_paths"].as_array().unwrap() {
+            paths += 1;
+            let sender = u["sender"].as_u64().unwrap() as usize;
+            let path =
+                UpdatePath::decode_tls(&mut TlsReader::new(&unhex(&u["update_path"]))).unwrap();
+            let full = tree_math::direct_path(sender, tree.leaf_count).len();
+
+            // Somebody else's path, taken in by every other member.
+            let mut after = tree.clone();
+            treekem::merge_update_path(&mut after, sender, &path)
+                .unwrap_or_else(|e| panic!("case {i} sender {sender} merge: {e}"));
+            assert_eq!(after.tree_hash().to_vec(), unhex(&u["tree_hash_after"]));
+            assert_eq!(treekem::parent_hash_fault(&after), None);
+            skipped_nodes += full - path.nodes.len();
+            let ctx = context(after.tree_hash().to_vec());
+            let expected = u["path_secrets"].as_array().unwrap();
+            for m in members.iter().filter(|m| m.index != sender) {
+                let opened = treekem::open_update_path(
+                    &after,
+                    sender,
+                    m.index,
+                    &path.nodes,
+                    &ctx,
+                    &HashSet::new(),
+                    &m.encryption_priv,
+                    &m.path_keys,
+                )
+                .unwrap_or_else(|e| panic!("case {i} sender {sender} leaf {}: {e}", m.index));
+                assert_eq!(opened.steps[0].path_secret, unhex(&expected[m.index]));
+                assert_eq!(
+                    opened.commit_secret,
+                    unhex(&u["commit_secret"]),
+                    "case {i} sender {sender} leaf {}",
+                    m.index
+                );
+            }
+
+            // A path of our own from the same place, taken in by the rest.
+            let me = members.iter().find(|m| m.index == sender).unwrap();
+            let mut ours = tree.clone();
+            let old_leaf = tree.get_leaf(sender).unwrap().clone();
+            let sealed = treekem::seal_update_path(
+                &mut ours,
+                sender,
+                &crypto::random_bytes(32),
+                &HashSet::new(),
+                |parent_hash| {
+                    let mut leaf = LeafNode {
+                        encryption_key: crypto::x25519_generate().public_key,
+                        leaf_node_source: LeafNodeSource::Commit,
+                        lifetime: None,
+                        parent_hash: Some(parent_hash),
+                        signature: Vec::new(),
+                        ..old_leaf
+                    };
+                    let tbs = leaf.encode_tbs(Some(&group_id), Some(sender as u32));
+                    leaf.signature =
+                        crypto::sign_with_label(&me.signature_priv, "LeafNodeTBS", &tbs).unwrap();
+                    Ok(leaf)
+                },
+                |tree| context(tree.tree_hash().to_vec()),
+            )
+            .unwrap();
+            assert_eq!(treekem::parent_hash_fault(&ours), None);
+            let mut merged = tree.clone();
+            treekem::merge_update_path(&mut merged, sender, &sealed.update_path).unwrap();
+            assert_eq!(merged.tree_hash(), ours.tree_hash());
+            let ctx = context(ours.tree_hash().to_vec());
+            for m in members.iter().filter(|m| m.index != sender) {
+                let opened = treekem::open_update_path(
+                    &merged,
+                    sender,
+                    m.index,
+                    &sealed.update_path.nodes,
+                    &ctx,
+                    &HashSet::new(),
+                    &m.encryption_priv,
+                    &m.path_keys,
+                )
+                .unwrap();
+                assert_eq!(opened.commit_secret, sealed.secrets.commit_secret);
+            }
+        }
+    }
+    assert!(cases > 0 && paths > 0);
+    // The cases only say something about gaps if some paths skip a node.
+    assert!(skipped_nodes > 0, "no case has a filtered direct path");
+}
+
+/// A gap in the middle of a committer's path. Leaves 2 and 3 are gone, so
+/// for leaf 0 the node above them is skipped and the path is nodes 1 and 7.
+/// RFC 9420 section 7.4: the secret of node 7 comes straight from that of
+/// node 1, with no step spent on the skipped node between them.
+#[test]
+fn a_gap_in_the_path_costs_no_derivation_step() {
+    let v = load_json("treekem.json")
+        .into_iter()
+        .find(|v| {
+            v["cipher_suite"].as_u64() == Some(CIPHERSUITE_ID as u64)
+                && v["leaves_private"].as_array().unwrap().len() == 8
+        })
+        .expect("a full tree of eight");
+    let group_id = unhex(&v["group_id"]);
+    let mut tree =
+        RatchetTree::decode_tls(&mut TlsReader::new(&unhex(&v["ratchet_tree"]))).unwrap();
+    assert_eq!(tree.leaf_count, 8);
+    tree.remove_leaf(2);
+    tree.remove_leaf(3);
+    assert_eq!(tree.filtered_direct_path(0).0, vec![1, 7]);
+    assert_eq!(tree_math::direct_path(0, 8), vec![1, 3, 7]);
+
+    let members = v["leaves_private"].as_array().unwrap();
+    let signature_priv = unhex(&members[0]["signature_priv"]);
+    let old_leaf = tree.get_leaf(0).unwrap().clone();
+    let before = tree.clone();
+    let context = |tree: &RatchetTree| tree.tree_hash().to_vec();
+    let sealed = treekem::seal_update_path(
+        &mut tree,
+        0,
+        &[9u8; 32],
+        &HashSet::new(),
+        |parent_hash| {
+            let mut leaf = LeafNode {
+                encryption_key: crypto::x25519_generate().public_key,
+                leaf_node_source: LeafNodeSource::Commit,
+                lifetime: None,
+                parent_hash: Some(parent_hash),
+                signature: Vec::new(),
+                ..old_leaf
+            };
+            let tbs = leaf.encode_tbs(Some(&group_id), Some(0));
+            leaf.signature = crypto::sign_with_label(&signature_priv, "LeafNodeTBS", &tbs).unwrap();
+            Ok(leaf)
+        },
+        context,
+    )
+    .unwrap();
+
+    let steps = &sealed.secrets.steps;
+    assert_eq!(steps.iter().map(|s| s.node).collect::<Vec<_>>(), vec![1, 7]);
+    assert_eq!(steps[0].path_secret, vec![9u8; 32]);
+    assert_eq!(
+        steps[1].path_secret,
+        crypto::derive_secret(&steps[0].path_secret, "path").unwrap()
+    );
+    assert_eq!(
+        sealed.secrets.commit_secret,
+        crypto::derive_secret(&steps[1].path_secret, "path").unwrap()
+    );
+    assert!(tree.get_node(3).is_none());
+
+    // The neighbour at leaf 1 and a member across the tree both follow it.
+    let mut merged = before;
+    treekem::merge_update_path(&mut merged, 0, &sealed.update_path).unwrap();
+    assert_eq!(merged.tree_hash(), tree.tree_hash());
+    for reader in [1usize, 6] {
+        let m = &members[reader];
+        assert_eq!(m["index"].as_u64(), Some(reader as u64));
+        let mut path_keys = BTreeMap::new();
+        for held in m["path_secrets"].as_array().unwrap() {
+            let node_secret = crypto::derive_secret(&unhex(&held["path_secret"]), "node").unwrap();
+            path_keys.insert(
+                held["node"].as_u64().unwrap() as usize,
+                crypto::hpke_derive_key_pair(&node_secret).unwrap().private_key,
+            );
+        }
+        let opened = treekem::open_update_path(
+            &merged,
+            0,
+            reader,
+            &sealed.update_path.nodes,
+            &context(&merged),
+            &HashSet::new(),
+            &unhex(&m["encryption_priv"]),
+            &path_keys,
+        )
+        .unwrap();
+        assert_eq!(opened.commit_secret, sealed.secrets.commit_secret, "leaf {reader}");
+    }
+}
+
+// =========================================================================
+// Message protection (RFC 9420 section 6) against message-protection.json
+// =========================================================================
+
+/// A receiver at leaf 0 of a two-member group whose other member, at leaf 1,
+/// is the sender the vector's messages come from.
+fn receiver_of(v: &Value) -> MlsGroup {
+    let mut g = MlsGroup::create(
+        b"receiver".to_vec(),
+        unhex(&v["group_id"]),
+        Vec::new(),
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let mut sender = g.tree.get_leaf(0).unwrap().clone();
+    sender.signature_key = unhex(&v["signature_pub"]);
+    sender.encryption_key = crypto::x25519_generate().public_key;
+    g.tree.add_leaf(sender).unwrap();
+    g.group_context.epoch = v["epoch"].as_u64().unwrap();
+    g.group_context.tree_hash = unhex(&v["tree_hash"]);
+    g.group_context.confirmed_transcript_hash = unhex(&v["confirmed_transcript_hash"]);
+    g.group_context.extensions = Vec::new();
+    g.epoch_secrets.sender_data_secret = unhex(&v["sender_data_secret"]);
+    g.epoch_secrets.membership_key = unhex(&v["membership_key"]);
+    g.epoch_secrets.encryption_secret = unhex(&v["encryption_secret"]);
+    g.secret_tree = SecretTree::new(&g.epoch_secrets.encryption_secret, 2);
+    g
+}
+
+fn tampered(bytes: &[u8]) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    let last = out.len() - 1;
+    out[last] ^= 0x01;
+    out
+}
+
+#[test]
+fn vector_message_protection() {
+    let mut cases = 0usize;
+    for v in load_json("message-protection.json") {
+        if v["cipher_suite"].as_u64() != Some(CIPHERSUITE_ID as u64) {
+            continue;
+        }
+        cases += 1;
+
+        // An application message opens to the plaintext, signature and all.
+        let opened = receiver_of(&v)
+            .process(&unhex(&v["application_priv"]), None)
+            .unwrap();
+        assert_eq!(opened.sender_leaf_index, 1);
+        assert_eq!(opened.content, unhex(&v["application"]));
+        assert!(receiver_of(&v)
+            .process(&tampered(&unhex(&v["application_priv"])), None)
+            .is_err());
+
+        // A public proposal passes its signature and membership tag.
+        let mut g = receiver_of(&v);
+        let opened = g.process(&unhex(&v["proposal_pub"]), None).unwrap();
+        assert_eq!(opened.content, unhex(&v["proposal"]));
+        assert_eq!(g.pending_proposals.len(), 1);
+        assert!(matches!(
+            receiver_of(&v).process(&tampered(&unhex(&v["proposal_pub"])), None),
+            Err(GroupError::Undecryptable(_))
+        ));
+
+        // The commit is not one of this made-up group, so it cannot be
+        // applied. It is refused at the last check there is, the confirmation
+        // tag, which is past the membership tag, the decryption and the
+        // signature; a changed copy is refused before it gets that far.
+        for form in ["commit_pub", "commit_priv"] {
+            match receiver_of(&v).process(&unhex(&v[form]), None) {
+                Err(GroupError::Invalid(why)) => {
+                    assert!(why.contains("Confirmation tag"), "{form}: {why}")
+                }
+                other => panic!("{form}: {other:?}"),
+            }
+            assert!(matches!(
+                receiver_of(&v).process(&tampered(&unhex(&v[form])), None),
+                Err(GroupError::Undecryptable(_))
+            ));
+        }
+
+        // A private proposal decrypts and decodes. Only a member's own
+        // leaving is taken that way here, so this one is then turned down.
+        match receiver_of(&v).process(&unhex(&v["proposal_priv"]), None) {
+            Err(GroupError::Invalid(why)) => assert!(why.contains("SelfRemove"), "{why}"),
+            other => panic!("proposal_priv: {other:?}"),
+        }
+    }
+    assert!(cases > 0);
+}
+
+// =========================================================================
+// Welcomes and messages made by other MLS libraries
+// =========================================================================
+
+/// Joins by a Welcome another library made, then reads what its sender wrote.
+fn join_and_read(file: &str, exporter: fn(&Value) -> Value, known: HashSet<u16>) {
+    let text = std::fs::read_to_string(mls_vectors_dir().join(file)).expect(file);
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["cipher_suite"].as_u64(), Some(CIPHERSUITE_ID as u64));
+    let mut g = MlsGroup::process_welcome(&unhex(&v["welcome"]), &bundle_of(&v["joiner"]), None, known)
+        .unwrap_or_else(|e| panic!("{file}: welcome failed: {e}"));
+    g.enforce_lifetimes = false;
+
+    let exporter = exporter(&v);
+    let secret = g
+        .exporter_secret(
+            exporter["label"].as_str().unwrap(),
+            &unhex(&exporter["context"]),
+            exporter["length"].as_u64().unwrap() as usize,
+        )
+        .unwrap();
+    assert_eq!(secret, unhex(&exporter["secret"]), "{file}: exporter");
+
+    let messages = v["app_messages_alice_to_bob"].as_array().unwrap();
+    assert!(!messages.is_empty());
+    for (n, m) in messages.iter().enumerate() {
+        let opened = g
+            .process(&unhex(&m["private_message"]), None)
+            .unwrap_or_else(|e| panic!("{file}: message {n} failed: {e}"));
+        assert_eq!(opened.content, unhex(&m["plaintext"]), "{file}: message {n}");
+    }
+}
+
+#[test]
+fn welcome_from_openmls_is_joined_and_read() {
+    join_and_read("mdk-welcome.json", |v| v["exporter"].clone(), Default::default());
+}
+
+#[test]
+fn welcome_from_ts_mls_is_joined_and_read() {
+    join_and_read("tsmls-welcome.json", |v| v["exporter"].clone(), Default::default());
+}
+
+/// A group in Marmot's current profile: an application data dictionary in the
+/// group context and required capabilities this client has to meet.
+#[test]
+fn welcome_in_the_marmot_profile_is_joined_and_read() {
+    join_and_read(
+        "marmot-current-profile.json",
+        |v| v["exporters"]["group_event"].clone(),
+        hushroom_cordn::mls::cordn_known_extensions(),
+    );
 }
 
 // =========================================================================

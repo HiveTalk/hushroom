@@ -1,7 +1,7 @@
 //! MLS Ratchet Tree nodes, LeafNode, ParentNode, tree hash, parent-hash validation,
 //! filtered direct paths, resolution, and UpdatePath nodes.
 
-use crate::mls::crypto::{self, HpkeCiphertext, MlsCryptoError};
+use crate::mls::crypto::{self, HpkeCiphertext};
 use crate::mls::extensions::{Extension, RequiredCapabilities};
 use crate::mls::tls::{TlsEncode, TlsError, TlsReader, TlsWriter};
 use crate::mls::tree_math;
@@ -364,13 +364,6 @@ impl UpdatePathNode {
 }
 
 #[derive(Clone, Debug)]
-pub struct PathSecretAndKey {
-    pub path_secret: Vec<u8>,
-    pub private_key: Vec<u8>,
-    pub public_key: Vec<u8>,
-}
-
-#[derive(Clone, Debug)]
 pub struct RatchetTree {
     nodes: Vec<Option<TreeNode>>,
     pub leaf_count: usize,
@@ -648,6 +641,13 @@ impl RatchetTree {
                 f_dp.len()
             ));
         }
+        // A node of the direct path that the filtered path leaves out is
+        // blank after the update (RFC 9420 section 7.5).
+        for node_idx in tree_math::direct_path(sender_leaf, self.leaf_count) {
+            if !f_dp.contains(&node_idx) && node_idx < self.nodes.len() {
+                self.nodes[node_idx] = None;
+            }
+        }
         for (node_idx, pn) in f_dp.into_iter().zip(path_nodes) {
             self.set_parent(
                 node_idx,
@@ -659,27 +659,6 @@ impl RatchetTree {
             );
         }
         Ok(())
-    }
-
-    pub fn derive_path_secrets(
-        &self,
-        leaf_idx: usize,
-        leaf_secret: &[u8],
-    ) -> Result<Vec<PathSecretAndKey>, MlsCryptoError> {
-        let dp = tree_math::direct_path(leaf_idx, self.leaf_count);
-        let mut out = Vec::with_capacity(dp.len());
-        let mut cur = leaf_secret.to_vec();
-        for _ in dp {
-            let node_secret = crypto::derive_secret(&cur, "node")?;
-            let kp = crypto::hpke_derive_key_pair(&node_secret)?;
-            out.push(PathSecretAndKey {
-                path_secret: cur.clone(),
-                private_key: kp.private_key,
-                public_key: kp.public_key,
-            });
-            cur = crypto::derive_secret(&cur, "path")?;
-        }
-        Ok(out)
     }
 
     pub fn parent_hash_of(&self, node_idx: usize) -> Option<&[u8]> {

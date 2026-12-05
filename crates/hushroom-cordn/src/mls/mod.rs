@@ -10,6 +10,7 @@ pub mod messages;
 pub mod schedule;
 pub mod tls;
 pub mod tree;
+pub mod treekem;
 pub mod tree_math;
 
 pub use codecs::{

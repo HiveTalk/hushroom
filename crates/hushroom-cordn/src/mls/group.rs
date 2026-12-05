@@ -12,7 +12,7 @@ use crate::mls::framing::{
 };
 use crate::mls::messages::{
     AppDataOp, Commit, EncryptedGroupSecrets, GroupInfo, GroupSecrets, KeyPackageBundle,
-    MlsKeyPackage, Proposal, ProposalOrRef, ProposalSummary, UpdatePath, Welcome,
+    MlsKeyPackage, Proposal, ProposalOrRef, ProposalSummary, Welcome,
 };
 use crate::mls::schedule::{
     self, EpochSecrets, GroupContext, KeyNonceGeneration, SecretTree,
@@ -20,9 +20,9 @@ use crate::mls::schedule::{
 };
 use crate::mls::tls::{TlsEncode, TlsReader, TlsWriter};
 use crate::mls::tree::{
-    Capabilities, Credential, LeafNode, LeafNodeSource, Lifetime, PathSecretAndKey,
-    RatchetTree, TreeNode, UpdatePathNode,
+    Capabilities, Credential, LeafNode, LeafNodeSource, Lifetime, RatchetTree,
 };
+use crate::mls::treekem::{self, PathSecrets, PathStep};
 use crate::mls::tree_math;
 use crate::nostr::relay::now_unix_secs;
 use std::collections::{BTreeMap, HashSet};
@@ -395,7 +395,7 @@ impl MlsGroup {
             ));
         }
 
-        if let Some(reason) = verify_tree_parent_hashes_for_join(&tree) {
+        if let Some(reason) = treekem::parent_hash_fault(&tree) {
             return Err(GroupError::Invalid(format!(
                 "GroupInfo ratchet_tree fails parent_hash validation: {reason}"
             )));
@@ -453,13 +453,14 @@ impl MlsGroup {
             enforce_lifetimes: true,
         };
 
-        if let Some(ps) = group_secrets.path_secret {
-            if let Some(anc_idx) = joined.direct_path_index_of_ancestor_with(group_info.signer) {
-                let full_path = tree_math::direct_path(my_leaf_index as usize, joined.tree.leaf_count);
-                if let Some(&node_idx) = full_path.get(anc_idx) {
-                    joined.remember_path_keys(node_idx, &ps)?;
-                }
-            }
+        if let Some(path_secret) = group_secrets.path_secret {
+            let steps = treekem::joiner_secrets(
+                &joined.tree,
+                group_info.signer as usize,
+                my_leaf_index as usize,
+                &path_secret,
+            )?;
+            joined.keep_path_keys(group_info.signer as usize, &steps);
         }
         Ok(joined)
     }
@@ -539,31 +540,30 @@ impl MlsGroup {
         }
     }
 
-    fn remember_path_keys(
-        &mut self,
-        from_node_index: usize,
-        path_secret: &[u8],
-    ) -> Result<(), GroupError> {
-        let full_path = tree_math::direct_path(self.my_leaf_index as usize, self.tree.leaf_count);
-        let Some(start) = full_path.iter().position(|&n| n == from_node_index) else {
-            return Ok(());
-        };
-        let mut secret = path_secret.to_vec();
-        for &node_idx in &full_path[start..] {
-            let node_secret = crypto::derive_secret(&secret, "node")?;
-            let kp = crypto::hpke_derive_key_pair(&node_secret)?;
-            self.path_private_keys.insert(node_idx, kp.private_key);
-            secret = crypto::derive_secret(&secret, "path")?;
+    /// Takes the keys a path gave this member. Every node this member
+    /// shares with the path's sender was replaced or blanked by that path, so
+    /// an older key for one of them is dropped.
+    fn keep_path_keys(&mut self, sender_leaf: usize, steps: &[PathStep]) {
+        if (self.my_leaf_index as usize) >= self.tree.leaf_count
+            || sender_leaf >= self.tree.leaf_count
+        {
+            return;
         }
-        let path_set: HashSet<usize> = full_path.into_iter().collect();
-        self.path_private_keys.retain(|k, _| path_set.contains(k));
-        Ok(())
-    }
-
-    fn direct_path_index_of_ancestor_with(&self, other_leaf: u32) -> Option<usize> {
-        let my_dp = tree_math::direct_path(self.my_leaf_index as usize, self.tree.leaf_count);
-        let other_dp = tree_math::direct_path(other_leaf as usize, self.tree.leaf_count);
-        my_dp.iter().position(|n| other_dp.contains(n))
+        let mine: HashSet<usize> =
+            tree_math::direct_path(self.my_leaf_index as usize, self.tree.leaf_count)
+                .into_iter()
+                .collect();
+        let senders: HashSet<usize> = tree_math::direct_path(sender_leaf, self.tree.leaf_count)
+            .into_iter()
+            .collect();
+        self.path_private_keys
+            .retain(|node, _| mine.contains(node) && !senders.contains(node));
+        for step in steps {
+            if mine.contains(&step.node) {
+                self.path_private_keys
+                    .insert(step.node, step.private_key.clone());
+            }
+        }
     }
 
     pub fn propose_add(&mut self, key_package_bytes: &[u8]) -> Result<(), GroupError> {
@@ -608,6 +608,20 @@ impl MlsGroup {
     }
 
     pub fn commit(&mut self, commit_exporter_label: Option<(&str, &[u8])>) -> Result<CommitResult, GroupError> {
+        // RFC 9420 section 12.2: a commit never removes its own committer.
+        // Checked before anything changes, so a refusal leaves the group as
+        // it was.
+        if (self.my_leaf_index as usize) >= self.tree.leaf_count
+            || self.tree.get_leaf(self.my_leaf_index as usize).is_none()
+            || self.pending_proposals.iter().any(|p| {
+                matches!(p.proposal, Proposal::SelfRemove)
+                    && p.sender_leaf_index == self.my_leaf_index
+            })
+        {
+            return Err(GroupError::Invalid(
+                "a commit cannot remove the member who makes it".into(),
+            ));
+        }
         let retained_for_this_epoch = self.capture_retained_epoch();
         let proposals = self.pending_proposals.clone();
         let pre_commit_exporter_secret = if let Some((lbl, ctx)) = commit_exporter_label {
@@ -661,127 +675,68 @@ impl MlsGroup {
         }
         self.enforce_required_capabilities()?;
 
-        let leaf_secret = crypto::random_bytes(crypto::HASH_LEN);
-        let path_secrets = self
-            .tree
-            .derive_path_secrets(self.my_leaf_index as usize, &leaf_secret)?;
-        if needs_path && !path_secrets.is_empty() {
-            let full_path = tree_math::direct_path(self.my_leaf_index as usize, self.tree.leaf_count);
-            let path_set: HashSet<usize> = full_path.iter().copied().collect();
-            self.path_private_keys.retain(|k, _| path_set.contains(k));
-            for (i, &node_idx) in full_path.iter().enumerate() {
-                if let Some(ps) = path_secrets.get(i) {
-                    self.path_private_keys
-                        .insert(node_idx, ps.private_key.clone());
-                }
-            }
-        }
-
+        let my_leaf = self.my_leaf_index as usize;
         let new_leaf_indices: HashSet<usize> =
             added_members.iter().map(|(l, _)| *l as usize).collect();
 
+        let mut path_secrets: Option<PathSecrets> = None;
         let update_path = if needs_path {
-            let (f_dp, f_cp) = self.tree.filtered_direct_path(self.my_leaf_index as usize);
-            let dp = tree_math::direct_path(self.my_leaf_index as usize, self.tree.leaf_count);
-            let filtered_ps: Vec<&PathSecretAndKey> = dp
-                .iter()
-                .enumerate()
-                .filter_map(|(i, d)| f_dp.contains(d).then_some(&path_secrets[i]))
-                .collect();
-
-            let pre_update_siblings = self.capture_pre_update_sibling_hashes(self.my_leaf_index as usize);
-            let staged_nodes: Vec<UpdatePathNode> = filtered_ps
-                .iter()
-                .map(|pk| UpdatePathNode {
-                    encryption_key: pk.public_key.clone(),
-                    encrypted_path_secret: Vec::new(),
-                })
-                .collect();
-            self.tree
-                .apply_update_path(self.my_leaf_index as usize, &staged_nodes)
-                .map_err(GroupError::Invalid)?;
-
-            let (parent_hashes, leaf_parent_hash) =
-                compute_sender_parent_hashes(&self.tree, self.my_leaf_index as usize, &pre_update_siblings)?;
-            for &node_idx in &f_dp {
-                if let Some(TreeNode::Parent(mut pn)) = self.tree.get_node(node_idx).cloned() {
-                    pn.parent_hash = parent_hashes.get(&node_idx).cloned().unwrap_or_default();
-                    self.tree.set_parent(node_idx, Some(pn));
-                }
-            }
-
             let new_enc_kp = crypto::x25519_generate();
-            let prev_leaf = self.tree.get_leaf(self.my_leaf_index as usize).cloned();
+            let prev_leaf = self.tree.get_leaf(my_leaf).cloned();
             let sig_pub = crypto::ed25519_public_from_private(&self.signing_private_key)?;
-            let new_leaf = build_leaf_node(
-                new_enc_kp.public_key,
-                sig_pub,
-                prev_leaf
-                    .as_ref()
-                    .and_then(|l| match &l.credential {
-                        Credential::Basic(b) => Some(b.clone()),
-                        _ => None,
-                    })
-                    .unwrap_or_default(),
-                LeafNodeSource::Commit,
-                &self.signing_private_key,
-                Some(&self.group_context.group_id),
-                Some(self.my_leaf_index),
-                Some(leaf_parent_hash),
-                prev_leaf
-                    .as_ref()
-                    .map(|l| l.capabilities.clone())
-                    .unwrap_or_default(),
-                prev_leaf.map(|l| l.extensions).unwrap_or_default(),
-                None,
-            )?;
-            self.encryption_private_key = new_enc_kp.private_key;
-            self.tree.set_leaf(self.my_leaf_index as usize, Some(new_leaf.clone()));
-
+            let signing_key = self.signing_private_key.clone();
+            let group_id = self.group_context.group_id.clone();
+            let leaf_index = self.my_leaf_index;
+            let leaf_public = new_enc_kp.public_key.clone();
             let mut path_ctx = self.group_context.clone();
             path_ctx.epoch += 1;
-            path_ctx.tree_hash = self.tree.tree_hash().to_vec();
-            let path_enc_ctx_bytes = path_ctx.to_tls_bytes();
 
-            let mut path_nodes = Vec::with_capacity(filtered_ps.len());
-            for ((staged, &copath_node), ps) in
-                staged_nodes.into_iter().zip(&f_cp).zip(filtered_ps)
-            {
-                let res_nodes: Vec<usize> = self
-                    .tree
-                    .resolution(copath_node)
-                    .into_iter()
-                    .filter(|&rn| {
-                        !(tree_math::is_leaf(rn)
-                            && new_leaf_indices.contains(&tree_math::node_to_leaf(rn)))
-                    })
-                    .collect();
-                let mut encrypted_secrets = Vec::with_capacity(res_nodes.len());
-                for rn in res_nodes {
-                    if let Some(node) = self.tree.get_node(rn) {
-                        let recip_pub = match node {
-                            TreeNode::Leaf(l) => &l.encryption_key,
-                            TreeNode::Parent(p) => &p.encryption_key,
-                        };
-                        let ct = crypto::encrypt_with_label(
-                            recip_pub,
-                            "UpdatePathNode",
-                            &path_enc_ctx_bytes,
-                            &ps.path_secret,
-                        )?;
-                        encrypted_secrets.push(ct);
-                    }
-                }
-                path_nodes.push(UpdatePathNode {
-                    encryption_key: staged.encryption_key,
-                    encrypted_path_secret: encrypted_secrets,
-                });
+            let sealed = treekem::seal_update_path(
+                &mut self.tree,
+                my_leaf,
+                &crypto::random_bytes(crypto::HASH_LEN),
+                &new_leaf_indices,
+                |parent_hash| {
+                    build_leaf_node(
+                        leaf_public,
+                        sig_pub,
+                        prev_leaf
+                            .as_ref()
+                            .and_then(|l| match &l.credential {
+                                Credential::Basic(b) => Some(b.clone()),
+                                _ => None,
+                            })
+                            .unwrap_or_default(),
+                        LeafNodeSource::Commit,
+                        &signing_key,
+                        Some(&group_id),
+                        Some(leaf_index),
+                        Some(parent_hash),
+                        prev_leaf
+                            .as_ref()
+                            .map(|l| l.capabilities.clone())
+                            .unwrap_or_default(),
+                        prev_leaf
+                            .as_ref()
+                            .map(|l| l.extensions.clone())
+                            .unwrap_or_default(),
+                        None,
+                    )
+                },
+                |tree| {
+                    path_ctx.tree_hash = tree.tree_hash().to_vec();
+                    path_ctx.to_tls_bytes()
+                },
+            )?;
+            self.encryption_private_key = new_enc_kp.private_key;
+            // The whole direct path is new, so no older key on it holds.
+            self.path_private_keys.clear();
+            for step in &sealed.secrets.steps {
+                self.path_private_keys
+                    .insert(step.node, step.private_key.clone());
             }
-
-            Some(UpdatePath {
-                leaf_node: new_leaf,
-                nodes: path_nodes,
-            })
+            path_secrets = Some(sealed.secrets);
+            Some(sealed.update_path)
         } else {
             None
         };
@@ -792,12 +747,9 @@ impl MlsGroup {
         };
         let commit_bytes = commit.to_tls_bytes();
 
-        let commit_secret = if update_path.is_none() {
-            vec![0u8; crypto::HASH_LEN]
-        } else if let Some(last) = path_secrets.last() {
-            crypto::derive_secret(&last.path_secret, "path")?
-        } else {
-            leaf_secret
+        let commit_secret = match &path_secrets {
+            Some(secrets) => secrets.commit_secret.clone(),
+            None => vec![0u8; crypto::HASH_LEN],
         };
 
         let new_tree_hash = self.tree.tree_hash().to_vec();
@@ -859,7 +811,7 @@ impl MlsGroup {
         self.interim_transcript_hash = crypto::sha256(interim_w.as_slice()).to_vec();
 
         let welcome_bytes = if !added_members.is_empty() {
-            Some(self.build_welcome(&added_members, &path_secrets, &confirmation_tag)?)
+            Some(self.build_welcome(&added_members, path_secrets.as_ref(), &confirmation_tag)?)
         } else {
             None
         };
@@ -891,7 +843,7 @@ impl MlsGroup {
     fn build_welcome(
         &self,
         added: &[(u32, MlsKeyPackage)],
-        committer_path_secrets: &[PathSecretAndKey],
+        committer_path: Option<&PathSecrets>,
         confirmation_tag: &[u8],
     ) -> Result<Vec<u8>, GroupError> {
         let rt_ext = Extension {
@@ -925,10 +877,15 @@ impl MlsGroup {
 
         let mut secrets = Vec::with_capacity(added.len());
         for (leaf_idx, kp) in added {
-            let ps = self
-                .direct_path_index_of_ancestor_with(*leaf_idx)
-                .and_then(|idx| committer_path_secrets.get(idx))
-                .map(|p| p.path_secret.clone());
+            // The secret of the lowest node above both the committer and
+            // the new member, which is always on the committer's filtered path.
+            let joiner_path = tree_math::direct_path(*leaf_idx as usize, self.tree.leaf_count);
+            let ps = committer_path.and_then(|path| {
+                path.steps
+                    .iter()
+                    .find(|step| joiner_path.contains(&step.node))
+                    .map(|step| step.path_secret.clone())
+            });
             let gs = GroupSecrets {
                 joiner_secret: self.epoch_secrets.joiner_secret.clone(),
                 path_secret: ps,
@@ -1545,6 +1502,14 @@ impl MlsGroup {
             new_leaves_in_commit.insert(idx as usize);
         }
         self.enforce_required_capabilities()?;
+        // RFC 9420 section 12.2: a commit never removes its own committer.
+        if (sender_leaf as usize) >= self.tree.leaf_count
+            || self.tree.get_leaf(sender_leaf as usize).is_none()
+        {
+            return Err(GroupError::Invalid(
+                "a commit cannot remove the member who makes it".into(),
+            ));
+        }
 
         let old_epoch = self.group_context.epoch;
         let removed_self = (self.my_leaf_index as usize) >= self.tree.leaf_count
@@ -1581,99 +1546,23 @@ impl MlsGroup {
                     }
                 }
             }
-            let pre_update_siblings = self.capture_pre_update_sibling_hashes(sender_leaf as usize);
-            self.tree.set_leaf(sender_leaf as usize, Some(up.leaf_node.clone()));
-            self.tree
-                .apply_update_path(sender_leaf as usize, &up.nodes)
-                .map_err(GroupError::Invalid)?;
-
-            if !verify_parent_hash(
-                &self.tree,
-                sender_leaf as usize,
-                up,
-                &pre_update_siblings,
-            )? {
-                return Err(GroupError::Invalid(
-                    "Parent hash verification failed for UpdatePath".into(),
-                ));
-            }
-
-            let (recv_parent_hashes, _) =
-                compute_sender_parent_hashes(&self.tree, sender_leaf as usize, &pre_update_siblings)?;
-            let (f_dp, f_cp) = self.tree.filtered_direct_path(sender_leaf as usize);
-            for &node_idx in &f_dp {
-                if let Some(TreeNode::Parent(mut pn)) = self.tree.get_node(node_idx).cloned() {
-                    pn.parent_hash = recv_parent_hashes.get(&node_idx).cloned().unwrap_or_default();
-                    self.tree.set_parent(node_idx, Some(pn));
-                }
-            }
-
-            let unfiltered_dp = tree_math::direct_path(sender_leaf as usize, self.tree.leaf_count);
-            let my_path = tree_math::direct_path(self.my_leaf_index as usize, self.tree.leaf_count);
+            treekem::merge_update_path(&mut self.tree, sender_leaf as usize, up)?;
 
             let mut path_ctx = self.group_context.clone();
             path_ctx.epoch += 1;
             path_ctx.tree_hash = self.tree.tree_hash().to_vec();
-            let path_dec_ctx_bytes = path_ctx.to_tls_bytes();
-
-            let common_unfiltered_idx = unfiltered_dp
-                .iter()
-                .position(|n| my_path.contains(n))
-                .ok_or_else(|| GroupError::Invalid("no common ancestor with sender".into()))?;
-            let common_node = unfiltered_dp[common_unfiltered_idx];
-            let common_filtered_idx = f_dp
-                .iter()
-                .position(|&n| n == common_node)
-                .ok_or_else(|| GroupError::Invalid("common ancestor not in filtered_dp".into()))?;
-
-            let path_node = &up.nodes[common_filtered_idx];
-            let copath_node = f_cp[common_filtered_idx];
-            let resolution: Vec<usize> = self
-                .tree
-                .resolution(copath_node)
-                .into_iter()
-                .filter(|&rn| {
-                    !(tree_math::is_leaf(rn)
-                        && new_leaves_in_commit.contains(&tree_math::node_to_leaf(rn)))
-                })
-                .collect();
-
-            let my_node = tree_math::leaf_to_node(self.my_leaf_index as usize);
-            let mut recovered_ps: Option<Vec<u8>> = None;
-            for (i, &rn) in resolution.iter().enumerate() {
-                if i >= path_node.encrypted_path_secret.len() {
-                    continue;
-                }
-                let key_opt = if rn == my_node {
-                    Some(&self.encryption_private_key)
-                } else {
-                    self.path_private_keys.get(&rn)
-                };
-                if let Some(key) = key_opt {
-                    let ct = &path_node.encrypted_path_secret[i];
-                    if let Ok(ps) = crypto::decrypt_with_label(
-                        key,
-                        "UpdatePathNode",
-                        &path_dec_ctx_bytes,
-                        &ct.kem_output,
-                        &ct.ciphertext,
-                    ) {
-                        recovered_ps = Some(ps);
-                        break;
-                    }
-                }
-            }
-            let recovered_ps = recovered_ps.ok_or_else(|| {
-                GroupError::Undecryptable("could not decrypt any UpdatePathNode path_secret".into())
-            })?;
-
-            self.remember_path_keys(common_node, &recovered_ps)?;
-            let steps_to_root = unfiltered_dp.len() - common_unfiltered_idx - 1;
-            let mut cur_ps = recovered_ps;
-            for _ in 0..steps_to_root {
-                cur_ps = crypto::derive_secret(&cur_ps, "path")?;
-            }
-            commit_secret = crypto::derive_secret(&cur_ps, "path")?;
+            let opened = treekem::open_update_path(
+                &self.tree,
+                sender_leaf as usize,
+                self.my_leaf_index as usize,
+                &up.nodes,
+                &path_ctx.to_tls_bytes(),
+                &new_leaves_in_commit,
+                &self.encryption_private_key,
+                &self.path_private_keys,
+            )?;
+            self.keep_path_keys(sender_leaf as usize, &opened.steps);
+            commit_secret = opened.commit_secret;
         }
 
         let conf_hash_input = build_confirmed_transcript_hash_input(
@@ -1851,23 +1740,6 @@ impl MlsGroup {
             }
         }
         Ok(())
-    }
-
-    fn capture_pre_update_sibling_hashes(&self, sender_leaf: usize) -> BTreeMap<usize, [u8; 32]> {
-        let dp = tree_math::direct_path(sender_leaf, self.tree.leaf_count);
-        let total = tree_math::node_count(self.tree.leaf_count);
-        let mut map = BTreeMap::new();
-        for (i, _) in dp.iter().enumerate() {
-            let child = if i == 0 {
-                tree_math::leaf_to_node(sender_leaf)
-            } else {
-                dp[i - 1]
-            };
-            if let Some(sib) = tree_math::sibling(child, total) {
-                map.insert(i, self.tree.tree_hash_node(sib));
-            }
-        }
-        map
     }
 }
 
@@ -2172,130 +2044,6 @@ pub fn build_confirmed_transcript_hash_input(
     w.into_bytes()
 }
 
-fn encode_parent_hash_input(
-    encryption_key: &[u8],
-    parent_hash: &[u8],
-    original_sibling_tree_hash: &[u8],
-) -> Vec<u8> {
-    let mut w = TlsWriter::default();
-    w.put_opaque_varint(encryption_key);
-    w.put_opaque_varint(parent_hash);
-    w.put_opaque_varint(original_sibling_tree_hash);
-    w.into_bytes()
-}
-
-fn compute_sender_parent_hashes(
-    tree: &RatchetTree,
-    sender_leaf: usize,
-    pre_update_siblings: &BTreeMap<usize, [u8; 32]>,
-) -> Result<(BTreeMap<usize, Vec<u8>>, Vec<u8>), GroupError> {
-    let (f_dp, _) = tree.filtered_direct_path(sender_leaf);
-    let unfiltered_dp = tree_math::direct_path(sender_leaf, tree.leaf_count);
-    if f_dp.is_empty() {
-        return Ok((BTreeMap::new(), Vec::new()));
-    }
-    let filtered_levels: Vec<usize> = f_dp
-        .iter()
-        .map(|d| unfiltered_dp.iter().position(|u| u == d).unwrap())
-        .collect();
-    let mut hashes: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
-    hashes.insert(*f_dp.last().unwrap(), Vec::new());
-
-    if f_dp.len() >= 2 {
-        for i in (0..f_dp.len() - 1).rev() {
-            let x_idx = f_dp[i];
-            let p_idx = f_dp[i + 1];
-            let p_level = filtered_levels[i + 1];
-            let Some(TreeNode::Parent(pn)) = tree.get_node(p_idx) else {
-                hashes.insert(x_idx, Vec::new());
-                continue;
-            };
-            let sib_hash = pre_update_siblings
-                .get(&p_level)
-                .ok_or_else(|| GroupError::Invalid("missing pre-update sibling hash".into()))?;
-            let ph_in = encode_parent_hash_input(
-                &pn.encryption_key,
-                hashes.get(&p_idx).map(Vec::as_slice).unwrap_or(&[]),
-                sib_hash,
-            );
-            hashes.insert(x_idx, crypto::sha256(&ph_in).to_vec());
-        }
-    }
-
-    let imm_idx = f_dp[0];
-    let imm_level = filtered_levels[0];
-    let leaf_ph = if let Some(TreeNode::Parent(pn)) = tree.get_node(imm_idx) {
-        let sib_hash = pre_update_siblings
-            .get(&imm_level)
-            .ok_or_else(|| GroupError::Invalid("missing immediate sibling hash".into()))?;
-        let ph_in = encode_parent_hash_input(
-            &pn.encryption_key,
-            hashes.get(&imm_idx).map(Vec::as_slice).unwrap_or(&[]),
-            sib_hash,
-        );
-        crypto::sha256(&ph_in).to_vec()
-    } else {
-        Vec::new()
-    };
-
-    Ok((hashes, leaf_ph))
-}
-
-fn verify_parent_hash(
-    tree: &RatchetTree,
-    sender_leaf: usize,
-    up: &UpdatePath,
-    pre_update_siblings: &BTreeMap<usize, [u8; 32]>,
-) -> Result<bool, GroupError> {
-    let (f_dp, _) = tree.filtered_direct_path(sender_leaf);
-    if f_dp.is_empty() {
-        return Ok(true);
-    }
-    let (_, expected_leaf_ph) =
-        compute_sender_parent_hashes(tree, sender_leaf, pre_update_siblings)?;
-    let actual = up.leaf_node.parent_hash.as_deref().unwrap_or(&[]);
-    Ok(actual == expected_leaf_ph.as_slice())
-}
-
-fn verify_tree_parent_hashes_for_join(tree: &RatchetTree) -> Option<String> {
-    if tree.leaf_count == 0 {
-        return None;
-    }
-    for p_idx in tree.parent_node_indices() {
-        let Some(TreeNode::Parent(pn)) = tree.get_node(p_idx) else {
-            continue;
-        };
-        let excluded: HashSet<u32> = pn.unmerged_leaves.iter().copied().collect();
-        let left_idx = tree_math::left(p_idx);
-        let right_idx = tree_math::right(p_idx);
-
-        let hash_with_sib = |sib: usize| {
-            let orig_sib = tree.original_tree_hash_node(sib, &excluded);
-            crypto::sha256(&encode_parent_hash_input(
-                &pn.encryption_key,
-                &pn.parent_hash,
-                &orig_sib,
-            ))
-        };
-        let exp_left = hash_with_sib(right_idx);
-        let exp_right = hash_with_sib(left_idx);
-        let found_left = tree
-            .resolution_excluding(left_idx, &excluded)
-            .into_iter()
-            .any(|rn| tree.parent_hash_of(rn) == Some(exp_left.as_slice()));
-        let found_right = tree
-            .resolution_excluding(right_idx, &excluded)
-            .into_iter()
-            .any(|rn| tree.parent_hash_of(rn) == Some(exp_right.as_slice()));
-        if found_left == found_right {
-            return Some(format!(
-                "parent node {p_idx} invalid (matched left={found_left} right={found_right})"
-            ));
-        }
-    }
-    None
-}
-
 fn summarize_proposal(p: &Proposal, tree: &RatchetTree) -> ProposalSummary {
     match p {
         Proposal::Add { key_package } => ProposalSummary::Add {
@@ -2321,5 +2069,92 @@ fn summarize_proposal(p: &Proposal, tree: &RatchetTree) -> ProposalSummary {
             ProposalSummary::GroupContextExtensions { new_metadata }
         }
         other => ProposalSummary::Other(format!("{:?}", other.proposal_type())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Alice at leaf 0 and Bob, whom she added, at leaf 1.
+    fn pair() -> (MlsGroup, MlsGroup) {
+        let mut alice = MlsGroup::create(
+            b"alice".to_vec(),
+            b"group".to_vec(),
+            Vec::new(),
+            Capabilities::default(),
+            HashSet::new(),
+        )
+        .unwrap();
+        let bundle =
+            MlsGroup::generate_key_package(b"bob".to_vec(), Capabilities::default(), Vec::new(), None)
+                .unwrap();
+        alice.propose_add(&bundle.key_package.to_tls_bytes()).unwrap();
+        let added = alice.commit(None).unwrap();
+        let bob = MlsGroup::process_welcome(
+            added.welcome_bytes.as_deref().unwrap(),
+            &bundle,
+            None,
+            HashSet::new(),
+        )
+        .unwrap();
+        (alice, bob)
+    }
+
+    /// A member's commit, properly signed and tagged, that also carries that
+    /// member's own leaving. The last leaf goes, the tree shrinks, and the
+    /// path that follows is for a leaf that is no longer there.
+    #[test]
+    fn a_commit_that_removes_its_own_sender_is_refused() {
+        let (mut alice, bob) = pair();
+        let made = bob.clone().commit(None).unwrap();
+        let mut commit = Commit::decode_tls(&mut TlsReader::new(&made.commit_bytes)).unwrap();
+        assert!(commit.update_path.is_some());
+        commit
+            .proposals
+            .push(ProposalOrRef::Inline(Proposal::SelfRemove));
+        let commit_bytes = commit.to_tls_bytes();
+        let tbs = build_commit_framed_content_tbs(
+            &bob.group_context.group_id,
+            bob.group_context.epoch,
+            bob.my_leaf_index,
+            &commit_bytes,
+            &bob.group_context.to_tls_bytes(),
+            WireFormat::PublicMessage,
+        );
+        let signature =
+            crypto::sign_with_label(&bob.signing_private_key, "FramedContentTBS", &tbs).unwrap();
+        let framed = frame_public_message_commit(
+            &bob.group_context.group_id,
+            bob.group_context.epoch,
+            bob.my_leaf_index,
+            &commit_bytes,
+            &[7; 32],
+            &signature,
+            &bob.epoch_secrets.membership_key,
+            &tbs,
+        );
+
+        let epoch = alice.group_context.epoch;
+        match alice.process(&framed, None) {
+            Err(GroupError::Invalid(why)) => assert!(why.contains("cannot remove"), "{why}"),
+            other => panic!("not refused: {other:?}"),
+        }
+        assert_eq!(alice.group_context.epoch, epoch);
+        assert!(alice.tree.get_leaf(1).is_some());
+    }
+
+    #[test]
+    fn a_member_cannot_commit_their_own_leaving() {
+        let (_, mut bob) = pair();
+        let before = bob.tree.to_tls_bytes();
+        bob.pending_proposals.push(PendingProposal {
+            proposal: Proposal::SelfRemove,
+            sender_leaf_index: bob.my_leaf_index,
+            authenticated_content_bytes: None,
+        });
+        bob.propose_group_context_extensions(Vec::new());
+        assert!(matches!(bob.commit(None), Err(GroupError::Invalid(_))));
+        assert_eq!(bob.tree.to_tls_bytes(), before);
     }
 }
