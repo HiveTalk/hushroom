@@ -525,7 +525,9 @@ impl AccountRuntime {
             store.insert_messages(&[msg_row.clone()])?;
             if let Some(mut g) = store.load_group(gid)? {
                 g.last_cursor = g.last_cursor.max(posted.cursor);
-                g.fetch_cursor = g.fetch_cursor.max(posted.cursor);
+                // The fetch cursor stays where reading got to: others may
+                // have posted between that and this post, and this post
+                // comes back through the stream as its own echo.
                 store.save_group(&g)?;
             }
         }

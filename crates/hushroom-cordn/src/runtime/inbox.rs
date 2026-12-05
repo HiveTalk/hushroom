@@ -258,6 +258,11 @@ impl AccountRuntime {
         let target = req.kp_ref.as_deref().unwrap_or(&req.requester_pk).to_string();
         let lock = self.group_lock(&req.gid).await;
         let _guard = lock.lock().await;
+        // A commit staged on a view behind the stream is refused by every
+        // member who is not behind (Cordn multi-device section 10.6), so
+        // read what is there first. A coordinator that cannot be reached
+        // could not take the commit either.
+        self.catch_up_group_locked(&req.gid).await?;
         let record = self
             .store_group(&req.gid)?
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {} not found", req.gid)))?;

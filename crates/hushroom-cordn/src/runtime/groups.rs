@@ -136,6 +136,11 @@ impl AccountRuntime {
     ) -> Result<Vec<String>, RuntimeError> {
         let lock = self.group_lock(gid).await;
         let _guard = lock.lock().await;
+        // A commit staged on a view behind the stream is refused by every
+        // member who is not behind (Cordn multi-device section 10.6), so
+        // read what is there first. A coordinator that cannot be reached
+        // could not take the commit either.
+        self.catch_up_group_locked(gid).await?;
         let record = self
             .store_group(gid)?
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
@@ -293,7 +298,9 @@ impl AccountRuntime {
             store.insert_messages(&[sys_msg.clone()])?;
             if let Some(mut g) = store.load_group(gid)? {
                 g.last_cursor = g.last_cursor.max(posted.cursor);
-                g.fetch_cursor = g.fetch_cursor.max(posted.cursor);
+                // The fetch cursor stays where reading got to: others may
+                // have posted between that and this post, and this post
+                // comes back through the stream as its own echo.
                 store.save_group(&g)?;
             }
         }
@@ -315,6 +322,11 @@ impl AccountRuntime {
     ) -> Result<GroupMetadata, RuntimeError> {
         let lock = self.group_lock(gid).await;
         let _guard = lock.lock().await;
+        // A commit staged on a view behind the stream is refused by every
+        // member who is not behind (Cordn multi-device section 10.6), so
+        // read what is there first. A coordinator that cannot be reached
+        // could not take the commit either.
+        self.catch_up_group_locked(gid).await?;
         let record = self
             .store_group(gid)?
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
@@ -380,7 +392,9 @@ impl AccountRuntime {
             let store = self.store.lock().unwrap();
             if let Some(mut g) = store.load_group(gid)? {
                 g.last_cursor = g.last_cursor.max(posted.cursor);
-                g.fetch_cursor = g.fetch_cursor.max(posted.cursor);
+                // The fetch cursor stays where reading got to: others may
+                // have posted between that and this post, and this post
+                // comes back through the stream as its own echo.
                 store.save_group(&g)?;
             }
         }
@@ -407,6 +421,11 @@ impl AccountRuntime {
 
         let lock = self.group_lock(gid).await;
         let _guard = lock.lock().await;
+        // A commit staged on a view behind the stream is refused by every
+        // member who is not behind (Cordn multi-device section 10.6), so
+        // read what is there first. A coordinator that cannot be reached
+        // could not take the commit either.
+        self.catch_up_group_locked(gid).await?;
         let record = self
             .store_group(gid)?
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
@@ -508,7 +527,9 @@ impl AccountRuntime {
             store.insert_messages(&[sys_msg.clone()])?;
             if let Some(mut g) = store.load_group(gid)? {
                 g.last_cursor = g.last_cursor.max(posted.cursor);
-                g.fetch_cursor = g.fetch_cursor.max(posted.cursor);
+                // The fetch cursor stays where reading got to: others may
+                // have posted between that and this post, and this post
+                // comes back through the stream as its own echo.
                 store.save_group(&g)?;
             }
         }
