@@ -983,7 +983,6 @@ pub(crate) async fn call(
     let mut screen_sharing: Option<ScreenSharing> = None;
     let mut opening: Opening = None;
     let mut watching = Watching::default();
-    let mut speaking_identities: HashSet<String> = HashSet::new();
     let mut volumes = crate::volume::changes();
     let mut talk = crate::push_to_talk::changes();
     let mut volumes_set: HashMap<String, f32> = HashMap::new();
@@ -1068,8 +1067,12 @@ pub(crate) async fn call(
                 deafened: state.deafened,
                 server_muted: false,
                 server_deafened: false,
-                speaking: speaking_identities.contains(&own_identity)
-                    || (!state.muted && crate::push_to_talk::sending()),
+                speaking: own_speaking(
+                    state.muted,
+                    crate::push_to_talk::on(),
+                    crate::push_to_talk::sending(),
+                    lk_room.local_participant().is_speaking(),
+                ),
                 connected: true,
                 problem: None,
                 streaming: local_stream.is_some(),
@@ -1145,7 +1148,7 @@ pub(crate) async fn call(
                     deafened: false,
                     server_muted: false,
                     server_deafened: false,
-                    speaking: speaking_identities.contains(&id_str),
+                    speaking: remote.is_speaking(),
                     connected: true,
                     problem,
                     streaming: screen_active,
@@ -1447,9 +1450,10 @@ pub(crate) async fn call(
                             decrypt_watch.failed(&id_str, call_clock.elapsed().as_millis() as u64);
                         }
                     }
-                    Some(RoomEvent::ActiveSpeakersChanged { speakers }) => {
-                        speaking_identities = speakers.into_iter().map(|p| p.identity().to_string()).collect();
-                    }
+                    // The event lists only those who began speaking in this
+                    // change; each participant keeps whether it speaks, and
+                    // the next pass reads that.
+                    Some(RoomEvent::ActiveSpeakersChanged { .. }) => {}
                     Some(RoomEvent::Reconnecting) => {
                         tracing::warn!("LiveKit room reconnecting");
                         state.phase = Phase::Reconnecting;
@@ -1957,10 +1961,33 @@ fn member_display_name(
     }
 }
 
+/// Whether this account's own tile shows it speaking. In push-to-talk that
+/// is while the key sends the microphone. In voice activation the microphone
+/// always sends unless a push-to-mute key is held, so it is while the call
+/// hears speech from it, as it is for everyone else.
+fn own_speaking(muted: bool, push_to_talk: bool, sending: bool, heard: bool) -> bool {
+    !muted && sending && (push_to_talk || heard)
+}
+
 #[cfg(test)]
 mod tests {
     use super::short_id;
     use webrtc_sys::rtc_error::ffi::{RtcError, RtcErrorDetailType, RtcErrorType};
+
+    #[test]
+    fn the_own_tile_speaks_when_heard_or_while_the_talk_key_sends() {
+        use super::own_speaking;
+        // Voice activation: unmuted and quiet is not speaking.
+        assert!(!own_speaking(false, false, true, false));
+        assert!(own_speaking(false, false, true, true));
+        // A push-to-mute key held, or the microphone muted, is not speaking.
+        assert!(!own_speaking(false, false, false, true));
+        assert!(!own_speaking(true, false, true, true));
+        // Push-to-talk: the key decides.
+        assert!(own_speaking(false, true, true, false));
+        assert!(!own_speaking(false, true, false, true));
+        assert!(!own_speaking(true, true, true, true));
+    }
 
     #[test]
     fn webrtc_rtc_error_plain_text_never_panics() {
