@@ -122,6 +122,22 @@ fn handle_recorder_modifiers(
     }
 }
 
+/// Whether Escape, once nothing else took it, acts on the conversation on
+/// screen: one is open and no dialog, menu or picker is open over it.
+fn escape_reaches_conversation(store: &HushroomStore) -> bool {
+    let state = &store.app.state;
+    state.selected.is_some()
+        && !state.overlay_open()
+        && !(store.quick_mic_open
+            || store.quick_spk_open
+            || store.synced_channel_dialog_room.is_some()
+            || store.chess_activity_open
+            || store.invite_qr_open
+            || store.add_custom_emoji_open
+            || store.code_snippet_open
+            || store.composer_plus_open)
+}
+
 impl Render for HushroomRootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.store.read(cx).images.drain_dropped_images(window);
@@ -382,6 +398,18 @@ impl Render for HushroomRootView {
                         } else if s.call_fullscreen {
                             s.call_fullscreen = false;
                             cx.notify();
+                            true
+                        } else if escape_reaches_conversation(s) {
+                            // Nothing is open over the conversation: Escape
+                            // drops an edit or a reply first, then closes it.
+                            let action = if s.app.state.edit().is_some() {
+                                Action::CancelEdit
+                            } else if s.app.state.compose().is_some() {
+                                Action::CancelCompose
+                            } else {
+                                Action::CloseConversation
+                            };
+                            s.dispatch(action, cx);
                             true
                         } else {
                             false

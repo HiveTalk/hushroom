@@ -340,6 +340,7 @@ impl Application {
             return vec![];
         }
         self.state.navigation = navigation;
+        self.closed = false;
         // A room restored records the screen it replaces in the history, so
         // they go once it has.
         let effects = self.restore_selection();
@@ -621,6 +622,7 @@ impl Application {
         }
         self.last_selected
             .insert(self.state.navigation.clone(), id.clone());
+        self.closed = false;
         // Showing another room forgets a stream to watch in another call.
         self.state.pending_watch.take_if(|(room, _)| *room != id);
         // The quick switcher lists the conversations opened lately.
@@ -709,6 +711,20 @@ impl Application {
         self.close_room()
     }
 
+    /// Closes the conversation on screen because the person asked to, unless
+    /// something is open over it. None opens in its place until one is chosen
+    /// or another server is gone to; going back shows it again.
+    pub(super) fn close_conversation(&mut self) -> Vec<Effect> {
+        let Some(place) = self.state.place().filter(|_| !self.state.overlay_open()) else {
+            return vec![];
+        };
+        self.state.record_leaving(place);
+        self.closed = true;
+        // An edit in progress was of a message in it.
+        self.state.edit = None;
+        self.deselect()
+    }
+
     fn close_room(&mut self) -> Vec<Effect> {
         let mut effects = vec![];
         self.state.selected = None;
@@ -782,6 +798,10 @@ impl Application {
             .iter()
             .any(|room| Some(&room.id) == self.state.selected.as_ref() && self.state.in_scope(room))
         {
+            // A conversation closed on purpose stays closed.
+            if self.closed && self.state.selected.is_none() {
+                return vec![];
+            }
             return self.restore_selection();
         }
         vec![]

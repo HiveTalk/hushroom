@@ -458,6 +458,27 @@ impl AppState {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// Whether a dialog, picker or viewer is open over the conversation.
+    pub fn overlay_open(&self) -> bool {
+        self.person_dialog.is_some()
+            || self.join.is_some()
+            || self.channel_dialog.is_some()
+            || self.leave.is_some()
+            || self.profile.is_some()
+            || self.switcher.is_some()
+            || self.pins.is_some()
+            || self.reactions.is_some()
+            || self.add_people.is_some()
+            || self.viewer.is_some()
+            || self.confirm_delete.is_some()
+            || self.confirm_end_poll.is_some()
+            || self.poll_draft.is_some()
+            || self.forwarding.is_some()
+            || self.mention_query.is_some()
+            || self.gifs.open
+            || self.stickers.open
+    }
+
     /// The message being edited, in the selected room.
     pub fn edit(&self) -> Option<&Editing> {
         self.edit.as_ref()
@@ -553,6 +574,12 @@ impl AppState {
         let Some(previous) = previous.filter(|previous| previous != next) else {
             return;
         };
+        self.record_leaving(previous);
+    }
+
+    /// Notes that the place on screen, `previous`, goes, so going back shows
+    /// it again.
+    pub(crate) fn record_leaving(&mut self, previous: HistoryPlace) {
         if self.nav_back.last() != Some(&previous) {
             self.nav_back.push(previous);
             if self.nav_back.len() > Self::HISTORY {
@@ -1159,6 +1186,10 @@ pub enum Action {
     /// Play an item's voice message, or pause it while it plays.
     ToggleVoiceMessage(String),
     CloseImage,
+    /// Close the conversation on screen and show none, as Escape does, until
+    /// one is chosen or another server is gone to. Does nothing while a
+    /// dialog, picker or viewer is open over the conversation.
+    CloseConversation,
     DismissNotice,
     /// Load the page of history before the selected room's oldest loaded
     /// message, as the timeline does when scrolled near its top, unless one
@@ -1322,6 +1353,9 @@ pub struct Application {
     listed_rooms: Vec<Arc<ChatRoom>>,
     listed_servers: Vec<Arc<ChatServer>>,
     last_selected: HashMap<Navigation, String>,
+    /// The conversation on screen was closed on purpose, so a change to the
+    /// lists opens none in its place.
+    closed: bool,
     samples: HashMap<String, Vec<Arc<ChatMessage>>>,
     /// How often this device added each reaction.
     reaction_uses: HashMap<String, u32>,
@@ -1855,6 +1889,7 @@ impl Application {
                 self.state.viewer = None;
                 vec![]
             }
+            Action::CloseConversation => self.close_conversation(),
             Action::DismissNotice => {
                 self.state.notice = None;
                 vec![]

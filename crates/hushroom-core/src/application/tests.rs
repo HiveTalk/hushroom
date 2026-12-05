@@ -167,6 +167,81 @@ fn navigation_restores_each_scope_selection_and_draft() {
     assert_eq!(app.state.selected.as_deref(), Some("games"));
 }
 
+/// The lists as the backend sent them last, with one more unread in `room`,
+/// as a message arriving sends them again.
+fn lists_after_a_message(app: &Application, room: &str) -> Event {
+    let mut rooms = owned(&app.listed_rooms);
+    for listed in &mut rooms {
+        if listed.id == room {
+            listed.unread += 1;
+        }
+    }
+    Event::Rooms(RoomIndex {
+        rooms,
+        servers: owned(&app.listed_servers),
+    })
+}
+
+#[test]
+fn closing_a_conversation_shows_none_until_one_is_chosen() {
+    let mut app = connected();
+    assert_eq!(app.state.selected.as_deref(), Some("dm"));
+    assert!(matches!(
+        app.dispatch(Action::CloseConversation).as_slice(),
+        [Effect::Backend(Command::CloseRoom)]
+    ));
+    assert_eq!(app.state.selected, None);
+    assert!(app.state.selected_room().is_none());
+    // With none open there is nothing to close.
+    assert!(app.dispatch(Action::CloseConversation).is_empty());
+
+    // The lists coming again, as they do with each message, open none.
+    let lists = lists_after_a_message(&app, "dm");
+    assert!(app.apply(lists).is_empty());
+    assert_eq!(app.state.selected, None);
+
+    // Choosing it opens it, and the lists pick for themselves again.
+    app.dispatch(Action::SelectRoom("dm".into()));
+    assert_eq!(app.state.selected.as_deref(), Some("dm"));
+    assert!(!app.closed);
+}
+
+#[test]
+fn a_closed_conversation_comes_back_by_going_back_or_to_its_server() {
+    let mut app = connected();
+    app.dispatch(Action::Navigate(Navigation::Server("friends".into())));
+    app.dispatch(Action::SelectRoom("games".into()));
+    app.dispatch(Action::CloseConversation);
+    assert_eq!(app.state.selected, None);
+    assert!(app.state.can_go_back());
+    app.dispatch(Action::NavigateBack);
+    assert_eq!(app.state.selected.as_deref(), Some("games"));
+
+    // Going elsewhere and returning shows the channel that was closed.
+    app.dispatch(Action::CloseConversation);
+    app.dispatch(Action::Navigate(Navigation::DirectMessages));
+    assert_eq!(app.state.selected.as_deref(), Some("dm"));
+    app.dispatch(Action::Navigate(Navigation::Server("friends".into())));
+    assert_eq!(app.state.selected.as_deref(), Some("games"));
+}
+
+#[test]
+fn a_conversation_stays_open_under_a_dialog_and_closing_it_drops_its_edit() {
+    let mut app = editing_app();
+    app.dispatch(Action::ToggleSwitcher);
+    assert!(app.state.overlay_open());
+    assert!(app.dispatch(Action::CloseConversation).is_empty());
+    assert_eq!(app.state.selected.as_deref(), Some("dm"));
+    app.dispatch(Action::CloseSwitcher);
+    assert!(!app.state.overlay_open());
+
+    app.dispatch(Action::Edit("e:$mine".into()));
+    assert!(app.state.edit().is_some());
+    app.dispatch(Action::CloseConversation);
+    assert_eq!(app.state.selected, None);
+    assert!(app.state.edit().is_none());
+}
+
 #[test]
 fn servers_open_their_last_channel_across_runs_or_the_top_one() {
     let mut app = connected();
