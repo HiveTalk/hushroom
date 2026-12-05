@@ -302,11 +302,20 @@ jobs:
           if [ "${{ needs.prepare.outputs.prerelease }}" = "true" ]; then
             flags+=(--prerelease)
           fi
+          # What changed (docs/releases/TAG.md, when there is one) and how to
+          # install, above the notes GitHub generates. Without a signature
+          # the notes say that the app's own updater will not install this.
+          signed=()
+          if [ -f release-assets/SHA256SUMS.txt.minisig ]; then
+            signed+=(--signed)
+          fi
+          python3 scripts/release_notes.py --tag "$tag" "${signed[@]}" > release-notes.md
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" release-assets/* --clobber
           else
             gh release create "$tag" release-assets/* \
               --title "Hushroom $tag" \
+              --notes-file release-notes.md \
               --generate-notes \
               "${flags[@]}"
           fi

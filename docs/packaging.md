@@ -279,6 +279,13 @@ keys in `packaging/keys`. Built elsewhere, say by a workflow that leaves a
 draft release, the release is signed the same way: download its
 `SHA256SUMS.txt`, sign it, upload the signature and publish.
 
+A release with no signature is still published. Its notes then say so, and
+tell people to update by downloading: the Release workflow writes the top of
+every release's notes with `scripts/release_notes.py`, which puts what changed
+(`docs/releases/TAG.md`, when the release has one) above how to install each
+file on a system that asks before running an uncertified build, and adds the
+paragraph about updating that fits whether `SHA256SUMS.txt.minisig` is there.
+
 A new key is made with `minisign -G -p packaging/keys/NAME.pub -s
 ~/.minisign/yapfast-NAME.key`. A build trusts the keys it was built with, so
 a key added now signs releases only once the builds that carry it are what
