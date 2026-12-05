@@ -1230,40 +1230,41 @@ impl MlsGroup {
         }
         match pm.content_type {
             ContentType::Commit => {
+                // Cordn adds members by Welcome only. A commit from outside
+                // the group (RFC 9420 section 12.4.3.2) has no membership tag
+                // and no member's signature, so nothing here could tell a
+                // real one from one anybody made up.
+                if pm.sender.sender_type != SenderType::Member {
+                    return Err(GroupError::Invalid(
+                        "commits from non-members are not supported".into(),
+                    ));
+                }
                 let tag = pm.confirmation_tag.clone().ok_or_else(|| {
                     GroupError::Invalid("PublicMessage commit missing confirmation_tag".into())
                 })?;
-                if pm.sender.sender_type == SenderType::Member {
-                    let mtag = pm.membership_tag.as_deref().ok_or_else(|| {
-                        GroupError::Invalid("PublicMessage commit missing membership_tag".into())
-                    })?;
-                    let tbs = build_commit_framed_content_tbs(
-                        &pm.group_id,
-                        pm.epoch,
-                        pm.sender.leaf_index,
-                        &pm.content,
-                        &self.group_context.to_tls_bytes(),
-                        WireFormat::PublicMessage,
-                    );
-                    let mut tbm = TlsWriter::default();
-                    tbm.put_bytes(&tbs);
-                    tbm.put_opaque_varint(&pm.signature);
-                    tbm.put_opaque_varint(&tag);
-                    let expected_mtag =
-                        crypto::hmac_sha256(&self.epoch_secrets.membership_key, tbm.as_slice());
-                    if !crypto::constant_time_eq(mtag, &expected_mtag) {
-                        return Err(GroupError::Undecryptable("Invalid membership_tag".into()));
-                    }
+                let mtag = pm.membership_tag.as_deref().ok_or_else(|| {
+                    GroupError::Invalid("PublicMessage commit missing membership_tag".into())
+                })?;
+                let tbs = build_commit_framed_content_tbs(
+                    &pm.group_id,
+                    pm.epoch,
+                    pm.sender.leaf_index,
+                    &pm.content,
+                    &self.group_context.to_tls_bytes(),
+                    WireFormat::PublicMessage,
+                );
+                let mut tbm = TlsWriter::default();
+                tbm.put_bytes(&tbs);
+                tbm.put_opaque_varint(&pm.signature);
+                tbm.put_opaque_varint(&tag);
+                let expected_mtag =
+                    crypto::hmac_sha256(&self.epoch_secrets.membership_key, tbm.as_slice());
+                if !crypto::constant_time_eq(mtag, &expected_mtag) {
+                    return Err(GroupError::Undecryptable("Invalid membership_tag".into()));
                 }
-                let sender_leaf = match pm.sender.sender_type {
-                    SenderType::NewMemberCommit => (0..self.tree.leaf_count)
-                        .find(|&i| self.tree.get_leaf(i).is_none())
-                        .unwrap_or(self.tree.leaf_count) as u32,
-                    _ => pm.sender.leaf_index,
-                };
                 self.process_commit_with_rollback(
                     &pm.content,
-                    sender_leaf,
+                    pm.sender.leaf_index,
                     &tag,
                     &pm.signature,
                     WireFormat::PublicMessage,
@@ -1435,40 +1436,32 @@ impl MlsGroup {
     ) -> Result<DecryptedMessage, GroupError> {
         let retained_for_this_epoch = self.capture_retained_epoch();
         let commit = Commit::decode_tls(&mut TlsReader::new(commit_bytes))?;
-        let is_external = commit.proposals.iter().any(|p| {
-            matches!(
-                p,
-                ProposalOrRef::Inline(Proposal::ExternalInit { .. })
-            )
-        });
-        if is_external {
-            if (sender_leaf as usize) > self.tree.leaf_count {
-                return Err(GroupError::Invalid("external sender leaf out of bounds".into()));
-            }
-        } else {
-            let sender_leaf_ref = self
-                .tree
-                .get_leaf(sender_leaf as usize)
-                .ok_or_else(|| GroupError::Invalid("commit sender leaf is blank".into()))?;
-            if signature.is_empty() {
-                return Err(GroupError::Invalid("commit signature missing".into()));
-            }
-            let tbs = build_commit_framed_content_tbs(
-                &self.group_context.group_id,
-                self.group_context.epoch,
-                sender_leaf,
-                commit_bytes,
-                &self.group_context.to_tls_bytes(),
-                wire_format,
-            );
-            if !crypto::verify_with_label(
-                &sender_leaf_ref.signature_key,
-                "FramedContentTBS",
-                &tbs,
-                signature,
-            ) {
-                return Err(GroupError::Undecryptable("Invalid commit FramedContentTBS signature".into()));
-            }
+        // Every commit is a member's and carries that member's signature.
+        // What the commit holds never excuses it: a commit that removes this
+        // member returns below before its confirmation tag can be checked,
+        // so the signature and the policy are all that vouch for it.
+        let sender_leaf_ref = self
+            .tree
+            .get_leaf(sender_leaf as usize)
+            .ok_or_else(|| GroupError::Invalid("commit sender leaf is blank".into()))?;
+        if signature.is_empty() {
+            return Err(GroupError::Invalid("commit signature missing".into()));
+        }
+        let tbs = build_commit_framed_content_tbs(
+            &self.group_context.group_id,
+            self.group_context.epoch,
+            sender_leaf,
+            commit_bytes,
+            &self.group_context.to_tls_bytes(),
+            wire_format,
+        );
+        if !crypto::verify_with_label(
+            &sender_leaf_ref.signature_key,
+            "FramedContentTBS",
+            &tbs,
+            signature,
+        ) {
+            return Err(GroupError::Undecryptable("Invalid commit FramedContentTBS signature".into()));
         }
 
         let mut resolved = Vec::with_capacity(commit.proposals.len());
@@ -1500,19 +1493,27 @@ impl MlsGroup {
             }
         }
 
+        // RFC 9420 section 12.2: a member's commit holds no ExternalInit.
+        if resolved
+            .iter()
+            .any(|p| matches!(p.proposal, Proposal::ExternalInit { .. }))
+        {
+            return Err(GroupError::Invalid(
+                "ExternalInit is not allowed in a member's commit".into(),
+            ));
+        }
+
         let summaries: Vec<ProposalSummary> = resolved
             .iter()
             .map(|p| summarize_proposal(&p.proposal, &self.tree))
             .collect();
-        if !is_external {
-            if let Some(pol) = policy {
-                let sender_id = self.member_identity_hex(sender_leaf);
-                if !pol(sender_leaf, sender_id.as_deref(), &summaries) {
-                    return Err(GroupError::PolicyRejected {
-                        sender_leaf,
-                        proposals: summaries,
-                    });
-                }
+        if let Some(pol) = policy {
+            let sender_id = self.member_identity_hex(sender_leaf);
+            if !pol(sender_leaf, sender_id.as_deref(), &summaries) {
+                return Err(GroupError::PolicyRejected {
+                    sender_leaf,
+                    proposals: summaries,
+                });
             }
         }
 
@@ -1579,9 +1580,6 @@ impl MlsGroup {
                         return Err(GroupError::Invalid("LeafNode lifetime invalid".into()));
                     }
                 }
-            }
-            if is_external && (sender_leaf as usize) >= self.tree.leaf_count {
-                self.tree.set_leaf(sender_leaf as usize, None);
             }
             let pre_update_siblings = self.capture_pre_update_sibling_hashes(sender_leaf as usize);
             self.tree.set_leaf(sender_leaf as usize, Some(up.leaf_node.clone()));
@@ -1696,23 +1694,7 @@ impl MlsGroup {
         self.group_context.confirmed_transcript_hash = new_confirmed.clone();
 
         let psk_secret = [0u8; crypto::HASH_LEN];
-        let eff_init = if let Some(Proposal::ExternalInit { kem_output }) = all_resolved_props
-            .iter()
-            .find(|p| matches!(p, Proposal::ExternalInit { .. }))
-        {
-            let ctx = schedule::mls_exporter(&self.epoch_secrets.exporter_secret, "", &[], 0).ok();
-            let _ = ctx; // ExternalInit uses setup_base_r_export over external_secret
-            let ekp = crypto::hpke_derive_key_pair(&self.epoch_secrets.external_secret)?;
-            crypto::hpke_setup_base_r_export(
-                kem_output,
-                &ekp.private_key,
-                &[],
-                b"MLS 1.0 external init secret",
-                crypto::HASH_LEN,
-            )?
-        } else {
-            self.init_secret.clone()
-        };
+        let eff_init = self.init_secret.clone();
 
         self.epoch_secrets = schedule::derive_epoch_secrets(
             &self.group_context.to_tls_bytes(),
