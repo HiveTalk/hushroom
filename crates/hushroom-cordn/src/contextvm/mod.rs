@@ -6,6 +6,7 @@ pub mod client;
 pub mod contracts;
 pub mod coordinator;
 pub mod giftwrap;
+pub mod records;
 
 pub const KIND_RPC: u16 = 25910;
 pub const KIND_WRAP_STORED: u16 = 1059;

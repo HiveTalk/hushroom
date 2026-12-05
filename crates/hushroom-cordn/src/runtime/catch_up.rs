@@ -446,6 +446,7 @@ impl AccountRuntime {
                 };
                 match api.msg_sub_many(cursors).await {
                     Ok(mut stream) => {
+                        let mut framer = crate::contextvm::records::RecordFramer::default();
                         let mut sync_tick =
                             tokio::time::interval(std::time::Duration::from_secs(20));
                         sync_tick.tick().await;
@@ -453,17 +454,19 @@ impl AccountRuntime {
                             tokio::select! {
                                 item = stream.items.recv() => {
                                     match item {
+                                        // A chunk is a piece of the stream's text,
+                                        // not a record (spec/00 section 5.3).
                                         Some(StreamItem::Chunk { data, .. }) => {
-                                            match serde_json::from_str::<Value>(&data).and_then(|val| {
-                                                serde_json::from_value::<GroupMessageRecord>(
+                                            for val in framer.push(&data) {
+                                                match serde_json::from_value::<GroupMessageRecord>(
                                                     val.get("result").cloned().unwrap_or(val),
-                                                )
-                                            }) {
-                                                Ok(msg) => {
-                                                    let _ = rt.ingest_stream_message(msg).await;
-                                                }
-                                                Err(err) => {
-                                                    tracing::warn!(%err, "malformed msg_sub_many chunk");
+                                                ) {
+                                                    Ok(msg) => {
+                                                        let _ = rt.ingest_stream_message(msg).await;
+                                                    }
+                                                    Err(err) => {
+                                                        tracing::warn!(%err, "malformed msg_sub_many record");
+                                                    }
                                                 }
                                             }
                                         }
