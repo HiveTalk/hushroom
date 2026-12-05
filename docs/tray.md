@@ -5,7 +5,7 @@
 > window in places; see [open work](open-work.md#leftovers-found-and-not-fixed).
 
 Closing the window leaves Hushroom running in the system tray: the session, a call, notifications, ringing and sounds go on. The
-tray icon is Hushroom's logo in Yap's marigold, with a red dot cut into its
+tray icon is Hushroom's mushroom in violet, with a red dot cut into its
 corner while a mention or a DM waits unread, as Discord counts them. Clicking
 it opens the window. Its menu has Open Hushroom, Disconnect during a call, and
 Quit.

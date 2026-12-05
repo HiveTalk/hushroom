@@ -291,15 +291,18 @@ changes what it serves.
 
 ## The app icon
 
-`packaging/icon.svg` is Hushroom's icon: the logo in marigold, its dots in
-on-accent ink, so it reads on a light taskbar as well as a dark one. The UI
-keeps drawing `ui/icons/logo.svg`.
+`packaging/icon.svg` is Hushroom's icon: the mushroom in colour on a dark
+rounded tile. `packaging/icon-light.svg` is the same on a light tile, for
+light pages; no package uses it. The UI draws the one-colour mark,
+`ui/icons/logo.svg`, in the theme's own colours, and the tray icon is drawn
+from `ui/icons/logo-256.png`. The README's picture is
+`docs/images/hushroom.jpg`, the artwork the icons were traced from.
 
-On Linux the window's app ID is `io.github.yapfast.Yapfast` (`src/icon.rs`).
+On Linux the window's app ID is `org.hivetalk.Hushroom` (`src/icon.rs`).
 Wayland desktops show a window's icon only through the desktop entry of that
-name, `packaging/linux/io.github.yapfast.Yapfast.desktop`;
+name, `packaging/linux/org.hivetalk.Hushroom.desktop`;
 `scripts/install-desktop-entry [EXECUTABLE]` installs it and the icon for
-this user, running `target/release/yapfast` unless told otherwise. The
+this user, running `target/release/hushroom` unless told otherwise. The
 AppImage installs nothing, so Hushroom run from one writes the entry and the
 icon to `~/.local/share` itself before it opens its window
 (`src/desktop_entry.rs`), with Exec and TryExec naming the AppImage. It
@@ -309,9 +312,10 @@ made one that runs the same file. On X11 the window also carries the icon
 itself. Notifications name the entry, so the notification server shows the
 same name and icon.
 
-On Windows, `build.rs` compiles `packaging/windows/yapfast.rc` with `llvm-rc`,
+On Windows, `build.rs` compiles `packaging/windows/hushroom.rc` with `llvm-rc`,
 or the Windows SDK's `rc.exe` where there is none,
-and links the icon into `yapfast.exe`, for Explorer and shortcuts; the window
+and links the icon into `hushroom.exe`, for Explorer and shortcuts; the window
 loads it from there for its title bar and the taskbar, each at the size
 Windows draws it. After changing `icon.svg`, run `scripts/make-windows-icon`
-to draw `yapfast.ico` again.
+to draw `hushroom.ico` again, and `scripts/make-macos-icon` on a Mac for
+`packaging/macos/hushroom.icns`.

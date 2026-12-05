@@ -58,8 +58,10 @@ github.svg is GitHub's mark from Simple Icons 16.34.0 (CC0 1.0), filled
 white. It marks the GitHub link in About, and GitHub's logo guidelines apply to
 it rather than the ISC licence.
 
-logo.svg is the app's own mark, the Shout balloon from the Hushroom logo
-sketches: a comic shout balloon with typing dots cut out of it.
+logo.svg is the app's own mark, drawn for Hushroom: a mushroom whose cap is a
+speech balloon holding a night sky, in one colour so the UI can tint it.
+logo-256.png is the same mark at 256 pixels, white on clear, which the tray
+icon is drawn from (`src/tray.rs`); draw it again after changing logo.svg.
 
 scroll-up, scroll-down, scroll-left and scroll-right are the scrollbar arrows of
 Slint 1.18.1's Fluent style (https://slint.dev/), unmodified, under Slint's

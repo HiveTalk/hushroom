@@ -2,42 +2,53 @@
 # Draws packaging/macos/hushroom.icns from packaging/icon.svg, at every size
 # macOS asks for, from 16 px in Finder lists to 1024 px on Retina displays.
 #
-# The logo is three primitives (rounded tile, purple disc, offset dark disc),
-# rendered here supersampled at 4096 px and downscaled with PIL - install
-# Pillow if missing: pip3 install Pillow. iconutil ships with macOS.
+# AppKit draws the SVG, through the few lines of Swift below, so this needs
+# only the Xcode Command Line Tools the build already needs. iconutil ships
+# with macOS.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-python3 - "$work" <<'PYEOF'
-import os
-import sys
+cat > "$work/draw.swift" <<'SWIFT'
+// draw <in.svg> <out.png> <size>: the SVG as a square PNG with transparency.
+import AppKit
 
-from PIL import Image, ImageDraw
-
-work = sys.argv[1]
-# packaging/icon.svg: viewBox 108x108; rect(6,6,96x96,rx24) #111116;
-# circle(54,54,r32) #8b5cf6; circle(63,46,r23) #111116.
-S = 4096
-sc = S / 108.0
-img = Image.new('RGBA', (S, S), (0, 0, 0, 0))
-d = ImageDraw.Draw(img)
-d.rounded_rectangle([6*sc, 6*sc, 102*sc, 102*sc], radius=24*sc, fill=(17, 17, 22, 255))
-d.ellipse([(54-32)*sc, (54-32)*sc, (54+32)*sc, (54+32)*sc], fill=(139, 92, 246, 255))
-d.ellipse([(63-23)*sc, (46-23)*sc, (63+23)*sc, (46+23)*sc], fill=(17, 17, 22, 255))
-
-iconset = os.path.join(work, 'hushroom.iconset')
-os.makedirs(iconset, exist_ok=True)
-specs = {
-    'icon_16x16.png': 16, 'icon_16x16@2x.png': 32,
-    'icon_32x32.png': 32, 'icon_32x32@2x.png': 64,
-    'icon_128x128.png': 128, 'icon_128x128@2x.png': 256,
-    'icon_256x256.png': 256, 'icon_256x256@2x.png': 512,
-    'icon_512x512.png': 512, 'icon_512x512@2x.png': 1024,
+let args = CommandLine.arguments
+guard args.count == 4, let size = Int(args[3]), let image = NSImage(contentsOfFile: args[1]) else {
+    FileHandle.standardError.write("usage: draw <in.svg> <out.png> <size>\n".data(using: .utf8)!)
+    exit(2)
 }
-for name, size in specs.items():
-    img.resize((size, size), Image.LANCZOS).save(os.path.join(iconset, name))
-PYEOF
+let rep = NSBitmapImageRep(
+    bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8,
+    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+    bytesPerRow: 0, bitsPerPixel: 0)!
+rep.size = NSSize(width: size, height: size)
+NSGraphicsContext.saveGraphicsState()
+let context = NSGraphicsContext(bitmapImageRep: rep)!
+context.imageInterpolation = .high
+NSGraphicsContext.current = context
+image.draw(in: NSRect(x: 0, y: 0, width: size, height: size), from: .zero, operation: .copy, fraction: 1)
+NSGraphicsContext.restoreGraphicsState()
+try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: args[2]))
+SWIFT
+swiftc -O -o "$work/draw" "$work/draw.swift"
 
-iconutil -c icns "$work/hushroom.iconset" -o packaging/macos/hushroom.icns
+iconset=$work/hushroom.iconset
+mkdir "$iconset"
+while read -r name size; do
+    "$work/draw" packaging/icon.svg "$iconset/$name" "$size"
+done <<'SIZES'
+icon_16x16.png 16
+icon_16x16@2x.png 32
+icon_32x32.png 32
+icon_32x32@2x.png 64
+icon_128x128.png 128
+icon_128x128@2x.png 256
+icon_256x256.png 256
+icon_256x256@2x.png 512
+icon_512x512.png 512
+icon_512x512@2x.png 1024
+SIZES
+
+iconutil -c icns "$iconset" -o packaging/macos/hushroom.icns

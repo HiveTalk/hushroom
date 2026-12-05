@@ -501,7 +501,7 @@ fn render_no_room_selected(p: &HushroomPalette) -> gpui::AnyElement {
         .p_6()
         .child(
             svg()
-                .path("brand/hushroom-symbolic.svg")
+                .path("hushroom/logo.svg")
                 .size(px(44.0))
                 .text_color(p.faint),
         )
