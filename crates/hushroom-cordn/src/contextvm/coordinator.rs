@@ -185,6 +185,10 @@ fn ContextVmClient_default_cfg(retryable: bool) -> crate::contextvm::client::Con
 /// Verifies `kp_take`'s returned signed inner `kp_publish` Nostr event (`PublishedKeyPackage.kt`).
 /// Checks event canonical ID + BIP-340 Schnorr signature, `event.pubkey == expected_pk`,
 /// and extracts raw MLS KeyPackage bytes from `params.arguments.kp_64` (or `keyPackageBase64`).
+/// The key package must decode, carry a valid signature of its own, and name
+/// that same signer in its credential (Cordn spec/00 section 9): the event's
+/// signature says who published the package, not whom the package claims to
+/// be, and the claim is what the group would show as the new member.
 pub fn verify_taken_key_package(
     taken: &TakenKeyPackage,
     expected_pk_hex: &str,
@@ -222,8 +226,18 @@ pub fn verify_taken_key_package(
             return Err("kp_publish kp_ref mismatch".into());
         }
     }
-    B64.decode(kp_64.as_bytes())
-        .map_err(|_| "invalid base64 in kp_64".to_string())
+    let kp_bytes = B64
+        .decode(kp_64.as_bytes())
+        .map_err(|_| "invalid base64 in kp_64".to_string())?;
+    let info = crate::mls::inspect_key_package(&kp_bytes)
+        .map_err(|e| format!("malformed key package: {e}"))?;
+    if info.identity_hex.to_ascii_lowercase() != expected {
+        return Err(format!(
+            "key package credential {} does not match its publisher {expected}",
+            info.identity_hex
+        ));
+    }
+    Ok(kp_bytes)
 }
 
 #[cfg(test)]
@@ -245,8 +259,10 @@ mod tests {
             ContextVmClient::new(coord.keys.public_key_hex(), alice_eph, relay.clone(), ContextVmConfig::default()),
         );
 
-        let fake_kp = B64.encode(b"kp-payload-bytes");
-        let pub_out = api.kp_publish("ref-1", &fake_kp).await.unwrap();
+        let own_kp = crate::mls::generate_cordn_key_package(alice_keys.public_key_hex(), false)
+            .unwrap()
+            .kp_bytes;
+        let pub_out = api.kp_publish("ref-1", &B64.encode(&own_kp)).await.unwrap();
         assert_eq!(pub_out.kp_ref, "ref-1");
 
         let list = api.kp_list().await.unwrap();
@@ -256,7 +272,7 @@ mod tests {
         let taken = api.kp_take(alice_keys.public_key_hex()).await.unwrap();
         let pkg = taken.key_package.unwrap();
         let decoded = verify_taken_key_package(&pkg, alice_keys.public_key_hex()).unwrap();
-        assert_eq!(decoded, b"kp-payload-bytes");
+        assert_eq!(decoded, own_kp);
 
         // Group post & fetch with None `after` (omits 0)
         let posted = api.msg_post("g1", "aGVsbG8=").await.unwrap();
@@ -267,5 +283,49 @@ mod tests {
             .unwrap();
         assert_eq!(fetched.messages.len(), 1);
         assert_eq!(fetched.messages[0].msg_64, "aGVsbG8=");
+    }
+
+    /// A coordinator API for `keys` on a fake coordinator.
+    fn api_for(
+        keys: Arc<NostrKeys>,
+        coordinator: &FakeCordnServer,
+        relay: &Arc<InMemoryRelay>,
+    ) -> CordnCoordinatorApi {
+        let client = |keys: Arc<NostrKeys>| {
+            ContextVmClient::new(
+                coordinator.keys.public_key_hex(),
+                keys,
+                relay.clone(),
+                ContextVmConfig::default(),
+            )
+        };
+        CordnCoordinatorApi::new(client(keys), client(Arc::new(NostrKeys::generate())))
+    }
+
+    #[tokio::test]
+    async fn a_key_package_naming_someone_else_is_refused() {
+        let relay = Arc::new(InMemoryRelay::new());
+        let coordinator = FakeCordnServer::start(relay.clone());
+        let mallory = Arc::new(NostrKeys::generate());
+        let alice = NostrKeys::generate();
+        let api = api_for(mallory.clone(), &coordinator, &relay);
+
+        // Mallory publishes, under her own signature, a key package whose
+        // credential says it is Alice's.
+        let as_alice = crate::mls::generate_cordn_key_package(alice.public_key_hex(), false)
+            .unwrap()
+            .kp_bytes;
+        api.kp_publish("ref-alice", &B64.encode(&as_alice)).await.unwrap();
+        let taken = api.kp_take(mallory.public_key_hex()).await.unwrap();
+        let pkg = taken.key_package.unwrap();
+        let refused = verify_taken_key_package(&pkg, mallory.public_key_hex()).unwrap_err();
+        assert!(refused.contains("does not match its publisher"), "{refused}");
+
+        // And one that is not a key package at all.
+        api.kp_publish("ref-junk", &B64.encode(b"kp-payload-bytes")).await.unwrap();
+        let taken = api.kp_take(mallory.public_key_hex()).await.unwrap();
+        let pkg = taken.key_package.unwrap();
+        let refused = verify_taken_key_package(&pkg, mallory.public_key_hex()).unwrap_err();
+        assert!(refused.contains("malformed key package"), "{refused}");
     }
 }
