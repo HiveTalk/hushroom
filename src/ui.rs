@@ -15,6 +15,7 @@ pub mod browser;
 pub mod emoji_catalog;
 pub mod image_view;
 pub mod images;
+pub mod kept;
 #[cfg(feature = "cordn")]
 mod keychain_wait;
 pub mod layout_prefs;

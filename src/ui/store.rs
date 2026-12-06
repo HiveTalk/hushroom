@@ -495,6 +495,9 @@ pub struct HushroomStore {
     pub confirm_sign_out: bool,
     pub reveal_secret_key: bool,
     pub sign_in_error: Option<String>,
+    /// Whether the folder holds an account to resume, which the sign-in
+    /// screen asks each time it draws: see `can_restore`.
+    saved_account: crate::ui::kept::Kept<bool>,
     /// The saved account is there and its key does not open it, so the
     /// sign-in screen offers to set it aside.
     pub locked_account: bool,
@@ -1033,6 +1036,7 @@ impl HushroomStore {
             confirm_sign_out: false,
             reveal_secret_key: false,
             sign_in_error: None,
+            saved_account: Default::default(),
             locked_account: false,
             confirm_set_aside: false,
             key_storage_line: None,
@@ -1148,6 +1152,11 @@ impl HushroomStore {
                 store.sign_in_error = Some(locked);
                 store.locked_account = true;
             }
+            // An account in the older app's folder that could not be copied:
+            // otherwise this looks like a Hushroom nobody has used.
+            if store.sign_in_error.is_none() {
+                store.sign_in_error = hushroom_core::older_data_copy_failure();
+            }
         }
 
         if store.layout.check_for_updates {
@@ -1194,7 +1203,17 @@ impl HushroomStore {
         .detach();
     }
 
+    /// Whether the folder holds an account that can be resumed. Finding out
+    /// reads the key file and opens the database, so the answer is kept
+    /// until an action, something from the backend, or setting the account
+    /// aside could have changed it.
+    pub fn can_restore(&self) -> bool {
+        self.saved_account
+            .get_or(|| chat::can_restore(&self.root))
+    }
+
     pub fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
+        self.saved_account.forget();
         if matches!(&action, Action::ViewImage { .. } | Action::CloseImage) {
             // A picture opened again starts whole, not where it was left.
             self.image_view = ImageView::default();
@@ -1418,6 +1437,8 @@ impl HushroomStore {
                 }
                 let alive = this
                     .update(cx, |store, cx| {
+                        // The backend is what writes the account.
+                        store.saved_account.forget();
                         let mut all_effects = Vec::new();
                         for ev in batch {
                             match &ev {
@@ -2998,6 +3019,7 @@ impl HushroomStore {
                 tracing::warn!(folder = %aside.display(), "the saved account was set aside");
                 self.sign_in_error = None;
                 self.locked_account = false;
+                self.saved_account.forget();
                 toast_success(
                     "Saved account set aside",
                     Some(format!("It is kept in {}", aside.display())),

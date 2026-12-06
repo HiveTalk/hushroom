@@ -14,7 +14,7 @@ use kit::ui::{
 use gpui::{App, Entity, FontWeight, SharedString, Window, div, prelude::*, px, svg};
 use hushroom_core::{
     application::Action,
-    chat::{self, CordnStart},
+    chat::CordnStart,
 };
 
 use crate::ui::{
@@ -35,7 +35,7 @@ pub fn render_sign_in(
     let show_split_panel = vp.width_px >= 780.0;
 
     let tab = s.sign_in_tab;
-    let can_restore = chat::can_restore(&s.root);
+    let can_restore = s.can_restore();
     let error = s.sign_in_error.clone().or_else(|| s.app.state.notice.clone());
     let locked_account = s.locked_account;
     let store_set_aside = store.clone();

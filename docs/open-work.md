@@ -132,19 +132,24 @@ How the key is kept is in [architecture](architecture.md). Left open on
 - **A person who closes the waiting window on Windows or Linux ends
   Hushroom,** because closing the last window does there. It may be what
   they meant; it is not said anywhere.
-- **A copy from Umbra or Yapfast that stops halfway is not picked up again.**
-  `default_directory` in `crates/hushroom-core/src/lib.rs` ignores a failed
-  copy; once `staircase/` exists the copy never runs again, so a full disk
-  can leave a cut key file. The sign-in screen then reports a damaged or
-  missing key without saying that the whole one is in the older folder.
+- **A folder that an older Hushroom half copied from Umbra or Yapfast is
+  not mended.** The copy is now made aside and moved into place whole, and
+  a failed one is tried again at the next start and named on the sign-in
+  screen (`default_directory` in `crates/hushroom-core/src/lib.rs`). A
+  folder that 0.0.5 or earlier left with `staircase/` and a cut key file
+  still counts as having an account, so nothing copies it again: the
+  sign-in screen reports a damaged or missing key without saying that the
+  whole one is in the older folder. The notice for a failed copy has never
+  been seen on the screen, and no test covers it; the copy itself is tested.
+- **The sign-in screen's "Saved Identity Available" row was not looked at**
+  after it stopped asking the disk on every draw: the answer is kept in
+  `HushroomStore::can_restore` until an action, the backend or setting the
+  account aside could have changed it (`src/ui/kept.rs`).
 - **A damaged account record reads as a wrong key.** `CordnStore::open`
   refuses a key that does not open the saved account, and cannot tell a
   damaged `secret_enc` from another key. The same refusal now meets a folder
   where Umbra 0.0.4 or earlier made a new `master.key` beside an old
   database: signing in used to replace the account there.
-- **The sign-in screen looks for a saved account every time it draws.**
-  `src/ui/views/sign_in.rs` calls `chat::can_restore`, which reads the key
-  file and opens the database.
 
 ## What a message makes Hushroom fetch, and the image viewer
 
