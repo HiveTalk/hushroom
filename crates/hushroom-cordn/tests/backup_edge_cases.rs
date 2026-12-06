@@ -231,6 +231,76 @@ async fn merging_into_a_profile_with_other_data_adds_and_keeps_both() {
 }
 
 #[tokio::test]
+async fn an_older_backup_does_not_take_a_group_back() {
+    let relay = Arc::new(InMemoryRelay::new());
+    let coord = FakeCordnServer::start(relay.clone());
+    let coord_pk = coord.keys.public_key_hex().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, gid) = account_with_group(&relay, &coord_pk, dir.path(), &["first"]).await;
+    let early = alice
+        .export_backup_json(Some("pw"), true, "0.1.0-test")
+        .unwrap();
+    let before = alice.store_group(&gid).unwrap().unwrap();
+
+    // The group moves on: a change of its name is a commit, and a new epoch.
+    alice
+        .update_group_metadata(&gid, Some("Renamed Room"), None)
+        .await
+        .unwrap();
+    alice
+        .send_text(&gid, "after the change", None)
+        .await
+        .unwrap();
+    let ahead = alice.store_group(&gid).unwrap().unwrap();
+    assert!(ahead.epoch > before.epoch);
+
+    // Yesterday's backup, merged for the messages it might hold, leaves the
+    // group where it is: its keys, its place in the stream and its name.
+    alice.merge_backup_json(&early, Some("pw")).unwrap();
+    let kept = alice.store_group(&gid).unwrap().unwrap();
+    assert_eq!(kept.epoch, ahead.epoch);
+    assert_eq!(kept.fetch_cursor, ahead.fetch_cursor);
+    assert_eq!(kept.state_bytes, ahead.state_bytes);
+    assert_eq!(kept.metadata.unwrap().name, "Renamed Room");
+    // And it still works: with the older keys this would be sealed for an
+    // epoch the group has left.
+    alice.send_text(&gid, "still here", None).await.unwrap();
+    alice.catch_up_group(&gid).await.unwrap();
+    let texts: Vec<String> = alice
+        .store_messages(&gid)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.content)
+        .collect();
+    for text in ["first", "after the change", "still here"] {
+        assert!(texts.contains(&text.to_owned()), "{text} in {texts:?}");
+    }
+
+    // The other way round is taken: a device restored from the early backup
+    // is brought to the later epoch by a later one.
+    let late = alice
+        .export_backup_json(Some("pw"), true, "0.1.0-test")
+        .unwrap();
+    let device_dir = tempfile::tempdir().unwrap();
+    let device = AccountRuntime::restore_backup(
+        device_dir.path(),
+        &early,
+        Some("pw"),
+        None,
+        TransportOverride::Fixed(relay.clone()),
+    )
+    .unwrap();
+    assert_eq!(
+        device.store_group(&gid).unwrap().unwrap().epoch,
+        before.epoch
+    );
+    device.merge_backup_json(&late, Some("pw")).unwrap();
+    let brought = device.store_group(&gid).unwrap().unwrap();
+    assert_eq!(brought.epoch, ahead.epoch);
+    assert_eq!(brought.metadata.unwrap().name, "Renamed Room");
+}
+
+#[tokio::test]
 async fn a_secret_key_given_at_restore_has_to_be_the_backups_own() {
     let relay = Arc::new(InMemoryRelay::new());
     let coord = FakeCordnServer::start(relay.clone());

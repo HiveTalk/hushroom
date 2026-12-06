@@ -1881,8 +1881,11 @@ impl CordnStore {
     /// Merges coordinators, groups, and messages from a backup document into
     /// the existing store without touching the account identity. Message
     /// insertion is `INSERT OR IGNORE`, so re-importing the same backup is
-    /// idempotent; group rows are upserted and cursors keep the furthest
-    /// progress. Returns counts for user-facing confirmation.
+    /// idempotent. A group this store already holds takes the backup's
+    /// state only when the backup is at a later epoch: an older or equal
+    /// one would put the group's keys back where they were, and what was
+    /// sent since could no longer be read (Cordn multi-device section 8,
+    /// never downgrade). Returns counts for user-facing confirmation.
     pub fn merge_backup(
         &self,
         doc: &BackupDocument,
@@ -1933,6 +1936,9 @@ impl CordnStore {
                         StoreError::Invalid(format!("Failed to restore group {}: {e}", g.id))
                     })?
             };
+            let held_is_as_far = self
+                .load_group(&g.id)?
+                .is_some_and(|held| held.epoch >= group.epoch());
             let members = group.members();
             let other = group.other_member(&own_pk);
             let snap = group.snapshot().map_err(|e| {
@@ -1966,25 +1972,28 @@ impl CordnStore {
                     trailing: Vec::new(),
                 })
             });
-            self.save_group(&GroupRecord {
-                gid: g.id.clone(),
-                coordinator_pubkey: g.coordinator_key.to_ascii_lowercase(),
-                epoch: group.epoch(),
-                last_cursor: g.last_cursor,
-                fetch_cursor: g.fetch_cursor,
-                join_epoch: g.join_epoch.parse().unwrap_or(group.epoch()),
-                status: g.status.clone().unwrap_or_else(|| "active".into()),
-                metadata: meta,
-                state_bytes: snap.into(),
-                created_at: g.created_at,
-                unread_count: 0,
-                mention_count: 0,
-                last_read_cursor: 0,
-                member_count: members.len(),
-                other_member: other,
-                behind_cursor: None,
-                branch: None,
-            })?;
+            // The backup's messages are still added below.
+            if !held_is_as_far {
+                self.save_group(&GroupRecord {
+                    gid: g.id.clone(),
+                    coordinator_pubkey: g.coordinator_key.to_ascii_lowercase(),
+                    epoch: group.epoch(),
+                    last_cursor: g.last_cursor,
+                    fetch_cursor: g.fetch_cursor,
+                    join_epoch: g.join_epoch.parse().unwrap_or(group.epoch()),
+                    status: g.status.clone().unwrap_or_else(|| "active".into()),
+                    metadata: meta,
+                    state_bytes: snap.into(),
+                    created_at: g.created_at,
+                    unread_count: 0,
+                    mention_count: 0,
+                    last_read_cursor: 0,
+                    member_count: members.len(),
+                    other_member: other,
+                    behind_cursor: None,
+                    branch: None,
+                })?;
+            }
 
             stats.groups += 1;
             let msgs: Vec<MessageRecord> = g
