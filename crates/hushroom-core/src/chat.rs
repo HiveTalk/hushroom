@@ -2837,7 +2837,7 @@ async fn run_inner(
             match crate::cordn_chat::open(&root, &start, cordn_transport, &events).await {
                 Ok(rt) => Some(rt),
                 Err(error) => {
-                    let _ = events.send(Event::Error(error.to_string()));
+                    let _ = events.send(Event::Error(crate::cordn_chat::open_error_text(&error)));
                     return;
                 }
             }
@@ -2846,7 +2846,7 @@ async fn run_inner(
             match crate::cordn_chat::open(&root, &start, cordn_transport, &events).await {
                 Ok(rt) => Some(rt),
                 Err(error) => {
-                    let _ = events.send(Event::Error(error.to_string()));
+                    let _ = events.send(Event::Error(crate::cordn_chat::open_error_text(&error)));
                     return;
                 }
             }

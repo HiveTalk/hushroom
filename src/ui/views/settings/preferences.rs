@@ -456,6 +456,18 @@ pub fn render_advanced(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
     let sys_bar = s.layout.system_title_bar.unwrap_or(false);
     let multi_win = s.layout.multiple_windows;
     let root_path = s.root.clone();
+    // Where the key that opens the saved account is kept, once there is one.
+    #[cfg(feature = "cordn")]
+    let key_storage_line = {
+        use hushroom_core::cordn::device_key::KeyStorage;
+        match hushroom_core::cordn_chat::key_storage(&root_path) {
+            KeyStorage::Keychain => Some("Account key: sealed with this device's keychain"),
+            KeyStorage::File => Some("Account key: a file in the data folder, not sealed"),
+            KeyStorage::None => None,
+        }
+    };
+    #[cfg(not(feature = "cordn"))]
+    let key_storage_line: Option<&str> = None;
     let auto_supported = autostart::SUPPORTED;
     let auto_on = autostart::enabled();
 
@@ -515,10 +527,20 @@ pub fn render_advanced(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
                 .justify_between()
                 .child(
                     div()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
                         .text_xs()
                         .text_color(p.muted)
-                        .truncate()
-                        .child(format!("Data folder: {}", root_path.display())),
+                        .child(
+                            div()
+                                .truncate()
+                                .child(format!("Data folder: {}", root_path.display())),
+                        )
+                        .when_some(key_storage_line, |d, line| {
+                            d.child(div().truncate().child(line))
+                        }),
                 )
                 .child(
                     Button::new("adv-open-folder", "Open Data Folder")

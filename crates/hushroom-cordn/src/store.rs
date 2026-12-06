@@ -38,6 +38,10 @@ pub enum StoreError {
     Crypto(String),
     #[error("{0}")]
     Invalid(String),
+    /// The store's key is sealed and this process cannot open it. Nothing
+    /// is wrong with the store itself.
+    #[error("{0}")]
+    Locked(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,10 +232,7 @@ pub fn can_restore(dir: &Path) -> bool {
     if !key_path.is_file() || !db_path.is_file() {
         return false;
     }
-    let Ok(key_bytes) = fs::read(&key_path) else {
-        return false;
-    };
-    let Ok(master_key): Result<[u8; 32], _> = key_bytes.try_into() else {
+    let Ok(master_key) = crate::device_key::read_master_key(dir) else {
         return false;
     };
     let Ok(conn) = Connection::open(&db_path) else {
@@ -260,18 +261,7 @@ impl CordnStore {
         fs::create_dir_all(&root)?;
         fs::create_dir_all(root.join("media"))?;
 
-        let key_path = root.join("master.key");
-        let master_key: [u8; 32] = if key_path.exists() {
-            let bytes = fs::read(&key_path)?;
-            bytes.try_into().map_err(|_| {
-                StoreError::Invalid("Corrupt master.key (expected 32 bytes)".into())
-            })?
-        } else {
-            let mut key = [0u8; 32];
-            rand::rng().fill_bytes(&mut key);
-            fs::write(&key_path, key)?;
-            key
-        };
+        let master_key: [u8; 32] = *crate::device_key::open_master_key(&root)?;
 
         let conn = Connection::open(root.join("staircase.sqlite3"))?;
         conn.execute_batch(

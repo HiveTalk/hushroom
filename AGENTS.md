@@ -16,6 +16,7 @@
 
 ## Conventions (Logging, Privacy & Performance)
 - **Logging**: Set `HUSHROOM_LOG=debug` (`YAPFAST_LOG` still accepted for compatibility) to enable Hushroom diagnostics; `RUST_LOG` is ignored so dependency logs stay off and never leak tokens, message content, or typed text.
+- **Account Key**: A release seals the account's `master.key` with a key the system keychain holds; a build from a checkout leaves it a plain file unless the folder is already sealed or `HUSHROOM_KEYCHAIN=on` is set (`off` never asks), because macOS asks for the login password whenever an unsigned program other than the one that made the keychain item reads it. Tests install no device key, so stores they make are plain; see "Where things live" in [docs/architecture.md](docs/architecture.md).
 - **Memory & Frame Budget**: Share immutable state across layers (`Arc` or borrows), restrict frame/event work to what changed, keep heavy media/network work off the GPUI UI thread, and stream large payloads rather than buffering copies.
 
 ## Local Workspace & Provenance Rules

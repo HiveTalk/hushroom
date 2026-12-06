@@ -83,6 +83,41 @@ has landed, another member's commit came first and the group goes back and
 follows that one, or a whole read does not hold it and the group goes back.
 Welcomes are sent only for a commit that landed.
 
+The store seals what it keeps (the account's secret key, each group's MLS
+state, messages, cached media) with one key, `master.key`, in the account's
+folder. That file is itself sealed with a device key that the system keychain
+holds: the macOS login keychain, Windows Credential Manager, or the Secret
+Service on Linux. So a copy of the data folder alone, from a backup or a
+synced disk, opens nothing. [`src/keychain.rs`](../src/keychain.rs) asks the
+keychain once at start, before anything looks for a saved account, through
+GPUI's credential calls, and hands the key to
+[`device_key.rs`](../crates/hushroom-cordn/src/device_key.rs), which seals and
+opens the file. What follows from that:
+
+- One keychain item, "Hushroom storage key", serves every data folder of this
+  user on this device. A folder moved to another device or user account does
+  not open there, and Hushroom says so on the sign-in screen instead of
+  offering a fresh start over it.
+- A `master.key` written before this was 32 plain bytes. The first start
+  that gets a device key seals it in place, with the same file name; the
+  sealed form is longer and starts with `hushroom-key-1`, so a version from
+  before this refuses it as corrupt instead of making a new key. Copies of
+  the folder made before that start still hold the plain key.
+- Where the keychain gives no key (a Linux session without a Secret Service,
+  a request the person denied), a folder never sealed goes on as a plain file
+  that only its owner can read, and a sealed one stays shut until the
+  keychain answers. `HUSHROOM_KEYCHAIN=off` keeps Hushroom from asking.
+- A build from a checkout does not ask unless the folder is already sealed
+  or `HUSHROOM_KEYCHAIN=on` is set. macOS lets only the program that made a
+  keychain item read it without asking, and tells programs without a
+  developer certificate apart by their exact bytes, so each rebuild would be
+  asked for the login password. For the same reason an updated release is
+  asked once, until releases carry a Developer ID.
+- The keychain keeps other people's copies of the folder out. It does not
+  keep out a program already running as this user: Windows and the Secret
+  Service give an item to any of the user's programs, and macOS asks first.
+- Settings, Advanced, shows under the data folder which of the two holds.
+
 The layers depend downwards only: `nostr/` knows nothing of the layers above
 it, and neither the store nor the protocol modules name a server. Cordn
 defines no servers of its own; a deployment supplies them, and

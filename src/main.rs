@@ -24,6 +24,8 @@ mod icon;
 mod instance;
 #[cfg(feature = "desktop")]
 mod keybinds;
+#[cfg(all(feature = "desktop", feature = "cordn"))]
+mod keychain;
 #[cfg(feature = "desktop")]
 mod notify;
 #[cfg(feature = "desktop")]

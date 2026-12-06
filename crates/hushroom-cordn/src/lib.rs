@@ -7,6 +7,7 @@ pub mod calls;
 pub mod chat;
 pub mod codec;
 pub mod contextvm;
+pub mod device_key;
 pub mod group_ref;
 pub mod instance;
 pub mod links;

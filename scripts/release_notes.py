@@ -52,6 +52,10 @@ same. So does one line in Terminal, on any version:
 xattr -dr com.apple.quarantine /Applications/Hushroom.app
 ```
 
+Hushroom keeps the key to your account in the macOS keychain. After an update
+macOS may ask for your login password so that the new version can read it:
+choose **Always Allow**, and it asks once per version.
+
 ### Windows
 
 Run `Hushroom-{v}-windows-x64-setup.exe`. When SmartScreen says

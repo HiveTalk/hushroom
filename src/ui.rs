@@ -79,49 +79,62 @@ pub fn run(
                 _ => WindowBounds::Windowed(bounds),
             };
 
-            let store = cx.new(|cx| {
-                store::HushroomStore::new(
-                    runtime.clone(),
-                    root.clone(),
-                    preview,
-                    layout.clone(),
-                    instance,
-                    gpu_failure,
-                    open_link,
-                    exit_for_app.clone(),
-                    cx,
-                )
-            });
-
-            if let Err(error) = open_root_window(
-                WindowOptions {
-                    window_bounds: Some(window_bounds),
-                    window_min_size: Some(Size::new(px(480.0), px(460.0))),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("Hushroom — Sovereign Cordn & MLS Messenger".into()),
-                        appears_transparent: !system_title_bar,
-                        traffic_light_position: if cfg!(target_os = "macos") && !system_title_bar {
-                            Some(gpui::point(px(12.0), px(10.0)))
-                        } else {
-                            None
-                        },
-                    }),
-                    ..Default::default()
-                },
-                cx,
-                move |window, cx| {
-                    let store_for_close = store.clone();
-                    window.on_window_should_close(cx, move |_, cx| {
-                        store_for_close.update(cx, |s, cx| s.close_stream_popout(cx));
-                        cx.quit();
-                        true
+            // The store looks for a saved account as it is made, so the
+            // keychain is asked first. The preview opens no account.
+            #[cfg(feature = "cordn")]
+            let keychain_root = (!preview).then(|| root.clone());
+            cx.spawn(async move |cx| {
+                #[cfg(feature = "cordn")]
+                if let Some(root) = keychain_root {
+                    crate::keychain::unlock(cx, &root).await;
+                }
+                cx.update(|cx| {
+                    let store = cx.new(|cx| {
+                        store::HushroomStore::new(
+                            runtime.clone(),
+                            root.clone(),
+                            preview,
+                            layout.clone(),
+                            instance,
+                            gpu_failure,
+                            open_link,
+                            exit_for_app.clone(),
+                            cx,
+                        )
                     });
-                    views::HushroomRootView::new(store.clone(), window, cx)
-                },
-            ) {
-                tracing::error!(%error, "could not open GPUI Hushroom window");
-                cx.quit();
-            }
+
+                    if let Err(error) = open_root_window(
+                        WindowOptions {
+                            window_bounds: Some(window_bounds),
+                            window_min_size: Some(Size::new(px(480.0), px(460.0))),
+                            titlebar: Some(TitlebarOptions {
+                                title: Some("Hushroom — Sovereign Cordn & MLS Messenger".into()),
+                                appears_transparent: !system_title_bar,
+                                traffic_light_position: if cfg!(target_os = "macos") && !system_title_bar {
+                                    Some(gpui::point(px(12.0), px(10.0)))
+                                } else {
+                                    None
+                                },
+                            }),
+                            ..Default::default()
+                        },
+                        cx,
+                        move |window, cx| {
+                            let store_for_close = store.clone();
+                            window.on_window_should_close(cx, move |_, cx| {
+                                store_for_close.update(cx, |s, cx| s.close_stream_popout(cx));
+                                cx.quit();
+                                true
+                            });
+                            views::HushroomRootView::new(store.clone(), window, cx)
+                        },
+                    ) {
+                        tracing::error!(%error, "could not open GPUI Hushroom window");
+                        cx.quit();
+                    }
+                });
+            })
+            .detach();
         });
 
     Ok(exit_reason.take().unwrap_or(Exit::Closed))

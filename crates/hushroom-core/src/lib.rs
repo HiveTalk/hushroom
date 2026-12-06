@@ -11,6 +11,7 @@ pub mod cordn {
     pub use hushroom_cordn::codec::nip30::{BuiltInPack, Nip30};
     pub use hushroom_cordn::group_ref::GroupRef;
     pub use hushroom_cordn::links;
+    pub use hushroom_cordn::device_key;
 }
 
 pub mod application;

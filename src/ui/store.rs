@@ -1120,6 +1120,14 @@ impl HushroomStore {
             store.dispatch(Action::Preview, cx);
         } else if chat::can_restore(&root) {
             store.dispatch(Action::Restore, cx);
+        } else {
+            // A saved account the keychain's key does not open is still
+            // there, and the sign-in screen says so instead of looking new.
+            #[cfg(feature = "cordn")]
+            if let Some(locked) = hushroom_core::cordn_chat::locked_reason(&root) {
+                tracing::warn!(reason = %locked, "the saved account is locked");
+                store.sign_in_error = Some(locked);
+            }
         }
 
         if store.layout.check_for_updates {

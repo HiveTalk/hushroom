@@ -501,6 +501,26 @@ pub fn can_restore(root: &Path) -> bool {
     hushroom_cordn::can_restore(&data_dir(root))
 }
 
+/// How the identity under `root` keeps the key that opens it.
+pub fn key_storage(root: &Path) -> hushroom_cordn::device_key::KeyStorage {
+    hushroom_cordn::device_key::key_storage(&data_dir(root))
+}
+
+/// Why the identity under `root` cannot be opened, when the reason is that
+/// the system keychain did not give the key that seals it.
+pub fn locked_reason(root: &Path) -> Option<String> {
+    hushroom_cordn::device_key::locked_reason(&data_dir(root))
+}
+
+/// What to tell the person when [`open`] fails. A locked store explains
+/// itself in whole sentences and is shown as it is.
+pub(crate) fn open_error_text(error: &RuntimeError) -> String {
+    match error {
+        RuntimeError::Store(hushroom_cordn::store::StoreError::Locked(why)) => why.clone(),
+        other => other.to_string(),
+    }
+}
+
 /// Open or sign into the Cordn runtime for `start`.
 pub(crate) async fn open(
     root: &Path,
