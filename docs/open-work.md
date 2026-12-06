@@ -261,9 +261,16 @@ How references and their media are fetched is in
 - **A reference opens on njump.me.** That page is someone else's, and opening
   it tells them which event was opened. It is the same page the Git cards
   use; one constant each in `chat_markdown.rs` and `reference_cards.rs`.
-- **Elsewhere a reference still shows whole:** in a reply's quote, a
-  notification and the conversation list. A person mentioned inside a
-  referred-to note is named only if their profile is already known.
+- **Quotes and notifications read as the message does, since 2026-12-06.**
+  The quote above a reply and a notification's text were made from the
+  stored text, so a person mentioned by key showed as the whole
+  `nostr:npub1…` and a referred-to event as the whole `nostr:nevent1…`.
+  Both now name the person and cut the reference short
+  (`cordn_chat/snippets.rs`), as do the bar over the composer while
+  replying and the quote in the forward box (`reference_text.rs`). Tested
+  on the text; not seen on screen. A person mentioned inside a referred-to
+  note is named only if their profile is already known, and the same holds
+  for these lines.
 - **Audio and other files a note links to are not shown,** only pictures and
   videos, and a picture shows its first frame if it moves.
 

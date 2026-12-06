@@ -65,7 +65,7 @@ impl Application {
         let reply = Compose::Reply {
             item,
             author: message.author.clone(),
-            body: chat::plain_snippet(&message.body),
+            body: chat::plain_snippet(&crate::reference_text::shortened(&message.body)),
             ping: self.state.reply_ping,
         };
         self.state.compose.insert(id, reply);

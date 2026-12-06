@@ -107,7 +107,7 @@ impl Application {
             .map(|message| Forwarding {
                 quote: match message.attachments.first() {
                     Some(attachment) if message.body.is_empty() => attachment.name.clone(),
-                    _ => chat::plain_snippet(&message.body),
+                    _ => chat::plain_snippet(&crate::reference_text::shortened(&message.body)),
                 },
                 room,
                 item,

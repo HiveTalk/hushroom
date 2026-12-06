@@ -170,7 +170,7 @@ impl Cordn {
                 Some(Reply {
                     author: orig_author,
                     avatar: orig_avatar,
-                    body: plain_snippet(orig_body),
+                    body: plain_snippet(&snippets::readable(orig_body, &profiles)),
                     item: Some(item_id(target_id)),
                     color: None,
                 })

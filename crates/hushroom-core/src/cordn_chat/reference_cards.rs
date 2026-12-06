@@ -10,11 +10,11 @@
 use std::collections::HashMap;
 
 use hushroom_cordn::{
-    nostr::references::{self, LinkedMedia, Reference, Referenced},
+    nostr::references::{LinkedMedia, Reference, Referenced},
     store::ProfileRecord,
 };
 
-use super::{display_author, render_nostr_mentions};
+use super::{display_author, snippets};
 use crate::chat::Embed;
 
 /// The most cards one message shows for what it refers to.
@@ -149,15 +149,7 @@ fn prose(markdown: &str, title: &str) -> String {
 /// Text ready for a card: people it mentions by key are named, events it
 /// refers to in turn are shortened, and runs of empty lines are one.
 fn tidy(text: &str, profiles: &HashMap<String, ProfileRecord>) -> String {
-    let (named, _) = render_nostr_mentions(text, profiles);
-    let mut short = String::with_capacity(named.len());
-    let mut from = 0;
-    for inner in references::find(&named) {
-        short.push_str(&named[from..inner.range.start]);
-        short.push_str(&inner.short());
-        from = inner.range.end;
-    }
-    short.push_str(&named[from..]);
+    let short = snippets::readable(text, profiles);
 
     let mut out = String::with_capacity(short.len());
     let mut empty_before = true;
@@ -206,7 +198,7 @@ mod tests {
     }
 
     fn reference() -> Reference {
-        references::find(&encode_note(&"11".repeat(32)).unwrap()).remove(0)
+        hushroom_cordn::nostr::references::find(&encode_note(&"11".repeat(32)).unwrap()).remove(0)
     }
 
     fn found(kind: u16, content: &str) -> Referenced {

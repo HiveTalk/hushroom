@@ -14,7 +14,9 @@ own=(
   src/ui/kept.rs
   crates/hushroom-core/src/cordn_chat/reference_cards.rs
   crates/hushroom-core/src/cordn_chat/search.rs
+  crates/hushroom-core/src/cordn_chat/snippets.rs
   crates/hushroom-core/src/message_search.rs
+  crates/hushroom-core/src/reference_text.rs
 )
 
 rc=0

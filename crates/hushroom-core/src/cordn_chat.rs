@@ -89,6 +89,7 @@ mod reference_cards;
 mod rooms;
 mod search;
 mod snapshot;
+mod snippets;
 mod timeline;
 mod video;
 
@@ -980,7 +981,7 @@ impl Cordn {
                                 .alt
                                 .unwrap_or_else(|| "Chess (NIP-64)".to_owned())
                         } else {
-                            notification_text(&last.content)
+                            notification_text(&snippets::readable(&last.content, &profiles))
                         };
                         let _ = events.send(Event::Notify(Notification {
                             room: rid,

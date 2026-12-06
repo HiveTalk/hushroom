@@ -37,6 +37,7 @@ pub mod network;
 pub mod noise;
 pub mod picture;
 pub mod push_to_talk;
+mod reference_text;
 pub mod runtime;
 pub mod sounds;
 pub mod spoiler;
