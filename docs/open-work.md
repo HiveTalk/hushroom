@@ -295,8 +295,11 @@ How references and their media are fetched is in
   system's save box takes a path typed into its name field as a path, so a
   name such as `..\..\run.bat` could have been saved somewhere other than
   the folder the box showed. Now it is the last part of a path, without
-  characters that turn text round or that Windows refuses. Tested on names;
-  what each system's box did with the old names was not tried.
+  characters that turn text round or that Windows refuses, with a run of
+  blanks made one space (so that `photo.png`, forty spaces, `.exe` shows
+  its ending) and a name Windows takes for a device (`NUL.txt`) given a
+  `_` in front. Tested on names; what each system's box did with the old
+  names was not tried.
 - **A reference opens on njump.me.** That page is someone else's, and opening
   it tells them which event was opened. It is the same page the Git cards
   use; one constant each in `chat_markdown.rs` and `reference_cards.rs`.

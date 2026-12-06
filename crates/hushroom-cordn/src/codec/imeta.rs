@@ -37,6 +37,9 @@ pub fn shown_file_name(name: &str) -> String {
     const LONGEST: usize = 200;
     /// An ending longer than this is not kept when a name is cut.
     const LONGEST_ENDING: usize = 16;
+    /// Windows drops dots and spaces from a name's end, so they go here
+    /// too: what is shown is what would be written.
+    const DROPPED_AT_THE_END: [char; 2] = ['.', ' '];
 
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let mut clean = String::with_capacity(last.len());
@@ -44,30 +47,65 @@ pub fn shown_file_name(name: &str) -> String {
         if c.is_control() || turns_or_hides(c) {
             continue;
         }
+        // A run of blanks is one space. Left as it came, a long run would
+        // push the name's real ending out of sight: `photo.png`, forty
+        // spaces, `.exe`.
+        if c.is_whitespace() || looks_blank(c) {
+            if !clean.is_empty() && !clean.ends_with(' ') {
+                clean.push(' ');
+            }
+            continue;
+        }
         clean.push(match c {
             '<' | '>' | ':' | '"' | '|' | '?' | '*' => '_',
             c => c,
         });
     }
-    // Windows drops dots and spaces from a name's end, so they go here too:
-    // what is shown is what would be written.
-    let clean = clean.trim().trim_end_matches(['.', ' ']);
-    if clean.chars().all(|c| c == '.') {
+    let mut clean = clean.trim_end_matches(DROPPED_AT_THE_END).to_owned();
+    if is_a_windows_device(&clean) {
+        clean.insert(0, '_');
+    }
+    if clean.len() > LONGEST {
+        let ending = clean
+            .rfind('.')
+            .map(|dot| &clean[dot..])
+            .filter(|ending| ending.len() <= LONGEST_ENDING)
+            .unwrap_or_default();
+        let mut end = LONGEST - ending.len();
+        while !clean.is_char_boundary(end) {
+            end -= 1;
+        }
+        clean = format!("{}{ending}", &clean[..end])
+            .trim_end_matches(DROPPED_AT_THE_END)
+            .to_owned();
+    }
+    if clean.is_empty() {
         return "attachment".to_owned();
     }
-    if clean.len() <= LONGEST {
-        return clean.to_owned();
-    }
-    let ending = clean
-        .rfind('.')
-        .map(|dot| &clean[dot..])
-        .filter(|ending| ending.len() <= LONGEST_ENDING)
-        .unwrap_or_default();
-    let mut end = LONGEST - ending.len();
-    while !clean.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{ending}", &clean[..end])
+    clean
+}
+
+/// Whether Windows takes `name` for a device and not a file: `NUL`,
+/// `con.txt`. It reads the part before the first dot, whatever the case.
+fn is_a_windows_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let numbered = |prefix: &str| {
+        stem.len() == 4
+            && stem[..3].eq_ignore_ascii_case(prefix)
+            && matches!(stem.as_bytes()[3], b'1'..=b'9')
+    };
+    ["CON", "PRN", "AUX", "NUL"]
+        .iter()
+        .any(|device| stem.eq_ignore_ascii_case(device))
+        || (stem.is_char_boundary(3) && (numbered("COM") || numbered("LPT")))
+}
+
+/// Characters that are drawn as an empty space without being one.
+fn looks_blank(c: char) -> bool {
+    matches!(
+        c,
+        '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}'
+    )
 }
 
 /// Characters that are not seen and change how a name reads: the ones that
@@ -347,6 +385,45 @@ mod tests {
     }
 
     #[test]
+    fn blanks_do_not_hide_how_a_name_ends() {
+        let spaced = format!("photo.png{}.exe", " ".repeat(40));
+        assert_eq!(shown_file_name(&spaced), "photo.png .exe");
+        // Blank without being spaces, and the separators of lines.
+        assert_eq!(
+            shown_file_name("photo.png\u{2800}\u{3164}\u{2028}\u{a0}\u{3000}.exe"),
+            "photo.png .exe"
+        );
+        assert_eq!(shown_file_name("  two  words .txt"), "two words .txt");
+    }
+
+    #[test]
+    fn a_name_windows_takes_for_a_device_is_not_offered_as_it_is() {
+        for (sent, shown) in [
+            ("CON", "_CON"),
+            ("nul.txt", "_nul.txt"),
+            ("Com1.tar.gz", "_Com1.tar.gz"),
+            ("LPT9", "_LPT9"),
+            ("aux .log", "_aux .log"),
+        ] {
+            assert_eq!(shown_file_name(sent), shown);
+        }
+        for plain in ["console.txt", "COM10", "COM0", "nully", "a.nul", "LPTé"] {
+            assert_eq!(shown_file_name(plain), plain);
+        }
+    }
+
+    #[test]
+    fn a_cut_name_does_not_end_in_what_windows_drops() {
+        // No ending short enough to keep, and the cut falls after a dot.
+        let dotted = format!("{}{}", "a.".repeat(100), "b".repeat(100));
+        let shown = shown_file_name(&dotted);
+        assert!(shown.len() <= 200 && shown.ends_with('a'), "{shown}");
+        // Nothing but dots is left of this one once it is cut.
+        let dots = format!("{}{}", ".".repeat(300), "x".repeat(20));
+        assert_eq!(shown_file_name(&dots), "attachment");
+    }
+
+    #[test]
     fn a_long_name_is_cut_and_keeps_its_ending() {
         let long = format!("{}.jpeg", "é".repeat(400));
         let shown = shown_file_name(&long);
@@ -361,8 +438,27 @@ mod tests {
     /// Whatever comes in, what goes out is a name a save box can start from.
     #[test]
     fn any_input_gives_one_plain_name() {
+        let long_dotted = "a.".repeat(60);
+        let long_plain = "x".repeat(90);
         let pieces = [
-            "a", ".", "..", "/", "\\", ":", " ", "\u{202e}", "\0", "é", "*", ".exe", "\n",
+            "a",
+            ".",
+            "..",
+            "/",
+            "\\",
+            ":",
+            " ",
+            "\u{202e}",
+            "\0",
+            "é",
+            "*",
+            ".exe",
+            "\n",
+            "\u{3164}",
+            "CON",
+            "nul.",
+            long_dotted.as_str(),
+            long_plain.as_str(),
         ];
         let mut state = 0x9e37_79b9_7f4a_7c15_u64;
         for _ in 0..20_000 {
@@ -386,6 +482,8 @@ mod tests {
                 "{name:?} gave {shown:?}"
             );
             assert!(!shown.ends_with(['.', ' ']) && !shown.starts_with(' '));
+            assert!(shown.len() <= 200 && !shown.contains("  "), "{shown:?}");
+            assert!(!is_a_windows_device(&shown), "{name:?} gave {shown:?}");
             assert_eq!(
                 shown_file_name(&shown),
                 shown,
