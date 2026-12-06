@@ -82,7 +82,7 @@ impl AccountRuntime {
             branch: None,
         };
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.save_group(&rec)?;
         }
         let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
@@ -130,7 +130,7 @@ impl AccountRuntime {
             // Mark aborted group inactive so empty failed DM doesn't clutter rail.
             let mut failed = created.clone();
             failed.status = "inactive".into();
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             let _ = store.save_group(&failed);
             return Err(err);
         }
@@ -276,7 +276,7 @@ impl AccountRuntime {
             media_key: None,
         };
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.insert_messages(std::slice::from_ref(&sys_msg))?;
         }
         let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
@@ -437,7 +437,7 @@ impl AccountRuntime {
             media_key: None,
         };
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.insert_messages(std::slice::from_ref(&sys_msg))?;
         }
         let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
@@ -455,7 +455,7 @@ impl AccountRuntime {
         let lock = self.group_lock(gid).await;
         let _guard = lock.lock().await;
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             if store.load_group(gid)?.is_none() {
                 return Err(RuntimeError::Invalid(format!("Group {gid} not found")));
             }

@@ -26,7 +26,7 @@ impl AccountRuntime {
             .await;
         let own_pk = self.signer.pubkey_hex().to_string();
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.upsert_profile(&own_pk, details, now_unix_secs())?;
         }
         let _ = self
@@ -76,7 +76,7 @@ impl AccountRuntime {
         if rows.is_empty() {
             return Ok(updated_pks);
         }
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         for row in rows {
             if row.raw_json.is_some()
                 || row.name.is_some()
@@ -108,7 +108,7 @@ impl AccountRuntime {
                 .events_tx
                 .send(RuntimeEvent::ProfilesUpdated(updated_pks.clone()));
         }
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         let mut found = Vec::new();
         for pk in updated_pks {
             if let Ok(Some(rec)) = store.profile(&pk) {
@@ -127,7 +127,7 @@ impl AccountRuntime {
     /// see [`references`].
     pub fn referenced_or_fetch(self: &Arc<Self>, gid: &str, target: &Target) -> Option<Referenced> {
         let key = target.key();
-        match self.referenced.lock().unwrap().get(&key) {
+        match self.referenced.locked().get(&key) {
             Some(Looked::Found(found)) => return Some(found.clone()),
             Some(Looked::NotFound { at_ms })
                 if now_unix_millis().saturating_sub(*at_ms) < NOT_FOUND_FOR_MS =>
@@ -139,7 +139,7 @@ impl AccountRuntime {
         if !matches!(self.transport_override, TransportOverride::RealRelays) {
             return None;
         }
-        if !self.looking.lock().unwrap().insert(key.clone()) {
+        if !self.looking.locked().insert(key.clone()) {
             return None;
         }
         let rt = self.clone();
@@ -152,7 +152,7 @@ impl AccountRuntime {
                 Err(_) => None,
             };
             rt.keep_referenced(key.clone(), found.clone());
-            rt.looking.lock().unwrap().remove(&key);
+            rt.looking.locked().remove(&key);
             let Some(found) = found else {
                 return;
             };
@@ -177,7 +177,7 @@ impl AccountRuntime {
     }
 
     fn keep_referenced(&self, key: String, found: Option<Referenced>) {
-        let mut kept = self.referenced.lock().unwrap();
+        let mut kept = self.referenced.locked();
         if kept.len() >= REFERENCES_KEPT && !kept.contains_key(&key) {
             kept.clear();
         }

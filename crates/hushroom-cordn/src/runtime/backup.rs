@@ -10,7 +10,7 @@ impl AccountRuntime {
         app_version: &str,
     ) -> Result<String, RuntimeError> {
         let doc: BackupDocument = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.export_backup(include_messages, app_version, now_unix_millis())?
         };
         let plain = BackupCodec::encode(&doc).map_err(|e| RuntimeError::Backup(e.to_string()))?;
@@ -63,7 +63,7 @@ impl AccountRuntime {
                 "This backup belongs to a different identity ({prefix}…); sign in with that identity to restore it"
             )));
         }
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.merge_backup(&doc, &own, now_unix_millis())?)
     }
 }

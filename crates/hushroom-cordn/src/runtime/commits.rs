@@ -85,7 +85,7 @@ impl AccountRuntime {
     /// Whether a commit of this account's is posted, or may be, with the
     /// stream not yet read far enough to say.
     pub(super) fn has_unsettled_commit(&self, gid: &str) -> Result<bool, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store
             .pending_commits(gid)?
             .iter()
@@ -115,7 +115,7 @@ impl AccountRuntime {
         // of the stream finds no such commit and goes back to the record's
         // state before, which is where the group still was.
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             for old in store.pending_commits(gid)? {
                 if old.status == commit_status::WITHDRAWN && old.pre_epoch != record.epoch {
                     store.delete_pending_commit(gid, &old.sealed_b64)?;
@@ -175,7 +175,7 @@ impl AccountRuntime {
         });
 
         let commit = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store
                 .pending_commits(gid)?
                 .into_iter()
@@ -185,7 +185,7 @@ impl AccountRuntime {
             return Err(RuntimeError::Invalid(LOST_CHANGE_ERROR.into()));
         };
         let forget = || -> Result<(), RuntimeError> {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             Ok(store.delete_pending_commit(gid, &commit.sealed_b64)?)
         };
         match (commit.status.as_str(), commit.landed_cursor) {
@@ -239,7 +239,7 @@ impl AccountRuntime {
             .position(|commit| commit.status == commit_status::PENDING);
         // The epoch the group stands on with what is unconfirmed set aside.
         let settled_epoch = pending.map_or(group.epoch(), |at| commits[at].pre_epoch);
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
 
         let own = commits
             .iter()
@@ -319,7 +319,7 @@ impl AccountRuntime {
     ) -> Result<(), RuntimeError> {
         let own_pk = self.signer.pubkey_hex();
         let notice = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             let Some(mut commit) = store
                 .pending_commits(gid)?
                 .into_iter()
@@ -364,7 +364,7 @@ impl AccountRuntime {
     /// right now holds the group's lock and closes its own.
     pub(super) async fn finish_settled_commits(&self, gid: &str) {
         let any = || -> Vec<PendingCommitRecord> {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.pending_commits(gid).unwrap_or_default()
         };
         if any().is_empty() {
@@ -388,7 +388,7 @@ impl AccountRuntime {
                 commit_status::LOST => {
                     let notice = change_notice(gid, record.fetch_cursor, LOST_CHANGE_NOTICE);
                     let stored = {
-                        let store = self.store.lock().unwrap();
+                        let store = self.store.locked();
                         store.insert_messages(std::slice::from_ref(&notice)).is_ok()
                     };
                     if stored {
@@ -413,7 +413,7 @@ impl AccountRuntime {
                 _ => false,
             };
             if closed {
-                let store = self.store.lock().unwrap();
+                let store = self.store.locked();
                 let _ = store.delete_pending_commit(gid, &commit.sealed_b64);
             }
         }
@@ -441,7 +441,7 @@ impl AccountRuntime {
         }
         if let Some(join) = &followup.join_request {
             {
-                let store = self.store.lock().unwrap();
+                let store = self.store.locked();
                 store.set_join_request_status(
                     &join.coordinator,
                     gid,

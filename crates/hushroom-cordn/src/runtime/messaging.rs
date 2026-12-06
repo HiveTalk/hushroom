@@ -47,7 +47,7 @@ impl AccountRuntime {
         let enc = encrypt_media(&media_key, plaintext, mime, filename)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let servers = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             let _ = store.save_media_cache(&enc.plaintext_hash_hex(), plaintext);
             Self::media_upload_servers(store.blossom_servers()?)
         };
@@ -269,7 +269,7 @@ impl AccountRuntime {
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
 
         let servers = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             let _ = store.save_media_cache(&enc.plaintext_hash_hex(), plaintext);
             Self::media_upload_servers(store.blossom_servers()?)
         };
@@ -302,7 +302,7 @@ impl AccountRuntime {
         media_ref: &MediaReference,
         media_key: &[u8],
     ) -> Result<Vec<u8>, RuntimeError> {
-        let cache = self.store.lock().unwrap().media_cache();
+        let cache = self.store.locked().media_cache();
         let hash_hex = media_ref.plaintext_hash_hex.clone();
         let cached = tokio::task::spawn_blocking(move || {
             let res = cache.load(&hash_hex);
@@ -474,7 +474,7 @@ impl AccountRuntime {
             .snapshot()
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.save_group(&GroupRecord {
                 state_bytes: snap.into(),
                 epoch: group.epoch(),
@@ -537,7 +537,7 @@ impl AccountRuntime {
             media_key,
         };
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.insert_messages(std::slice::from_ref(&msg_row))?;
             if let Some(mut g) = store.load_group(gid)? {
                 g.last_cursor = g.last_cursor.max(posted.cursor);

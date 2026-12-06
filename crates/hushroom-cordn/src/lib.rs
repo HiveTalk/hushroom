@@ -12,6 +12,7 @@ pub mod group_ref;
 pub mod instance;
 pub mod linked_media;
 pub mod links;
+mod locks;
 pub mod md;
 pub mod mls;
 pub mod nostr;

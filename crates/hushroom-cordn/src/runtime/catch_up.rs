@@ -153,7 +153,7 @@ impl AccountRuntime {
         // so it cannot say a commit never landed. A read of the one group
         // under its lock can.
         let with_commits = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.groups_with_pending_commits().unwrap_or_default()
         };
         for gid in with_commits {
@@ -224,7 +224,7 @@ impl AccountRuntime {
         let mut new_mentions = 0u32;
         // Commits of this account's whose fate the stream has yet to show.
         let mut commits = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.pending_commits(gid)?
         };
 
@@ -237,12 +237,12 @@ impl AccountRuntime {
             }
             // Check outbound echo first (MLS cannot self-decrypt own PrivateMessage).
             let echo = {
-                let store = self.store.lock().unwrap();
+                let store = self.store.locked();
                 store.take_outbound_echo(&msg.msg_64)?
             };
             if let Some(echo) = echo {
                 let already = {
-                    let store = self.store.lock().unwrap();
+                    let store = self.store.locked();
                     store.has_message_event(gid, &echo.event_id)?
                         || store.has_message_cursor(gid, msg.cursor)?
                 };
@@ -267,7 +267,7 @@ impl AccountRuntime {
             }
 
             {
-                let store = self.store.lock().unwrap();
+                let store = self.store.locked();
                 if store.has_message_cursor(gid, msg.cursor)? {
                     record.fetch_cursor = msg.cursor;
                     record.last_cursor = record.last_cursor.max(msg.cursor);
@@ -321,7 +321,7 @@ impl AccountRuntime {
                         continue;
                     }
                     let already = {
-                        let store = self.store.lock().unwrap();
+                        let store = self.store.locked();
                         store.has_message_event(gid, &env.id)?
                     };
                     if !already {
@@ -429,7 +429,7 @@ impl AccountRuntime {
         record.mention_count = record.mention_count.saturating_add(new_mentions);
 
         let inserted = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             let count = store.insert_messages(&new_rows)?;
             store.save_group(&record)?;
             count

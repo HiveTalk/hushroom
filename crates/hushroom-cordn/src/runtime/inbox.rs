@@ -5,13 +5,13 @@ use super::*;
 
 impl AccountRuntime {
     pub fn answered_join_requests_count(&self) -> Result<usize, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.answered_join_requests_count()?)
     }
 
     pub fn dismiss_answered_join_requests(&self) -> Result<usize, RuntimeError> {
         let n = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.dismiss_answered_join_requests()?
         };
         if n > 0 {
@@ -53,7 +53,7 @@ impl AccountRuntime {
         let mut new_joins = 0usize;
         let api = self.session(&coord_pk).await?;
         let w_acks = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.acks(&coord_pk, "welcome")?
         };
         let consumed_w: Vec<ConsumedWelcome> = w_acks
@@ -66,7 +66,7 @@ impl AccountRuntime {
         let mut any_error: Option<String> = None;
         match api.welcome_take(consumed_w).await {
             Ok(w_out) => {
-                let store = self.store.lock().unwrap();
+                let store = self.store.locked();
                 for a in &w_acks {
                     let _ = store.remove_ack(a);
                 }
@@ -91,7 +91,7 @@ impl AccountRuntime {
         }
 
         let admin_gids: Vec<String> = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store
                 .groups()?
                 .into_iter()
@@ -105,7 +105,7 @@ impl AccountRuntime {
         };
         if !admin_gids.is_empty() {
             let j_acks = {
-                let store = self.store.lock().unwrap();
+                let store = self.store.locked();
                 store.acks(&coord_pk, "join")?
             };
             let consumed_j: Vec<ConsumedJoinRequest> = j_acks
@@ -121,7 +121,7 @@ impl AccountRuntime {
                     let mut to_auto_admit: Vec<(JoinRequestRecord, Option<String>)> = Vec::new();
                     {
                         let folders = self.store_folders().unwrap_or_default();
-                        let store = self.store.lock().unwrap();
+                        let store = self.store.locked();
                         for a in &j_acks {
                             let _ = store.remove_ack(a);
                         }
@@ -179,7 +179,7 @@ impl AccountRuntime {
 
     pub async fn accept_welcome(&self, w: &WelcomeRecord) -> Result<GroupRecord, RuntimeError> {
         let kp = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.load_key_package(&w.kp_ref)?
         }
         .ok_or_else(|| {
@@ -224,7 +224,7 @@ impl AccountRuntime {
             branch: None,
         };
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.save_group(&rec)?;
             if !kp.is_last_resort {
                 store.mark_key_package_consumed(&kp.kp_ref)?;
@@ -248,7 +248,7 @@ impl AccountRuntime {
     }
 
     pub fn decline_welcome(&self, w: &WelcomeRecord) -> Result<(), RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         store.set_welcome_status(&w.coordinator, &w.kp_ref, w.at_ms, "declined", None)?;
         store.add_ack(&AckRecord {
             coordinator: w.coordinator.clone(),
@@ -285,7 +285,7 @@ impl AccountRuntime {
             .await
             .map_err(|e| RuntimeError::Coordinator(e.to_string()))?;
         let Some(pkg) = taken.key_package else {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.set_join_request_status(
                 &req.coordinator,
                 &req.gid,
@@ -360,7 +360,7 @@ impl AccountRuntime {
     }
 
     pub fn decline_join_request(&self, req: &JoinRequestRecord) -> Result<(), RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         store.set_join_request_status(
             &req.coordinator,
             &req.gid,

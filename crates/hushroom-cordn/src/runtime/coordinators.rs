@@ -54,7 +54,7 @@ impl AccountRuntime {
             last_error: None,
         };
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.upsert_coordinator(&rec)?;
         }
         let _ = self.events_tx.send(RuntimeEvent::CoordinatorsChanged);
@@ -121,7 +121,7 @@ impl AccountRuntime {
             last_error: None,
         };
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.upsert_coordinator(&rec)?;
         }
         self.sessions.lock().await.remove(&pk);
@@ -133,7 +133,7 @@ impl AccountRuntime {
         let pk = normalize_pubkey(pubkey)
             .ok_or_else(|| RuntimeError::Invalid("Invalid coordinator public key".into()))?;
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.set_default_coordinator(&pk)?;
         }
         let _ = self.events_tx.send(RuntimeEvent::CoordinatorsChanged);
@@ -155,7 +155,7 @@ impl AccountRuntime {
             ));
         }
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.update_coordinator_relays(&pk, &norm, pinned)?;
         }
         self.sessions.lock().await.remove(&pk);
@@ -185,7 +185,7 @@ impl AccountRuntime {
             ));
         }
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.update_coordinator_relays(&pk, &discovered, false)?;
         }
         self.sessions.lock().await.remove(&pk);
@@ -196,7 +196,7 @@ impl AccountRuntime {
     pub async fn remove_coordinator(&self, pubkey: &str) -> Result<(), RuntimeError> {
         let pk = pubkey.to_ascii_lowercase();
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.remove_coordinator(&pk)?;
         }
         let mut sessions = self.sessions.lock().await;
@@ -207,7 +207,7 @@ impl AccountRuntime {
 
     pub(super) fn record_coordinator_result(&self, coord_pk: &str, ok: Result<(), &str>) {
         let updated = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             match ok {
                 Ok(()) => store
                     .set_coordinator_health(coord_pk, Some(now_unix_millis()), None)
@@ -243,7 +243,7 @@ impl AccountRuntime {
             }
         }
         let relays = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store
                 .coordinators()?
                 .into_iter()
@@ -303,7 +303,7 @@ impl AccountRuntime {
             created_at: now_unix_millis(),
         };
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.save_key_package(&rec)?;
         }
         Ok(rec)
@@ -316,7 +316,7 @@ impl AccountRuntime {
         let pk = coordinator_pubkey.to_ascii_lowercase();
         let api = self.session(&pk).await?;
         let existing_local = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.last_resort_key_package(&pk)?
         };
         if let Some(rec) = existing_local {

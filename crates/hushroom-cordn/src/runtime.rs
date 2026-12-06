@@ -30,6 +30,7 @@ use crate::contextvm::coordinator::{CordnCoordinatorApi, verify_taken_key_packag
 use crate::group_ref::GroupRef;
 use crate::instance;
 use crate::links::{self, CordnLink};
+use crate::locks::Locked;
 use crate::md::{
     DekSeal, FOLDER_SALT, Naddr, TIP_OUTER_KIND, Tip, TipDocKeys, decode_connection_string,
     encode_connection_string,
@@ -416,7 +417,7 @@ impl AccountRuntime {
     }
 
     pub fn store_snapshot_groups(&self) -> Result<Vec<GroupRecord>, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store
             .groups()?
             .into_iter()
@@ -425,33 +426,33 @@ impl AccountRuntime {
     }
 
     pub fn store_discovery_relays(&self) -> Result<Vec<String>, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.discovery_relays()?)
     }
 
     pub fn store_search_relays(&self) -> Result<Vec<String>, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.search_relays()?)
     }
 
     pub fn store_blossom_servers(&self) -> Result<Vec<String>, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.blossom_servers()?)
     }
 
     pub fn store_call_servers(&self) -> Result<Vec<String>, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.call_servers()?)
     }
 
     pub fn store_call_service_active(&self) -> Result<String, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.call_service_active()?)
     }
 
     pub fn set_call_settings(&self, servers: &[String], active: &str) -> Result<(), RuntimeError> {
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.set_call_servers(servers)?;
             store.set_call_service_active(active)?;
         }
@@ -466,7 +467,7 @@ impl AccountRuntime {
         blossom_servers: &[String],
     ) -> Result<(), RuntimeError> {
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.set_discovery_relays(discovery_relays)?;
             store.set_search_relays(search_relays)?;
             store.set_blossom_servers(blossom_servers)?;
@@ -477,7 +478,7 @@ impl AccountRuntime {
 
     pub fn reset_relay_settings(&self) -> Result<(), RuntimeError> {
         {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             store.set_discovery_relays(&[])?;
             store.set_search_relays(&[])?;
             store.set_blossom_servers(&[])?;
@@ -487,32 +488,32 @@ impl AccountRuntime {
     }
 
     pub fn store_group(&self, gid: &str) -> Result<Option<GroupRecord>, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.load_group(gid)?)
     }
 
     pub fn store_messages(&self, gid: &str) -> Result<Vec<MessageRecord>, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.messages(gid)?)
     }
 
     pub fn store_coordinators(&self) -> Result<Vec<CoordinatorRecord>, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.coordinators()?)
     }
 
     pub fn store_profiles(&self) -> Result<HashMap<String, ProfileRecord>, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.profiles()?)
     }
 
     pub fn store_pending_welcomes(&self) -> Result<Vec<WelcomeRecord>, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.pending_welcomes()?)
     }
 
     pub fn store_pending_join_requests(&self) -> Result<Vec<JoinRequestRecord>, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.pending_join_requests()?)
     }
 

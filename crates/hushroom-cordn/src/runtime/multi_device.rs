@@ -5,25 +5,25 @@ use super::*;
 
 impl AccountRuntime {
     pub fn store_folders(&self) -> Result<FolderDoc, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.load_folders()?)
     }
 
     pub fn save_folders(&self, doc: &FolderDoc) -> Result<(), RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         store.save_folders(doc)?;
         Ok(())
     }
 
     pub fn md_config(&self) -> Result<StoredMdConfig, RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         Ok(store.load_md_config()?)
     }
 
     pub fn disable_multi_device(&self) -> Result<(), RuntimeError> {
         let mut cfg = self.md_config()?;
         cfg.enabled = false;
-        self.store.lock().unwrap().save_md_config(&cfg)?;
+        self.store.locked().save_md_config(&cfg)?;
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         Ok(())
     }
@@ -117,7 +117,7 @@ impl AccountRuntime {
                 })?;
         }
         {
-            self.store.lock().unwrap().save_md_config(&cfg)?;
+            self.store.locked().save_md_config(&cfg)?;
         }
         if real {
             let _ = Box::pin(self.sync_multi_device_all()).await;
@@ -166,7 +166,7 @@ impl AccountRuntime {
             connection_string: Some(conn_str),
             last_synced_at: Some(now_unix_secs()),
         };
-        self.store.lock().unwrap().save_md_config(&cfg)?;
+        self.store.locked().save_md_config(&cfg)?;
         let _ = Box::pin(self.sync_multi_device_all()).await;
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         Ok(())
@@ -244,7 +244,7 @@ impl AccountRuntime {
                 .await;
         }
         cfg.last_synced_at = Some(now_s);
-        let _ = self.store.lock().unwrap().save_md_config(&cfg);
+        let _ = self.store.locked().save_md_config(&cfg);
         if changed_locally {
             let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         }
@@ -295,7 +295,7 @@ impl AccountRuntime {
             .unwrap_or_default();
 
         let (changed_gids, rows) = {
-            let store = self.store.lock().unwrap();
+            let store = self.store.locked();
             let before = store.read_mark_rows()?;
             let changed = if read_marks::ahead(&remote_doc, &before) {
                 store.raise_read_marks(&remote_doc)?
@@ -334,7 +334,7 @@ impl AccountRuntime {
                 .await;
         }
         cfg.last_synced_at = Some(now_unix_secs());
-        let _ = self.store.lock().unwrap().save_md_config(&cfg);
+        let _ = self.store.locked().save_md_config(&cfg);
         Ok(!changed_gids.is_empty())
     }
 
@@ -432,7 +432,7 @@ impl AccountRuntime {
                                 if let Ok(raw) = folder_keys.open(&ev.content) {
                                     let remote = FolderDoc::decode(&raw);
                                     let changed = {
-                                        let store = rt.store.lock().unwrap();
+                                        let store = rt.store.locked();
                                         let local = store.load_folders().unwrap_or_default();
                                         let merged = FolderDoc::merge(&remote, &local).prune(now_unix_secs());
                                         let changed = merged != local;
@@ -486,7 +486,7 @@ impl AccountRuntime {
     }
 
     pub fn mark_group_read(&self, gid: &str) -> Result<(), RuntimeError> {
-        let store = self.store.lock().unwrap();
+        let store = self.store.locked();
         store.mark_group_read(gid)?;
         Ok(())
     }
