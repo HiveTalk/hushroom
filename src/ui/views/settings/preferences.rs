@@ -457,17 +457,7 @@ pub fn render_advanced(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
     let multi_win = s.layout.multiple_windows;
     let root_path = s.root.clone();
     // Where the key that opens the saved account is kept, once there is one.
-    #[cfg(feature = "cordn")]
-    let key_storage_line = {
-        use hushroom_core::cordn::device_key::KeyStorage;
-        match hushroom_core::cordn_chat::key_storage(&root_path) {
-            KeyStorage::Keychain => Some("Account key: sealed with this device's keychain"),
-            KeyStorage::File => Some("Account key: a file in the data folder, not sealed"),
-            KeyStorage::None => None,
-        }
-    };
-    #[cfg(not(feature = "cordn"))]
-    let key_storage_line: Option<&str> = None;
+    let key_storage_line = s.key_storage_line;
     let auto_supported = autostart::SUPPORTED;
     let auto_on = autostart::enabled();
 

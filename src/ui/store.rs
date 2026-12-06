@@ -489,6 +489,9 @@ pub struct HushroomStore {
     pub confirm_sign_out: bool,
     pub reveal_secret_key: bool,
     pub sign_in_error: Option<String>,
+    /// How the account's key is kept, as Settings says it. Read from the data
+    /// folder when Settings opens or changes section, never while drawing.
+    pub key_storage_line: Option<&'static str>,
     pub sign_in_busy: bool,
     pub author_display_name: Option<String>,
     pub author_about: Option<String>,
@@ -1017,6 +1020,7 @@ impl HushroomStore {
             confirm_sign_out: false,
             reveal_secret_key: false,
             sign_in_error: None,
+            key_storage_line: None,
             sign_in_busy: false,
             author_display_name: None,
             author_about: None,
@@ -1622,6 +1626,7 @@ impl HushroomStore {
                 if room == "yapfast:about" {
                     self.settings_open = true;
                     self.active_settings = SettingsSection::About;
+                    self.refresh_key_storage_line();
                 } else {
                     self.dispatch(Action::OpenChat(room), cx);
                 }
@@ -2954,6 +2959,21 @@ impl HushroomStore {
         cx.notify();
     }
 
+    /// Looks at how the data folder keeps the account's key: sealing happens
+    /// when the account is opened, so it is looked at again each time
+    /// Settings is.
+    fn refresh_key_storage_line(&mut self) {
+        #[cfg(feature = "cordn")]
+        {
+            use hushroom_core::cordn::device_key::KeyStorage;
+            self.key_storage_line = match hushroom_core::cordn_chat::key_storage(&self.root) {
+                KeyStorage::Keychain => Some("Account key: sealed with this device's keychain"),
+                KeyStorage::File => Some("Account key: a file in the data folder, not sealed"),
+                KeyStorage::None => None,
+            };
+        }
+    }
+
     pub fn open_settings(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         if self.active_settings != section {
             self.settings_body_scroll
@@ -2961,6 +2981,7 @@ impl HushroomStore {
         }
         self.active_settings = section;
         self.settings_open = true;
+        self.refresh_key_storage_line();
         if section == SettingsSection::Voice {
             self.refresh_devices(cx);
         }

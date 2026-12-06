@@ -63,8 +63,7 @@ pub fn init_tls() -> anyhow::Result<()> {
 /// it has an account, otherwise Yapfast's (`io.github/yapfast/Yapfast`). The
 /// older directory is left as it was.
 pub fn default_directory() -> anyhow::Result<std::path::PathBuf> {
-    let target = directories::ProjectDirs::from("org", "hivetalk", "Hushroom")
-        .map(|dirs| dirs.data_local_dir().to_owned())
+    let target = user_directory()
         .context("could not find an application data directory; pass --data-dir")?;
     if !has_account_data(&target) {
         let legacy = LEGACY_DIRECTORIES
@@ -79,6 +78,13 @@ pub fn default_directory() -> anyhow::Result<std::path::PathBuf> {
         }
     }
     Ok(target)
+}
+
+/// Hushroom's own directory for this user, whichever `--data-dir` a start was
+/// given. Nothing is made or copied.
+pub fn user_directory() -> Option<std::path::PathBuf> {
+    directories::ProjectDirs::from("org", "hivetalk", "Hushroom")
+        .map(|dirs| dirs.data_local_dir().to_owned())
 }
 
 /// The data directories of the apps Hushroom descends from, newest first.

@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -38,8 +38,9 @@ pub enum StoreError {
     Crypto(String),
     #[error("{0}")]
     Invalid(String),
-    /// The store's key is sealed and this process cannot open it. Nothing
-    /// is wrong with the store itself.
+    /// The store's key stands in the way: the keychain did not give the key
+    /// that seals it, or the key file is gone, damaged or not the saved
+    /// account's. The text is whole sentences for the person, shown as it is.
     #[error("{0}")]
     Locked(String),
 }
@@ -220,44 +221,76 @@ pub struct ProfileRecord {
 
 pub struct CordnStore {
     root: PathBuf,
-    master_key: [u8; 32],
+    master_key: Zeroizing<[u8; 32]>,
     conn: Connection,
 }
 
-impl Drop for CordnStore {
-    fn drop(&mut self) {
-        self.master_key.zeroize();
+/// The saved account's sealed secret, when the database in `dir` holds one.
+/// A folder without a database is left without one.
+fn saved_account(dir: &Path) -> Option<Vec<u8>> {
+    let db_path = dir.join(crate::device_key::DATABASE);
+    if !db_path.is_file() {
+        return None;
     }
+    let conn = Connection::open(&db_path).ok()?;
+    conn.query_row("SELECT secret_enc FROM accounts LIMIT 1", [], |r| r.get(0))
+        .ok()
+}
+
+const NOT_THE_ACCOUNTS_KEY: &str = "Hushroom could not open the account saved on this device: \
+     the key file in its data folder, master.key, is not the one the account was saved with. \
+     Put the right file back, or move the folder away to start again.";
+
+/// Refuses a `master.key` that does not open the account saved in `dir`.
+///
+/// Signing in writes the account under whatever key the store holds, so a key
+/// file put in the real one's place would otherwise be taken up without a
+/// word: the saved account gone, and the next one sealed under a key whoever
+/// placed the file knows.
+fn key_opens_saved_account(dir: &Path, master_key: &[u8; 32]) -> Result<(), StoreError> {
+    match saved_account(dir) {
+        Some(sealed) if open_with_key(master_key, &sealed).is_err() => {
+            Err(StoreError::Locked(NOT_THE_ACCOUNTS_KEY.into()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Why the store in `dir` cannot be opened, when the reason is its key: the
+/// keychain gave none or another, the key file is gone or damaged, or it is
+/// not the key the saved account was sealed with. `None` when the key is not
+/// what stands in the way.
+pub fn locked_reason(dir: &Path) -> Option<String> {
+    if let Some(reason) = crate::device_key::locked_reason(dir) {
+        return Some(naming_folder(reason, dir));
+    }
+    let master_key = crate::device_key::read_master_key(dir).ok()?;
+    key_opens_saved_account(dir, &master_key)
+        .err()
+        .map(|error| naming_folder(error.to_string(), dir))
+}
+
+/// Every such reason ends in what to do with the folder, so it says which.
+fn naming_folder(reason: String, dir: &Path) -> String {
+    format!("{reason} The folder is {}", dir.display())
 }
 
 /// Returns `true` when `<dir>` contains an initialized, restorable Staircase account.
 pub fn can_restore(dir: &Path) -> bool {
-    let key_path = dir.join("master.key");
-    let db_path = dir.join(crate::device_key::DATABASE);
-    if !key_path.is_file() || !db_path.is_file() {
+    if !dir.join("master.key").is_file() {
         return false;
     }
     let Ok(master_key) = crate::device_key::read_master_key(dir) else {
         return false;
     };
-    let Ok(conn) = Connection::open(&db_path) else {
+    let Some(sealed) = saved_account(dir) else {
         return false;
     };
-    let res: rusqlite::Result<Vec<u8>> =
-        conn.query_row("SELECT secret_enc FROM accounts LIMIT 1", [], |r| r.get(0));
-    match res {
-        Ok(enc) => open_with_key(&master_key, &enc)
-            .ok()
-            .and_then(|plain| {
-                if <[u8; 32]>::try_from(plain.as_slice()).is_ok() {
-                    Some(())
-                } else {
-                    serde_json::from_slice::<StoredAccountAuth>(&plain).ok().map(|_| ())
-                }
-            })
-            .is_some(),
-        Err(_) => false,
-    }
+    let Ok(plain) = open_with_key(&master_key, &sealed).map(Zeroizing::new) else {
+        return false;
+    };
+    <[u8; 32]>::try_from(plain.as_slice()).is_ok()
+        || serde_json::from_slice::<StoredAccountAuth>(&plain).is_ok()
 }
 
 impl CordnStore {
@@ -266,7 +299,14 @@ impl CordnStore {
         fs::create_dir_all(&root)?;
         fs::create_dir_all(root.join("media"))?;
 
-        let master_key: [u8; 32] = *crate::device_key::open_master_key(&root)?;
+        // Checked before the key file is rewritten or a table is changed.
+        let master_key = crate::device_key::open_master_key(&root, |key| {
+            key_opens_saved_account(&root, key)
+        })
+        .map_err(|error| match error {
+            StoreError::Locked(reason) => StoreError::Locked(naming_folder(reason, &root)),
+            other => other,
+        })?;
 
         let conn = Connection::open(root.join(crate::device_key::DATABASE))?;
         conn.execute_batch(
@@ -434,7 +474,7 @@ impl CordnStore {
     pub fn media_cache(&self) -> MediaCache {
         MediaCache {
             root: self.root.clone(),
-            master_key: self.master_key,
+            master_key: self.master_key.clone(),
         }
     }
 
@@ -2042,13 +2082,7 @@ fn parse_metadata_json(s: &str) -> Option<GroupMetadata> {
 
 pub struct MediaCache {
     root: PathBuf,
-    master_key: [u8; 32],
-}
-
-impl Drop for MediaCache {
-    fn drop(&mut self) {
-        self.master_key.zeroize();
-    }
+    master_key: Zeroizing<[u8; 32]>,
 }
 
 impl MediaCache {

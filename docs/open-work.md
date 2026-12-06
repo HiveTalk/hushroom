@@ -114,6 +114,48 @@ What to know before building it:
   should open the room and raise the window (`raise_main_window`).
 - There is no Dock badge for unread counts either; that is separate work.
 
+## The account key and the keychain
+
+How the key is kept is in [architecture](architecture.md). Left open on
+2026-12-05, most pressing first:
+
+- **The keychain item is named as Zed's outside macOS.** GPUI labels the
+  Secret Service item "zed-github-account" and calls the Windows credential
+  "zed:url=Hushroom storage key". A person who deletes it loses the only key
+  to a sealed folder. On Linux a read also treats an item whose label was
+  changed as no item, and the write that follows replaces it. The fix is to
+  call the keychains directly under Hushroom's name (`oo7` and `CredWriteW`
+  are already in the build through GPUI) and to move an item found under the
+  old name. Worth doing before the first release that seals.
+- **No way in the app to start over when the key is gone for good.** A sealed
+  folder whose keychain item is lost stays shut on every start, and every
+  sign-in path opens the store first, so creating an identity or restoring a
+  backup fails the same way. The message says to move the folder away and
+  names it; a button that does it (after asking) is not built.
+- **No window while the keychain is waited for.** `keychain::unlock` runs
+  before the window is made and has no time limit, since a person may be
+  typing a password into the system's prompt. A Secret Service that never
+  answers, or a second start waiting for the first-use lock while the first
+  sits in such a prompt, shows nothing. A window that says what is being
+  waited for would be the fix.
+- **Unverified on real systems:** the macOS prompt after an update of an
+  unsigned release, Windows Credential Manager and any Linux keyring (the
+  code is only compiled and unit-tested there), KWallet or KeePassXC as the
+  Secret Service, and a Linux session with none.
+- **A copy from Umbra or Yapfast that stops halfway is not picked up again.**
+  `default_directory` in `crates/hushroom-core/src/lib.rs` ignores a failed
+  copy; once `staircase/` exists the copy never runs again, so a full disk
+  can leave a cut key file. The sign-in screen then reports a damaged or
+  missing key without saying that the whole one is in the older folder.
+- **A damaged account record reads as a wrong key.** `CordnStore::open`
+  refuses a key that does not open the saved account, and cannot tell a
+  damaged `secret_enc` from another key. The same refusal now meets a folder
+  where Umbra 0.0.4 or earlier made a new `master.key` beside an old
+  database: signing in used to replace the account there.
+- **The sign-in screen looks for a saved account every time it draws.**
+  `src/ui/views/sign_in.rs` calls `chat::can_restore`, which reads the key
+  file and opens the database.
+
 ## Ideas raised and not started
 
 - **Skip the catch-up before a send when the room is current.** Each send

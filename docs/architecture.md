@@ -98,11 +98,42 @@ opens the file. What follows from that:
   user on this device. A folder moved to another device or user account does
   not open there, and Hushroom says so on the sign-in screen instead of
   offering a fresh start over it.
+- Outside macOS the item does not carry that name where a person would look
+  for it, because GPUI names it: the Secret Service item is labelled
+  "zed-github-account" with the name as its `url` attribute, and the Windows
+  credential is "zed:url=Hushroom storage key". Someone tidying their
+  keychain can take it for Zed's and delete it. Calling the keychains
+  directly, under Hushroom's own name, is open work.
 - A `master.key` written before this was 32 plain bytes. The first start
   that gets a device key seals it in place, with the same file name; the
   sealed form is longer and starts with `hushroom-key-1`, so a version from
   before this refuses it as corrupt instead of making a new key. Copies of
-  the folder made before that start still hold the plain key.
+  the folder made before that start still hold the plain key. So does the
+  folder of Umbra or Yapfast that a first start copied the account from:
+  Hushroom leaves that folder as it was, plain key included, and removing it
+  is up to the person.
+- The first key is made under a lock file, `keychain.lock` in Hushroom's
+  default data folder, that every start of this user shares. Windows and the
+  Secret Service replace an item that is written twice, so without the lock
+  two first starts could each store a key and leave one of them with a
+  folder sealed under a key nothing holds. Nothing is written where a read
+  found a key, and no key is made for a folder that is already sealed: if
+  its item is gone from the keychain, the folder stays shut and says so.
+  Nothing in the app starts over from there; the message says to move the
+  folder away, and names it.
+- A key file is written beside `master.key` and moved into its place in one
+  step, so a start that stops halfway leaves the old file whole. Writing it
+  takes a lock, `master.key.lock`, because with several windows two
+  processes share a data folder and would otherwise each make a first key.
+  A file that is cut short is reported as damaged, and a database whose key
+  file is gone gets no new key.
+- A `master.key` that does not open the account the database holds is
+  refused before the key file is rewritten or a table is changed. Signing in
+  saves the account under
+  whatever key the store holds, so a file put in the real one's place would
+  otherwise be taken up silently. This is a check against a mistake or a
+  crude swap, and no more: someone who can write to the data folder can
+  still delete it or replace the whole of it.
 - Where the keychain gives no key (a Linux session without a Secret Service,
   a request the person denied), a folder never sealed goes on as a plain file
   that only its owner can read, and a sealed one stays shut until the
@@ -122,9 +153,18 @@ In memory, the types that hold MLS secrets (the epoch's secrets, the secret
 tree, path secrets, private keys, a key package's private part, a group's
 serialized state) overwrite them with zeros when they drop:
 [`mls/wipe.rs`](../crates/hushroom-cordn/src/mls/wipe.rs) names the fields per
-type. That covers what a group keeps while it is in use and what an epoch
-change or a left group lets go of. It does not reach bytes a growing buffer
-left behind, or copies inside the cipher implementations.
+type. A secret that is replaced or removed while its holder lives (a ratchet
+step, a used node of the secret tree, the keys a commit retires) is wiped by
+the helpers in the same file, which stand in for the plain assignment and map
+calls. Working values are wiped as they go out of scope where they were
+found and wrapped: those of the key schedule, the secret tree, the sender
+data keys and the HPKE steps. The store's `master.key` is held the same way.
+This narrows how long a secret stays readable in freed memory; it is not a
+guarantee, and no test proves that every place a secret passes through is
+covered. It does not reach bytes a growing buffer left behind, a value a
+function returns before its caller stores it, copies the compiler makes when
+it moves a value, what the cipher implementations keep, or what the keychain
+call hands over before Hushroom wipes it.
 
 The layers depend downwards only: `nostr/` knows nothing of the layers above
 it, and neither the store nor the protocol modules name a server. Cordn

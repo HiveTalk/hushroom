@@ -506,10 +506,11 @@ pub fn key_storage(root: &Path) -> hushroom_cordn::device_key::KeyStorage {
     hushroom_cordn::device_key::key_storage(&data_dir(root))
 }
 
-/// Why the identity under `root` cannot be opened, when the reason is that
-/// the system keychain did not give the key that seals it.
+/// Why the identity under `root` cannot be opened, when the reason is its
+/// key: the system keychain did not give the one that seals it, or the key
+/// file is gone, damaged or not the saved account's.
 pub fn locked_reason(root: &Path) -> Option<String> {
-    hushroom_cordn::device_key::locked_reason(&data_dir(root))
+    hushroom_cordn::store::locked_reason(&data_dir(root))
 }
 
 /// What to tell the person when [`open`] fails. A locked store explains
