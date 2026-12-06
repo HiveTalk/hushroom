@@ -192,6 +192,17 @@ How references and their media are fetched is in
 - **Audio and other files a note links to are not shown,** only pictures and
   videos, and a picture shows its first frame if it moves.
 
+## More than one device
+
+Decided on 2026-12-05 that Hushroom should support it; not built. What
+Cordn's own multi-device spec asks for, what Hushroom has of it (the tip,
+the pairing code, and sync of folders and read marks only), what breaks
+today when one account is on two devices through a backup, and a staged
+plan with the decisions it needs are in [multi-device](multi-device.md).
+Until that work is done, a backup restored on a second device is a copy
+of the account, not a linked device, and the two copies break each other's
+groups as soon as either changes a group.
+
 ## Dependencies
 
 `.github/workflows/audit.yml` checks the locked dependencies against the
