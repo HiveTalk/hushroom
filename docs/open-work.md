@@ -206,29 +206,33 @@ groups as soon as either changes a group.
 
 `.github/workflows/audit.yml` checks the locked dependencies against the
 RustSec advisories and against where they may come from (`deny.toml`), when
-they change and once a week. **It has not run on GitHub yet**, and
-`cargo-deny` is not installed where it was written, so `deny.toml` is
-unproven: its first run may fail on the file itself.
+they change and once a week. Its first run on GitHub, on 2026-12-06, read
+`deny.toml` without complaint, passed the check of sources, and failed on
+the advisories in the first entry below, which were updated the same day.
+`cargo-deny` is not installed where this is written, so before a push the
+lock file is checked by asking osv.dev instead.
 
-What the advisory database listed for `Cargo.lock` on 2026-12-05 (asked of
-osv.dev, for the 819 packages from crates.io):
+What the advisory database lists for `Cargo.lock` (asked of osv.dev on
+2026-12-06, for the 819 packages from crates.io):
 
-- **Fixed by an update inside the versions already asked for, and not yet
-  updated.** `rustls` 0.23.45 (four advisories: secrets in `Debug` output,
-  memory taken before a certificate is checked, data sent after an ECH
-  rejection, a downgrade of later key exchanges; fixed in 0.23.46),
-  `rustls-webpki` 0.103.15, `webpki-roots` and `webpki-root-certs` 1.0.9
-  (distrusted intermediates still trusted), `quinn-proto` 0.11.18 and
-  `quinn-udp` 0.5.15, `url` 2.5.8, `pulldown-cmark` 0.13.4, and three
-  reported as unsound: `tokio` 1.53.1, `rustix` 1.1.5, `heapless` 0.9.3.
-  `cargo update` for these needs the network and a rebuild of nearly
-  everything, and had not been agreed when this was written. Until it is
-  done the audit fails, which is the truth.
-- **Fixed by a newer `rusqlite`.** The SQLite that `libsqlite3-sys` 0.38
-  bundles can return stale memory when it opens a database beside a `-wal`
-  file somebody else wrote; `rusqlite` 0.41 bundles the fixed one. Hushroom
-  opens only its own database, in its own folder, so this needs someone who
-  can already write there. Not yet updated, for the same reason.
+- **Updated on 2026-12-06, and no longer listed.** `rustls` 0.23.48 (four
+  advisories against 0.23.45: secrets in `Debug` output, memory taken before
+  a certificate is checked, data sent after an ECH rejection, a downgrade of
+  later key exchanges), `rustls-webpki` 0.103.17, `webpki-roots` and
+  `webpki-root-certs` 1.0.12 (distrusted intermediates still trusted),
+  `quinn-proto` 0.11.19 and `quinn-udp` 0.5.16, `url` 2.5.9,
+  `pulldown-cmark` 0.13.6, and three that were reported as unsound: `tokio`
+  1.54.1, `rustix` 1.1.6, `heapless` 0.9.4. With them, four versions that
+  had been withdrawn from crates.io: `async-executor`, `clipboard-win`,
+  `pin-project-lite`, `yoke-derive`. Nothing else in the lock file was
+  moved.
+- **`rusqlite` 0.41, for the SQLite it bundles.** The SQLite in
+  `libsqlite3-sys` 0.38 can return stale memory when it opens a database
+  beside a `-wal` file somebody else wrote; 0.39, which `rusqlite` 0.41
+  asks for, bundles the fixed one. Hushroom opens only its own database, in
+  its own folder, so the fault needed someone who could already write
+  there. `rusqlite` 0.43 is the newest and was not taken: 0.41 is the
+  smallest step that carries the fix.
 - **No fix that fits: `crypto-bigint` 0.5.5** (operations meant to take the
   same time whatever the secret may not). `k256` 0.13, which signs and does
   the key agreement for Nostr, holds it at 0.5; the fix is in 0.7, with
