@@ -13,6 +13,35 @@ env:
   RUSTUP_TOOLCHAIN: "1.98.1"
 
 jobs:
+  # What needs no build of the app: the docs' links, and formatting and Clippy
+  # for Hushroom's own code. The files shared with Yapfast are left as they
+  # are, so that its changes still apply; neither check is run on them.
+  lint:
+    name: Lint (docs, format, Clippy)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.98.1"
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: lint
+
+      - name: Check the docs' links
+        run: python3 scripts/check-doc-links
+
+      # The Cordn crate, and the files scripts/check-format lists.
+      - name: Check formatting of Hushroom's own code
+        run: scripts/check-format
+
+      - name: Run Clippy on the Cordn crate
+        run: cargo clippy --locked -p hushroom-cordn --all-targets -- -D warnings
+
   desktop:
     name: ${{ matrix.name }}
     strategy:
@@ -74,13 +103,13 @@ jobs:
           }
 
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }} --bin hushroom
+        run: cargo build --locked --release --target ${{ matrix.target }} --bin hushroom
 
       - name: Run core and Cordn unit tests
-        run: cargo test --target ${{ matrix.target }} -p hushroom-core -p hushroom-cordn -p chess-core
+        run: cargo test --locked --target ${{ matrix.target }} -p hushroom-core -p hushroom-cordn -p chess-core
 
       - name: Run desktop binary unit tests
-        run: cargo test --target ${{ matrix.target }} --bin hushroom
+        run: cargo test --locked --target ${{ matrix.target }} --bin hushroom
 
   # Hushroom against the reference Cordn client and coordinator, each side
   # running the group in turn (crates/hushroom-cordn/tests/interop_reference.rs).
@@ -134,7 +163,7 @@ jobs:
         env:
           HUSHROOM_CORDN_REFERENCE: ${{ github.workspace }}/cordn-reference
         run: |
-          cargo test -p hushroom-cordn --test interop_reference -- --nocapture 2>&1 | tee interop.log
+          cargo test --locked -p hushroom-cordn --test interop_reference -- --nocapture 2>&1 | tee interop.log
           if grep -q '^skipped:' interop.log; then
             echo "the interop tests did not run" >&2
             exit 1

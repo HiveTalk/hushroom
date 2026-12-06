@@ -1,0 +1,47 @@
+# What the dependencies are held to: `cargo deny check advisories sources`,
+# which .github/workflows/audit.yml runs when they change and once a week.
+# Licences and duplicate versions are not checked.
+
+[graph]
+# The three systems Hushroom is built for.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+
+[advisories]
+# An unmaintained crate fails the check only where Hushroom's own crates name
+# it; one that comes in through GPUI or LiveKit is theirs to replace.
+unmaintained = "workspace"
+unsound = "all"
+# Each entry says why it is not acted on. One that no longer matches anything
+# is reported, so the list does not outlive its reasons.
+ignore = [
+    # zip 0.6 comes with LiveKit's webrtc-sys-build, which build scripts call
+    # to unpack the prebuilt libwebrtc while Hushroom is being built. It is
+    # not in the program.
+    { id = "RUSTSEC-2026-0367", reason = "zip is used only while building, to unpack the pinned libwebrtc" },
+    { id = "RUSTSEC-2026-0368", reason = "zip is used only while building, to unpack the pinned libwebrtc" },
+    { id = "RUSTSEC-2026-0369", reason = "zip is used only while building, to unpack the pinned libwebrtc" },
+    { id = "RUSTSEC-2026-0429", reason = "zip is used only while building, to unpack the pinned libwebrtc" },
+    { id = "RUSTSEC-2026-0545", reason = "zip is used only while building, to unpack the pinned libwebrtc" },
+    { id = "RUSTSEC-2026-0548", reason = "zip is used only while building, to unpack the pinned libwebrtc" },
+    # The fix is in crypto-bigint 0.7, and k256 0.13 holds it at 0.5. Open
+    # until k256 0.14 is taken: see "Dependencies" in docs/open-work.md.
+    { id = "RUSTSEC-2026-0387", reason = "no fix that k256 0.13 accepts; open in docs/open-work.md" },
+    # Only the AVX-512 backend, which 4.1 builds with a nightly compiler
+    # alone; rust-toolchain.toml pins a stable one.
+    { id = "RUSTSEC-2026-0620", reason = "the affected backend is not built by a stable compiler" },
+    # No fault is reported in chrono, only that nobody maintains it. The
+    # timeline code shared with Yapfast formats local times with it.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, not faulty; used by code shared with Yapfast" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[sources.allow-org]
+# GPUI and what it is built on.
+github = ["zed-industries", "gfx-rs"]

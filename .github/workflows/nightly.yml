@@ -121,7 +121,7 @@ jobs:
         env:
           HUSHROOM_COMMIT: ${{ needs.version.outputs.commit }}
           HUSHROOM_RELEASE: "1"
-        run: cargo build --release --target ${{ matrix.target }} --bin hushroom
+        run: cargo build --locked --release --target ${{ matrix.target }} --bin hushroom
 
       - name: Package Linux tar.gz and AppImage
         if: runner.os == 'Linux'

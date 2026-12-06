@@ -9,9 +9,8 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build & publish (e.g. v0.0.1)"
+        description: "Release tag to build & publish (e.g. v0.0.6)"
         required: true
-        default: "v0.0.1"
 
 permissions:
   contents: write
@@ -146,7 +145,7 @@ jobs:
         env:
           HUSHROOM_COMMIT: ${{ needs.prepare.outputs.commit }}
           HUSHROOM_RELEASE: "1"
-        run: cargo build --release --target ${{ matrix.target }} --bin hushroom
+        run: cargo build --locked --release --target ${{ matrix.target }} --bin hushroom
 
       - name: Package Linux tar.gz and AppImage
         if: runner.os == 'Linux'

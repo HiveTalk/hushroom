@@ -187,6 +187,54 @@ How references and their media are fetched is in
 - **Audio and other files a note links to are not shown,** only pictures and
   videos, and a picture shows its first frame if it moves.
 
+## Dependencies
+
+`.github/workflows/audit.yml` checks the locked dependencies against the
+RustSec advisories and against where they may come from (`deny.toml`), when
+they change and once a week. **It has not run on GitHub yet**, and
+`cargo-deny` is not installed where it was written, so `deny.toml` is
+unproven: its first run may fail on the file itself.
+
+What the advisory database listed for `Cargo.lock` on 2026-12-05 (asked of
+osv.dev, for the 819 packages from crates.io):
+
+- **Fixed by an update inside the versions already asked for, and not yet
+  updated.** `rustls` 0.23.45 (four advisories: secrets in `Debug` output,
+  memory taken before a certificate is checked, data sent after an ECH
+  rejection, a downgrade of later key exchanges; fixed in 0.23.46),
+  `rustls-webpki` 0.103.15, `webpki-roots` and `webpki-root-certs` 1.0.9
+  (distrusted intermediates still trusted), `quinn-proto` 0.11.18 and
+  `quinn-udp` 0.5.15, `url` 2.5.8, `pulldown-cmark` 0.13.4, and three
+  reported as unsound: `tokio` 1.53.1, `rustix` 1.1.5, `heapless` 0.9.3.
+  `cargo update` for these needs the network and a rebuild of nearly
+  everything, and had not been agreed when this was written. Until it is
+  done the audit fails, which is the truth.
+- **Fixed by a newer `rusqlite`.** The SQLite that `libsqlite3-sys` 0.38
+  bundles can return stale memory when it opens a database beside a `-wal`
+  file somebody else wrote; `rusqlite` 0.41 bundles the fixed one. Hushroom
+  opens only its own database, in its own folder, so this needs someone who
+  can already write there. Not yet updated, for the same reason.
+- **No fix that fits: `crypto-bigint` 0.5.5** (operations meant to take the
+  same time whatever the secret may not). `k256` 0.13, which signs and does
+  the key agreement for Nostr, holds it at 0.5; the fix is in 0.7, with
+  `k256` 0.14. Ignored in `deny.toml`. Taking `k256` 0.14 changes the
+  types the Nostr and NIP-44 code is written against.
+- **Not built: `curve25519-dalek` 4.1.3's AVX-512 fault.** That backend is
+  compiled by a nightly compiler only, and the toolchain is pinned to a
+  stable one. Ignored in `deny.toml`, with that reason.
+- **Build time only: `zip` 0.6.6** (six advisories about unpacking an
+  archive). LiveKit's `webrtc-sys-build`, which the build scripts of
+  `hushroom-core` and the vendored `webrtc-sys` call, uses it to unpack the
+  prebuilt libwebrtc while Hushroom is built; it is not in the program.
+  Ignored in `deny.toml`. The archive is the one LiveKit publishes on GitHub
+  for the pinned version, fetched over HTTPS; nothing checks its hash.
+- **Unmaintained, no fault reported:** `chrono` (named by `hushroom-core`,
+  in code shared with Yapfast; ignored in `deny.toml`), and `paste`,
+  `ttf-parser`, `rustybuzz`, `zvariant`, `zvariant_derive`, `zbus_names`,
+  which come in through GPUI and are reported without failing the check.
+
+Licences and duplicate versions of one crate are not checked.
+
 ## Ideas raised and not started
 
 - **Skip the catch-up before a send when the room is current.** Each send

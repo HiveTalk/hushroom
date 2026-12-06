@@ -32,12 +32,12 @@ hash there; a `nix build` with the old one prints it.
 `scripts/check` enters the development shell itself when Nix is installed, and
 uses the tools already installed otherwise. `scripts/check --fast`
 builds with the `fast` profile, as local work does. It runs, in order:
-formatting; `scripts/check-doc-links`, which fails on a Markdown link to a
-missing file or heading; Clippy with warnings denied and the tests for the whole workspace
-(the UI crate is outside the workspace, so Clippy checks it only as a
-dependency, with plain rustc, and doesn't lint its generated code); a
-build; and the desktop smoke test, which runs `target/<profile>/hushroom`
-from that build. Each step prints `=== step` and `rc=N` when it ends,
+`scripts/check-format`, which holds Hushroom's own Rust to rustfmt (the
+Cordn crate and the files that script lists; the code shared with Yapfast is
+left as Yapfast has it); `scripts/check-doc-links`, which fails on a Markdown
+link to a missing file or heading; Clippy on the Cordn crate with warnings
+denied; the tests for the whole workspace; a build; and the desktop smoke
+test, which runs `target/<profile>/hushroom` from that build. Each step prints `=== step` and `rc=N` when it ends,
 with Rust's errors when it fails, and keeps its full log under `target/check/`.
 The script runs every step and exits non-zero if any failed.
 

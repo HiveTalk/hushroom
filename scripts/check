@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Formatting, doc links, Clippy, tests and a smoke run of the build: Cordn on
-# the desktop.
+# Formatting and Clippy for Hushroom's own code, doc links, tests and a smoke
+# run of the build: Cordn on the desktop. CI's lint job runs the same
+# formatting, doc-link and Clippy steps.
 # Usage: scripts/check [--fast]
 # --fast builds with the `fast` profile, which local work uses. Each step
 # prints `=== step` and `rc=N` when it ends; its full output is in
@@ -47,14 +48,15 @@ run() {
   printf '%s\n' "$report"
 }
 
-clippy=(cargo clippy --locked "${profile[@]}" --all-targets)
+# Clippy is held to the Cordn crate, which is Hushroom's own; the crates
+# shared with Yapfast are left as it has them.
+clippy=(cargo clippy --locked "${profile[@]}" -p hushroom-cordn --all-targets)
 workspace=(--workspace)
 steps=(fmt doc-links clippy test build smoke)
 
-run fmt cargo fmt --all -- --check
+run fmt scripts/check-format
 run doc-links scripts/check-doc-links
-# The desktop UI lives in the root package, so --all-targets covers it.
-run clippy "${clippy[@]}" "${workspace[@]}" -- -D warnings
+run clippy "${clippy[@]}" -- -D warnings
 run test cargo test --locked "${profile[@]}" "${workspace[@]}"
 run build cargo build --locked "${profile[@]}" "${workspace[@]}"
 # The binary the build step made: `cargo run` would resolve the dependencies'

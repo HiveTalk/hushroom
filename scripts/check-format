@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Fails when Hushroom's own Rust is not as rustfmt would write it: the Cordn
+# crate, and the files below, which are Hushroom's own inside the crates
+# shared with Yapfast. The rest of those crates is left as Yapfast has it, so
+# that its changes still apply, and is not checked.
+# A new file of Hushroom's own in src/ or crates/hushroom-core goes on the list.
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+own=(
+  src/keychain.rs
+  src/ui/image_view.rs
+  crates/hushroom-core/src/cordn_chat/reference_cards.rs
+)
+
+rc=0
+cargo fmt -p hushroom-cordn -- --check || rc=1
+rustfmt --check --edition 2024 "${own[@]}" || rc=1
+exit $rc
