@@ -1,5 +1,10 @@
 //! spec/03 §4 sealed group payload: `base64(nonce[12] || ChaCha20-Poly1305(key, nonce, aad="")(MLSMessage))`
 //! with `key = MLS-Exporter("cordn", "group-payload", 32)`.
+//!
+//! Nothing else is read. An MLSMessage posted without the seal is refused
+//! like any other payload the key does not open: the reference client has
+//! sent none since its 0.5.0, and the seal is what keeps the group's epoch
+//! and the kind of each message from whoever carries it.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -22,14 +27,6 @@ pub enum UnsealError {
     AuthFailed,
     #[error("invalid key length")]
     InvalidKey,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum UnsealedPayload {
-    Sealed(Vec<u8>),
-    /// Legacy unsealed MLSMessage (`mls10`, `wire_format` in `1..=3`).
-    Plain(Vec<u8>),
-    Failed(String),
 }
 
 pub struct SealedPayload;
@@ -83,29 +80,5 @@ impl SealedPayload {
                 },
             )
             .map_err(|_| UnsealError::AuthFailed)
-    }
-
-    pub fn looks_like_mls_message(bytes: &[u8]) -> bool {
-        bytes.len() >= 4
-            && bytes[0] == 0
-            && bytes[1] == 1
-            && bytes[2] == 0
-            && matches!(bytes[3], 1..=3)
-    }
-
-    pub fn unseal_or_plain(key32: &[u8], msg_64: &str) -> UnsealedPayload {
-        let Ok(raw) = B64.decode(msg_64.trim().as_bytes()) else {
-            return UnsealedPayload::Failed("invalid base64".into());
-        };
-        match Self::unseal(key32, msg_64) {
-            Ok(plain) => UnsealedPayload::Sealed(plain),
-            Err(err) => {
-                if Self::looks_like_mls_message(&raw) {
-                    UnsealedPayload::Plain(raw)
-                } else {
-                    UnsealedPayload::Failed(err.to_string())
-                }
-            }
-        }
     }
 }

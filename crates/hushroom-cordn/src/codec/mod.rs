@@ -19,4 +19,4 @@ pub use media::{EncryptedMedia, MediaCipherError, blob_address, decrypt, decrypt
 pub use nip30::{
     BuiltInPack, EmojiPack, Nip30, PackEmoji, UserGif, fetch_user_expressions, sanitize_shortcode,
 };
-pub use sealed::{SealedPayload, UnsealError, UnsealedPayload};
+pub use sealed::{SealedPayload, UnsealError};

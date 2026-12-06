@@ -30,6 +30,11 @@ impl Pair {
     /// knows the group's id can post: the coordinator does not check.
     async fn post_unopenable(&self, bytes: &[u8]) {
         let sealed = SealedPayload::seal(&[9u8; 32], bytes).unwrap();
+        self.post(&sealed).await;
+    }
+
+    /// Posts a payload to the group's stream as someone outside it.
+    async fn post(&self, msg_64: &str) {
         let client = || {
             ContextVmClient::new(
                 self.coordinator.keys.public_key_hex(),
@@ -39,7 +44,7 @@ impl Pair {
             )
         };
         CordnCoordinatorApi::new(client(), client())
-            .msg_post(&self.gid, &sealed)
+            .msg_post(&self.gid, msg_64)
             .await
             .unwrap();
     }
@@ -223,6 +228,47 @@ async fn what_cannot_be_read_is_said_once_and_reading_goes_on() {
     alice.catch_up_group(gid).await.unwrap();
     alice.catch_up_group(gid).await.unwrap();
     assert_eq!(notices(alice, gid), 2);
+}
+
+#[tokio::test]
+async fn a_message_sent_without_the_seal_is_not_read() {
+    use base64::Engine as _;
+    use hushroom_cordn::chat::kinds::KIND_TEXT;
+    use hushroom_cordn::codec::Envelope;
+    use hushroom_cordn::mls::codecs::CordnGroup;
+
+    let pair = pair().await;
+    let Pair {
+        alice, bob, gid, ..
+    } = &pair;
+
+    // A message Bob's own state made, good in every way but the seal.
+    let state = bob.store_group(gid).unwrap().unwrap().state_bytes;
+    let mut bobs = CordnGroup::restore_snapshot(&state).unwrap();
+    let envelope = Envelope::build(
+        bob.pubkey_hex(),
+        KIND_TEXT as u16,
+        vec![],
+        "bare",
+        1_700_000_000,
+    );
+    let message = bobs
+        .encrypt_application(&envelope.encode(), bob.pubkey_hex().as_bytes())
+        .unwrap();
+
+    // Posted as it is, the stream is read past it and it is said once.
+    pair.post(&base64::engine::general_purpose::STANDARD.encode(&message))
+        .await;
+    alice.catch_up_group(gid).await.unwrap();
+    assert_eq!(texts(alice, gid), Vec::<String>::new());
+    assert_eq!(notices(alice, gid), 1);
+
+    // The same message under the group's seal is read.
+    let key = bobs.exporter_group_payload().unwrap();
+    pair.post(&SealedPayload::seal(&key, &message).unwrap())
+        .await;
+    alice.catch_up_group(gid).await.unwrap();
+    assert_eq!(texts(alice, gid), vec!["bare"]);
 }
 
 #[tokio::test]

@@ -523,7 +523,6 @@ fn no_event_or_envelope_panics_its_reader() {
         let _ = nip44::decrypt(&text, &conversation);
         let _ = keys.nip44_decrypt(peer.public_key_bytes(), &text);
         let _ = SealedPayload::unseal(&key, &text);
-        let _ = SealedPayload::unseal_or_plain(&key, &text);
     });
 
     let tag_texts = text_inputs(&[

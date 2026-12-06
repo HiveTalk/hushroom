@@ -251,6 +251,18 @@ osv.dev, for the 819 packages from crates.io):
 
 Licences and duplicate versions of one crate are not checked.
 
+## Other Cordn clients
+
+- **A message posted without the group's seal is not read.** Until
+  2026-12-06 an MLSMessage posted bare was taken in if MLS accepted it. The
+  spec has every payload sealed, and the reference client has sent none bare
+  since its 0.5.0, whose change log says the window for older readers is
+  closed. Hushroom now passes one over like any payload its keys do not
+  open, with the "could not be read" line in the timeline. **Not checked:**
+  whether any Staircase or Umbra build still in use sends bare messages.
+  Neither is in this repository. If one does, its messages show here as that
+  line and nothing else.
+
 ## Ideas raised and not started
 
 - **Skip the catch-up before a send when the room is current.** Each send

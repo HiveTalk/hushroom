@@ -2,7 +2,7 @@
 //! 1. RFC 9420 / mls-quartz test vectors (`staircase/mls-quartz/src/commonTest/resources/mls/*.json`)
 //! 2. `ts-mls` / Cordn conformance fixtures (`staircase/conformance/fixtures/gen/*`)
 
-use hushroom_cordn::codec::{Envelope, SealedPayload, UnsealedPayload};
+use hushroom_cordn::codec::{Envelope, SealedPayload};
 use hushroom_cordn::mls::codecs::{
     ClientStateExtras, CordnGroup, ProcessOutcome, decode_key_package_bundle,
     encode_key_package_bundle, export_ts_mls_client_state, import_ts_mls_client_state,
@@ -1006,21 +1006,22 @@ fn tsmls_join_and_follow_history() {
     );
 
     // Epoch-0 sealed commit cannot open at epoch 1
-    assert!(matches!(
-        SealedPayload::unseal_or_plain(
+    assert!(
+        SealedPayload::unseal(
             &g.exporter_group_payload().unwrap(),
             &f_text("commit-add-sealed.b64")
-        ),
-        UnsealedPayload::Failed(_)
-    ));
+        )
+        .is_err()
+    );
 
     // app-1 plain + sealed
     let plain1 = f_b64("app-1.b64");
-    let unsealed1 = SealedPayload::unseal_or_plain(
+    let unsealed1 = SealedPayload::unseal(
         &g.exporter_group_payload().unwrap(),
         &f_text("app-1-sealed.b64"),
-    );
-    assert_eq!(unsealed1, UnsealedPayload::Sealed(plain1.clone()));
+    )
+    .unwrap();
+    assert_eq!(unsealed1, plain1);
     let r1 = g.process_with_admin_policy(&plain1);
     match r1 {
         ProcessOutcome::Application {
@@ -1041,13 +1042,11 @@ fn tsmls_join_and_follow_history() {
     }
 
     // metadata commit -> epoch 2
-    let meta_commit = match SealedPayload::unseal_or_plain(
+    let meta_commit = SealedPayload::unseal(
         &g.exporter_group_payload().unwrap(),
         &f_text("commit-meta-sealed.b64"),
-    ) {
-        UnsealedPayload::Sealed(m) => m,
-        other => panic!("unseal meta commit: {other:?}"),
-    };
+    )
+    .expect("unseal meta commit");
     match g.process_with_admin_policy(&meta_commit) {
         ProcessOutcome::CommitApplied { proposals, .. } => {
             assert_eq!(g.epoch(), 2);
@@ -1066,13 +1065,11 @@ fn tsmls_join_and_follow_history() {
     }
 
     // app-2 sealed at epoch 2
-    let app2 = match SealedPayload::unseal_or_plain(
+    let app2 = SealedPayload::unseal(
         &g.exporter_group_payload().unwrap(),
         &f_text("app-2-sealed.b64"),
-    ) {
-        UnsealedPayload::Sealed(m) => m,
-        other => panic!("unseal app-2: {other:?}"),
-    };
+    )
+    .expect("unseal app-2");
     match g.process_with_admin_policy(&app2) {
         ProcessOutcome::Application { payload, .. } => {
             assert_eq!(

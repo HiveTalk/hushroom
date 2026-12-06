@@ -19,7 +19,7 @@ use crate::codec::imeta::{Imeta, MediaReference, carries_encrypted_media};
 use crate::codec::media::{
     MEDIA_VERSION, decrypt_ref as decrypt_media_ref, encrypt as encrypt_media,
 };
-use crate::codec::sealed::{SealedPayload, UnsealedPayload};
+use crate::codec::sealed::SealedPayload;
 use crate::contextvm::client::{
     ContextVmClient, ContextVmConfig, ContextVmTransport, RelayTransport,
 };
@@ -527,20 +527,19 @@ impl AccountRuntime {
     // ---- KeyPackages
 }
 
+/// Opens the outer seal with the group's key, or with one it keeps from an
+/// epoch before. A payload that none of them opens is not read, an
+/// MLSMessage sent with no seal included.
 fn unseal_with_fallback(group: &CordnGroup, msg_64: &str) -> Option<Vec<u8>> {
-    if let Ok(key) = group.exporter_group_payload() {
-        match SealedPayload::unseal_or_plain(&key, msg_64) {
-            UnsealedPayload::Sealed(bytes) | UnsealedPayload::Plain(bytes) => return Some(bytes),
-            UnsealedPayload::Failed(_) => {}
-        }
+    if let Ok(key) = group.exporter_group_payload()
+        && let Ok(bytes) = SealedPayload::unseal(&key, msg_64)
+    {
+        return Some(bytes);
     }
-    for (_, former_key) in group.former_group_payload_keys() {
-        if let UnsealedPayload::Sealed(bytes) = SealedPayload::unseal_or_plain(&former_key, msg_64)
-        {
-            return Some(bytes);
-        }
-    }
-    None
+    group
+        .former_group_payload_keys()
+        .into_iter()
+        .find_map(|(_, former_key)| SealedPayload::unseal(&former_key, msg_64).ok())
 }
 
 fn summarize_commit(
