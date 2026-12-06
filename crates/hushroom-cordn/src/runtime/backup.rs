@@ -26,7 +26,13 @@ impl AccountRuntime {
     /// and messages are upserted into the store. The backup must belong to the
     /// signed-in identity — restoring someone else's backup would leak their
     /// messages into a foreign account, so owner mismatch is an error.
-    pub fn merge_backup_json(
+    ///
+    /// It waits for whatever is reading or changing one of the backup's
+    /// groups to finish, and holds those groups while it writes. A read or
+    /// a change loads a group, works on it and writes the whole of it back;
+    /// a merge in between would be written over with what was loaded before
+    /// it, the backup's later keys and its place in the stream with it.
+    pub async fn merge_backup_json(
         &self,
         backup_json: &str,
         passphrase: Option<&str>,
@@ -63,7 +69,21 @@ impl AccountRuntime {
                 "This backup belongs to a different identity ({prefix}…); sign in with that identity to restore it"
             )));
         }
-        let store = self.store.locked();
-        Ok(store.merge_backup(&doc, &own, now_unix_millis())?)
+        // In one order every time, so that two merges cannot each hold a
+        // group the other waits for. Nothing else holds two groups at once.
+        let gids: BTreeSet<&str> = doc.groups.iter().map(|group| group.id.as_str()).collect();
+        let mut held = Vec::with_capacity(gids.len());
+        for gid in gids {
+            held.push(self.group_lock(gid).await.lock_owned().await);
+        }
+        let stats = {
+            let store = self.store.locked();
+            store.merge_backup(&doc, &own, now_unix_millis())?
+        };
+        drop(held);
+        // A coordinator the backup added has to be watched, and its groups
+        // listed.
+        let _ = self.events_tx.send(RuntimeEvent::CoordinatorsChanged);
+        Ok(stats)
     }
 }

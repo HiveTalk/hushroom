@@ -1063,6 +1063,9 @@ pub mod test_support {
         pub post_fault: Mutex<PostFault>,
         /// Refuses every read of messages.
         pub refuse_reads: AtomicBool,
+        /// Refuses to keep a welcome, as when the connection drops between
+        /// a commit landing and its invitation going out.
+        pub refuse_welcomes: AtomicBool,
         /// Sets `refuse_reads` as soon as a post has been handled, so that
         /// the sender cannot read the stream to see what became of it.
         pub blind_after_post: AtomicBool,
@@ -1148,6 +1151,7 @@ pub mod test_support {
                 calls: Mutex::new(Vec::new()),
                 post_fault: Mutex::new(PostFault::None),
                 refuse_reads: AtomicBool::new(false),
+                refuse_welcomes: AtomicBool::new(false),
                 blind_after_post: AtomicBool::new(false),
                 held_posts: Mutex::new(Vec::new()),
             });
@@ -1565,6 +1569,11 @@ pub mod test_support {
                     }
                     list.retain(|k| !refs.contains(&k.kp_ref));
                     ok(json!({ "kp_refs": refs }))
+                }
+                crate::contextvm::contracts::tools::WELCOME_STORE
+                    if self.refuse_welcomes.load(Ordering::Relaxed) =>
+                {
+                    tool_err("welcomes are refused")
                 }
                 crate::contextvm::contracts::tools::WELCOME_STORE => {
                     let at = now_unix_millis();

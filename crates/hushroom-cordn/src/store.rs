@@ -1914,14 +1914,19 @@ impl CordnStore {
         Ok(done)
     }
 
-    /// Drops every record of this account's own commits in `gid`. They
-    /// say which state to go back to, or on to, from the state the group
-    /// stood on when they were made; once the group stands on a state from
-    /// somewhere else they describe nothing, and acting on one would put
-    /// the group back on keys it has left.
-    fn forget_commits(&self, gid: &str) -> Result<(), StoreError> {
-        self.conn
-            .execute("DELETE FROM pending_commits WHERE gid = ?1", params![gid])?;
+    /// Drops the records of this account's own commits in `gid` whose fate
+    /// is open. They say which state to go back to, or on to, from the
+    /// state the group stood on when they were made; once the group stands
+    /// on a state from somewhere else they describe nothing, and acting on
+    /// one would put the group back on keys it has left.
+    ///
+    /// A commit that landed or lost changes no state any more. Its record
+    /// stays: one that landed may still owe the invitation it was made for.
+    fn forget_open_commits(&self, gid: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "DELETE FROM pending_commits WHERE gid = ?1 AND status IN (?2, ?3)",
+            params![gid, commit_status::PENDING, commit_status::WITHDRAWN],
+        )?;
         Ok(())
     }
 
@@ -2028,7 +2033,7 @@ impl CordnStore {
             // The backup's messages are still added below.
             if !held_is_as_far {
                 if held.is_some() {
-                    self.forget_commits(&g.id)?;
+                    self.forget_open_commits(&g.id)?;
                 }
                 self.save_group(&GroupRecord {
                     gid: g.id.clone(),

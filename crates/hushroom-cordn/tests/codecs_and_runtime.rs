@@ -623,6 +623,7 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     // and a wrong passphrase fails cleanly.
     let err = bob
         .merge_backup_json(&exported, Some("passphrase-e2e"))
+        .await
         .unwrap_err();
     assert!(
         err.to_string().contains("different identity"),
@@ -631,11 +632,13 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     assert!(
         alice
             .merge_backup_json(&exported, Some("wrong-pass"))
+            .await
             .is_err()
     );
     let before = alice.store_messages(&created.gid).unwrap().len();
     let stats = alice
         .merge_backup_json(&exported, Some("passphrase-e2e"))
+        .await
         .unwrap();
     assert!(stats.groups >= 1);
     assert_eq!(alice.store_messages(&created.gid).unwrap().len(), before);

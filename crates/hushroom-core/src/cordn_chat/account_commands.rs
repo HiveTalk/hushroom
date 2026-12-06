@@ -159,11 +159,10 @@ impl Cordn {
             {
                 Ok(rec) => {
                     let _ = rt.reconcile_key_packages(&rec.pubkey).await;
-                    let rt_loop = rt.clone();
-                    let pk_loop = rec.pubkey.clone();
-                    tokio::spawn(async move {
-                        let _ = rt_loop.start_stream_loop(pk_loop).await;
-                    });
+                    // Its stream is watched from `ensure_coordinator_watches`,
+                    // which the runtime's word that the coordinators changed
+                    // sets off. A second watch started here would read the
+                    // same stream twice and could not be stopped.
                     let _ = done_tx.send(Done::RefreshSnapshot);
                 }
                 Err(e) => {
@@ -720,15 +719,20 @@ impl Cordn {
         passphrase: Option<String>,
         events: &UnboundedSender<Event>,
     ) {
+        let _ = events;
         let pass = passphrase.filter(|p| !p.trim().is_empty());
-        let result = self
-            .runtime
-            .merge_backup_json(&backup_json, pass.as_deref())
-            .map_err(|e| format!("Couldn't import backup: {e}"));
-        if result.is_ok() {
-            self.publish_snapshot(events);
-        }
-        let _ = self.done_tx.send(Done::BackupImported { result });
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        // The merge waits for the backup's groups to be free, which a read
+        // of the stream may hold for a while. What it changed is shown when
+        // the runtime says the coordinators changed.
+        self.tasks.spawn(async move {
+            let result = rt
+                .merge_backup_json(&backup_json, pass.as_deref())
+                .await
+                .map_err(|e| format!("Couldn't import backup: {e}"));
+            let _ = done_tx.send(Done::BackupImported { result });
+        });
     }
 
     fn on_add_custom_emoji(

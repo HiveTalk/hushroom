@@ -201,7 +201,7 @@ async fn merging_into_a_profile_with_other_data_adds_and_keeps_both() {
         .export_backup_json(Some("pw"), true, "0.1.0-test")
         .unwrap();
 
-    let stats = device.merge_backup_json(&late, Some("pw")).unwrap();
+    let stats = device.merge_backup_json(&late, Some("pw")).await.unwrap();
     assert!(stats.messages >= 1);
 
     let shared: Vec<String> = device
@@ -256,7 +256,7 @@ async fn an_older_backup_does_not_take_a_group_back() {
 
     // Yesterday's backup, merged for the messages it might hold, leaves the
     // group where it is: its keys, its place in the stream and its name.
-    alice.merge_backup_json(&early, Some("pw")).unwrap();
+    alice.merge_backup_json(&early, Some("pw")).await.unwrap();
     let kept = alice.store_group(&gid).unwrap().unwrap();
     assert_eq!(kept.epoch, ahead.epoch);
     assert_eq!(kept.fetch_cursor, ahead.fetch_cursor);
@@ -294,7 +294,7 @@ async fn an_older_backup_does_not_take_a_group_back() {
         device.store_group(&gid).unwrap().unwrap().epoch,
         before.epoch
     );
-    device.merge_backup_json(&late, Some("pw")).unwrap();
+    device.merge_backup_json(&late, Some("pw")).await.unwrap();
     let brought = device.store_group(&gid).unwrap().unwrap();
     assert_eq!(brought.epoch, ahead.epoch);
     assert_eq!(brought.metadata.unwrap().name, "Renamed Room");
@@ -360,7 +360,10 @@ async fn merging_a_backup_keeps_what_was_set_on_this_device() {
         "connection": "",
         "blossomServers": ["https://blossom.example"],
     });
-    let stats = alice.merge_backup_json(&doc.to_string(), None).unwrap();
+    let stats = alice
+        .merge_backup_json(&doc.to_string(), None)
+        .await
+        .unwrap();
     assert_eq!(stats.coordinators, 1, "only the one that was not held");
 
     let now = alice.store_coordinators().unwrap();
@@ -422,6 +425,7 @@ async fn a_backup_with_a_group_that_cannot_be_read_changes_nothing() {
 
     let refused = device
         .merge_backup_json(&doc.to_string(), None)
+        .await
         .unwrap_err();
     assert!(refused.to_string().contains("restore group"), "{refused}");
     let after = (
@@ -432,7 +436,10 @@ async fn a_backup_with_a_group_that_cannot_be_read_changes_nothing() {
 
     // Without the bad group the same backup is taken.
     doc["groups"].as_array_mut().unwrap().pop();
-    let stats = device.merge_backup_json(&doc.to_string(), None).unwrap();
+    let stats = device
+        .merge_backup_json(&doc.to_string(), None)
+        .await
+        .unwrap();
     assert_eq!(stats.coordinators, 1);
     assert!(
         device

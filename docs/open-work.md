@@ -199,7 +199,9 @@ met again at each new start of the task, since the place in the stream
 moves only past records that were handled, so each run gets as far as that
 record and no further. Each start is a line in the log and nothing on
 screen. No such record is known; the tests feed damaged input to the
-decoders and to a live group for this reason. The other long-lived
+decoders and to a live group for this reason. Adding a coordinator in
+Settings used to start a second task reading the same stream, one that
+nothing could stop; it no longer does. The other long-lived
 tasks (the watch on paired devices, look-ups of referred-to events) are not
 kept running this way; a panic in one ends it until the next start.
 
@@ -339,6 +341,21 @@ fixed, because each needs the backup to say more than it does:
   device's relays for a coordinator has to set them by hand.
 - **The number of groups a merge reports** counts every group in the
   backup, those whose state the device kept as well.
+- **A change of this device's that was unconfirmed when a further-on
+  backup was merged, and that did land,** passes in the stream without a
+  word, and an invitation it was made for is not sent: the record that
+  said one was owed went with the state it belonged to. A change already
+  known to have landed keeps its record, and its invitation is sent after
+  the merge. Both need two copies of one account changing a group at about
+  the same time.
+- **"Set on this device" is read as "a pairing is stored here".** A device
+  that got its pairing from a backup, at sign-in or by an earlier merge,
+  counts as having set it, so a later backup with another pairing does not
+  replace it. Pairing again in Settings does.
+- **A merge now waits for the backup's groups to be free** and holds them
+  while it writes, since a read or a change of a group writes back the
+  whole of what it loaded. That was reasoned from the code; no test makes
+  the two meet.
 
 ## Dependencies
 

@@ -660,7 +660,7 @@ async fn a_backup_that_is_further_on_is_not_undone_by_an_unconfirmed_change() {
 
     // The device takes the copy's backup, which is further on.
     assert!(epoch(alice, gid) < reached);
-    alice.merge_backup_json(&further, Some("pw")).unwrap();
+    alice.merge_backup_json(&further, Some("pw")).await.unwrap();
     assert_eq!(epoch(alice, gid), reached);
 
     // The next read finds no such change in the stream. What it must not
@@ -696,7 +696,7 @@ async fn a_backup_does_not_stand_in_for_a_change_this_device_has_yet_to_read() {
     // and keeps its own state. The backup's line about Bob's change is not
     // this device having read that change.
     assert_eq!(epoch(alice, gid), reached);
-    alice.merge_backup_json(&read_it, Some("pw")).unwrap();
+    alice.merge_backup_json(&read_it, Some("pw")).await.unwrap();
 
     // Reading the stream, it finds Bob's change came first, gives its own
     // up and follows the group.
@@ -705,4 +705,55 @@ async fn a_backup_does_not_stand_in_for_a_change_this_device_has_yet_to_read() {
     assert_eq!(epoch(alice, gid), reached);
     assert_eq!(change_notices(alice, gid), vec![LOST_CHANGE_NOTICE]);
     assert_they_still_talk(&pair, "after the merge").await;
+}
+
+#[tokio::test]
+async fn an_invitation_still_owed_is_sent_after_a_backup_is_merged() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let pair = pair_where(true).await;
+    let Pair {
+        alice,
+        bob,
+        gid,
+        coordinator,
+        ..
+    } = &pair;
+    let (carol, _carol_dir) = newcomer(&pair, "Carol").await;
+
+    // Alice adds Carol. The commit lands and the welcome does not go out:
+    // the device keeps a record that it owes one.
+    coordinator.refuse_welcomes.store(true, Relaxed);
+    let owed = alice
+        .invite_members(gid, &[carol.pubkey_hex().to_string()])
+        .await
+        .unwrap_err();
+    assert!(owed.to_string().contains("will be sent again"), "{owed}");
+    carol.poll_inbox().await.unwrap();
+    assert!(carol.store_pending_welcomes().unwrap().is_empty());
+
+    // A copy of the account, made now, follows the group one change on,
+    // and its backup is merged into the device that owes the welcome.
+    let (copy, _copy_dir) = copy_of_alice(&pair).await;
+    bob.update_group_metadata(gid, Some("Later"), None)
+        .await
+        .unwrap();
+    copy.catch_up_group(gid).await.unwrap();
+    let further = copy
+        .export_backup_json(Some("pw"), true, "0.1.0-test")
+        .unwrap();
+    assert!(epoch(alice, gid) < epoch(&copy, gid));
+    alice.merge_backup_json(&further, Some("pw")).await.unwrap();
+    assert_eq!(epoch(alice, gid), epoch(&copy, gid));
+
+    // The connection is back. The next read sends what is owed, and Carol
+    // can join.
+    coordinator.refuse_welcomes.store(false, Relaxed);
+    alice.catch_up_group(gid).await.unwrap();
+    carol.poll_inbox().await.unwrap();
+    let welcomes = carol.store_pending_welcomes().unwrap();
+    assert_eq!(welcomes.len(), 1, "the welcome went out after the merge");
+    carol.accept_welcome(&welcomes[0]).await.unwrap();
+    carol.catch_up_group(gid).await.unwrap();
+    assert_eq!(name(&carol, gid), "Later");
+    assert_they_still_talk(&pair, "with carol invited").await;
 }
