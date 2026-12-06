@@ -1,187 +1,136 @@
 # Native builds
 
-> **Partly stale:** written for the earlier client. The sections on Matrix, Discord and
-> the Slint renderer were removed; what remains has not been re-checked against the GPUI
-> client. See [architecture](architecture.md) for how Hushroom is built now.
+What Hushroom is built with, the checks a change has to pass, and how the
+releases are made. [Development](development.md) is the short way in.
+
+Rewritten on 2026-12-06 from what the workflows in `.github/workflows/` do
+and what was run on macOS. The sections on Nix and on the older Windows
+scripts say what is there and that it has not been run since Hushroom moved
+to GPUI.
+
+## What a build needs
+
+- **The compiler** `rust-toolchain.toml` pins, with `clippy` and `rustfmt`.
+  The workflows name the same version; change them together.
+- **`cmake`, a C and C++ compiler and `protoc`**, for LiveKit's WebRTC
+  bindings, `aws-lc` and the audio code. The first build downloads LiveKit's
+  prebuilt `libwebrtc` for the target.
+- **macOS:** the Xcode Command Line Tools are enough. GPUI compiles its Metal
+  shaders when it starts, so Xcode itself is not needed. `brew install cmake
+  protobuf`.
+- **Linux:** the packages the "Install Linux dependencies" step of
+  `.github/workflows/ci.yml` installs on Ubuntu. That list is the one that
+  is tested, and the README repeats it.
+- **Windows:** Visual Studio's C++ build tools with a Windows SDK, and LLVM
+  on `PATH`. `.cargo/config.toml` links the C runtime statically on
+  `x86_64-pc-windows-msvc`, as LiveKit's `libwebrtc` is built. Keep that
+  file as it is: one replaced to set a shared `target-dir` loses the flag,
+  and the Windows build with it.
+
+Builds use `--locked`: `Cargo.lock` is committed whole and a change of
+dependencies commits it too.
+
+### Profiles
+
+| Profile | For | Where it lands |
+| --- | --- | --- |
+| `--release` | CI and what people download: optimised, stripped | `target/release/` |
+| `--profile fast` | Local work: as release, with symbols and incremental builds | `target/fast/` |
+| `--profile measure` | Profiling and measuring memory: the same settings as `fast`, in a folder of its own | `target/measure/` |
+
+The default features, `desktop` and `cordn`, are the only combination that
+is built and tested.
 
 ## Shells
 
-Three Nix shells cover the work:
+Nothing here needs Nix. The repository still carries the Nix files of the
+client Hushroom came from, and they have not been brought along:
 
-- `nix develop path:./nix` is the development shell. Run every `cargo` command
-  in it, as `nix develop path:./nix --command cargo ...`. It also provides
-  `bun` for the fake Discord.
-- `nix-shell --impure testing/display/shell.nix` adds Weston,
-  PulseAudio, the ALSA plugins and FFmpeg to it, for the private display that
-  `scripts/ui-session` starts.
-- `nix develop path:./nix#windows` cross-builds for Windows; see the
-  [Windows beta guide](windows-beta.md).
+- `nix develop path:./nix` is a development shell with the Linux libraries,
+  set up for the earlier client's renderer as well. Whether Hushroom builds
+  in it has not been tried since the move to GPUI.
+- `flake.nix`, `nix/package.nix` and `nix/appimage.nix` build a package
+  named `yapfast` with features that no longer exist. They do not build.
+  See [open work](open-work.md#leftovers-found-and-not-fixed).
 
-The repository's own `flake.nix` builds no shell, only the package that
-`nix profile add github:yapfast/yapfast#yapfast` installs: the Discord-only
-release build, from `nix/package.nix`. It shares libwebrtc, Skia and the
-system libraries with the development shell through `nix/native.nix`, and pins
-the same nixpkgs in its own `flake.lock`. `nix build` puts it in `result`.
-It also builds the AppDir that the [AppImage](packaging.md#linux-appimage) is packed from.
-`nix/package.nix` holds one hash per Git dependency's repository and commit,
-in `outputHashes`. Moving a Git dependency to another commit needs a new
-hash there; a `nix build` with the old one prints it.
+`scripts/check` and `scripts/warm-worktree` enter that shell by themselves
+when `nix` is installed, so on a machine with Nix they depend on it working.
 
 ## Checks
 
-`scripts/check` enters the development shell itself when Nix is installed, and
-uses the tools already installed otherwise. `scripts/check --fast`
-builds with the `fast` profile, as local work does. It runs, in order:
-`scripts/check-format`, which holds Hushroom's own Rust to rustfmt (the
-Cordn crate and the files that script lists; the code shared with Yapfast is
-left as Yapfast has it); `scripts/check-doc-links`, which fails on a Markdown
-link to a missing file or heading; Clippy on the Cordn crate with warnings
-denied; the tests for the whole workspace; a build; and the desktop smoke
-test, which runs `target/<profile>/hushroom` from that build. Each step prints `=== step` and `rc=N` when it ends,
-with Rust's errors when it fails, and keeps its full log under `target/check/`.
-The script runs every step and exits non-zero if any failed.
+`scripts/check --fast` is the gate before the last commit of a change. It
+runs every step and exits non-zero if any failed, printing `=== step` and
+`rc=N` for each and keeping the full output under `target/check/`:
 
-A new worktree starts with an empty `target/`, and its first check compiles
-every dependency. `scripts/warm-worktree`, run inside it
-before the first build, copies the main checkout's `target/fast/` and
-`target/check-combinations/` as reflinks, which share disk space with the
-originals, and cleans the crates whose sources are in the repository, so those
-build from the worktree's own files. The first check then takes about 3.5
-minutes. Reflinks need a filesystem such as btrfs.
+1. `scripts/check-format`: rustfmt on Hushroom's own Rust, which is the
+   Cordn crate and the files that script lists. The code shared with Yapfast
+   (`src/`, most of `crates/hushroom-core`, `vendor/`) is left as Yapfast has
+   it, so that its changes still apply. `cargo fmt --all` is therefore not
+   the check, and would rewrite files that are meant to stay as they are.
+2. `scripts/check-doc-links`: every Markdown link to a file or a heading in
+   `README.md`, `AGENTS.md`, `CONTRIBUTING.md` and `docs/` resolves.
+3. Clippy on the Cordn crate, with warnings refused.
+4. The tests of the whole workspace.
+5. A build of the whole workspace.
+6. `hushroom --smoke-test`, on the binary that build made.
 
-After a change under `vendor/ffmpeg-src` or `vendor/x264-src`, each check
-step compiles it again; Clippy alone takes about 4 minutes. Run Clippy on the
-changed crate first, `cargo clippy --profile fast -p <crate> --all-targets --
--D warnings`, to catch lints in seconds before `scripts/check`.
+Without `--fast` it builds the `dev` profile, which nothing else uses.
 
-`git config core.hooksPath .githooks` turns on the pre-commit hook, which
-checks formatting only, so commits stay quick.
+CI (`.github/workflows/ci.yml`) runs steps 1 to 3 in its `lint` job, builds
+a release and runs the two test suites on Linux, macOS and Windows, and in
+its `interop` job runs Hushroom against the reference Cordn client at a
+pinned commit. `.github/workflows/audit.yml` checks the dependencies against
+the RustSec advisories and `deny.toml`, when they change and once a week.
 
-## Seeing the app
+`git config core.hooksPath .githooks` turns on a pre-commit hook that runs
+`scripts/check-format` alone, so commits stay quick.
 
-`scripts/ui-session` runs Hushroom on a private Weston display, for screenshots and
-checks by hand, without touching the desktop or a real account:
+A new worktree starts with an empty `target/` and its first build compiles
+every dependency. `scripts/warm-worktree` copies the main checkout's build
+into it as reflinks; it needs a filesystem that has them, such as btrfs, and
+Nix, and has not been run since the move to GPUI.
 
-```sh
-scripts/ui-session start      # the preview; --discord for the fake Discord
-scripts/ui-session do 'click 40 100' 'type hello' 'key enter' 'shot sent'
-scripts/ui-session relaunch   # rebuild and restart Hushroom on the same display
-scripts/ui-session stop
-```
+## Releases
 
+Releases are built by GitHub, not on anybody's machine.
+`.github/workflows/release.yml` runs when a tag `vX.Y.Z` is pushed, or by
+hand with a tag: it builds `--release` on Linux, macOS and Windows with the
+same steps as CI, packs a `tar.gz` and an AppImage, a `Hushroom.app` archive,
+and a ZIP with an Inno Setup installer, writes `SHA256SUMS.txt`, signs it and
+publishes the GitHub release. `.github/workflows/nightly.yml` does the same
+for a pre-release when it is started by hand.
 
-For UI work, `start --live` builds with the `live-preview` feature. Slint then
-generates a wrapper around its interpreter instead of compiled code: the window
-loads `ui/*.slint` at startup and reloads them under a second after each save,
-keeping its state. An edit that took a two-minute rebuild of
-`crates/yapfast-ui` shows without one. Slint's watcher misses a save that
-renames a new file over the old one, as `sed -i`, Claude's Edit tool and some
-editors' atomic saves do; `touch` the file after such a save. Rust
-changes, and properties or callbacks that Rust code starts using, still need
-`relaunch`. The interpreter is slower and bigger than compiled code, so
-measurements and footage of motion come from a normal build.
+The version in `Cargo.toml` is set from the tag while the release builds.
+Keep the committed one at the latest release, so a build from a checkout
+says which release it follows.
 
-For demo footage, the session records its display at 60 frames a second:
-
-```sh
-scripts/ui-session start --discord --size 1920x1080 --zoom 1.2 --cursor 32
-scripts/ui-session do 'record start tour' 'glide 400 600' 'click 170 264 glide' \
-  'glide 1000 500' 'scroll -1200 1.5' 'sleep 1' 'record stop'
-```
-
-`testing/record_host.rs` takes the frames through Weston's capture protocol
-and ffmpeg encodes them to `.local/ui-session/videos/tour.mp4`, which later
-starts keep. `--zoom` opens Hushroom at that zoom level, `--cursor` shows the
-pointer, `glide` and `click … glide` move it as a hand would, and `scroll
-PIXELS SECONDS` scrolls smoothly. Weston's headless display repaints about
-58.5 times a second at most, so about one frame in 40 repeats the one
-before.
+[Packaging](packaging.md) describes the signing and the updater, and is
+partly stale: the signing keys in use are still the ones of the app Hushroom
+was forked from.
 
 ## Windows
 
-The Linux cross-build and portable ZIP route is documented in the
-[Windows beta guide](windows-beta.md). It supplies the matching Windows WebRTC
-archive and checksum-pinned Skia source through the Windows Nix shell.
-`scripts/build-windows` prepares and caches a static-runtime Skia build before
-compiling Hushroom. The executable uses static CRT linkage to match LiveKit.
-`scripts/build-windows [discord|full] [options]` builds the Discord-only release,
-the default, or the full preview with Matrix, and passes the options to
-`scripts/package-windows.py`, such as `--no-installer`.
-`scripts/package-windows.py`, which `scripts/build-windows` runs, makes the
-flavour's portable ZIP and compiles the installer, `packaging/windows/yapfast.iss`, with
-Inno Setup 7.1.0 under Wine. The first run downloads Inno Setup's installer,
-pinned by SHA-256, and installs it into its own Wine prefix in
-`.local/windows/inno-setup`, under `xvfb-run`, since it opens windows even
-when silent. `--no-installer` makes only the ZIP.
+CI builds and tests on `windows-latest` with nothing beyond the list above:
+`cargo build --locked --release --target x86_64-pc-windows-msvc --bin
+hushroom`. That is the supported way.
 
-Binaries people download name no folder of the machine that built them.
-Rust embeds source paths for panic messages, and C's `__FILE__` reaches
-AWS-LC's errors and asserts, so a plain build names its builder's home folder
-thousands of times, through `~/.cargo`. `scripts/release-env TARGET`, sourced
-before `cargo build --target TARGET`, maps the home folder, Cargo's folder and
-the repository to `/home`, `/cargo` and `/yapfast` with `--remap-path-prefix`
-and Clang's `-ffile-prefix-map`. On Windows it takes `cargo xwin env`'s
-environment and adds the C flags to it, since `cargo xwin build` sets the
-`CFLAGS_<target>` the `cc` crate reads first; `scripts/build-windows` uses it.
-It also gives bindgen the real target: thorvg-sys's build script passes
-`--target=x86_64-none-elf` on every cross build, which can't read the MSVC
-headers.
-`scripts/package-windows.py` refuses an executable holding the home folder's
-path in UTF-8 or UTF-16. A Linux build from the dev shell needs the same, and
-its linker also writes a RUNPATH of `$PWD/outputs/out/lib` and Nix store
-folders into the binary; the [AppImage](packaging.md#linux-appimage) avoids both by
-building in the Nix sandbox.
+`scripts/build-windows`, `scripts/package-windows.py`,
+`scripts/prepare-windows-skia.py` and `nix develop path:./nix#windows` are
+the earlier client's cross-build from Linux. They ask for features and a
+package name that no longer exist and stop at once; the
+[Windows guide](windows-beta.md) that walks through them is stale with them.
 
-The supported and packaged build route remains the Linux MSVC cross-build.
-A native Windows build is for development only: it names this machine's folders
-and must not be shipped. It needs Rust 1.97.1, Visual Studio C++ tools and the
-Windows 10/11 SDK, LLVM with `clang-cl`, `llvm-rc` and `libclang` on `PATH`
-(the SDK's `rc.exe` can replace `llvm-rc`), and NASM on `PATH`. bindgen, which
-`thorvg-sys` runs, finds `libclang` only through `LIBCLANG_PATH`, `llvm-config
---prefix` or `LIBRARY_PATH`, never `PATH`, so set `LIBCLANG_PATH` to LLVM's
-`bin` where `llvm-config` is not on `PATH`. `skia-bindings` reads the LLVM
-Skia's build needs from `LLVM_HOME`, then `C:\Program Files\LLVM`, `C:\LLVM`
-and `%USERPROFILE%\scoop\apps\llvm\current`; the preparation script passes it
-the LLVM it found on `PATH`. Skia preparation also needs Python 3 and Ninja;
-Ninja comes with Visual Studio, and the script fetches its pinned GN. A network
-connection is needed once for the pinned Skia source and libwebrtc archive.
-`vendor/ffmpeg-src/build.rs` and `crates/yapfast-core/build.rs` select
-`clang-cl` for MSVC targets only when `CC`/`CXX` are unset, because FFmpeg's x86
-assembly and the camera shim's Clang warning flags need it; an explicitly
-selected compiler wins.
-
-Prepare a static-CRT Skia archive from the pinned source and seven
-checksum-pinned externals; it is cached in `.local/windows/skia/` and takes
-about 20–40 minutes once. rust-skia's Windows archive is not interchangeable:
-it uses the dynamic CRT and different features, and its JPEG table conflicts
-with libwebrtc's bundled libjpeg-turbo. Set `SKIA_BINARIES_URL` in the
-PowerShell environment to the prepared archive (`--print-env` prints the
-assignments); do not put it in the repository's `.cargo/config.toml`, where a
-conflict with a user-level Cargo config would prevent Cargo from starting.
-
-```powershell
-python scripts/prepare-windows-skia.py
-python scripts/prepare-windows-skia.py --print-env
-cargo build --release
-```
-
-Or prepare Skia and build in one step with
-`python scripts/prepare-windows-skia.py --build`, which sets the archive URL
-and nothing else: the build that follows sees the environment the script ran
-in, so `clang-cl`, `llvm-rc` and `LIBCLANG_PATH` have to be set here too, as
-for a plain `cargo build --release`. The downloadable package
-needs none of these tools to run.
-
-Before accepting the Windows build, check text entry, selection, copy/paste,
-keyboard focus, navigation, both renderers, resizing, normal close, and reopen
-on the tester's actual GPU.
+A binary built on your own machine names its folders in its panic messages
+and debug paths. `scripts/release-env TARGET`, sourced before a build, maps
+them away. The release workflows do not use it: what they publish names the
+runner's folders.
 
 ## Logs
 
-Hushroom logs only its own operational events at info level and above. Dependency
-logs are disabled on purpose, because they can expose authentication data or
-message content. Hushroom ignores `RUST_LOG`; `YAPFAST_LOG=debug` turns on Hushroom's own
-debug logs (`crates/yapfast-core/src/logging.rs`).
-Typed text never enters the log. Future errors must use fixed event
-names and safe classifications rather than raw protocol responses or SDK Debug
-output.
+Hushroom logs its own events at info level and above to `hushroom.log` in
+the data folder. Dependencies' logs are off on purpose, because they can
+hold tokens or message text, and `RUST_LOG` is ignored; only their errors
+are kept. `HUSHROOM_LOG=debug` turns on Hushroom's own debug lines
+(`YAPFAST_LOG` still works), in `crates/hushroom-core/src/logging.rs`. Typed
+text never enters the log. New log lines use fixed event names and safe
+fields, not raw protocol answers or a library's `Debug` output.

@@ -372,8 +372,19 @@ Names that only have to agree with each other (`YAPFAST_SKIA_*`,
 `YAPFAST_FRAMEWORK_*`) work and are cosmetic. Names kept on purpose are in
 [architecture](architecture.md#what-matrix-and-discord-left-behind).
 
-**Docs.** [building](building.md), [development](development.md) and
-[windows-beta](windows-beta.md) are marked partly stale.
-[tray](tray.md), [packaging](packaging.md) and [keybinds](keybinds.md) are
-marked now too: they still describe closing to the tray (closing the window
-quits), `yapfast` file names, Discord links and the Slint window.
+**Docs.** [building](building.md) and [development](development.md) were
+written again on 2026-12-06, from the workflows and from what runs on macOS;
+nobody has followed them on Linux or Windows. Four pages are still marked
+partly stale: [windows-beta](windows-beta.md), which walks through the
+cross-build scripts that no longer work, and [tray](tray.md),
+[packaging](packaging.md) and [keybinds](keybinds.md), which still describe
+closing to the tray (closing the window quits), `yapfast` file names,
+Discord links and the Slint window. Each needs someone at a Linux or Windows
+machine to say what is true there now.
+
+**Nix.** `scripts/check` and `scripts/warm-worktree` enter
+`nix develop path:./nix` by themselves when `nix` is installed, as
+`scripts/build-appimage` among the packaging scripts does. That shell
+is the earlier client's and has not been tried with Hushroom, so on a
+machine with Nix the check may fail before it starts. The commit hook no
+longer does: it runs `scripts/check-format` with the tools installed.

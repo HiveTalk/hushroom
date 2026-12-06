@@ -1,68 +1,83 @@
 # Development
 
-> **Partly stale:** written for the earlier client. The sections on Matrix, Discord and
-> the Slint renderer were removed; what remains has not been re-checked against the GPUI
-> client. See [architecture](architecture.md) for how Hushroom is built now.
+How to build Hushroom, try it, and test it on your own machine.
+[Building](building.md) has the checks, the build profiles and how the
+releases are made; [architecture](architecture.md) shows how the code fits
+together.
 
-How to build Hushroom, try it, and test it locally. [Building](building.md)
-covers the toolchain, Cargo features and packaging in depth; the
-[architecture](architecture.md) shows how the code fits together.
+Checked on macOS on 2026-12-06. Linux and Windows are built and tested by CI
+for every push, with the commands in `.github/workflows/ci.yml`; nobody has
+followed this page by hand on either.
 
-## The development shell
+## Build and run
 
-On NixOS, or anywhere with Nix, enter the pinned environment from the project
-folder:
+The [README](../README.md#build-from-source) lists what each system needs
+installed. `rust-toolchain.toml` pins the compiler, and `rustup` fetches it
+on the first build. Then, from the repository's folder:
 
 ```sh
-nix develop path:./nix
-cargo run --locked
+cargo build --profile fast --bin hushroom
+target/fast/hushroom
 ```
 
-`path:./nix` also works before files are tracked and keeps Cargo output out of
-the Nix source snapshot. Run the `cargo` commands below inside the shell;
-[the shells](building.md#shells) says what each one provides. Local work
-builds with `--profile fast`.
+`--profile fast` is the one for local work: optimised, with incremental
+builds. The first build compiles every dependency, GPUI and LiveKit's WebRTC
+bindings among them, and takes a long while; later ones compile what
+changed. `cargo build --release --bin hushroom` is what CI and the releases
+build.
+
+A build from a checkout keeps the account's key as a plain file in the data
+folder. A release seals it with a key the system keychain holds; see
+"Where things live" in [architecture](architecture.md#where-things-live) and
+`HUSHROOM_KEYCHAIN` in [AGENTS.md](../AGENTS.md).
+
+## Try it without an account
 
 ```sh
+target/fast/hushroom --preview
+```
+
+The preview shows sample conversations and signs in to nothing. What is
+typed there is gone when it closes. Some things have no sample to work on:
+searching every conversation, for one, needs an account's stored messages.
+
+Other ways to start it:
+
+| Argument | What it does |
+| --- | --- |
+| `--data-dir PATH` | Keeps the account and settings in `PATH`, not the usual folder: a second account for testing, apart from your own. It goes with `--preview` too |
+| `--smoke-test` | Checks that the build's parts are linked and exits, opening no window |
+| `--audio-devices` | Lists the microphones, speakers and cameras it finds, recording nothing |
+| `--version` | Says which version it is, whether a release, a nightly or a development build, and its commit |
+
+`hushroom --help` lists them all.
+
+Without `--data-dir` the folder is the system's place for an app's local
+data, named for Hushroom (`user_directory` in
+`crates/hushroom-core/src/lib.rs`; on macOS it is
+`~/Library/Application Support/org.hivetalk.Hushroom`). A first start with nothing there copies
+an Umbra or Yapfast folder if it finds one with an account, and leaves the
+older folder as it was.
+
+Do not run two copies on one account at the same time, a development build
+beside the installed app included: each would move the same groups forward
+without the other knowing. Use `--data-dir` and another account.
+
+Closing the window quits Hushroom.
+
+## Test
+
+```sh
+cargo test --profile fast -p hushroom-core -p hushroom-cordn -p chess-core
+cargo test --profile fast --bin hushroom
 scripts/check --fast
-cargo build --locked --release
 ```
 
-`scripts/check` enters the Nix shell itself when Nix is installed; [building](building.md#checks)
-lists what it covers.
+The first two are the suites CI runs. `scripts/check --fast` is the whole
+gate, to run before the last commit of a change:
+[building](building.md#checks) says what it covers. The tests that damage
+input on purpose, and the ones that run Hushroom against the reference Cordn
+client, are described in [AGENTS.md](../AGENTS.md).
 
-## Try the UI without an account
-
-```sh
-nix develop path:./nix --command cargo run --locked -- --preview
-```
-
-Use the upper-left DM button for direct messages. Server buttons sit below it;
-the sidebar shows only the selected server's channels. Filter that list, and
-send local preview messages with Enter or the Send button. Preview messages
-disappear when you leave the preview. "Back to sign in" opens real Matrix
-sign-in. Normal launch restores your saved session. Use `--data-dir PATH` for
-a separate test session. Passwords and recovery keys are entered in masked
-native fields.
-
-Closing the window leaves Hushroom running in the system tray, with any call,
-where its icon opens it again or quits; without a tray it quits Hushroom
-([the tray](tray.md)). For Hushroom's icon on its window and in the launcher,
-run `scripts/install-desktop-entry` once after a release build
-([the app icon](packaging.md#the-app-icon)).
-
-
-## Windows
-
-Build the Windows packages from this Linux checkout:
-
-```sh
-nix develop path:./nix#windows --command scripts/build-windows        # Discord release
-nix develop path:./nix#windows --command scripts/build-windows full   # full preview
-```
-
-The ZIP and an installer appear in `target/dist/discord` or
-`target/dist/full`. The full preview's sign-in screen defaults to
-`https://matrix.org`. See the [Windows guide](windows-beta.md) for
-two-machine checks, and [building](building.md#windows) for the options and
-native Windows prerequisites.
+`HUSHROOM_LOG=debug` turns on Hushroom's own debug lines; see
+[building](building.md#logs).

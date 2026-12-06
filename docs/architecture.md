@@ -415,6 +415,6 @@ used. What remains is smaller, and each item is its own change:
   `src/protocol.rs` with the `--release-discord-links` option.
 - **Comments** in `chat.rs` and elsewhere that still describe Discord's
   behaviour.
-- **Docs and rigs.** Six pages are marked partly stale, and packaging, nix
+- **Docs and rigs.** Four pages are marked partly stale, and packaging, nix
   and the UI session rigs still name a `yapfast` binary; which ones, and how
   each breaks, is in [open work](open-work.md#leftovers-found-and-not-fixed).

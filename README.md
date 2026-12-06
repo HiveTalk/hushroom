@@ -58,15 +58,19 @@ On Debian / Ubuntu:
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y \
-  clang cmake pkg-config protobuf-compiler \
+sudo apt-get install -y --no-install-recommends \
+  build-essential clang lld cmake pkg-config protobuf-compiler \
+  libfontconfig1-dev libfreetype-dev libglib2.0-dev libva-dev libzstd-dev \
   libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev \
+  libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
   libxkbcommon-dev libxkbcommon-x11-dev \
-  libpulse-dev libasound2-dev libvulkan-dev libssl-dev
+  libpulse-dev libasound2-dev libvulkan-dev libvulkan1 \
+  libssl-dev libsqlite3-dev libdbus-1-dev
 cargo build --release --bin hushroom
 ```
 
-You can also use the pinned Nix shell on Linux (`nix develop path:./nix`).
+This is the list CI installs on Ubuntu (`.github/workflows/ci.yml`), which
+adds `libstdc++-14-dev` on Ubuntu 24.04 and 24.10.
 
 #### Windows (`x86_64-pc-windows-msvc`)
 
@@ -94,6 +98,10 @@ cargo run --bin hushroom
 cargo test -p hushroom-core -p hushroom-cordn -p chess-core
 cargo test --bin hushroom
 ```
+
+`scripts/check --fast` runs the whole gate: formatting and Clippy for
+Hushroom's own code, the docs' links, every test, a build and a smoke run.
+See [Building](docs/building.md#checks).
 
 ## Documentation
 

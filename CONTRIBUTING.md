@@ -9,11 +9,17 @@ Hushroom is a self-contained Rust 2024 desktop workspace powered by GPUI and ven
 See the [README](README.md#build-from-source) for per-platform system prerequisites (macOS, Linux, and Windows), then build and test directly with Cargo:
 
 ```sh
-cargo fmt --all -- --check
+scripts/check-format
 cargo build --release --bin hushroom
 cargo test -p hushroom-core -p hushroom-cordn -p chess-core
 cargo test --bin hushroom
 ```
+
+`scripts/check-format` holds Hushroom's own Rust to rustfmt: the Cordn crate
+and the files that script lists. The code shared with Yapfast is left as
+Yapfast has it, so do not run `cargo fmt --all`; a new file of Hushroom's own
+goes on the script's list. `scripts/check --fast` runs every check CI does
+except the other two systems; see [building](docs/building.md#checks).
 
 You can preview the desktop UI without signing in:
 

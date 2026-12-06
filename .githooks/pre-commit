@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # Formatting only, so commits stay quick; scripts/check --fast covers the rest.
+# It holds Hushroom's own Rust to rustfmt and leaves the code shared with
+# Yapfast as it is; see scripts/check-format.
 # Enable with: git config core.hooksPath .githooks
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-if [[ -z "${IN_NIX_SHELL:-}" ]]; then
-  exec nix develop path:./nix --command "$0" "$@"
-fi
-cargo fmt --all -- --check || {
-  echo "Formatting differs; run cargo fmt --all inside nix develop path:./nix." >&2
+scripts/check-format || {
+  echo "Formatting differs: run cargo fmt -p hushroom-cordn, and rustfmt --edition 2024 on the files scripts/check-format lists." >&2
   exit 1
 }
