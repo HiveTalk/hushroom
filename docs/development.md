@@ -63,7 +63,11 @@ Do not run two copies on one account at the same time, a development build
 beside the installed app included: each would move the same groups forward
 without the other knowing. Use `--data-dir` and another account.
 
-Closing the window quits Hushroom.
+Closing the window quits Hushroom. On Linux and Windows the setting
+"Minimize to System Tray on Close" makes the window's own close button
+minimise it instead (`src/ui/views/window_bar.rs`); see
+[open work](open-work.md#leftovers-found-and-not-fixed) for what that does
+not do.
 
 ## Test
 

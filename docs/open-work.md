@@ -344,6 +344,15 @@ token; the second process sends it and the first ignores it
 (`instance::give_next_window` and `tray::take_activation_token` have no
 callers). The compositor may only flag the window as wanting attention.
 
+**"Minimize to System Tray on Close" minimises.** The setting is offered on
+Linux and Windows, where there is a tray icon. With it on, the close button
+Hushroom draws in its own window bar calls `minimize_window`
+(`src/ui/views/window_bar.rs`): the window goes to the taskbar, not out of
+sight behind the tray icon, and a close that comes from the system (a
+keyboard shortcut, the taskbar's menu) still quits
+(`on_window_should_close` in `src/ui.rs`). Read from the code on macOS,
+where neither the setting nor the button is shown; nobody has tried it.
+
 **`--release-discord-links`.** The Windows uninstaller still runs it
 (`packaging/windows/hushroom.iss`) and `src/protocol.rs` still handles
 `discord:` links, which Hushroom then drops. Removing it touches Windows
