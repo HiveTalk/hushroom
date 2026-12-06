@@ -15,6 +15,36 @@ use tokio::sync::mpsc;
 /// How many records one page asks for. A coordinator may give fewer, and
 /// one from before bounded pages ignores the number and sends everything.
 pub const PAGE_LIMIT: usize = 500;
+
+/// The most pages one read follows. A coordinator can answer every page
+/// with a continuation that differs from the last, and a read is made with
+/// its group's lock held, so one without an end would stop that group for
+/// good. At [`PAGE_LIMIT`] records a page this is five million records,
+/// far past any backlog.
+const MOST_PAGES: usize = 10_000;
+
+/// The continuations one read has followed.
+#[derive(Default)]
+struct Asked(HashSet<String>);
+
+impl Asked {
+    /// Notes that `request` is about to be sent, or refuses it: a
+    /// continuation seen before would go round for ever, and so would one
+    /// more page than a read may have.
+    fn note(&mut self, tool: &str, request: &Value) -> Result<(), ContextVmError> {
+        if self.0.len() >= MOST_PAGES {
+            return Err(ContextVmError::Protocol(format!(
+                "coordinator gave more than {MOST_PAGES} pages for one {tool}"
+            )));
+        }
+        if !self.0.insert(request.to_string()) {
+            return Err(ContextVmError::Protocol(format!(
+                "coordinator returned a repeating {tool} continuation"
+            )));
+        }
+        Ok(())
+    }
+}
 /// The most acknowledgements one request carries; the reference coordinator
 /// refuses a request with more.
 pub const ACKS_PER_REQUEST: usize = 500;
@@ -32,7 +62,7 @@ struct Pages {
     client: ContextVmClient,
     tool: &'static str,
     next: Option<Value>,
-    asked: HashSet<String>,
+    asked: Asked,
 }
 
 impl Pages {
@@ -42,7 +72,7 @@ impl Pages {
             client: client.clone(),
             tool,
             next: Some(first),
-            asked: HashSet::new(),
+            asked: Asked::default(),
         }
     }
 
@@ -52,11 +82,7 @@ impl Pages {
             return Ok(None);
         };
         let tool = self.tool;
-        if !self.asked.insert(request.to_string()) {
-            return Err(ContextVmError::Protocol(format!(
-                "coordinator returned a repeating {tool} continuation"
-            )));
-        }
+        self.asked.note(tool, &request)?;
         let opts = CallOptions::from_config(&ContextVmClient_default_cfg(true), true);
         let raw = self.client.call(tool, request, Some(opts)).await?;
         self.next = raw.get("next").filter(|next| !next.is_null()).cloned();
@@ -502,6 +528,26 @@ pub fn verify_taken_key_package(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_read_follows_so_many_pages_and_no_page_twice() {
+        let mut asked = super::Asked::default();
+        for page in 0..super::MOST_PAGES {
+            asked
+                .note("msg_read", &serde_json::json!({ "after": page }))
+                .unwrap();
+        }
+        let more = asked
+            .note("msg_read", &serde_json::json!({ "after": "one more" }))
+            .unwrap_err();
+        assert!(more.to_string().contains("more than"), "{more}");
+
+        let mut asked = super::Asked::default();
+        let request = serde_json::json!({ "after": 7 });
+        asked.note("msg_read", &request).unwrap();
+        let again = asked.note("msg_read", &request).unwrap_err();
+        assert!(again.to_string().contains("repeating"), "{again}");
+    }
+
     use super::*;
     use crate::contextvm::client::ContextVmConfig;
     use crate::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay};

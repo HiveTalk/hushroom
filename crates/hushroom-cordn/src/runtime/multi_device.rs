@@ -450,8 +450,7 @@ impl AccountRuntime {
                                     let doc = read_marks::decode(&raw);
                                     let changed_gids = rt
                                         .store
-                                        .lock()
-                                        .unwrap()
+                                        .locked()
                                         .raise_read_marks(&doc)
                                         .unwrap_or_default();
                                     for gid in changed_gids {

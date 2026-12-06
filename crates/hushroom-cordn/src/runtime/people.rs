@@ -158,8 +158,7 @@ impl AccountRuntime {
             };
             let author_unknown = rt
                 .store
-                .lock()
-                .unwrap()
+                .locked()
                 .profile(&found.author_pubkey)
                 .ok()
                 .flatten()

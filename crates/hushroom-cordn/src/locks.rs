@@ -7,8 +7,10 @@
 //! nothing on screen to say so.
 //!
 //! What these locks guard does not need that. The store is a SQLite
-//! connection, which rolls back what a panic interrupted, and the rest are
-//! caches that are right or absent entry by entry. So [`Locked::locked`]
+//! connection: each statement it ran is whole or not made, and a run of
+//! statements a panic cut short is left as a killed program would leave it,
+//! which the next start already has to cope with. The rest are caches that
+//! are right or absent entry by entry. So [`Locked::locked`]
 //! takes the lock either way, clears the mark and says once in the log that
 //! it happened.
 

@@ -454,114 +454,123 @@ impl AccountRuntime {
     ) -> Result<tokio::task::JoinHandle<()>, RuntimeError> {
         let rt = self.clone();
         let coord_pk = coordinator_pubkey.trim().to_ascii_lowercase();
-        let handle = tokio::spawn(async move {
-            let mut rt_events = rt.subscribe();
-            let active_gids = |runtime: &AccountRuntime| -> BTreeSet<String> {
-                runtime
-                    .store_snapshot_groups()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|g| {
-                        g.coordinator_pubkey.eq_ignore_ascii_case(&coord_pk) && g.status == "active"
-                    })
-                    .map(|g| g.gid)
-                    .collect()
-            };
+        // What a coordinator sends is handled here, and a panic over one
+        // message must not end the reading of all that follow.
+        Ok(crate::supervise::kept_running(
+            "a coordinator's stream",
+            move || rt.clone().stream_loop(coord_pk.clone()),
+        ))
+    }
 
-            loop {
-                let gids = active_gids(&rt);
-                if gids.is_empty() {
-                    let mut deadline =
-                        std::pin::pin!(tokio::time::sleep(std::time::Duration::from_secs(10)));
+    /// Reads one coordinator's groups for as long as the account runs:
+    /// catches up, follows the live stream, and begins again when the
+    /// stream ends or the set of groups changes.
+    async fn stream_loop(self: Arc<Self>, coord_pk: String) {
+        let rt = self;
+        let mut rt_events = rt.subscribe();
+        let active_gids = |runtime: &AccountRuntime| -> BTreeSet<String> {
+            runtime
+                .store_snapshot_groups()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|g| {
+                    g.coordinator_pubkey.eq_ignore_ascii_case(&coord_pk) && g.status == "active"
+                })
+                .map(|g| g.gid)
+                .collect()
+        };
+
+        loop {
+            let gids = active_gids(&rt);
+            if gids.is_empty() {
+                let mut deadline =
+                    std::pin::pin!(tokio::time::sleep(std::time::Duration::from_secs(10)));
+                loop {
+                    tokio::select! {
+                        _ = &mut deadline => break,
+                        ev = rt_events.recv() => match ev {
+                            Ok(RuntimeEvent::GroupUpdated { .. })
+                            | Ok(RuntimeEvent::WelcomesUpdated)
+                            | Ok(RuntimeEvent::CoordinatorsChanged)
+                            | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                            _ => continue,
+                        }
+                    }
+                }
+                continue;
+            }
+
+            let _ = rt.catch_up_coordinator(&coord_pk).await;
+            let current_gids = active_gids(&rt);
+            if current_gids.is_empty() {
+                continue;
+            }
+            let cursors: Vec<GroupCursor> = rt
+                .store_snapshot_groups()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|g| {
+                    g.coordinator_pubkey.eq_ignore_ascii_case(&coord_pk) && g.status == "active"
+                })
+                .map(|g| GroupCursor {
+                    gid: g.gid,
+                    after: (g.fetch_cursor > 0).then_some(g.fetch_cursor),
+                })
+                .collect();
+
+            let Ok(api) = rt.session(&coord_pk).await else {
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                continue;
+            };
+            match api.msg_sub_many(cursors).await {
+                Ok(mut stream) => {
+                    let mut sync_tick = tokio::time::interval(std::time::Duration::from_secs(20));
+                    sync_tick.tick().await;
                     loop {
                         tokio::select! {
-                            _ = &mut deadline => break,
-                            ev = rt_events.recv() => match ev {
-                                Ok(RuntimeEvent::GroupUpdated { .. })
-                                | Ok(RuntimeEvent::WelcomesUpdated)
-                                | Ok(RuntimeEvent::CoordinatorsChanged)
-                                | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
-                                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
-                                _ => continue,
+                            message = stream.next() => {
+                                match message {
+                                    Some(message) => {
+                                        let _ = rt.ingest_stream_message(message).await;
+                                    }
+                                    None => break,
+                                }
                             }
-                        }
-                    }
-                    continue;
-                }
-
-                let _ = rt.catch_up_coordinator(&coord_pk).await;
-                let current_gids = active_gids(&rt);
-                if current_gids.is_empty() {
-                    continue;
-                }
-                let cursors: Vec<GroupCursor> = rt
-                    .store_snapshot_groups()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|g| {
-                        g.coordinator_pubkey.eq_ignore_ascii_case(&coord_pk) && g.status == "active"
-                    })
-                    .map(|g| GroupCursor {
-                        gid: g.gid,
-                        after: (g.fetch_cursor > 0).then_some(g.fetch_cursor),
-                    })
-                    .collect();
-
-                let Ok(api) = rt.session(&coord_pk).await else {
-                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-                    continue;
-                };
-                match api.msg_sub_many(cursors).await {
-                    Ok(mut stream) => {
-                        let mut sync_tick =
-                            tokio::time::interval(std::time::Duration::from_secs(20));
-                        sync_tick.tick().await;
-                        loop {
-                            tokio::select! {
-                                message = stream.next() => {
-                                    match message {
-                                        Some(message) => {
-                                            let _ = rt.ingest_stream_message(message).await;
+                            ev = rt_events.recv() => {
+                                match ev {
+                                    Ok(RuntimeEvent::GroupUpdated { .. })
+                                    | Ok(RuntimeEvent::WelcomesUpdated)
+                                    | Ok(RuntimeEvent::CoordinatorsChanged)
+                                    | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                                        if active_gids(&rt) != current_gids {
+                                            stream.abort("groups changed");
+                                            break;
                                         }
-                                        None => break,
                                     }
+                                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                                        stream.abort("runtime closed");
+                                        return;
+                                    }
+                                    _ => {}
                                 }
-                                ev = rt_events.recv() => {
-                                    match ev {
-                                        Ok(RuntimeEvent::GroupUpdated { .. })
-                                        | Ok(RuntimeEvent::WelcomesUpdated)
-                                        | Ok(RuntimeEvent::CoordinatorsChanged)
-                                        | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                                            if active_gids(&rt) != current_gids {
-                                                stream.abort("groups changed");
-                                                break;
-                                            }
-                                        }
-                                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                                            stream.abort("runtime closed");
-                                            return;
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                                _ = sync_tick.tick() => {
-                                    let _ = rt.catch_up_coordinator(&coord_pk).await;
-                                    if active_gids(&rt) != current_gids {
-                                        stream.abort("groups changed");
-                                        break;
-                                    }
+                            }
+                            _ = sync_tick.tick() => {
+                                let _ = rt.catch_up_coordinator(&coord_pk).await;
+                                if active_gids(&rt) != current_gids {
+                                    stream.abort("groups changed");
+                                    break;
                                 }
                             }
                         }
                     }
-                    Err(err) => {
-                        tracing::debug!(%err, coordinator = %coord_pk, "msg_sub_many subscribe failed");
-                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                    }
+                }
+                Err(err) => {
+                    tracing::debug!(%err, coordinator = %coord_pk, "msg_sub_many subscribe failed");
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 }
             }
-        });
-        Ok(handle)
+        }
     }
 
     // ---- Nostr Profiles, NIP-50 People Search, & Note Previews

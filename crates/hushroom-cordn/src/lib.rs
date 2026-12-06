@@ -19,6 +19,7 @@ pub mod nostr;
 pub mod runtime;
 pub mod secret;
 pub mod store;
+mod supervise;
 
 pub use store::can_restore;
 

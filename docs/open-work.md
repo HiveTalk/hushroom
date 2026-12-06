@@ -185,6 +185,24 @@ What it does not do:
   and most likely not the conversation: the rooms are not loaded yet when
   the click is handed over.
 
+## A task that stops
+
+A task that panics while it holds the account's store no longer leaves
+every later use of the store panicking (`locks.rs` in the Cordn crate), and
+since 2026-12-06 the task that reads a coordinator's stream is started
+again when it panics, after a pause that grows from two seconds to five
+minutes (`supervise.rs`). Before that, one bad record ended the reading of
+that coordinator until the next start, while sending went on working.
+
+What it does not do: a record that makes the reader panic every time is
+met again at each new start of the task, since the place in the stream
+moves only past records that were handled, so each run gets as far as that
+record and no further. Each start is a line in the log and nothing on
+screen. No such record is known; the tests feed damaged input to the
+decoders and to a live group for this reason. The other long-lived
+tasks (the watch on paired devices, look-ups of referred-to events) are not
+kept running this way; a panic in one ends it until the next start.
+
 ## The account key and the keychain
 
 How the key is kept is in [architecture](architecture.md). Left open on
