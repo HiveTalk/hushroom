@@ -9,6 +9,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 own=(
   src/keychain.rs
+  src/notify_macos.rs
   src/ui/image_view.rs
   src/ui/kept.rs
   crates/hushroom-core/src/cordn_chat/reference_cards.rs

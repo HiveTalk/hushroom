@@ -77,26 +77,41 @@ were postponed on 2026-12-04, to revisit as Cordn features.
 
 ## Desktop notifications on macOS
 
-Possible, and not done. `src/notify.rs` does nothing on macOS, and settings
-shows Notifications as unavailable there (`DESKTOP_ALERTS` in
-`src/ui/views/settings/preferences.rs`).
+**Built on 2026-12-06 and never seen.** macOS now gets a notification where
+Linux and Windows do, and the two switches for it in settings are no longer
+marked unavailable there. The code is `src/notify_macos.rs` and two places
+in `src/ui/store.rs`: the `Effect::Notify` arm posts through GPUI's
+`cx.show_system_notification` (`UNUserNotificationCenter` underneath), and
+`cx.on_system_notification_response`, set when the store is made, raises
+the window and opens the conversation of one that is clicked.
 
-GPUI at the pinned revision has what is needed: `cx.show_system_notification`
-with a tag, a title, a body and buttons; `cx.dismiss_system_notification`;
-and `cx.on_system_notification_response`, which gives the tag back when the
-notification is clicked. On macOS it uses `UNUserNotificationCenter`.
+Nobody has watched one arrive. It posts only from an app bundle with a
+bundle id, so the build from a checkout shows nothing, and the machine it
+was written on had the installed app in use. What the tests cover is the tag
+a notification carries, which is how a click finds its conversation. **To
+check with the first bundled build:**
 
-What to know before building it:
+- macOS asks for permission when the first notification is posted. See that
+  it asks, and that after "Allow" a message in another conversation shows a
+  banner while Hushroom is behind another window, and while it is in front.
+- Click the banner: the window should come forward on that conversation.
+- Release builds are signed ad hoc. Whether the permission survives an
+  update has not been tried.
+- Two messages in one conversation should give two banners. Each is posted
+  under a tag of its own because macOS replaces a notification whose tag is
+  in use, and whether it shows a banner again when it does was not looked up.
 
-- It works only from an app bundle with a bundle id. A bare `target/.../hushroom`
-  shows nothing, so it cannot be tried with `cargo run`.
-- macOS asks the user for permission the first time. Release builds are
-  signed ad hoc; whether the permission then survives an update has not been
-  tried.
-- There is no picture field, so no avatar on the notification.
-- The call site is the `Effect::Notify` arm in `src/ui/store.rs`. A click
-  should open the room and raise the window (`raise_main_window`).
-- There is no Dock badge for unread counts either; that is separate work.
+What it does not do:
+
+- No picture: GPUI's notification has no field for one.
+- A notification stays in Notification Center after its conversation is
+  read. GPUI can withdraw one by tag (`cx.dismiss_system_notification`).
+  Doing it when a room's unread count reaches nothing needs care, because
+  the notification can arrive before the count that goes with it.
+- No Dock badge for unread counts; that is separate work.
+- A click that starts Hushroom, when it was not running, opens the window
+  and most likely not the conversation: the rooms are not loaded yet when
+  the click is handed over.
 
 ## The account key and the keychain
 

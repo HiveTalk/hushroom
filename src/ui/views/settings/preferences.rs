@@ -53,9 +53,13 @@ pub fn render_messages(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
         .into_any_element()
 }
 
-/// Whether this system has desktop notifications and a tray: Linux and
-/// Windows do, as `notify` and `tray` are written for them alone.
-const DESKTOP_ALERTS: bool = cfg!(any(target_os = "linux", windows));
+/// Whether this system has desktop notifications: `notify` is written for
+/// Linux, Windows and macOS.
+const DESKTOP_ALERTS: bool = cfg!(any(target_os = "linux", windows, target_os = "macos"));
+
+/// Whether this system has a tray: Linux and Windows do, as `tray` is
+/// written for them alone.
+const TRAY_ICON: bool = cfg!(any(target_os = "linux", windows));
 
 pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
@@ -130,7 +134,7 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
             &p,
         ))
     };
-    let card = if DESKTOP_ALERTS {
+    let card = if TRAY_ICON {
         card.child(toggle_row(
             "notif-tray",
             TRAY.0,

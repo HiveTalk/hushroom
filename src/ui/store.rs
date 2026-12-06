@@ -684,6 +684,21 @@ impl HushroomStore {
             &root,
         );
 
+        // A macOS notification that is clicked opens its conversation.
+        // Registering posts nothing and asks for no permission.
+        #[cfg(target_os = "macos")]
+        {
+            let store = cx.weak_entity();
+            cx.on_system_notification_response(move |response, cx| {
+                let room = notify::macos::room_of(&response.tag).to_owned();
+                let _ = store.update(cx, |store, cx| {
+                    store.raise_main_window(cx);
+                    store.handle_wake_event(UiWakeEvent::OpenRoom(room), cx);
+                    cx.notify();
+                });
+            });
+        }
+
         // Start system tray wired to wake channel
         let tx_tray = wake_tx.clone();
         let tray = Tray::start(move |choice| {
@@ -1398,12 +1413,15 @@ impl HushroomStore {
                 }
                 Effect::Notify(alert) => {
                     if self.layout.notifications.unwrap_or(true) {
-                        self.notifier.show(
-                            alert,
-                            notify::Style {
-                                text: self.layout.notification_text.unwrap_or(true),
-                            },
-                        );
+                        let style = notify::Style {
+                            text: self.layout.notification_text.unwrap_or(true),
+                        };
+                        // macOS posts from here, through GPUI; the others
+                        // from the notifier's own thread.
+                        #[cfg(target_os = "macos")]
+                        notify::macos::show(cx, &alert, style);
+                        #[cfg(not(target_os = "macos"))]
+                        self.notifier.show(alert, style);
                     }
                 }
                 Effect::Sound(sound) => {

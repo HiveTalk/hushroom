@@ -1,6 +1,7 @@
 //! Desktop notifications. On Linux they go to the freedesktop notification service,
 //! which GNOME, KDE and the other desktops run; on Windows they're toasts, which stay
-//! in the notification center. Clicking one opens its conversation.
+//! in the notification center. Clicking one opens its conversation. On macOS
+//! GPUI posts them, from the window's thread: see `notify_macos.rs`.
 
 use std::{path::Path, sync::Arc};
 
@@ -9,11 +10,15 @@ use hushroom_core::chat::Alert;
 /// Callback invoked when the user activates/clicks a desktop notification for a room.
 pub type OpenedCallback = Arc<dyn Fn(String) + Send + Sync>;
 
+#[cfg(target_os = "macos")]
+#[path = "notify_macos.rs"]
+pub mod macos;
+
 /// How a notification shows.
 #[derive(Clone, Copy)]
 pub struct Style {
     /// Say what the message says, rather than only who wrote.
-    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", windows, target_os = "macos")), allow(dead_code))]
     pub text: bool,
 }
 
@@ -57,6 +62,8 @@ impl Notifier {
         }
     }
 
+    // macOS posts through GPUI instead; see `macos::show`.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn show(&self, alert: Alert, style: Style) {
         #[cfg(any(target_os = "linux", windows))]
         let _ = self.requests.send((alert, style));
@@ -67,7 +74,7 @@ impl Notifier {
 
 /// The body of a notification: the message, or for privacy only that there is one.
 /// A call's says only that it's ringing.
-#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows, target_os = "macos")), allow(dead_code))]
 fn body(alert: &Alert, style: Style) -> String {
     if style.text || alert.call {
         alert.body.clone()
