@@ -46,7 +46,7 @@ fn walk(nodes: &[usize], first: &[u8]) -> Result<PathSecrets, MlsCryptoError> {
     let mut steps = Vec::with_capacity(nodes.len());
     let mut secret = first.to_vec();
     for &node in nodes {
-        let node_secret = crypto::derive_secret(&secret, "node")?;
+        let node_secret = zeroize::Zeroizing::new(crypto::derive_secret(&secret, "node")?);
         let mut pair = crypto::hpke_derive_key_pair(&node_secret)?;
         let next = crypto::derive_secret(&secret, "path")?;
         steps.push(PathStep {

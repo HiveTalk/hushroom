@@ -52,7 +52,7 @@ pub fn encode_key_package_bundle(bundle: &KeyPackageBundle) -> Result<Vec<u8>, G
     let mut w = TlsWriter::default();
     w.put_opaque_varint(&bundle.init_private_key);
     w.put_opaque_varint(&bundle.encryption_private_key);
-    let pkcs8 = crypto::ed25519_pkcs8(&bundle.signature_private_key)?;
+    let pkcs8 = zeroize::Zeroizing::new(crypto::ed25519_pkcs8(&bundle.signature_private_key)?);
     w.put_opaque_varint(&pkcs8);
     Ok(w.into_bytes())
 }

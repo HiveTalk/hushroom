@@ -23,6 +23,7 @@ use crate::mls::tree::{
     Capabilities, Credential, LeafNode, LeafNodeSource, Lifetime, RatchetTree,
 };
 use crate::mls::treekem::{self, PathSecrets, PathStep};
+use crate::mls::wipe;
 use crate::mls::tree_math;
 use crate::nostr::relay::now_unix_secs;
 use std::collections::{BTreeMap, HashSet};
@@ -491,7 +492,7 @@ impl MlsGroup {
             enforce_lifetimes: true,
         };
 
-        if let Some(path_secret) = group_secrets.path_secret.take() {
+        if let Some(path_secret) = group_secrets.path_secret.take().map(zeroize::Zeroizing::new) {
             let steps = treekem::joiner_secrets(
                 &joined.tree,
                 group_info.signer as usize,
@@ -594,12 +595,16 @@ impl MlsGroup {
         let senders: HashSet<usize> = tree_math::direct_path(sender_leaf, self.tree.leaf_count)
             .into_iter()
             .collect();
-        self.path_private_keys
-            .retain(|node, _| mine.contains(node) && !senders.contains(node));
+        wipe::retain(&mut self.path_private_keys, |node| {
+            mine.contains(node) && !senders.contains(node)
+        });
         for step in steps {
             if mine.contains(&step.node) {
-                self.path_private_keys
-                    .insert(step.node, step.private_key.clone());
+                wipe::insert(
+                    &mut self.path_private_keys,
+                    step.node,
+                    step.private_key.clone(),
+                );
             }
         }
     }
@@ -722,7 +727,7 @@ impl MlsGroup {
             let mut new_enc_kp = crypto::x25519_generate();
             let prev_leaf = self.tree.get_leaf(my_leaf).cloned();
             let sig_pub = crypto::ed25519_public_from_private(&self.signing_private_key)?;
-            let signing_key = self.signing_private_key.clone();
+            let signing_key = zeroize::Zeroizing::new(self.signing_private_key.clone());
             let group_id = self.group_context.group_id.clone();
             let leaf_index = self.my_leaf_index;
             let leaf_public = new_enc_kp.public_key.clone();
@@ -766,12 +771,18 @@ impl MlsGroup {
                     path_ctx.to_tls_bytes()
                 },
             )?;
-            self.encryption_private_key = std::mem::take(&mut new_enc_kp.private_key);
+            wipe::replace(
+                &mut self.encryption_private_key,
+                std::mem::take(&mut new_enc_kp.private_key),
+            );
             // The whole direct path is new, so no older key on it holds.
-            self.path_private_keys.clear();
+            wipe::clear(&mut self.path_private_keys);
             for step in &sealed.secrets.steps {
-                self.path_private_keys
-                    .insert(step.node, step.private_key.clone());
+                wipe::insert(
+                    &mut self.path_private_keys,
+                    step.node,
+                    step.private_key.clone(),
+                );
             }
             path_secrets = Some(sealed.secrets);
             Some(sealed.update_path)
@@ -834,7 +845,7 @@ impl MlsGroup {
             &self.init_secret,
             &psk_secret,
         )?;
-        self.init_secret = self.epoch_secrets.init_secret.clone();
+        wipe::replace(&mut self.init_secret, self.epoch_secrets.init_secret.clone());
         self.secret_tree =
             SecretTree::new(&self.epoch_secrets.encryption_secret, self.tree.leaf_count);
         self.push_retained_epoch(retained_for_this_epoch);
@@ -1005,18 +1016,18 @@ impl MlsGroup {
         sender_data.put_bytes(&reuse_guard);
 
         let sample = &ciphertext[..ciphertext.len().min(crypto::HASH_LEN)];
-        let sd_key = crypto::expand_with_label(
+        let sd_key = zeroize::Zeroizing::new(crypto::expand_with_label(
             &self.epoch_secrets.sender_data_secret,
             "key",
             sample,
             crypto::AEAD_KEY_LEN,
-        )?;
-        let sd_nonce = crypto::expand_with_label(
+        )?);
+        let sd_nonce = zeroize::Zeroizing::new(crypto::expand_with_label(
             &self.epoch_secrets.sender_data_secret,
             "nonce",
             sample,
             crypto::AEAD_NONCE_LEN,
-        )?;
+        )?);
         let sd_aad = build_sender_data_aad(
             &self.group_context.group_id,
             self.group_context.epoch,
@@ -1641,7 +1652,7 @@ impl MlsGroup {
             &eff_init,
             &psk_secret,
         )?;
-        self.init_secret = self.epoch_secrets.init_secret.clone();
+        wipe::replace(&mut self.init_secret, self.epoch_secrets.init_secret.clone());
         self.secret_tree =
             SecretTree::new(&self.epoch_secrets.encryption_secret, self.tree.leaf_count);
         self.push_retained_epoch(retained_for_this_epoch);
@@ -1867,9 +1878,18 @@ fn open_private_message(
     mut own_sent: Option<(u32, &mut BTreeMap<u32, KeyNonceGeneration>)>,
 ) -> Result<(u32, Vec<u8>), GroupError> {
     let sample = &pm.ciphertext[..pm.ciphertext.len().min(crypto::HASH_LEN)];
-    let sd_key = crypto::expand_with_label(sender_data_secret, "key", sample, crypto::AEAD_KEY_LEN)?;
-    let sd_nonce =
-        crypto::expand_with_label(sender_data_secret, "nonce", sample, crypto::AEAD_NONCE_LEN)?;
+    let sd_key = zeroize::Zeroizing::new(crypto::expand_with_label(
+        sender_data_secret,
+        "key",
+        sample,
+        crypto::AEAD_KEY_LEN,
+    )?);
+    let sd_nonce = zeroize::Zeroizing::new(crypto::expand_with_label(
+        sender_data_secret,
+        "nonce",
+        sample,
+        crypto::AEAD_NONCE_LEN,
+    )?);
     let sd_aad = build_sender_data_aad(&pm.group_id, pm.epoch, pm.content_type);
     let sd_plain = crypto::aead_decrypt(&sd_key, &sd_nonce, &sd_aad, &pm.encrypted_sender_data)
         .map_err(|_| GroupError::Undecryptable("sender_data AEAD decrypt failed".into()))?;

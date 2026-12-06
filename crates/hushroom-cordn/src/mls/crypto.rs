@@ -379,12 +379,12 @@ fn hpke_labeled_expand(
 }
 
 fn kem_extract_and_expand(dh: &[u8], kem_context: &[u8]) -> Result<Vec<u8>, MlsCryptoError> {
-    let eae_prk = hpke_labeled_extract(KEM_SUITE_ID, &[], b"eae_prk", dh);
+    let eae_prk = zeroize::Zeroizing::new(hpke_labeled_extract(KEM_SUITE_ID, &[], b"eae_prk", dh));
     hpke_labeled_expand(KEM_SUITE_ID, &eae_prk, b"shared_secret", kem_context, KEM_SECRET_LEN)
 }
 
 pub fn hpke_derive_key_pair(ikm: &[u8]) -> Result<X25519KeyPair, MlsCryptoError> {
-    let dkp_prk = hpke_labeled_extract(KEM_SUITE_ID, &[], b"dkp_prk", ikm);
+    let dkp_prk = zeroize::Zeroizing::new(hpke_labeled_extract(KEM_SUITE_ID, &[], b"dkp_prk", ikm));
     let sk = hpke_labeled_expand(KEM_SUITE_ID, &dkp_prk, b"sk", &[], 32)?;
     let pk = x25519_public_from_private(&sk)?;
     Ok(X25519KeyPair {
@@ -396,7 +396,7 @@ pub fn hpke_derive_key_pair(ikm: &[u8]) -> Result<X25519KeyPair, MlsCryptoError>
 fn hpke_key_schedule_full(
     shared_secret: &[u8],
     info: &[u8],
-) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), MlsCryptoError> {
+) -> Result<[zeroize::Zeroizing<Vec<u8>>; 3], MlsCryptoError> {
     let psk_id_hash = hpke_labeled_extract(HPKE_SUITE_ID, &[], b"psk_id_hash", &[]);
     let info_hash = hpke_labeled_extract(HPKE_SUITE_ID, &[], b"info_hash", info);
 
@@ -410,7 +410,7 @@ fn hpke_key_schedule_full(
     let base_nonce =
         hpke_labeled_expand(HPKE_SUITE_ID, &secret, b"base_nonce", &ks_context, AEAD_NONCE_LEN)?;
     let exp_secret = hpke_labeled_expand(HPKE_SUITE_ID, &secret, b"exp", &ks_context, HASH_LEN)?;
-    Ok((key, base_nonce, exp_secret))
+    Ok([key, base_nonce, exp_secret].map(zeroize::Zeroizing::new))
 }
 
 pub fn hpke_seal_with_ephemeral(
@@ -420,12 +420,12 @@ pub fn hpke_seal_with_ephemeral(
     plaintext: &[u8],
     ephemeral: &X25519KeyPair,
 ) -> Result<HpkeCiphertext, MlsCryptoError> {
-    let dh = x25519_dh(&ephemeral.private_key, recipient_pub)?;
+    let dh = zeroize::Zeroizing::new(x25519_dh(&ephemeral.private_key, recipient_pub)?);
     let mut kem_ctx = Vec::with_capacity(64);
     kem_ctx.extend_from_slice(&ephemeral.public_key);
     kem_ctx.extend_from_slice(recipient_pub);
-    let shared_secret = kem_extract_and_expand(&dh, &kem_ctx)?;
-    let (key, nonce, _) = hpke_key_schedule_full(&shared_secret, info)?;
+    let shared_secret = zeroize::Zeroizing::new(kem_extract_and_expand(&*dh, &kem_ctx)?);
+    let [key, nonce, _] = hpke_key_schedule_full(&shared_secret, info)?;
     let ct = aead_encrypt(&key, &nonce, aad, plaintext)?;
     Ok(HpkeCiphertext {
         kem_output: ephemeral.public_key.clone(),
@@ -450,13 +450,13 @@ pub fn hpke_open(
     aad: &[u8],
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, MlsCryptoError> {
-    let dh = x25519_dh(recipient_priv, enc)?;
+    let dh = zeroize::Zeroizing::new(x25519_dh(recipient_priv, enc)?);
     let recipient_pub = x25519_public_from_private(recipient_priv)?;
     let mut kem_ctx = Vec::with_capacity(64);
     kem_ctx.extend_from_slice(enc);
     kem_ctx.extend_from_slice(&recipient_pub);
-    let shared_secret = kem_extract_and_expand(&dh, &kem_ctx)?;
-    let (key, nonce, _) = hpke_key_schedule_full(&shared_secret, info)?;
+    let shared_secret = zeroize::Zeroizing::new(kem_extract_and_expand(&*dh, &kem_ctx)?);
+    let [key, nonce, _] = hpke_key_schedule_full(&shared_secret, info)?;
     aead_decrypt(&key, &nonce, aad, ciphertext)
 }
 
@@ -467,13 +467,13 @@ pub fn hpke_setup_base_r_export(
     exporter_context: &[u8],
     length: usize,
 ) -> Result<Vec<u8>, MlsCryptoError> {
-    let dh = x25519_dh(recipient_priv, enc)?;
+    let dh = zeroize::Zeroizing::new(x25519_dh(recipient_priv, enc)?);
     let recipient_pub = x25519_public_from_private(recipient_priv)?;
     let mut kem_ctx = Vec::with_capacity(64);
     kem_ctx.extend_from_slice(enc);
     kem_ctx.extend_from_slice(&recipient_pub);
-    let shared_secret = kem_extract_and_expand(&dh, &kem_ctx)?;
-    let (_, _, exporter_secret) = hpke_key_schedule_full(&shared_secret, info)?;
+    let shared_secret = zeroize::Zeroizing::new(kem_extract_and_expand(&*dh, &kem_ctx)?);
+    let [_, _, exporter_secret] = hpke_key_schedule_full(&shared_secret, info)?;
     let ctx_hash = sha256(exporter_context);
     hpke_labeled_expand(HPKE_SUITE_ID, &exporter_secret, b"sec", &ctx_hash, length)
 }

@@ -4,6 +4,7 @@ use crate::mls::crypto::{self, MlsCryptoError};
 use crate::mls::extensions::Extension;
 use crate::mls::tls::{TlsEncode, TlsError, TlsReader, TlsWriter};
 use crate::mls::tree_math;
+use crate::mls::wipe;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use thiserror::Error;
 
@@ -101,9 +102,9 @@ pub fn derive_epoch_secrets(
     init_secret: &[u8],
     psk_secret: &[u8],
 ) -> Result<EpochSecrets, MlsCryptoError> {
-    let prk = crypto::hkdf_extract(init_secret, commit_secret);
+    let prk = zeroize::Zeroizing::new(crypto::hkdf_extract(init_secret, commit_secret));
     let joiner_secret = crypto::expand_with_label(&prk, "joiner", group_context_bytes, crypto::HASH_LEN)?;
-    let member_secret = crypto::hkdf_extract(&joiner_secret, psk_secret);
+    let member_secret = zeroize::Zeroizing::new(crypto::hkdf_extract(&joiner_secret, psk_secret));
     let welcome_secret = crypto::derive_secret(&member_secret, "welcome")?;
     let epoch_secret =
         crypto::expand_with_label(&member_secret, "epoch", group_context_bytes, crypto::HASH_LEN)?;
@@ -154,7 +155,8 @@ pub fn mls_exporter(
     context: &[u8],
     length: usize,
 ) -> Result<Vec<u8>, MlsCryptoError> {
-    let derived = crypto::expand_with_label(exporter_secret, label, &[], crypto::HASH_LEN)?;
+    let derived =
+        zeroize::Zeroizing::new(crypto::expand_with_label(exporter_secret, label, &[], crypto::HASH_LEN)?);
     let ctx_hash = crypto::sha256(context);
     crypto::expand_with_label(&derived, "exported", &ctx_hash, length)
 }
@@ -232,17 +234,18 @@ impl SecretTree {
         skipped_hs: BTreeMap<(u32, u32), Vec<u8>>,
     ) {
         if !node_secrets.is_empty() {
+            wipe::clear(&mut self.node_secrets);
             self.node_secrets = node_secrets;
         }
         self.sender_state.extend(senders);
         for (k, v) in skipped_app {
             if self.skipped_app.len() < MAX_SKIPPED_KEYS {
-                self.skipped_app.insert(k, v);
+                wipe::insert(&mut self.skipped_app, k, v);
             }
         }
         for (k, v) in skipped_hs {
             if self.skipped_hs.len() < MAX_SKIPPED_KEYS {
-                self.skipped_hs.insert(k, v);
+                wipe::insert(&mut self.skipped_hs, k, v);
             }
         }
     }
@@ -257,7 +260,7 @@ impl SecretTree {
             crypto::derive_tree_secret(&st.application_secret, "secret", st.application_generation, crypto::HASH_LEN)?;
         let cur_gen = st.application_generation;
         if let Some(entry) = self.sender_state.get_mut(&leaf_index) {
-            entry.application_secret = next_secret;
+            wipe::replace(&mut entry.application_secret, next_secret);
             entry.application_generation = cur_gen + 1;
         }
         Ok(res)
@@ -273,7 +276,7 @@ impl SecretTree {
             crypto::derive_tree_secret(&st.handshake_secret, "secret", st.handshake_generation, crypto::HASH_LEN)?;
         let cur_gen = st.handshake_generation;
         if let Some(entry) = self.sender_state.get_mut(&leaf_index) {
-            entry.handshake_secret = next_secret;
+            wipe::replace(&mut entry.handshake_secret, next_secret);
             entry.handshake_generation = cur_gen + 1;
         }
         Ok(res)
@@ -325,6 +328,7 @@ impl SecretTree {
         is_app: bool,
     ) -> Result<KeyNonceGeneration, ScheduleError> {
         if let Some(cached_secret) = skipped.remove(&(leaf_index, generation)) {
+            let cached_secret = zeroize::Zeroizing::new(cached_secret);
             let set = consumed.entry(leaf_index).or_default();
             if !set.insert(generation) {
                 return Err(ScheduleError::StaleGeneration {
@@ -337,7 +341,7 @@ impl SecretTree {
         }
 
         if !sender_state.contains_key(&leaf_index) {
-            let leaf_secret = get_leaf_secret(node_secrets, leaf_count, leaf_index)?;
+            let leaf_secret = zeroize::Zeroizing::new(get_leaf_secret(node_secrets, leaf_count, leaf_index)?);
             let hs = crypto::expand_with_label(&leaf_secret, "handshake", &[], crypto::HASH_LEN)?;
             let app = crypto::expand_with_label(&leaf_secret, "application", &[], crypto::HASH_LEN)?;
             sender_state.insert(
@@ -353,9 +357,9 @@ impl SecretTree {
 
         let st = sender_state.get(&leaf_index).unwrap().clone();
         let (cur_gen, cur_secret) = if is_app {
-            (st.application_generation, st.application_secret.clone())
+            (st.application_generation, zeroize::Zeroizing::new(st.application_secret.clone()))
         } else {
-            (st.handshake_generation, st.handshake_secret.clone())
+            (st.handshake_generation, zeroize::Zeroizing::new(st.handshake_secret.clone()))
         };
 
         if generation < cur_gen {
@@ -386,9 +390,9 @@ impl SecretTree {
         let mut g = cur_gen;
         while g < generation {
             if skipped.len() < MAX_SKIPPED_KEYS {
-                skipped.insert((leaf_index, g), secret.clone());
+                wipe::insert(skipped, (leaf_index, g), secret.to_vec());
             }
-            secret = crypto::derive_tree_secret(&secret, "secret", g, crypto::HASH_LEN)?;
+            secret = zeroize::Zeroizing::new(crypto::derive_tree_secret(&secret, "secret", g, crypto::HASH_LEN)?);
             g += 1;
         }
 
@@ -397,10 +401,10 @@ impl SecretTree {
             crypto::derive_tree_secret(&secret, "secret", generation, crypto::HASH_LEN)?;
         let entry = sender_state.get_mut(&leaf_index).unwrap();
         if is_app {
-            entry.application_secret = next_secret;
+            wipe::replace(&mut entry.application_secret, next_secret);
             entry.application_generation = generation + 1;
         } else {
-            entry.handshake_secret = next_secret;
+            wipe::replace(&mut entry.handshake_secret, next_secret);
             entry.handshake_generation = generation + 1;
         }
         Ok(res)
@@ -410,7 +414,8 @@ impl SecretTree {
         if let Some(st) = self.sender_state.get(&leaf_index) {
             return Ok(st.clone());
         }
-        let leaf_secret = get_leaf_secret(&mut self.node_secrets, self.leaf_count, leaf_index)?;
+        let leaf_secret =
+            zeroize::Zeroizing::new(get_leaf_secret(&mut self.node_secrets, self.leaf_count, leaf_index)?);
         let hs = crypto::expand_with_label(&leaf_secret, "handshake", &[], crypto::HASH_LEN)?;
         let app = crypto::expand_with_label(&leaf_secret, "application", &[], crypto::HASH_LEN)?;
         let st = SenderRatchetState {
@@ -464,18 +469,18 @@ fn get_leaf_secret(
         return Err(ScheduleError::MissingNodeSecret(leaf_index));
     };
 
-    let mut current = node_secrets.remove(&path[start]).unwrap();
+    let mut current = zeroize::Zeroizing::new(node_secrets.remove(&path[start]).unwrap());
     for k in start..path.len() - 1 {
         let node = path[k];
         let left_s = crypto::expand_with_label(&current, "tree", b"left", crypto::HASH_LEN)?;
         let right_s = crypto::expand_with_label(&current, "tree", b"right", crypto::HASH_LEN)?;
         if path[k + 1] == tree_math::left(node) {
-            node_secrets.insert(tree_math::right(node), right_s);
-            current = left_s;
+            wipe::insert(node_secrets, tree_math::right(node), right_s);
+            current = zeroize::Zeroizing::new(left_s);
         } else {
-            node_secrets.insert(tree_math::left(node), left_s);
-            current = right_s;
+            wipe::insert(node_secrets, tree_math::left(node), left_s);
+            current = zeroize::Zeroizing::new(right_s);
         }
     }
-    Ok(current)
+    Ok(std::mem::take(&mut *current))
 }

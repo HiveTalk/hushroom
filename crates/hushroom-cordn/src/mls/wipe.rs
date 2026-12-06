@@ -7,8 +7,13 @@
 //! left do not stay readable in freed memory. A copy made with `clone` is
 //! wiped when it drops in turn.
 //!
-//! What this does not reach: bytes a vector left behind when it grew, and
-//! copies inside the cipher implementations.
+//! A secret that is replaced, removed or cleared while its holder lives is
+//! wiped by [`replace`], [`insert`], [`retain`] and [`clear`], which stand in
+//! for the plain assignment and map calls.
+//!
+//! What this does not reach: bytes a vector left behind when it grew, values
+//! a function returns before the caller stores them, and copies inside the
+//! cipher implementations.
 
 use std::collections::BTreeMap;
 
@@ -32,12 +37,43 @@ impl Wipe for Option<Vec<u8>> {
     }
 }
 
-impl<K> Wipe for BTreeMap<K, Vec<u8>> {
+impl<K, V: Wipe> Wipe for BTreeMap<K, V> {
     fn wipe(&mut self) {
-        for bytes in self.values_mut() {
-            bytes.zeroize();
+        for secret in self.values_mut() {
+            secret.wipe();
         }
     }
+}
+
+/// Puts `new` in a secret's place, wiping what was there. A plain assignment
+/// frees the old bytes as they are.
+pub(crate) fn replace<V: Wipe>(slot: &mut V, new: V) {
+    slot.wipe();
+    *slot = new;
+}
+
+/// `map.insert`, wiping a secret the key already had.
+pub(crate) fn insert<K: Ord, V: Wipe>(map: &mut BTreeMap<K, V>, key: K, secret: V) {
+    if let Some(mut old) = map.insert(key, secret) {
+        old.wipe();
+    }
+}
+
+/// `map.retain`, wiping the secrets it lets go of.
+pub(crate) fn retain<K: Ord, V: Wipe>(map: &mut BTreeMap<K, V>, mut keep: impl FnMut(&K) -> bool) {
+    map.retain(|key, secret| {
+        let kept = keep(key);
+        if !kept {
+            secret.wipe();
+        }
+        kept
+    });
+}
+
+/// `map.clear`, wiping every secret first.
+pub(crate) fn clear<K, V: Wipe>(map: &mut BTreeMap<K, V>) {
+    map.wipe();
+    map.clear();
 }
 
 /// `wipe_on_drop!(Type { field, field })`: the named fields are wiped when a
@@ -99,14 +135,81 @@ mod tests {
         assert_eq!(held.public, [1; 4]);
     }
 
+    /// Counts how often it is wiped, where a test cannot look at memory
+    /// that has been freed.
+    #[derive(Clone, Default)]
+    struct Probe(std::rc::Rc<std::cell::Cell<u32>>);
+
+    impl Probe {
+        fn wipes(&self) -> u32 {
+            self.0.get()
+        }
+    }
+
+    impl Wipe for Probe {
+        fn wipe(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    struct Watched {
+        probe: Probe,
+    }
+    wipe_on_drop!(Watched { probe });
+
     #[test]
-    fn a_group_that_drops_leaves_none_of_its_secrets_where_they_were() {
+    fn dropping_a_value_wipes_it() {
+        let probe = Probe::default();
+        let watched = Watched {
+            probe: probe.clone(),
+        };
+        assert_eq!(probe.wipes(), 0);
+        drop(watched);
+        assert_eq!(probe.wipes(), 1);
+    }
+
+    #[test]
+    fn a_secret_that_is_replaced_or_let_go_is_wiped_first() {
+        let (old, new) = (Probe::default(), Probe::default());
+        let mut slot = old.clone();
+        replace(&mut slot, new.clone());
+        assert_eq!((old.wipes(), new.wipes()), (1, 0));
+
+        let probes: Vec<Probe> = (0..4).map(|_| Probe::default()).collect();
+        let mut map: BTreeMap<usize, Probe> = probes.iter().cloned().enumerate().collect();
+        let wipes = |probes: &[Probe]| probes.iter().map(Probe::wipes).collect::<Vec<_>>();
+
+        // A key that had a secret: the old one is wiped, the new one is not.
+        let newer = Probe::default();
+        insert(&mut map, 0, newer.clone());
+        assert_eq!(wipes(&probes), [1, 0, 0, 0]);
+        assert_eq!(newer.wipes(), 0);
+        // A key that had none.
+        insert(&mut map, 9, Probe::default());
+        assert_eq!(wipes(&probes), [1, 0, 0, 0]);
+
+        retain(&mut map, |&key| key != 1 && key != 9);
+        assert_eq!(wipes(&probes), [1, 1, 0, 0]);
+        assert_eq!(map.keys().copied().collect::<Vec<_>>(), [0, 2, 3]);
+
+        clear(&mut map);
+        assert_eq!(wipes(&probes), [1, 1, 1, 1]);
+        assert_eq!(newer.wipes(), 1);
+        assert!(map.is_empty());
+    }
+
+    #[test]
+    fn a_groups_wipe_reaches_its_keys_and_its_epoch_secrets() {
         use crate::mls::CordnGroup;
         let identity = "11".repeat(32);
         let mut group = CordnGroup::create("wipe-test", &identity, None).unwrap();
         let inner = &mut group.inner;
         assert!(!inner.signing_private_key.is_empty());
+        assert!(!inner.encryption_private_key.is_empty());
+        assert!(!inner.init_secret.is_empty());
         assert!(!inner.epoch_secrets.exporter_secret.is_empty());
+        assert!(!inner.epoch_secrets.encryption_secret.is_empty());
+        // What the drops of the group and of its epoch secrets run.
         inner.wipe();
         inner.epoch_secrets.wipe();
         assert!(inner.signing_private_key.is_empty());
