@@ -166,6 +166,17 @@ function returns before its caller stores it, copies the compiler makes when
 it moves a value, what the cipher implementations keep, or what the keychain
 call hands over before Hushroom wipes it.
 
+A group keeps what it needs to read messages of its five last epochs
+(`RETAIN_EPOCHS` in [`mls/group.rs`](../crates/hushroom-cordn/src/mls/group.rs)),
+so a message sent just before a commit still opens after it. That is a
+decision, taken on 2026-12-05, and it has two costs. Whoever gets a device's
+saved state can read back that far, where a group that kept nothing would give
+up only the current epoch. And the saved state grows by about a quarter of a
+kilobyte per member for each kept epoch, measured on groups that had just made
+six commits: 15 KB in all for 10 members, 240 KB for 200, 600 KB for 500. The
+size does not grow with time, but the whole state is sealed and written again
+each time it is saved.
+
 The layers depend downwards only: `nostr/` knows nothing of the layers above
 it, and neither the store nor the protocol modules name a server. Cordn
 defines no servers of its own; a deployment supplies them, and
