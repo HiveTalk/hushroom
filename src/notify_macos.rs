@@ -12,7 +12,13 @@
 //! - A notification has no sound, because Hushroom plays its own, and no
 //!   picture, because GPUI has no field for one.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    sync::{
+        LazyLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use gpui::{App, SystemNotification};
 use hushroom_core::chat::Alert;
@@ -23,8 +29,16 @@ use super::Style;
 /// own. No id holds it.
 const MARK: char = '\u{1f}';
 
-/// How many notifications this run has posted.
-static POSTED: AtomicU64 = AtomicU64::new(0);
+/// The number the next notification's tag ends with. It starts from the
+/// time this run began, in milliseconds, and not from nothing: a
+/// notification of an earlier run that is still listed has a tag too, and
+/// one posted with the same tag would take its place.
+static NEXT: LazyLock<AtomicU64> = LazyLock::new(|| {
+    let began = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64);
+    AtomicU64::new(began)
+});
 
 /// What macOS gives back when a notification is clicked. One posted with a
 /// tag already in use takes the earlier one's place, so each gets its own
@@ -41,7 +55,7 @@ pub fn room_of(tag: &str) -> &str {
 /// Posts a notification for `alert`.
 pub fn show(cx: &App, alert: &Alert, style: Style) {
     cx.show_system_notification(SystemNotification {
-        tag: tag(&alert.room, POSTED.fetch_add(1, Ordering::Relaxed)).into(),
+        tag: tag(&alert.room, NEXT.fetch_add(1, Ordering::Relaxed)).into(),
         title: alert.title.clone().into(),
         body: super::body(alert, style).into(),
         actions: Vec::new(),
@@ -50,7 +64,16 @@ pub fn show(cx: &App, alert: &Alert, style: Style) {
 
 #[cfg(test)]
 mod tests {
-    use super::{room_of, tag};
+    use std::sync::atomic::Ordering;
+
+    use super::{NEXT, room_of, tag};
+
+    #[test]
+    fn a_run_numbers_its_notifications_from_when_it_began() {
+        // After 2020 in milliseconds: far past any count of notifications,
+        // so two runs do not give the same numbers.
+        assert!(NEXT.load(Ordering::Relaxed) > 1_577_836_800_000);
+    }
 
     #[test]
     fn a_tag_gives_its_conversation_back() {
