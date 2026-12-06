@@ -1,7 +1,17 @@
 //! Opens web pages in the browser people chose.
 
 /// Opens `page` in the default browser, and logs why if it couldn't.
+///
+/// Only a web page is opened. What comes here is often somebody else's: a
+/// link in a message, the page a remote signer asks to have opened, a link
+/// Hushroom was started with. The system would hand any other kind of
+/// address to whatever program takes it, a local file included, so anything
+/// that is not `http` or `https` with a plain host is refused. The address is
+/// kept out of the log.
 pub(super) fn open(page: &str) {
+    if !hushroom_core::links::openable(page) {
+        return tracing::warn!("did not open a link that is not a plain web address");
+    }
     #[cfg(all(unix, not(target_os = "macos")))]
     match xdg_open(page) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

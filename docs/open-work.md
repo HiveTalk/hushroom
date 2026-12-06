@@ -258,6 +258,25 @@ How references and their media are fetched is in
   and now referred-to events load as a message is shown, from servers its
   sender chose. Each tells that server an address and a time. A setting to
   load on a click would cover them all.
+- **Only a plain web address is opened, since 2026-12-06.** Every click
+  that opens a page goes through `open` in `src/ui/browser.rs`: a link in a
+  message, a card, the page a remote signer asks for while signing in, a
+  link Hushroom was started with. It handed whatever it was given to the
+  system, which gives a `file:` address or another program's kind of link
+  to whatever takes it. The check for this was in the code Hushroom came
+  from (`links::openable`) and nothing called it. It is called there now.
+  A link it refuses does nothing and leaves a line in the log; the person
+  who clicked is not told why. That covers an address with a name before
+  the host (`https://name@host`) and one with an unseen character in it,
+  which are refused because they can read as another site.
+- **A file's name is the sender's, and is cleaned before it is shown,
+  since 2026-12-06** (`shown_file_name` in the Cordn crate's
+  `codec/imeta.rs`). It was offered as it came in the save box, and a
+  system's save box takes a path typed into its name field as a path, so a
+  name such as `..\..\run.bat` could have been saved somewhere other than
+  the folder the box showed. Now it is the last part of a path, without
+  characters that turn text round or that Windows refuses. Tested on names;
+  what each system's box did with the old names was not tried.
 - **A reference opens on njump.me.** That page is someone else's, and opening
   it tells them which event was opened. It is the same page the Git cards
   use; one constant each in `chat_markdown.rs` and `reference_cards.rs`.

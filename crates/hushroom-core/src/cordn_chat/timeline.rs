@@ -242,6 +242,8 @@ impl Cordn {
                         .unwrap_or("attachment")
                         .to_owned()
                 };
+                // The name is the sender's: see `shown_file_name`.
+                let name = hushroom_cordn::codec::imeta::shown_file_name(&name);
                 let dimensions = im.dimensions();
                 let cache_key = if !im.plaintext_hash_hex.is_empty() {
                     im.plaintext_hash_hex.clone()
@@ -434,7 +436,9 @@ impl Cordn {
                             }
                             let preview = looked.clone().flatten();
                             attachments.push(Attachment {
-                                name: shown.name(),
+                                name: hushroom_cordn::codec::imeta::shown_file_name(
+                                    &shown.name(),
+                                ),
                                 size: None,
                                 image: !shown.is_video(),
                                 // Where the event does not say, the picture

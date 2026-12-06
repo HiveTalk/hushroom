@@ -23,6 +23,69 @@ pub struct MediaReference {
     pub waveform: Option<Vec<f64>>,
 }
 
+/// A file's name as its sender gave it, made fit to show and to offer in a
+/// save box: the last part of a path, with nothing a file name cannot hold
+/// on some system and nothing that changes how it reads.
+///
+/// The name comes from another person. A save box given `..\..\x.bat` or a
+/// whole path as the name to start from would write there if the reader only
+/// pressed Save, and a name with a character that turns the text round can
+/// show `exe` as `png`. The name inside a sealed file's key is not this one:
+/// [`MediaReference::filename`] stays as it was sent.
+pub fn shown_file_name(name: &str) -> String {
+    /// Most file systems hold 255 bytes in a name; this leaves room.
+    const LONGEST: usize = 200;
+    /// An ending longer than this is not kept when a name is cut.
+    const LONGEST_ENDING: usize = 16;
+
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let mut clean = String::with_capacity(last.len());
+    for c in last.chars() {
+        if c.is_control() || turns_or_hides(c) {
+            continue;
+        }
+        clean.push(match c {
+            '<' | '>' | ':' | '"' | '|' | '?' | '*' => '_',
+            c => c,
+        });
+    }
+    // Windows drops dots and spaces from a name's end, so they go here too:
+    // what is shown is what would be written.
+    let clean = clean.trim().trim_end_matches(['.', ' ']);
+    if clean.chars().all(|c| c == '.') {
+        return "attachment".to_owned();
+    }
+    if clean.len() <= LONGEST {
+        return clean.to_owned();
+    }
+    let ending = clean
+        .rfind('.')
+        .map(|dot| &clean[dot..])
+        .filter(|ending| ending.len() <= LONGEST_ENDING)
+        .unwrap_or_default();
+    let mut end = LONGEST - ending.len();
+    while !clean.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{ending}", &clean[..end])
+}
+
+/// Characters that are not seen and change how a name reads: the ones that
+/// turn the direction of text, and the ones with no width.
+fn turns_or_hides(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00ad}'
+            | '\u{061c}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}'
+    )
+}
+
 impl MediaReference {
     pub fn is_supported_version(&self) -> bool {
         self.version == MEDIA_VERSION
@@ -233,4 +296,101 @@ fn parse_waveform(raw: &str) -> Option<Vec<f64>> {
 fn fixed3(v: f64) -> String {
     let scaled = (v * 1000.0).round() as u64;
     format!("{}.{:03}", scaled / 1000, scaled % 1000)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ordinary_name_is_shown_as_it_was_sent() {
+        for name in [
+            "holiday.jpg",
+            "notes (2).tar.gz",
+            "Año nuevo — 東京.png",
+            ".env",
+        ] {
+            assert_eq!(shown_file_name(name), name);
+        }
+    }
+
+    #[test]
+    fn a_path_is_cut_to_the_file_it_names() {
+        assert_eq!(
+            shown_file_name("../../.ssh/authorized_keys"),
+            "authorized_keys"
+        );
+        assert_eq!(shown_file_name(r"C:\Users\me\Startup\run.bat"), "run.bat");
+        assert_eq!(shown_file_name(r"..\..\run.bat"), "run.bat");
+        assert_eq!(shown_file_name("/etc/passwd"), "passwd");
+    }
+
+    #[test]
+    fn a_name_that_is_no_file_gets_a_plain_one() {
+        for name in ["", ".", "..", "a/", r"a\..", " . ", "\u{202e}", "\n"] {
+            assert_eq!(shown_file_name(name), "attachment", "{name:?}");
+        }
+    }
+
+    #[test]
+    fn what_turns_or_hides_text_is_taken_out() {
+        // Shown turned round, this would read `evilgnp.exe` as `evilexe.png`.
+        assert_eq!(shown_file_name("evil\u{202e}gnp.exe"), "evilgnp.exe");
+        assert_eq!(shown_file_name("a\u{200b}b\u{feff}.txt\r\n"), "ab.txt");
+        assert_eq!(shown_file_name("tab\there\0.txt"), "tabhere.txt");
+    }
+
+    #[test]
+    fn what_windows_refuses_or_drops_is_not_offered() {
+        assert_eq!(shown_file_name("a<b>c:d\"e|f?g*.txt"), "a_b_c_d_e_f_g_.txt");
+        assert_eq!(shown_file_name("picture.png. . "), "picture.png");
+    }
+
+    #[test]
+    fn a_long_name_is_cut_and_keeps_its_ending() {
+        let long = format!("{}.jpeg", "é".repeat(400));
+        let shown = shown_file_name(&long);
+        assert!(shown.len() <= 200, "{}", shown.len());
+        assert!(shown.ends_with(".jpeg") && shown.starts_with('é'));
+
+        // An ending too long to be one is cut with the rest.
+        let odd = format!("a.{}", "b".repeat(400));
+        assert_eq!(shown_file_name(&odd).len(), 200);
+    }
+
+    /// Whatever comes in, what goes out is a name a save box can start from.
+    #[test]
+    fn any_input_gives_one_plain_name() {
+        let pieces = [
+            "a", ".", "..", "/", "\\", ":", " ", "\u{202e}", "\0", "é", "*", ".exe", "\n",
+        ];
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        for _ in 0..20_000 {
+            let mut name = String::new();
+            for _ in 0..(state % 9) {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                name.push_str(pieces[(state >> 33) as usize % pieces.len()]);
+            }
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let shown = shown_file_name(&name);
+            assert!(
+                !shown.is_empty() && shown != "." && shown != "..",
+                "{name:?}"
+            );
+            assert!(
+                !shown.contains(['/', '\\', ':', '\0', '\n', '\u{202e}']),
+                "{name:?} gave {shown:?}"
+            );
+            assert!(!shown.ends_with(['.', ' ']) && !shown.starts_with(' '));
+            assert_eq!(
+                shown_file_name(&shown),
+                shown,
+                "cleaning twice changes nothing"
+            );
+        }
+    }
 }
