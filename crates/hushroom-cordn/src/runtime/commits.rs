@@ -123,7 +123,7 @@ impl AccountRuntime {
                 gid: gid.to_string(),
                 sealed_b64: staged.sealed.clone(),
                 pre_epoch: record.epoch,
-                pre_state: record.state_bytes.clone(),
+                pre_state: record.state_bytes.to_vec(),
                 post_state: post_state.clone(),
                 status: commit_status::PENDING.into(),
                 landed_cursor: None,
@@ -146,7 +146,7 @@ impl AccountRuntime {
             store.save_group(&GroupRecord {
                 epoch: group.epoch(),
                 metadata: group.metadata(),
-                state_bytes: post_state,
+                state_bytes: post_state.into(),
                 member_count: group.members().len(),
                 other_member: group.other_member(own_pk),
                 ..record.clone()
@@ -327,7 +327,7 @@ impl AccountRuntime {
             record.metadata = before.metadata();
             record.member_count = before.members().len();
             record.other_member = before.other_member(own_pk);
-            record.state_bytes = commit.pre_state.clone();
+            record.state_bytes = commit.pre_state.clone().into();
             store.save_group(&record)?;
             commit.status = commit_status::WITHDRAWN.into();
             store.save_pending_commit(&commit)?;

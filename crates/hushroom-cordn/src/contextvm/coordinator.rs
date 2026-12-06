@@ -389,7 +389,8 @@ mod tests {
 
         let own_kp = crate::mls::generate_cordn_key_package(alice_keys.public_key_hex(), false)
             .unwrap()
-            .kp_bytes;
+            .kp_bytes
+            .clone();
         let pub_out = api.kp_publish("ref-1", &B64.encode(&own_kp)).await.unwrap();
         assert_eq!(pub_out.kp_ref, "ref-1");
 
@@ -442,7 +443,8 @@ mod tests {
         // credential says it is Alice's.
         let as_alice = crate::mls::generate_cordn_key_package(alice.public_key_hex(), false)
             .unwrap()
-            .kp_bytes;
+            .kp_bytes
+            .clone();
         api.kp_publish("ref-alice", &B64.encode(&as_alice)).await.unwrap();
         let taken = api.kp_take(mallory.public_key_hex()).await.unwrap();
         let pkg = taken.key_package.unwrap();

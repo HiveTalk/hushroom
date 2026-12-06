@@ -86,7 +86,8 @@ pub struct GroupRecord {
     pub join_epoch: u64,
     pub status: String,
     pub metadata: Option<GroupMetadata>,
-    pub state_bytes: Vec<u8>,
+    /// The group's whole MLS state, secrets included: wiped when dropped.
+    pub state_bytes: zeroize::Zeroizing<Vec<u8>>,
     pub created_at: i64,
     pub unread_count: u32,
     pub mention_count: u32,
@@ -122,6 +123,8 @@ pub struct KeyPackageRecord {
     pub consumed: bool,
     pub created_at: i64,
 }
+
+crate::mls::wipe::wipe_on_drop!(KeyPackageRecord { priv_bytes });
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WelcomeRecord {
@@ -182,6 +185,8 @@ pub struct PendingCommitRecord {
     pub followup: Vec<u8>,
     pub created_at: i64,
 }
+
+crate::mls::wipe::wipe_on_drop!(PendingCommitRecord { pre_state, post_state });
 
 /// What is known of a commit's fate.
 pub mod commit_status {
@@ -822,7 +827,7 @@ impl CordnStore {
                 behind_cursor,
                 branch,
             )) => {
-                let state_bytes = self.open_blob(&state_enc)?;
+                let state_bytes = self.open_blob(&state_enc)?.into();
                 Ok(Some(GroupRecord {
                     gid,
                     coordinator_pubkey,
@@ -1907,7 +1912,7 @@ impl CordnStore {
                 join_epoch: g.join_epoch.parse().unwrap_or(group.epoch()),
                 status: g.status.clone().unwrap_or_else(|| "active".into()),
                 metadata: meta,
-                state_bytes: snap,
+                state_bytes: snap.into(),
                 created_at: g.created_at,
                 unread_count: 0,
                 mention_count: 0,
@@ -2227,7 +2232,7 @@ mod tests {
                     join_epoch: group.epoch(),
                     status: "active".into(),
                     metadata: None,
-                    state_bytes: group.snapshot().unwrap(),
+                    state_bytes: group.snapshot().unwrap().into(),
                     created_at: 1_700_000_000_000,
                     unread_count: 3,
                     mention_count: 1,

@@ -95,6 +95,15 @@ pub struct RetainedEpochReceiverData {
     pub node_secrets: BTreeMap<usize, Vec<u8>>,
 }
 
+crate::mls::wipe::wipe_on_drop!(RetainedEpochReceiverData {
+    sender_data_secret,
+    encryption_secret,
+    exporter_secret,
+    resumption_psk,
+    skipped_application_secrets,
+    node_secrets,
+});
+
 #[derive(Clone, Debug)]
 pub struct MlsGroupState {
     pub group_context: GroupContext,
@@ -115,6 +124,17 @@ pub struct MlsGroupState {
     pub retained_epochs: Vec<RetainedEpochReceiverData>,
 }
 
+crate::mls::wipe::wipe_on_drop!(MlsGroupState {
+    init_secret,
+    signing_private_key,
+    encryption_private_key,
+    encryption_secret,
+    path_private_keys,
+    node_secrets,
+    skipped_application_secrets,
+    skipped_handshake_secrets,
+});
+
 #[derive(Clone, Debug)]
 pub struct CommitResult {
     pub commit_bytes: Vec<u8>,
@@ -124,6 +144,8 @@ pub struct CommitResult {
     pub pre_commit_exporter_secret: Vec<u8>,
     pub new_epoch: u64,
 }
+
+crate::mls::wipe::wipe_on_drop!(CommitResult { pre_commit_exporter_secret });
 
 #[derive(Clone, Debug)]
 pub struct DecryptedMessage {
@@ -158,6 +180,13 @@ pub struct MlsGroup {
     pub known_extension_types: HashSet<u16>,
     pub enforce_lifetimes: bool,
 }
+
+crate::mls::wipe::wipe_on_drop!(MlsGroup {
+    init_secret,
+    signing_private_key,
+    encryption_private_key,
+    path_private_keys,
+});
 
 impl MlsGroup {
     pub fn group_id(&self) -> &[u8] {
@@ -218,11 +247,11 @@ impl MlsGroup {
         capabilities: Capabilities,
         known_extension_types: HashSet<u16>,
     ) -> Result<Self, GroupError> {
-        let sig_kp = crypto::ed25519_generate();
-        let enc_kp = crypto::x25519_generate();
+        let mut sig_kp = crypto::ed25519_generate();
+        let mut enc_kp = crypto::x25519_generate();
         let leaf_node = build_leaf_node(
-            enc_kp.public_key,
-            sig_kp.public_key,
+            std::mem::take(&mut enc_kp.public_key),
+            std::mem::take(&mut sig_kp.public_key),
             identity,
             LeafNodeSource::KeyPackage,
             &sig_kp.private_key,
@@ -262,8 +291,8 @@ impl MlsGroup {
             epoch_secrets,
             secret_tree,
             init_secret,
-            signing_private_key: sig_kp.private_key,
-            encryption_private_key: enc_kp.private_key,
+            signing_private_key: std::mem::take(&mut sig_kp.private_key),
+            encryption_private_key: std::mem::take(&mut enc_kp.private_key),
             interim_transcript_hash: Vec::new(),
             path_private_keys: BTreeMap::new(),
             pending_proposals: Vec::new(),
@@ -280,13 +309,13 @@ impl MlsGroup {
         key_package_extensions: Vec<Extension>,
         lifetime: Option<Lifetime>,
     ) -> Result<KeyPackageBundle, GroupError> {
-        let init_kp = crypto::x25519_generate();
-        let enc_kp = crypto::x25519_generate();
-        let sig_kp = crypto::ed25519_generate();
+        let mut init_kp = crypto::x25519_generate();
+        let mut enc_kp = crypto::x25519_generate();
+        let mut sig_kp = crypto::ed25519_generate();
 
         let leaf_node = build_leaf_node(
-            enc_kp.public_key,
-            sig_kp.public_key,
+            std::mem::take(&mut enc_kp.public_key),
+            std::mem::take(&mut sig_kp.public_key),
             identity,
             LeafNodeSource::KeyPackage,
             &sig_kp.private_key,
@@ -300,7 +329,7 @@ impl MlsGroup {
         let mut kp = MlsKeyPackage {
             version: MLS_VERSION_10,
             cipher_suite: CIPHERSUITE_ID,
-            init_key: init_kp.public_key,
+            init_key: std::mem::take(&mut init_kp.public_key),
             leaf_node,
             extensions: key_package_extensions,
             signature: Vec::new(),
@@ -308,9 +337,9 @@ impl MlsGroup {
         kp.signature = crypto::sign_with_label(&sig_kp.private_key, "KeyPackageTBS", &kp.encode_tbs())?;
         Ok(KeyPackageBundle {
             key_package: kp,
-            init_private_key: init_kp.private_key,
-            encryption_private_key: enc_kp.private_key,
-            signature_private_key: sig_kp.private_key,
+            init_private_key: std::mem::take(&mut init_kp.private_key),
+            encryption_private_key: std::mem::take(&mut enc_kp.private_key),
+            signature_private_key: std::mem::take(&mut sig_kp.private_key),
         })
     }
 
@@ -337,22 +366,32 @@ impl MlsGroup {
             .find(|s| s.new_member == my_ref.as_slice())
             .ok_or_else(|| GroupError::Invalid("Welcome has no secrets for our KeyPackage".into()))?;
 
-        let gs_bytes = crypto::decrypt_with_label(
+        let gs_bytes = zeroize::Zeroizing::new(crypto::decrypt_with_label(
             &bundle.init_private_key,
             "Welcome",
             &welcome.encrypted_group_info,
             &my_secrets.encrypted_group_secrets.kem_output,
             &my_secrets.encrypted_group_secrets.ciphertext,
-        )?;
+        )?);
         let mut gsr = TlsReader::new(&gs_bytes);
-        let group_secrets = GroupSecrets::decode_tls(&mut gsr)?;
+        let mut group_secrets = GroupSecrets::decode_tls(&mut gsr)?;
 
         let psk_secret = [0u8; crypto::HASH_LEN];
-        let member_secret = crypto::hkdf_extract(&group_secrets.joiner_secret, &psk_secret);
+        let member_secret =
+            zeroize::Zeroizing::new(crypto::hkdf_extract(&group_secrets.joiner_secret, &psk_secret));
         let welcome_secret = crypto::derive_secret(&member_secret, "welcome")?;
-        let welcome_key = crypto::expand_with_label(&welcome_secret, "key", &[], crypto::AEAD_KEY_LEN)?;
-        let welcome_nonce =
-            crypto::expand_with_label(&welcome_secret, "nonce", &[], crypto::AEAD_NONCE_LEN)?;
+        let welcome_key = zeroize::Zeroizing::new(crypto::expand_with_label(
+            &welcome_secret,
+            "key",
+            &[],
+            crypto::AEAD_KEY_LEN,
+        )?);
+        let welcome_nonce = zeroize::Zeroizing::new(crypto::expand_with_label(
+            &welcome_secret,
+            "nonce",
+            &[],
+            crypto::AEAD_NONCE_LEN,
+        )?);
 
         let group_info_bytes =
             crypto::aead_decrypt(&welcome_key, &welcome_nonce, &[], &welcome.encrypted_group_info)?;
@@ -412,7 +451,7 @@ impl MlsGroup {
 
         let epoch_secrets = schedule::epoch_secrets_from_member_secret(
             &group_context.to_tls_bytes(),
-            group_secrets.joiner_secret,
+            std::mem::take(&mut group_secrets.joiner_secret),
             welcome_secret,
             &member_secret,
         )?;
@@ -452,7 +491,7 @@ impl MlsGroup {
             enforce_lifetimes: true,
         };
 
-        if let Some(path_secret) = group_secrets.path_secret {
+        if let Some(path_secret) = group_secrets.path_secret.take() {
             let steps = treekem::joiner_secrets(
                 &joined.tree,
                 group_info.signer as usize,
@@ -465,31 +504,31 @@ impl MlsGroup {
     }
 
     pub fn restore(
-        state: MlsGroupState,
+        mut state: MlsGroupState,
         known_extension_types: HashSet<u16>,
     ) -> Result<Self, GroupError> {
         let tree = RatchetTree::decode_tls(&mut TlsReader::new(&state.tree_bytes))?;
         let mut secret_tree = SecretTree::new(&state.encryption_secret, tree.leaf_count);
         secret_tree.import_state(
-            state.node_secrets,
-            state.sender_ratchet_states,
-            state.skipped_application_secrets,
-            state.skipped_handshake_secrets,
+            std::mem::take(&mut state.node_secrets),
+            std::mem::take(&mut state.sender_ratchet_states),
+            std::mem::take(&mut state.skipped_application_secrets),
+            std::mem::take(&mut state.skipped_handshake_secrets),
         );
         Ok(Self {
-            group_context: state.group_context,
+            group_context: state.group_context.clone(),
             tree,
             my_leaf_index: state.my_leaf_index,
-            epoch_secrets: state.epoch_secrets,
+            epoch_secrets: state.epoch_secrets.clone(),
             secret_tree,
-            init_secret: state.init_secret,
-            signing_private_key: state.signing_private_key,
-            encryption_private_key: state.encryption_private_key,
-            interim_transcript_hash: state.interim_transcript_hash,
-            path_private_keys: state.path_private_keys,
-            pending_proposals: state.pending_proposals,
+            init_secret: std::mem::take(&mut state.init_secret),
+            signing_private_key: std::mem::take(&mut state.signing_private_key),
+            encryption_private_key: std::mem::take(&mut state.encryption_private_key),
+            interim_transcript_hash: std::mem::take(&mut state.interim_transcript_hash),
+            path_private_keys: std::mem::take(&mut state.path_private_keys),
+            pending_proposals: std::mem::take(&mut state.pending_proposals),
             sent_keys: BTreeMap::new(),
-            retained_epochs: state.retained_epochs,
+            retained_epochs: std::mem::take(&mut state.retained_epochs),
             known_extension_types,
             enforce_lifetimes: true,
         })
@@ -680,7 +719,7 @@ impl MlsGroup {
 
         let mut path_secrets: Option<PathSecrets> = None;
         let update_path = if needs_path {
-            let new_enc_kp = crypto::x25519_generate();
+            let mut new_enc_kp = crypto::x25519_generate();
             let prev_leaf = self.tree.get_leaf(my_leaf).cloned();
             let sig_pub = crypto::ed25519_public_from_private(&self.signing_private_key)?;
             let signing_key = self.signing_private_key.clone();
@@ -727,7 +766,7 @@ impl MlsGroup {
                     path_ctx.to_tls_bytes()
                 },
             )?;
-            self.encryption_private_key = new_enc_kp.private_key;
+            self.encryption_private_key = std::mem::take(&mut new_enc_kp.private_key);
             // The whole direct path is new, so no older key on it holds.
             self.path_private_keys.clear();
             for step in &sealed.secrets.steps {
@@ -746,10 +785,10 @@ impl MlsGroup {
         };
         let commit_bytes = commit.to_tls_bytes();
 
-        let commit_secret = match &path_secrets {
+        let commit_secret = zeroize::Zeroizing::new(match &path_secrets {
             Some(secrets) => secrets.commit_secret.clone(),
             None => vec![0u8; crypto::HASH_LEN],
-        };
+        });
 
         let new_tree_hash = self.tree.tree_hash().to_vec();
         let old_epoch = self.group_context.epoch;
@@ -859,18 +898,18 @@ impl MlsGroup {
         gi.signature =
             crypto::sign_with_label(&self.signing_private_key, "GroupInfoTBS", &gi.encode_tbs())?;
 
-        let welcome_key = crypto::expand_with_label(
+        let welcome_key = zeroize::Zeroizing::new(crypto::expand_with_label(
             &self.epoch_secrets.welcome_secret,
             "key",
             &[],
             crypto::AEAD_KEY_LEN,
-        )?;
-        let welcome_nonce = crypto::expand_with_label(
+        )?);
+        let welcome_nonce = zeroize::Zeroizing::new(crypto::expand_with_label(
             &self.epoch_secrets.welcome_secret,
             "nonce",
             &[],
             crypto::AEAD_NONCE_LEN,
-        )?;
+        )?);
         let encrypted_group_info =
             crypto::aead_encrypt(&welcome_key, &welcome_nonce, &[], &gi.to_tls_bytes())?;
 
@@ -1541,7 +1580,7 @@ impl MlsGroup {
             });
         }
 
-        let mut commit_secret = vec![0u8; crypto::HASH_LEN];
+        let mut commit_secret = zeroize::Zeroizing::new(vec![0u8; crypto::HASH_LEN]);
         if let Some(up) = &commit.update_path {
             if !up.leaf_node.verify_signature(Some(&self.group_context.group_id), Some(sender_leaf))
             {
@@ -1562,7 +1601,7 @@ impl MlsGroup {
             let mut path_ctx = self.group_context.clone();
             path_ctx.epoch += 1;
             path_ctx.tree_hash = self.tree.tree_hash().to_vec();
-            let opened = treekem::open_update_path(
+            let mut opened = treekem::open_update_path(
                 &self.tree,
                 sender_leaf as usize,
                 self.my_leaf_index as usize,
@@ -1573,7 +1612,7 @@ impl MlsGroup {
                 &self.path_private_keys,
             )?;
             self.keep_path_keys(sender_leaf as usize, &opened.steps);
-            commit_secret = opened.commit_secret;
+            *commit_secret = std::mem::take(&mut opened.commit_secret);
         }
 
         let conf_hash_input = build_confirmed_transcript_hash_input(
@@ -1880,7 +1919,7 @@ fn open_private_message(
         }
     };
 
-    let mut guarded_nonce = kng.nonce;
+    let mut guarded_nonce = kng.nonce.clone();
     for i in 0..REUSE_GUARD_LEN {
         guarded_nonce[i] ^= reuse_guard[i];
     }

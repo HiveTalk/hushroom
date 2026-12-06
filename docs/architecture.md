@@ -118,6 +118,14 @@ opens the file. What follows from that:
   Service give an item to any of the user's programs, and macOS asks first.
 - Settings, Advanced, shows under the data folder which of the two holds.
 
+In memory, the types that hold MLS secrets (the epoch's secrets, the secret
+tree, path secrets, private keys, a key package's private part, a group's
+serialized state) overwrite them with zeros when they drop:
+[`mls/wipe.rs`](../crates/hushroom-cordn/src/mls/wipe.rs) names the fields per
+type. That covers what a group keeps while it is in use and what an epoch
+change or a left group lets go of. It does not reach bytes a growing buffer
+left behind, or copies inside the cipher implementations.
+
 The layers depend downwards only: `nostr/` knows nothing of the layers above
 it, and neither the store nor the protocol modules name a server. Cordn
 defines no servers of its own; a deployment supplies them, and

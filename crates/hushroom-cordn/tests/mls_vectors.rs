@@ -205,7 +205,7 @@ fn vector_key_schedule() {
             if let Ok(lbl) = std::str::from_utf8(&unhex(&exp["label"])) {
                 assert_eq!(out.unwrap(), unhex(&exp["secret"]), "exporter label {lbl}");
             }
-            init_secret = derived.init_secret;
+            init_secret = derived.init_secret.clone();
         }
     }
 }
@@ -405,7 +405,7 @@ fn vector_passive_client_welcome() {
             key_package: kp,
             init_private_key: unhex(&v["init_priv"]),
             encryption_private_key: unhex(&v["encryption_priv"]),
-            signature_private_key: sig_kp.private_key,
+            signature_private_key: sig_kp.private_key.clone(),
         };
         let ext_tree = v.get("ratchet_tree").and_then(Value::as_str).map(|s| {
             let raw = hex::decode(s).unwrap();
@@ -436,7 +436,7 @@ fn bundle_of(v: &Value) -> KeyPackageBundle {
         key_package: kp,
         init_private_key: unhex(&v["init_priv"]),
         encryption_private_key: unhex(&v["encryption_priv"]),
-        signature_private_key: crypto::ed25519_keypair_from_seed(&sig_seed).private_key,
+        signature_private_key: crypto::ed25519_keypair_from_seed(&sig_seed).private_key.clone(),
     }
 }
 
@@ -574,7 +574,7 @@ fn vector_treekem() {
                         crypto::derive_secret(&unhex(&held["path_secret"]), "node").unwrap();
                     let pair = crypto::hpke_derive_key_pair(&node_secret).unwrap();
                     assert_eq!(pair.public_key, parent_key(&tree, node), "case {i} node {node}");
-                    path_keys.insert(node, pair.private_key);
+                    path_keys.insert(node, pair.private_key.clone());
                 }
                 TreeMember {
                     index,
@@ -633,7 +633,7 @@ fn vector_treekem() {
                 &HashSet::new(),
                 |parent_hash| {
                     let mut leaf = LeafNode {
-                        encryption_key: crypto::x25519_generate().public_key,
+                        encryption_key: crypto::x25519_generate().public_key.clone(),
                         leaf_node_source: LeafNodeSource::Commit,
                         lifetime: None,
                         parent_hash: Some(parent_hash),
@@ -708,7 +708,7 @@ fn a_gap_in_the_path_costs_no_derivation_step() {
         &HashSet::new(),
         |parent_hash| {
             let mut leaf = LeafNode {
-                encryption_key: crypto::x25519_generate().public_key,
+                encryption_key: crypto::x25519_generate().public_key.clone(),
                 leaf_node_source: LeafNodeSource::Commit,
                 lifetime: None,
                 parent_hash: Some(parent_hash),
@@ -748,7 +748,7 @@ fn a_gap_in_the_path_costs_no_derivation_step() {
             let node_secret = crypto::derive_secret(&unhex(&held["path_secret"]), "node").unwrap();
             path_keys.insert(
                 held["node"].as_u64().unwrap() as usize,
-                crypto::hpke_derive_key_pair(&node_secret).unwrap().private_key,
+                crypto::hpke_derive_key_pair(&node_secret).unwrap().private_key.clone(),
             );
         }
         let opened = treekem::open_update_path(
@@ -783,7 +783,7 @@ fn receiver_of(v: &Value) -> MlsGroup {
     .unwrap();
     let mut sender = g.tree.get_leaf(0).unwrap().clone();
     sender.signature_key = unhex(&v["signature_pub"]);
-    sender.encryption_key = crypto::x25519_generate().public_key;
+    sender.encryption_key = crypto::x25519_generate().public_key.clone();
     g.tree.add_leaf(sender).unwrap();
     g.group_context.epoch = v["epoch"].as_u64().unwrap();
     g.group_context.tree_hash = unhex(&v["tree_hash"]);

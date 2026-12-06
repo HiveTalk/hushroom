@@ -413,7 +413,7 @@ impl AccountRuntime {
         let snap = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
         record.epoch = group.epoch();
         record.metadata = group.metadata();
-        record.state_bytes = snap;
+        record.state_bytes = snap.into();
         record.member_count = group.members().len();
         record.other_member = group.other_member(&own_pk);
         record.unread_count = record.unread_count.saturating_add(new_unread);

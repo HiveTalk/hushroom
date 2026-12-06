@@ -83,6 +83,12 @@ pub struct KeyPackageBundle {
     pub signature_private_key: Vec<u8>,
 }
 
+crate::mls::wipe::wipe_on_drop!(KeyPackageBundle {
+    init_private_key,
+    encryption_private_key,
+    signature_private_key,
+});
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
 pub enum ProposalType {
@@ -481,6 +487,8 @@ pub struct GroupSecrets {
     pub path_secret: Option<Vec<u8>>,
     pub psks: Vec<PreSharedKeyId>,
 }
+
+crate::mls::wipe::wipe_on_drop!(GroupSecrets { joiner_secret, path_secret });
 
 impl TlsEncode for GroupSecrets {
     fn encode_tls(&self, w: &mut TlsWriter) {

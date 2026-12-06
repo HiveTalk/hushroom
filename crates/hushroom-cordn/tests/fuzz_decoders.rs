@@ -173,15 +173,15 @@ fn room() -> Room {
     )
     .unwrap();
     let add = admin.commit_add_members(&[&member.kp_bytes]).unwrap();
-    let welcome = add.welcome_bytes.unwrap();
+    let welcome = add.welcome_bytes.clone().unwrap();
     let joined = CordnGroup::join_from_welcome(&welcome, &member.kp_bytes, &member.bundle_bytes).unwrap();
     Room {
         admin,
         member: joined,
         welcome,
-        member_key_package: member.kp_bytes,
-        member_bundle: member.bundle_bytes,
-        newcomer_key_package: newcomer.kp_bytes,
+        member_key_package: member.kp_bytes.clone(),
+        member_bundle: member.bundle_bytes.clone(),
+        newcomer_key_package: newcomer.kp_bytes.clone(),
     }
 }
 
@@ -215,18 +215,20 @@ fn a_damaged_message_is_refused_and_the_real_one_still_read() {
     let real: Vec<Vec<u8>> = vec![
         room.admin.clone().encrypt_application(b"hello from the admin", b"").unwrap(),
         room.admin.clone().encrypt_application(&[0x5a; 900], b"aad").unwrap(),
-        room.admin.clone().commit_self_update().unwrap().framed_commit_bytes,
-        room.admin.clone().commit_metadata(&renamed).unwrap().framed_commit_bytes,
+        room.admin.clone().commit_self_update().unwrap().framed_commit_bytes.clone(),
+        room.admin.clone().commit_metadata(&renamed).unwrap().framed_commit_bytes.clone(),
         room.admin
             .clone()
             .commit_add_members(&[&room.newcomer_key_package])
             .unwrap()
-            .framed_commit_bytes,
+            .framed_commit_bytes
+            .clone(),
         room.admin
             .clone()
             .commit_remove_member(room.member.own_leaf_index())
             .unwrap()
-            .framed_commit_bytes,
+            .framed_commit_bytes
+            .clone(),
     ];
     for (i, message) in real.iter().enumerate() {
         let outcome = room.member.clone().process_with_admin_policy(message);
@@ -317,7 +319,7 @@ fn damaged_saved_state_is_refused_or_usable() {
         inputs.push(base64_fixture(name));
     }
     let message = room.admin.clone().encrypt_application(b"hello", b"").unwrap();
-    let commit = room.admin.clone().commit_self_update().unwrap().framed_commit_bytes;
+    let commit = room.admin.clone().commit_self_update().unwrap().framed_commit_bytes.clone();
     mutate::fuzz("saved state", &inputs, 6_000, |bytes, _| {
         let _ = decode_state_envelope(bytes);
         let _ = import_ts_mls_client_state(bytes, &Default::default());

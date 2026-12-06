@@ -190,6 +190,8 @@ pub struct Ed25519KeyPair {
     pub public_key: Vec<u8>,
 }
 
+crate::mls::wipe::wipe_on_drop!(Ed25519KeyPair { private_key });
+
 pub fn ed25519_seed_from_any(priv_bytes: &[u8]) -> Result<[u8; 32], MlsCryptoError> {
     match priv_bytes.len() {
         32 => Ok(priv_bytes.try_into().unwrap()),
@@ -228,7 +230,7 @@ pub fn ed25519_generate() -> Ed25519KeyPair {
 
 pub fn ed25519_public_from_private(priv_bytes: &[u8]) -> Result<Vec<u8>, MlsCryptoError> {
     let seed = ed25519_seed_from_any(priv_bytes)?;
-    Ok(ed25519_keypair_from_seed(&seed).public_key)
+    Ok(ed25519_keypair_from_seed(&seed).public_key.clone())
 }
 
 pub fn ed25519_pkcs8(priv_bytes: &[u8]) -> Result<Vec<u8>, MlsCryptoError> {
@@ -295,6 +297,8 @@ pub struct X25519KeyPair {
     pub private_key: Vec<u8>,
     pub public_key: Vec<u8>,
 }
+
+crate::mls::wipe::wipe_on_drop!(X25519KeyPair { private_key });
 
 pub fn x25519_generate() -> X25519KeyPair {
     let mut sk = [0u8; 32];
@@ -401,7 +405,7 @@ fn hpke_key_schedule_full(
     ks_context.extend_from_slice(&psk_id_hash);
     ks_context.extend_from_slice(&info_hash);
 
-    let secret = hpke_labeled_extract(HPKE_SUITE_ID, shared_secret, b"secret", &[]);
+    let secret = zeroize::Zeroizing::new(hpke_labeled_extract(HPKE_SUITE_ID, shared_secret, b"secret", &[]));
     let key = hpke_labeled_expand(HPKE_SUITE_ID, &secret, b"key", &ks_context, AEAD_KEY_LEN)?;
     let base_nonce =
         hpke_labeled_expand(HPKE_SUITE_ID, &secret, b"base_nonce", &ks_context, AEAD_NONCE_LEN)?;

@@ -465,7 +465,7 @@ impl AccountRuntime {
         {
             let store = self.store.lock().unwrap();
             store.save_group(&GroupRecord {
-                state_bytes: snap,
+                state_bytes: snap.into(),
                 epoch: group.epoch(),
                 member_count: group.members().len(),
                 other_member: group.other_member(&own_pk),

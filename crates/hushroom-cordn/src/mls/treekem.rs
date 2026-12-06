@@ -23,6 +23,8 @@ pub struct PathStep {
     pub public_key: Vec<u8>,
 }
 
+crate::mls::wipe::wipe_on_drop!(PathStep { path_secret, private_key });
+
 /// The secrets a path gives: one step per node, and the commit secret that
 /// follows the last of them.
 #[derive(Clone, Debug)]
@@ -30,6 +32,8 @@ pub struct PathSecrets {
     pub steps: Vec<PathStep>,
     pub commit_secret: Vec<u8>,
 }
+
+crate::mls::wipe::wipe_on_drop!(PathSecrets { commit_secret });
 
 /// A committer's new path as it goes on the wire, with the secrets behind it.
 #[derive(Clone, Debug)]
@@ -43,13 +47,13 @@ fn walk(nodes: &[usize], first: &[u8]) -> Result<PathSecrets, MlsCryptoError> {
     let mut secret = first.to_vec();
     for &node in nodes {
         let node_secret = crypto::derive_secret(&secret, "node")?;
-        let pair = crypto::hpke_derive_key_pair(&node_secret)?;
+        let mut pair = crypto::hpke_derive_key_pair(&node_secret)?;
         let next = crypto::derive_secret(&secret, "path")?;
         steps.push(PathStep {
             node,
             path_secret: secret,
-            private_key: pair.private_key,
-            public_key: pair.public_key,
+            private_key: std::mem::take(&mut pair.private_key),
+            public_key: std::mem::take(&mut pair.public_key),
         });
         secret = next;
     }
@@ -284,9 +288,9 @@ pub fn open_update_path(
             break;
         }
     }
-    let recovered = recovered.ok_or_else(|| {
+    let recovered = zeroize::Zeroizing::new(recovered.ok_or_else(|| {
         GroupError::Undecryptable("could not decrypt any UpdatePathNode path_secret".into())
-    })?;
+    })?);
 
     let secrets = walk(&filtered[at..], &recovered)?;
     for (step, published) in secrets.steps.iter().zip(&nodes[at..]) {
@@ -312,7 +316,7 @@ pub fn joiner_secrets(
     let (at, filtered, _) = common_step(tree, signer_leaf, my_leaf).ok_or_else(|| {
         GroupError::Invalid("Welcome path secret has no node in the signer's path".into())
     })?;
-    let secrets = walk(&filtered[at..], path_secret)?;
+    let mut secrets = walk(&filtered[at..], path_secret)?;
     for step in &secrets.steps {
         let shown = match tree.get_node(step.node) {
             Some(TreeNode::Parent(parent)) => parent.encryption_key.as_slice(),
@@ -325,7 +329,7 @@ pub fn joiner_secrets(
             )));
         }
     }
-    Ok(secrets.steps)
+    Ok(std::mem::take(&mut secrets.steps))
 }
 
 /// Seals each path secret to the resolution of the copath node beside it,

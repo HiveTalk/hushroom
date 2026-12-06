@@ -268,7 +268,7 @@ impl AccountRuntime {
         last_resort: bool,
     ) -> Result<KeyPackageRecord, RuntimeError> {
         let pk = coordinator_pubkey.to_ascii_lowercase();
-        let gen_kp = generate_cordn_key_package(&self.signer.pubkey_hex(), last_resort)
+        let mut gen_kp = generate_cordn_key_package(&self.signer.pubkey_hex(), last_resort)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let kp_64 = B64.encode(&gen_kp.kp_bytes);
         let api = self.session(&pk).await?;
@@ -279,10 +279,10 @@ impl AccountRuntime {
         }
         self.record_coordinator_result(&pk, Ok(()));
         let rec = KeyPackageRecord {
-            kp_ref: gen_kp.kp_ref_hex,
+            kp_ref: std::mem::take(&mut gen_kp.kp_ref_hex),
             coordinator_pubkey: pk,
-            kp_bytes: gen_kp.kp_bytes,
-            priv_bytes: gen_kp.bundle_bytes,
+            kp_bytes: std::mem::take(&mut gen_kp.kp_bytes),
+            priv_bytes: std::mem::take(&mut gen_kp.bundle_bytes),
             is_last_resort: gen_kp.is_last_resort,
             consumed: false,
             created_at: now_unix_millis(),

@@ -62,7 +62,7 @@ impl AccountRuntime {
             join_epoch: group.epoch(),
             status: "active".into(),
             metadata: Some(meta),
-            state_bytes: snap,
+            state_bytes: snap.into(),
             created_at: now,
             unread_count: 0,
             mention_count: 0,

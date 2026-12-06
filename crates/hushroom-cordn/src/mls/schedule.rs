@@ -80,6 +80,21 @@ pub struct EpochSecrets {
     pub init_secret: Vec<u8>,
 }
 
+crate::mls::wipe::wipe_on_drop!(EpochSecrets {
+    joiner_secret,
+    welcome_secret,
+    epoch_secret,
+    sender_data_secret,
+    encryption_secret,
+    exporter_secret,
+    epoch_authenticator,
+    external_secret,
+    confirmation_key,
+    membership_key,
+    resumption_psk,
+    init_secret,
+});
+
 pub fn derive_epoch_secrets(
     group_context_bytes: &[u8],
     commit_secret: &[u8],
@@ -152,12 +167,16 @@ pub struct SenderRatchetState {
     pub application_generation: u32,
 }
 
+crate::mls::wipe::wipe_on_drop!(SenderRatchetState { handshake_secret, application_secret });
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyNonceGeneration {
     pub key: Vec<u8>,
     pub nonce: Vec<u8>,
     pub generation: u32,
 }
+
+crate::mls::wipe::wipe_on_drop!(KeyNonceGeneration { key, nonce });
 
 #[derive(Clone, Debug)]
 pub struct SecretTree {
@@ -169,6 +188,8 @@ pub struct SecretTree {
     consumed_app: HashMap<u32, BTreeSet<u32>>,
     consumed_hs: HashMap<u32, BTreeSet<u32>>,
 }
+
+crate::mls::wipe::wipe_on_drop!(SecretTree { node_secrets, skipped_app, skipped_hs });
 
 impl SecretTree {
     pub fn new(encryption_secret: &[u8], leaf_count: usize) -> Self {

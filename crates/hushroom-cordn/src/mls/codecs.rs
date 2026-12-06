@@ -33,6 +33,8 @@ pub struct GeneratedKeyPackage {
     pub is_last_resort: bool,
 }
 
+crate::mls::wipe::wipe_on_drop!(GeneratedKeyPackage { bundle_bytes });
+
 #[derive(Clone, Debug)]
 pub struct KeyPackageInfo {
     pub identity_hex: String,
@@ -69,13 +71,13 @@ pub fn decode_key_package_bundle(
         ));
     }
     let seed = crypto::ed25519_seed_from_any(&sig_raw)?;
-    let sig_kp = crypto::ed25519_keypair_from_seed(&seed);
+    let mut sig_kp = crypto::ed25519_keypair_from_seed(&seed);
     let key_package = MlsKeyPackage::decode_tls(&mut TlsReader::new(kp_bytes))?;
     Ok(KeyPackageBundle {
         key_package,
         init_private_key,
         encryption_private_key,
-        signature_private_key: sig_kp.private_key,
+        signature_private_key: std::mem::take(&mut sig_kp.private_key),
     })
 }
 
@@ -89,6 +91,13 @@ pub struct ClientStateExtras {
     pub removed: bool,
     pub retained_exporter_secrets: BTreeMap<u64, Vec<u8>>,
 }
+
+crate::mls::wipe::wipe_on_drop!(ClientStateExtras {
+    joiner_secret,
+    welcome_secret,
+    epoch_secret,
+    retained_exporter_secrets,
+});
 
 pub fn export_ts_mls_client_state(state: &MlsGroupState, removed: bool) -> Result<Vec<u8>, GroupError> {
     let mut w = TlsWriter::default();
@@ -241,7 +250,8 @@ pub fn import_ts_mls_client_state(
 
     let sig_raw = r.read_opaque_varint()?;
     let seed = crypto::ed25519_seed_from_any(&sig_raw)?;
-    let signing_private_key = crypto::ed25519_keypair_from_seed(&seed).private_key;
+    let signing_private_key =
+        std::mem::take(&mut crypto::ed25519_keypair_from_seed(&seed).private_key);
 
     let up_bytes = r.read_opaque_varint()?;
     let mut up_r = TlsReader::new(&up_bytes);
@@ -712,10 +722,8 @@ impl CordnGroup {
         bytes: &[u8],
         retained_exporters: &BTreeMap<u64, Vec<u8>>,
     ) -> Result<Self, GroupError> {
-        let extras = ClientStateExtras {
-            retained_exporter_secrets: retained_exporters.clone(),
-            ..Default::default()
-        };
+        let mut extras = ClientStateExtras::default();
+        extras.retained_exporter_secrets = retained_exporters.clone();
         let (state, removed) = import_ts_mls_client_state(bytes, &extras)?;
         let inner = MlsGroup::restore(state, cordn_known_extensions())?;
         Ok(Self {
@@ -726,6 +734,7 @@ impl CordnGroup {
 
     pub fn restore_snapshot(snapshot: &[u8]) -> Result<Self, GroupError> {
         let (ts_state, extras) = decode_state_envelope(snapshot)?;
+        let ts_state = zeroize::Zeroizing::new(ts_state);
         let (state, removed) = import_ts_mls_client_state(&ts_state, &extras)?;
         let inner = MlsGroup::restore(state, cordn_known_extensions())?;
         Ok(Self {
@@ -735,9 +744,9 @@ impl CordnGroup {
     }
 
     pub fn snapshot(&self) -> Result<Vec<u8>, GroupError> {
-        let st = self.inner.save_state();
+        let mut st = self.inner.save_state();
         let removed = self.removed_flag || !self.inner.is_local_member();
-        let ts_bytes = export_ts_mls_client_state(&st, removed)?;
+        let ts_bytes = zeroize::Zeroizing::new(export_ts_mls_client_state(&st, removed)?);
         let mut retained_exporters = BTreeMap::new();
         for r in &st.retained_epochs {
             if !r.exporter_secret.is_empty() {
@@ -745,9 +754,9 @@ impl CordnGroup {
             }
         }
         let extras = ClientStateExtras {
-            joiner_secret: st.epoch_secrets.joiner_secret,
-            welcome_secret: st.epoch_secrets.welcome_secret,
-            epoch_secret: st.epoch_secrets.epoch_secret,
+            joiner_secret: std::mem::take(&mut st.epoch_secrets.joiner_secret),
+            welcome_secret: std::mem::take(&mut st.epoch_secrets.welcome_secret),
+            epoch_secret: std::mem::take(&mut st.epoch_secrets.epoch_secret),
             removed,
             retained_exporter_secrets: retained_exporters,
         };
