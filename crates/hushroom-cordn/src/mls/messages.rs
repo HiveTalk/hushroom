@@ -314,6 +314,9 @@ impl TlsEncode for Proposal {
     }
 }
 
+// A commit holds a handful of these for as long as it is being read or
+// written; a box around the proposal would cost more than the room it saves.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProposalOrRef {
     Inline(Proposal),

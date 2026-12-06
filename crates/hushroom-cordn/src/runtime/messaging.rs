@@ -258,6 +258,9 @@ impl AccountRuntime {
         out
     }
 
+    // What a file needs said of it to be sent: the group, the file, and how
+    // it is shown.
+    #[allow(clippy::too_many_arguments)]
     pub async fn send_media(
         &self,
         gid: &str,
@@ -548,7 +551,7 @@ impl AccountRuntime {
         };
         {
             let store = self.store.lock().unwrap();
-            store.insert_messages(&[msg_row.clone()])?;
+            store.insert_messages(std::slice::from_ref(&msg_row))?;
             if let Some(mut g) = store.load_group(gid)? {
                 g.last_cursor = g.last_cursor.max(posted.cursor);
                 // The fetch cursor stays where reading got to: others may

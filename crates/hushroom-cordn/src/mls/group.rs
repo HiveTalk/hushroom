@@ -1599,14 +1599,13 @@ impl MlsGroup {
                     "Invalid LeafNode signature in UpdatePath".into(),
                 ));
             }
-            if self.enforce_lifetimes {
-                if let Some(lt) = up.leaf_node.lifetime {
+            if self.enforce_lifetimes
+                && let Some(lt) = up.leaf_node.lifetime {
                     let now = now_unix_secs() as u64;
                     if now < lt.not_before || now > lt.not_after {
                         return Err(GroupError::Invalid("LeafNode lifetime invalid".into()));
                     }
                 }
-            }
             treekem::merge_update_path(&mut self.tree, sender_leaf as usize, up)?;
 
             let mut path_ctx = self.group_context.clone();
@@ -1766,14 +1765,13 @@ impl MlsGroup {
             return Err(GroupError::Invalid("Invalid Add KeyPackage signature".into()));
         }
         let ln = &kp.leaf_node;
-        if self.enforce_lifetimes {
-            if let Some(lt) = ln.lifetime {
+        if self.enforce_lifetimes
+            && let Some(lt) = ln.lifetime {
                 let now = now_unix_secs() as u64;
                 if now < lt.not_before || now > lt.not_after {
                     return Err(GroupError::Invalid("Add KeyPackage lifetime expired".into()));
                 }
             }
-        }
         if !ln.capabilities.versions.contains(&1) || !ln.capabilities.ciphersuites.contains(&1) {
             return Err(GroupError::Invalid("Add KeyPackage missing v1/0x0001".into()));
         }

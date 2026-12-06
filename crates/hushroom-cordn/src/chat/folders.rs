@@ -603,7 +603,7 @@ impl FolderDoc {
                                 value: false,
                                 stamp: fallback_stamp.clone(),
                             }),
-                            mute_until: lww_i64(f.get("mute")).unwrap_or_else(|| Lww {
+                            mute_until: lww_i64(f.get("mute")).unwrap_or(Lww {
                                 value: MUTE_NONE,
                                 stamp: fallback_stamp,
                             }),
@@ -747,8 +747,7 @@ fn merge_extra(
             Some(v_own) => {
                 if let (Some(arr_own), Some(arr_other)) =
                     (v_own.as_array(), v_other.as_array())
-                {
-                    if let (Some(s_own), Some(s_other)) =
+                    && let (Some(s_own), Some(s_other)) =
                         (stamp_at(arr_own, 1), stamp_at(arr_other, 1))
                     {
                         if s_other > s_own {
@@ -756,7 +755,6 @@ fn merge_extra(
                         }
                         continue;
                     }
-                }
                 out.insert(k.clone(), v_other.clone());
             }
             None => {

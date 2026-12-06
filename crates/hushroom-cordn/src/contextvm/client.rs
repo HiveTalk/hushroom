@@ -366,11 +366,10 @@ impl ContextVmClient {
         // Record advertised capability tags from the coordinator
         let mut new_caps = Vec::new();
         for t in &inner.tags {
-            if let Some(name) = t.first() {
-                if name.starts_with("support_") {
+            if let Some(name) = t.first()
+                && name.starts_with("support_") {
                     new_caps.push(name.clone());
                 }
-            }
         }
         if !new_caps.is_empty() {
             let mut ro = self.capabilities_ro.write().await;
@@ -406,13 +405,12 @@ impl ContextVmClient {
                         }
                     }
                     ReceiverOutcome::Failed { reason, .. } => {
-                        if let Some(req_ev_id) = &req_event_id_opt {
-                            if let Some(DispatchTarget::Call { tx }) =
+                        if let Some(req_ev_id) = &req_event_id_opt
+                            && let Some(DispatchTarget::Call { tx }) =
                                 st.pending_by_event_id.remove(req_ev_id)
                             {
                                 let _ = tx.send(Err(ContextVmError::Protocol(reason)));
                             }
-                        }
                     }
                     _ => {}
                 }
@@ -433,13 +431,12 @@ impl ContextVmClient {
                         .as_ref()
                         .and_then(|id| st.pending_by_rpc_id.get(id).cloned())
                 });
-            if let Some(k) = resolved_ev {
-                if let Some(DispatchTarget::Stream { tx }) = st.pending_by_event_id.get(&k) {
+            if let Some(k) = resolved_ev
+                && let Some(DispatchTarget::Stream { tx }) = st.pending_by_event_id.get(&k) {
                     let _ = tx.send(InboundStreamMsg::Notification {
                         params: params.clone(),
                     });
                 }
-            }
             return;
         }
 
@@ -663,12 +660,9 @@ impl ContextVmClient {
             st.pending_by_rpc_id.insert(rpc_id.clone(), ev_id.clone());
         }
 
-        if let Err(e) = self
+        self
             .publish_or_cleanup(&ev, &rpc_id, &ev_id, self.config.request_timeout)
-            .await
-        {
-            return Err(e);
-        }
+            .await?;
 
         let (out_tx, out_rx) = mpsc::unbounded_channel();
         let (abort_tx, mut abort_rx) = mpsc::unbounded_channel::<String>();
@@ -917,11 +911,9 @@ fn parse_rpc_body(body: &Value) -> Result<Value, ContextVmError> {
         .and_then(|arr| arr.first())
         .and_then(|v| v.get("text"))
         .and_then(Value::as_str)
-    {
-        if let Ok(parsed) = serde_json::from_str::<Value>(text) {
+        && let Ok(parsed) = serde_json::from_str::<Value>(text) {
             return Ok(parsed);
         }
-    }
     Ok(Value::Object(res.clone()))
 }
 
@@ -1149,16 +1141,13 @@ pub mod test_support {
                         continue;
                     };
                     if body.get("method").and_then(Value::as_str) == Some("notifications/progress") {
-                        if let Some(params) = body.get("params") {
-                            if let ReceiverOutcome::Completed { payload, .. } =
+                        if let Some(params) = body.get("params")
+                            && let ReceiverOutcome::Completed { payload, .. } =
                                 oversized.on_frame(&inner.pubkey, params, now_unix_millis())
-                            {
-                                if let Ok(full_req) = serde_json::from_str::<Value>(&payload) {
+                                && let Ok(full_req) = serde_json::from_str::<Value>(&payload) {
                                     srv.handle_request(&relay, &inner, wrap_kind, &full_req, &is_last_resort)
                                         .await;
                                 }
-                            }
-                        }
                         continue;
                     }
                     srv.handle_request(&relay, &inner, wrap_kind, &body, &is_last_resort)
@@ -1290,15 +1279,14 @@ pub mod test_support {
             response: Value,
         ) {
             let serialized = response.to_string();
-            if let Some(tok) = token {
-                if serialized.len() > cep22::OVERSIZED_THRESHOLD {
+            if let Some(tok) = token
+                && serialized.len() > cep22::OVERSIZED_THRESHOLD {
                     for f in cep22::build_frames(&serialized, json!(tok)) {
                         self.send_reply(relay, request, wrap_kind, jsonrpc_progress_notification(f))
                             .await;
                     }
                     return;
                 }
-            }
             self.send_reply(relay, request, wrap_kind, serialized).await;
         }
 

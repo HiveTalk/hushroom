@@ -268,7 +268,7 @@ impl AccountRuntime {
         last_resort: bool,
     ) -> Result<KeyPackageRecord, RuntimeError> {
         let pk = coordinator_pubkey.to_ascii_lowercase();
-        let mut gen_kp = generate_cordn_key_package(&self.signer.pubkey_hex(), last_resort)
+        let mut gen_kp = generate_cordn_key_package(self.signer.pubkey_hex(), last_resort)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let kp_64 = B64.encode(&gen_kp.kp_bytes);
         let api = self.session(&pk).await?;
@@ -313,7 +313,7 @@ impl AccountRuntime {
                     let served = list
                         .key_packages
                         .iter()
-                        .any(|k| k.pk.eq_ignore_ascii_case(&own_pk) && k.kp_ref == rec.kp_ref);
+                        .any(|k| k.pk.eq_ignore_ascii_case(own_pk) && k.kp_ref == rec.kp_ref);
                     if served {
                         return Ok(rec);
                     }

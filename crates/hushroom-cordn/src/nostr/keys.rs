@@ -147,12 +147,12 @@ pub fn verify_schnorr(sig64: &[u8], msg32: &[u8], pubkey32: &[u8]) -> bool {
 
 pub fn derive_pubkey(secret32: &[u8; 32]) -> Result<[u8; 32], KeyError> {
     let sk = SigningKey::from_bytes(secret32).map_err(|_| KeyError::InvalidSecretKey)?;
-    Ok(sk
+    sk
         .verifying_key()
         .to_bytes()
         .as_slice()
         .try_into()
-        .map_err(|_| KeyError::InvalidSecretKey)?)
+        .map_err(|_| KeyError::InvalidSecretKey)
 }
 
 pub fn lifts_on_curve(pubkey32: &[u8]) -> bool {

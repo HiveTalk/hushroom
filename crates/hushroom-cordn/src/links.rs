@@ -133,8 +133,8 @@ pub fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(h), Some(l)) = (
+        if bytes[i] == b'%' && i + 2 < bytes.len()
+            && let (Some(h), Some(l)) = (
                 (bytes[i + 1] as char).to_digit(16),
                 (bytes[i + 2] as char).to_digit(16),
             ) {
@@ -142,7 +142,6 @@ pub fn percent_decode(s: &str) -> String {
                 i += 3;
                 continue;
             }
-        }
         out.push(bytes[i]);
         i += 1;
     }
@@ -469,8 +468,8 @@ fn parse_group_segment(
         let Some(mut g) = GroupRef::decode(&seg) else {
             return error_outcome("Invalid cordn1 group reference");
         };
-        if g.coordinator_pubkey.is_none() {
-            if let Some(c) = query_get(params, "c") {
+        if g.coordinator_pubkey.is_none()
+            && let Some(c) = query_get(params, "c") {
                 let Some((pk, rels)) = parse_pubkey_or_nprofile(c) else {
                     return error_outcome("Invalid coordinator reference in ?c=");
                 };
@@ -479,7 +478,6 @@ fn parse_group_segment(
                     g.relays = rels;
                 }
             }
-        }
         let d = dissect_group(&g, &metadata, &target);
         return ParseOutcome {
             link: Some(CordnLink::Group {
@@ -814,8 +812,8 @@ fn parse_single(candidate: &str) -> ParseOutcome {
     }
 
     // Connection string (base64 JSON)
-    if trimmed.len() >= 16 && !trimmed.contains("://") && !trimmed.contains('/') {
-        if let Ok(conn) = decode_connection_string(trimmed) {
+    if trimmed.len() >= 16 && !trimmed.contains("://") && !trimmed.contains('/')
+        && let Ok(conn) = decode_connection_string(trimmed) {
             return ParseOutcome {
                 link: Some(CordnLink::Connection {
                     naddr: conn.naddr.clone(),
@@ -829,16 +827,14 @@ fn parse_single(candidate: &str) -> ParseOutcome {
                 ],
             };
         }
-    }
 
     // Scheme prefixes: nostr:, cordn:, cordn:// (case-insensitive)
     if let Some(rest) = strip_scheme_prefix(trimmed, "cordn://") {
-        if let Some((head, _frag)) = rest.split_once('#') {
-            if !rest.to_ascii_lowercase().starts_with("cordn1") && head.starts_with("chat") {
+        if let Some((head, _frag)) = rest.split_once('#')
+            && !rest.to_ascii_lowercase().starts_with("cordn1") && head.starts_with("chat") {
                 let (p, params) = split_path_query(rest);
                 return parse_route(&format!("/{p}"), &params, true, None, "cordn://");
             }
-        }
         let (path_part, params) = split_path_query(rest);
         if looks_like_checksummed_cordn(path_part) {
             return parse_group_segment(path_part, &params, false, GroupTarget::Chat);
@@ -958,12 +954,11 @@ fn parse_single(candidate: &str) -> ParseOutcome {
     }
 
     // Fragment route `#/chat/...` when at root (or `/app/`)
-    if let Some(frag) = url.fragment() {
-        if frag.starts_with('/') {
+    if let Some(frag) = url.fragment()
+        && frag.starts_with('/') {
             let (frag_path, frag_params) = split_path_query(frag);
             return parse_route(frag_path, &frag_params, trusted, Some(host), &origin);
         }
-    }
 
     // Bare `/app` or `/app/` on staircase.chat returns AppPage::Home with original `/app` or `/app/` path
     if is_app_root {

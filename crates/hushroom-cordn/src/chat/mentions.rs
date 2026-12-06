@@ -73,7 +73,7 @@ pub fn serialize(content: &str, chosen: &BTreeMap<String, String>) -> String {
         .filter(|(label, _)| !label.trim().is_empty())
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
-    entries.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.0.len()));
 
     let mut out = content.to_string();
     for (label, hex_pk) in entries {

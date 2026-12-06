@@ -125,14 +125,13 @@ impl TransferState {
         if assembled.len() > max_bytes {
             return Some(Err(format!("payload exceeds limit ({max_bytes} bytes)")));
         }
-        if let Some(tb) = self.total_bytes {
-            if assembled.len() != tb {
+        if let Some(tb) = self.total_bytes
+            && assembled.len() != tb {
                 return Some(Err(format!(
                     "totalBytes mismatch: got {}, expected {tb}",
                     assembled.len()
                 )));
             }
-        }
         if let Some(expected_digest) = &self.digest {
             let actual = format!("sha256:{}", hex::encode(Sha256::digest(assembled.as_bytes())));
             if &actual != expected_digest {
@@ -202,8 +201,8 @@ impl OversizedReceiver {
         match frame_type {
             "start" => {
                 let total_bytes = cvm.get("totalBytes").and_then(Value::as_u64).map(|n| n as usize);
-                if let Some(tb) = total_bytes {
-                    if tb > self.max_transfer_bytes {
+                if let Some(tb) = total_bytes
+                    && tb > self.max_transfer_bytes {
                         self.active.remove(&key);
                         return ReceiverOutcome::Failed {
                             token,
@@ -213,7 +212,6 @@ impl OversizedReceiver {
                             ),
                         };
                     }
-                }
                 let total_chunks = cvm.get("totalChunks").and_then(Value::as_u64).map(|n| n as usize);
                 let digest = cvm.get("digest").and_then(Value::as_str).map(str::to_string);
 

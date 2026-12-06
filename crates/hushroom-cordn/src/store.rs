@@ -738,14 +738,13 @@ impl CordnStore {
     /// configured server, then the hardcoded default, so a removed active
     /// server never leaves calls unroutable.
     pub fn call_service_active(&self) -> Result<String, StoreError> {
-        if let Some(raw) = self.get_kv("call_service_active")? {
-            if let Ok(text) = String::from_utf8(raw) {
+        if let Some(raw) = self.get_kv("call_service_active")?
+            && let Ok(text) = String::from_utf8(raw) {
                 let trimmed = text.trim().trim_end_matches('/').to_owned();
                 if !trimmed.is_empty() {
                     return Ok(trimmed);
                 }
             }
-        }
         Ok(self
             .call_servers()?
             .into_iter()
@@ -1848,7 +1847,7 @@ impl CordnStore {
             None => extract_keys_from_backup(doc)?,
         };
         self.set_account(&keys, now_ms / 1000)?;
-        self.merge_backup(doc, &keys.public_key_hex(), now_ms)?;
+        self.merge_backup(doc, keys.public_key_hex(), now_ms)?;
         Ok(keys)
     }
 

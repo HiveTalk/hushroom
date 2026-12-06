@@ -160,13 +160,11 @@ impl Nip46Transport for RelayPoolNip46Transport {
                 let seen_clone = seen.clone();
                 tokio::spawn(async move {
                     while let Some(item) = sub.recv().await {
-                        if let super::relay::SubscriptionItem::Event(ev) = item {
-                            if seen_clone.lock().await.insert(ev.id.clone()) {
-                                if tx_clone.send(ev).is_err() {
+                        if let super::relay::SubscriptionItem::Event(ev) = item
+                            && seen_clone.lock().await.insert(ev.id.clone())
+                                && tx_clone.send(ev).is_err() {
                                     break;
                                 }
-                            }
-                        }
                     }
                 });
             }
@@ -353,11 +351,10 @@ pub struct Nip46Client {
 
 impl Drop for Nip46Client {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.rx_task.lock() {
-            if let Some(handle) = guard.take() {
+        if let Ok(mut guard) = self.rx_task.lock()
+            && let Some(handle) = guard.take() {
                 handle.abort();
             }
-        }
     }
 }
 
@@ -384,11 +381,10 @@ impl Nip46Client {
 
     pub fn session_config(&self) -> Nip46SessionConfig {
         let mut secret = [0u8; 32];
-        if let Ok(bytes) = hex::decode(self.client_keys.secret_hex()) {
-            if bytes.len() == 32 {
+        if let Ok(bytes) = hex::decode(self.client_keys.secret_hex())
+            && bytes.len() == 32 {
                 secret.copy_from_slice(&bytes);
             }
-        }
         Nip46SessionConfig {
             signer_pubkey: self.signer_pubkey.clone(),
             user_pubkey: self.user_pubkey.clone(),
@@ -503,6 +499,8 @@ impl Nip46Client {
         )))
     }
 
+    // Every argument is a different part of one connection, built once.
+    #[allow(clippy::too_many_arguments)]
     fn build_with_rx(
         client_keys: Arc<NostrKeys>,
         signer_pubkey: String,
@@ -537,11 +535,10 @@ impl Nip46Client {
                 let Ok(resp) = serde_json::from_str::<RpcResponse>(&plain) else {
                     continue;
                 };
-                if let Ok(guard) = task_pending.lock() {
-                    if let Some(tx) = guard.get(&resp.id) {
+                if let Ok(guard) = task_pending.lock()
+                    && let Some(tx) = guard.get(&resp.id) {
                         let _ = tx.send(resp);
                     }
-                }
             }
         });
 
@@ -698,13 +695,11 @@ impl Nip46Client {
             match tokio::time::timeout(Duration::from_secs(timeout_secs), rx.recv()).await {
                 Ok(Some(resp)) => {
                     if resp.result == "auth_url" {
-                        if let Some(url) = resp.error.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
-                            if let Ok(cb_guard) = self.auth_url_cb.read() {
-                                if let Some(cb) = cb_guard.as_ref() {
+                        if let Some(url) = resp.error.as_deref().map(str::trim).filter(|u| !u.is_empty())
+                            && let Ok(cb_guard) = self.auth_url_cb.read()
+                                && let Some(cb) = cb_guard.as_ref() {
                                     cb(url.to_string());
                                 }
-                            }
-                        }
                         continue;
                     }
                     if let Some(err) = resp.error.filter(|s| !s.trim().is_empty()) {

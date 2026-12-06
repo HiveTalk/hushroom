@@ -216,7 +216,7 @@ impl BlossomClient {
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string)
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| String::new());
+                .unwrap_or_else(String::new);
             let body_hint = if reason.is_empty() {
                 res.text().await.unwrap_or_default().trim().chars().take(160).collect()
             } else {

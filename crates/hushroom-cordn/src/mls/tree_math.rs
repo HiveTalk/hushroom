@@ -79,7 +79,7 @@ pub fn parent(node_index: usize, total_nodes: usize) -> Option<usize> {
     if total_nodes == 0 || node_index >= total_nodes {
         return None;
     }
-    let leaf_count = (total_nodes + 1) / 2;
+    let leaf_count = total_nodes.div_ceil(2);
     if node_index == root(leaf_count) {
         return None;
     }

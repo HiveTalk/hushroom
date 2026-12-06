@@ -490,12 +490,11 @@ async fn run_peer_loop(
                             RelayMessage::Closed { sub_id, message } => {
                                 let auth_required = message.to_ascii_lowercase().starts_with("auth-required")
                                     || message.to_ascii_lowercase().starts_with("restricted");
-                                if auth_required && auth_signer.is_some() {
-                                    if let Some(sub) = subs.get_mut(&sub_id) {
+                                if auth_required && auth_signer.is_some()
+                                    && let Some(sub) = subs.get_mut(&sub_id) {
                                         sub.auth_held = true;
                                         continue;
                                     }
-                                }
                                 if let Some(sub) = subs.remove(&sub_id) {
                                     let _ = sub.tx.send(SubscriptionItem::Closed(message));
                                 }
@@ -539,8 +538,8 @@ async fn run_peer_loop(
                                 }
                             }
                             RelayMessage::Auth { challenge } => {
-                                if let Some(signer) = &auth_signer {
-                                    if let Ok(auth_ev) = signer
+                                if let Some(signer) = &auth_signer
+                                    && let Ok(auth_ev) = signer
                                         .sign_event(
                                             now_unix_secs(),
                                             22242,
@@ -555,7 +554,6 @@ async fn run_peer_loop(
                                         auth_pending_id = Some(auth_ev.id.clone());
                                         let _ = ws_tx.send(Message::Text(ClientMessage::Auth(auth_ev).encode().into())).await;
                                     }
-                                }
                             }
                             RelayMessage::Notice { message } => {
                                 tracing::debug!(relay = %url, notice = %message, "relay NOTICE");
@@ -683,13 +681,11 @@ impl RelayPool {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for u in urls {
-            if let Some(norm) = normalize_relay_url(u) {
-                if seen.insert(norm.clone()) {
-                    if let Some(p) = self.peer(&norm).await {
+            if let Some(norm) = normalize_relay_url(u)
+                && seen.insert(norm.clone())
+                    && let Some(p) = self.peer(&norm).await {
                         out.push(p);
                     }
-                }
-            }
         }
         out
     }
@@ -816,11 +812,10 @@ pub async fn query_relays(
                 if answered >= total {
                     break;
                 }
-                if grace_deadline.is_none() {
-                    if let Some(g) = grace {
+                if grace_deadline.is_none()
+                    && let Some(g) = grace {
                         grace_deadline = Some(tokio::time::Instant::now() + g);
                     }
-                }
             }
         }
     }

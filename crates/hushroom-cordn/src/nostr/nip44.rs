@@ -91,7 +91,7 @@ pub fn message_keys(conversation_key: &[u8], nonce: &[u8]) -> Result<MessageKeys
 }
 
 pub fn calc_padded_len(unpadded_len: usize) -> Result<usize, Nip44Error> {
-    if unpadded_len < MIN_PLAINTEXT_SIZE || unpadded_len > MAX_PLAINTEXT_EXTENDED {
+    if !(MIN_PLAINTEXT_SIZE..=MAX_PLAINTEXT_EXTENDED).contains(&unpadded_len) {
         return Err(Nip44Error::InvalidPlaintextSize(unpadded_len));
     }
     if unpadded_len <= 32 {
@@ -136,7 +136,7 @@ fn unpad(padded: &[u8]) -> Result<&[u8], Nip44Error> {
         }
         (6, ext_len)
     } else {
-        if prefix < MIN_PLAINTEXT_SIZE || prefix > MAX_PLAINTEXT_STANDARD {
+        if !(MIN_PLAINTEXT_SIZE..=MAX_PLAINTEXT_STANDARD).contains(&prefix) {
             return Err(Nip44Error::InvalidPadding);
         }
         (2, prefix)

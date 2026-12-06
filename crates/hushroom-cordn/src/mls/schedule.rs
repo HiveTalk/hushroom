@@ -340,19 +340,16 @@ impl SecretTree {
             return Ok(derive_key_nonce(&cached_secret, generation)?);
         }
 
-        if !sender_state.contains_key(&leaf_index) {
+        if let std::collections::btree_map::Entry::Vacant(e) = sender_state.entry(leaf_index) {
             let leaf_secret = zeroize::Zeroizing::new(get_leaf_secret(node_secrets, leaf_count, leaf_index)?);
             let hs = crypto::expand_with_label(&leaf_secret, "handshake", &[], crypto::HASH_LEN)?;
             let app = crypto::expand_with_label(&leaf_secret, "application", &[], crypto::HASH_LEN)?;
-            sender_state.insert(
-                leaf_index,
-                SenderRatchetState {
+            e.insert(SenderRatchetState {
                     handshake_secret: hs,
                     handshake_generation: 0,
                     application_secret: app,
                     application_generation: 0,
-                },
-            );
+                });
         }
 
         let st = sender_state.get(&leaf_index).unwrap().clone();

@@ -31,11 +31,9 @@ impl AccountRuntime {
         .await;
         let mut new_welcomes = 0usize;
         let mut new_joins = 0usize;
-        for outcome in outcomes {
-            if let Ok((nw, nj)) = outcome {
-                new_welcomes += nw;
-                new_joins += nj;
-            }
+        for (nw, nj) in outcomes.into_iter().flatten() {
+            new_welcomes += nw;
+            new_joins += nj;
         }
         if new_welcomes > 0 {
             let _ = self.events_tx.send(RuntimeEvent::WelcomesUpdated);
@@ -154,11 +152,10 @@ impl AccountRuntime {
                         }
                     }
                     for (rec, greeting) in to_auto_admit {
-                        if self.approve_join_request(&rec).await.is_ok() {
-                            if let Some(text) = greeting {
+                        if self.approve_join_request(&rec).await.is_ok()
+                            && let Some(text) = greeting {
                                 let _ = self.send_envelope(&rec.gid, 1, &text, Vec::new()).await;
                             }
-                        }
                     }
                 }
                 Err(e) => {
@@ -197,7 +194,7 @@ impl AccountRuntime {
         let after = w.after_cursor.unwrap_or(0);
         let snap = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let members = group.members();
-        let other = group.other_member(&own_pk);
+        let other = group.other_member(own_pk);
         let meta = group.metadata();
         let rec = GroupRecord {
             gid: gid.clone(),

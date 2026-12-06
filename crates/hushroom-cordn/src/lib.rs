@@ -25,5 +25,5 @@ pub use store::can_restore;
 pub fn smoke_check() {
     let _ = instance::active().default_coordinator();
     let keys = nostr::NostrKeys::generate();
-    let _ = mls::CordnGroup::create("smoke-gid", &keys.public_key_hex(), None);
+    let _ = mls::CordnGroup::create("smoke-gid", keys.public_key_hex(), None);
 }

@@ -349,7 +349,7 @@ async fn reference_clients_join_and_follow_a_group_hushroom_runs() {
         .await
         .unwrap()
         .gid;
-    alice.runtime.invite_members(&gid, &[bob.clone()]).await.unwrap();
+    alice.runtime.invite_members(&gid, std::slice::from_ref(&bob)).await.unwrap();
     let joined = world.join("bob").await;
     assert_eq!(joined["id"], json!(gid));
     assert_eq!(joined["metadata"]["name"], json!("Interop"));
@@ -424,7 +424,7 @@ async fn reference_clients_join_and_follow_a_group_hushroom_runs() {
     // A third member, so commits carry a path through a tree with more than
     // one level.
     let carol = world.reference_client("carol").await;
-    alice.runtime.invite_members(&gid, &[carol.clone()]).await.unwrap();
+    alice.runtime.invite_members(&gid, std::slice::from_ref(&carol)).await.unwrap();
     world.sync("bob").await;
     let joined = world.join("carol").await;
     assert_eq!(joined["epoch"], json!(alice.epoch(&gid)));
@@ -535,7 +535,7 @@ async fn hushroom_joins_and_follows_a_group_the_reference_client_runs() {
     // Hushroom, an admin here too, adds a fourth: its commit has to hold for
     // members it did not invite.
     let dave = world.reference_client("dave").await;
-    alice.runtime.invite_members(&gid, &[dave.clone()]).await.unwrap();
+    alice.runtime.invite_members(&gid, std::slice::from_ref(&dave)).await.unwrap();
     world.sync("bob").await;
     world.sync("carol").await;
     let joined = world.join("dave").await;
@@ -602,7 +602,7 @@ async fn commits_agree_across_an_empty_branch_of_the_tree() {
         .unwrap()
         .gid;
     for (name, pubkey) in ["bob", "carol", "dave", "erin"].into_iter().zip(&pubkeys) {
-        alice.runtime.invite_members(&gid, &[pubkey.clone()]).await.unwrap();
+        alice.runtime.invite_members(&gid, std::slice::from_ref(pubkey)).await.unwrap();
         world.join(name).await;
     }
     alice.say(&gid, "all five").await;
@@ -707,7 +707,7 @@ async fn a_last_resort_key_package_serves_more_than_one_invitation() {
             .await
             .unwrap()
             .gid;
-        alice.runtime.invite_members(&gid, &[bob.clone()]).await.unwrap();
+        alice.runtime.invite_members(&gid, std::slice::from_ref(&bob)).await.unwrap();
         let joined = ask("join", alias, json!({})).await;
         assert_eq!(joined["id"], json!(gid));
         alice.say(&gid, "from hushroom").await;

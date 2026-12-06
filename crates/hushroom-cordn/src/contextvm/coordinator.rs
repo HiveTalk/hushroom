@@ -349,11 +349,10 @@ pub fn verify_taken_key_package(
         .or_else(|| args.get("keyPackageBase64"))
         .and_then(Value::as_str)
         .ok_or_else(|| "kp_publish missing kp_64".to_string())?;
-    if let Some(ev_ref) = args.get("kp_ref").and_then(Value::as_str) {
-        if ev_ref != taken.kp_ref {
+    if let Some(ev_ref) = args.get("kp_ref").and_then(Value::as_str)
+        && ev_ref != taken.kp_ref {
             return Err("kp_publish kp_ref mismatch".into());
         }
-    }
     let kp_bytes = B64
         .decode(kp_64.as_bytes())
         .map_err(|_| "invalid base64 in kp_64".to_string())?;

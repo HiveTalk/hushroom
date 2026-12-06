@@ -235,7 +235,7 @@ impl AccountRuntime {
         store.set_account(&keys, now_unix_secs())?;
         if let Some(name) = display_name.map(str::trim).filter(|s| !s.is_empty()) {
             store.upsert_profile(
-                &keys.public_key_hex(),
+                keys.public_key_hex(),
                 &ProfileDetails {
                     name: Some(name.to_string()),
                     display_name: Some(name.to_string()),

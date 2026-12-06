@@ -465,7 +465,7 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     // Seed blossom server into local stores before runtime start.
     for d in [alice_dir.path(), bob_dir.path(), charlie_dir.path()] {
         let s = CordnStore::open(d).unwrap();
-        s.set_blossom_servers(&[blossom_url.clone()]).unwrap();
+        s.set_blossom_servers(std::slice::from_ref(&blossom_url)).unwrap();
     }
 
     let alice = AccountRuntime::create_identity(
@@ -826,7 +826,7 @@ async fn cordn_wire_interop_authenticated_data_and_dynamic_stream_resubscribe() 
 
     // Verify Alice rejects a forged/misbound AAD (gid.as_bytes()) and accepts Bob's pubkey AAD.
     let mut forged_bob = CordnGroup::restore_snapshot(&spy_bob.snapshot().unwrap()).unwrap();
-    let bad_env = Envelope::build(&bob.pubkey_hex(), KIND_TEXT as u16, vec![], "bad aad", 1_700_000_001);
+    let bad_env = Envelope::build(bob.pubkey_hex(), KIND_TEXT as u16, vec![], "bad aad", 1_700_000_001);
     let bad_mls = forged_bob
         .encrypt_application(&bad_env.encode(), created.gid.as_bytes())
         .unwrap();

@@ -403,11 +403,10 @@ impl AccountRuntime {
                     let tx = ev_tx.clone();
                     sub_tasks.push(tokio::spawn(async move {
                         while let Some(item) = sub.recv().await {
-                            if let SubscriptionItem::Event(ev) = item {
-                                if ev.verify().is_ok() && tx.send(ev).is_err() {
+                            if let SubscriptionItem::Event(ev) = item
+                                && ev.verify().is_ok() && tx.send(ev).is_err() {
                                     break;
                                 }
-                            }
                         }
                     }));
                 }
@@ -441,8 +440,8 @@ impl AccountRuntime {
                                         let _ = rt.events_tx.send(RuntimeEvent::SettingsChanged);
                                     }
                                 }
-                            } else if ev.pubkey == read_keys.author_pubkey_hex() && ev.d_tag() == read_keys.d_tag {
-                                if let Ok(raw) = read_keys.open(&ev.content) {
+                            } else if ev.pubkey == read_keys.author_pubkey_hex() && ev.d_tag() == read_keys.d_tag
+                                && let Ok(raw) = read_keys.open(&ev.content) {
                                     let doc = read_marks::decode(&raw);
                                     let changed_gids = rt
                                         .store
@@ -454,7 +453,6 @@ impl AccountRuntime {
                                         let _ = rt.events_tx.send(RuntimeEvent::GroupUpdated { gid });
                                     }
                                 }
-                            }
                         }
                         ev = rt_events.recv() => match ev {
                             Ok(RuntimeEvent::SettingsChanged)

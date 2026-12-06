@@ -293,7 +293,7 @@ impl GroupMetadata {
             return Err("Invalid Cordn metadata: admin pubkeys not 32-byte multiples".into());
         }
         let mut admin_pubkeys = Vec::new();
-        for chunk in admin_bytes.chunks_exact(32) {
+        for chunk in admin_bytes.as_chunks::<32>().0 {
             let hex_pk = hex::encode(chunk);
             if !admin_pubkeys.contains(&hex_pk) {
                 admin_pubkeys.push(hex_pk);

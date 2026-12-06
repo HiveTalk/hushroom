@@ -96,7 +96,7 @@ impl AccountRuntime {
         }
         if !hint_relays.is_empty() && matches!(self.transport_override, TransportOverride::RealRelays) {
             let _ = self
-                .fetch_profiles_with_hints(&[target_pk.clone()], &hint_relays)
+                .fetch_profiles_with_hints(std::slice::from_ref(&target_pk), &hint_relays)
                 .await;
         }
         // Return existing active 2-member DM if present.
@@ -259,7 +259,7 @@ impl AccountRuntime {
         };
         {
             let store = self.store.lock().unwrap();
-            store.insert_messages(&[sys_msg.clone()])?;
+            store.insert_messages(std::slice::from_ref(&sys_msg))?;
         }
         let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
             gid: gid.to_string(),
@@ -418,7 +418,7 @@ impl AccountRuntime {
         };
         {
             let store = self.store.lock().unwrap();
-            store.insert_messages(&[sys_msg.clone()])?;
+            store.insert_messages(std::slice::from_ref(&sys_msg))?;
         }
         let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
             gid: gid.to_string(),

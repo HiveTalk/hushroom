@@ -855,7 +855,7 @@ mod tests {
              https://site.example/page.html https://site.example/",
         );
         let media = Referenced::of(&note).media;
-        let seen: Vec<(&str, &str, Option<(u32, u32)>)> = media
+        let seen: Vec<_> = media
             .iter()
             .map(|one| (one.url.as_str(), one.mime.as_str(), one.dimensions))
             .collect();

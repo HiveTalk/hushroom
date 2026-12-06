@@ -422,7 +422,7 @@ impl BackupEnvelope {
             .and_then(Value::as_str)
             .ok_or_else(|| BackupError::Message("Unsupported encryption parameters in backup".into()))?;
         let signer_pk = signer.public_key_hex();
-        if !file_for.eq_ignore_ascii_case(&signer_pk) {
+        if !file_for.eq_ignore_ascii_case(signer_pk) {
             return Err(BackupError::Message(format!(
                 "This backup is locked to {file_for} — sign in as that account to open it"
             )));

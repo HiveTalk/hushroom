@@ -230,12 +230,11 @@ impl LeafNode {
     pub fn encode_tbs(&self, group_id: Option<&[u8]>, leaf_index: Option<u32>) -> Vec<u8> {
         let mut w = TlsWriter::default();
         self.encode_tbs_inner(&mut w);
-        if self.leaf_node_source != LeafNodeSource::KeyPackage {
-            if let (Some(gid), Some(li)) = (group_id, leaf_index) {
+        if self.leaf_node_source != LeafNodeSource::KeyPackage
+            && let (Some(gid), Some(li)) = (group_id, leaf_index) {
                 w.put_opaque_varint(gid);
                 w.put_u32(li);
             }
-        }
         w.into_bytes()
     }
 
@@ -310,6 +309,9 @@ impl ParentNode {
     }
 }
 
+// Half of a tree's nodes are leaves, so a box around the leaf would be an
+// allocation for every member to save room in the other half.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TreeNode {
     Leaf(LeafNode),
@@ -435,7 +437,7 @@ impl RatchetTree {
         let from_nodes = if nodes.is_empty() {
             0
         } else {
-            (nodes.len() + 1) / 2
+            nodes.len().div_ceil(2)
         };
         let leaf_count = from_nodes.max(max_leaf_plus_one);
         Ok(Self { nodes, leaf_count })
@@ -473,11 +475,10 @@ impl RatchetTree {
 
     pub fn add_leaf(&mut self, leaf: LeafNode) -> Result<usize, String> {
         for i in 0..self.leaf_count {
-            if let Some(ex) = self.get_leaf(i) {
-                if ex.encryption_key == leaf.encryption_key {
+            if let Some(ex) = self.get_leaf(i)
+                && ex.encryption_key == leaf.encryption_key {
                     return Err(format!("Duplicate encryption key at leaf {i}"));
                 }
-            }
         }
         let leaf_index = (0..self.leaf_count)
             .find(|&i| self.get_leaf(i).is_none())

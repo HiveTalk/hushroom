@@ -321,11 +321,11 @@ impl AccountRuntime {
                             .then(|| group.exporter_encrypted_media().ok())
                             .flatten()
                             .map(|k| k.to_vec());
-                        let is_own = sender_identity_hex.eq_ignore_ascii_case(&own_pk);
+                        let is_own = sender_identity_hex.eq_ignore_ascii_case(own_pk);
                         let mentioned = !is_own
                             && parse_mentions(&env.tags, &env.content)
                                 .iter()
-                                .any(|p| p.eq_ignore_ascii_case(&own_pk));
+                                .any(|p| p.eq_ignore_ascii_case(own_pk));
                         let env_kind = i32::from(env.kind);
                         if !is_own && !crate::chat::kinds::is_stream_hidden(env_kind) {
                             new_unread = new_unread.saturating_add(1);
@@ -415,7 +415,7 @@ impl AccountRuntime {
         record.metadata = group.metadata();
         record.state_bytes = snap.into();
         record.member_count = group.members().len();
-        record.other_member = group.other_member(&own_pk);
+        record.other_member = group.other_member(own_pk);
         record.unread_count = record.unread_count.saturating_add(new_unread);
         record.mention_count = record.mention_count.saturating_add(new_mentions);
 

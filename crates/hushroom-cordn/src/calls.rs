@@ -352,7 +352,7 @@ impl CallKeys {
         hasher.update(epoch.to_be_bytes());
         let digest = hasher.finalize();
         let mut groups = Vec::with_capacity(6);
-        for chunk in digest[..24].chunks_exact(4) {
+        for chunk in digest[..24].as_chunks::<4>().0 {
             let val = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) % 100_000;
             groups.push(format!("{val:05}"));
         }

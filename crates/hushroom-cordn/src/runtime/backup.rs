@@ -50,7 +50,7 @@ impl AccountRuntime {
                         "This backup is locked to a Nostr key and this session uses a remote signer; restore it at sign-in instead".into(),
                     )
                 })?;
-                BackupEnvelope::open_with_signer(backup_json, &keys)
+                BackupEnvelope::open_with_signer(backup_json, keys)
                     .map_err(|e| RuntimeError::Backup(e.to_string()))?
             }
         };

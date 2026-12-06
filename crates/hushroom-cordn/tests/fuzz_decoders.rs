@@ -51,11 +51,10 @@ fn vector_fields(file: &str, most_cases: usize) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     for case in cases.iter().take(most_cases) {
         for value in case.as_object().unwrap().values() {
-            if let Some(bytes) = value.as_str().and_then(|s| hex::decode(s).ok()) {
-                if !bytes.is_empty() {
+            if let Some(bytes) = value.as_str().and_then(|s| hex::decode(s).ok())
+                && !bytes.is_empty() {
                     out.push(bytes);
                 }
-            }
         }
     }
     out

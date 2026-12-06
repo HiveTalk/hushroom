@@ -102,13 +102,17 @@ fn parent_hash_input(encryption_key: &[u8], parent_hash: &[u8], sibling_hash: &[
     w.into_bytes()
 }
 
+/// The parent hash of each node of a path, by the node's index, and the one
+/// the path's leaf carries.
+pub type PathParentHashes = (BTreeMap<usize, Vec<u8>>, Vec<u8>);
+
 /// The parent hash of each node on the filtered direct path of `leaf`, and the
 /// one its leaf carries, for a path whose public keys are already in the tree.
 pub fn path_parent_hashes(
     tree: &RatchetTree,
     leaf: usize,
     siblings: &BTreeMap<usize, [u8; 32]>,
-) -> Result<(BTreeMap<usize, Vec<u8>>, Vec<u8>), GroupError> {
+) -> Result<PathParentHashes, GroupError> {
     let (filtered, _) = tree.filtered_direct_path(leaf);
     let Some(&top) = filtered.last() else {
         return Ok((BTreeMap::new(), Vec::new()));

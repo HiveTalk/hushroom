@@ -167,11 +167,10 @@ impl EventRef {
                     }
                     author_hex = Some(hex::encode(v));
                 }
-                3 => {
-                    if v.len() == 4 {
+                3
+                    if v.len() == 4 => {
                         kind = Some(u32::from_be_bytes(v.try_into().ok()?));
                     }
-                }
                 _ => {}
             }
         }
@@ -219,11 +218,10 @@ impl Naddr {
                     }
                     pubkey_hex = Some(hex::encode(v));
                 }
-                3 => {
-                    if v.len() == 4 {
+                3
+                    if v.len() == 4 => {
                         kind = Some(u32::from_be_bytes(v.try_into().ok()?));
                     }
-                }
                 _ => {}
             }
         }
