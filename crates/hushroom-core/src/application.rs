@@ -1791,8 +1791,8 @@ impl Application {
             // The desktop still offers these, and no backend carries them out.
             Action::DeclineCall(_)
             | Action::CloseDm(_)
-            | Action::MarkUnread(_)
-            | Action::MoreResults => vec![],
+            | Action::MarkUnread(_) => vec![],
+            Action::MoreResults => self.more_results(),
             Action::Navigate(navigation) => self.navigate(navigation),
             Action::MessagePerson(user) => self.message_person(user),
             Action::ShowProfilePanel(shown) => {
@@ -2153,6 +2153,7 @@ impl Application {
                     }
                     self.state.room_ready = true;
                     self.state.messages = Arc::new(messages);
+                    self.refresh_search();
                     self.place_unread();
                     let effects = self.seek();
                     self.read_latest();

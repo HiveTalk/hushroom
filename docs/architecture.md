@@ -397,9 +397,9 @@ used. What remains is smaller, and each item is its own change:
 
 - **Controls that do nothing.** They were wired for the removed networks and
   the desktop still shows them: messaging a person with whom there is no DM
-  yet, search (its panel opens and no results come), declining a call,
-  closing a DM, mark unread and the reply's @ON / @OFF switch. The plan for
-  search, and what the others wait for, is in [open work](open-work.md).
+  yet, declining a call, closing a DM, mark unread and the reply's @ON /
+  @OFF switch. What they wait for is in [open work](open-work.md). Search
+  works within the open conversation; searching all of them is there too.
 - **Pickers shaped for Discord.** `gifs.rs`, `stickers.rs`, `cosmetics.rs`
   and `reactions.rs` under
   [`application/`](../crates/hushroom-core/src/application).

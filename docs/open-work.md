@@ -4,73 +4,57 @@ What was looked at and deliberately left, so it can be picked up without
 finding it all again. Each section says what is known and what is undecided.
 File references were right on 2026-12-04.
 
-## Message search: a plan
+## Message search
 
-The search box in a conversation's header opens a panel that says
-"Searching..." and never fills. Nothing searches yet.
+**What works, since 2026-12-06.** The search box in a conversation's header
+searches that conversation. A message is found when its text holds every
+word typed, whatever the case; the newest come first, 25 at a time, and
+"Load More Results" adds 25. Clicking one jumps to it. Notices and deleted
+messages are not found, and the results follow the conversation: an edit or
+a deletion that takes a message out of them does so at once.
 
-**What is there already**
+It asks nothing of the backend. A Cordn room's whole timeline is in memory
+while the room is open (`AppState::messages`), so `Application::search`
+(`crates/hushroom-core/src/application/header.rs`) reads through that. This
+replaces stage 1 of the earlier plan, which had the adapter decrypt the room
+again for each query. Measured on a build with `--profile fast`, made-up
+messages of about 120 characters: 1.6 ms to search 10,000 of them and 15 ms
+for 100,000. It runs once for each character typed.
 
-- The header's search box dispatches `Action::Search(query)`
-  (`src/ui/views/header.rs`).
-- `Application::search` (`crates/hushroom-core/src/application/header.rs`) sets
-  `state.search = Some(Search { loading: true, .. })` and emits nothing.
-- The results panel (`src/ui/views/right_panels.rs`) draws a `Search`: its
-  `total`, its `results` (`SearchHit { room, message }`), `next`, `loading`
-  and `error`. Clicking a hit dispatches `Action::JumpInRoom { room, item }`,
-  which works, because an open room's whole timeline is in memory.
-- `Action::MoreResults` exists and does nothing.
-- There is no `Command::Search` and no search event.
+Tested in the core (`application/tests.rs`: matching, order, pages, following
+the conversation, a query typed before the messages have come). **Not seen
+on screen:** the panel was not opened in a running build, because the
+machine it was written on had the app in use. Two small changes to the panel
+went in unseen with it: a result shows its day as well as its time, and a
+long message shows its first six lines.
 
-**What decides the design**
+**What does not work yet**
 
-- Messages are held locally, in `<root>/staircase.sqlite3`. Their bodies and
-  tags are sealed column by column (`content_enc`, `tags_enc`, AES-256-GCM
-  with the key in `<root>/master.key`). SQL cannot match them, and SQLite's
-  FTS5, though compiled in, has nothing readable to index.
-- `CordnStore::messages(gid)` loads and decrypts a whole room at once, with
-  no paging, and `build_timeline` keeps the open room's messages in memory.
+- **Searching every conversation.** Messages are held in
+  `<root>/staircase.sqlite3` with body and tags sealed column by column
+  (`content_enc`, `tags_enc`, AES-256-GCM under the key in
+  `<root>/master.key`), so SQL cannot match them and SQLite's FTS5, though
+  compiled in, has nothing readable to index. It has to be a scan of
+  decrypted messages on this device, room by room, in the Cordn adapter:
+  a `Command::Search` and an `Event::SearchResults`, one event for each
+  room so the first hits show while the rest are read, and a newer query
+  cancelling the pass. `SearchHit` already names its room and
+  `Action::JumpInRoom` already crosses rooms. Two things to mind:
+  `build_timeline` (`cordn_chat/timeline.rs`) starts a download for every
+  picture in the room it builds, so the pass needs a way to make
+  `ChatMessage`s that does not; and the panel needs a switch between this
+  conversation and all of them.
+- **An index, only if that scan measures too slow.** A plain-text index on
+  disk would undo the sealing of the message columns, so the choices are an
+  index built in memory at start (it costs memory and start-up time) or a
+  sealed one of keyed word hashes (it matches whole words only, and shows
+  how often a word occurs to anyone who reads the file).
 - The search relays in settings are for finding people (NIP-50). Group
   messages are MLS ciphertext to every relay, so no relay can search them.
 
-So search is a scan of decrypted messages on this device.
-
-**Stage 1: search the open conversation.** This alone makes the control work.
-
-1. Add `Command::Search { place, query, offset }` and
-   `Event::SearchResults { place, query, result }` to `chat.rs`, where the
-   result is a page (`total`, `hits`, `next`) or an error string.
-2. In the Cordn adapter, answer it off the UI thread: decrypt the room with
-   `store.messages(gid)`, build the same `ChatMessage`s the timeline shows,
-   keep those whose body contains every word of the query (compared in lower
-   case), skip deleted messages and notices, order newest first, and return
-   25 from `offset` with the total.
-3. `Application::search` emits the command. The event fills `state.search`
-   only if its place and query are still the open search's, so an answer to
-   an earlier query is dropped. `MoreResults` asks for the page at `next`.
-   An error fills `error` and clears `loading`.
-4. Tests: one in the core with a fake backend (results arrive, a stale answer
-   is ignored, more results append), one in the adapter over a store of
-   fixture messages (matching, order, paging).
-
-Its cost is one decryption pass over one room per query. Measure it on the
-largest room at hand before going further.
-
-**Stage 2: search every conversation.** A scope switch in the panel, this
-conversation or all of them. The adapter goes through the rooms one at a
-time and sends an event per room, so the first hits show while the rest are
-still being read; a newer query cancels the pass. `SearchHit` already names
-its room and `JumpInRoom` already crosses rooms.
-
-**Stage 3: an index, only if stage 2 measures too slow.** A plain-text index
-on disk would undo the sealing of the message columns, so the choices are an
-index built in memory at start (it costs memory and start-up time) or a
-sealed one of keyed word hashes (it matches whole words only, and shows how
-often a word occurs to anyone who reads the file). Neither is worth building
-before a measurement says the scan is not enough.
-
 **Undecided:** whether attachment file names match; whether to offer filters
-such as `from:`; whether pressing Enter or typing starts a search.
+such as `from:`; whether a word should match only at a word's start
+("art" finds "party" today).
 
 ## Controls waiting for a Cordn design
 

@@ -183,9 +183,11 @@ pub(super) fn preview_room(id: &str, name: &str, direct: bool, members: u64) -> 
     ChatRoom {
         id: id.into(),
         network: Network::Cordn,
-        // The samples forward, and do nothing that takes an account.
+        // The samples forward and can be searched, and do nothing that
+        // takes an account.
         capabilities: crate::network::Capabilities {
             forward: true,
+            search: true,
             ..Default::default()
         },
         name: name.into(),

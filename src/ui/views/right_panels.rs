@@ -482,13 +482,20 @@ pub fn render_right_panels(
                                                     div()
                                                         .text_size(px(10.0))
                                                         .text_color(p.faint)
-                                                        .child(hit.message.time.clone()),
+                                                        // A result may be from any day.
+                                                        .child(format!(
+                                                            "{}, {}",
+                                                            hushroom_core::clock::day(hit.message.timestamp),
+                                                            hit.message.time
+                                                        )),
                                                 ),
                                         )
                                         .child(
                                             div()
                                                 .text_xs()
                                                 .text_color(p.secondary)
+                                                // A long message shows its start.
+                                                .line_clamp(6)
                                                 .child(hit.message.body.clone()),
                                         )
                                 }))

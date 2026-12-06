@@ -1068,6 +1068,154 @@ fn jumping_into_another_room_opens_it_on_the_message() {
     assert_eq!(app.state.jump, Some(("e:2".into(), 1)));
 }
 
+fn said(item: &str, body: &str) -> ChatMessage {
+    ChatMessage {
+        body: body.into(),
+        ..message(item, false)
+    }
+}
+
+/// Signed in, with a DM and a channel that can both be searched, and the DM
+/// open and showing `messages`.
+fn searchable(messages: Vec<ChatMessage>) -> Application {
+    let mut app = connected();
+    let room = |id: &str, direct: bool| ChatRoom {
+        capabilities: crate::network::Capabilities {
+            search: true,
+            ..Default::default()
+        },
+        ..preview_room(id, id, direct, 2)
+    };
+    app.apply(Event::Rooms(RoomIndex {
+        rooms: vec![room("dm", true), room("general", false)],
+        servers: vec![ChatServer {
+            id: "friends".into(),
+            name: "Friends".into(),
+            channels: vec!["general".into()],
+            ..Default::default()
+        }],
+    }));
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(messages),
+    });
+    assert_eq!(app.state.search_place().as_deref(), Some("dm"));
+    app
+}
+
+/// The items a search lists, in the order it lists them.
+fn found(app: &Application) -> Vec<&str> {
+    let search = app.state.search_shown().expect("a search is showing");
+    search
+        .results
+        .iter()
+        .map(|hit| hit.message.item.as_str())
+        .collect()
+}
+
+#[test]
+fn a_search_finds_the_messages_holding_every_word_newest_first() {
+    let mut app = searchable(vec![
+        said("e:1", "Lunch at noon?"),
+        said("e:2", "noon works"),
+        said("e:3", "LUNCH moved to one"),
+        ChatMessage {
+            notice: Some(chat::Notice {
+                kind: chat::NoticeKind::SyncIssue,
+                text: "lunch".into(),
+            }),
+            ..said("e:4", "lunch")
+        },
+        ChatMessage {
+            deleted: true,
+            ..said("e:5", "lunch")
+        },
+    ]);
+
+    // Whatever the case, and not what is a notice or was deleted.
+    let effects = app.dispatch(Action::Search(" lunch ".into()));
+    assert!(effects.is_empty(), "nothing is asked of a backend");
+    assert_eq!(found(&app), ["e:3", "e:1"]);
+    let search = app.state.search_shown().unwrap();
+    assert_eq!((search.total, search.next, search.loading), (2, 2, false));
+    assert_eq!(search.query, "lunch");
+    assert!(search.results.iter().all(|hit| hit.room == "dm"));
+    assert!(!search.more());
+
+    // Every word has to be there, in any order.
+    app.dispatch(Action::Search("NOON lunch".into()));
+    assert_eq!(found(&app), ["e:1"]);
+
+    // Nothing found is an answer, not a wait.
+    app.dispatch(Action::Search("dinner".into()));
+    let search = app.state.search_shown().unwrap();
+    assert_eq!((search.total, search.loading), (0, false));
+    assert!(search.results.is_empty());
+
+    // An empty query ends the search.
+    app.dispatch(Action::Search("  ".into()));
+    assert_eq!(app.state.search, None);
+}
+
+#[test]
+fn a_search_lists_a_page_and_more_when_asked() {
+    let all = (1..=60).map(|n| said(&format!("e:{n}"), &format!("match {n}")));
+    let mut app = searchable(all.collect());
+
+    app.dispatch(Action::Search("match".into()));
+    let search = app.state.search_shown().unwrap();
+    assert_eq!((search.total, search.next), (60, 25));
+    assert!(search.more());
+    assert_eq!(found(&app)[0], "e:60");
+    assert_eq!(found(&app)[24], "e:36");
+
+    app.dispatch(Action::MoreResults);
+    assert_eq!(found(&app).len(), 50);
+    app.dispatch(Action::MoreResults);
+    let search = app.state.search_shown().unwrap();
+    assert_eq!((search.total, search.next), (60, 60));
+    assert!(!search.more());
+    assert_eq!(found(&app)[59], "e:1");
+
+    // With all of them listed there is no more to add.
+    app.dispatch(Action::MoreResults);
+    assert_eq!(found(&app).len(), 60);
+}
+
+#[test]
+fn a_search_follows_its_conversation_as_the_messages_change() {
+    let mut app = searchable(vec![said("e:1", "hello there"), said("e:2", "bye")]);
+    app.dispatch(Action::Search("hello".into()));
+    assert_eq!(found(&app), ["e:1"]);
+
+    // One is edited out of the results and a new one comes into them.
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![
+            said("e:1", "goodbye there"),
+            said("e:2", "bye"),
+            said("e:3", "hello again"),
+        ]),
+    });
+    assert_eq!(found(&app), ["e:3"]);
+    assert_eq!(app.state.search_shown().unwrap().total, 1);
+
+    // Asked before a conversation's messages have come, it waits for them.
+    app.dispatch(Action::Navigate(Navigation::Server("friends".into())));
+    app.dispatch(Action::SelectRoom("general".into()));
+    assert_eq!(app.state.search_shown(), None, "the DM's search is not this room's");
+    assert!(!app.state.room_ready);
+    app.dispatch(Action::Search("standup".into()));
+    let search = app.state.search_shown().unwrap();
+    assert!(search.loading && search.results.is_empty());
+    app.apply(Event::Timeline {
+        room: "general".into(),
+        messages: timeline(vec![said("e:9", "standup at ten")]),
+    });
+    assert_eq!(found(&app), ["e:9"]);
+    assert!(!app.state.search_shown().unwrap().loading);
+}
+
 #[test]
 fn stale_timeline_and_history_events_do_not_replace_the_selected_room() {
     let mut app = connected();
