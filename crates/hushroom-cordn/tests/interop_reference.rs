@@ -12,23 +12,35 @@
 //! without that the tests pass without doing anything, so plain `cargo test`
 //! needs no Node. CI runs it against a pinned commit (the `interop` job).
 
+#[path = "support/blossom.rs"]
+mod blossom;
 #[path = "support/nostr_relay.rs"]
 mod nostr_relay;
 
 use std::collections::VecDeque;
+use std::future::Future;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
 use hushroom_cordn::chat::kinds::{KIND_REACTION, KIND_TEXT};
 use hushroom_cordn::chat::references::MessageTarget;
-use hushroom_cordn::contextvm::client::RelayTransport;
+use hushroom_cordn::codec::imeta::Imeta;
+use hushroom_cordn::contextvm::client::{ContextVmTransport, RelayTransport, TransportEvent};
+use hushroom_cordn::nostr::event::NostrEvent;
 use hushroom_cordn::nostr::relay::RelayPool;
-use hushroom_cordn::runtime::{AccountRuntime, TransportOverride};
+use hushroom_cordn::runtime::{
+    AccountRuntime, CHANGE_NOTICE_EVENT_PREFIX, TransportOverride, UNREADABLE_NOTICE,
+};
+use hushroom_cordn::store::CordnStore;
 use serde_json::{Value, json};
+use tokio::sync::{Notify, mpsc};
 
 const REFERENCE: &str = "HUSHROOM_CORDN_REFERENCE";
 const DRIVER: &str = include_str!("interop/reference_driver.mjs");
@@ -150,10 +162,87 @@ impl Drop for Reference {
     }
 }
 
-/// One relay, the reference coordinator on it, and whoever joins.
+/// The way out to the relay, with a door that can hold one request back, so
+/// that a test decides which of two commits the coordinator is given first.
+struct Gate {
+    out: RelayTransport,
+    /// How many more requests pass before one waits. `None` holds none.
+    passes: Mutex<Option<usize>>,
+    waiting: Notify,
+    open: Notify,
+}
+
+impl Gate {
+    fn new(out: RelayTransport) -> Arc<Self> {
+        Arc::new(Self {
+            out,
+            passes: Mutex::new(None),
+            waiting: Notify::new(),
+            open: Notify::new(),
+        })
+    }
+
+    /// Lets this many requests out and holds the one after them.
+    fn hold_after(&self, passes: usize) {
+        *self.passes.lock().unwrap() = Some(passes);
+    }
+
+    /// Returns once a request is being held.
+    async fn held(&self) {
+        tokio::time::timeout(STEP, self.waiting.notified())
+            .await
+            .expect("no request reached the gate");
+    }
+
+    fn let_go(&self) {
+        self.open.notify_one();
+    }
+}
+
+impl ContextVmTransport for Gate {
+    fn publish(
+        &self,
+        event: NostrEvent,
+        timeout: Duration,
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(async move {
+            let hold = {
+                let mut passes = self.passes.lock().unwrap();
+                match *passes {
+                    Some(0) => {
+                        *passes = None;
+                        true
+                    }
+                    Some(left) => {
+                        *passes = Some(left - 1);
+                        false
+                    }
+                    None => false,
+                }
+            };
+            if hold {
+                self.waiting.notify_one();
+                self.open.notified().await;
+            }
+            self.out.publish(event, timeout).await
+        })
+    }
+
+    fn subscribe_to(
+        &self,
+        recipient_pubkey: &str,
+        since: i64,
+    ) -> Pin<Box<dyn Future<Output = mpsc::UnboundedReceiver<TransportEvent>> + Send + '_>> {
+        self.out.subscribe_to(recipient_pubkey, since)
+    }
+}
+
+/// One relay, the reference coordinator on it, a place for blobs, and
+/// whoever joins.
 struct World {
     relay: String,
     coordinator: String,
+    media: String,
     reference: Reference,
 }
 
@@ -166,14 +255,22 @@ impl World {
             return None;
         };
         let relay = nostr_relay::start().await;
+        let media = blossom::start().await;
         let reference = Reference::start(PathBuf::from(checkout));
-        let started = reference.ask("start", json!({ "relay": relay })).await;
+        let started = reference
+            .ask("start", json!({ "relay": relay, "media": media }))
+            .await;
         let coordinator = started["serverPubkey"].as_str().unwrap().to_string();
         Some(Self {
             relay,
             coordinator,
+            media,
             reference,
         })
+    }
+
+    fn way_out(&self) -> RelayTransport {
+        RelayTransport::new(RelayPool::new(None), vec![self.relay.clone()])
     }
 
     /// A reference client with a key package published; its public key.
@@ -188,12 +285,24 @@ impl World {
     /// A Hushroom account that reaches the coordinator through the relay,
     /// with its key packages published.
     async fn hushroom(&self, name: &str) -> Hushroom {
+        self.hushroom_through(name, Arc::new(self.way_out())).await
+    }
+
+    /// The same, reaching the relay through `transport`.
+    async fn hushroom_through(
+        &self,
+        name: &str,
+        transport: Arc<dyn ContextVmTransport>,
+    ) -> Hushroom {
         let dir = tempfile::tempdir().unwrap();
-        let transport = RelayTransport::new(RelayPool::new(None), vec![self.relay.clone()]);
+        CordnStore::open(dir.path())
+            .unwrap()
+            .set_blossom_servers(std::slice::from_ref(&self.media))
+            .unwrap();
         let runtime = AccountRuntime::create_identity(
             dir.path(),
             Some(name),
-            TransportOverride::Fixed(Arc::new(transport)),
+            TransportOverride::Fixed(transport),
         )
         .unwrap();
         runtime
@@ -309,6 +418,26 @@ impl Hushroom {
     fn group_name(&self, gid: &str) -> String {
         let group = self.runtime.store_group(gid).unwrap().unwrap();
         group.metadata.unwrap().name
+    }
+
+    /// How far along the group's stream this account has read.
+    fn read_to(&self, gid: &str) -> i64 {
+        self.runtime.store_group(gid).unwrap().unwrap().last_cursor
+    }
+
+    /// The lines the timeline holds that say `notice`.
+    fn said(&self, gid: &str, notice: &str) -> usize {
+        let held = self.runtime.store_messages(gid).unwrap();
+        held.iter().filter(|m| m.content == notice).count()
+    }
+
+    fn is_stale(&self, gid: &str) -> bool {
+        self.runtime
+            .store_group(gid)
+            .unwrap()
+            .unwrap()
+            .branch
+            .is_some()
     }
 
     /// Accepts the one invitation waiting for this account; the group's id.
@@ -852,6 +981,325 @@ async fn a_last_resort_key_package_serves_more_than_one_invitation() {
 
 /// Waits until `seen` holds, asking again every so often; fails if it never
 /// does.
+/// A group Hushroom made with one reference client in it, both of them
+/// admins, so either may change it.
+async fn two_admins(world: &World, alice: &Hushroom) -> (String, String) {
+    let bob = world.reference_client("bob").await;
+    let gid = alice
+        .runtime
+        .create_group(
+            Some(&world.coordinator),
+            "Before",
+            "",
+            vec![bob.clone()],
+            None,
+        )
+        .await
+        .unwrap()
+        .gid;
+    alice
+        .runtime
+        .invite_members(&gid, std::slice::from_ref(&bob))
+        .await
+        .unwrap();
+    world.join("bob").await;
+    (gid, bob)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hushrooms_commit_gives_way_to_a_reference_commit_sequenced_first() {
+    let Some(world) = World::start().await else {
+        return;
+    };
+    let gate = Gate::new(world.way_out());
+    let alice = world.hushroom_through("Alice", gate.clone()).await;
+    let (gid, bob) = two_admins(&world, &alice).await;
+    let before: u64 = alice.epoch(&gid).parse().unwrap();
+
+    // Hushroom has read the stream and made its commit, which waits at the
+    // gate: the catch-up is one request and the commit is the next.
+    gate.hold_after(1);
+    let renaming = tokio::spawn({
+        let runtime = alice.runtime.clone();
+        let gid = gid.clone();
+        async move {
+            runtime
+                .update_group_metadata(&gid, Some("Hushroom's name"), None)
+                .await
+        }
+    });
+    gate.held().await;
+
+    // The reference client commits from the same epoch and is sequenced
+    // first.
+    let theirs = world
+        .reference
+        .ask(
+            "updateMetadata",
+            json!({
+                "name": "bob",
+                "alias": "g",
+                "metadata": { "name": "The reference's name", "adminPubkeys": [alice.pubkey(), bob] },
+            }),
+        )
+        .await;
+    assert_eq!(theirs["epoch"], json!((before + 1).to_string()));
+
+    // Hushroom's commit lands second. It is told so, takes its own change
+    // back and follows the one the group took.
+    gate.let_go();
+    let lost = renaming.await.unwrap().unwrap_err();
+    assert!(
+        lost.to_string()
+            .contains("Someone else changed the group first"),
+        "{lost}"
+    );
+    assert_eq!(alice.group_name(&gid), "The reference's name");
+    assert_eq!(alice.epoch(&gid), (before + 1).to_string());
+    assert!(!alice.is_stale(&gid));
+
+    // The reference client reads past the commit that lost, and the two
+    // still read each other.
+    let synced = world.sync("bob").await;
+    assert_eq!(synced["group"]["epoch"], json!((before + 1).to_string()));
+    assert_eq!(
+        synced["group"]["metadata"]["name"],
+        json!("The reference's name")
+    );
+    alice.say(&gid, "from hushroom, after losing").await;
+    assert_eq!(
+        world.heard("bob").await.last().unwrap(),
+        "from hushroom, after losing"
+    );
+    world.say("bob", "from the reference, after winning").await;
+    assert_eq!(
+        alice.heard(&gid).await.last().unwrap(),
+        "from the reference, after winning"
+    );
+
+    // And Hushroom can change the group again from where it now stands.
+    alice
+        .runtime
+        .update_group_metadata(&gid, Some("Hushroom's name"), None)
+        .await
+        .unwrap();
+    let synced = world.sync("bob").await;
+    assert_eq!(
+        synced["group"]["metadata"]["name"],
+        json!("Hushroom's name")
+    );
+    assert_eq!(synced["group"]["epoch"], json!(alice.epoch(&gid)));
+
+    world.reference.ask("stop", json!({})).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reference_commit_sequenced_second_is_passed_over() {
+    let Some(world) = World::start().await else {
+        return;
+    };
+    let alice = world.hushroom("Alice").await;
+    let (gid, bob) = two_admins(&world, &alice).await;
+    // Someone who only watches: a reference client that reads the stream in
+    // the order the coordinator gave it.
+    let carol = world.reference_client("carol").await;
+    alice
+        .runtime
+        .invite_members(&gid, std::slice::from_ref(&carol))
+        .await
+        .unwrap();
+    world.sync("bob").await;
+    world.join("carol").await;
+    let before: u64 = alice.epoch(&gid).parse().unwrap();
+
+    // Hushroom's commit is sequenced first. The reference client commits
+    // from the epoch before it, not having read the stream since.
+    alice
+        .runtime
+        .update_group_metadata(&gid, Some("Hushroom's name"), None)
+        .await
+        .unwrap();
+    let read_to = alice.read_to(&gid);
+    world
+        .reference
+        .ask(
+            "updateMetadataBehind",
+            json!({
+                "name": "bob",
+                "alias": "g",
+                "metadata": { "name": "The reference's name", "adminPubkeys": [alice.pubkey(), bob] },
+            }),
+        )
+        .await;
+
+    // Hushroom reads the late commit and stays where the group is: nothing
+    // is undone, nothing is called unreadable.
+    alice.heard(&gid).await;
+    assert!(
+        alice.read_to(&gid) > read_to,
+        "the late commit never reached the stream"
+    );
+    assert_eq!(alice.group_name(&gid), "Hushroom's name");
+    assert_eq!(alice.epoch(&gid), (before + 1).to_string());
+    assert_eq!(alice.said(&gid, UNREADABLE_NOTICE), 0);
+    assert!(!alice.is_stale(&gid));
+    let changes = alice.runtime.store_messages(&gid).unwrap();
+    let undone = changes
+        .iter()
+        .filter(|m| m.event_id.starts_with(CHANGE_NOTICE_EVENT_PREFIX))
+        .count();
+    assert_eq!(undone, 0, "a change was reported lost or undone");
+
+    // The one who watched followed the same commit, and reads Hushroom.
+    let synced = world.sync("carol").await;
+    assert_eq!(synced["group"]["epoch"], json!((before + 1).to_string()));
+    assert_eq!(
+        synced["group"]["metadata"]["name"],
+        json!("Hushroom's name")
+    );
+    alice.say(&gid, "to those who followed").await;
+    assert_eq!(
+        world.heard("carol").await.last().unwrap(),
+        "to those who followed"
+    );
+    world.say("carol", "carol followed").await;
+    assert_eq!(alice.heard(&gid).await.last().unwrap(), "carol followed");
+
+    // At the commit this is tested against, the reference client that came
+    // second keeps its own commit and goes on alone from it, with nothing
+    // said. What it sends from there no one in the group can open, and
+    // Hushroom says so, once.
+    world.say("bob", "from a branch of his own").await;
+    alice.heard(&gid).await;
+    assert_eq!(alice.said(&gid, UNREADABLE_NOTICE), 1);
+    assert!(alice.is_stale(&gid));
+
+    // The spec leaves the one left behind to a new invitation. Hushroom
+    // removes him and invites him again, and he is back with the group.
+    alice.runtime.remove_member(&gid, &bob).await.unwrap();
+    world
+        .reference
+        .ask("genKeyPackage", json!({ "name": "bob" }))
+        .await;
+    alice
+        .runtime
+        .invite_members(&gid, std::slice::from_ref(&bob))
+        .await
+        .unwrap();
+    let back = world.join("bob").await;
+    assert_eq!(back["epoch"], json!(alice.epoch(&gid)));
+    assert_eq!(back["metadata"]["name"], json!("Hushroom's name"));
+    alice.say(&gid, "welcome back").await;
+    assert_eq!(world.heard("bob").await.last().unwrap(), "welcome back");
+    world.say("bob", "back with you").await;
+    assert_eq!(alice.heard(&gid).await.last().unwrap(), "back with you");
+    assert!(!alice.is_stale(&gid));
+
+    world.reference.ask("stop", json!({})).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_side_opens_the_files_the_other_sends() {
+    let Some(world) = World::start().await else {
+        return;
+    };
+    let alice = world.hushroom("Alice").await;
+    let (gid, _bob) = two_admins(&world, &alice).await;
+    // Not text, and long enough to span many cipher blocks.
+    let picture: Vec<u8> = (0..70_000u32).map(|n| (n * 31 % 251) as u8).collect();
+    let note = b"a small file from the reference client".to_vec();
+
+    // Hushroom sends a file; the reference client fetches and opens it.
+    let sent = alice
+        .runtime
+        .send_media(
+            &gid,
+            "picture.png",
+            "image/png",
+            &picture,
+            "look",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let synced = world.sync("bob").await;
+    let theirs = synced["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == json!(sent.event_id))
+        .expect("the reference client did not take the message in");
+    assert_eq!(theirs["content"], json!("look"));
+    let read = world
+        .reference
+        .ask(
+            "readMedia",
+            json!({ "name": "bob", "alias": "g", "cursor": theirs["cursor"] }),
+        )
+        .await;
+    assert_eq!(
+        B64.decode(read["base64"].as_str().unwrap()).unwrap(),
+        picture
+    );
+    assert_eq!(read["metadata"]["mime"], json!("image/png"));
+    assert_eq!(read["metadata"]["filename"], json!("picture.png"));
+
+    // The reference client sends one; Hushroom fetches and opens it.
+    let send = |filename: &'static str, bytes: &[u8]| {
+        let request = json!({
+            "name": "bob",
+            "alias": "g",
+            "base64": B64.encode(bytes),
+            "mime": "text/plain",
+            "filename": filename,
+            "caption": "a note",
+        });
+        async { world.reference.ask("sendMedia", request).await }
+    };
+    // What Hushroom holds of a file message: what it says of the file, and
+    // the key kept beside it.
+    let held = |id: &Value, filename: &str| {
+        let rows = alice.runtime.store_messages(&gid).unwrap();
+        let row = rows
+            .into_iter()
+            .find(|m| json!(m.event_id) == *id)
+            .expect("Hushroom did not take the message in");
+        assert_eq!(row.content, "a note");
+        let imeta = Imeta::find(&row.tags).expect("the message names no file");
+        assert_eq!(imeta.mime, "text/plain");
+        assert_eq!(imeta.filename, filename);
+        (imeta, row.media_key.expect("no key was kept for the file"))
+    };
+    let first = send("note.txt", &note).await;
+    alice.heard(&gid).await;
+    let (imeta, key) = held(&first["id"], "note.txt");
+    assert_eq!(
+        alice.runtime.download_media(&imeta, &key).await.unwrap(),
+        note
+    );
+
+    // The key that opens a file is its epoch's. A file that arrived in one
+    // epoch and is first fetched in a later one still opens, with the key
+    // kept beside its message.
+    let later = b"sent before the group moved on, opened after".to_vec();
+    let second = send("later.txt", &later).await;
+    alice.heard(&gid).await;
+    alice
+        .runtime
+        .update_group_metadata(&gid, Some("After"), None)
+        .await
+        .unwrap();
+    world.sync("bob").await;
+    let (imeta, key) = held(&second["id"], "later.txt");
+    assert_eq!(
+        alice.runtime.download_media(&imeta, &key).await.unwrap(),
+        later
+    );
+
+    world.reference.ask("stop", json!({})).await;
+}
+
 async fn eventually<F, Fut>(what: &str, mut seen: F)
 where
     F: FnMut() -> Fut,

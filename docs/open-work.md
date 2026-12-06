@@ -258,10 +258,25 @@ Licences and duplicate versions of one crate are not checked.
   spec has every payload sealed, and the reference client has sent none bare
   since its 0.5.0, whose change log says the window for older readers is
   closed. Hushroom now passes one over like any payload its keys do not
-  open, with the "could not be read" line in the timeline. **Not checked:**
+  open, with the "could not be decrypted" line in the timeline. **Not checked:**
   whether any Staircase or Umbra build still in use sends bare messages.
   Neither is in this repository. If one does, its messages show here as that
   line and nothing else.
+
+- **A reference client that loses a commit race goes on alone.** When two
+  members commit from the same epoch the coordinator's order decides, and
+  the group follows the first. Hushroom, when its commit is second, takes
+  its change back, follows the first and tells the person. The reference
+  client at the commit CI pins keeps its own commit and says nothing: from
+  then on it reads nothing the group sends, and what it sends shows in
+  Hushroom as the "could not be decrypted" line. The spec leaves this to a
+  new invitation (multi-device section 10). Removing that member and
+  inviting them again does mend it, and `tests/interop_reference.rs` runs
+  the whole of it. Hushroom does not suggest that mend to anyone: the line
+  in the timeline tells the reader to leave and join again, which is right
+  when this device is the one behind and wrong when it is the sender who
+  is. Telling the two apart needs the sender's name, and a message that
+  does not open does not give it.
 
 ## Ideas raised and not started
 
