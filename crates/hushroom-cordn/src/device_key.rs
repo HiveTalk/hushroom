@@ -191,11 +191,23 @@ pub fn key_storage(dir: &Path) -> KeyStorage {
 /// is its key: the keychain gave none, or gave another than the one that
 /// sealed it. `None` when the key is not what stands in the way.
 pub fn locked_reason(dir: &Path) -> Option<String> {
-    let Ok(KeyFile::Sealed(sealed)) = read_key_file(&dir.join("master.key")) else {
-        return None;
-    };
-    unseal_with_installed(&sealed).err().map(|e| e.to_string())
+    match read_key_file(&dir.join("master.key")) {
+        Ok(KeyFile::Sealed(sealed)) => unseal_with_installed(&sealed).err().map(|e| e.to_string()),
+        Ok(KeyFile::Missing) if has_database(dir) => Some(KEY_GONE.into()),
+        _ => None,
+    }
 }
+
+/// The store's database, which is only ever made after its key.
+pub(crate) const DATABASE: &str = "staircase.sqlite3";
+
+fn has_database(dir: &Path) -> bool {
+    dir.join(DATABASE).is_file()
+}
+
+const KEY_GONE: &str = "Hushroom could not open the account saved on this device: its key file, \
+     master.key, is missing from the data folder, and nothing else opens what is saved there. \
+     Put the file back, or move the folder away to start again.";
 
 enum KeyFile {
     Missing,
@@ -291,6 +303,10 @@ pub(crate) fn open_master_key_with(
             }
             Ok(key)
         }
+        // A database without its key holds things only the lost key opens.
+        // A new key would read none of them and would be written over the
+        // one place a restored key file belongs.
+        KeyFile::Missing if has_database(root) => Err(StoreError::Locked(KEY_GONE.into())),
         KeyFile::Missing => {
             let mut key = Zeroizing::new([0u8; 32]);
             rand::rng().fill_bytes(key.as_mut());
@@ -424,6 +440,25 @@ mod tests {
             open_master_key_with(dir.path(), Some(&key(3))).unwrap(),
             plain
         );
+    }
+
+    #[test]
+    fn a_database_whose_key_file_is_gone_gets_no_new_key() {
+        let dir = tempfile::tempdir().unwrap();
+        open_master_key_with(dir.path(), None).unwrap();
+        fs::write(dir.path().join(DATABASE), b"what the lost key sealed").unwrap();
+        fs::remove_file(dir.path().join("master.key")).unwrap();
+
+        let error = open_master_key_with(dir.path(), Some(&key(6))).unwrap_err();
+        assert!(matches!(error, StoreError::Locked(_)), "{error}");
+        assert!(open_master_key_with(dir.path(), None).is_err());
+        assert!(!dir.path().join("master.key").exists());
+        assert!(locked_reason(dir.path()).unwrap().contains("master.key"));
+
+        // Without a database there is nothing to lose, and a key is made.
+        fs::remove_file(dir.path().join(DATABASE)).unwrap();
+        assert_eq!(locked_reason(dir.path()), None);
+        open_master_key_with(dir.path(), None).unwrap();
     }
 
     #[test]

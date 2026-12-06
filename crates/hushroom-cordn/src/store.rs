@@ -233,7 +233,7 @@ impl Drop for CordnStore {
 /// Returns `true` when `<dir>` contains an initialized, restorable Staircase account.
 pub fn can_restore(dir: &Path) -> bool {
     let key_path = dir.join("master.key");
-    let db_path = dir.join("staircase.sqlite3");
+    let db_path = dir.join(crate::device_key::DATABASE);
     if !key_path.is_file() || !db_path.is_file() {
         return false;
     }
@@ -268,7 +268,7 @@ impl CordnStore {
 
         let master_key: [u8; 32] = *crate::device_key::open_master_key(&root)?;
 
-        let conn = Connection::open(root.join("staircase.sqlite3"))?;
+        let conn = Connection::open(root.join(crate::device_key::DATABASE))?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
