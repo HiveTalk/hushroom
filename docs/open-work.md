@@ -322,6 +322,24 @@ Until that work is done, a backup restored on a second device is a copy
 of the account, not a linked device, and the two copies break each other's
 groups as soon as either changes a group.
 
+Left open in merging a backup, found by a review on 2026-12-06 and not
+fixed, because each needs the backup to say more than it does:
+
+- **A backup made while a change is unconfirmed holds the state after that
+  change and no word that it is unconfirmed.** If the change never lands,
+  whoever restores or merges that backup stands on an epoch the group never
+  reached, with nothing to go back to. The window is the time between
+  posting a change and reading it back, a second or so unless the
+  coordinator cannot be reached. Writing the state from before would be
+  wrong the other way, for the far more usual case in which the change
+  does land. The backup would have to carry both.
+- **A backup does not say when each setting in it was made,** so a merge
+  cannot tell a newer name for a coordinator from an older one. It keeps
+  what is on the device. Someone who merges a backup to bring over another
+  device's relays for a coordinator has to set them by hand.
+- **The number of groups a merge reports** counts every group in the
+  backup, those whose state the device kept as well.
+
 ## Dependencies
 
 `.github/workflows/audit.yml` checks the locked dependencies against the

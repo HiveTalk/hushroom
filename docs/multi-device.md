@@ -163,6 +163,15 @@ Small, and worth doing whatever is decided.
 
 - Done, `02ba9090`: merging a backup no longer replaces a group that is at
   the same or a later epoch.
+- Done on 2026-12-06, after a review of that change: a merge that does
+  replace a group's state also drops the records of this device's own
+  unconfirmed changes to it, which would otherwise have put the group back
+  on the state from before them at the next read; where the device keeps
+  its own state, the backup's lines about changes this device has yet to
+  read are not taken, since they made those changes look read and be
+  passed over; a merge keeps the coordinators and the pairing as they were
+  set on the device; and it is whole or not made. What is left open is in
+  [open work](open-work.md#more-than-one-device).
 - Still to do: make "Generate New Sync Key" read the tip before it writes
   one, and name it for what it does.
 - Still to do: a message from the device's own leaf at a key number it

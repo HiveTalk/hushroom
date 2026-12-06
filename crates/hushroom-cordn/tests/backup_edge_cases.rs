@@ -324,3 +324,121 @@ async fn a_secret_key_given_at_restore_has_to_be_the_backups_own() {
     };
     assert!(why.contains("another identity"), "{why}");
 }
+
+#[tokio::test]
+async fn merging_a_backup_keeps_what_was_set_on_this_device() {
+    let relay = Arc::new(InMemoryRelay::new());
+    let coord = FakeCordnServer::start(relay.clone());
+    let coord_pk = coord.keys.public_key_hex().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = account_with_group(&relay, &coord_pk, dir.path(), &["hello"]).await;
+    let old = alice.export_backup_json(None, true, "0.1.0-test").unwrap();
+
+    // Since that backup, on this device: the coordinator got another name
+    // and other relays, and pairing with other devices was turned off.
+    alice
+        .add_coordinator(
+            &coord_pk,
+            Some("My name for it"),
+            vec!["wss://relay.example".into()],
+            true,
+        )
+        .unwrap();
+    alice.disable_multi_device().unwrap();
+    let set_here = alice.store_coordinators().unwrap();
+
+    // The backup also names a coordinator this device does not hold, as its
+    // default, and a pairing.
+    let other_pk = NostrKeys::generate().public_key_hex().to_string();
+    let mut doc: Value = serde_json::from_str(&old).unwrap();
+    let mut other = doc["coordinators"][0].clone();
+    other["pubkey"] = other_pk.clone().into();
+    other["label"] = "From the backup".into();
+    other["isDefault"] = true.into();
+    doc["coordinators"].as_array_mut().unwrap().push(other);
+    doc["staircase"]["multiDevice"] = serde_json::json!({
+        "connection": "",
+        "blossomServers": ["https://blossom.example"],
+    });
+    let stats = alice.merge_backup_json(&doc.to_string(), None).unwrap();
+    assert_eq!(stats.coordinators, 1, "only the one that was not held");
+
+    let now = alice.store_coordinators().unwrap();
+    for held in &set_here {
+        let after = now.iter().find(|c| c.pubkey == held.pubkey).unwrap();
+        assert_eq!(after.label, held.label);
+        assert_eq!(after.relays, held.relays);
+        assert_eq!(after.relays_pinned, held.relays_pinned);
+        assert_eq!(after.is_default, held.is_default);
+    }
+    let mine = now.iter().find(|c| c.pubkey == coord_pk).unwrap();
+    assert_eq!(mine.label, "My name for it");
+    assert!(mine.is_default);
+    let added = now.iter().find(|c| c.pubkey == other_pk).unwrap();
+    assert_eq!(added.label, "From the backup");
+    assert!(!added.is_default, "this device's default stays the default");
+
+    let pairing = alice.md_config().unwrap();
+    assert!(!pairing.enabled, "turned off here, it stays off");
+    assert!(pairing.servers.is_empty());
+}
+
+#[tokio::test]
+async fn a_backup_with_a_group_that_cannot_be_read_changes_nothing() {
+    let relay = Arc::new(InMemoryRelay::new());
+    let coord = FakeCordnServer::start(relay.clone());
+    let coord_pk = coord.keys.public_key_hex().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, gid) = account_with_group(&relay, &coord_pk, dir.path(), &["first"]).await;
+
+    // A second device restored from today's backup.
+    let early = alice.export_backup_json(None, true, "0.1.0-test").unwrap();
+    let device_dir = tempfile::tempdir().unwrap();
+    let device = AccountRuntime::restore_backup(
+        device_dir.path(),
+        &early,
+        None,
+        None,
+        TransportOverride::Fixed(relay.clone()),
+    )
+    .unwrap();
+    let before = (
+        device.store_coordinators().unwrap().len(),
+        device.store_messages(&gid).unwrap().len(),
+    );
+
+    // A later backup holds a new message, a new coordinator, and after
+    // them a group whose state is not one.
+    alice.send_text(&gid, "second", None).await.unwrap();
+    let late = alice.export_backup_json(None, true, "0.1.0-test").unwrap();
+    let mut doc: Value = serde_json::from_str(&late).unwrap();
+    let mut other = doc["coordinators"][0].clone();
+    other["pubkey"] = NostrKeys::generate().public_key_hex().into();
+    doc["coordinators"].as_array_mut().unwrap().push(other);
+    let mut broken = doc["groups"][0].clone();
+    broken["id"] = "ff".repeat(32).into();
+    broken["stateBase64"] = B64.encode(b"not a group's state").into();
+    doc["groups"].as_array_mut().unwrap().push(broken);
+
+    let refused = device
+        .merge_backup_json(&doc.to_string(), None)
+        .unwrap_err();
+    assert!(refused.to_string().contains("restore group"), "{refused}");
+    let after = (
+        device.store_coordinators().unwrap().len(),
+        device.store_messages(&gid).unwrap().len(),
+    );
+    assert_eq!(after, before, "what came before the bad group is not kept");
+
+    // Without the bad group the same backup is taken.
+    doc["groups"].as_array_mut().unwrap().pop();
+    let stats = device.merge_backup_json(&doc.to_string(), None).unwrap();
+    assert_eq!(stats.coordinators, 1);
+    assert!(
+        device
+            .store_messages(&gid)
+            .unwrap()
+            .iter()
+            .any(|m| m.content == "second")
+    );
+}

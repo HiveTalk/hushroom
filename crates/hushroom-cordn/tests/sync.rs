@@ -599,3 +599,110 @@ async fn an_invitation_goes_out_only_for_a_commit_that_landed() {
     assert_eq!(texts(&carol, gid), vec!["welcome, carol"]);
     assert_they_still_talk(&pair, "with carol in").await;
 }
+
+/// A copy of Alice's account made from a backup of it: the same member of
+/// the group, kept in another folder.
+async fn copy_of_alice(pair: &Pair) -> (Arc<AccountRuntime>, tempfile::TempDir) {
+    let backup = pair
+        .alice
+        .export_backup_json(Some("pw"), true, "0.1.0-test")
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let copy = AccountRuntime::restore_backup(
+        dir.path(),
+        &backup,
+        Some("pw"),
+        None,
+        TransportOverride::Fixed(pair.relay.clone()),
+    )
+    .unwrap();
+    (copy, dir)
+}
+
+/// Leaves a change of Alice's unconfirmed: the post is refused and the
+/// stream cannot be read, so her device runs on the state after the change
+/// and keeps the state before it to go back to.
+async fn alice_changes_and_cannot_learn_what_became_of_it(pair: &Pair, name: &str) {
+    use std::sync::atomic::Ordering::Relaxed;
+    *pair.coordinator.post_fault.lock().await = PostFault::Refused;
+    pair.coordinator.blind_after_post.store(true, Relaxed);
+    pair.alice
+        .update_group_metadata(&pair.gid, Some(name), None)
+        .await
+        .unwrap_err();
+    *pair.coordinator.post_fault.lock().await = PostFault::None;
+    pair.coordinator.blind_after_post.store(false, Relaxed);
+    pair.coordinator.refuse_reads.store(false, Relaxed);
+}
+
+#[tokio::test]
+async fn a_backup_that_is_further_on_is_not_undone_by_an_unconfirmed_change() {
+    let pair = pair_where(true).await;
+    let Pair {
+        alice, bob, gid, ..
+    } = &pair;
+    let (copy, _copy_dir) = copy_of_alice(&pair).await;
+
+    // Alice's device makes a change that nobody confirmed. Then the group
+    // moves on twice without it, and only the copy follows.
+    alice_changes_and_cannot_learn_what_became_of_it(&pair, "Alice's").await;
+    bob.update_group_metadata(gid, Some("Once"), None)
+        .await
+        .unwrap();
+    bob.update_group_metadata(gid, Some("Twice"), None)
+        .await
+        .unwrap();
+    copy.catch_up_group(gid).await.unwrap();
+    let further = copy
+        .export_backup_json(Some("pw"), true, "0.1.0-test")
+        .unwrap();
+    let reached = epoch(&copy, gid);
+
+    // The device takes the copy's backup, which is further on.
+    assert!(epoch(alice, gid) < reached);
+    alice.merge_backup_json(&further, Some("pw")).unwrap();
+    assert_eq!(epoch(alice, gid), reached);
+
+    // The next read finds no such change in the stream. What it must not
+    // do is go back to the state kept from before that change: the group
+    // stands on the backup's now.
+    alice.catch_up_group(gid).await.unwrap();
+    assert_eq!(epoch(alice, gid), reached);
+    assert_eq!(name(alice, gid), "Twice");
+    assert_they_still_talk(&pair, "after the merge").await;
+}
+
+#[tokio::test]
+async fn a_backup_does_not_stand_in_for_a_change_this_device_has_yet_to_read() {
+    let pair = pair_where(true).await;
+    let Pair {
+        alice, bob, gid, ..
+    } = &pair;
+    let (copy, _copy_dir) = copy_of_alice(&pair).await;
+
+    // Alice's device makes a change that nobody confirmed. Bob's change
+    // from the same epoch lands, and only the copy has read it.
+    alice_changes_and_cannot_learn_what_became_of_it(&pair, "Alice's name").await;
+    bob.update_group_metadata(gid, Some("Bob's name"), None)
+        .await
+        .unwrap();
+    copy.catch_up_group(gid).await.unwrap();
+    let read_it = copy
+        .export_backup_json(Some("pw"), true, "0.1.0-test")
+        .unwrap();
+    let reached = epoch(&copy, gid);
+
+    // The device counts the same epoch as the backup, by its own change,
+    // and keeps its own state. The backup's line about Bob's change is not
+    // this device having read that change.
+    assert_eq!(epoch(alice, gid), reached);
+    alice.merge_backup_json(&read_it, Some("pw")).unwrap();
+
+    // Reading the stream, it finds Bob's change came first, gives its own
+    // up and follows the group.
+    alice.catch_up_group(gid).await.unwrap();
+    assert_eq!(name(alice, gid), "Bob's name");
+    assert_eq!(epoch(alice, gid), reached);
+    assert_eq!(change_notices(alice, gid), vec![LOST_CHANGE_NOTICE]);
+    assert_they_still_talk(&pair, "after the merge").await;
+}

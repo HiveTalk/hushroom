@@ -1,6 +1,7 @@
 //! Encrypted SQLite local store under `<data_dir>/staircase/`.
 
 use crate::chat::folders::FolderDoc;
+use crate::chat::kinds::KIND_SYSTEM;
 use crate::chat::read_marks::{self, ReadMarkRow, ReadMarksDoc};
 use crate::codec::backup::{
     BACKUP_MAGIC, BackupAccount, BackupCoordinator, BackupDocument, BackupGroup, BackupManifest,
@@ -1874,7 +1875,7 @@ impl CordnStore {
             None => extract_keys_from_backup(doc)?,
         };
         self.set_account(&keys, now_ms / 1000)?;
-        self.merge_backup(doc, keys.public_key_hex(), now_ms)?;
+        self.whole(|| self.take_backup(doc, keys.public_key_hex(), now_ms, TakenInto::NewStore))?;
         Ok(keys)
     }
 
@@ -1886,20 +1887,71 @@ impl CordnStore {
     /// one would put the group's keys back where they were, and what was
     /// sent since could no longer be read (Cordn multi-device section 8,
     /// never downgrade). Returns counts for user-facing confirmation.
+    ///
+    /// The same holds for what the person set on this device. A backup does
+    /// not say when each of its settings was made, so a coordinator held
+    /// here keeps its name, its relays and whether it is the default, and
+    /// the pairing with other devices stays as it was last set here, turned
+    /// off included. Coordinators the store does not hold are added.
+    ///
+    /// The merge is whole or not made: a backup with a group that cannot be
+    /// read changes nothing.
     pub fn merge_backup(
         &self,
         doc: &BackupDocument,
         own_pk: &str,
         now_ms: i64,
     ) -> Result<BackupMergeStats, StoreError> {
+        self.whole(|| self.take_backup(doc, own_pk, now_ms, TakenInto::AccountInUse))
+    }
+
+    /// Runs `work` so that everything it writes is kept, or none of it.
+    fn whole<T>(&self, work: impl FnOnce() -> Result<T, StoreError>) -> Result<T, StoreError> {
+        // Dropped without a commit, as when `work` fails, it rolls back.
+        let writes = self.conn.unchecked_transaction()?;
+        let done = work()?;
+        writes.commit()?;
+        Ok(done)
+    }
+
+    /// Drops every record of this account's own commits in `gid`. They
+    /// say which state to go back to, or on to, from the state the group
+    /// stood on when they were made; once the group stands on a state from
+    /// somewhere else they describe nothing, and acting on one would put
+    /// the group back on keys it has left.
+    fn forget_commits(&self, gid: &str) -> Result<(), StoreError> {
+        self.conn
+            .execute("DELETE FROM pending_commits WHERE gid = ?1", params![gid])?;
+        Ok(())
+    }
+
+    fn take_backup(
+        &self,
+        doc: &BackupDocument,
+        own_pk: &str,
+        now_ms: i64,
+        into: TakenInto,
+    ) -> Result<BackupMergeStats, StoreError> {
         let own_pk = own_pk.to_ascii_lowercase();
         let mut stats = BackupMergeStats::default();
+        let held_coordinators: HashSet<String> = match into {
+            TakenInto::NewStore => HashSet::new(),
+            TakenInto::AccountInUse => self
+                .coordinators()?
+                .into_iter()
+                .map(|held| held.pubkey.to_ascii_lowercase())
+                .collect(),
+        };
         for c in &doc.coordinators {
+            if held_coordinators.contains(&c.pubkey.to_ascii_lowercase()) {
+                continue;
+            }
             self.upsert_coordinator(&CoordinatorRecord {
                 pubkey: c.pubkey.clone(),
                 label: c.label.clone(),
                 relays: c.relays.clone(),
-                is_default: c.is_default,
+                // The default this device already has stays the default.
+                is_default: c.is_default && held_coordinators.is_empty(),
                 created_at: c.created_at,
                 relays_pinned: !c.relays.is_empty(),
                 last_ok_at: None,
@@ -1936,8 +1988,9 @@ impl CordnStore {
                         StoreError::Invalid(format!("Failed to restore group {}: {e}", g.id))
                     })?
             };
-            let held_is_as_far = self
-                .load_group(&g.id)?
+            let held = self.load_group(&g.id)?;
+            let held_is_as_far = held
+                .as_ref()
                 .is_some_and(|held| held.epoch >= group.epoch());
             let members = group.members();
             let other = group.other_member(&own_pk);
@@ -1974,6 +2027,9 @@ impl CordnStore {
             });
             // The backup's messages are still added below.
             if !held_is_as_far {
+                if held.is_some() {
+                    self.forget_commits(&g.id)?;
+                }
                 self.save_group(&GroupRecord {
                     gid: g.id.clone(),
                     coordinator_pubkey: g.coordinator_key.to_ascii_lowercase(),
@@ -1996,9 +2052,23 @@ impl CordnStore {
             }
 
             stats.groups += 1;
+            // Where the group keeps its own state, it has yet to read the
+            // stream past its own place in it, and reading is what moves
+            // it: a commit is applied as its record is read. A line the
+            // backup holds about such a record (a change to the group, a
+            // record that could not be read) would make the record look
+            // read already and be passed over, leaving the group an epoch
+            // behind for good. Those lines come from the read itself.
+            let unread_from = held
+                .as_ref()
+                .filter(|_| held_is_as_far)
+                .map(|held| held.fetch_cursor);
             let msgs: Vec<MessageRecord> = g
                 .messages
                 .iter()
+                .filter(|m| {
+                    !(m.kind == KIND_SYSTEM && unread_from.is_some_and(|read| m.cursor > read))
+                })
                 .map(|m| MessageRecord {
                     gid: g.id.clone(),
                     cursor: m.cursor,
@@ -2027,7 +2097,15 @@ impl CordnStore {
             stats.messages += self.insert_messages(&msgs)?;
         }
 
-        if let Some(md) = doc.staircase.as_ref().and_then(|s| s.multi_device.as_ref()) {
+        // The pairing as it was last set here stays, turned off included.
+        let pairing_set_here =
+            matches!(into, TakenInto::AccountInUse) && self.get_kv("md.config")?.is_some();
+        if let Some(md) = doc
+            .staircase
+            .as_ref()
+            .and_then(|s| s.multi_device.as_ref())
+            .filter(|_| !pairing_set_here)
+        {
             let mut cfg = self.load_md_config().unwrap_or_default();
             cfg.enabled = true;
             if !md.connection.trim().is_empty() {
@@ -2051,6 +2129,16 @@ impl CordnStore {
 
         Ok(stats)
     }
+}
+
+/// What a backup is taken into.
+#[derive(Clone, Copy)]
+enum TakenInto {
+    /// A store made for it, at sign-in: everything in the backup is taken.
+    NewStore,
+    /// An account in use: what was set here and what is further on here
+    /// stays.
+    AccountInUse,
 }
 
 /// Counts of records merged from a backup document, for user-facing confirmation.
