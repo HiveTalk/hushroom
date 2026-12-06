@@ -68,7 +68,10 @@ impl AccountRuntime {
         Ok(updated_pks)
     }
 
-    pub(super) fn cache_profile_rows(&self, rows: Vec<ProfileRow>) -> Result<Vec<String>, RuntimeError> {
+    pub(super) fn cache_profile_rows(
+        &self,
+        rows: Vec<ProfileRow>,
+    ) -> Result<Vec<String>, RuntimeError> {
         let mut updated_pks = Vec::new();
         if rows.is_empty() {
             return Ok(updated_pks);

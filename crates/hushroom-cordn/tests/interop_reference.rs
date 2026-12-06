@@ -28,7 +28,7 @@ use hushroom_cordn::chat::references::MessageTarget;
 use hushroom_cordn::contextvm::client::RelayTransport;
 use hushroom_cordn::nostr::relay::RelayPool;
 use hushroom_cordn::runtime::{AccountRuntime, TransportOverride};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const REFERENCE: &str = "HUSHROOM_CORDN_REFERENCE";
 const DRIVER: &str = include_str!("interop/reference_driver.mjs");
@@ -122,8 +122,14 @@ impl Reference {
         });
         let answer = match tokio::time::timeout(STEP, exchange).await {
             Ok(Ok(Some(answer))) => answer,
-            Ok(_) => panic!("the reference side stopped during {cmd}:\n{}", self.stderr()),
-            Err(_) => panic!("the reference side did not answer {cmd}:\n{}", self.stderr()),
+            Ok(_) => panic!(
+                "the reference side stopped during {cmd}:\n{}",
+                self.stderr()
+            ),
+            Err(_) => panic!(
+                "the reference side did not answer {cmd}:\n{}",
+                self.stderr()
+            ),
         };
         assert_eq!(answer["id"], json!(id), "answers out of step");
         assert!(
@@ -191,16 +197,18 @@ impl World {
         )
         .unwrap();
         runtime
-            .add_coordinator(&self.coordinator, Some("Reference"), vec![self.relay.clone()], true)
+            .add_coordinator(
+                &self.coordinator,
+                Some("Reference"),
+                vec![self.relay.clone()],
+                true,
+            )
             .unwrap();
         runtime
             .reconcile_key_packages(&self.coordinator)
             .await
             .unwrap();
-        Hushroom {
-            runtime,
-            _dir: dir,
-        }
+        Hushroom { runtime, _dir: dir }
     }
 
     /// The reference client joins the group it was just invited to.
@@ -235,7 +243,11 @@ impl World {
     async fn agree(&self, names: &[&str], epoch: &str) {
         for name in names {
             let synced = self.sync(name).await;
-            assert_eq!(synced["group"]["epoch"], json!(epoch), "{name} is in another epoch");
+            assert_eq!(
+                synced["group"]["epoch"],
+                json!(epoch),
+                "{name} is in another epoch"
+            );
         }
     }
 
@@ -286,7 +298,12 @@ impl Hushroom {
     }
 
     fn epoch(&self, gid: &str) -> String {
-        self.runtime.store_group(gid).unwrap().unwrap().epoch.to_string()
+        self.runtime
+            .store_group(gid)
+            .unwrap()
+            .unwrap()
+            .epoch
+            .to_string()
     }
 
     fn group_name(&self, gid: &str) -> String {
@@ -320,7 +337,11 @@ fn long_text(from: &str) -> String {
 fn last_is(heard: &[String], want: &str) {
     let got = heard.last().map(String::as_str).unwrap_or_default();
     if got != want {
-        let at = got.bytes().zip(want.bytes()).take_while(|(a, b)| a == b).count();
+        let at = got
+            .bytes()
+            .zip(want.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
         panic!(
             "the last text heard is not the one sent: {} bytes against {}, the same for the first {at}",
             got.len(),
@@ -345,11 +366,21 @@ async fn reference_clients_join_and_follow_a_group_hushroom_runs() {
     // welcome.
     let gid = alice
         .runtime
-        .create_group(Some(&world.coordinator), "Interop", "made by Hushroom", vec![], None)
+        .create_group(
+            Some(&world.coordinator),
+            "Interop",
+            "made by Hushroom",
+            vec![],
+            None,
+        )
         .await
         .unwrap()
         .gid;
-    alice.runtime.invite_members(&gid, std::slice::from_ref(&bob)).await.unwrap();
+    alice
+        .runtime
+        .invite_members(&gid, std::slice::from_ref(&bob))
+        .await
+        .unwrap();
     let joined = world.join("bob").await;
     assert_eq!(joined["id"], json!(gid));
     assert_eq!(joined["metadata"]["name"], json!("Interop"));
@@ -389,8 +420,15 @@ async fn reference_clients_join_and_follow_a_group_hushroom_runs() {
         .iter()
         .find(|m| m["content"] == json!("hello from the reference"))
         .unwrap();
-    assert_eq!(theirs["id"], json!(from_bob.event_id), "the two sides disagree on a message's id");
-    let reaction = held.iter().find(|m| m["kind"] == json!(KIND_REACTION)).unwrap();
+    assert_eq!(
+        theirs["id"],
+        json!(from_bob.event_id),
+        "the two sides disagree on a message's id"
+    );
+    let reaction = held
+        .iter()
+        .find(|m| m["kind"] == json!(KIND_REACTION))
+        .unwrap();
     assert_eq!(reaction["content"], json!("+"));
     assert_eq!(reaction["sender"], json!(alice.pubkey()));
     let names_it = reaction["tags"]
@@ -398,7 +436,11 @@ async fn reference_clients_join_and_follow_a_group_hushroom_runs() {
         .unwrap()
         .iter()
         .any(|tag| tag[0] == json!("e") && tag[1] == theirs["id"]);
-    assert!(names_it, "the reaction does not name the message: {}", reaction["tags"]);
+    assert!(
+        names_it,
+        "the reaction does not name the message: {}",
+        reaction["tags"]
+    );
 
     // Messages too long for one relay event.
     let long_a = long_text("hushroom");
@@ -424,7 +466,11 @@ async fn reference_clients_join_and_follow_a_group_hushroom_runs() {
     // A third member, so commits carry a path through a tree with more than
     // one level.
     let carol = world.reference_client("carol").await;
-    alice.runtime.invite_members(&gid, std::slice::from_ref(&carol)).await.unwrap();
+    alice
+        .runtime
+        .invite_members(&gid, std::slice::from_ref(&carol))
+        .await
+        .unwrap();
     world.sync("bob").await;
     let joined = world.join("carol").await;
     assert_eq!(joined["epoch"], json!(alice.epoch(&gid)));
@@ -437,7 +483,10 @@ async fn reference_clients_join_and_follow_a_group_hushroom_runs() {
 
     // Hushroom removes her: she learns it, and the two who stay go on.
     alice.runtime.remove_member(&gid, &carol).await.unwrap();
-    assert_eq!(world.sync("carol").await["group"]["status"], json!("removed"));
+    assert_eq!(
+        world.sync("carol").await["group"]["status"],
+        json!("removed")
+    );
     let synced = world.sync("bob").await;
     assert_eq!(synced["group"]["epoch"], json!(alice.epoch(&gid)));
     world.say("bob", "without carol").await;
@@ -474,9 +523,10 @@ async fn hushroom_joins_and_follows_a_group_the_reference_client_runs() {
         )
         .await;
     let add = |pubkey: String| {
-        world
-            .reference
-            .ask("addMember", json!({ "name": "bob", "alias": "g", "pubkey": pubkey }))
+        world.reference.ask(
+            "addMember",
+            json!({ "name": "bob", "alias": "g", "pubkey": pubkey }),
+        )
     };
     add(alice.pubkey()).await;
     let gid = alice.join().await;
@@ -484,7 +534,10 @@ async fn hushroom_joins_and_follows_a_group_the_reference_client_runs() {
     assert_eq!(alice.group_name(&gid), "From the reference");
     let group = alice.runtime.store_group(&gid).unwrap().unwrap();
     let metadata = group.metadata.unwrap();
-    assert_eq!(metadata.description.as_deref(), Some("made by the reference client"));
+    assert_eq!(
+        metadata.description.as_deref(),
+        Some("made by the reference client")
+    );
     assert!(metadata.admin_pubkeys.contains(&bob));
     assert!(metadata.admin_pubkeys.contains(&alice.pubkey()));
 
@@ -535,7 +588,11 @@ async fn hushroom_joins_and_follows_a_group_the_reference_client_runs() {
     // Hushroom, an admin here too, adds a fourth: its commit has to hold for
     // members it did not invite.
     let dave = world.reference_client("dave").await;
-    alice.runtime.invite_members(&gid, std::slice::from_ref(&dave)).await.unwrap();
+    alice
+        .runtime
+        .invite_members(&gid, std::slice::from_ref(&dave))
+        .await
+        .unwrap();
     world.sync("bob").await;
     world.sync("carol").await;
     let joined = world.join("dave").await;
@@ -549,7 +606,10 @@ async fn hushroom_joins_and_follows_a_group_the_reference_client_runs() {
     // group in the epoch after.
     world
         .reference
-        .ask("removeMember", json!({ "name": "bob", "alias": "g", "pubkey": carol }))
+        .ask(
+            "removeMember",
+            json!({ "name": "bob", "alias": "g", "pubkey": carol }),
+        )
         .await;
     alice.heard(&gid).await;
     alice
@@ -559,7 +619,10 @@ async fn hushroom_joins_and_follows_a_group_the_reference_client_runs() {
         .unwrap();
     for name in ["bob", "dave"] {
         let synced = world.sync(name).await;
-        assert_eq!(synced["group"]["metadata"]["name"], json!("Renamed by Hushroom"));
+        assert_eq!(
+            synced["group"]["metadata"]["name"],
+            json!("Renamed by Hushroom")
+        );
         assert_eq!(synced["group"]["epoch"], json!(alice.epoch(&gid)));
     }
     world.say("dave", "three of us").await;
@@ -568,11 +631,17 @@ async fn hushroom_joins_and_follows_a_group_the_reference_client_runs() {
     // And removes Hushroom: it learns it is out.
     world
         .reference
-        .ask("removeMember", json!({ "name": "bob", "alias": "g", "pubkey": alice.pubkey() }))
+        .ask(
+            "removeMember",
+            json!({ "name": "bob", "alias": "g", "pubkey": alice.pubkey() }),
+        )
         .await;
     alice.runtime.catch_up_group(&gid).await.unwrap();
     let group = alice.runtime.store_group(&gid).unwrap().unwrap();
-    assert_ne!(group.status, "active", "Hushroom did not notice its removal");
+    assert_ne!(
+        group.status, "active",
+        "Hushroom did not notice its removal"
+    );
 
     world.reference.ask("stop", json!({})).await;
 }
@@ -597,12 +666,22 @@ async fn commits_agree_across_an_empty_branch_of_the_tree() {
     // that the reference client commits as well.
     let gid = alice
         .runtime
-        .create_group(Some(&world.coordinator), "Five", "", vec![bob.clone()], None)
+        .create_group(
+            Some(&world.coordinator),
+            "Five",
+            "",
+            vec![bob.clone()],
+            None,
+        )
         .await
         .unwrap()
         .gid;
     for (name, pubkey) in ["bob", "carol", "dave", "erin"].into_iter().zip(&pubkeys) {
-        alice.runtime.invite_members(&gid, std::slice::from_ref(pubkey)).await.unwrap();
+        alice
+            .runtime
+            .invite_members(&gid, std::slice::from_ref(pubkey))
+            .await
+            .unwrap();
         world.join(name).await;
     }
     alice.say(&gid, "all five").await;
@@ -624,7 +703,10 @@ async fn commits_agree_across_an_empty_branch_of_the_tree() {
         .unwrap();
     world.agree(&["bob", "erin"], &alice.epoch(&gid)).await;
     world.say("erin", "after hushroom's commit").await;
-    assert_eq!(alice.heard(&gid).await.last().unwrap(), "after hushroom's commit");
+    assert_eq!(
+        alice.heard(&gid).await.last().unwrap(),
+        "after hushroom's commit"
+    );
 
     // The reference client commits across it; Hushroom follows.
     let renamed = world
@@ -643,7 +725,10 @@ async fn commits_agree_across_an_empty_branch_of_the_tree() {
     assert_eq!(json!(alice.epoch(&gid)), renamed["epoch"]);
     alice.say(&gid, "after the reference's commit").await;
     for name in ["bob", "erin"] {
-        assert_eq!(world.heard(name).await.last().unwrap(), "after the reference's commit");
+        assert_eq!(
+            world.heard(name).await.last().unwrap(),
+            "after the reference's commit"
+        );
     }
 
     // Each side adds someone into the empty branch; the newcomer's welcome
@@ -655,7 +740,10 @@ async fn commits_agree_across_an_empty_branch_of_the_tree() {
     let grace = world.hushroom("Grace").await;
     world
         .reference
-        .ask("addMember", json!({ "name": "bob", "alias": "g", "pubkey": grace.pubkey() }))
+        .ask(
+            "addMember",
+            json!({ "name": "bob", "alias": "g", "pubkey": grace.pubkey() }),
+        )
         .await;
     assert_eq!(grace.join().await, gid);
     alice.heard(&gid).await;
@@ -665,11 +753,18 @@ async fn commits_agree_across_an_empty_branch_of_the_tree() {
     grace.say(&gid, "grace here").await;
     for name in ["bob", "erin", "frank"] {
         let heard = world.heard(name).await;
-        assert_eq!(heard[heard.len() - 2..], strs(&["frank here", "grace here"]), "{name}");
+        assert_eq!(
+            heard[heard.len() - 2..],
+            strs(&["frank here", "grace here"]),
+            "{name}"
+        );
     }
     for hushroom in [&alice, &grace] {
         let heard = hushroom.heard(&gid).await;
-        assert_eq!(heard[heard.len() - 2..], strs(&["frank here", "grace here"]));
+        assert_eq!(
+            heard[heard.len() - 2..],
+            strs(&["frank here", "grace here"])
+        );
     }
 
     world.reference.ask("stop", json!({})).await;
@@ -692,11 +787,17 @@ async fn a_last_resort_key_package_serves_more_than_one_invitation() {
     // Hushroom publishes only a last-resort key package. The reference
     // client is given only one here as well.
     let alice = world.hushroom("Alice").await;
-    let made = world.reference.ask("session", json!({ "name": "bob" })).await;
+    let made = world
+        .reference
+        .ask("session", json!({ "name": "bob" }))
+        .await;
     let bob = made["pubkey"].as_str().unwrap().to_string();
     world
         .reference
-        .ask("genKeyPackage", json!({ "name": "bob", "lastResort": true }))
+        .ask(
+            "genKeyPackage",
+            json!({ "name": "bob", "lastResort": true }),
+        )
         .await;
 
     // Hushroom invites the reference client twice.
@@ -707,14 +808,21 @@ async fn a_last_resort_key_package_serves_more_than_one_invitation() {
             .await
             .unwrap()
             .gid;
-        alice.runtime.invite_members(&gid, std::slice::from_ref(&bob)).await.unwrap();
+        alice
+            .runtime
+            .invite_members(&gid, std::slice::from_ref(&bob))
+            .await
+            .unwrap();
         let joined = ask("join", alias, json!({})).await;
         assert_eq!(joined["id"], json!(gid));
         alice.say(&gid, "from hushroom").await;
         ask("send", alias, json!({ "text": "from the reference" })).await;
         let synced = ask("sync", alias, json!({})).await;
         assert_eq!(synced["issues"], json!([]));
-        assert_eq!(texts_of(&synced), strs(&["from hushroom", "from the reference"]));
+        assert_eq!(
+            texts_of(&synced),
+            strs(&["from hushroom", "from the reference"])
+        );
         assert_eq!(
             alice.heard(&gid).await,
             strs(&["from hushroom", "from the reference"])
@@ -733,7 +841,10 @@ async fn a_last_resort_key_package_serves_more_than_one_invitation() {
         alice.say(&gid, "from hushroom").await;
         let synced = ask("sync", alias, json!({})).await;
         assert_eq!(synced["issues"], json!([]));
-        assert_eq!(texts_of(&synced), strs(&["from the reference", "from hushroom"]));
+        assert_eq!(
+            texts_of(&synced),
+            strs(&["from the reference", "from hushroom"])
+        );
     }
 
     world.reference.ask("stop", json!({})).await;
@@ -796,7 +907,9 @@ async fn both_follow_the_live_stream() {
     .await;
     world.say("bob", "live from the reference").await;
     eventually("Hushroom reads a pushed message", || async {
-        alice.texts(&gid).contains(&"live from the reference".to_string())
+        alice
+            .texts(&gid)
+            .contains(&"live from the reference".to_string())
     })
     .await;
 
@@ -804,9 +917,10 @@ async fn both_follow_the_live_stream() {
     let long_a = long_text("hushroom");
     let long_b = long_text("the reference");
     alice.say(&gid, &long_a).await;
-    eventually("the reference client reads a long pushed message", || async {
-        texts_of(&bob_holds().await).contains(&long_a)
-    })
+    eventually(
+        "the reference client reads a long pushed message",
+        || async { texts_of(&bob_holds().await).contains(&long_a) },
+    )
     .await;
     world.say("bob", &long_b).await;
     eventually("Hushroom reads a long pushed message", || async {

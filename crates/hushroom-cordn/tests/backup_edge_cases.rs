@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
-use serde_json::Value;
 use hushroom_cordn::codec::backup::{BackupCodec, BackupEnvelope, BackupLock};
 use hushroom_cordn::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay};
 use hushroom_cordn::nostr::NostrKeys;
 use hushroom_cordn::runtime::{AccountRuntime, TransportOverride};
+use serde_json::Value;
 
 fn fixture(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -25,7 +25,10 @@ fn decode_rejects_files_that_are_not_cordn_backups() {
         ("not json at all", "File is not valid JSON"),
         ("[]", "Not a Cordn backup file"),
         ("{}", "Not a Cordn backup file"),
-        (r#"{"manifest":{"magic":"something-else"}}"#, "Not a Cordn backup file"),
+        (
+            r#"{"manifest":{"magic":"something-else"}}"#,
+            "Not a Cordn backup file",
+        ),
     ] {
         let err = BackupCodec::decode(text).unwrap_err();
         assert_eq!(err.to_string(), why, "input: {text}");
@@ -37,7 +40,10 @@ fn decode_rejects_a_schema_newer_than_supported() {
     let mut doc: Value = serde_json::from_str(&fixture("cordn-web-plain.json")).unwrap();
     doc["manifest"]["schemaVersion"] = 99.into();
     let err = BackupCodec::decode(&doc.to_string()).unwrap_err();
-    assert!(err.to_string().contains("newer than this client supports"), "{err}");
+    assert!(
+        err.to_string().contains("newer than this client supports"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -51,11 +57,15 @@ fn plain_files_are_not_reported_as_locked() {
 
 #[test]
 fn passphrase_round_trip_rejects_wrong_passphrase_and_tampering() {
-    let plain = BackupCodec::encode(&BackupCodec::decode(&fixture("cordn-web-plain.json")).unwrap())
-        .unwrap();
+    let plain =
+        BackupCodec::encode(&BackupCodec::decode(&fixture("cordn-web-plain.json")).unwrap())
+            .unwrap();
     let sealed = BackupEnvelope::seal_with_passphrase(&plain, "s3cret pass").unwrap();
     assert_eq!(BackupEnvelope::lock_kind(&sealed), BackupLock::Passphrase);
-    assert!(!sealed.contains("welcome"), "ciphertext must not leak content");
+    assert!(
+        !sealed.contains("welcome"),
+        "ciphertext must not leak content"
+    );
     assert_eq!(
         BackupEnvelope::open_with_passphrase(&sealed, "s3cret pass").unwrap(),
         plain
@@ -71,7 +81,9 @@ fn passphrase_round_trip_rejects_wrong_passphrase_and_tampering() {
     assert_eq!(err.to_string(), "Wrong passphrase or corrupted backup");
 
     // Truncated envelope is not valid JSON.
-    assert!(BackupEnvelope::open_with_passphrase(&sealed[..sealed.len() / 2], "s3cret pass").is_err());
+    assert!(
+        BackupEnvelope::open_with_passphrase(&sealed[..sealed.len() / 2], "s3cret pass").is_err()
+    );
 }
 
 #[test]
@@ -81,7 +93,10 @@ fn nip44_lock_opens_only_with_the_matching_key_and_not_by_passphrase() {
     let other = NostrKeys::generate();
     let sealed = BackupEnvelope::seal_with_signer(&plain, &owner, owner.public_key_hex()).unwrap();
     assert!(BackupEnvelope::open_with_signer(&sealed, &other).is_err());
-    assert_eq!(BackupEnvelope::open_with_signer(&sealed, &owner).unwrap(), plain);
+    assert_eq!(
+        BackupEnvelope::open_with_signer(&sealed, &owner).unwrap(),
+        plain
+    );
     let err = BackupEnvelope::open_with_passphrase(&sealed, "anything").unwrap_err();
     assert!(err.to_string().contains("Unsupported encryption"), "{err}");
 }
@@ -93,11 +108,19 @@ async fn account_with_group(
     dir: &std::path::Path,
     texts: &[&str],
 ) -> (Arc<AccountRuntime>, String) {
-    let rt = AccountRuntime::create_identity(dir, Some("Alice"), TransportOverride::Fixed(relay.clone()))
+    let rt = AccountRuntime::create_identity(
+        dir,
+        Some("Alice"),
+        TransportOverride::Fixed(relay.clone()),
+    )
+    .unwrap();
+    rt.add_coordinator(coord_pk, Some("Local Fake"), vec![], true)
         .unwrap();
-    rt.add_coordinator(coord_pk, Some("Local Fake"), vec![], true).unwrap();
     rt.reconcile_key_packages(coord_pk).await.unwrap();
-    let group = rt.create_group(Some(coord_pk), "Backup Room", "", vec![], None).await.unwrap();
+    let group = rt
+        .create_group(Some(coord_pk), "Backup Room", "", vec![], None)
+        .await
+        .unwrap();
     for text in texts {
         rt.send_text(&group.gid, text, None).await.unwrap();
     }
@@ -110,11 +133,15 @@ async fn export_without_messages_restores_groups_but_no_history() {
     let coord = FakeCordnServer::start(relay.clone());
     let coord_pk = coord.keys.public_key_hex().to_string();
     let dir = tempfile::tempdir().unwrap();
-    let (alice, gid) = account_with_group(&relay, &coord_pk, dir.path(), &["secret one", "secret two"]).await;
+    let (alice, gid) =
+        account_with_group(&relay, &coord_pk, dir.path(), &["secret one", "secret two"]).await;
     assert_eq!(alice.store_messages(&gid).unwrap().len(), 2);
 
     let exported = alice.export_backup_json(None, false, "0.1.0-test").unwrap();
-    assert!(!exported.contains("secret one"), "history must not be in the file");
+    assert!(
+        !exported.contains("secret one"),
+        "history must not be in the file"
+    );
     let doc = BackupCodec::decode(&exported).unwrap();
     assert!(!doc.manifest.include_messages);
     assert_eq!(doc.groups.len(), 1);
@@ -130,7 +157,10 @@ async fn export_without_messages_restores_groups_but_no_history() {
     )
     .unwrap();
     assert_eq!(restored.pubkey_hex(), alice.pubkey_hex());
-    assert!(restored.store_group(&gid).unwrap().is_some(), "the group itself is restored");
+    assert!(
+        restored.store_group(&gid).unwrap().is_some(),
+        "the group itself is restored"
+    );
     assert!(restored.store_messages(&gid).unwrap().is_empty());
 }
 
@@ -143,7 +173,9 @@ async fn merging_into_a_profile_with_other_data_adds_and_keeps_both() {
     let (alice, gid) = account_with_group(&relay, &coord_pk, dir.path(), &["first"]).await;
 
     // A second device is restored from today's backup, then diverges locally.
-    let early = alice.export_backup_json(Some("pw"), true, "0.1.0-test").unwrap();
+    let early = alice
+        .export_backup_json(Some("pw"), true, "0.1.0-test")
+        .unwrap();
     let device_dir = tempfile::tempdir().unwrap();
     let device = AccountRuntime::restore_backup(
         device_dir.path(),
@@ -158,11 +190,16 @@ async fn merging_into_a_profile_with_other_data_adds_and_keeps_both() {
         .create_group(Some(&coord_pk), "Device Only", "", vec![], None)
         .await
         .unwrap();
-    device.send_text(&local.gid, "only on the device", None).await.unwrap();
+    device
+        .send_text(&local.gid, "only on the device", None)
+        .await
+        .unwrap();
 
     // Meanwhile the original keeps chatting, and a later backup captures it.
     alice.send_text(&gid, "second", None).await.unwrap();
-    let late = alice.export_backup_json(Some("pw"), true, "0.1.0-test").unwrap();
+    let late = alice
+        .export_backup_json(Some("pw"), true, "0.1.0-test")
+        .unwrap();
 
     let stats = device.merge_backup_json(&late, Some("pw")).unwrap();
     assert!(stats.messages >= 1);
@@ -173,8 +210,15 @@ async fn merging_into_a_profile_with_other_data_adds_and_keeps_both() {
         .into_iter()
         .map(|m| m.content)
         .collect();
-    assert!(shared.contains(&"first".to_owned()) && shared.contains(&"second".to_owned()), "{shared:?}");
-    assert_eq!(shared.iter().filter(|c| *c == "first").count(), 1, "no duplicates: {shared:?}");
+    assert!(
+        shared.contains(&"first".to_owned()) && shared.contains(&"second".to_owned()),
+        "{shared:?}"
+    );
+    assert_eq!(
+        shared.iter().filter(|c| *c == "first").count(),
+        1,
+        "no duplicates: {shared:?}"
+    );
     assert!(
         device
             .store_messages(&local.gid)

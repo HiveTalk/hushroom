@@ -167,10 +167,9 @@ impl EventRef {
                     }
                     author_hex = Some(hex::encode(v));
                 }
-                3
-                    if v.len() == 4 => {
-                        kind = Some(u32::from_be_bytes(v.try_into().ok()?));
-                    }
+                3 if v.len() == 4 => {
+                    kind = Some(u32::from_be_bytes(v.try_into().ok()?));
+                }
                 _ => {}
             }
         }
@@ -218,10 +217,9 @@ impl Naddr {
                     }
                     pubkey_hex = Some(hex::encode(v));
                 }
-                3
-                    if v.len() == 4 => {
-                        kind = Some(u32::from_be_bytes(v.try_into().ok()?));
-                    }
+                3 if v.len() == 4 => {
+                    kind = Some(u32::from_be_bytes(v.try_into().ok()?));
+                }
                 _ => {}
             }
         }
@@ -257,7 +255,8 @@ mod tests {
     const COORD: &str = "92753cbe63e943d0c4a0c61d745437892af6e98f179ce04a7a863aad4e00b1a5";
     const PERSON: &str = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
     const NPROFILE_COORD: &str = "nprofile1qyvhwumn8ghj7un9d3shjtnrdah8getcw3mx6tn0wfnszxnhwden5te0wfjkcctexghxxmmww3jhsarkd5hx7un8qyt8wumn8ghj7un9d3shjtnswf5k6ctv9ehx2aqqyzf82097v05585xy5rrp6az5x7yj4ahf3uteecz202rr4t2wqzc62grehpz";
-    const NPROFILE_NO_RELAY: &str = "nprofile1qqsfyafuhe37js7scjsvv8t52smcj2hkax83088qffagvw4dfcqtrfg8rrlhn";
+    const NPROFILE_NO_RELAY: &str =
+        "nprofile1qqsfyafuhe37js7scjsvv8t52smcj2hkax83088qffagvw4dfcqtrfg8rrlhn";
     #[test]
     fn nprofile_matches_cordn_web() {
         let relays = vec![

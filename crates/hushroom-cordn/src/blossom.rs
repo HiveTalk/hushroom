@@ -1,12 +1,12 @@
 //! Minimal Blossom client (BUD-01/02/06/11/12) compatible with `BlossomClient.kt` and `cordn-web`.
 
+use crate::nostr::NostrKeys;
 use crate::nostr::event::NostrEvent;
 use crate::nostr::signer::AccountSigner;
-use crate::nostr::NostrKeys;
-use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
+use base64::engine::general_purpose::STANDARD as B64;
 use reqwest::Client;
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -103,9 +103,11 @@ impl BlossomClient {
         if let Some(x) = sha256_hex {
             tags.push(vec!["x".to_string(), x.to_string()]);
         }
-        NostrEvent::build_signed(keys, now, 24242, tags, content).map_err(|e| BlossomError::Failed {
-            message: format!("Failed to sign Blossom auth event: {e}"),
-            status: None,
+        NostrEvent::build_signed(keys, now, 24242, tags, content).map_err(|e| {
+            BlossomError::Failed {
+                message: format!("Failed to sign Blossom auth event: {e}"),
+                status: None,
+            }
         })
     }
 
@@ -160,7 +162,13 @@ impl BlossomClient {
             }
             None => {
                 let keys = NostrKeys::generate();
-                Self::auth_event(&keys, "upload", server, Some(&hash), "Upload encrypted media")?
+                Self::auth_event(
+                    &keys,
+                    "upload",
+                    server,
+                    Some(&hash),
+                    "Upload encrypted media",
+                )?
             }
         };
         let auth_hdr = Self::auth_header(&auth);
@@ -218,7 +226,13 @@ impl BlossomClient {
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(String::new);
             let body_hint = if reason.is_empty() {
-                res.text().await.unwrap_or_default().trim().chars().take(160).collect()
+                res.text()
+                    .await
+                    .unwrap_or_default()
+                    .trim()
+                    .chars()
+                    .take(160)
+                    .collect()
             } else {
                 reason
             };
@@ -228,7 +242,10 @@ impl BlossomClient {
                 format!(": {body_hint}")
             };
             let message = if status == 413 {
-                format!("{} will not take a file this big{suffix}", Self::host_of(server))
+                format!(
+                    "{} will not take a file this big{suffix}",
+                    Self::host_of(server)
+                )
             } else {
                 format!("Blossom upload to {server} failed ({status}){suffix}")
             };
@@ -242,10 +259,11 @@ impl BlossomClient {
             message: format!("Blossom descriptor read failed: {e}"),
             status: Some(status),
         })?;
-        let descriptor: Value = serde_json::from_str(&body_text).map_err(|_| BlossomError::Failed {
-            message: "Blossom upload returned a non-JSON descriptor".into(),
-            status: Some(status),
-        })?;
+        let descriptor: Value =
+            serde_json::from_str(&body_text).map_err(|_| BlossomError::Failed {
+                message: "Blossom upload returned a non-JSON descriptor".into(),
+                status: Some(status),
+            })?;
         let url = descriptor
             .get("url")
             .and_then(Value::as_str)
@@ -257,7 +275,8 @@ impl BlossomClient {
             .to_string();
         if descriptor.get("sha256").and_then(Value::as_str) != Some(hash.as_str()) {
             return Err(BlossomError::Failed {
-                message: "Blossom upload returned an unexpected descriptor (sha256 mismatch)".into(),
+                message: "Blossom upload returned an unexpected descriptor (sha256 mismatch)"
+                    .into(),
                 status: Some(status),
             });
         }
@@ -269,10 +288,15 @@ impl BlossomClient {
     }
 
     pub async fn fetch(&self, url: &str) -> Result<Vec<u8>, BlossomError> {
-        let res = self.http.get(url).send().await.map_err(|e| BlossomError::Failed {
-            message: format!("Blossom fetch failed: {e}"),
-            status: None,
-        })?;
+        let res = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| BlossomError::Failed {
+                message: format!("Blossom fetch failed: {e}"),
+                status: None,
+            })?;
         let status = res.status().as_u16();
         if !(200..300).contains(&status) {
             return Err(BlossomError::Failed {
@@ -320,9 +344,7 @@ impl BlossomClient {
         for server in servers {
             match self.upload(server, blob, signer).await {
                 Ok(up) => {
-                    if verify
-                        && let Err(e) = self.verify_roundtrip(&up.url, &up.sha256_hex).await
-                    {
+                    if verify && let Err(e) = self.verify_roundtrip(&up.url, &up.sha256_hex).await {
                         errors.push(format!("{}: {e}", Self::host_of(server)));
                         continue;
                     }

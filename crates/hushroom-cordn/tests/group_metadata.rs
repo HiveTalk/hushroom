@@ -2,7 +2,7 @@
 //! fields after `image_url` (Cordn spec/01 section 4).
 
 use hushroom_cordn::mls::codecs::CordnGroup;
-use hushroom_cordn::mls::extensions::{Extension, GroupMetadata, GROUP_METADATA_EXTENSION_TYPE};
+use hushroom_cordn::mls::extensions::{Extension, GROUP_METADATA_EXTENSION_TYPE, GroupMetadata};
 
 fn field(bytes: &[u8]) -> Vec<u8> {
     let mut out = (bytes.len() as u16).to_be_bytes().to_vec();
@@ -26,10 +26,12 @@ fn reference_bytes(name: &str, admins: &[[u8; 32]], trailing: &[u8]) -> Vec<u8> 
 /// A group of one whose metadata extension holds exactly `raw`.
 fn group_with_raw_metadata(own: &str, raw: Vec<u8>) -> CordnGroup {
     let mut group = CordnGroup::create("metadata-gid", own, None).unwrap();
-    group.inner.propose_group_context_extensions(vec![Extension {
-        extension_type: GROUP_METADATA_EXTENSION_TYPE,
-        extension_data: raw,
-    }]);
+    group
+        .inner
+        .propose_group_context_extensions(vec![Extension {
+            extension_type: GROUP_METADATA_EXTENSION_TYPE,
+            extension_data: raw,
+        }]);
     group.inner.commit(None).unwrap();
     group
 }

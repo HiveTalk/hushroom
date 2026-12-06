@@ -1,14 +1,14 @@
 //! `cordn-web-backup` v1 JSON document codec and PBKDF2/NIP-44 AES-256-GCM envelope.
 
-use crate::nostr::bech32::normalize_pubkey;
 use crate::nostr::NostrKeys;
+use crate::nostr::bech32::normalize_pubkey;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
-use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
 use pbkdf2::pbkdf2_hmac;
 use rand::RngCore;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::Sha256;
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -151,7 +151,10 @@ impl BackupCodec {
             "ownerPubkey".into(),
             Value::String(doc.manifest.owner_pubkey.clone()),
         );
-        manifest.insert("includeMessages".into(), json!(doc.manifest.include_messages));
+        manifest.insert(
+            "includeMessages".into(),
+            json!(doc.manifest.include_messages),
+        );
         manifest.insert("encrypted".into(), json!(false));
 
         root.insert("manifest".into(), Value::Object(manifest));
@@ -386,8 +389,9 @@ impl BackupEnvelope {
         signer: &NostrKeys,
         pubkey_hex: &str,
     ) -> Result<String, BackupError> {
-        let target_hex = normalize_pubkey(pubkey_hex)
-            .ok_or_else(|| BackupError::Message(format!("Not a 32-byte public key: {pubkey_hex}")))?;
+        let target_hex = normalize_pubkey(pubkey_hex).ok_or_else(|| {
+            BackupError::Message(format!("Not a 32-byte public key: {pubkey_hex}"))
+        })?;
         let target_bytes: [u8; 32] = hex::decode(&target_hex)
             .map_err(|_| BackupError::Message("Not a 32-byte public key".into()))?
             .try_into()
@@ -417,10 +421,9 @@ impl BackupEnvelope {
         let root: Map<String, Value> = serde_json::from_str(text)
             .map_err(|_| BackupError::Message("File is not valid JSON".into()))?;
         let kdf = require_supported(&root, KDF_NIP44)?;
-        let file_for = kdf
-            .get("pubkey")
-            .and_then(Value::as_str)
-            .ok_or_else(|| BackupError::Message("Unsupported encryption parameters in backup".into()))?;
+        let file_for = kdf.get("pubkey").and_then(Value::as_str).ok_or_else(|| {
+            BackupError::Message("Unsupported encryption parameters in backup".into())
+        })?;
         let signer_pk = signer.public_key_hex();
         if !file_for.eq_ignore_ascii_case(signer_pk) {
             return Err(BackupError::Message(format!(
@@ -430,7 +433,9 @@ impl BackupEnvelope {
         let wrapped = kdf
             .get("wrappedKey")
             .and_then(Value::as_str)
-            .ok_or_else(|| BackupError::Message("Unsupported encryption parameters in backup".into()))?;
+            .ok_or_else(|| {
+                BackupError::Message("Unsupported encryption parameters in backup".into())
+            })?;
         let target_bytes: [u8; 32] = hex::decode(file_for)
             .ok()
             .and_then(|v| v.try_into().ok())
@@ -438,11 +443,12 @@ impl BackupEnvelope {
         let key_hex = signer.nip44_decrypt(&target_bytes, wrapped).map_err(|e| {
             BackupError::Message(format!("The signer could not unwrap the backup's key: {e}"))
         })?;
-        let key_vec = hex::decode(key_hex.trim())
-            .map_err(|_| BackupError::Message("The backup's key did not unwrap to 32 bytes".into()))?;
-        let key: [u8; KEY_BYTES] = key_vec
-            .try_into()
-            .map_err(|_| BackupError::Message("The backup's key did not unwrap to 32 bytes".into()))?;
+        let key_vec = hex::decode(key_hex.trim()).map_err(|_| {
+            BackupError::Message("The backup's key did not unwrap to 32 bytes".into())
+        })?;
+        let key: [u8; KEY_BYTES] = key_vec.try_into().map_err(|_| {
+            BackupError::Message("The backup's key did not unwrap to 32 bytes".into())
+        })?;
         decrypt_envelope(
             &root,
             &key,
@@ -470,14 +476,15 @@ fn require_supported<'a>(
     root: &'a Map<String, Value>,
     expected_kdf: &str,
 ) -> Result<&'a Map<String, Value>, BackupError> {
-    let kdf = root
-        .get("kdf")
-        .and_then(Value::as_object)
-        .ok_or_else(|| BackupError::Message("Unsupported encryption parameters in backup".into()))?;
+    let kdf = root.get("kdf").and_then(Value::as_object).ok_or_else(|| {
+        BackupError::Message("Unsupported encryption parameters in backup".into())
+    })?;
     let cipher = root
         .get("cipher")
         .and_then(Value::as_object)
-        .ok_or_else(|| BackupError::Message("Unsupported encryption parameters in backup".into()))?;
+        .ok_or_else(|| {
+            BackupError::Message("Unsupported encryption parameters in backup".into())
+        })?;
     if kdf.get("algorithm").and_then(Value::as_str) != Some(expected_kdf)
         || cipher.get("algorithm").and_then(Value::as_str) != Some(CIPHER_AES_GCM)
     {
@@ -489,10 +496,9 @@ fn require_supported<'a>(
 }
 
 fn decode_b64_field(obj: &Map<String, Value>, key: &str) -> Result<Vec<u8>, BackupError> {
-    let s = obj
-        .get(key)
-        .and_then(Value::as_str)
-        .ok_or_else(|| BackupError::Message("Unsupported encryption parameters in backup".into()))?;
+    let s = obj.get(key).and_then(Value::as_str).ok_or_else(|| {
+        BackupError::Message("Unsupported encryption parameters in backup".into())
+    })?;
     B64.decode(s)
         .map_err(|_| BackupError::Message("Unsupported encryption parameters in backup".into()))
 }
@@ -521,7 +527,9 @@ fn decrypt_envelope(
     let cipher = root
         .get("cipher")
         .and_then(Value::as_object)
-        .ok_or_else(|| BackupError::Message("Unsupported encryption parameters in backup".into()))?;
+        .ok_or_else(|| {
+            BackupError::Message("Unsupported encryption parameters in backup".into())
+        })?;
     let iv = decode_b64_field(cipher, "iv")?;
     let ciphertext = decode_b64_field(root, "ciphertext")?;
     let iv_arr: [u8; IV_BYTES] = iv
@@ -741,19 +749,26 @@ fn encode_message(m: &BackupMessage) -> Value {
 }
 
 fn decode_staircase(o: &Map<String, Value>) -> StaircaseExtension {
-    let multi_device = o.get("multiDevice").and_then(Value::as_object).and_then(|md| {
-        let connection = md.get("connection").and_then(Value::as_str)?.to_string();
-        let blossom_servers = md
-            .get("blossomServers")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
-            .unwrap_or_default();
-        Some(MultiDeviceBackup {
-            connection,
-            blossom_servers,
-            extra: without_keys(md, &["connection", "blossomServers"]),
-        })
-    });
+    let multi_device = o
+        .get("multiDevice")
+        .and_then(Value::as_object)
+        .and_then(|md| {
+            let connection = md.get("connection").and_then(Value::as_str)?.to_string();
+            let blossom_servers = md
+                .get("blossomServers")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(MultiDeviceBackup {
+                connection,
+                blossom_servers,
+                extra: without_keys(md, &["connection", "blossomServers"]),
+            })
+        });
     let groups = o
         .get("groups")
         .and_then(Value::as_object)

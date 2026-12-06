@@ -1,8 +1,8 @@
 //! spec/03 §4 sealed group payload: `base64(nonce[12] || ChaCha20-Poly1305(key, nonce, aad="")(MLSMessage))`
 //! with `key = MLS-Exporter("cordn", "group-payload", 32)`.
 
-use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use rand::RngCore;
@@ -46,7 +46,8 @@ impl SealedPayload {
         mls_message: &[u8],
         nonce12: &[u8; NONCE_BYTES],
     ) -> Result<String, UnsealError> {
-        let cipher = ChaCha20Poly1305::new_from_slice(key32).map_err(|_| UnsealError::InvalidKey)?;
+        let cipher =
+            ChaCha20Poly1305::new_from_slice(key32).map_err(|_| UnsealError::InvalidKey)?;
         let n = Nonce::from_slice(nonce12);
         let ct = cipher
             .encrypt(
@@ -70,7 +71,8 @@ impl SealedPayload {
         if payload.len() < MIN_BYTES {
             return Err(UnsealError::TooShort);
         }
-        let cipher = ChaCha20Poly1305::new_from_slice(key32).map_err(|_| UnsealError::InvalidKey)?;
+        let cipher =
+            ChaCha20Poly1305::new_from_slice(key32).map_err(|_| UnsealError::InvalidKey)?;
         let n = Nonce::from_slice(&payload[..NONCE_BYTES]);
         cipher
             .decrypt(

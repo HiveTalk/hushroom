@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast;
 use tokio_tungstenite::tungstenite::Message;
@@ -43,10 +43,7 @@ pub async fn start() -> String {
     format!("ws://{addr}")
 }
 
-async fn serve(
-    ws: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
-    shared: Arc<Shared>,
-) {
+async fn serve(ws: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>, shared: Arc<Shared>) {
     let (mut tx, mut rx) = ws.split();
     let mut live = shared.live.subscribe();
     let mut subscriptions: HashMap<String, Vec<Value>> = HashMap::new();
@@ -137,9 +134,8 @@ fn matches(filter: &Value, event: &Value) -> bool {
     let Some(filter) = filter.as_object() else {
         return false;
     };
-    let one_of = |wanted: &Value, have: &Value| {
-        wanted.as_array().is_some_and(|list| list.contains(have))
-    };
+    let one_of =
+        |wanted: &Value, have: &Value| wanted.as_array().is_some_and(|list| list.contains(have));
     filter.iter().all(|(key, wanted)| match key.as_str() {
         "ids" => one_of(wanted, &event["id"]),
         "authors" => one_of(wanted, &event["pubkey"]),
@@ -149,9 +145,9 @@ fn matches(filter: &Value, event: &Value) -> bool {
         "limit" | "search" => true,
         tag if tag.len() == 2 && tag.starts_with('#') => {
             let name = &tag[1..];
-            event["tags"].as_array().is_some_and(|tags| {
-                tags.iter().any(|t| t[0] == name && one_of(wanted, &t[1]))
-            })
+            event["tags"]
+                .as_array()
+                .is_some_and(|tags| tags.iter().any(|t| t[0] == name && one_of(wanted, &t[1])))
         }
         _ => true,
     })

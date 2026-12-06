@@ -1,9 +1,9 @@
 //! NIP-44 v2 encrypted payloads, plus nostr-tools >= 2.23.9 extended length prefix (>= 65536 bytes).
 
-use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
-use chacha20::cipher::{KeyIvInit, StreamCipher};
+use base64::engine::general_purpose::STANDARD as B64;
 use chacha20::ChaCha20;
+use chacha20::cipher::{KeyIvInit, StreamCipher};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use k256::{PublicKey, SecretKey};
@@ -98,7 +98,11 @@ pub fn calc_padded_len(unpadded_len: usize) -> Result<usize, Nip44Error> {
         return Ok(32);
     }
     let next_power = (unpadded_len - 1).next_power_of_two();
-    let chunk = if next_power <= 256 { 32 } else { next_power / 8 };
+    let chunk = if next_power <= 256 {
+        32
+    } else {
+        next_power / 8
+    };
     Ok(chunk * (((unpadded_len - 1) / chunk) + 1))
 }
 
@@ -108,7 +112,11 @@ fn pad(plaintext: &[u8]) -> Result<Vec<u8>, Nip44Error> {
         return Err(Nip44Error::InvalidPlaintextSize(len));
     }
     let padded_len = calc_padded_len(len)?;
-    let header_len = if len < EXTENDED_PREFIX_THRESHOLD { 2 } else { 6 };
+    let header_len = if len < EXTENDED_PREFIX_THRESHOLD {
+        2
+    } else {
+        6
+    };
     let mut out = vec![0u8; header_len + padded_len];
     if len < EXTENDED_PREFIX_THRESHOLD {
         out[..2].copy_from_slice(&(len as u16).to_be_bytes());
@@ -270,7 +278,10 @@ mod tests {
         for case in mk_sec["keys"].as_array().unwrap() {
             let nonce = hex::decode(case["nonce"].as_str().unwrap()).unwrap();
             let mk = message_keys(&conv_key, &nonce).unwrap();
-            assert_eq!(hex::encode(mk.chacha_key), case["chacha_key"].as_str().unwrap());
+            assert_eq!(
+                hex::encode(mk.chacha_key),
+                case["chacha_key"].as_str().unwrap()
+            );
             assert_eq!(
                 hex::encode(mk.chacha_nonce),
                 case["chacha_nonce"].as_str().unwrap()

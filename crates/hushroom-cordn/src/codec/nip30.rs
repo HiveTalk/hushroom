@@ -7,10 +7,10 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    codec::imeta::{is_valid_emoji_name, MAX_EMOJI_NAME},
+    codec::imeta::{MAX_EMOJI_NAME, is_valid_emoji_name},
     nostr::{
         event::Filter,
-        relay::{query_relays, RelayPool},
+        relay::{RelayPool, query_relays},
     },
 };
 
@@ -129,9 +129,7 @@ impl BuiltInPack {
             "cindy-laugh" => Some(include_bytes!("../../assets/stickers/cindy-laugh.webp")),
             "cindy-shocked" => Some(include_bytes!("../../assets/stickers/cindy-shocked.webp")),
             "cindy-sleepy" => Some(include_bytes!("../../assets/stickers/cindy-sleepy.webp")),
-            "cindy-thumbs-up" => {
-                Some(include_bytes!("../../assets/stickers/cindy-thumbs-up.webp"))
-            }
+            "cindy-thumbs-up" => Some(include_bytes!("../../assets/stickers/cindy-thumbs-up.webp")),
             "sam-heart" => Some(include_bytes!("../../assets/stickers/sam-heart.webp")),
             "step-welcome" => Some(include_bytes!("../../assets/stickers/step-welcome.webp")),
             "step-dance" => Some(include_bytes!("../../assets/stickers/step-dance.webp")),
@@ -177,7 +175,8 @@ impl Nip30 {
         let mut i = 0;
         while i < bytes.len() {
             if bytes[i] == b':' {
-                let prev_alnum = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'/');
+                let prev_alnum =
+                    i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'/');
                 if !prev_alnum {
                     let start = i + 1;
                     let mut end = start;
@@ -312,11 +311,7 @@ pub async fn fetch_user_expressions(
             &relay_list,
             Filter {
                 authors: Some(vec![own_pk.clone()]),
-                kinds: Some(vec![
-                    KIND_EMOJI_LIST,
-                    KIND_EMOJI_SET,
-                    KIND_FILE_METADATA,
-                ]),
+                kinds: Some(vec![KIND_EMOJI_LIST, KIND_EMOJI_SET, KIND_FILE_METADATA]),
                 limit: Some(60),
                 ..Default::default()
             },
@@ -350,10 +345,7 @@ pub async fn fetch_user_expressions(
                             && let Some((author, ident)) = rest.split_once(':')
                             && author.len() == 64
                         {
-                            referenced_coords.push((
-                                author.to_ascii_lowercase(),
-                                ident.to_owned(),
-                            ));
+                            referenced_coords.push((author.to_ascii_lowercase(), ident.to_owned()));
                         }
                     }
                 }
@@ -567,7 +559,9 @@ mod tests {
         assert_eq!(Nip30::lone_sticker(":cindy-wave:"), Some("cindy-wave"));
         assert_eq!(Nip30::lone_sticker(":cindy-wave: hi"), None);
         assert_eq!(
-            Nip30::extract_shortcodes("hey :pepeJAM: check https://example.com:8080 and :cindy-wave:!"),
+            Nip30::extract_shortcodes(
+                "hey :pepeJAM: check https://example.com:8080 and :cindy-wave:!"
+            ),
             vec!["pepeJAM".to_owned(), "cindy-wave".to_owned()]
         );
     }

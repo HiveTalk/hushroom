@@ -18,8 +18,8 @@ use hushroom_cordn::codec::{EmojiMedia, Envelope, Imeta, SealedPayload};
 use hushroom_cordn::contextvm::records::RecordFramer;
 use hushroom_cordn::group_ref::GroupRef;
 use hushroom_cordn::mls::codecs::{
-    decode_key_package_bundle, decode_state_envelope, import_ts_mls_client_state, CordnGroup,
-    ProcessOutcome,
+    CordnGroup, ProcessOutcome, decode_key_package_bundle, decode_state_envelope,
+    import_ts_mls_client_state,
 };
 use hushroom_cordn::mls::extensions::GroupMetadata;
 use hushroom_cordn::mls::framing::{MlsMessage, PrivateMessage, PublicMessage, WireFormat};
@@ -31,17 +31,21 @@ use hushroom_cordn::mls::tls::{TlsEncode, TlsReader};
 use hushroom_cordn::mls::tree::{LeafNode, RatchetTree};
 use hushroom_cordn::mls::{generate_cordn_key_package, inspect_key_package, treekem};
 use hushroom_cordn::nostr::event::NostrEvent;
-use hushroom_cordn::nostr::{bech32, nip19, nip44, NostrKeys};
+use hushroom_cordn::nostr::{NostrKeys, bech32, nip19, nip44};
 use hushroom_cordn::{links, md};
 use serde_json::Value;
 
 fn fixture(path: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(path)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(path)
 }
 
 fn base64_fixture(name: &str) -> Vec<u8> {
     let text = std::fs::read_to_string(fixture(&format!("conformance/gen/{name}"))).expect(name);
-    base64::engine::general_purpose::STANDARD.decode(text.trim()).expect(name)
+    base64::engine::general_purpose::STANDARD
+        .decode(text.trim())
+        .expect(name)
 }
 
 /// Every hex field of every case in one of the MLS vector files.
@@ -52,9 +56,10 @@ fn vector_fields(file: &str, most_cases: usize) -> Vec<Vec<u8>> {
     for case in cases.iter().take(most_cases) {
         for value in case.as_object().unwrap().values() {
             if let Some(bytes) = value.as_str().and_then(|s| hex::decode(s).ok())
-                && !bytes.is_empty() {
-                    out.push(bytes);
-                }
+                && !bytes.is_empty()
+            {
+                out.push(bytes);
+            }
         }
     }
     out
@@ -62,7 +67,10 @@ fn vector_fields(file: &str, most_cases: usize) -> Vec<Vec<u8>> {
 
 /// Reads `bytes` as `T` and, when that works, writes it back out: a value
 /// the reader let in must be one the writer can handle.
-fn read_as<T: TlsEncode, E>(bytes: &[u8], read: impl Fn(&mut TlsReader<'_>) -> Result<T, E>) -> Option<T> {
+fn read_as<T: TlsEncode, E>(
+    bytes: &[u8],
+    read: impl Fn(&mut TlsReader<'_>) -> Result<T, E>,
+) -> Option<T> {
     let value = read(&mut TlsReader::new(bytes)).ok()?;
     let _ = value.to_tls_bytes();
     Some(value)
@@ -133,7 +141,13 @@ fn no_mls_structure_panics_its_reader() {
     for name in ["bob-kp.bin", "bob-lastresort-kp.bin", "far-new-kp.bin"] {
         inputs.push(std::fs::read(fixture(&format!("conformance/gen/{name}"))).expect(name));
     }
-    for name in ["commit-add.b64", "commit-meta.b64", "commit-remove.b64", "app-1.b64", "far-welcome.b64"] {
+    for name in [
+        "commit-add.b64",
+        "commit-meta.b64",
+        "commit-remove.b64",
+        "app-1.b64",
+        "far-welcome.b64",
+    ] {
         inputs.push(base64_fixture(name));
     }
     let metadata = GroupMetadata {
@@ -143,7 +157,9 @@ fn no_mls_structure_panics_its_reader() {
         ..Default::default()
     };
     inputs.push(metadata.encode().unwrap());
-    mutate::fuzz("mls structures", &inputs, 60_000, |bytes, _| read_every_way(bytes));
+    mutate::fuzz("mls structures", &inputs, 60_000, |bytes, _| {
+        read_every_way(bytes)
+    });
 }
 
 /// An admin, a member they added, and a third person's key package. The
@@ -173,7 +189,8 @@ fn room() -> Room {
     .unwrap();
     let add = admin.commit_add_members(&[&member.kp_bytes]).unwrap();
     let welcome = add.welcome_bytes.clone().unwrap();
-    let joined = CordnGroup::join_from_welcome(&welcome, &member.kp_bytes, &member.bundle_bytes).unwrap();
+    let joined =
+        CordnGroup::join_from_welcome(&welcome, &member.kp_bytes, &member.bundle_bytes).unwrap();
     Room {
         admin,
         member: joined,
@@ -195,7 +212,10 @@ fn difference(real: &[u8], damaged: &[u8]) -> String {
 }
 
 fn accepted(outcome: &ProcessOutcome) -> bool {
-    !matches!(outcome, ProcessOutcome::Failed(_) | ProcessOutcome::Rejected { .. })
+    !matches!(
+        outcome,
+        ProcessOutcome::Failed(_) | ProcessOutcome::Rejected { .. }
+    )
 }
 
 /// Messages the admin really sent, each damaged and handed to the member.
@@ -212,10 +232,26 @@ fn a_damaged_message_is_refused_and_the_real_one_still_read() {
         ..Default::default()
     };
     let real: Vec<Vec<u8>> = vec![
-        room.admin.clone().encrypt_application(b"hello from the admin", b"").unwrap(),
-        room.admin.clone().encrypt_application(&[0x5a; 900], b"aad").unwrap(),
-        room.admin.clone().commit_self_update().unwrap().framed_commit_bytes.clone(),
-        room.admin.clone().commit_metadata(&renamed).unwrap().framed_commit_bytes.clone(),
+        room.admin
+            .clone()
+            .encrypt_application(b"hello from the admin", b"")
+            .unwrap(),
+        room.admin
+            .clone()
+            .encrypt_application(&[0x5a; 900], b"aad")
+            .unwrap(),
+        room.admin
+            .clone()
+            .commit_self_update()
+            .unwrap()
+            .framed_commit_bytes
+            .clone(),
+        room.admin
+            .clone()
+            .commit_metadata(&renamed)
+            .unwrap()
+            .framed_commit_bytes
+            .clone(),
         room.admin
             .clone()
             .commit_add_members(&[&room.newcomer_key_package])
@@ -231,7 +267,10 @@ fn a_damaged_message_is_refused_and_the_real_one_still_read() {
     ];
     for (i, message) in real.iter().enumerate() {
         let outcome = room.member.clone().process_with_admin_policy(message);
-        assert!(accepted(&outcome), "real message {i} was not read: {outcome:?}");
+        assert!(
+            accepted(&outcome),
+            "real message {i} was not read: {outcome:?}"
+        );
     }
 
     let mut let_in = Vec::new();
@@ -273,7 +312,9 @@ fn a_damaged_welcome_is_refused() {
         if bytes == room.welcome.as_slice() {
             return;
         }
-        if let Ok(group) = CordnGroup::join_from_welcome(bytes, &room.member_key_package, &room.member_bundle) {
+        if let Ok(group) =
+            CordnGroup::join_from_welcome(bytes, &room.member_key_package, &room.member_bundle)
+        {
             let _ = group.members();
             let _ = group.snapshot();
             joined.push((difference(&room.welcome, bytes), hex::encode(bytes)));
@@ -306,7 +347,10 @@ fn a_damaged_welcome_is_refused() {
 #[test]
 fn damaged_saved_state_is_refused_or_usable() {
     let room = room();
-    let mut inputs = vec![room.member.snapshot().unwrap(), room.admin.snapshot().unwrap()];
+    let mut inputs = vec![
+        room.member.snapshot().unwrap(),
+        room.admin.snapshot().unwrap(),
+    ];
     for name in [
         "alice-state-e0.b64",
         "alice-state-e2.b64",
@@ -317,8 +361,18 @@ fn damaged_saved_state_is_refused_or_usable() {
     ] {
         inputs.push(base64_fixture(name));
     }
-    let message = room.admin.clone().encrypt_application(b"hello", b"").unwrap();
-    let commit = room.admin.clone().commit_self_update().unwrap().framed_commit_bytes.clone();
+    let message = room
+        .admin
+        .clone()
+        .encrypt_application(b"hello", b"")
+        .unwrap();
+    let commit = room
+        .admin
+        .clone()
+        .commit_self_update()
+        .unwrap()
+        .framed_commit_bytes
+        .clone();
     mutate::fuzz("saved state", &inputs, 6_000, |bytes, _| {
         let _ = decode_state_envelope(bytes);
         let _ = import_ts_mls_client_state(bytes, &Default::default());
@@ -353,7 +407,9 @@ fn no_link_or_identifier_panics_its_reader() {
     let keys = NostrKeys::generate();
     let npub = keys.npub();
     let relay = "wss://relay.example.com".to_string();
-    let bare = GroupRef::bare("0123456789abcdef0123456789abcdef").encode().unwrap();
+    let bare = GroupRef::bare("0123456789abcdef0123456789abcdef")
+        .encode()
+        .unwrap();
     let full = GroupRef::new(
         "0123456789abcdef0123456789abcdef",
         Some(keys.public_key_hex().to_string()),
@@ -373,34 +429,46 @@ fn no_link_or_identifier_panics_its_reader() {
         format!("hushroom:{full}"),
         format!("umbra:{bare}"),
         format!("https://cordn.net/app/#{full}?m=TXVzaHJvb20"),
-        format!("https://staircase.chat/app/#/chat/{full}/e/{}", "a".repeat(64)),
-        format!("https://staircase.chat/app/#/chat/coordinators?c={npub}&label=Relay%20Tools%20%26%20Friends"),
+        format!(
+            "https://staircase.chat/app/#/chat/{full}/e/{}",
+            "a".repeat(64)
+        ),
+        format!(
+            "https://staircase.chat/app/#/chat/coordinators?c={npub}&label=Relay%20Tools%20%26%20Friends"
+        ),
         format!("https://staircase.chat/app/#/p/{npub}"),
         format!("come and join {full} tonight, {npub} will be there"),
         "https://other.example/invite/abc?x=%zz&y=%e2%82".to_string(),
     ];
-    mutate::fuzz("links and identifiers", &text_inputs(&texts), 60_000, |bytes, _| {
-        let text = String::from_utf8_lossy(bytes);
-        let _ = GroupRef::decode(&text);
-        let _ = links::parse(&text);
-        let _ = links::parse_user_target(&text);
-        let _ = links::parse_coordinator_target(&text);
-        let _ = links::percent_decode(&text);
-        let _ = bech32::decode_bytes(&text);
-        let _ = bech32::decode_npub_to_hex(&text);
-        let _ = bech32::decode_nsec_to_bytes(&text);
-        let _ = nip19::decode_note(&text);
-        let _ = nip19::parse_pubkey_or_nprofile(&text);
-        let _ = nip19::parse_user_target(&text);
-        let _ = md::decode_connection_string(&text);
-        let _ = NostrKeys::parse_secret(&text);
-    });
+    mutate::fuzz(
+        "links and identifiers",
+        &text_inputs(&texts),
+        60_000,
+        |bytes, _| {
+            let text = String::from_utf8_lossy(bytes);
+            let _ = GroupRef::decode(&text);
+            let _ = links::parse(&text);
+            let _ = links::parse_user_target(&text);
+            let _ = links::parse_coordinator_target(&text);
+            let _ = links::percent_decode(&text);
+            let _ = bech32::decode_bytes(&text);
+            let _ = bech32::decode_npub_to_hex(&text);
+            let _ = bech32::decode_nsec_to_bytes(&text);
+            let _ = nip19::decode_note(&text);
+            let _ = nip19::parse_pubkey_or_nprofile(&text);
+            let _ = nip19::parse_user_target(&text);
+            let _ = md::decode_connection_string(&text);
+            let _ = NostrKeys::parse_secret(&text);
+        },
+    );
 }
 
 /// Tags as text, one tag a line and one field a tab stop, so the byte
 /// changes reach the tag readers as missing, doubled and garbled fields.
 fn tags_of(text: &str) -> Vec<Vec<String>> {
-    text.lines().map(|line| line.split('\t').map(str::to_string).collect()).collect()
+    text.lines()
+        .map(|line| line.split('\t').map(str::to_string).collect())
+        .collect()
 }
 
 /// Events, envelopes and their tags: what relays, the coordinator and the
@@ -412,12 +480,28 @@ fn no_event_or_envelope_panics_its_reader() {
     let keys = NostrKeys::generate();
     let peer = NostrKeys::generate();
     let tags = vec![
-        vec!["e".to_string(), "ab".repeat(32), "".to_string(), "reply".to_string()],
+        vec![
+            "e".to_string(),
+            "ab".repeat(32),
+            "".to_string(),
+            "reply".to_string(),
+        ],
         vec!["p".to_string(), peer.public_key_hex().to_string()],
-        vec!["emoji".to_string(), "shroom".to_string(), "https://example.com/s.png".to_string()],
+        vec![
+            "emoji".to_string(),
+            "shroom".to_string(),
+            "https://example.com/s.png".to_string(),
+        ],
     ];
-    let event = NostrEvent::build_signed(&keys, 1_765_000_000, 1, tags.clone(), "hello :shroom:").unwrap();
-    let envelope = Envelope::build(keys.public_key_hex(), 9, tags.clone(), "hello", 1_765_000_000);
+    let event =
+        NostrEvent::build_signed(&keys, 1_765_000_000, 1, tags.clone(), "hello :shroom:").unwrap();
+    let envelope = Envelope::build(
+        keys.public_key_hex(),
+        9,
+        tags.clone(),
+        "hello",
+        1_765_000_000,
+    );
     let conversation = nip44::conversation_key(&[9; 32], peer.public_key_bytes()).unwrap();
     let sealed_text = nip44::encrypt("a private note", &conversation).unwrap();
     let key = [3u8; 32];
@@ -456,7 +540,11 @@ fn no_event_or_envelope_panics_its_reader() {
             let _ = Imeta::parse(tag);
             let _ = EmojiMedia::parse(tag);
         }
-        let content = tags.first().and_then(|t| t.get(1)).cloned().unwrap_or_default();
+        let content = tags
+            .first()
+            .and_then(|t| t.get(1))
+            .cloned()
+            .unwrap_or_default();
         let _ = references::parse_thread(&tags);
         let _ = references::parse_mentions(&tags, &content);
         for kind in [5, 7, 9, 1009, 1010, 1068, 1018, 9735, 40_000] {

@@ -6,7 +6,7 @@
 //! from a fixed seed. `HUSHROOM_FUZZ_ITERS` sets how many cases each test
 //! tries (a long local run), `HUSHROOM_FUZZ_SEED` picks other cases.
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 
 /// SplitMix64: small, fast, and the same on every system.
@@ -37,7 +37,9 @@ impl Rng {
 
 /// Bytes that sit on the edges of the length and tag encodings in use: the
 /// variable-length integer's prefixes, sign bits, and the ends of a byte.
-const EDGES: [u8; 12] = [0x00, 0x01, 0x02, 0x3f, 0x40, 0x41, 0x7f, 0x80, 0xbf, 0xc0, 0xfe, 0xff];
+const EDGES: [u8; 12] = [
+    0x00, 0x01, 0x02, 0x3f, 0x40, 0x41, 0x7f, 0x80, 0xbf, 0xc0, 0xfe, 0xff,
+];
 
 /// Four-byte lengths a decoder must not trust: far past the input, just past
 /// the largest field allowed, and the largest values the integer holds.
@@ -139,7 +141,11 @@ pub fn iterations(default: usize) -> usize {
 
 fn hex(bytes: &[u8]) -> String {
     const SHOWN: usize = 4096;
-    let mut out: String = bytes.iter().take(SHOWN).map(|b| format!("{b:02x}")).collect();
+    let mut out: String = bytes
+        .iter()
+        .take(SHOWN)
+        .map(|b| format!("{b:02x}"))
+        .collect();
     if bytes.len() > SHOWN {
         out.push_str(&format!("... ({} bytes in all)", bytes.len()));
     }
@@ -149,11 +155,20 @@ fn hex(bytes: &[u8]) -> String {
 /// One input through the target. A panic or a case that takes longer than
 /// any honest input could fails the test and prints the input, so the case
 /// can be kept as a regression test.
-fn one_case(name: &str, case: usize, which: usize, input: &[u8], target: &mut dyn FnMut(&[u8], usize)) {
+fn one_case(
+    name: &str,
+    case: usize,
+    which: usize,
+    input: &[u8],
+    target: &mut dyn FnMut(&[u8], usize),
+) {
     let started = Instant::now();
     let outcome = catch_unwind(AssertUnwindSafe(|| target(input, which)));
     if outcome.is_err() {
-        panic!("{name}: case {case} (from input {which}) panicked on\n{}", hex(input));
+        panic!(
+            "{name}: case {case} (from input {which}) panicked on\n{}",
+            hex(input)
+        );
     }
     let took = started.elapsed();
     assert!(
@@ -165,7 +180,12 @@ fn one_case(name: &str, case: usize, which: usize, input: &[u8], target: &mut dy
 
 /// Runs `target` over each input as it is, then over damaged copies of them.
 /// `target` gets the bytes and the index of the input they were made from.
-pub fn fuzz(name: &str, inputs: &[Vec<u8>], default_cases: usize, mut target: impl FnMut(&[u8], usize)) {
+pub fn fuzz(
+    name: &str,
+    inputs: &[Vec<u8>],
+    default_cases: usize,
+    mut target: impl FnMut(&[u8], usize),
+) {
     assert!(!inputs.is_empty(), "{name}: nothing to start from");
     let seed = env_number("HUSHROOM_FUZZ_SEED").unwrap_or(0x4855_5348_524f_4f4d);
     let mut rng = Rng::new(seed ^ name.len() as u64);

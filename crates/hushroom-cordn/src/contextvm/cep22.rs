@@ -1,6 +1,6 @@
 //! CEP-22 oversized ContextVM transfer framing & reassembly (`start`, `chunk`, `end`, `accept`).
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 
@@ -126,14 +126,18 @@ impl TransferState {
             return Some(Err(format!("payload exceeds limit ({max_bytes} bytes)")));
         }
         if let Some(tb) = self.total_bytes
-            && assembled.len() != tb {
-                return Some(Err(format!(
-                    "totalBytes mismatch: got {}, expected {tb}",
-                    assembled.len()
-                )));
-            }
+            && assembled.len() != tb
+        {
+            return Some(Err(format!(
+                "totalBytes mismatch: got {}, expected {tb}",
+                assembled.len()
+            )));
+        }
         if let Some(expected_digest) = &self.digest {
-            let actual = format!("sha256:{}", hex::encode(Sha256::digest(assembled.as_bytes())));
+            let actual = format!(
+                "sha256:{}",
+                hex::encode(Sha256::digest(assembled.as_bytes()))
+            );
             if &actual != expected_digest {
                 return Some(Err(format!(
                     "digest mismatch: expected {expected_digest}, got {actual}"
@@ -200,20 +204,30 @@ impl OversizedReceiver {
 
         match frame_type {
             "start" => {
-                let total_bytes = cvm.get("totalBytes").and_then(Value::as_u64).map(|n| n as usize);
+                let total_bytes = cvm
+                    .get("totalBytes")
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize);
                 if let Some(tb) = total_bytes
-                    && tb > self.max_transfer_bytes {
-                        self.active.remove(&key);
-                        return ReceiverOutcome::Failed {
-                            token,
-                            reason: format!(
-                                "transfer totalBytes {tb} exceeds limit {}",
-                                self.max_transfer_bytes
-                            ),
-                        };
-                    }
-                let total_chunks = cvm.get("totalChunks").and_then(Value::as_u64).map(|n| n as usize);
-                let digest = cvm.get("digest").and_then(Value::as_str).map(str::to_string);
+                    && tb > self.max_transfer_bytes
+                {
+                    self.active.remove(&key);
+                    return ReceiverOutcome::Failed {
+                        token,
+                        reason: format!(
+                            "transfer totalBytes {tb} exceeds limit {}",
+                            self.max_transfer_bytes
+                        ),
+                    };
+                }
+                let total_chunks = cvm
+                    .get("totalChunks")
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize);
+                let digest = cvm
+                    .get("digest")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
 
                 let state = self.active.entry(key.clone()).or_default();
                 state.started = true;
@@ -397,7 +411,8 @@ mod tests {
         let mut unordered = OversizedReceiver::default();
         let mut completed = None;
         for f in frames.iter().rev() {
-            if let ReceiverOutcome::Completed { payload: p, .. } = unordered.on_frame("c", f, 1000) {
+            if let ReceiverOutcome::Completed { payload: p, .. } = unordered.on_frame("c", f, 1000)
+            {
                 completed = Some(p);
             }
         }
@@ -418,7 +433,9 @@ mod tests {
         for f in &frames {
             last = r.on_frame("c", f, 1000);
         }
-        assert!(matches!(last, ReceiverOutcome::Failed { reason, .. } if reason.contains("digest")));
+        assert!(
+            matches!(last, ReceiverOutcome::Failed { reason, .. } if reason.contains("digest"))
+        );
 
         // Stale eviction
         let mut r2 = StrictOversizedReceiver::new(DEFAULT_MAX_TRANSFER_BYTES, 10_000);

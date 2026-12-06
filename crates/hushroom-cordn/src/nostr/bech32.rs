@@ -2,7 +2,13 @@
 
 const CHARSET: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 const MAX_LENGTH: usize = 5000;
-const GENERATOR: [u32; 5] = [0x3b6a_57b2, 0x2650_8e6d, 0x1ea1_19fa, 0x3d42_33dd, 0x2a14_62b3];
+const GENERATOR: [u32; 5] = [
+    0x3b6a_57b2,
+    0x2650_8e6d,
+    0x1ea1_19fa,
+    0x3d42_33dd,
+    0x2a14_62b3,
+];
 
 fn charset_rev(b: u8) -> Option<u8> {
     CHARSET.iter().position(|&c| c == b).map(|i| i as u8)
@@ -215,7 +221,10 @@ mod tests {
     #[test]
     fn known_npub_vectors() {
         assert_eq!(decode_npub_to_hex(JACK_NPUB).as_deref(), Some(JACK_HEX));
-        assert_eq!(decode_npub_to_hex(FIATJAF_NPUB).as_deref(), Some(FIATJAF_HEX));
+        assert_eq!(
+            decode_npub_to_hex(FIATJAF_NPUB).as_deref(),
+            Some(FIATJAF_HEX)
+        );
         assert_eq!(decode_npub_to_hex(ZERO_NPUB).as_deref(), Some(ZERO_HEX));
         assert_eq!(
             decode_npub_to_hex(&JACK_NPUB.to_ascii_uppercase()).as_deref(),
@@ -237,10 +246,19 @@ mod tests {
         let last = corrupted.pop().unwrap();
         corrupted.push(if last == 'm' { 'p' } else { 'm' });
         assert!(decode_npub_to_hex(&corrupted).is_none());
-        assert!(decode_npub_to_hex("nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5").is_none());
-        assert!(decode_npub_to_hex("Npub1sg6plzptd64u62a878hep2kev88swjh3tw00gjsfl8f237lmu63q0uf63m").is_none());
+        assert!(
+            decode_npub_to_hex("nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5")
+                .is_none()
+        );
+        assert!(
+            decode_npub_to_hex("Npub1sg6plzptd64u62a878hep2kev88swjh3tw00gjsfl8f237lmu63q0uf63m")
+                .is_none()
+        );
         assert!(decode_npub_to_hex("npub1").is_none());
-        assert_eq!(normalize_pubkey(&format!("  {}  ", JACK_HEX.to_ascii_uppercase())).as_deref(), Some(JACK_HEX));
+        assert_eq!(
+            normalize_pubkey(&format!("  {}  ", JACK_HEX.to_ascii_uppercase())).as_deref(),
+            Some(JACK_HEX)
+        );
         assert!(normalize_pubkey("z".repeat(64).as_str()).is_none());
     }
 }

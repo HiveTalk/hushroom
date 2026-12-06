@@ -3,25 +3,23 @@
 use crate::chat::folders::FolderDoc;
 use crate::chat::read_marks::{self, ReadMarkRow, ReadMarksDoc};
 use crate::codec::backup::{
-    BackupAccount, BackupCoordinator, BackupDocument, BackupGroup, BackupManifest, BackupMessage,
-    StaircaseExtension, StaircaseGroupExtension, BACKUP_MAGIC, SCHEMA_VERSION,
+    BACKUP_MAGIC, BackupAccount, BackupCoordinator, BackupDocument, BackupGroup, BackupManifest,
+    BackupMessage, SCHEMA_VERSION, StaircaseExtension, StaircaseGroupExtension,
 };
 use crate::instance;
-use crate::nostr::nip46::Nip46SessionConfig;
-use crate::nostr::relay::normalize_relays;
-use crate::mls::codecs::{
-    decode_state_envelope, encode_state_envelope, CordnGroup, GroupMetadata,
-};
-use crate::nostr::profiles::ProfileDetails;
+use crate::mls::codecs::{CordnGroup, GroupMetadata, decode_state_envelope, encode_state_envelope};
 use crate::nostr::NostrKeys;
+use crate::nostr::nip46::Nip46SessionConfig;
+use crate::nostr::profiles::ProfileDetails;
+use crate::nostr::relay::normalize_relays;
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
-use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
 use rand::RngCore;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -187,7 +185,10 @@ pub struct PendingCommitRecord {
     pub created_at: i64,
 }
 
-crate::mls::wipe::wipe_on_drop!(PendingCommitRecord { pre_state, post_state });
+crate::mls::wipe::wipe_on_drop!(PendingCommitRecord {
+    pre_state,
+    post_state
+});
 
 /// What is known of a commit's fate.
 pub mod commit_status {
@@ -300,13 +301,12 @@ impl CordnStore {
         fs::create_dir_all(root.join("media"))?;
 
         // Checked before the key file is rewritten or a table is changed.
-        let master_key = crate::device_key::open_master_key(&root, |key| {
-            key_opens_saved_account(&root, key)
-        })
-        .map_err(|error| match error {
-            StoreError::Locked(reason) => StoreError::Locked(naming_folder(reason, &root)),
-            other => other,
-        })?;
+        let master_key =
+            crate::device_key::open_master_key(&root, |key| key_opens_saved_account(&root, key))
+                .map_err(|error| match error {
+                    StoreError::Locked(reason) => StoreError::Locked(naming_folder(reason, &root)),
+                    other => other,
+                })?;
 
         let conn = Connection::open(root.join(crate::device_key::DATABASE))?;
         conn.execute_batch(
@@ -505,7 +505,12 @@ impl CordnStore {
         self.conn.execute("DELETE FROM accounts", [])?;
         self.conn.execute(
             "INSERT INTO accounts (id, pubkey, secret_enc, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params!["primary", cfg.user_pubkey.to_ascii_lowercase(), enc, created_at],
+            params![
+                "primary",
+                cfg.user_pubkey.to_ascii_lowercase(),
+                enc,
+                created_at
+            ],
         )?;
         Ok(())
     }
@@ -546,7 +551,10 @@ impl CordnStore {
 
     // ---- Coordinators & Blossom servers
 
-    pub fn ensure_default_coordinators(&self, now_ms: i64) -> Result<Vec<CoordinatorRecord>, StoreError> {
+    pub fn ensure_default_coordinators(
+        &self,
+        now_ms: i64,
+    ) -> Result<Vec<CoordinatorRecord>, StoreError> {
         let existing = self.coordinators()?;
         if !existing.is_empty() {
             return Ok(existing);
@@ -570,7 +578,8 @@ impl CordnStore {
     pub fn upsert_coordinator(&self, c: &CoordinatorRecord) -> Result<(), StoreError> {
         let relays_json = serde_json::to_string(&c.relays).unwrap_or_else(|_| "[]".into());
         if c.is_default {
-            self.conn.execute("UPDATE coordinators SET is_default = 0", [])?;
+            self.conn
+                .execute("UPDATE coordinators SET is_default = 0", [])?;
         }
         self.conn.execute(
             "INSERT INTO coordinators (pubkey, label, relays_json, is_default, created_at, relays_pinned, last_ok_at, last_error)
@@ -604,7 +613,8 @@ impl CordnStore {
         if exists == 0 {
             return Err(StoreError::Invalid("Coordinator not found".into()));
         }
-        self.conn.execute("UPDATE coordinators SET is_default = 0", [])?;
+        self.conn
+            .execute("UPDATE coordinators SET is_default = 0", [])?;
         self.conn.execute(
             "UPDATE coordinators SET is_default = 1 WHERE pubkey = ?1",
             params![pk],
@@ -622,7 +632,11 @@ impl CordnStore {
         let relays_json = serde_json::to_string(&norm).unwrap_or_else(|_| "[]".into());
         self.conn.execute(
             "UPDATE coordinators SET relays_json = ?1, relays_pinned = ?2 WHERE pubkey = ?3",
-            params![relays_json, if pinned { 1 } else { 0 }, pubkey.to_ascii_lowercase()],
+            params![
+                relays_json,
+                if pinned { 1 } else { 0 },
+                pubkey.to_ascii_lowercase()
+            ],
         )?;
         Ok(())
     }
@@ -739,12 +753,13 @@ impl CordnStore {
     /// server never leaves calls unroutable.
     pub fn call_service_active(&self) -> Result<String, StoreError> {
         if let Some(raw) = self.get_kv("call_service_active")?
-            && let Ok(text) = String::from_utf8(raw) {
-                let trimmed = text.trim().trim_end_matches('/').to_owned();
-                if !trimmed.is_empty() {
-                    return Ok(trimmed);
-                }
+            && let Ok(text) = String::from_utf8(raw)
+        {
+            let trimmed = text.trim().trim_end_matches('/').to_owned();
+            if !trimmed.is_empty() {
+                return Ok(trimmed);
             }
+        }
         Ok(self
             .call_servers()?
             .into_iter()
@@ -947,9 +962,9 @@ impl CordnStore {
         if doc.marks.is_empty() {
             return Ok(Vec::new());
         }
-        let mut stmt = self.conn.prepare(
-            "SELECT gid, last_cursor, last_read_cursor, unread_count FROM groups",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT gid, last_cursor, last_read_cursor, unread_count FROM groups")?;
         let existing: Vec<(String, i64, i64, i64)> = stmt
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1188,8 +1203,18 @@ impl CordnStore {
         })?;
         let mut commits = Vec::new();
         for row in rows {
-            let (gid, sealed_b64, pre_epoch, pre, post, status, landed_cursor, landed_at, followup, created_at) =
-                row?;
+            let (
+                gid,
+                sealed_b64,
+                pre_epoch,
+                pre,
+                post,
+                status,
+                landed_cursor,
+                landed_at,
+                followup,
+                created_at,
+            ) = row?;
             commits.push(PendingCommitRecord {
                 gid,
                 sealed_b64,
@@ -1223,7 +1248,10 @@ impl CordnStore {
         Ok(())
     }
 
-    pub fn take_outbound_echo(&self, sealed_b64: &str) -> Result<Option<OutboundEchoRecord>, StoreError> {
+    pub fn take_outbound_echo(
+        &self,
+        sealed_b64: &str,
+    ) -> Result<Option<OutboundEchoRecord>, StoreError> {
         let row = self
             .conn
             .query_row(
@@ -1253,7 +1281,8 @@ impl CordnStore {
         )?;
         let content = String::from_utf8(self.open_blob(&c_enc)?)
             .map_err(|e| StoreError::Crypto(e.to_string()))?;
-        let tags: Vec<Vec<String>> = serde_json::from_slice(&self.open_blob(&t_enc)?).unwrap_or_default();
+        let tags: Vec<Vec<String>> =
+            serde_json::from_slice(&self.open_blob(&t_enc)?).unwrap_or_default();
         let media_key = match mk_enc {
             Some(enc) => Some(self.open_blob(&enc)?),
             None => None,
@@ -1387,13 +1416,7 @@ impl CordnStore {
         self.conn.execute(
             "UPDATE welcomes SET status = ?1, gid = COALESCE(?2, gid)
              WHERE coordinator_pubkey = ?3 AND kp_ref = ?4 AND at_ms = ?5",
-            params![
-                status,
-                gid,
-                coordinator.to_ascii_lowercase(),
-                kp_ref,
-                at_ms
-            ],
+            params![status, gid, coordinator.to_ascii_lowercase(), kp_ref, at_ms],
         )?;
         Ok(())
     }
@@ -1512,18 +1535,15 @@ impl CordnStore {
             "SELECT coordinator_pubkey, kind, gid, ref_id, at_ms
              FROM acks WHERE coordinator_pubkey = ?1 AND kind = ?2",
         )?;
-        let rows = stmt.query_map(
-            params![coordinator.to_ascii_lowercase(), kind],
-            |r| {
-                Ok(AckRecord {
-                    coordinator: r.get(0)?,
-                    kind: r.get(1)?,
-                    gid: r.get(2)?,
-                    ref_id: r.get(3)?,
-                    at_ms: r.get(4)?,
-                })
-            },
-        )?;
+        let rows = stmt.query_map(params![coordinator.to_ascii_lowercase(), kind], |r| {
+            Ok(AckRecord {
+                coordinator: r.get(0)?,
+                kind: r.get(1)?,
+                gid: r.get(2)?,
+                ref_id: r.get(3)?,
+                at_ms: r.get(4)?,
+            })
+        })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
@@ -1543,7 +1563,12 @@ impl CordnStore {
 
     // ---- Profiles & Folders & Media Cache
 
-    pub fn upsert_profile(&self, pubkey: &str, details: &ProfileDetails, updated_at: i64) -> Result<(), StoreError> {
+    pub fn upsert_profile(
+        &self,
+        pubkey: &str,
+        details: &ProfileDetails,
+        updated_at: i64,
+    ) -> Result<(), StoreError> {
         self.conn.execute(
             "INSERT INTO profiles (pubkey, name, display_name, picture, about, nip05, lud16, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -1669,7 +1694,9 @@ impl CordnStore {
     fn get_kv(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
         let enc: Option<Vec<u8>> = self
             .conn
-            .query_row("SELECT val_enc FROM kv WHERE key = ?1", params![key], |r| r.get(0))
+            .query_row("SELECT val_enc FROM kv WHERE key = ?1", params![key], |r| {
+                r.get(0)
+            })
             .optional()?;
         match enc {
             Some(b) => self.open_blob(&b).map(Some),
@@ -1931,10 +1958,7 @@ impl CordnStore {
                                 .collect()
                         })
                         .unwrap_or_default(),
-                    icon: m
-                        .get("icon")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
+                    icon: m.get("icon").and_then(Value::as_str).map(str::to_string),
                     image_url: m
                         .get("imageUrl")
                         .and_then(Value::as_str)
@@ -1999,8 +2023,7 @@ impl CordnStore {
             cfg.enabled = true;
             if !md.connection.trim().is_empty() {
                 cfg.connection_string = Some(md.connection.trim().to_string());
-                if let Ok(payload) = crate::md::decode_connection_string(&md.connection)
-                {
+                if let Ok(payload) = crate::md::decode_connection_string(&md.connection) {
                     cfg.d_tag = payload.naddr.identifier;
                     cfg.eph_hex = payload.ephemeral_private_key_hex;
                     cfg.relays = payload.naddr.relays;
@@ -2056,7 +2079,11 @@ fn extract_keys_from_backup(doc: &BackupDocument) -> Result<NostrKeys, StoreErro
 fn parse_metadata_json(s: &str) -> Option<GroupMetadata> {
     let o: Map<String, Value> = serde_json::from_str(s).ok()?;
     Some(GroupMetadata {
-        name: o.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+        name: o
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
         description: o
             .get("description")
             .and_then(Value::as_str)
@@ -2128,8 +2155,8 @@ fn open_with_key(master_key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>, StoreE
     if sealed.len() < 12 {
         return Err(StoreError::Crypto("ciphertext truncated".into()));
     }
-    let cipher = Aes256Gcm::new_from_slice(master_key)
-        .map_err(|e| StoreError::Crypto(e.to_string()))?;
+    let cipher =
+        Aes256Gcm::new_from_slice(master_key).map_err(|e| StoreError::Crypto(e.to_string()))?;
     cipher
         .decrypt(Nonce::from_slice(&sealed[..12]), &sealed[12..])
         .map_err(|_| StoreError::Crypto("decryption failed".into()))
@@ -2171,7 +2198,9 @@ mod tests {
         let mut list = seeded.clone();
         list.push("https://hushwire.example.com".into());
         store.set_call_servers(&list).unwrap();
-        store.set_call_service_active("https://hushwire.example.com/").unwrap();
+        store
+            .set_call_service_active("https://hushwire.example.com/")
+            .unwrap();
         // trailing slash is normalized off the active service
         assert_eq!(
             store.call_service_active().unwrap(),
@@ -2209,9 +2238,7 @@ mod tests {
         store
             .update_coordinator_relays(&pk, &["wss://relay.two/".into()], true)
             .unwrap();
-        store
-            .set_coordinator_health(&pk, Some(500), None)
-            .unwrap();
+        store.set_coordinator_health(&pk, Some(500), None).unwrap();
         let list = store.coordinators().unwrap();
         assert_eq!(list[0].relays, vec!["wss://relay.two"]);
         assert!(list[0].relays_pinned);
@@ -2221,7 +2248,10 @@ mod tests {
         store
             .set_discovery_relays(&["wss://disc.example/".into()])
             .unwrap();
-        assert_eq!(store.discovery_relays().unwrap(), vec!["wss://disc.example"]);
+        assert_eq!(
+            store.discovery_relays().unwrap(),
+            vec!["wss://disc.example"]
+        );
 
         store
             .set_search_relays(&["wss://search.example/".into()])
@@ -2231,7 +2261,10 @@ mod tests {
         store
             .set_blossom_servers(&["blossom.example/".into()])
             .unwrap();
-        assert_eq!(store.blossom_servers().unwrap(), vec!["https://blossom.example"]);
+        assert_eq!(
+            store.blossom_servers().unwrap(),
+            vec!["https://blossom.example"]
+        );
     }
 
     #[test]

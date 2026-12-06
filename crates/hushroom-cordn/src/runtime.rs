@@ -4,72 +4,74 @@
 //! profile sync, backups, and live ContextVM streaming.
 
 use crate::blossom::BlossomClient;
-use crate::chat::folders::{FolderDoc, FOLDER_EVENT_KIND};
-use crate::chat::read_marks::{self, READ_EVENT_KIND, READ_SALT};
-use crate::md::{
-    decode_connection_string, encode_connection_string, DekSeal, Naddr, Tip, TipDocKeys,
-    FOLDER_SALT, TIP_OUTER_KIND,
-};
+use crate::chat::folders::{FOLDER_EVENT_KIND, FolderDoc};
 use crate::chat::kinds::KIND_SYSTEM;
 use crate::chat::mentions;
 use crate::chat::polls::{self, PollDefinition, PollDraft};
+use crate::chat::read_marks::{self, READ_EVENT_KIND, READ_SALT};
 use crate::chat::references::{
-    delete_tags, edit_tags, mention_tags, parse_mentions, pin_tags, reaction_tags, text_outbound,
-    MessageTarget, PinOp,
+    MessageTarget, PinOp, delete_tags, edit_tags, mention_tags, parse_mentions, pin_tags,
+    reaction_tags, text_outbound,
 };
-use crate::codec::backup::{BackupCodec, BackupDocument, BackupEnvelope, BackupLock};
-use crate::codec::imeta::{carries_encrypted_media, Imeta, MediaReference};
-use crate::codec::media::{encrypt as encrypt_media, decrypt_ref as decrypt_media_ref, MEDIA_VERSION};
-use crate::codec::sealed::{SealedPayload, UnsealedPayload};
 use crate::codec::Envelope;
+use crate::codec::backup::{BackupCodec, BackupDocument, BackupEnvelope, BackupLock};
+use crate::codec::imeta::{Imeta, MediaReference, carries_encrypted_media};
+use crate::codec::media::{
+    MEDIA_VERSION, decrypt_ref as decrypt_media_ref, encrypt as encrypt_media,
+};
+use crate::codec::sealed::{SealedPayload, UnsealedPayload};
 use crate::contextvm::client::{
     ContextVmClient, ContextVmConfig, ContextVmTransport, RelayTransport, StreamItem,
 };
 use crate::contextvm::contracts::{
     ConsumedJoinRequest, ConsumedWelcome, GroupCursor, GroupMessageRecord,
 };
-use crate::contextvm::coordinator::{verify_taken_key_package, CordnCoordinatorApi};
+use crate::contextvm::coordinator::{CordnCoordinatorApi, verify_taken_key_package};
+use crate::group_ref::GroupRef;
 use crate::instance;
 use crate::links::{self, CordnLink};
+use crate::md::{
+    DekSeal, FOLDER_SALT, Naddr, TIP_OUTER_KIND, Tip, TipDocKeys, decode_connection_string,
+    encode_connection_string,
+};
 use crate::mls::codecs::{
-    generate_cordn_key_package, inspect_key_package, CordnGroup, GroupMetadata, ProcessOutcome,
+    CordnGroup, GroupMetadata, ProcessOutcome, generate_cordn_key_package, inspect_key_package,
 };
 use crate::mls::messages::ProposalSummary;
+use crate::nostr::NostrKeys;
 use crate::nostr::bech32::normalize_pubkey;
 use crate::nostr::event::Filter;
-use crate::group_ref::GroupRef;
 use crate::nostr::nip46::{
-    parse_bunker_or_nip05, AuthUrlCallback, Nip46Client, Nip46SessionConfig,
+    AuthUrlCallback, Nip46Client, Nip46SessionConfig, parse_bunker_or_nip05,
 };
 use crate::nostr::profiles::{self, ProfileDetails, ProfileRow};
 use crate::nostr::references::{self, Referenced, Target};
 use crate::nostr::relay::{
-    normalize_relays, now_unix_millis, now_unix_secs, RelayPool, SubscriptionItem,
+    RelayPool, SubscriptionItem, normalize_relays, now_unix_millis, now_unix_secs,
 };
 use crate::nostr::signer::AccountSigner;
-use crate::nostr::NostrKeys;
 use crate::secret::SecretString;
 use crate::store::{
-    AckRecord, CoordinatorRecord, GroupRecord, JoinRequestRecord,
-    KeyPackageRecord, MessageRecord, OutboundEchoRecord, ProfileRecord, CordnStore,
-    StoredAccountAuth, StoredMdConfig, WelcomeRecord,
+    AckRecord, CoordinatorRecord, CordnStore, GroupRecord, JoinRequestRecord, KeyPackageRecord,
+    MessageRecord, OutboundEchoRecord, ProfileRecord, StoredAccountAuth, StoredMdConfig,
+    WelcomeRecord,
 };
-use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::json;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 use thiserror::Error;
-use tokio::sync::{broadcast, Mutex as AsyncMutex};
+use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
-mod multi_device;
 mod backup;
+mod catch_up;
 mod coordinators;
 mod groups;
 mod inbox;
 mod messaging;
-mod catch_up;
+mod multi_device;
 pub use catch_up::{UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE};
 mod commits;
 pub use commits::{CHANGE_NOTICE_EVENT_PREFIX, LOST_CHANGE_NOTICE, UNDONE_CHANGE_NOTICE};
@@ -95,14 +97,27 @@ pub enum RuntimeError {
 
 #[derive(Clone, Debug)]
 pub enum RuntimeEvent {
-    GroupUpdated { gid: String },
-    MessagesAdded { gid: String, messages: Vec<MessageRecord> },
+    GroupUpdated {
+        gid: String,
+    },
+    MessagesAdded {
+        gid: String,
+        messages: Vec<MessageRecord>,
+    },
     /// A message of this account's is on its way to the coordinator, which
     /// hasn't answered yet. `MessagesAdded` follows with the same event id
     /// when it has, or `MessageFailed` when it couldn't be posted.
-    MessagePending { gid: String, message: MessageRecord },
-    MessageFailed { gid: String, event_id: String },
-    TimelineUpdated { gid: String },
+    MessagePending {
+        gid: String,
+        message: MessageRecord,
+    },
+    MessageFailed {
+        gid: String,
+        event_id: String,
+    },
+    TimelineUpdated {
+        gid: String,
+    },
     WelcomesUpdated,
     JoinRequestsUpdated,
     CoordinatorsChanged,
@@ -263,16 +278,17 @@ impl AccountRuntime {
         let plain_json = match BackupEnvelope::lock_kind(backup_json) {
             BackupLock::None => backup_json.to_string(),
             BackupLock::Passphrase => {
-                let pass = passphrase
-                    .filter(|p| !p.is_empty())
-                    .ok_or_else(|| RuntimeError::Backup("This backup requires a passphrase".into()))?;
+                let pass = passphrase.filter(|p| !p.is_empty()).ok_or_else(|| {
+                    RuntimeError::Backup("This backup requires a passphrase".into())
+                })?;
                 BackupEnvelope::open_with_passphrase(backup_json, pass)
                     .map_err(|e| RuntimeError::Backup(e.to_string()))?
             }
             BackupLock::Nip44 { .. } => {
                 let k = override_keys.as_ref().ok_or_else(|| {
                     RuntimeError::Backup(
-                        "This backup is locked to your Nostr key; enter your nsec to open it".into(),
+                        "This backup is locked to your Nostr key; enter your nsec to open it"
+                            .into(),
                     )
                 })?;
                 BackupEnvelope::open_with_signer(backup_json, k)
@@ -304,7 +320,11 @@ impl AccountRuntime {
         keys: NostrKeys,
         transport_override: TransportOverride,
     ) -> Result<Arc<Self>, RuntimeError> {
-        Self::from_store_and_signer(store, AccountSigner::from(Arc::new(keys)), transport_override)
+        Self::from_store_and_signer(
+            store,
+            AccountSigner::from(Arc::new(keys)),
+            transport_override,
+        )
     }
 
     fn from_store_and_signer(
@@ -318,10 +338,9 @@ impl AccountRuntime {
         }
         let ephemeral = Arc::new(NostrKeys::generate());
         let relays = Arc::new(RelayPool::with_signer(Some(signer.clone())));
-        let blossom =
-            BlossomClient::new().map_err(|e| RuntimeError::Blossom(e.to_string()))?;
-        let linked_media = crate::linked_media::LinkedMediaClient::new()
-            .map_err(RuntimeError::Blossom)?;
+        let blossom = BlossomClient::new().map_err(|e| RuntimeError::Blossom(e.to_string()))?;
+        let linked_media =
+            crate::linked_media::LinkedMediaClient::new().map_err(RuntimeError::Blossom)?;
         let (events_tx, _) = broadcast::channel(256);
         Ok(Arc::new(Self {
             store: Arc::new(StdMutex::new(store)),
@@ -430,11 +449,7 @@ impl AccountRuntime {
         Ok(store.call_service_active()?)
     }
 
-    pub fn set_call_settings(
-        &self,
-        servers: &[String],
-        active: &str,
-    ) -> Result<(), RuntimeError> {
+    pub fn set_call_settings(&self, servers: &[String], active: &str) -> Result<(), RuntimeError> {
         {
             let store = self.store.lock().unwrap();
             store.set_call_servers(servers)?;
@@ -520,7 +535,8 @@ fn unseal_with_fallback(group: &CordnGroup, msg_64: &str) -> Option<Vec<u8>> {
         }
     }
     for (_, former_key) in group.former_group_payload_keys() {
-        if let UnsealedPayload::Sealed(bytes) = SealedPayload::unseal_or_plain(&former_key, msg_64) {
+        if let UnsealedPayload::Sealed(bytes) = SealedPayload::unseal_or_plain(&former_key, msg_64)
+        {
             return Some(bytes);
         }
     }
@@ -555,9 +571,7 @@ fn summarize_commit(
     if parts.is_empty() {
         for p in proposals {
             if let ProposalSummary::GroupContextExtensions { .. } = p {
-                let actor = sender_pk
-                    .and_then(|s| s.get(..8))
-                    .unwrap_or("Someone");
+                let actor = sender_pk.and_then(|s| s.get(..8)).unwrap_or("Someone");
                 parts.push(format!("{actor} updated group settings"));
                 break;
             }

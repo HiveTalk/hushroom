@@ -12,8 +12,15 @@ impl AccountRuntime {
         extra_admins: Vec<String>,
         gid: Option<String>,
     ) -> Result<GroupRecord, RuntimeError> {
-        self.create_group_with_icon(coordinator_pubkey, name, description, extra_admins, gid, None)
-            .await
+        self.create_group_with_icon(
+            coordinator_pubkey,
+            name,
+            description,
+            extra_admins,
+            gid,
+            None,
+        )
+        .await
     }
 
     pub async fn create_group_with_icon(
@@ -51,7 +58,9 @@ impl AccountRuntime {
         };
         let group = CordnGroup::create(&gid, &own_pk, Some(&meta))
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        let snap = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let snap = group
+            .snapshot()
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let now = now_unix_millis();
         let rec = GroupRecord {
             gid,
@@ -87,14 +96,20 @@ impl AccountRuntime {
         target_pubkey_or_npub: &str,
         coordinator_pubkey: Option<&str>,
     ) -> Result<GroupRecord, RuntimeError> {
-        let (target_pk, hint_relays) = links::parse_user_target(target_pubkey_or_npub)
-            .ok_or_else(|| {
-                RuntimeError::Invalid("Enter a valid npub, nprofile, nostr: link, or 64-hex pubkey".into())
+        let (target_pk, hint_relays) =
+            links::parse_user_target(target_pubkey_or_npub).ok_or_else(|| {
+                RuntimeError::Invalid(
+                    "Enter a valid npub, nprofile, nostr: link, or 64-hex pubkey".into(),
+                )
             })?;
         if target_pk == self.signer.pubkey_hex() {
-            return Err(RuntimeError::Invalid("Cannot start a DM with yourself".into()));
+            return Err(RuntimeError::Invalid(
+                "Cannot start a DM with yourself".into(),
+            ));
         }
-        if !hint_relays.is_empty() && matches!(self.transport_override, TransportOverride::RealRelays) {
+        if !hint_relays.is_empty()
+            && matches!(self.transport_override, TransportOverride::RealRelays)
+        {
             let _ = self
                 .fetch_profiles_with_hints(std::slice::from_ref(&target_pk), &hint_relays)
                 .await;
@@ -109,13 +124,7 @@ impl AccountRuntime {
         }
 
         let created = self
-            .create_group(
-                coordinator_pubkey,
-                "",
-                "",
-                vec![target_pk.clone()],
-                None,
-            )
+            .create_group(coordinator_pubkey, "", "", vec![target_pk.clone()], None)
             .await?;
         if let Err(err) = self.invite_members(&created.gid, &[target_pk]).await {
             // Mark aborted group inactive so empty failed DM doesn't clutter rail.
@@ -145,7 +154,10 @@ impl AccountRuntime {
             .store_group(gid)?
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
         if record.status != "active" {
-            return Err(RuntimeError::Invalid(format!("Group {gid} is {}", record.status)));
+            return Err(RuntimeError::Invalid(format!(
+                "Group {gid} is {}",
+                record.status
+            )));
         }
 
         let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
@@ -227,12 +239,18 @@ impl AccountRuntime {
                         "Added {}",
                         taken
                             .iter()
-                            .map(|(pk, _, _)| format!("nostr:{}", crate::nostr::bech32::encode_npub(pk).unwrap_or_else(|| pk.clone())))
+                            .map(|(pk, _, _)| format!(
+                                "nostr:{}",
+                                crate::nostr::bech32::encode_npub(pk).unwrap_or_else(|| pk.clone())
+                            ))
                             .collect::<Vec<_>>()
                             .join(", ")
                     ),
                     followup: commits::CommitFollowup {
-                        welcome_64: commit_res.welcome_bytes.as_deref().map(|bytes| B64.encode(bytes)),
+                        welcome_64: commit_res
+                            .welcome_bytes
+                            .as_deref()
+                            .map(|bytes| B64.encode(bytes)),
                         welcomes: taken
                             .iter()
                             .map(|(pk, kp_ref, _)| (pk.clone(), kp_ref.clone()))
@@ -377,7 +395,9 @@ impl AccountRuntime {
             .into_iter()
             .find(|(_, pk)| pk.eq_ignore_ascii_case(&target_pk))
             .map(|(leaf, _)| leaf)
-            .ok_or_else(|| RuntimeError::Invalid("That user is not a member of this group".into()))?;
+            .ok_or_else(|| {
+                RuntimeError::Invalid("That user is not a member of this group".into())
+            })?;
 
         let pre_key = group
             .exporter_group_payload()
@@ -452,11 +472,9 @@ impl AccountRuntime {
         let group_ref = match parsed.link {
             Some(CordnLink::Group { reference, .. }) => reference,
             _ => {
-                return Err(RuntimeError::Invalid(
-                    parsed.error.unwrap_or_else(|| {
-                        "Enter a valid cordn1... invite code or https://staircase.chat link".into()
-                    }),
-                ));
+                return Err(RuntimeError::Invalid(parsed.error.unwrap_or_else(|| {
+                    "Enter a valid cordn1... invite code or https://staircase.chat link".into()
+                })));
             }
         };
         let coord_pk = group_ref

@@ -71,9 +71,7 @@ impl NostrKeys {
             .trim();
         if stripped.len() == 64 && stripped.bytes().all(|b| b.is_ascii_hexdigit()) {
             let decoded = hex::decode(stripped).map_err(|_| KeyError::InvalidSecretKey)?;
-            let arr: [u8; 32] = decoded
-                .try_into()
-                .map_err(|_| KeyError::InvalidSecretKey)?;
+            let arr: [u8; 32] = decoded.try_into().map_err(|_| KeyError::InvalidSecretKey)?;
             return Self::from_secret_bytes(arr);
         }
         let arr = bech32::decode_nsec_to_bytes(stripped).ok_or(KeyError::InvalidSecretKey)?;
@@ -120,13 +118,21 @@ impl NostrKeys {
     }
 
     /// NIP-44 v2 encrypt to an x-only 32-byte peer pubkey.
-    pub fn nip44_encrypt(&self, peer_pubkey32: &[u8; 32], plaintext: &str) -> Result<String, nip44::Nip44Error> {
+    pub fn nip44_encrypt(
+        &self,
+        peer_pubkey32: &[u8; 32],
+        plaintext: &str,
+    ) -> Result<String, nip44::Nip44Error> {
         let conv = nip44::conversation_key(&self.secret, peer_pubkey32)?;
         nip44::encrypt(plaintext, &conv)
     }
 
     /// NIP-44 v2 decrypt from an x-only 32-byte peer pubkey.
-    pub fn nip44_decrypt(&self, peer_pubkey32: &[u8; 32], payload: &str) -> Result<String, nip44::Nip44Error> {
+    pub fn nip44_decrypt(
+        &self,
+        peer_pubkey32: &[u8; 32],
+        payload: &str,
+    ) -> Result<String, nip44::Nip44Error> {
         let conv = nip44::conversation_key(&self.secret, peer_pubkey32)?;
         nip44::decrypt(payload, &conv)
     }
@@ -147,8 +153,7 @@ pub fn verify_schnorr(sig64: &[u8], msg32: &[u8], pubkey32: &[u8]) -> bool {
 
 pub fn derive_pubkey(secret32: &[u8; 32]) -> Result<[u8; 32], KeyError> {
     let sk = SigningKey::from_bytes(secret32).map_err(|_| KeyError::InvalidSecretKey)?;
-    sk
-        .verifying_key()
+    sk.verifying_key()
         .to_bytes()
         .as_slice()
         .try_into()

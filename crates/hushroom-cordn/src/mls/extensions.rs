@@ -224,8 +224,8 @@ impl GroupMetadata {
         }
         let mut admin_bytes = Vec::with_capacity(admins.len() * 32);
         for hex_pk in &admins {
-            let b = hex::decode(hex_pk)
-                .map_err(|_| format!("Invalid admin pubkey hex: {hex_pk}"))?;
+            let b =
+                hex::decode(hex_pk).map_err(|_| format!("Invalid admin pubkey hex: {hex_pk}"))?;
             if b.len() != 32 {
                 return Err(format!("Invalid admin pubkey len: {hex_pk}"));
             }
@@ -241,10 +241,27 @@ impl GroupMetadata {
         };
         push_u16(&mut out, 1);
         push_field(&mut out, self.name.trim().as_bytes())?;
-        push_field(&mut out, self.description.as_deref().map(str::trim).unwrap_or("").as_bytes())?;
+        push_field(
+            &mut out,
+            self.description
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .as_bytes(),
+        )?;
         push_field(&mut out, &admin_bytes)?;
-        push_field(&mut out, self.icon.as_deref().map(str::trim).unwrap_or("").as_bytes())?;
-        push_field(&mut out, self.image_url.as_deref().map(str::trim).unwrap_or("").as_bytes())?;
+        push_field(
+            &mut out,
+            self.icon.as_deref().map(str::trim).unwrap_or("").as_bytes(),
+        )?;
+        push_field(
+            &mut out,
+            self.image_url
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .as_bytes(),
+        )?;
         out.extend_from_slice(&self.trailing);
         Ok(out)
     }

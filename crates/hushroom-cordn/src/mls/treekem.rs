@@ -23,7 +23,10 @@ pub struct PathStep {
     pub public_key: Vec<u8>,
 }
 
-crate::mls::wipe::wipe_on_drop!(PathStep { path_secret, private_key });
+crate::mls::wipe::wipe_on_drop!(PathStep {
+    path_secret,
+    private_key
+});
 
 /// The secrets a path gives: one step per node, and the commit secret that
 /// follows the last of them.
@@ -130,7 +133,12 @@ pub fn path_parent_hashes(
         let sibling = siblings
             .get(&level_of(parent)?)
             .ok_or_else(|| GroupError::Invalid("missing sibling hash for the path".into()))?;
-        Ok(crypto::sha256(&parent_hash_input(&node.encryption_key, parent_hash, sibling)).to_vec())
+        Ok(crypto::sha256(&parent_hash_input(
+            &node.encryption_key,
+            parent_hash,
+            sibling,
+        ))
+        .to_vec())
     };
 
     let mut hashes: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
@@ -200,7 +208,9 @@ pub fn merge_update_path(
     path: &UpdatePath,
 ) -> Result<(), GroupError> {
     if sender_leaf >= tree.leaf_count {
-        return Err(GroupError::Invalid("UpdatePath sender is not in the tree".into()));
+        return Err(GroupError::Invalid(
+            "UpdatePath sender is not in the tree".into(),
+        ));
     }
     let siblings = sibling_hashes(tree, sender_leaf);
     tree.set_leaf(sender_leaf, Some(path.leaf_node.clone()));
@@ -227,7 +237,11 @@ fn resolution_without(tree: &RatchetTree, node: usize, new_leaves: &HashSet<usiz
 
 /// The lowest node on the filtered direct path of `sender_leaf` that is also
 /// above `other_leaf`, as an index into that filtered path.
-fn common_step(tree: &RatchetTree, sender_leaf: usize, other_leaf: usize) -> Option<(usize, Vec<usize>, Vec<usize>)> {
+fn common_step(
+    tree: &RatchetTree,
+    sender_leaf: usize,
+    other_leaf: usize,
+) -> Option<(usize, Vec<usize>, Vec<usize>)> {
     if sender_leaf >= tree.leaf_count || other_leaf >= tree.leaf_count {
         return None;
     }
@@ -255,8 +269,9 @@ pub fn open_update_path(
     leaf_private_key: &[u8],
     path_private_keys: &BTreeMap<usize, Vec<u8>>,
 ) -> Result<PathSecrets, GroupError> {
-    let (at, filtered, copath) = common_step(tree, sender_leaf, my_leaf)
-        .ok_or_else(|| GroupError::Invalid("no common ancestor with the UpdatePath sender".into()))?;
+    let (at, filtered, copath) = common_step(tree, sender_leaf, my_leaf).ok_or_else(|| {
+        GroupError::Invalid("no common ancestor with the UpdatePath sender".into())
+    })?;
     if nodes.len() != filtered.len() {
         return Err(GroupError::Invalid(
             "UpdatePath does not match the sender's filtered direct path".into(),
@@ -356,7 +371,7 @@ fn seal_secrets(
                 None => {
                     return Err(GroupError::Invalid(
                         "a blank node is in a copath resolution".into(),
-                    ))
+                    ));
                 }
             };
             sealed.push(crypto::encrypt_with_label(

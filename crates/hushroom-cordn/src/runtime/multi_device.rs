@@ -260,8 +260,9 @@ impl AccountRuntime {
         if !matches!(self.transport_override, TransportOverride::RealRelays) {
             return Ok(false);
         }
-        let keys = TipDocKeys::derive(&cfg.dek_hex, READ_SALT)
-            .ok_or_else(|| RuntimeError::Invalid("Invalid Multi-Device read-mark sync DEK".into()))?;
+        let keys = TipDocKeys::derive(&cfg.dek_hex, READ_SALT).ok_or_else(|| {
+            RuntimeError::Invalid("Invalid Multi-Device read-mark sync DEK".into())
+        })?;
         let relays = self.effective_tip_relays(&cfg.relays);
         let (existing, answered) = self
             .relays
@@ -309,7 +310,9 @@ impl AccountRuntime {
             (changed, rows)
         };
         for gid in &changed_gids {
-            let _ = self.events_tx.send(RuntimeEvent::GroupUpdated { gid: gid.clone() });
+            let _ = self
+                .events_tx
+                .send(RuntimeEvent::GroupUpdated { gid: gid.clone() });
         }
 
         let outgoing = read_marks::outgoing(&rows, &remote_doc, now_unix_millis());
@@ -404,9 +407,11 @@ impl AccountRuntime {
                     sub_tasks.push(tokio::spawn(async move {
                         while let Some(item) = sub.recv().await {
                             if let SubscriptionItem::Event(ev) = item
-                                && ev.verify().is_ok() && tx.send(ev).is_err() {
-                                    break;
-                                }
+                                && ev.verify().is_ok()
+                                && tx.send(ev).is_err()
+                            {
+                                break;
+                            }
                         }
                     }));
                 }

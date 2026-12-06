@@ -2,9 +2,7 @@
 
 use hushroom_cordn::mls::codecs::{CordnGroup, ProcessOutcome};
 use hushroom_cordn::mls::extensions::GroupMetadata;
-use hushroom_cordn::mls::framing::{
-    ContentType, MlsMessage, PublicMessage, Sender, SenderType,
-};
+use hushroom_cordn::mls::framing::{ContentType, MlsMessage, PublicMessage, Sender, SenderType};
 use hushroom_cordn::mls::generate_cordn_key_package;
 use hushroom_cordn::mls::messages::{Commit, Proposal, ProposalOrRef};
 use hushroom_cordn::mls::tls::TlsEncode;
@@ -141,9 +139,7 @@ fn the_group_still_follows_its_admins_commits() {
     assert_eq!(member.epoch(), admin.epoch());
     assert_eq!(member.members().len(), 3);
     // And one that removes it.
-    let removal = admin
-        .commit_remove_member(member.own_leaf_index())
-        .unwrap();
+    let removal = admin.commit_remove_member(member.own_leaf_index()).unwrap();
     match member.process_with_admin_policy(&removal.framed_commit_bytes) {
         ProcessOutcome::CommitApplied { removed_self, .. } => assert!(removed_self),
         other => panic!("the admin's removal was not applied: {other:?}"),

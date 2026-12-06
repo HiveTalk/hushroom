@@ -181,7 +181,12 @@ pub fn response_tags(
         return Err("Invalid poll selection".into());
     }
     let mut tags = vec![
-        vec!["e".into(), target.id.clone(), "".into(), target.pubkey.clone()],
+        vec![
+            "e".into(),
+            target.id.clone(),
+            "".into(),
+            target.pubkey.clone(),
+        ],
         vec!["p".into(), target.pubkey.clone()],
         vec!["k".into(), target.kind.to_string()],
     ];
@@ -208,11 +213,7 @@ pub fn describe_vote(definition: Option<&PollDefinition>, option_ids: &[String])
     }
 }
 
-pub fn parse_definition(
-    kind: i32,
-    content: &str,
-    tags: &[Vec<String>],
-) -> Option<PollDefinition> {
+pub fn parse_definition(kind: i32, content: &str, tags: &[Vec<String>]) -> Option<PollDefinition> {
     if kind != KIND_POLL || tags.len() > MAX_TAGS {
         return None;
     }
@@ -344,8 +345,7 @@ pub fn build_tallies<M: ChatMessageLike>(
         let replace = match votes.get(&voter) {
             None => true,
             Some((cur, _)) => {
-                m.at_ms() > cur.at_ms()
-                    || (m.at_ms() == cur.at_ms() && m.cursor() > cur.cursor())
+                m.at_ms() > cur.at_ms() || (m.at_ms() == cur.at_ms() && m.cursor() > cur.cursor())
             }
         };
         if replace {

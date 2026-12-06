@@ -1,7 +1,7 @@
 //! Cordn application envelope (spec/02): an UNSIGNED Nostr-shaped event carried inside MLS Application payloads.
 
 use crate::nostr::event::compute_id_bytes;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use thiserror::Error;
 
 #[derive(Debug, Error)]

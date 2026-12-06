@@ -4,16 +4,14 @@
 use crate::mls::crypto;
 pub use crate::mls::extensions::GroupMetadata;
 use crate::mls::extensions::{
-    last_resort_extension, Extension, APP_DATA_DICTIONARY_EXTENSION_TYPE,
-    GROUP_METADATA_EXTENSION_TYPE,
+    APP_DATA_DICTIONARY_EXTENSION_TYPE, Extension, GROUP_METADATA_EXTENSION_TYPE,
+    last_resort_extension,
 };
 use crate::mls::group::{
-    compute_confirmation_tag, CommitResult, GroupError, MlsGroup, MlsGroupState,
-    PendingProposal, RetainedEpochReceiverData,
+    CommitResult, GroupError, MlsGroup, MlsGroupState, PendingProposal, RetainedEpochReceiverData,
+    compute_confirmation_tag,
 };
-use crate::mls::messages::{
-    KeyPackageBundle, MlsKeyPackage, Proposal, ProposalSummary,
-};
+use crate::mls::messages::{KeyPackageBundle, MlsKeyPackage, Proposal, ProposalSummary};
 use crate::mls::schedule::{self, EpochSecrets, GroupContext, SenderRatchetState};
 use crate::mls::tls::{TlsEncode, TlsError, TlsReader, TlsWriter};
 use crate::mls::tree::{Capabilities, RatchetTree};
@@ -99,7 +97,10 @@ crate::mls::wipe::wipe_on_drop!(ClientStateExtras {
     retained_exporter_secrets,
 });
 
-pub fn export_ts_mls_client_state(state: &MlsGroupState, removed: bool) -> Result<Vec<u8>, GroupError> {
+pub fn export_ts_mls_client_state(
+    state: &MlsGroupState,
+    removed: bool,
+) -> Result<Vec<u8>, GroupError> {
     let mut w = TlsWriter::default();
     state.group_context.encode_tls(&mut w);
     w.put_bytes(&state.tree_bytes);
@@ -117,7 +118,10 @@ pub fn export_ts_mls_client_state(state: &MlsGroupState, removed: bool) -> Resul
     let leaf_width = tree_math::padded_leaf_width(tree.leaf_count);
     let mut node_secrets = state.node_secrets.clone();
     if node_secrets.is_empty() && !state.encryption_secret.is_empty() && tree.leaf_count > 0 {
-        node_secrets.insert(tree_math::root(tree.leaf_count), state.encryption_secret.clone());
+        node_secrets.insert(
+            tree_math::root(tree.leaf_count),
+            state.encryption_secret.clone(),
+        );
     }
     write_secret_tree(
         &mut w,
@@ -185,7 +189,10 @@ pub fn export_ts_mls_client_state(state: &MlsGroupState, removed: bool) -> Resul
                 let h_width = tree_math::padded_leaf_width(htree.leaf_count);
                 let mut h_nodes = r.node_secrets.clone();
                 if h_nodes.is_empty() && !r.encryption_secret.is_empty() && htree.leaf_count > 0 {
-                    h_nodes.insert(tree_math::root(htree.leaf_count), r.encryption_secret.clone());
+                    h_nodes.insert(
+                        tree_math::root(htree.leaf_count),
+                        r.encryption_secret.clone(),
+                    );
                 }
                 write_secret_tree(
                     hist,
@@ -202,7 +209,11 @@ pub fn export_ts_mls_client_state(state: &MlsGroupState, removed: bool) -> Resul
         }
     });
 
-    w.put_opaque_varint(if removed { b"removedFromGroup" } else { b"active" });
+    w.put_opaque_varint(if removed {
+        b"removedFromGroup"
+    } else {
+        b"active"
+    });
 
     w.put_vector_varint_fn(|cache| {
         for _ in 0..tree_math::node_count(leaf_width) {
@@ -407,9 +418,22 @@ fn write_secret_tree(
             .filter(|((l, _), _)| *l == leaf)
             .map(|((_, g), s)| (*g, s.clone()))
             .collect();
-        write_generation_secret(&mut node_w, &st.handshake_secret, st.handshake_generation, &hs_skips);
-        write_generation_secret(&mut node_w, &st.application_secret, st.application_generation, &app_skips);
-        leaves.insert(tree_math::leaf_to_node(leaf as usize) as u32, node_w.into_bytes());
+        write_generation_secret(
+            &mut node_w,
+            &st.handshake_secret,
+            st.handshake_generation,
+            &hs_skips,
+        );
+        write_generation_secret(
+            &mut node_w,
+            &st.application_secret,
+            st.application_generation,
+            &app_skips,
+        );
+        leaves.insert(
+            tree_math::leaf_to_node(leaf as usize) as u32,
+            node_w.into_bytes(),
+        );
     }
     w.put_vector_varint_fn(|rec| {
         for (node, raw) in leaves {
@@ -433,10 +457,8 @@ fn write_generation_secret(
 fn read_secret_tree(r: &mut TlsReader<'_>) -> Result<ReadSecretTree, TlsError> {
     let leaf_width = r.read_u32()? as usize;
     let ns_raw = read_number_record_u32(r)?;
-    let node_secrets: BTreeMap<usize, Vec<u8>> = ns_raw
-        .into_iter()
-        .map(|(k, v)| (k as usize, v))
-        .collect();
+    let node_secrets: BTreeMap<usize, Vec<u8>> =
+        ns_raw.into_iter().map(|(k, v)| (k as usize, v)).collect();
     let rec_bytes = r.read_opaque_varint()?;
     let mut rec = TlsReader::new(&rec_bytes);
     let mut senders = BTreeMap::new();
@@ -500,10 +522,7 @@ fn read_number_record_u32(r: &mut TlsReader<'_>) -> Result<BTreeMap<u32, Vec<u8>
     Ok(out)
 }
 
-pub fn encode_state_envelope(
-    ts_mls_client_state: &[u8],
-    extras: &ClientStateExtras,
-) -> Vec<u8> {
+pub fn encode_state_envelope(ts_mls_client_state: &[u8], extras: &ClientStateExtras) -> Vec<u8> {
     let mut w = TlsWriter::default();
     w.put_u16(1);
     w.put_opaque_varint(ts_mls_client_state);
@@ -603,12 +622,8 @@ pub fn generate_cordn_key_package(
     } else {
         Vec::new()
     };
-    let bundle = MlsGroup::generate_key_package(
-        id.into_bytes(),
-        Capabilities::cordn_default(),
-        exts,
-        None,
-    )?;
+    let bundle =
+        MlsGroup::generate_key_package(id.into_bytes(), Capabilities::cordn_default(), exts, None)?;
     let kp_bytes = bundle.key_package.to_tls_bytes();
     let kp_ref_hex = hex::encode(bundle.key_package.reference());
     let bundle_bytes = encode_key_package_bundle(&bundle)?;
@@ -629,11 +644,9 @@ pub fn inspect_key_package(kp_bytes: &[u8]) -> Result<KeyPackageInfo, GroupError
     if !kp.verify_signature() {
         return Err(GroupError::Invalid("Invalid KeyPackage signature".into()));
     }
-    let identity_hex = kp
-        .leaf_node
-        .credential
-        .identity_hex()
-        .ok_or_else(|| GroupError::Invalid("KeyPackage lacks BasicCredential hex identity".into()))?;
+    let identity_hex = kp.leaf_node.credential.identity_hex().ok_or_else(|| {
+        GroupError::Invalid("KeyPackage lacks BasicCredential hex identity".into())
+    })?;
     Ok(KeyPackageInfo {
         identity_hex,
         kp_ref_hex: hex::encode(kp.reference()),
@@ -648,7 +661,9 @@ pub fn inspect_key_package(kp_bytes: &[u8]) -> Result<KeyPackageInfo, GroupError
 fn normalize_identity(hex_str: &str) -> Result<String, GroupError> {
     let n = hex_str.trim().to_ascii_lowercase();
     if n.len() != 64 || !n.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(GroupError::Invalid(format!("Invalid identity pubkey: {hex_str}")));
+        return Err(GroupError::Invalid(format!(
+            "Invalid identity pubkey: {hex_str}"
+        )));
     }
     Ok(n)
 }
@@ -711,7 +726,8 @@ impl CordnGroup {
         bundle_bytes: &[u8],
     ) -> Result<Self, GroupError> {
         let bundle = decode_key_package_bundle(kp_bytes, bundle_bytes)?;
-        let inner = MlsGroup::process_welcome(welcome_bytes, &bundle, None, cordn_known_extensions())?;
+        let inner =
+            MlsGroup::process_welcome(welcome_bytes, &bundle, None, cordn_known_extensions())?;
         Ok(Self {
             inner,
             removed_flag: false,
@@ -840,9 +856,9 @@ impl CordnGroup {
     }
 
     pub fn exporter_encrypted_media(&self) -> Result<[u8; 32], GroupError> {
-        let v = self
-            .inner
-            .exporter_secret(EXPORTER_LABEL_CORDN, EXPORTER_CTX_ENCRYPTED_MEDIA, 32)?;
+        let v =
+            self.inner
+                .exporter_secret(EXPORTER_LABEL_CORDN, EXPORTER_CTX_ENCRYPTED_MEDIA, 32)?;
         v.try_into()
             .map_err(|_| GroupError::Invalid("encrypted-media exporter was not 32 bytes".into()))
     }
@@ -861,14 +877,23 @@ impl CordnGroup {
             .into_iter()
             .rev()
             .filter_map(|(ep, exp_sec)| {
-                schedule::mls_exporter(&exp_sec, EXPORTER_LABEL_CORDN, EXPORTER_CTX_GROUP_PAYLOAD, 32)
-                    .ok()
-                    .map(|k| (ep, k))
+                schedule::mls_exporter(
+                    &exp_sec,
+                    EXPORTER_LABEL_CORDN,
+                    EXPORTER_CTX_GROUP_PAYLOAD,
+                    32,
+                )
+                .ok()
+                .map(|k| (ep, k))
             })
             .collect()
     }
 
-    pub fn encrypt_application(&mut self, payload: &[u8], auth_data: &[u8]) -> Result<Vec<u8>, GroupError> {
+    pub fn encrypt_application(
+        &mut self,
+        payload: &[u8],
+        auth_data: &[u8],
+    ) -> Result<Vec<u8>, GroupError> {
         self.inner.encrypt(payload, auth_data)
     }
 
@@ -909,7 +934,10 @@ impl CordnGroup {
             .commit(Some((EXPORTER_LABEL_CORDN, EXPORTER_CTX_GROUP_PAYLOAD)))
     }
 
-    pub fn commit_metadata(&mut self, metadata: &GroupMetadata) -> Result<CommitResult, GroupError> {
+    pub fn commit_metadata(
+        &mut self,
+        metadata: &GroupMetadata,
+    ) -> Result<CommitResult, GroupError> {
         let mut kept: Vec<Extension> = self
             .inner
             .extensions()

@@ -16,14 +16,14 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::sync::mpsc;
-use url::{form_urlencoded, Url};
+use url::{Url, form_urlencoded};
 
 use super::bech32::normalize_pubkey;
 use super::event::{Filter, NostrEvent};
 use super::keys::NostrKeys;
-use super::relay::{now_unix_secs, RelayPool};
+use super::relay::{RelayPool, now_unix_secs};
 use crate::nostr::relay::normalize_relays;
 
 pub const NIP46_KIND: u16 = 24133;
@@ -32,8 +32,7 @@ pub const DEFAULT_NIP46_RELAYS: &[&str] = &[
     "wss://relay.damus.io",
     "wss://nos.lol",
 ];
-pub const DEFAULT_NIP46_PERMS: &str =
-    "get_public_key,sign_event,nip44_encrypt,nip44_decrypt,ping";
+pub const DEFAULT_NIP46_PERMS: &str = "get_public_key,sign_event,nip44_encrypt,nip44_decrypt,ping";
 const DEFAULT_RPC_TIMEOUT_SECS: u64 = 90;
 
 pub type AuthUrlCallback = Arc<dyn Fn(String) + Send + Sync>;
@@ -101,7 +100,13 @@ pub trait Nip46Transport: Send + Sync {
     fn subscribe_replies(
         &self,
         client_pubkey: &str,
-    ) -> Pin<Box<dyn Future<Output = Result<mpsc::UnboundedReceiver<NostrEvent>, Nip46Error>> + Send + '_>>;
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<mpsc::UnboundedReceiver<NostrEvent>, Nip46Error>>
+                + Send
+                + '_,
+        >,
+    >;
 
     fn publish_request(
         &self,
@@ -137,8 +142,13 @@ impl Nip46Transport for RelayPoolNip46Transport {
     fn subscribe_replies(
         &self,
         client_pubkey: &str,
-    ) -> Pin<Box<dyn Future<Output = Result<mpsc::UnboundedReceiver<NostrEvent>, Nip46Error>> + Send + '_>>
-    {
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<mpsc::UnboundedReceiver<NostrEvent>, Nip46Error>>
+                + Send
+                + '_,
+        >,
+    > {
         let client_pubkey = client_pubkey.to_string();
         Box::pin(async move {
             let mut filter = Filter {
@@ -162,9 +172,10 @@ impl Nip46Transport for RelayPoolNip46Transport {
                     while let Some(item) = sub.recv().await {
                         if let super::relay::SubscriptionItem::Event(ev) = item
                             && seen_clone.lock().await.insert(ev.id.clone())
-                                && tx_clone.send(ev).is_err() {
-                                    break;
-                                }
+                            && tx_clone.send(ev).is_err()
+                        {
+                            break;
+                        }
                     }
                 });
             }
@@ -315,8 +326,7 @@ pub async fn resolve_nip05_bunker(identifier: &str) -> Result<BunkerTarget, Nip4
         .text()
         .await
         .map_err(|e| Nip46Error::Nip05(e.to_string()))?;
-    let body: Value =
-        serde_json::from_str(&text).map_err(|e| Nip46Error::Nip05(e.to_string()))?;
+    let body: Value = serde_json::from_str(&text).map_err(|e| Nip46Error::Nip05(e.to_string()))?;
     parse_nip05_json(name, &body)
 }
 
@@ -352,9 +362,10 @@ pub struct Nip46Client {
 impl Drop for Nip46Client {
     fn drop(&mut self) {
         if let Ok(mut guard) = self.rx_task.lock()
-            && let Some(handle) = guard.take() {
-                handle.abort();
-            }
+            && let Some(handle) = guard.take()
+        {
+            handle.abort();
+        }
     }
 }
 
@@ -382,9 +393,10 @@ impl Nip46Client {
     pub fn session_config(&self) -> Nip46SessionConfig {
         let mut secret = [0u8; 32];
         if let Ok(bytes) = hex::decode(self.client_keys.secret_hex())
-            && bytes.len() == 32 {
-                secret.copy_from_slice(&bytes);
-            }
+            && bytes.len() == 32
+        {
+            secret.copy_from_slice(&bytes);
+        }
         Nip46SessionConfig {
             signer_pubkey: self.signer_pubkey.clone(),
             user_pubkey: self.user_pubkey.clone(),
@@ -536,9 +548,10 @@ impl Nip46Client {
                     continue;
                 };
                 if let Ok(guard) = task_pending.lock()
-                    && let Some(tx) = guard.get(&resp.id) {
-                        let _ = tx.send(resp);
-                    }
+                    && let Some(tx) = guard.get(&resp.id)
+                {
+                    let _ = tx.send(resp);
+                }
             }
         });
 
@@ -557,7 +570,11 @@ impl Nip46Client {
         }
     }
 
-    fn with_user_pubkey(mut self: Arc<Self>, user_pubkey: String, user_pubkey_bytes: [u8; 32]) -> Arc<Self> {
+    fn with_user_pubkey(
+        mut self: Arc<Self>,
+        user_pubkey: String,
+        user_pubkey_bytes: [u8; 32],
+    ) -> Arc<Self> {
         // Re-wrap moving fields cleanly if this is the sole owner (during handshake).
         if let Some(inner) = Arc::get_mut(&mut self) {
             inner.user_pubkey = user_pubkey;
@@ -651,7 +668,11 @@ impl Nip46Client {
         timeout_secs: u64,
     ) -> Result<String, Nip46Error> {
         let seq = self.req_seq.fetch_add(1, Ordering::Relaxed);
-        let nonce_pk = NostrKeys::generate().public_key_hex().chars().take(8).collect::<String>();
+        let nonce_pk = NostrKeys::generate()
+            .public_key_hex()
+            .chars()
+            .take(8)
+            .collect::<String>();
         let id = format!("hushroom-{seq}-{nonce_pk}");
 
         let req = RpcRequest {
@@ -695,11 +716,16 @@ impl Nip46Client {
             match tokio::time::timeout(Duration::from_secs(timeout_secs), rx.recv()).await {
                 Ok(Some(resp)) => {
                     if resp.result == "auth_url" {
-                        if let Some(url) = resp.error.as_deref().map(str::trim).filter(|u| !u.is_empty())
+                        if let Some(url) = resp
+                            .error
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|u| !u.is_empty())
                             && let Ok(cb_guard) = self.auth_url_cb.read()
-                                && let Some(cb) = cb_guard.as_ref() {
-                                    cb(url.to_string());
-                                }
+                            && let Some(cb) = cb_guard.as_ref()
+                        {
+                            cb(url.to_string());
+                        }
                         continue;
                     }
                     if let Some(err) = resp.error.filter(|s| !s.trim().is_empty()) {
@@ -864,7 +890,10 @@ fn decode_pubkey32(hex_pk: &str) -> Result<[u8; 32], Nip46Error> {
 fn normalize_event_hex_fields(val: &mut Value) {
     if let Some(obj) = val.as_object_mut() {
         for field in ["id", "pubkey", "sig"] {
-            if let Some(s) = obj.get(field).and_then(Value::as_str).map(|s| s.to_ascii_lowercase())
+            if let Some(s) = obj
+                .get(field)
+                .and_then(Value::as_str)
+                .map(|s| s.to_ascii_lowercase())
             {
                 obj.insert(field.into(), Value::String(s));
             }
@@ -925,7 +954,8 @@ mod tests {
                     result: "auth_url".into(),
                     error: Some("https://signer.example/approve/1".into()),
                 };
-                self.send_response(&ev.pubkey, &sender32, &auth_resp).await?;
+                self.send_response(&ev.pubkey, &sender32, &auth_resp)
+                    .await?;
             }
 
             let resp = match req.method.as_str() {
@@ -1041,7 +1071,11 @@ mod tests {
             &self,
             _client_pubkey: &str,
         ) -> Pin<
-            Box<dyn Future<Output = Result<mpsc::UnboundedReceiver<NostrEvent>, Nip46Error>> + Send + '_>,
+            Box<
+                dyn Future<Output = Result<mpsc::UnboundedReceiver<NostrEvent>, Nip46Error>>
+                    + Send
+                    + '_,
+            >,
         > {
             Box::pin(async move {
                 let (tx, rx) = mpsc::unbounded_channel();

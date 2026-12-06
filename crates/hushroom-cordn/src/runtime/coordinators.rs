@@ -12,7 +12,9 @@ impl AccountRuntime {
         is_default: bool,
     ) -> Result<CoordinatorRecord, RuntimeError> {
         let (pk, hint_relays, hint_label) = links::parse_coordinator_target(pubkey_or_npub)
-            .ok_or_else(|| RuntimeError::Invalid("Invalid coordinator public key or link".into()))?;
+            .ok_or_else(|| {
+                RuntimeError::Invalid("Invalid coordinator public key or link".into())
+            })?;
         let explicit = normalize_relays(&relays);
         let pinned = !explicit.is_empty();
         let chosen = if pinned {
@@ -35,7 +37,11 @@ impl AccountRuntime {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .or(hint_label)
-            .or_else(|| instance::active().coordinator_label(&pk).map(str::to_string))
+            .or_else(|| {
+                instance::active()
+                    .coordinator_label(&pk)
+                    .map(str::to_string)
+            })
             .unwrap_or_else(|| pk[..8].to_string());
         let rec = CoordinatorRecord {
             pubkey: pk,
@@ -63,8 +69,10 @@ impl AccountRuntime {
         relays_pinned: bool,
         is_default: bool,
     ) -> Result<CoordinatorRecord, RuntimeError> {
-        let (pk, hint_relays, hint_label) = links::parse_coordinator_target(input)
-            .ok_or_else(|| RuntimeError::Invalid("Invalid coordinator public key or link".into()))?;
+        let (pk, hint_relays, hint_label) =
+            links::parse_coordinator_target(input).ok_or_else(|| {
+                RuntimeError::Invalid("Invalid coordinator public key or link".into())
+            })?;
         let explicit = normalize_relays(&relays);
         let pinned = relays_pinned || !explicit.is_empty();
         let mut chosen = if !explicit.is_empty() {
@@ -77,7 +85,8 @@ impl AccountRuntime {
             && matches!(self.transport_override, TransportOverride::RealRelays)
         {
             let discovery = self.store_discovery_relays().unwrap_or_default();
-            if let Some(rl) = profiles::fetch_coordinator_relays(&self.relays, &pk, &discovery).await
+            if let Some(rl) =
+                profiles::fetch_coordinator_relays(&self.relays, &pk, &discovery).await
             {
                 chosen = profiles::merged_coordinator_relays(&rl);
             }
@@ -95,7 +104,11 @@ impl AccountRuntime {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .or(hint_label)
-            .or_else(|| instance::active().coordinator_label(&pk).map(str::to_string))
+            .or_else(|| {
+                instance::active()
+                    .coordinator_label(&pk)
+                    .map(str::to_string)
+            })
             .unwrap_or_else(|| pk[..8].to_string());
         let rec = CoordinatorRecord {
             pubkey: pk.clone(),
@@ -218,7 +231,10 @@ impl AccountRuntime {
             .unwrap_or_else(|| instance::active().default_coordinator().pubkey.to_string()))
     }
 
-    pub async fn session(&self, coordinator_pubkey: &str) -> Result<CordnCoordinatorApi, RuntimeError> {
+    pub async fn session(
+        &self,
+        coordinator_pubkey: &str,
+    ) -> Result<CordnCoordinatorApi, RuntimeError> {
         let pk = coordinator_pubkey.trim().to_ascii_lowercase();
         {
             let sessions = self.sessions.lock().await;
@@ -255,8 +271,7 @@ impl AccountRuntime {
             transport.clone(),
             cfg.clone(),
         );
-        let ephemeral =
-            ContextVmClient::new(pk.clone(), self.ephemeral.clone(), transport, cfg);
+        let ephemeral = ContextVmClient::new(pk.clone(), self.ephemeral.clone(), transport, cfg);
         let api = CordnCoordinatorApi::new(stable, ephemeral);
         let mut sessions = self.sessions.lock().await;
         Ok(sessions.entry(pk).or_insert(api).clone())

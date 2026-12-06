@@ -16,7 +16,9 @@ const MAX_CONSUMED_PER_SENDER: usize = 1000;
 pub enum ScheduleError {
     #[error("crypto error: {0}")]
     Crypto(#[from] MlsCryptoError),
-    #[error("stale or replayed generation {generation} for leaf {leaf_index} (current={current:?})")]
+    #[error(
+        "stale or replayed generation {generation} for leaf {leaf_index} (current={current:?})"
+    )]
     StaleGeneration {
         leaf_index: u32,
         generation: u32,
@@ -103,11 +105,16 @@ pub fn derive_epoch_secrets(
     psk_secret: &[u8],
 ) -> Result<EpochSecrets, MlsCryptoError> {
     let prk = zeroize::Zeroizing::new(crypto::hkdf_extract(init_secret, commit_secret));
-    let joiner_secret = crypto::expand_with_label(&prk, "joiner", group_context_bytes, crypto::HASH_LEN)?;
+    let joiner_secret =
+        crypto::expand_with_label(&prk, "joiner", group_context_bytes, crypto::HASH_LEN)?;
     let member_secret = zeroize::Zeroizing::new(crypto::hkdf_extract(&joiner_secret, psk_secret));
     let welcome_secret = crypto::derive_secret(&member_secret, "welcome")?;
-    let epoch_secret =
-        crypto::expand_with_label(&member_secret, "epoch", group_context_bytes, crypto::HASH_LEN)?;
+    let epoch_secret = crypto::expand_with_label(
+        &member_secret,
+        "epoch",
+        group_context_bytes,
+        crypto::HASH_LEN,
+    )?;
 
     Ok(EpochSecrets {
         joiner_secret,
@@ -131,8 +138,12 @@ pub fn epoch_secrets_from_member_secret(
     welcome_secret: Vec<u8>,
     member_secret: &[u8],
 ) -> Result<EpochSecrets, MlsCryptoError> {
-    let epoch_secret =
-        crypto::expand_with_label(member_secret, "epoch", group_context_bytes, crypto::HASH_LEN)?;
+    let epoch_secret = crypto::expand_with_label(
+        member_secret,
+        "epoch",
+        group_context_bytes,
+        crypto::HASH_LEN,
+    )?;
     Ok(EpochSecrets {
         joiner_secret,
         welcome_secret,
@@ -155,8 +166,12 @@ pub fn mls_exporter(
     context: &[u8],
     length: usize,
 ) -> Result<Vec<u8>, MlsCryptoError> {
-    let derived =
-        zeroize::Zeroizing::new(crypto::expand_with_label(exporter_secret, label, &[], crypto::HASH_LEN)?);
+    let derived = zeroize::Zeroizing::new(crypto::expand_with_label(
+        exporter_secret,
+        label,
+        &[],
+        crypto::HASH_LEN,
+    )?);
     let ctx_hash = crypto::sha256(context);
     crypto::expand_with_label(&derived, "exported", &ctx_hash, length)
 }
@@ -169,7 +184,10 @@ pub struct SenderRatchetState {
     pub application_generation: u32,
 }
 
-crate::mls::wipe::wipe_on_drop!(SenderRatchetState { handshake_secret, application_secret });
+crate::mls::wipe::wipe_on_drop!(SenderRatchetState {
+    handshake_secret,
+    application_secret
+});
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyNonceGeneration {
@@ -191,7 +209,11 @@ pub struct SecretTree {
     consumed_hs: HashMap<u32, BTreeSet<u32>>,
 }
 
-crate::mls::wipe::wipe_on_drop!(SecretTree { node_secrets, skipped_app, skipped_hs });
+crate::mls::wipe::wipe_on_drop!(SecretTree {
+    node_secrets,
+    skipped_app,
+    skipped_hs
+});
 
 impl SecretTree {
     pub fn new(encryption_secret: &[u8], leaf_count: usize) -> Self {
@@ -256,8 +278,12 @@ impl SecretTree {
     ) -> Result<KeyNonceGeneration, ScheduleError> {
         let st = self.get_or_init_sender(leaf_index)?;
         let res = derive_key_nonce(&st.application_secret, st.application_generation)?;
-        let next_secret =
-            crypto::derive_tree_secret(&st.application_secret, "secret", st.application_generation, crypto::HASH_LEN)?;
+        let next_secret = crypto::derive_tree_secret(
+            &st.application_secret,
+            "secret",
+            st.application_generation,
+            crypto::HASH_LEN,
+        )?;
         let cur_gen = st.application_generation;
         if let Some(entry) = self.sender_state.get_mut(&leaf_index) {
             wipe::replace(&mut entry.application_secret, next_secret);
@@ -272,8 +298,12 @@ impl SecretTree {
     ) -> Result<KeyNonceGeneration, ScheduleError> {
         let st = self.get_or_init_sender(leaf_index)?;
         let res = derive_key_nonce(&st.handshake_secret, st.handshake_generation)?;
-        let next_secret =
-            crypto::derive_tree_secret(&st.handshake_secret, "secret", st.handshake_generation, crypto::HASH_LEN)?;
+        let next_secret = crypto::derive_tree_secret(
+            &st.handshake_secret,
+            "secret",
+            st.handshake_generation,
+            crypto::HASH_LEN,
+        )?;
         let cur_gen = st.handshake_generation;
         if let Some(entry) = self.sender_state.get_mut(&leaf_index) {
             wipe::replace(&mut entry.handshake_secret, next_secret);
@@ -341,22 +371,30 @@ impl SecretTree {
         }
 
         if let std::collections::btree_map::Entry::Vacant(e) = sender_state.entry(leaf_index) {
-            let leaf_secret = zeroize::Zeroizing::new(get_leaf_secret(node_secrets, leaf_count, leaf_index)?);
+            let leaf_secret =
+                zeroize::Zeroizing::new(get_leaf_secret(node_secrets, leaf_count, leaf_index)?);
             let hs = crypto::expand_with_label(&leaf_secret, "handshake", &[], crypto::HASH_LEN)?;
-            let app = crypto::expand_with_label(&leaf_secret, "application", &[], crypto::HASH_LEN)?;
+            let app =
+                crypto::expand_with_label(&leaf_secret, "application", &[], crypto::HASH_LEN)?;
             e.insert(SenderRatchetState {
-                    handshake_secret: hs,
-                    handshake_generation: 0,
-                    application_secret: app,
-                    application_generation: 0,
-                });
+                handshake_secret: hs,
+                handshake_generation: 0,
+                application_secret: app,
+                application_generation: 0,
+            });
         }
 
         let st = sender_state.get(&leaf_index).unwrap().clone();
         let (cur_gen, cur_secret) = if is_app {
-            (st.application_generation, zeroize::Zeroizing::new(st.application_secret.clone()))
+            (
+                st.application_generation,
+                zeroize::Zeroizing::new(st.application_secret.clone()),
+            )
         } else {
-            (st.handshake_generation, zeroize::Zeroizing::new(st.handshake_secret.clone()))
+            (
+                st.handshake_generation,
+                zeroize::Zeroizing::new(st.handshake_secret.clone()),
+            )
         };
 
         if generation < cur_gen {
@@ -389,7 +427,12 @@ impl SecretTree {
             if skipped.len() < MAX_SKIPPED_KEYS {
                 wipe::insert(skipped, (leaf_index, g), secret.to_vec());
             }
-            secret = zeroize::Zeroizing::new(crypto::derive_tree_secret(&secret, "secret", g, crypto::HASH_LEN)?);
+            secret = zeroize::Zeroizing::new(crypto::derive_tree_secret(
+                &secret,
+                "secret",
+                g,
+                crypto::HASH_LEN,
+            )?);
             g += 1;
         }
 
@@ -411,8 +454,11 @@ impl SecretTree {
         if let Some(st) = self.sender_state.get(&leaf_index) {
             return Ok(st.clone());
         }
-        let leaf_secret =
-            zeroize::Zeroizing::new(get_leaf_secret(&mut self.node_secrets, self.leaf_count, leaf_index)?);
+        let leaf_secret = zeroize::Zeroizing::new(get_leaf_secret(
+            &mut self.node_secrets,
+            self.leaf_count,
+            leaf_index,
+        )?);
         let hs = crypto::expand_with_label(&leaf_secret, "handshake", &[], crypto::HASH_LEN)?;
         let app = crypto::expand_with_label(&leaf_secret, "application", &[], crypto::HASH_LEN)?;
         let st = SenderRatchetState {
@@ -426,7 +472,10 @@ impl SecretTree {
     }
 }
 
-pub fn derive_key_nonce(secret: &[u8], generation: u32) -> Result<KeyNonceGeneration, MlsCryptoError> {
+pub fn derive_key_nonce(
+    secret: &[u8],
+    generation: u32,
+) -> Result<KeyNonceGeneration, MlsCryptoError> {
     let key = crypto::derive_tree_secret(secret, "key", generation, crypto::AEAD_KEY_LEN)?;
     let nonce = crypto::derive_tree_secret(secret, "nonce", generation, crypto::AEAD_NONCE_LEN)?;
     Ok(KeyNonceGeneration {

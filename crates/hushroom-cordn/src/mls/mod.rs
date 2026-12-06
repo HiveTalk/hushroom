@@ -10,13 +10,13 @@ pub mod messages;
 pub mod schedule;
 pub mod tls;
 pub mod tree;
-pub mod treekem;
 pub mod tree_math;
+pub mod treekem;
 pub(crate) mod wipe;
 
 pub use codecs::{
-    cordn_known_extensions, generate_cordn_key_package, inspect_key_package, CordnGroup,
-    GeneratedKeyPackage, KeyPackageInfo, ProcessOutcome,
+    CordnGroup, GeneratedKeyPackage, KeyPackageInfo, ProcessOutcome, cordn_known_extensions,
+    generate_cordn_key_package, inspect_key_package,
 };
 pub use extensions::GroupMetadata;
 pub use group::{GroupError, MlsGroup};

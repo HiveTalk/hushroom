@@ -5,10 +5,10 @@ use crate::nostr::keys::NostrKeys;
 use crate::nostr::signer::AccountSigner;
 use futures_util::{SinkExt, StreamExt};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::{mpsc, oneshot, watch, Mutex, Notify, RwLock};
+use tokio::sync::{Mutex, Notify, RwLock, mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 static SUB_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -218,10 +218,7 @@ impl RelayPeer {
         }
     }
 
-    pub fn subscribe(
-        &self,
-        filters: Vec<Filter>,
-    ) -> SubscriptionHandle {
+    pub fn subscribe(&self, filters: Vec<Filter>) -> SubscriptionHandle {
         let sub_id = next_sub_id("sub");
         let (tx, rx) = mpsc::unbounded_channel();
         let _ = self.cmd_tx.send(PeerCmd::Subscribe {
@@ -273,7 +270,9 @@ enum Wait {
 
 enum Waited {
     /// Try again; `asked` when it was asked for.
-    Retry { asked: bool },
+    Retry {
+        asked: bool,
+    },
     Shutdown,
 }
 
@@ -429,7 +428,11 @@ async fn run_peer_loop(
                 sub_id: sub_id.clone(),
                 filters: sub.filters.clone(),
             };
-            if ws_tx.send(Message::Text(msg.encode().into())).await.is_err() {
+            if ws_tx
+                .send(Message::Text(msg.encode().into()))
+                .await
+                .is_err()
+            {
                 break;
             }
         }
@@ -683,9 +686,10 @@ impl RelayPool {
         for u in urls {
             if let Some(norm) = normalize_relay_url(u)
                 && seen.insert(norm.clone())
-                    && let Some(p) = self.peer(&norm).await {
-                        out.push(p);
-                    }
+                && let Some(p) = self.peer(&norm).await
+            {
+                out.push(p);
+            }
         }
         out
     }
@@ -813,9 +817,10 @@ pub async fn query_relays(
                     break;
                 }
                 if grace_deadline.is_none()
-                    && let Some(g) = grace {
-                        grace_deadline = Some(tokio::time::Instant::now() + g);
-                    }
+                    && let Some(g) = grace
+                {
+                    grace_deadline = Some(tokio::time::Instant::now() + g);
+                }
             }
         }
     }
@@ -855,14 +860,19 @@ impl RelayPool {
             limit: Some(5),
             ..Default::default()
         };
-        let res = query_relays(self, &norm_relays, filter, timeout, Some(Duration::from_millis(600))).await;
+        let res = query_relays(
+            self,
+            &norm_relays,
+            filter,
+            timeout,
+            Some(Duration::from_millis(600)),
+        )
+        .await;
         let best = res
             .events
             .into_iter()
             .filter(|ev| {
-                ev.kind == kind
-                    && ev.pubkey.eq_ignore_ascii_case(&author)
-                    && ev.d_tag() == d_tag
+                ev.kind == kind && ev.pubkey.eq_ignore_ascii_case(&author) && ev.d_tag() == d_tag
             })
             .max_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
         Ok((best, res.answered))
@@ -877,7 +887,11 @@ mod tests {
         Ok(OkResult {
             event_id: "e".into(),
             accepted,
-            message: if accepted { String::new() } else { "blocked".into() },
+            message: if accepted {
+                String::new()
+            } else {
+                "blocked".into()
+            },
         })
     }
 
@@ -919,7 +933,10 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        panic!("{url} never became {state:?}: {:?}", pool.statuses().get(url));
+        panic!(
+            "{url} never became {state:?}: {:?}",
+            pool.statuses().get(url)
+        );
     }
 
     const QUICK: Duration = Duration::from_millis(300);
@@ -938,7 +955,11 @@ mod tests {
         let tried = tries.load(Ordering::Relaxed);
         assert!(tried >= 1);
         tokio::time::sleep(Duration::from_millis(1500)).await;
-        assert_eq!(tries.load(Ordering::Relaxed), tried, "not tried again by itself");
+        assert_eq!(
+            tries.load(Ordering::Relaxed),
+            tried,
+            "not tried again by itself"
+        );
 
         // Nothing waits on it: a publish is refused at once and a query skips it.
         let event = AccountSigner::from(Arc::new(NostrKeys::generate()))
@@ -973,7 +994,10 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert!(tries.load(Ordering::Relaxed) > tried, "tried again once asked");
+        assert!(
+            tries.load(Ordering::Relaxed) > tried,
+            "tried again once asked"
+        );
         becomes(&pool, &dead, PeerHealthState::Unreachable).await;
     }
 

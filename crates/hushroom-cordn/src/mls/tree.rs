@@ -34,7 +34,9 @@ impl Credential {
             Self::TYPE_X509 => Ok(Self::X509(
                 r.read_vector_varint(|sub| sub.read_opaque_varint())?,
             )),
-            t => Err(TlsError::InvalidValue(format!("unknown credential type {t}"))),
+            t => Err(TlsError::InvalidValue(format!(
+                "unknown credential type {t}"
+            ))),
         }
     }
 }
@@ -178,7 +180,9 @@ impl LeafNodeSource {
             1 => Ok(Self::KeyPackage),
             2 => Ok(Self::Update),
             3 => Ok(Self::Commit),
-            _ => Err(TlsError::InvalidValue(format!("unknown LeafNodeSource {v}"))),
+            _ => Err(TlsError::InvalidValue(format!(
+                "unknown LeafNodeSource {v}"
+            ))),
         }
     }
 }
@@ -231,10 +235,11 @@ impl LeafNode {
         let mut w = TlsWriter::default();
         self.encode_tbs_inner(&mut w);
         if self.leaf_node_source != LeafNodeSource::KeyPackage
-            && let (Some(gid), Some(li)) = (group_id, leaf_index) {
-                w.put_opaque_varint(gid);
-                w.put_u32(li);
-            }
+            && let (Some(gid), Some(li)) = (group_id, leaf_index)
+        {
+            w.put_opaque_varint(gid);
+            w.put_u32(li);
+        }
         w.into_bytes()
     }
 
@@ -338,7 +343,9 @@ impl TreeNode {
         match r.read_u8()? {
             1 => Ok(Self::Leaf(LeafNode::decode_tls(r)?)),
             2 => Ok(Self::Parent(ParentNode::decode_tls(r)?)),
-            t => Err(TlsError::InvalidValue(format!("unknown tree node type {t}"))),
+            t => Err(TlsError::InvalidValue(format!(
+                "unknown tree node type {t}"
+            ))),
         }
     }
 }
@@ -424,7 +431,7 @@ impl RatchetTree {
                 other => {
                     return Err(TlsError::InvalidValue(format!(
                         "invalid RatchetTree optional node presence byte {other}"
-                    )))
+                    )));
                 }
             }
         }
@@ -476,9 +483,10 @@ impl RatchetTree {
     pub fn add_leaf(&mut self, leaf: LeafNode) -> Result<usize, String> {
         for i in 0..self.leaf_count {
             if let Some(ex) = self.get_leaf(i)
-                && ex.encryption_key == leaf.encryption_key {
-                    return Err(format!("Duplicate encryption key at leaf {i}"));
-                }
+                && ex.encryption_key == leaf.encryption_key
+            {
+                return Err(format!("Duplicate encryption key at leaf {i}"));
+            }
         }
         let leaf_index = (0..self.leaf_count)
             .find(|&i| self.get_leaf(i).is_none())
@@ -538,7 +546,11 @@ impl RatchetTree {
         self.original_tree_hash_node(node_idx, &HashSet::new())
     }
 
-    pub fn original_tree_hash_node(&self, node_idx: usize, excluded_leaves: &HashSet<u32>) -> [u8; 32] {
+    pub fn original_tree_hash_node(
+        &self,
+        node_idx: usize,
+        excluded_leaves: &HashSet<u32>,
+    ) -> [u8; 32] {
         if tree_math::is_leaf(node_idx) {
             let leaf_idx = tree_math::node_to_leaf(node_idx) as u32;
             let mut w = TlsWriter::default();
@@ -674,7 +686,9 @@ impl RatchetTree {
             return Vec::new();
         }
         (0..tree_math::node_count(self.leaf_count))
-            .filter(|&i| tree_math::is_parent(i) && matches!(self.get_node(i), Some(TreeNode::Parent(_))))
+            .filter(|&i| {
+                tree_math::is_parent(i) && matches!(self.get_node(i), Some(TreeNode::Parent(_)))
+            })
             .collect()
     }
 }

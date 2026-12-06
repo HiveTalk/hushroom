@@ -71,7 +71,11 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> Vec<u8> {
-    let eff_salt = if salt.is_empty() { &[0u8; HASH_LEN][..] } else { salt };
+    let eff_salt = if salt.is_empty() {
+        &[0u8; HASH_LEN][..]
+    } else {
+        salt
+    };
     let (prk, _) = Hkdf::<Sha256>::extract(Some(eff_salt), ikm);
     prk.to_vec()
 }
@@ -144,7 +148,9 @@ pub fn aead_encrypt(
     plaintext: &[u8],
 ) -> Result<Vec<u8>, MlsCryptoError> {
     if key.len() != AEAD_KEY_LEN || nonce.len() != AEAD_NONCE_LEN {
-        return Err(MlsCryptoError::InvalidKey("AES-128-GCM key/nonce len".into()));
+        return Err(MlsCryptoError::InvalidKey(
+            "AES-128-GCM key/nonce len".into(),
+        ));
     }
     let cipher = Aes128Gcm::new_from_slice(key).map_err(|_| MlsCryptoError::AeadFailed)?;
     let n = Nonce::from_slice(nonce);
@@ -166,7 +172,9 @@ pub fn aead_decrypt(
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, MlsCryptoError> {
     if key.len() != AEAD_KEY_LEN || nonce.len() != AEAD_NONCE_LEN {
-        return Err(MlsCryptoError::InvalidKey("AES-128-GCM key/nonce len".into()));
+        return Err(MlsCryptoError::InvalidKey(
+            "AES-128-GCM key/nonce len".into(),
+        ));
     }
     let cipher = Aes128Gcm::new_from_slice(key).map_err(|_| MlsCryptoError::AeadFailed)?;
     let n = Nonce::from_slice(nonce);
@@ -380,7 +388,13 @@ fn hpke_labeled_expand(
 
 fn kem_extract_and_expand(dh: &[u8], kem_context: &[u8]) -> Result<Vec<u8>, MlsCryptoError> {
     let eae_prk = zeroize::Zeroizing::new(hpke_labeled_extract(KEM_SUITE_ID, &[], b"eae_prk", dh));
-    hpke_labeled_expand(KEM_SUITE_ID, &eae_prk, b"shared_secret", kem_context, KEM_SECRET_LEN)
+    hpke_labeled_expand(
+        KEM_SUITE_ID,
+        &eae_prk,
+        b"shared_secret",
+        kem_context,
+        KEM_SECRET_LEN,
+    )
 }
 
 pub fn hpke_derive_key_pair(ikm: &[u8]) -> Result<X25519KeyPair, MlsCryptoError> {
@@ -405,10 +419,20 @@ fn hpke_key_schedule_full(
     ks_context.extend_from_slice(&psk_id_hash);
     ks_context.extend_from_slice(&info_hash);
 
-    let secret = zeroize::Zeroizing::new(hpke_labeled_extract(HPKE_SUITE_ID, shared_secret, b"secret", &[]));
+    let secret = zeroize::Zeroizing::new(hpke_labeled_extract(
+        HPKE_SUITE_ID,
+        shared_secret,
+        b"secret",
+        &[],
+    ));
     let key = hpke_labeled_expand(HPKE_SUITE_ID, &secret, b"key", &ks_context, AEAD_KEY_LEN)?;
-    let base_nonce =
-        hpke_labeled_expand(HPKE_SUITE_ID, &secret, b"base_nonce", &ks_context, AEAD_NONCE_LEN)?;
+    let base_nonce = hpke_labeled_expand(
+        HPKE_SUITE_ID,
+        &secret,
+        b"base_nonce",
+        &ks_context,
+        AEAD_NONCE_LEN,
+    )?;
     let exp_secret = hpke_labeled_expand(HPKE_SUITE_ID, &secret, b"exp", &ks_context, HASH_LEN)?;
     Ok([key, base_nonce, exp_secret].map(zeroize::Zeroizing::new))
 }

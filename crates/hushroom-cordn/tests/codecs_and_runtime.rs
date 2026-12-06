@@ -4,15 +4,8 @@
 //! 3. Cordn chat annotations (deletes, reactions + withdrawal, edits, pins), NIP-88 polls, LWW folders
 //! 4. Multi-account `AccountRuntime` E2E over `InMemoryRelay` + `FakeCordnServer` (+ local HTTP Blossom stub)
 
-use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
-use serde_json::Value;
-use sha2::{Digest, Sha256};
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use base64::engine::general_purpose::STANDARD as B64;
 use hushroom_cordn::blossom::BlossomClient;
 use hushroom_cordn::chat::folders::FolderDoc;
 use hushroom_cordn::chat::kinds::{
@@ -21,20 +14,27 @@ use hushroom_cordn::chat::kinds::{
 };
 use hushroom_cordn::chat::polls::{self, PollDraft, PollType};
 use hushroom_cordn::chat::references::{
-    delete_tags, edit_tags, parse_mentions, parse_thread, pin_tags, reaction_tags, text_outbound,
-    MessageTarget, PinOp,
+    MessageTarget, PinOp, delete_tags, edit_tags, parse_mentions, parse_thread, pin_tags,
+    reaction_tags, text_outbound,
 };
 use hushroom_cordn::chat::{AnnotationIndex, ChatMessageLike};
+use hushroom_cordn::codec::Envelope;
 use hushroom_cordn::codec::backup::{BackupCodec, BackupEnvelope, BackupLock};
 use hushroom_cordn::codec::imeta::{EmojiMedia, Imeta, MediaReference};
-use hushroom_cordn::codec::media::{self, blob_address, MEDIA_VERSION};
+use hushroom_cordn::codec::media::{self, MEDIA_VERSION, blob_address};
 use hushroom_cordn::codec::sealed::SealedPayload;
-use hushroom_cordn::codec::Envelope;
 use hushroom_cordn::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay};
 use hushroom_cordn::mls::codecs::{CordnGroup, ProcessOutcome};
 use hushroom_cordn::nostr::NostrKeys;
 use hushroom_cordn::runtime::{AccountRuntime, RuntimeEvent, TransportOverride};
-use hushroom_cordn::store::{can_restore, CordnStore};
+use hushroom_cordn::store::{CordnStore, can_restore};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 
 fn gen_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/conformance/gen")
@@ -47,10 +47,19 @@ fn backup_dir() -> PathBuf {
 #[test]
 fn media_interop_matches_cordn_web() {
     let dir = gen_dir();
-    let key = hex::decode(std::fs::read_to_string(dir.join("media-key.hex")).unwrap().trim()).unwrap();
+    let key = hex::decode(
+        std::fs::read_to_string(dir.join("media-key.hex"))
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
     let plain = std::fs::read(dir.join("media-plain.bin")).unwrap();
     let blob = B64
-        .decode(std::fs::read_to_string(dir.join("media-blob.b64")).unwrap().trim())
+        .decode(
+            std::fs::read_to_string(dir.join("media-blob.b64"))
+                .unwrap()
+                .trim(),
+        )
         .unwrap();
     let tag_json = std::fs::read_to_string(dir.join("media-imeta.json")).unwrap();
     let tag: Vec<String> = serde_json::from_str(&tag_json).unwrap();
@@ -104,7 +113,10 @@ fn media_interop_matches_cordn_web() {
     r2.dim = None;
     let etag = EmojiMedia::build("monero", &r2);
     let found_emoji = EmojiMedia::find(&[etag]);
-    assert_eq!(found_emoji.get("monero").unwrap().media.filename, "r 🪜.txt");
+    assert_eq!(
+        found_emoji.get("monero").unwrap().media.filename,
+        "r 🪜.txt"
+    );
 }
 
 #[test]
@@ -122,7 +134,10 @@ fn backup_codec_and_envelope_match_cordn_web() {
     let re_encoded = BackupCodec::encode(&doc).unwrap();
     let orig_val: Value = serde_json::from_str(&plain_fixture).unwrap();
     let re_val: Value = serde_json::from_str(&re_encoded).unwrap();
-    assert_eq!(orig_val["groups"][0]["ownerPubkey"], re_val["groups"][0]["ownerPubkey"]);
+    assert_eq!(
+        orig_val["groups"][0]["ownerPubkey"],
+        re_val["groups"][0]["ownerPubkey"]
+    );
     assert_eq!(
         orig_val["coordinators"][0]["relaysResolvedAt"],
         re_val["coordinators"][0]["relaysResolvedAt"]
@@ -136,7 +151,8 @@ fn backup_codec_and_envelope_match_cordn_web() {
         BackupEnvelope::lock_kind(&locked_fixture),
         BackupLock::Passphrase
     );
-    let err = BackupEnvelope::open_with_passphrase(&locked_fixture, "wrong passphrase").unwrap_err();
+    let err =
+        BackupEnvelope::open_with_passphrase(&locked_fixture, "wrong passphrase").unwrap_err();
     assert_eq!(err.to_string(), "Wrong passphrase or corrupted backup");
 
     let unlocked =
@@ -414,7 +430,9 @@ async fn start_fake_blossom() -> String {
                 let path = parts.next().unwrap_or("/");
                 if method == "HEAD" && path == "/upload" {
                     let _ = socket
-                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
                         .await;
                 } else if method == "PUT" && path == "/upload" {
                     let sha = hex::encode(Sha256::digest(body));
@@ -465,7 +483,8 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     // Seed blossom server into local stores before runtime start.
     for d in [alice_dir.path(), bob_dir.path(), charlie_dir.path()] {
         let s = CordnStore::open(d).unwrap();
-        s.set_blossom_servers(std::slice::from_ref(&blossom_url)).unwrap();
+        s.set_blossom_servers(std::slice::from_ref(&blossom_url))
+            .unwrap();
     }
 
     let alice = AccountRuntime::create_identity(
@@ -494,14 +513,8 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     }
 
     // Also sanity check BlossomClient auth event builder
-    let auth_ev = BlossomClient::auth_event(
-        alice.keys(),
-        "upload",
-        &blossom_url,
-        None,
-        "test",
-    )
-    .unwrap();
+    let auth_ev =
+        BlossomClient::auth_event(alice.keys(), "upload", &blossom_url, None, "test").unwrap();
     assert_eq!(auth_ev.kind, 24242);
 
     // 1. Alice creates a group and directly invites Bob
@@ -534,7 +547,9 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     let mut order = Vec::new();
     while let Ok(event) = alice_events.try_recv() {
         match event {
-            RuntimeEvent::MessagePending { message, .. } => order.push(("pending", message.event_id)),
+            RuntimeEvent::MessagePending { message, .. } => {
+                order.push(("pending", message.event_id))
+            }
             RuntimeEvent::MessagesAdded { messages, .. } => {
                 order.extend(messages.into_iter().map(|m| ("added", m.event_id)));
             }
@@ -544,7 +559,10 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     }
     assert_eq!(
         order,
-        vec![("pending", m1.event_id.clone()), ("added", m1.event_id.clone())]
+        vec![
+            ("pending", m1.event_id.clone()),
+            ("added", m1.event_id.clone())
+        ]
     );
     assert_eq!(bob.catch_up_group(&created.gid).await.unwrap(), 1);
 
@@ -563,7 +581,10 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
         .unwrap();
     assert_eq!(bob.catch_up_group(&created.gid).await.unwrap(), 1);
     let bob_msgs = bob.store_messages(&created.gid).unwrap();
-    let media_row = bob_msgs.iter().find(|m| m.event_id == m_media.event_id).unwrap();
+    let media_row = bob_msgs
+        .iter()
+        .find(|m| m.event_id == m_media.event_id)
+        .unwrap();
     let imeta = Imeta::find(&media_row.tags).unwrap();
     let downloaded = bob
         .download_media(&imeta, media_row.media_key.as_deref().unwrap())
@@ -583,9 +604,7 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     bob.send_react(&created.gid, &m1_target, "🔥")
         .await
         .unwrap();
-    bob.send_pin(&created.gid, &m1_target, true)
-        .await
-        .unwrap();
+    bob.send_pin(&created.gid, &m1_target, true).await.unwrap();
     let poll_msg = bob
         .send_poll(
             &created.gid,
@@ -636,16 +655,19 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
         .unwrap();
     bob.catch_up_group(&created.gid).await.unwrap();
     charlie.catch_up_group(&created.gid).await.unwrap();
-    assert!(bob
-        .store_messages(&created.gid)
-        .unwrap()
-        .iter()
-        .any(|m| m.content == "welcome charlie!"));
-    assert!(charlie
-        .store_messages(&created.gid)
-        .unwrap()
-        .iter()
-        .any(|m| m.content == "welcome charlie!"));
+    assert!(
+        bob.store_messages(&created.gid)
+            .unwrap()
+            .iter()
+            .any(|m| m.content == "welcome charlie!")
+    );
+    assert!(
+        charlie
+            .store_messages(&created.gid)
+            .unwrap()
+            .iter()
+            .any(|m| m.content == "welcome charlie!")
+    );
 
     // Check annotation fold on Alice's view
     let alice_idx = AnnotationIndex::build(
@@ -680,11 +702,13 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     )
     .unwrap();
     assert_eq!(restored.pubkey_hex(), alice.pubkey_hex());
-    assert!(restored
-        .store_messages(&created.gid)
-        .unwrap()
-        .iter()
-        .any(|m| m.content == "welcome charlie!"));
+    assert!(
+        restored
+            .store_messages(&created.gid)
+            .unwrap()
+            .iter()
+            .any(|m| m.content == "welcome charlie!")
+    );
 
     // 4b. Merge-import into a live session: a foreign identity's backup is
     // refused, the owner's own backup merges idempotently (INSERT OR IGNORE),
@@ -696,9 +720,11 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
         err.to_string().contains("different identity"),
         "unexpected error: {err}"
     );
-    assert!(alice
-        .merge_backup_json(&exported, Some("wrong-pass"))
-        .is_err());
+    assert!(
+        alice
+            .merge_backup_json(&exported, Some("wrong-pass"))
+            .is_err()
+    );
     let before = alice.store_messages(&created.gid).unwrap().len();
     let stats = alice
         .merge_backup_json(&exported, Some("passphrase-e2e"))
@@ -712,7 +738,10 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
         .await
         .unwrap();
     assert_eq!(after_rm.member_count, 2);
-    assert_eq!(after_rm.other_member.as_deref(), Some(bob.pubkey_hex().as_str()));
+    assert_eq!(
+        after_rm.other_member.as_deref(),
+        Some(bob.pubkey_hex().as_str())
+    );
 
     alice
         .send_text(&created.gid, "just us two again", None)
@@ -721,11 +750,12 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     bob.catch_up_group(&created.gid).await.unwrap();
     let bob_after = bob.store_group(&created.gid).unwrap().unwrap();
     assert_eq!(bob_after.member_count, 2);
-    assert!(bob
-        .store_messages(&created.gid)
-        .unwrap()
-        .iter()
-        .any(|m| m.content == "just us two again"));
+    assert!(
+        bob.store_messages(&created.gid)
+            .unwrap()
+            .iter()
+            .any(|m| m.content == "just us two again")
+    );
 
     // 6. Bob leaves group locally
     bob.leave_group(&created.gid).await.unwrap();
@@ -826,7 +856,13 @@ async fn cordn_wire_interop_authenticated_data_and_dynamic_stream_resubscribe() 
 
     // Verify Alice rejects a forged/misbound AAD (gid.as_bytes()) and accepts Bob's pubkey AAD.
     let mut forged_bob = CordnGroup::restore_snapshot(&spy_bob.snapshot().unwrap()).unwrap();
-    let bad_env = Envelope::build(bob.pubkey_hex(), KIND_TEXT as u16, vec![], "bad aad", 1_700_000_001);
+    let bad_env = Envelope::build(
+        bob.pubkey_hex(),
+        KIND_TEXT as u16,
+        vec![],
+        "bad aad",
+        1_700_000_001,
+    );
     let bad_mls = forged_bob
         .encrypt_application(&bad_env.encode(), created.gid.as_bytes())
         .unwrap();

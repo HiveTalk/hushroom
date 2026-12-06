@@ -91,11 +91,7 @@ pub fn serialize(content: &str, chosen: &BTreeMap<String, String>) -> String {
                     .next_back()
                     .is_some_and(|c| !c.is_alphanumeric());
             let end = abs + target.len();
-            let after_ok = end == out.len()
-                || out[end..]
-                    .chars()
-                    .next()
-                    .is_some_and(ends_label);
+            let after_ok = end == out.len() || out[end..].chars().next().is_some_and(ends_label);
             if before_ok && after_ok {
                 next.push_str(&out[idx..abs]);
                 next.push_str("nostr:");

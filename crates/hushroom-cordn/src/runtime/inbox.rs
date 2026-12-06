@@ -153,9 +153,10 @@ impl AccountRuntime {
                     }
                     for (rec, greeting) in to_auto_admit {
                         if self.approve_join_request(&rec).await.is_ok()
-                            && let Some(text) = greeting {
-                                let _ = self.send_envelope(&rec.gid, 1, &text, Vec::new()).await;
-                            }
+                            && let Some(text) = greeting
+                        {
+                            let _ = self.send_envelope(&rec.gid, 1, &text, Vec::new()).await;
+                        }
                     }
                 }
                 Err(e) => {
@@ -181,7 +182,12 @@ impl AccountRuntime {
             let store = self.store.lock().unwrap();
             store.load_key_package(&w.kp_ref)?
         }
-        .ok_or_else(|| RuntimeError::Invalid(format!("Missing local key package for welcome {}", w.kp_ref)))?;
+        .ok_or_else(|| {
+            RuntimeError::Invalid(format!(
+                "Missing local key package for welcome {}",
+                w.kp_ref
+            ))
+        })?;
 
         let welcome_bytes = B64
             .decode(&w.welcome_b64)
@@ -192,7 +198,9 @@ impl AccountRuntime {
         let gid = group.gid();
         let own_pk = self.signer.pubkey_hex();
         let after = w.after_cursor.unwrap_or(0);
-        let snap = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let snap = group
+            .snapshot()
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let members = group.members();
         let other = group.other_member(own_pk);
         let meta = group.metadata();
@@ -231,7 +239,9 @@ impl AccountRuntime {
             })?;
         }
         let _ = self.catch_up_group(&gid).await;
-        let _ = self.events_tx.send(RuntimeEvent::GroupUpdated { gid: gid.clone() });
+        let _ = self
+            .events_tx
+            .send(RuntimeEvent::GroupUpdated { gid: gid.clone() });
         let _ = self.events_tx.send(RuntimeEvent::WelcomesUpdated);
         self.store_group(&gid)?
             .ok_or_else(|| RuntimeError::Invalid("Joined group missing from store".into()))
@@ -252,7 +262,11 @@ impl AccountRuntime {
     }
 
     pub async fn approve_join_request(&self, req: &JoinRequestRecord) -> Result<(), RuntimeError> {
-        let target = req.kp_ref.as_deref().unwrap_or(&req.requester_pk).to_string();
+        let target = req
+            .kp_ref
+            .as_deref()
+            .unwrap_or(&req.requester_pk)
+            .to_string();
         let lock = self.group_lock(&req.gid).await;
         let _guard = lock.lock().await;
         // A commit staged on a view behind the stream is refused by every
@@ -289,10 +303,9 @@ impl AccountRuntime {
             let _ = self.events_tx.send(RuntimeEvent::JoinRequestsUpdated);
             return Ok(());
         };
-        let kp_bytes = verify_taken_key_package(&pkg, &req.requester_pk)
-            .map_err(RuntimeError::Invalid)?;
-        let info = inspect_key_package(&kp_bytes)
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let kp_bytes =
+            verify_taken_key_package(&pkg, &req.requester_pk).map_err(RuntimeError::Invalid)?;
+        let info = inspect_key_package(&kp_bytes).map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let pre_key = group
             .exporter_group_payload()
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
@@ -325,7 +338,10 @@ impl AccountRuntime {
                 echo_event_id: format!("join-{}", now_unix_millis()),
                 label: "Approved join request".into(),
                 followup: commits::CommitFollowup {
-                    welcome_64: commit_res.welcome_bytes.as_deref().map(|bytes| B64.encode(bytes)),
+                    welcome_64: commit_res
+                        .welcome_bytes
+                        .as_deref()
+                        .map(|bytes| B64.encode(bytes)),
                     welcomes: vec![(req.requester_pk.clone(), info.kp_ref_hex.clone())],
                     join_request: Some(commits::AnsweredJoinRequest {
                         coordinator: req.coordinator.clone(),

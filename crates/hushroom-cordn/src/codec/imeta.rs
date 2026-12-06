@@ -115,11 +115,7 @@ impl Imeta {
             tag.push(format!("duration {dur}"));
         }
         if let Some(wf) = r.waveform.as_ref().filter(|w| !w.is_empty()) {
-            let joined = wf
-                .iter()
-                .map(|v| fixed3(*v))
-                .collect::<Vec<_>>()
-                .join(",");
+            let joined = wf.iter().map(|v| fixed3(*v)).collect::<Vec<_>>().join(",");
             tag.push(format!("waveform {joined}"));
         }
         tag

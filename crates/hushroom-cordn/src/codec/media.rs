@@ -89,9 +89,7 @@ pub fn encrypt_with_nonce(
     filename: &str,
     nonce: [u8; NONCE_BYTES],
 ) -> Result<EncryptedMedia, MediaCipherError> {
-    let key: [u8; 32] = key32
-        .try_into()
-        .map_err(|_| MediaCipherError::InvalidKey)?;
+    let key: [u8; 32] = key32.try_into().map_err(|_| MediaCipherError::InvalidKey)?;
     let plaintext_hash: [u8; 32] = Sha256::digest(plaintext).into();
     let associated = aad(mime, filename, &plaintext_hash);
     let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
@@ -119,9 +117,7 @@ pub fn decrypt(
     filename: &str,
     expected_plaintext_hash: &[u8],
 ) -> Result<Vec<u8>, MediaCipherError> {
-    let key: [u8; 32] = key32
-        .try_into()
-        .map_err(|_| MediaCipherError::InvalidKey)?;
+    let key: [u8; 32] = key32.try_into().map_err(|_| MediaCipherError::InvalidKey)?;
     let nonce_arr: [u8; NONCE_BYTES] = nonce
         .try_into()
         .map_err(|_| MediaCipherError::InvalidNonce)?;

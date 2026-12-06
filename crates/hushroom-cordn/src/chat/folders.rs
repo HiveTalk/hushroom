@@ -2,7 +2,7 @@
 
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
 pub const FOLDER_EVENT_KIND: u16 = 30078;
@@ -97,7 +97,12 @@ impl FolderDoc {
             a.position
                 .value
                 .cmp(&b.position.value)
-                .then_with(|| a.name.value.to_lowercase().cmp(&b.name.value.to_lowercase()))
+                .then_with(|| {
+                    a.name
+                        .value
+                        .to_lowercase()
+                        .cmp(&b.name.value.to_lowercase())
+                })
                 .then_with(|| a.id.cmp(&b.id))
         });
         out
@@ -154,11 +159,7 @@ impl FolderDoc {
             .map(|f| f.mute_until.value)
             .unwrap_or(MUTE_NONE);
         let best = chat_mute.max(folder_mute);
-        if best > now_seconds {
-            best
-        } else {
-            MUTE_NONE
-        }
+        if best > now_seconds { best } else { MUTE_NONE }
     }
 
     pub fn next_stamp(&self, now_seconds: i64, by: &str) -> Stamp {
@@ -488,7 +489,11 @@ impl FolderDoc {
                         );
                         m.insert(
                             "mute".into(),
-                            json!([f.mute_until.value, f.mute_until.stamp.at, f.mute_until.stamp.by]),
+                            json!([
+                                f.mute_until.value,
+                                f.mute_until.stamp.at,
+                                f.mute_until.stamp.by
+                            ]),
                         );
                         if f.auto_admit.value || f.auto_admit.stamp.at > 0 {
                             m.insert(
@@ -542,7 +547,11 @@ impl FolderDoc {
                         );
                         m.insert(
                             "mute".into(),
-                            json!([c.mute_until.value, c.mute_until.stamp.at, c.mute_until.stamp.by]),
+                            json!([
+                                c.mute_until.value,
+                                c.mute_until.stamp.at,
+                                c.mute_until.stamp.by
+                            ]),
                         );
                         for (k, v) in &c.extra {
                             m.insert(k.clone(), v.clone());
@@ -745,16 +754,15 @@ fn merge_extra(
     for (k, v_other) in other {
         match out.get(k) {
             Some(v_own) => {
-                if let (Some(arr_own), Some(arr_other)) =
-                    (v_own.as_array(), v_other.as_array())
+                if let (Some(arr_own), Some(arr_other)) = (v_own.as_array(), v_other.as_array())
                     && let (Some(s_own), Some(s_other)) =
                         (stamp_at(arr_own, 1), stamp_at(arr_other, 1))
-                    {
-                        if s_other > s_own {
-                            out.insert(k.clone(), v_other.clone());
-                        }
-                        continue;
+                {
+                    if s_other > s_own {
+                        out.insert(k.clone(), v_other.clone());
                     }
+                    continue;
+                }
                 out.insert(k.clone(), v_other.clone());
             }
             None => {

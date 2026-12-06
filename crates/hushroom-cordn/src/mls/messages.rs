@@ -1,9 +1,7 @@
 //! MLS handshake & bootstrap structures: KeyPackage, Proposal, Commit, UpdatePath, Welcome, GroupInfo, GroupSecrets.
 
-use crate::mls::crypto::{self, HpkeCiphertext, CIPHERSUITE_ID};
-use crate::mls::extensions::{
-    is_last_resort_extensions, Extension, GroupMetadata,
-};
+use crate::mls::crypto::{self, CIPHERSUITE_ID, HpkeCiphertext};
+use crate::mls::extensions::{Extension, GroupMetadata, is_last_resort_extensions};
 use crate::mls::schedule::GroupContext;
 use crate::mls::tls::{TlsEncode, TlsError, TlsReader, TlsWriter};
 use crate::mls::tree::{LeafNode, UpdatePathNode};
@@ -50,13 +48,20 @@ impl MlsKeyPackage {
 
     pub fn verify_signature(&self) -> bool {
         let tbs = self.encode_tbs();
-        crypto::verify_with_label(&self.leaf_node.signature_key, "KeyPackageTBS", &tbs, &self.signature)
+        crypto::verify_with_label(
+            &self.leaf_node.signature_key,
+            "KeyPackageTBS",
+            &tbs,
+            &self.signature,
+        )
     }
 
     pub fn decode_tls(r: &mut TlsReader<'_>) -> Result<Self, TlsError> {
         let version = r.read_u16()?;
         if version != 1 {
-            return Err(TlsError::InvalidValue(format!("unsupported MLS version {version}")));
+            return Err(TlsError::InvalidValue(format!(
+                "unsupported MLS version {version}"
+            )));
         }
         let cipher_suite = r.read_u16()?;
         if cipher_suite != CIPHERSUITE_ID {
@@ -115,7 +120,9 @@ impl ProposalType {
             7 => Ok(Self::GroupContextExtensions),
             0x0008 => Ok(Self::AppDataUpdate),
             0x000A => Ok(Self::SelfRemove),
-            _ => Err(TlsError::InvalidValue(format!("unknown ProposalType 0x{v:04x}"))),
+            _ => Err(TlsError::InvalidValue(format!(
+                "unknown ProposalType 0x{v:04x}"
+            ))),
         }
     }
 }
@@ -172,11 +179,7 @@ impl PreSharedKeyId {
                 psk_group_id: r.read_opaque_varint()?,
                 psk_epoch: r.read_u64()?,
             },
-            other => {
-                return Err(TlsError::InvalidValue(format!(
-                    "unknown PSKType {other}"
-                )))
-            }
+            other => return Err(TlsError::InvalidValue(format!("unknown PSKType {other}"))),
         };
         let psk_nonce = r.read_opaque_varint()?;
         Ok(Self { kind, psk_nonce })
@@ -256,7 +259,7 @@ impl Proposal {
                     other => {
                         return Err(TlsError::InvalidValue(format!(
                             "unknown AppDataUpdate op {other}"
-                        )))
+                        )));
                     }
                 };
                 Ok(Self::AppDataUpdate { component_id, op })
@@ -343,7 +346,9 @@ impl ProposalOrRef {
         match r.read_u8()? {
             1 => Ok(Self::Inline(Proposal::decode_tls(r)?)),
             2 => Ok(Self::Reference(r.read_opaque_varint()?)),
-            t => Err(TlsError::InvalidValue(format!("unknown ProposalOrRef type {t}"))),
+            t => Err(TlsError::InvalidValue(format!(
+                "unknown ProposalOrRef type {t}"
+            ))),
         }
     }
 }
@@ -470,7 +475,12 @@ impl GroupInfo {
     }
 
     pub fn verify_signature(&self, signer_signature_key: &[u8]) -> bool {
-        crypto::verify_with_label(signer_signature_key, "GroupInfoTBS", &self.encode_tbs(), &self.signature)
+        crypto::verify_with_label(
+            signer_signature_key,
+            "GroupInfoTBS",
+            &self.encode_tbs(),
+            &self.signature,
+        )
     }
 
     pub fn decode_tls(r: &mut TlsReader<'_>) -> Result<Self, TlsError> {
@@ -491,7 +501,10 @@ pub struct GroupSecrets {
     pub psks: Vec<PreSharedKeyId>,
 }
 
-crate::mls::wipe::wipe_on_drop!(GroupSecrets { joiner_secret, path_secret });
+crate::mls::wipe::wipe_on_drop!(GroupSecrets {
+    joiner_secret,
+    path_secret
+});
 
 impl TlsEncode for GroupSecrets {
     fn encode_tls(&self, w: &mut TlsWriter) {

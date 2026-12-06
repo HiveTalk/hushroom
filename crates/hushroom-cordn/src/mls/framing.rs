@@ -138,7 +138,9 @@ impl MlsMessage {
     pub fn decode_tls(r: &mut TlsReader<'_>) -> Result<Self, TlsError> {
         let version = r.read_u16()?;
         if version != MLS_VERSION_10 {
-            return Err(TlsError::InvalidValue(format!("unsupported MLS version {version}")));
+            return Err(TlsError::InvalidValue(format!(
+                "unsupported MLS version {version}"
+            )));
         }
         let wire_format = WireFormat::from_u16(r.read_u16()?)?;
         let payload = r.read_remaining_bytes();
@@ -253,11 +255,15 @@ impl PrivateMessage {
         let content_type = ContentType::from_u8(r.read_u8()?)?;
         let authenticated_data = r.read_opaque_varint()?;
         if authenticated_data.len() > MAX_AAD_BYTES {
-            return Err(TlsError::InvalidValue("PrivateMessage AAD too large".into()));
+            return Err(TlsError::InvalidValue(
+                "PrivateMessage AAD too large".into(),
+            ));
         }
         let encrypted_sender_data = r.read_opaque_varint()?;
         if encrypted_sender_data.len() > MAX_AAD_BYTES {
-            return Err(TlsError::InvalidValue("encrypted_sender_data too large".into()));
+            return Err(TlsError::InvalidValue(
+                "encrypted_sender_data too large".into(),
+            ));
         }
         let ciphertext = r.read_opaque_varint()?;
         Ok(Self {

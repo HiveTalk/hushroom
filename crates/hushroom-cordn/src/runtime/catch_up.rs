@@ -92,7 +92,10 @@ impl AccountRuntime {
         }
     }
 
-    pub async fn catch_up_coordinator(&self, coordinator_pubkey: &str) -> Result<usize, RuntimeError> {
+    pub async fn catch_up_coordinator(
+        &self,
+        coordinator_pubkey: &str,
+    ) -> Result<usize, RuntimeError> {
         let coord = coordinator_pubkey.trim().to_ascii_lowercase();
         let groups: Vec<GroupRecord> = self
             .store_snapshot_groups()?
@@ -185,7 +188,10 @@ impl AccountRuntime {
         Ok(total_added)
     }
 
-    pub async fn ingest_stream_message(&self, msg: GroupMessageRecord) -> Result<usize, RuntimeError> {
+    pub async fn ingest_stream_message(
+        &self,
+        msg: GroupMessageRecord,
+    ) -> Result<usize, RuntimeError> {
         let gid = msg.gid.clone();
         let added = {
             let lock = self.group_lock(&gid).await;
@@ -300,7 +306,9 @@ impl AccountRuntime {
                         record.fetch_cursor = msg.cursor;
                         continue;
                     };
-                    if aad_sender.is_empty() || !aad_sender.eq_ignore_ascii_case(&sender_identity_hex) {
+                    if aad_sender.is_empty()
+                        || !aad_sender.eq_ignore_ascii_case(&sender_identity_hex)
+                    {
                         record.fetch_cursor = msg.cursor;
                         continue;
                     }
@@ -396,11 +404,10 @@ impl AccountRuntime {
                     // commit or proposal of an epoch already left lost a
                     // race and is nobody's loss; bytes that are no MLS
                     // message are nobody's either.
-                    let lost = CordnGroup::message_header(&mls_bytes).is_some_and(
-                        |(epoch, content)| {
+                    let lost =
+                        CordnGroup::message_header(&mls_bytes).is_some_and(|(epoch, content)| {
                             content == ContentType::Application || epoch >= epoch_before
-                        },
-                    );
+                        });
                     if lost {
                         note_unreadable(&mut record, &mut new_rows, &msg);
                     }
@@ -410,7 +417,9 @@ impl AccountRuntime {
             record.last_cursor = record.last_cursor.max(msg.cursor);
         }
 
-        let snap = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let snap = group
+            .snapshot()
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         record.epoch = group.epoch();
         record.metadata = group.metadata();
         record.state_bytes = snap.into();
@@ -453,8 +462,7 @@ impl AccountRuntime {
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|g| {
-                        g.coordinator_pubkey.eq_ignore_ascii_case(&coord_pk)
-                            && g.status == "active"
+                        g.coordinator_pubkey.eq_ignore_ascii_case(&coord_pk) && g.status == "active"
                     })
                     .map(|g| g.gid)
                     .collect()
@@ -491,8 +499,7 @@ impl AccountRuntime {
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|g| {
-                        g.coordinator_pubkey.eq_ignore_ascii_case(&coord_pk)
-                            && g.status == "active"
+                        g.coordinator_pubkey.eq_ignore_ascii_case(&coord_pk) && g.status == "active"
                     })
                     .map(|g| GroupCursor {
                         gid: g.gid,

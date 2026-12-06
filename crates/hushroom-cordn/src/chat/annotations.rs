@@ -1,6 +1,6 @@
 //! Group annotation fold (deletes, reactions + withdrawal, edits, pins) matching `AnnotationIndex.kt`.
 
-use crate::chat::references::{parse_delete, parse_edit, parse_pin, parse_reaction, PinOp};
+use crate::chat::references::{PinOp, parse_delete, parse_edit, parse_pin, parse_reaction};
 use crate::codec::imeta::EmojiReference;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -209,6 +209,9 @@ impl AnnotationIndex {
     }
 
     pub fn effective_content<'a>(&'a self, id: &str, original: &'a str) -> &'a str {
-        self.edits.get(id).map(|(c, _)| c.as_str()).unwrap_or(original)
+        self.edits
+            .get(id)
+            .map(|(c, _)| c.as_str())
+            .unwrap_or(original)
     }
 }

@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     chat::kinds::KIND_CALL,
     codec::Envelope,
-    nostr::{event::NostrEvent, relay::now_unix_secs, NostrKeys},
+    nostr::{NostrKeys, event::NostrEvent, relay::now_unix_secs},
 };
 
 type HmacSha256 = Hmac<Sha256>;
@@ -43,9 +43,8 @@ const MAX_STRAND_BYTES: usize = 128;
 
 /// secp256k1 curve order `n` (big-endian) for `reduce_to_scalar`.
 const CURVE_ORDER: [u8; 32] = [
-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-    0xFE, 0xBA, 0xAE, 0xDC, 0xE6, 0xAF, 0x48, 0xA0, 0x3B, 0xBF, 0xD2, 0x5E, 0x8C, 0xD0, 0x36,
-    0x41, 0x41,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE,
+    0xBA, 0xAE, 0xDC, 0xE6, 0xAF, 0x48, 0xA0, 0x3B, 0xBF, 0xD2, 0x5E, 0x8C, 0xD0, 0x36, 0x41, 0x41,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -455,21 +454,40 @@ pub async fn request_hushwire_token(
     match status {
         200 => {}
         402 => {
-            tracing::warn!(service = service_url, status, elapsed_ms, "Hushwire token refused (subscription required)");
+            tracing::warn!(
+                service = service_url,
+                status,
+                elapsed_ms,
+                "Hushwire token refused (subscription required)"
+            );
             return Err("Call relay requires a subscription (HTTP 402).".into());
         }
         403 => {
-            tracing::warn!(service = service_url, status, elapsed_ms, "Hushwire token refused ephemeral registration");
+            tracing::warn!(
+                service = service_url,
+                status,
+                elapsed_ms,
+                "Hushwire token refused ephemeral registration"
+            );
             return Err("Call relay refused ephemeral room registration (HTTP 403).".into());
         }
         code => {
-            tracing::warn!(service = service_url, status = code, elapsed_ms, "Hushwire token HTTP error");
+            tracing::warn!(
+                service = service_url,
+                status = code,
+                elapsed_ms,
+                "Hushwire token HTTP error"
+            );
             return Err(format!("Call relay returned HTTP {code}: {text}"));
         }
     }
 
     let parsed: serde_json::Value = serde_json::from_str(&text).map_err(|_| {
-        tracing::warn!(service = service_url, elapsed_ms, "Hushwire token returned malformed JSON");
+        tracing::warn!(
+            service = service_url,
+            elapsed_ms,
+            "Hushwire token returned malformed JSON"
+        );
         "Call relay returned malformed JSON.".to_owned()
     })?;
     let token = parsed
@@ -775,7 +793,10 @@ mod tests {
     fn decrypt_watch_flags_sustained_failures_and_recovers_on_decoded_media() {
         let mut watch = DecryptWatch::default();
         watch.failed("alice:dev1", 1_000);
-        assert!(watch.undecryptable(2_000).is_empty(), "single event below dwell");
+        assert!(
+            watch.undecryptable(2_000).is_empty(),
+            "single event below dwell"
+        );
 
         // Sustained video packets with zero decoded frames must flag after dwell_ms (4000ms).
         watch.video(

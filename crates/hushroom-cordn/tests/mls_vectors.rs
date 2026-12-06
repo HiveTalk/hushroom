@@ -2,33 +2,33 @@
 //! 1. RFC 9420 / mls-quartz test vectors (`staircase/mls-quartz/src/commonTest/resources/mls/*.json`)
 //! 2. `ts-mls` / Cordn conformance fixtures (`staircase/conformance/fixtures/gen/*`)
 
-use serde_json::Value;
-use std::collections::BTreeMap;
-use std::path::PathBuf;
 use hushroom_cordn::codec::{Envelope, SealedPayload, UnsealedPayload};
 use hushroom_cordn::mls::codecs::{
-    decode_key_package_bundle, encode_key_package_bundle, export_ts_mls_client_state,
-    import_ts_mls_client_state, ClientStateExtras, CordnGroup, ProcessOutcome,
+    ClientStateExtras, CordnGroup, ProcessOutcome, decode_key_package_bundle,
+    encode_key_package_bundle, export_ts_mls_client_state, import_ts_mls_client_state,
 };
 use hushroom_cordn::mls::crypto::{self, CIPHERSUITE_ID};
 use hushroom_cordn::mls::extensions::GroupMetadata;
 use hushroom_cordn::mls::framing::MlsMessage;
+use hushroom_cordn::mls::framing::{ContentType, Sender, WireFormat};
+use hushroom_cordn::mls::group::{
+    GroupError, build_confirmed_transcript_hash_input, compute_confirmation_tag,
+};
 use hushroom_cordn::mls::messages::{
     Commit, GroupInfo, GroupSecrets, MlsKeyPackage, Proposal, Welcome,
 };
-use hushroom_cordn::mls::framing::{ContentType, Sender, WireFormat};
-use hushroom_cordn::mls::group::{
-    build_confirmed_transcript_hash_input, compute_confirmation_tag, GroupError,
-};
 use hushroom_cordn::mls::messages::{KeyPackageBundle, UpdatePath};
-use hushroom_cordn::mls::schedule::{
-    derive_epoch_secrets, mls_exporter, GroupContext, SecretTree,
-};
+use hushroom_cordn::mls::schedule::{GroupContext, SecretTree, derive_epoch_secrets, mls_exporter};
 use hushroom_cordn::mls::tls::{TlsEncode, TlsReader};
 use hushroom_cordn::mls::tree::{LeafNode, LeafNodeSource, RatchetTree, TreeNode};
 use hushroom_cordn::mls::treekem;
+use hushroom_cordn::mls::{
+    MlsGroup, ProposalSummary, generate_cordn_key_package, inspect_key_package, tree_math,
+};
+use serde_json::Value;
+use std::collections::BTreeMap;
 use std::collections::HashSet;
-use hushroom_cordn::mls::{generate_cordn_key_package, inspect_key_package, tree_math, MlsGroup, ProposalSummary};
+use std::path::PathBuf;
 
 fn mls_vectors_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mls")
@@ -123,7 +123,9 @@ fn vector_crypto_basics() {
         let label = swl["label"].as_str().unwrap();
         assert!(crypto::verify_with_label(&pub_bytes, label, &content, &sig));
         let re_signed = crypto::sign_with_label(&priv_bytes, label, &content).unwrap();
-        assert!(crypto::verify_with_label(&pub_bytes, label, &content, &re_signed));
+        assert!(crypto::verify_with_label(
+            &pub_bytes, label, &content, &re_signed
+        ));
 
         let enc = &v["encrypt_with_label"];
         let opened = crypto::decrypt_with_label(
@@ -144,7 +146,10 @@ fn vector_tree_math() {
         let n_leaves = v["n_leaves"].as_u64().unwrap() as usize;
         let n_nodes = v["n_nodes"].as_u64().unwrap() as usize;
         assert_eq!(tree_math::node_count(n_leaves), n_nodes);
-        assert_eq!(tree_math::root(n_leaves), v["root"].as_u64().unwrap() as usize);
+        assert_eq!(
+            tree_math::root(n_leaves),
+            v["root"].as_u64().unwrap() as usize
+        );
 
         for (i, val) in v["left"].as_array().unwrap().iter().enumerate() {
             if let Some(exp) = val.as_u64() {
@@ -188,7 +193,10 @@ fn vector_key_schedule() {
             assert_eq!(derived.sender_data_secret, unhex(&ep["sender_data_secret"]));
             assert_eq!(derived.encryption_secret, unhex(&ep["encryption_secret"]));
             assert_eq!(derived.exporter_secret, unhex(&ep["exporter_secret"]));
-            assert_eq!(derived.epoch_authenticator, unhex(&ep["epoch_authenticator"]));
+            assert_eq!(
+                derived.epoch_authenticator,
+                unhex(&ep["epoch_authenticator"])
+            );
             assert_eq!(derived.external_secret, unhex(&ep["external_secret"]));
             assert_eq!(derived.confirmation_key, unhex(&ep["confirmation_key"]));
             assert_eq!(derived.membership_key, unhex(&ep["membership_key"]));
@@ -306,7 +314,11 @@ fn vector_tree_validation_and_operations() {
 
         let expected_hashes = v["tree_hashes"].as_array().unwrap();
         for (idx, exp_h) in expected_hashes.iter().enumerate() {
-            assert_eq!(tree.tree_hash_node(idx).to_vec(), unhex(exp_h), "node {idx}");
+            assert_eq!(
+                tree.tree_hash_node(idx).to_vec(),
+                unhex(exp_h),
+                "node {idx}"
+            );
         }
         let expected_res = v["resolutions"].as_array().unwrap();
         for (idx, exp_r) in expected_res.iter().enumerate() {
@@ -390,14 +402,18 @@ fn vector_messages_round_trip() {
 #[test]
 fn vector_passive_client_welcome() {
     let mut joined = 0usize;
-    for (i, v) in load_json("passive-client-welcome.json").into_iter().enumerate() {
+    for (i, v) in load_json("passive-client-welcome.json")
+        .into_iter()
+        .enumerate()
+    {
         if v["cipher_suite"].as_u64() != Some(1) {
             continue;
         }
         if !v["external_psks"].as_array().unwrap().is_empty() {
             continue;
         }
-        let kp_msg = MlsMessage::decode_tls(&mut TlsReader::new(&unhex(&v["key_package"]))).unwrap();
+        let kp_msg =
+            MlsMessage::decode_tls(&mut TlsReader::new(&unhex(&v["key_package"]))).unwrap();
         let kp = MlsKeyPackage::decode_tls(&mut TlsReader::new(&kp_msg.payload)).unwrap();
         let sig_seed: [u8; 32] = unhex(&v["signature_priv"]).try_into().unwrap();
         let sig_kp = crypto::ed25519_keypair_from_seed(&sig_seed);
@@ -436,7 +452,9 @@ fn bundle_of(v: &Value) -> KeyPackageBundle {
         key_package: kp,
         init_private_key: unhex(&v["init_priv"]),
         encryption_private_key: unhex(&v["encryption_priv"]),
-        signature_private_key: crypto::ed25519_keypair_from_seed(&sig_seed).private_key.clone(),
+        signature_private_key: crypto::ed25519_keypair_from_seed(&sig_seed)
+            .private_key
+            .clone(),
     }
 }
 
@@ -499,8 +517,13 @@ fn vector_passive_client_handling_commit() {
         .collect();
     assert!(!cases.is_empty());
     for v in &cases {
-        MlsGroup::process_welcome(&unhex(&v["welcome"]), &bundle_of(v), None, Default::default())
-            .expect("a Welcome that needs a pre-shared key");
+        MlsGroup::process_welcome(
+            &unhex(&v["welcome"]),
+            &bundle_of(v),
+            None,
+            Default::default(),
+        )
+        .expect("a Welcome that needs a pre-shared key");
     }
 }
 
@@ -573,7 +596,11 @@ fn vector_treekem() {
                     let node_secret =
                         crypto::derive_secret(&unhex(&held["path_secret"]), "node").unwrap();
                     let pair = crypto::hpke_derive_key_pair(&node_secret).unwrap();
-                    assert_eq!(pair.public_key, parent_key(&tree, node), "case {i} node {node}");
+                    assert_eq!(
+                        pair.public_key,
+                        parent_key(&tree, node),
+                        "case {i} node {node}"
+                    );
                     path_keys.insert(node, pair.private_key.clone());
                 }
                 TreeMember {
@@ -748,7 +775,10 @@ fn a_gap_in_the_path_costs_no_derivation_step() {
             let node_secret = crypto::derive_secret(&unhex(&held["path_secret"]), "node").unwrap();
             path_keys.insert(
                 held["node"].as_u64().unwrap() as usize,
-                crypto::hpke_derive_key_pair(&node_secret).unwrap().private_key.clone(),
+                crypto::hpke_derive_key_pair(&node_secret)
+                    .unwrap()
+                    .private_key
+                    .clone(),
             );
         }
         let opened = treekem::open_update_path(
@@ -762,7 +792,10 @@ fn a_gap_in_the_path_costs_no_derivation_step() {
             &path_keys,
         )
         .unwrap();
-        assert_eq!(opened.commit_secret, sealed.secrets.commit_secret, "leaf {reader}");
+        assert_eq!(
+            opened.commit_secret, sealed.secrets.commit_secret,
+            "leaf {reader}"
+        );
     }
 }
 
@@ -818,9 +851,11 @@ fn vector_message_protection() {
             .unwrap();
         assert_eq!(opened.sender_leaf_index, 1);
         assert_eq!(opened.content, unhex(&v["application"]));
-        assert!(receiver_of(&v)
-            .process(&tampered(&unhex(&v["application_priv"])), None)
-            .is_err());
+        assert!(
+            receiver_of(&v)
+                .process(&tampered(&unhex(&v["application_priv"])), None)
+                .is_err()
+        );
 
         // A public proposal passes its signature and membership tag.
         let mut g = receiver_of(&v);
@@ -868,8 +903,9 @@ fn join_and_read(file: &str, exporter: fn(&Value) -> Value, known: HashSet<u16>)
     let text = std::fs::read_to_string(mls_vectors_dir().join(file)).expect(file);
     let v: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(v["cipher_suite"].as_u64(), Some(CIPHERSUITE_ID as u64));
-    let mut g = MlsGroup::process_welcome(&unhex(&v["welcome"]), &bundle_of(&v["joiner"]), None, known)
-        .unwrap_or_else(|e| panic!("{file}: welcome failed: {e}"));
+    let mut g =
+        MlsGroup::process_welcome(&unhex(&v["welcome"]), &bundle_of(&v["joiner"]), None, known)
+            .unwrap_or_else(|e| panic!("{file}: welcome failed: {e}"));
     g.enforce_lifetimes = false;
 
     let exporter = exporter(&v);
@@ -888,18 +924,30 @@ fn join_and_read(file: &str, exporter: fn(&Value) -> Value, known: HashSet<u16>)
         let opened = g
             .process(&unhex(&m["private_message"]), None)
             .unwrap_or_else(|e| panic!("{file}: message {n} failed: {e}"));
-        assert_eq!(opened.content, unhex(&m["plaintext"]), "{file}: message {n}");
+        assert_eq!(
+            opened.content,
+            unhex(&m["plaintext"]),
+            "{file}: message {n}"
+        );
     }
 }
 
 #[test]
 fn welcome_from_openmls_is_joined_and_read() {
-    join_and_read("mdk-welcome.json", |v| v["exporter"].clone(), Default::default());
+    join_and_read(
+        "mdk-welcome.json",
+        |v| v["exporter"].clone(),
+        Default::default(),
+    );
 }
 
 #[test]
 fn welcome_from_ts_mls_is_joined_and_read() {
-    join_and_read("tsmls-welcome.json", |v| v["exporter"].clone(), Default::default());
+    join_and_read(
+        "tsmls-welcome.json",
+        |v| v["exporter"].clone(),
+        Default::default(),
+    );
 }
 
 /// A group in Marmot's current profile: an application data dictionary in the
@@ -952,18 +1000,26 @@ fn tsmls_join_and_follow_history() {
     assert_eq!(g.gid(), f_text("gid"));
     assert_eq!(g.epoch(), 1);
     assert_eq!(g.metadata().unwrap(), f_meta("meta-1.json"));
-    assert_eq!(g.exporter_group_payload().unwrap(), f_hex("exporter-e1.hex"));
+    assert_eq!(
+        g.exporter_group_payload().unwrap(),
+        f_hex("exporter-e1.hex")
+    );
 
     // Epoch-0 sealed commit cannot open at epoch 1
     assert!(matches!(
-        SealedPayload::unseal_or_plain(&g.exporter_group_payload().unwrap(), &f_text("commit-add-sealed.b64")),
+        SealedPayload::unseal_or_plain(
+            &g.exporter_group_payload().unwrap(),
+            &f_text("commit-add-sealed.b64")
+        ),
         UnsealedPayload::Failed(_)
     ));
 
     // app-1 plain + sealed
     let plain1 = f_b64("app-1.b64");
-    let unsealed1 =
-        SealedPayload::unseal_or_plain(&g.exporter_group_payload().unwrap(), &f_text("app-1-sealed.b64"));
+    let unsealed1 = SealedPayload::unseal_or_plain(
+        &g.exporter_group_payload().unwrap(),
+        &f_text("app-1-sealed.b64"),
+    );
     assert_eq!(unsealed1, UnsealedPayload::Sealed(plain1.clone()));
     let r1 = g.process_with_admin_policy(&plain1);
     match r1 {
@@ -1001,7 +1057,10 @@ fn tsmls_join_and_follow_history() {
                 p,
                 ProposalSummary::GroupContextExtensions { new_metadata: Some(m) } if m == &meta2
             )));
-            assert_eq!(g.exporter_group_payload().unwrap(), f_hex("exporter-e2.hex"));
+            assert_eq!(
+                g.exporter_group_payload().unwrap(),
+                f_hex("exporter-e2.hex")
+            );
         }
         other => panic!("unexpected meta commit outcome: {other:?}"),
     }
@@ -1016,7 +1075,10 @@ fn tsmls_join_and_follow_history() {
     };
     match g.process_with_admin_policy(&app2) {
         ProcessOutcome::Application { payload, .. } => {
-            assert_eq!(Envelope::decode(&payload).unwrap().content, "reply at epoch 2 ✨");
+            assert_eq!(
+                Envelope::decode(&payload).unwrap().content,
+                "reply at epoch 2 ✨"
+            );
         }
         other => panic!("unexpected app-2: {other:?}"),
     }
@@ -1059,11 +1121,15 @@ fn tsmls_import_client_states_grow_holes_far_and_replace() {
     let bob = f_text("bob.pk");
 
     // 1. Alice & Bob ClientState import + continue
-    let mut a = CordnGroup::from_ts_mls_client_state(&f_b64("alice-state-e2b.b64"), &BTreeMap::new())
-        .unwrap();
+    let mut a =
+        CordnGroup::from_ts_mls_client_state(&f_b64("alice-state-e2b.b64"), &BTreeMap::new())
+            .unwrap();
     a.inner.enforce_lifetimes = false;
     assert_eq!(a.epoch(), 2);
-    assert_eq!(a.exporter_group_payload().unwrap(), f_hex("exporter-e2.hex"));
+    assert_eq!(
+        a.exporter_group_payload().unwrap(),
+        f_hex("exporter-e2.hex")
+    );
     match a.process_with_admin_policy(&f_b64("app-bob.b64")) {
         ProcessOutcome::Application {
             sender_identity_hex,
@@ -1075,10 +1141,21 @@ fn tsmls_import_client_states_grow_holes_far_and_replace() {
         }
         other => panic!("app-bob on imported state: {other:?}"),
     }
-    let bob_leaf = a.members().into_iter().find(|(_, id)| id == &bob).unwrap().0;
+    let bob_leaf = a
+        .members()
+        .into_iter()
+        .find(|(_, id)| id == &bob)
+        .unwrap()
+        .0;
     let rm = a.commit_remove_member(bob_leaf).unwrap();
     assert_eq!(rm.new_epoch, 3);
-    assert_eq!(a.members().into_iter().map(|(_, id)| id).collect::<Vec<_>>(), vec![alice.clone()]);
+    assert_eq!(
+        a.members()
+            .into_iter()
+            .map(|(_, id)| id)
+            .collect::<Vec<_>>(),
+        vec![alice.clone()]
+    );
     let once = a.ts_mls_client_state().unwrap();
     let re_imported = CordnGroup::from_ts_mls_client_state(&once, &BTreeMap::new()).unwrap();
     assert_eq!(once, re_imported.ts_mls_client_state().unwrap());
@@ -1089,37 +1166,54 @@ fn tsmls_import_client_states_grow_holes_far_and_replace() {
         .unwrap();
     assert_eq!(g3.epoch(), 1);
     assert_eq!(g3.members().len(), 3);
-    assert_eq!(g3.exporter_group_payload().unwrap(), f_hex("three-exporter-e1.hex"));
+    assert_eq!(
+        g3.exporter_group_payload().unwrap(),
+        f_hex("three-exporter-e1.hex")
+    );
 
     // 3. Grow commits
     for mut g in [
         join_fixture("grow-welcome.b64", "grow-b-kp.bin", "grow-b-privkp.bin"),
-        CordnGroup::from_ts_mls_client_state(&f_b64("grow-bob-state-e1.b64"), &BTreeMap::new()).unwrap(),
+        CordnGroup::from_ts_mls_client_state(&f_b64("grow-bob-state-e1.b64"), &BTreeMap::new())
+            .unwrap(),
     ] {
         g.inner.enforce_lifetimes = false;
         assert_eq!(g.epoch(), 1);
-        assert_eq!(g.exporter_group_payload().unwrap(), f_hex("grow-exporter-e1.hex"));
+        assert_eq!(
+            g.exporter_group_payload().unwrap(),
+            f_hex("grow-exporter-e1.hex")
+        );
         assert!(matches!(
             g.process_with_admin_policy(&f_b64("grow-commit-2.b64")),
             ProcessOutcome::CommitApplied { new_epoch: 2, .. }
         ));
         assert_eq!(g.members().len(), 5);
-        assert_eq!(g.exporter_group_payload().unwrap(), f_hex("grow-exporter-e2.hex"));
+        assert_eq!(
+            g.exporter_group_payload().unwrap(),
+            f_hex("grow-exporter-e2.hex")
+        );
         assert!(matches!(
             g.process_with_admin_policy(&f_b64("grow-commit-3.b64")),
             ProcessOutcome::CommitApplied { new_epoch: 3, .. }
         ));
         assert_eq!(g.members().len(), 6);
-        assert_eq!(g.exporter_group_payload().unwrap(), f_hex("grow-exporter-e3.hex"));
+        assert_eq!(
+            g.exporter_group_payload().unwrap(),
+            f_hex("grow-exporter-e3.hex")
+        );
     }
 
     // 4. Holes commits (add into blank leaves)
     for mut g in [
         join_fixture("holes-welcome.b64", "holes-b-kp.bin", "holes-b-privkp.bin"),
-        CordnGroup::from_ts_mls_client_state(&f_b64("holes-bob-state-e1.b64"), &BTreeMap::new()).unwrap(),
+        CordnGroup::from_ts_mls_client_state(&f_b64("holes-bob-state-e1.b64"), &BTreeMap::new())
+            .unwrap(),
     ] {
         g.inner.enforce_lifetimes = false;
-        assert_eq!(g.exporter_group_payload().unwrap(), f_hex("holes-exporter-e1.hex"));
+        assert_eq!(
+            g.exporter_group_payload().unwrap(),
+            f_hex("holes-exporter-e1.hex")
+        );
         for n in 2..=4 {
             assert!(matches!(
                 g.process_with_admin_policy(&f_b64(&format!("holes-commit-{n}.b64"))),
@@ -1145,19 +1239,32 @@ fn tsmls_import_client_states_grow_holes_far_and_replace() {
             ProcessOutcome::CommitApplied { .. }
         ));
     }
-    assert_eq!(g_far.exporter_group_payload().unwrap(), f_hex("far-exporter-e3.hex"));
+    assert_eq!(
+        g_far.exporter_group_payload().unwrap(),
+        f_hex("far-exporter-e3.hex")
+    );
 
     // 6. Replace (Remove + Add same member in one commit) + swapped commit
     let victim = f_text("replace-victim.pk");
-    let mut g_rep = join_fixture("replace-welcome.b64", "replace-k-kp.bin", "replace-k-privkp.bin");
-    assert_eq!(g_rep.exporter_group_payload().unwrap(), f_hex("replace-exporter-e1.hex"));
+    let mut g_rep = join_fixture(
+        "replace-welcome.b64",
+        "replace-k-kp.bin",
+        "replace-k-privkp.bin",
+    );
+    assert_eq!(
+        g_rep.exporter_group_payload().unwrap(),
+        f_hex("replace-exporter-e1.hex")
+    );
     let victim_leaf = g_rep
         .members()
         .into_iter()
         .find(|(_, id)| id == &victim)
         .unwrap()
         .0;
-    assert_eq!(victim_leaf, f_text("replace-victim-leaf.txt").parse::<u32>().unwrap());
+    assert_eq!(
+        victim_leaf,
+        f_text("replace-victim-leaf.txt").parse::<u32>().unwrap()
+    );
 
     match g_rep.process_with_admin_policy(&f_b64("replace-ts-commit.b64")) {
         ProcessOutcome::CommitApplied { new_epoch: 2, .. } => {}
@@ -1180,12 +1287,14 @@ fn tsmls_import_client_states_grow_holes_far_and_replace() {
     let _ = &mut c_rep;
 
     // Swapped Welcome must fail for victim's new KP
-    assert!(CordnGroup::join_from_welcome(
-        &f_b64("replace-ts-swapped-welcome.b64"),
-        &f_bytes("replace-new-kp.bin"),
-        &f_bytes("replace-new-privkp.bin"),
-    )
-    .is_err());
+    assert!(
+        CordnGroup::join_from_welcome(
+            &f_b64("replace-ts-swapped-welcome.b64"),
+            &f_bytes("replace-new-kp.bin"),
+            &f_bytes("replace-new-privkp.bin"),
+        )
+        .is_err()
+    );
 
     // Self create -> add -> snapshot -> restore -> encrypt/decrypt round-trip
     let a_pk = "aa".repeat(32);
@@ -1226,5 +1335,9 @@ fn tsmls_import_client_states_grow_holes_far_and_replace() {
         restored.exporter_group_payload().unwrap(),
         joiner.exporter_group_payload().unwrap()
     );
-    let _ = (import_ts_mls_client_state, export_ts_mls_client_state, ClientStateExtras::default());
+    let _ = (
+        import_ts_mls_client_state,
+        export_ts_mls_client_state,
+        ClientStateExtras::default(),
+    );
 }

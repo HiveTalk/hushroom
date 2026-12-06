@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub const READ_EVENT_KIND: u16 = 30078;
 pub const READ_SALT: &str = "staircase/read/v1";

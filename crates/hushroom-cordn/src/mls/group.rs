@@ -3,28 +3,25 @@
 
 use crate::mls::crypto::{self, CIPHERSUITE_ID};
 use crate::mls::extensions::{
-    Extension, RequiredCapabilities, DEFAULT_RFC_EXTENSION_TYPES, EXTERNAL_PUB_EXTENSION_TYPE,
-    RATCHET_TREE_EXTENSION_TYPE,
+    DEFAULT_RFC_EXTENSION_TYPES, EXTERNAL_PUB_EXTENSION_TYPE, Extension,
+    RATCHET_TREE_EXTENSION_TYPE, RequiredCapabilities,
 };
 use crate::mls::framing::{
-    encode_sender_into, ContentType, MlsMessage, PrivateMessage, PublicMessage, Sender, SenderType,
-    WireFormat, MLS_VERSION_10,
+    ContentType, MLS_VERSION_10, MlsMessage, PrivateMessage, PublicMessage, Sender, SenderType,
+    WireFormat, encode_sender_into,
 };
 use crate::mls::messages::{
     AppDataOp, Commit, EncryptedGroupSecrets, GroupInfo, GroupSecrets, KeyPackageBundle,
     MlsKeyPackage, Proposal, ProposalOrRef, ProposalSummary, Welcome,
 };
 use crate::mls::schedule::{
-    self, EpochSecrets, GroupContext, KeyNonceGeneration, SecretTree,
-    SenderRatchetState,
+    self, EpochSecrets, GroupContext, KeyNonceGeneration, SecretTree, SenderRatchetState,
 };
 use crate::mls::tls::{TlsEncode, TlsError, TlsReader, TlsWriter};
-use crate::mls::tree::{
-    Capabilities, Credential, LeafNode, LeafNodeSource, Lifetime, RatchetTree,
-};
+use crate::mls::tree::{Capabilities, Credential, LeafNode, LeafNodeSource, Lifetime, RatchetTree};
+use crate::mls::tree_math;
 use crate::mls::treekem::{self, PathSecrets, PathStep};
 use crate::mls::wipe;
-use crate::mls::tree_math;
 use crate::nostr::relay::now_unix_secs;
 use std::collections::{BTreeMap, HashSet};
 use thiserror::Error;
@@ -146,7 +143,9 @@ pub struct CommitResult {
     pub new_epoch: u64,
 }
 
-crate::mls::wipe::wipe_on_drop!(CommitResult { pre_commit_exporter_secret });
+crate::mls::wipe::wipe_on_drop!(CommitResult {
+    pre_commit_exporter_secret
+});
 
 #[derive(Clone, Debug)]
 pub struct DecryptedMessage {
@@ -276,12 +275,8 @@ impl MlsGroup {
             extensions: initial_extensions,
         };
         let zero = [0u8; crypto::HASH_LEN];
-        let epoch_secrets = schedule::derive_epoch_secrets(
-            &group_context.to_tls_bytes(),
-            &zero,
-            &zero,
-            &zero,
-        )?;
+        let epoch_secrets =
+            schedule::derive_epoch_secrets(&group_context.to_tls_bytes(), &zero, &zero, &zero)?;
         let secret_tree = SecretTree::new(&epoch_secrets.encryption_secret, 1);
         let init_secret = epoch_secrets.init_secret.clone();
 
@@ -335,7 +330,8 @@ impl MlsGroup {
             extensions: key_package_extensions,
             signature: Vec::new(),
         };
-        kp.signature = crypto::sign_with_label(&sig_kp.private_key, "KeyPackageTBS", &kp.encode_tbs())?;
+        kp.signature =
+            crypto::sign_with_label(&sig_kp.private_key, "KeyPackageTBS", &kp.encode_tbs())?;
         Ok(KeyPackageBundle {
             key_package: kp,
             init_private_key: std::mem::take(&mut init_kp.private_key),
@@ -365,7 +361,9 @@ impl MlsGroup {
             .secrets
             .iter()
             .find(|s| s.new_member == my_ref.as_slice())
-            .ok_or_else(|| GroupError::Invalid("Welcome has no secrets for our KeyPackage".into()))?;
+            .ok_or_else(|| {
+                GroupError::Invalid("Welcome has no secrets for our KeyPackage".into())
+            })?;
 
         let gs_bytes = zeroize::Zeroizing::new(crypto::decrypt_with_label(
             &bundle.init_private_key,
@@ -378,8 +376,10 @@ impl MlsGroup {
         let mut group_secrets = GroupSecrets::decode_tls(&mut gsr)?;
 
         let psk_secret = [0u8; crypto::HASH_LEN];
-        let member_secret =
-            zeroize::Zeroizing::new(crypto::hkdf_extract(&group_secrets.joiner_secret, &psk_secret));
+        let member_secret = zeroize::Zeroizing::new(crypto::hkdf_extract(
+            &group_secrets.joiner_secret,
+            &psk_secret,
+        ));
         let welcome_secret = crypto::derive_secret(&member_secret, "welcome")?;
         let welcome_key = zeroize::Zeroizing::new(crypto::expand_with_label(
             &welcome_secret,
@@ -394,8 +394,12 @@ impl MlsGroup {
             crypto::AEAD_NONCE_LEN,
         )?);
 
-        let group_info_bytes =
-            crypto::aead_decrypt(&welcome_key, &welcome_nonce, &[], &welcome.encrypted_group_info)?;
+        let group_info_bytes = crypto::aead_decrypt(
+            &welcome_key,
+            &welcome_nonce,
+            &[],
+            &welcome.encrypted_group_info,
+        )?;
         let mut gir = TlsReader::new(&group_info_bytes);
         let group_info = GroupInfo::decode_tls(&mut gir)?;
         let group_context = group_info.group_context.clone();
@@ -409,7 +413,9 @@ impl MlsGroup {
         } else if let Some(ext_tree) = external_ratchet_tree {
             ext_tree.clone()
         } else {
-            return Err(GroupError::Invalid("Welcome GroupInfo missing ratchet_tree".into()));
+            return Err(GroupError::Invalid(
+                "Welcome GroupInfo missing ratchet_tree".into(),
+            ));
         };
 
         let my_sig_pub = crypto::ed25519_public_from_private(&bundle.signature_private_key)?;
@@ -492,7 +498,11 @@ impl MlsGroup {
             enforce_lifetimes: true,
         };
 
-        if let Some(path_secret) = group_secrets.path_secret.take().map(zeroize::Zeroizing::new) {
+        if let Some(path_secret) = group_secrets
+            .path_secret
+            .take()
+            .map(zeroize::Zeroizing::new)
+        {
             let steps = treekem::joiner_secrets(
                 &joined.tree,
                 group_info.signer as usize,
@@ -625,12 +635,16 @@ impl MlsGroup {
 
     pub fn propose_remove(&mut self, target_leaf_index: u32) -> Result<(), GroupError> {
         if target_leaf_index == self.my_leaf_index {
-            return Err(GroupError::Invalid("use SelfRemove instead of Remove for own leaf".into()));
+            return Err(GroupError::Invalid(
+                "use SelfRemove instead of Remove for own leaf".into(),
+            ));
         }
         if (target_leaf_index as usize) >= self.tree.leaf_count
             || self.tree.get_leaf(target_leaf_index as usize).is_none()
         {
-            return Err(GroupError::Invalid("Remove target leaf is invalid or blank".into()));
+            return Err(GroupError::Invalid(
+                "Remove target leaf is invalid or blank".into(),
+            ));
         }
         self.pending_proposals.push(PendingProposal {
             proposal: Proposal::Remove {
@@ -650,7 +664,10 @@ impl MlsGroup {
         });
     }
 
-    pub fn commit(&mut self, commit_exporter_label: Option<(&str, &[u8])>) -> Result<CommitResult, GroupError> {
+    pub fn commit(
+        &mut self,
+        commit_exporter_label: Option<(&str, &[u8])>,
+    ) -> Result<CommitResult, GroupError> {
         // RFC 9420 section 12.2: a commit never removes its own committer.
         // Checked before anything changes, so a refusal leaves the group as
         // it was.
@@ -845,7 +862,10 @@ impl MlsGroup {
             &self.init_secret,
             &psk_secret,
         )?;
-        wipe::replace(&mut self.init_secret, self.epoch_secrets.init_secret.clone());
+        wipe::replace(
+            &mut self.init_secret,
+            self.epoch_secrets.init_secret.clone(),
+        );
         self.secret_tree =
             SecretTree::new(&self.epoch_secrets.encryption_secret, self.tree.leaf_count);
         self.push_retained_epoch(retained_for_this_epoch);
@@ -1008,7 +1028,8 @@ impl MlsGroup {
             ContentType::Application,
             authenticated_data,
         );
-        let ciphertext = crypto::aead_encrypt(&kng.key, &guarded_nonce, &content_aad, pmc.as_slice())?;
+        let ciphertext =
+            crypto::aead_encrypt(&kng.key, &guarded_nonce, &content_aad, pmc.as_slice())?;
 
         let mut sender_data = TlsWriter::with_capacity(12);
         sender_data.put_u32(self.my_leaf_index);
@@ -1057,7 +1078,9 @@ impl MlsGroup {
         match msg.wire_format {
             WireFormat::PrivateMessage => self.process_private_message(&msg.payload, policy),
             WireFormat::PublicMessage => self.process_public_message(&msg.payload, policy),
-            wf => Err(GroupError::Invalid(format!("unexpected wire format {wf:?}"))),
+            wf => Err(GroupError::Invalid(format!(
+                "unexpected wire format {wf:?}"
+            ))),
         }
     }
 
@@ -1109,7 +1132,9 @@ impl MlsGroup {
                 let signature = pr.read_opaque_varint()?;
                 while pr.has_remaining() {
                     if pr.read_u8()? != 0 {
-                        return Err(GroupError::Invalid("non-zero PrivateMessageContent padding".into()));
+                        return Err(GroupError::Invalid(
+                            "non-zero PrivateMessageContent padding".into(),
+                        ));
                     }
                 }
                 let leaf = self
@@ -1124,8 +1149,12 @@ impl MlsGroup {
                     &app_data,
                     &self.group_context,
                 );
-                if !crypto::verify_with_label(&leaf.signature_key, "FramedContentTBS", &tbs, &signature)
-                {
+                if !crypto::verify_with_label(
+                    &leaf.signature_key,
+                    "FramedContentTBS",
+                    &tbs,
+                    &signature,
+                ) {
                     return Err(GroupError::Undecryptable(
                         "Invalid FramedContentTBS signature on application message".into(),
                     ));
@@ -1193,9 +1222,15 @@ impl MlsGroup {
                     &self.group_context,
                     WireFormat::PrivateMessage,
                 );
-                if !crypto::verify_with_label(&leaf.signature_key, "FramedContentTBS", &tbs, &signature)
-                {
-                    return Err(GroupError::Undecryptable("Invalid proposal signature".into()));
+                if !crypto::verify_with_label(
+                    &leaf.signature_key,
+                    "FramedContentTBS",
+                    &tbs,
+                    &signature,
+                ) {
+                    return Err(GroupError::Undecryptable(
+                        "Invalid proposal signature".into(),
+                    ));
                 }
                 self.secret_tree = secret_tree;
                 self.sent_keys = sent_keys;
@@ -1314,7 +1349,9 @@ impl MlsGroup {
                     &tbs,
                     &pm.signature,
                 ) {
-                    return Err(GroupError::Undecryptable("Invalid proposal signature".into()));
+                    return Err(GroupError::Undecryptable(
+                        "Invalid proposal signature".into(),
+                    ));
                 }
                 let mtag = pm.membership_tag.as_deref().ok_or_else(|| {
                     GroupError::Invalid("PublicMessage proposal missing membership_tag".into())
@@ -1322,9 +1359,12 @@ impl MlsGroup {
                 let mut tbm = TlsWriter::default();
                 tbm.put_bytes(&tbs);
                 tbm.put_opaque_varint(&pm.signature);
-                let expected = crypto::hmac_sha256(&self.epoch_secrets.membership_key, tbm.as_slice());
+                let expected =
+                    crypto::hmac_sha256(&self.epoch_secrets.membership_key, tbm.as_slice());
                 if !crypto::constant_time_eq(mtag, &expected) {
-                    return Err(GroupError::Undecryptable("Invalid proposal membership_tag".into()));
+                    return Err(GroupError::Undecryptable(
+                        "Invalid proposal membership_tag".into(),
+                    ));
                 }
                 let proposal = Proposal::decode_tls(&mut TlsReader::new(&pm.content))?;
                 let ac = build_authenticated_proposal_content(
@@ -1359,7 +1399,10 @@ impl MlsGroup {
         }
     }
 
-    fn decrypt_former_epoch(&mut self, pm: &PrivateMessage) -> Result<DecryptedMessage, GroupError> {
+    fn decrypt_former_epoch(
+        &mut self,
+        pm: &PrivateMessage,
+    ) -> Result<DecryptedMessage, GroupError> {
         let idx = self
             .retained_epochs
             .iter()
@@ -1399,7 +1442,9 @@ impl MlsGroup {
             &ret.group_context,
         );
         if !crypto::verify_with_label(&leaf.signature_key, "FramedContentTBS", &tbs, &signature) {
-            return Err(GroupError::Undecryptable("Invalid former-epoch signature".into()));
+            return Err(GroupError::Undecryptable(
+                "Invalid former-epoch signature".into(),
+            ));
         }
         ret.sender_ratchet_states = st.sender_states().clone();
         ret.skipped_application_secrets = st.skipped_app().clone();
@@ -1479,7 +1524,9 @@ impl MlsGroup {
             &tbs,
             signature,
         ) {
-            return Err(GroupError::Undecryptable("Invalid commit FramedContentTBS signature".into()));
+            return Err(GroupError::Undecryptable(
+                "Invalid commit FramedContentTBS signature".into(),
+            ));
         }
 
         let mut resolved = Vec::with_capacity(commit.proposals.len());
@@ -1593,19 +1640,22 @@ impl MlsGroup {
 
         let mut commit_secret = zeroize::Zeroizing::new(vec![0u8; crypto::HASH_LEN]);
         if let Some(up) = &commit.update_path {
-            if !up.leaf_node.verify_signature(Some(&self.group_context.group_id), Some(sender_leaf))
+            if !up
+                .leaf_node
+                .verify_signature(Some(&self.group_context.group_id), Some(sender_leaf))
             {
                 return Err(GroupError::Invalid(
                     "Invalid LeafNode signature in UpdatePath".into(),
                 ));
             }
             if self.enforce_lifetimes
-                && let Some(lt) = up.leaf_node.lifetime {
-                    let now = now_unix_secs() as u64;
-                    if now < lt.not_before || now > lt.not_after {
-                        return Err(GroupError::Invalid("LeafNode lifetime invalid".into()));
-                    }
+                && let Some(lt) = up.leaf_node.lifetime
+            {
+                let now = now_unix_secs() as u64;
+                if now < lt.not_before || now > lt.not_after {
+                    return Err(GroupError::Invalid("LeafNode lifetime invalid".into()));
                 }
+            }
             treekem::merge_update_path(&mut self.tree, sender_leaf as usize, up)?;
 
             let mut path_ctx = self.group_context.clone();
@@ -1651,12 +1701,16 @@ impl MlsGroup {
             &eff_init,
             &psk_secret,
         )?;
-        wipe::replace(&mut self.init_secret, self.epoch_secrets.init_secret.clone());
+        wipe::replace(
+            &mut self.init_secret,
+            self.epoch_secrets.init_secret.clone(),
+        );
         self.secret_tree =
             SecretTree::new(&self.epoch_secrets.encryption_secret, self.tree.leaf_count);
         self.push_retained_epoch(retained_for_this_epoch);
 
-        let expected_tag = compute_confirmation_tag(&self.epoch_secrets.confirmation_key, &new_confirmed);
+        let expected_tag =
+            compute_confirmation_tag(&self.epoch_secrets.confirmation_key, &new_confirmed);
         if confirmation_tag.is_empty() || !crypto::constant_time_eq(confirmation_tag, &expected_tag)
         {
             return Err(GroupError::Invalid(
@@ -1707,9 +1761,12 @@ impl MlsGroup {
                 self.tree.remove_leaf(sender_leaf as usize);
             }
             Proposal::Update { leaf_node } => {
-                if !leaf_node.verify_signature(Some(&self.group_context.group_id), Some(sender_leaf))
+                if !leaf_node
+                    .verify_signature(Some(&self.group_context.group_id), Some(sender_leaf))
                 {
-                    return Err(GroupError::Invalid("Invalid Update LeafNode signature".into()));
+                    return Err(GroupError::Invalid(
+                        "Invalid Update LeafNode signature".into(),
+                    ));
                 }
                 self.tree
                     .update_leaf(sender_leaf as usize, leaf_node.clone());
@@ -1719,9 +1776,9 @@ impl MlsGroup {
                     let ok = DEFAULT_RFC_EXTENSION_TYPES.contains(&ext.extension_type)
                         || self.known_extension_types.contains(&ext.extension_type)
                         || (0..self.tree.leaf_count).all(|i| {
-                            self.tree
-                                .get_leaf(i)
-                                .is_none_or(|l| l.capabilities.extensions.contains(&ext.extension_type))
+                            self.tree.get_leaf(i).is_none_or(|l| {
+                                l.capabilities.extensions.contains(&ext.extension_type)
+                            })
                         });
                     if !ok {
                         return Err(GroupError::Invalid(format!(
@@ -1762,18 +1819,25 @@ impl MlsGroup {
 
     fn apply_proposal_add(&mut self, kp: &MlsKeyPackage) -> Result<u32, GroupError> {
         if !kp.verify_signature() {
-            return Err(GroupError::Invalid("Invalid Add KeyPackage signature".into()));
+            return Err(GroupError::Invalid(
+                "Invalid Add KeyPackage signature".into(),
+            ));
         }
         let ln = &kp.leaf_node;
         if self.enforce_lifetimes
-            && let Some(lt) = ln.lifetime {
-                let now = now_unix_secs() as u64;
-                if now < lt.not_before || now > lt.not_after {
-                    return Err(GroupError::Invalid("Add KeyPackage lifetime expired".into()));
-                }
+            && let Some(lt) = ln.lifetime
+        {
+            let now = now_unix_secs() as u64;
+            if now < lt.not_before || now > lt.not_after {
+                return Err(GroupError::Invalid(
+                    "Add KeyPackage lifetime expired".into(),
+                ));
             }
+        }
         if !ln.capabilities.versions.contains(&1) || !ln.capabilities.ciphersuites.contains(&1) {
-            return Err(GroupError::Invalid("Add KeyPackage missing v1/0x0001".into()));
+            return Err(GroupError::Invalid(
+                "Add KeyPackage missing v1/0x0001".into(),
+            ));
         }
         if let Some(req) = RequiredCapabilities::from_extensions(&self.group_context.extensions) {
             ln.capabilities
@@ -1788,7 +1852,8 @@ impl MlsGroup {
     }
 
     fn enforce_required_capabilities(&self) -> Result<(), GroupError> {
-        let Some(req) = RequiredCapabilities::from_extensions(&self.group_context.extensions) else {
+        let Some(req) = RequiredCapabilities::from_extensions(&self.group_context.extensions)
+        else {
             return Ok(());
         };
         for i in 0..self.tree.leaf_count {
@@ -1902,10 +1967,19 @@ fn open_private_message(
         )));
     }
 
-    let kng = if let Some((own_leaf, sent)) = own_sent.as_mut() {
-        if *own_leaf == sender_leaf {
-            if let Some(k) = sent.remove(&generation) {
-                k
+    let kng =
+        if let Some((own_leaf, sent)) = own_sent.as_mut() {
+            if *own_leaf == sender_leaf {
+                if let Some(k) = sent.remove(&generation) {
+                    k
+                } else {
+                    match pm.content_type {
+                        ContentType::Application => secret_tree
+                            .application_key_nonce_for_generation(sender_leaf, generation)?,
+                        ContentType::Commit | ContentType::Proposal => secret_tree
+                            .handshake_key_nonce_for_generation(sender_leaf, generation)?,
+                    }
+                }
             } else {
                 match pm.content_type {
                     ContentType::Application => {
@@ -1925,29 +1999,27 @@ fn open_private_message(
                     secret_tree.handshake_key_nonce_for_generation(sender_leaf, generation)?
                 }
             }
-        }
-    } else {
-        match pm.content_type {
-            ContentType::Application => {
-                secret_tree.application_key_nonce_for_generation(sender_leaf, generation)?
-            }
-            ContentType::Commit | ContentType::Proposal => {
-                secret_tree.handshake_key_nonce_for_generation(sender_leaf, generation)?
-            }
-        }
-    };
+        };
 
     let mut guarded_nonce = kng.nonce.clone();
     for i in 0..REUSE_GUARD_LEN {
         guarded_nonce[i] ^= reuse_guard[i];
     }
-    let content_aad = build_private_content_aad(&pm.group_id, pm.epoch, pm.content_type, &pm.authenticated_data);
+    let content_aad = build_private_content_aad(
+        &pm.group_id,
+        pm.epoch,
+        pm.content_type,
+        &pm.authenticated_data,
+    );
     let plaintext = crypto::aead_decrypt(&kng.key, &guarded_nonce, &content_aad, &pm.ciphertext)
         .map_err(|_| GroupError::Undecryptable("content AEAD decrypt failed".into()))?;
     Ok((sender_leaf, plaintext))
 }
 
-pub fn compute_confirmation_tag(confirmation_key: &[u8], confirmed_transcript_hash: &[u8]) -> Vec<u8> {
+pub fn compute_confirmation_tag(
+    confirmation_key: &[u8],
+    confirmed_transcript_hash: &[u8],
+) -> Vec<u8> {
     crypto::hmac_sha256(confirmation_key, confirmed_transcript_hash).to_vec()
 }
 
@@ -2148,7 +2220,9 @@ fn summarize_proposal(p: &Proposal, tree: &RatchetTree) -> ProposalSummary {
             let new_metadata = extensions
                 .iter()
                 .find(|e| e.extension_type == crate::mls::extensions::GROUP_METADATA_EXTENSION_TYPE)
-                .and_then(|e| crate::mls::extensions::GroupMetadata::decode(&e.extension_data).ok());
+                .and_then(|e| {
+                    crate::mls::extensions::GroupMetadata::decode(&e.extension_data).ok()
+                });
             ProposalSummary::GroupContextExtensions { new_metadata }
         }
         other => ProposalSummary::Other(format!("{:?}", other.proposal_type())),
@@ -2173,10 +2247,16 @@ mod tests {
             HashSet::new(),
         )
         .unwrap();
-        let bundle =
-            MlsGroup::generate_key_package(b"bob".to_vec(), Capabilities::default(), Vec::new(), None)
-                .unwrap();
-        alice.propose_add(&bundle.key_package.to_tls_bytes()).unwrap();
+        let bundle = MlsGroup::generate_key_package(
+            b"bob".to_vec(),
+            Capabilities::default(),
+            Vec::new(),
+            None,
+        )
+        .unwrap();
+        alice
+            .propose_add(&bundle.key_package.to_tls_bytes())
+            .unwrap();
         let added = alice.commit(None).unwrap();
         let bob = MlsGroup::process_welcome(
             added.welcome_bytes.as_deref().unwrap(),
@@ -2244,12 +2324,19 @@ mod tests {
         let bundles: Vec<KeyPackageBundle> = [&b"bob"[..], b"carol"]
             .into_iter()
             .map(|name| {
-                MlsGroup::generate_key_package(name.to_vec(), Capabilities::default(), Vec::new(), None)
-                    .unwrap()
+                MlsGroup::generate_key_package(
+                    name.to_vec(),
+                    Capabilities::default(),
+                    Vec::new(),
+                    None,
+                )
+                .unwrap()
             })
             .collect();
         for bundle in &bundles {
-            alice.propose_add(&bundle.key_package.to_tls_bytes()).unwrap();
+            alice
+                .propose_add(&bundle.key_package.to_tls_bytes())
+                .unwrap();
         }
         let added = alice.commit(None).unwrap();
         let join = |bundle: &KeyPackageBundle| {
@@ -2274,7 +2361,9 @@ mod tests {
         let (mut alice, bob, mut carol) = trio();
         let mut forger = bob.clone();
         forger.my_leaf_index = alice.my_leaf_index;
-        let forged: Vec<Vec<u8>> = (0..6).map(|_| forger.encrypt(b"not alice", b"").unwrap()).collect();
+        let forged: Vec<Vec<u8>> = (0..6)
+            .map(|_| forger.encrypt(b"not alice", b"").unwrap())
+            .collect();
 
         // Out of order, so the last one asks Carol to skip five keys ahead.
         for message in forged.iter().rev() {
@@ -2283,11 +2372,16 @@ mod tests {
                 other => panic!("a forged message was not refused: {other:?}"),
             }
         }
-        assert!(carol.secret_tree.skipped_app().is_empty(), "refused messages left keys behind");
+        assert!(
+            carol.secret_tree.skipped_app().is_empty(),
+            "refused messages left keys behind"
+        );
 
         for text in [&b"first"[..], b"second", b"third"] {
             let real = alice.encrypt(text, b"").unwrap();
-            let read = carol.process(&real, None).expect("Alice's own message is still read");
+            let read = carol
+                .process(&real, None)
+                .expect("Alice's own message is still read");
             assert_eq!(read.content, text);
             assert_eq!(read.sender_leaf_index, alice.my_leaf_index);
         }
@@ -2328,9 +2422,13 @@ mod tests {
     #[test]
     fn a_members_damaged_commit_is_refused_without_harm() {
         let (alice, bob, carol) = trio();
-        let dave =
-            MlsGroup::generate_key_package(b"dave".to_vec(), Capabilities::default(), Vec::new(), None)
-                .unwrap();
+        let dave = MlsGroup::generate_key_package(
+            b"dave".to_vec(),
+            Capabilities::default(),
+            Vec::new(),
+            None,
+        )
+        .unwrap();
         let made: Vec<CommitResult> = vec![
             bob.clone().commit(None).unwrap(),
             {
@@ -2353,7 +2451,10 @@ mod tests {
         ];
         let bodies: Vec<Vec<u8>> = made.iter().map(|m| m.commit_bytes.clone()).collect();
         for result in &made {
-            alice.clone().process(&result.framed_commit_bytes, None).expect("Bob's real commit");
+            alice
+                .clone()
+                .process(&result.framed_commit_bytes, None)
+                .expect("Bob's real commit");
         }
         let tree_before = alice.tree.to_tls_bytes();
         let context_before = alice.group_context.to_tls_bytes();
@@ -2371,9 +2472,16 @@ mod tests {
                 Ok(_) => panic!("a commit with a made-up confirmation tag was applied"),
                 Err(_) => {}
             }
-            assert_eq!(receiver.tree.to_tls_bytes(), tree_before, "a refused commit changed the tree");
+            assert_eq!(
+                receiver.tree.to_tls_bytes(),
+                tree_before,
+                "a refused commit changed the tree"
+            );
             assert_eq!(receiver.group_context.to_tls_bytes(), context_before);
-            assert!(receiver.pending_proposals.is_empty(), "a refused commit left proposals behind");
+            assert!(
+                receiver.pending_proposals.is_empty(),
+                "a refused commit left proposals behind"
+            );
             receiver
                 .process(&made[which].framed_commit_bytes, None)
                 .expect("Bob's real commit, after a damaged one was refused");

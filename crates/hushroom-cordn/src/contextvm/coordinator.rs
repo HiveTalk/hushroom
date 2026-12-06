@@ -4,9 +4,9 @@
 use crate::contextvm::client::{CallOptions, ContextVmClient, ContextVmError, StreamHandle};
 use crate::contextvm::contracts::*;
 use crate::nostr::event::NostrEvent;
-use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
-use serde_json::{json, Value};
+use base64::engine::general_purpose::STANDARD as B64;
+use serde_json::{Value, json};
 use std::collections::HashSet;
 
 /// How many records one page asks for. A coordinator may give fewer, and
@@ -146,7 +146,11 @@ impl CordnCoordinatorApi {
             .map_err(|e| ContextVmError::Protocol(format!("decode {tool}: {e}")))
     }
 
-    pub async fn kp_publish(&self, kp_ref: &str, kp_64: &str) -> Result<KpPublishOutput, ContextVmError> {
+    pub async fn kp_publish(
+        &self,
+        kp_ref: &str,
+        kp_64: &str,
+    ) -> Result<KpPublishOutput, ContextVmError> {
         Self::call_typed(
             &self.stable,
             tools::KP_PUBLISH,
@@ -249,8 +253,13 @@ impl CordnCoordinatorApi {
     ) -> Result<JoinRequestTakeManyOutput, ContextVmError> {
         let tool = tools::JOIN_REQUEST_TAKE_MANY;
         let groups: Vec<GroupIdRef> = groups.into_iter().map(|gid| GroupIdRef { gid }).collect();
-        let consumed =
-            send_leading_acks(&self.ephemeral, tool, &json!({ "groups": groups }), consumed).await?;
+        let consumed = send_leading_acks(
+            &self.ephemeral,
+            tool,
+            &json!({ "groups": groups }),
+            consumed,
+        )
+        .await?;
         let first = request_of(tool, &JoinRequestTakeManyInput { groups, consumed })?;
         let requests = Pages::new(&self.ephemeral, tool, first)
             .all(|page: JoinRequestTakeManyOutput| page.requests)
@@ -295,7 +304,10 @@ impl CordnCoordinatorApi {
         Ok(MsgFetchManyOutput { messages })
     }
 
-    pub async fn msg_sub_many(&self, groups: Vec<GroupCursor>) -> Result<StreamHandle, ContextVmError> {
+    pub async fn msg_sub_many(
+        &self,
+        groups: Vec<GroupCursor>,
+    ) -> Result<StreamHandle, ContextVmError> {
         let args = json!({ "groups": groups });
         self.ephemeral.stream(tools::MSG_SUB_MANY, args).await
     }
@@ -350,9 +362,10 @@ pub fn verify_taken_key_package(
         .and_then(Value::as_str)
         .ok_or_else(|| "kp_publish missing kp_64".to_string())?;
     if let Some(ev_ref) = args.get("kp_ref").and_then(Value::as_str)
-        && ev_ref != taken.kp_ref {
-            return Err("kp_publish kp_ref mismatch".into());
-        }
+        && ev_ref != taken.kp_ref
+    {
+        return Err("kp_publish kp_ref mismatch".into());
+    }
     let kp_bytes = B64
         .decode(kp_64.as_bytes())
         .map_err(|_| "invalid base64 in kp_64".to_string())?;
@@ -370,8 +383,8 @@ pub fn verify_taken_key_package(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay};
     use crate::contextvm::client::ContextVmConfig;
+    use crate::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay};
     use crate::nostr::keys::NostrKeys;
     use std::sync::Arc;
 
@@ -382,8 +395,18 @@ mod tests {
         let alice_keys = Arc::new(NostrKeys::generate());
         let alice_eph = Arc::new(NostrKeys::generate());
         let api = CordnCoordinatorApi::new(
-            ContextVmClient::new(coord.keys.public_key_hex(), alice_keys.clone(), relay.clone(), ContextVmConfig::default()),
-            ContextVmClient::new(coord.keys.public_key_hex(), alice_eph, relay.clone(), ContextVmConfig::default()),
+            ContextVmClient::new(
+                coord.keys.public_key_hex(),
+                alice_keys.clone(),
+                relay.clone(),
+                ContextVmConfig::default(),
+            ),
+            ContextVmClient::new(
+                coord.keys.public_key_hex(),
+                alice_eph,
+                relay.clone(),
+                ContextVmConfig::default(),
+            ),
         );
 
         let own_kp = crate::mls::generate_cordn_key_package(alice_keys.public_key_hex(), false)
@@ -406,7 +429,10 @@ mod tests {
         let posted = api.msg_post("g1", "aGVsbG8=").await.unwrap();
         assert_eq!(posted.cursor, 1);
         let fetched = api
-            .msg_fetch_many(vec![GroupCursor { gid: "g1".into(), after: None }])
+            .msg_fetch_many(vec![GroupCursor {
+                gid: "g1".into(),
+                after: None,
+            }])
             .await
             .unwrap();
         assert_eq!(fetched.messages.len(), 1);
@@ -444,14 +470,21 @@ mod tests {
             .unwrap()
             .kp_bytes
             .clone();
-        api.kp_publish("ref-alice", &B64.encode(&as_alice)).await.unwrap();
+        api.kp_publish("ref-alice", &B64.encode(&as_alice))
+            .await
+            .unwrap();
         let taken = api.kp_take(mallory.public_key_hex()).await.unwrap();
         let pkg = taken.key_package.unwrap();
         let refused = verify_taken_key_package(&pkg, mallory.public_key_hex()).unwrap_err();
-        assert!(refused.contains("does not match its publisher"), "{refused}");
+        assert!(
+            refused.contains("does not match its publisher"),
+            "{refused}"
+        );
 
         // And one that is not a key package at all.
-        api.kp_publish("ref-junk", &B64.encode(b"kp-payload-bytes")).await.unwrap();
+        api.kp_publish("ref-junk", &B64.encode(b"kp-payload-bytes"))
+            .await
+            .unwrap();
         let taken = api.kp_take(mallory.public_key_hex()).await.unwrap();
         let pkg = taken.key_package.unwrap();
         let refused = verify_taken_key_package(&pkg, mallory.public_key_hex()).unwrap_err();
@@ -487,8 +520,14 @@ mod tests {
         }
         let groups = || {
             vec![
-                GroupCursor { gid: "a".into(), after: Some(1) },
-                GroupCursor { gid: "b".into(), after: None },
+                GroupCursor {
+                    gid: "a".into(),
+                    after: Some(1),
+                },
+                GroupCursor {
+                    gid: "b".into(),
+                    after: None,
+                },
             ]
         };
 
@@ -502,11 +541,15 @@ mod tests {
         while let Some(page) = pages.next_page().await.unwrap() {
             rest.extend(page);
         }
-        let all: Vec<(String, i64)> = cursors_of(&first).into_iter().chain(cursors_of(&rest)).collect();
-        let expected: Vec<(String, i64)> = [("a", 2), ("a", 3), ("a", 4), ("a", 5), ("b", 1), ("b", 2)]
+        let all: Vec<(String, i64)> = cursors_of(&first)
             .into_iter()
-            .map(|(gid, cursor)| (gid.to_string(), cursor))
+            .chain(cursors_of(&rest))
             .collect();
+        let expected: Vec<(String, i64)> =
+            [("a", 2), ("a", 3), ("a", 4), ("a", 5), ("b", 1), ("b", 2)]
+                .into_iter()
+                .map(|(gid, cursor)| (gid.to_string(), cursor))
+                .collect();
         assert_eq!(all, expected);
 
         let calls = coordinator.calls_to(tools::MSG_FETCH_MANY).await;
@@ -536,7 +579,10 @@ mod tests {
             api.msg_post("a", "AA==").await.unwrap();
         }
         let whole = api
-            .msg_fetch_many(vec![GroupCursor { gid: "a".into(), after: None }])
+            .msg_fetch_many(vec![GroupCursor {
+                gid: "a".into(),
+                after: None,
+            }])
             .await
             .unwrap();
         assert_eq!(whole.messages.len(), 4);
@@ -549,10 +595,18 @@ mod tests {
         coordinator.repeat_pages.store(true, Ordering::Relaxed);
         api.msg_post("a", "AA==").await.unwrap();
         let refused = api
-            .msg_fetch_many(vec![GroupCursor { gid: "a".into(), after: None }])
+            .msg_fetch_many(vec![GroupCursor {
+                gid: "a".into(),
+                after: None,
+            }])
             .await
             .unwrap_err();
-        assert!(refused.to_string().contains("repeating msg_fetch_many continuation"), "{refused}");
+        assert!(
+            refused
+                .to_string()
+                .contains("repeating msg_fetch_many continuation"),
+            "{refused}"
+        );
         assert_eq!(coordinator.calls_to(tools::MSG_FETCH_MANY).await.len(), 1);
     }
 
@@ -573,7 +627,13 @@ mod tests {
         assert_eq!(refs, ["ref-0", "ref-1", "ref-2", "ref-3", "ref-4"]);
         assert_eq!(coordinator.calls_to(tools::WELCOME_TAKE).await.len(), 3);
 
-        for (gid, pk) in [("a", "p1"), ("b", "p2"), ("a", "p3"), ("a", "p4"), ("b", "p5")] {
+        for (gid, pk) in [
+            ("a", "p1"),
+            ("b", "p2"),
+            ("a", "p3"),
+            ("a", "p4"),
+            ("b", "p5"),
+        ] {
             coordinator.joins.lock().await.push(JoinRecordStored {
                 gid: gid.into(),
                 pk: pk.into(),
@@ -608,7 +668,10 @@ mod tests {
             after: None,
         });
         let consumed: Vec<ConsumedWelcome> = (0..1203)
-            .map(|n| ConsumedWelcome { kp_ref: format!("old-{n}"), at: n })
+            .map(|n| ConsumedWelcome {
+                kp_ref: format!("old-{n}"),
+                at: n,
+            })
             .collect();
         // The one welcome not acknowledged is still returned, once, though
         // the two leading requests each read and dropped it.
@@ -631,9 +694,15 @@ mod tests {
 
         // Join requests the same way, each part naming the groups.
         let consumed: Vec<ConsumedJoinRequest> = (0..501)
-            .map(|n| ConsumedJoinRequest { gid: "a".into(), pk: format!("p{n}"), at: n })
+            .map(|n| ConsumedJoinRequest {
+                gid: "a".into(),
+                pk: format!("p{n}"),
+                at: n,
+            })
             .collect();
-        api.join_request_take_many(vec!["a".into()], consumed).await.unwrap();
+        api.join_request_take_many(vec!["a".into()], consumed)
+            .await
+            .unwrap();
         let calls = coordinator.calls_to(tools::JOIN_REQUEST_TAKE_MANY).await;
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0]["groups"], json!([{ "gid": "a" }]));

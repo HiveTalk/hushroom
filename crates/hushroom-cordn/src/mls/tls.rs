@@ -321,10 +321,18 @@ mod tests {
         for (bytes, value) in shortest {
             assert_eq!(TlsReader::new(bytes).read_varint().unwrap(), value);
         }
-        let longer: [&[u8]; 4] = [&[0x40, 0x02], &[0x40, 0x3f], &[0x80, 0x00, 0x00, 0x02], &[0x80, 0x00, 0x3f, 0xff]];
+        let longer: [&[u8]; 4] = [
+            &[0x40, 0x02],
+            &[0x40, 0x3f],
+            &[0x80, 0x00, 0x00, 0x02],
+            &[0x80, 0x00, 0x3f, 0xff],
+        ];
         for bytes in longer {
             assert!(
-                matches!(TlsReader::new(bytes).read_varint(), Err(TlsError::VarIntNotShortest(_))),
+                matches!(
+                    TlsReader::new(bytes).read_varint(),
+                    Err(TlsError::VarIntNotShortest(_))
+                ),
                 "{bytes:02x?} was read"
             );
         }

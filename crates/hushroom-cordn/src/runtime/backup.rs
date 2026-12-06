@@ -13,8 +13,7 @@ impl AccountRuntime {
             let store = self.store.lock().unwrap();
             store.export_backup(include_messages, app_version, now_unix_millis())?
         };
-        let plain =
-            BackupCodec::encode(&doc).map_err(|e| RuntimeError::Backup(e.to_string()))?;
+        let plain = BackupCodec::encode(&doc).map_err(|e| RuntimeError::Backup(e.to_string()))?;
         match passphrase.map(str::trim).filter(|p| !p.is_empty()) {
             Some(pass) => BackupEnvelope::seal_with_passphrase(&plain, pass)
                 .map_err(|e| RuntimeError::Backup(e.to_string())),

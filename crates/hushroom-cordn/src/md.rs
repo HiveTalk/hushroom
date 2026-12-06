@@ -4,8 +4,8 @@
 use crate::nostr::event::NostrEvent;
 use crate::nostr::keys::NostrKeys;
 use crate::nostr::nip44::{self, Nip44Error};
-use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
 use hkdf::Hkdf;
 use serde_json::json;
 use sha2::Sha256;
@@ -59,7 +59,9 @@ pub fn bare_connection_string(s: &str) -> &str {
 pub fn decode_connection_string(s: &str) -> Result<ConnectionPayload, String> {
     let decoded = B64
         .decode(bare_connection_string(s).as_bytes())
-        .map_err(|_| "That isn't a pairing code: copy it whole from the other device".to_string())?;
+        .map_err(|_| {
+            "That isn't a pairing code: copy it whole from the other device".to_string()
+        })?;
     let json_text = String::from_utf8(decoded)
         .map_err(|_| "Connection string is not UTF-8 JSON".to_string())?;
     let val: serde_json::Value = serde_json::from_str(&json_text)
@@ -121,8 +123,8 @@ impl DekSeal {
     }
 
     pub fn from_secret_bytes(dek_secret: [u8; 32]) -> Result<Self, MdError> {
-        let keys =
-            NostrKeys::from_secret_bytes(dek_secret).map_err(|e| MdError::Invalid(e.to_string()))?;
+        let keys = NostrKeys::from_secret_bytes(dek_secret)
+            .map_err(|e| MdError::Invalid(e.to_string()))?;
         let conv_key = nip44::conversation_key(&dek_secret, keys.public_key_bytes())?;
         Ok(Self {
             dek_secret,
@@ -249,7 +251,8 @@ impl Tip {
         tags.push(vec!["alt".into(), SIGNING_ALT.to_string()]);
         let inner = NostrEvent::build_signed(owner, now_secs, TIP_INNER_KIND, tags, "")
             .map_err(|e| MdError::Invalid(e.to_string()))?;
-        let sealed = owner.nip44_encrypt(owner.public_key_bytes(), &inner.serialize_for_client())?;
+        let sealed =
+            owner.nip44_encrypt(owner.public_key_bytes(), &inner.serialize_for_client())?;
         NostrEvent::build_signed(
             ephemeral_keys,
             now_secs,
@@ -315,7 +318,10 @@ impl Tip {
             return None;
         }
         let owner_pk32 = owner.pubkey_bytes();
-        let inner_json = owner.nip44_decrypt(&owner_pk32, &outer.content).await.ok()?;
+        let inner_json = owner
+            .nip44_decrypt(&owner_pk32, &outer.content)
+            .await
+            .ok()?;
         let inner = NostrEvent::parse_and_verify(&inner_json).ok()?;
         if !inner.pubkey.eq_ignore_ascii_case(owner.pubkey_hex()) {
             return None;

@@ -85,13 +85,8 @@ impl AccountRuntime {
             has_strand = announcement.strand.is_some(),
             "sending Cordn call announcement"
         );
-        self.send_envelope(
-            gid,
-            crate::chat::kinds::KIND_CALL,
-            "",
-            announcement.tags(),
-        )
-        .await
+        self.send_envelope(gid, crate::chat::kinds::KIND_CALL, "", announcement.tags())
+            .await
     }
 
     /// Returns `(epoch, e2ee_call_exporter_32, member_pubkeys)` for a group to derive LiveKit E2EE keys.
@@ -131,7 +126,10 @@ impl AccountRuntime {
     /// Fetches the user's NIP-30 custom emoji packs and GIFs from discovery/search relays.
     pub async fn fetch_user_expressions(
         &self,
-    ) -> (Vec<crate::codec::nip30::EmojiPack>, Vec<crate::codec::nip30::UserGif>) {
+    ) -> (
+        Vec<crate::codec::nip30::EmojiPack>,
+        Vec<crate::codec::nip30::UserGif>,
+    ) {
         if !matches!(self.transport_override, TransportOverride::RealRelays) {
             return (Vec::new(), Vec::new());
         }
@@ -151,13 +149,8 @@ impl AccountRuntime {
         new_content: &str,
     ) -> Result<MessageRecord, RuntimeError> {
         let tags = edit_tags(target, mention_tags(&mentions::pubkeys_in(new_content)));
-        self.send_envelope(
-            gid,
-            crate::chat::kinds::KIND_EDIT,
-            new_content.trim(),
-            tags,
-        )
-        .await
+        self.send_envelope(gid, crate::chat::kinds::KIND_EDIT, new_content.trim(), tags)
+            .await
     }
 
     pub async fn send_delete(
@@ -193,13 +186,8 @@ impl AccountRuntime {
     ) -> Result<MessageRecord, RuntimeError> {
         let mut tags = reaction_tags(target);
         tags.extend(extra_tags);
-        self.send_envelope(
-            gid,
-            crate::chat::kinds::KIND_REACTION,
-            emoji.trim(),
-            tags,
-        )
-        .await
+        self.send_envelope(gid, crate::chat::kinds::KIND_REACTION, emoji.trim(), tags)
+            .await
     }
 
     pub async fn send_pin(
@@ -232,13 +220,8 @@ impl AccountRuntime {
     ) -> Result<MessageRecord, RuntimeError> {
         let tags = polls::response_tags(target, option_ids).map_err(RuntimeError::Invalid)?;
         let fallback = polls::describe_vote(def, option_ids);
-        self.send_envelope(
-            gid,
-            crate::chat::kinds::KIND_POLL_RESPONSE,
-            &fallback,
-            tags,
-        )
-        .await
+        self.send_envelope(gid, crate::chat::kinds::KIND_POLL_RESPONSE, &fallback, tags)
+            .await
     }
 
     /// Blossom servers for uploads: the user's configured servers first,
@@ -455,7 +438,9 @@ impl AccountRuntime {
         // A message sealed under an epoch only this account has reached
         // could be read by nobody if that epoch never comes to be.
         if self.has_unsettled_commit(gid)? {
-            return Err(RuntimeError::Invalid(commits::UNSETTLED_CHANGE_ERROR.into()));
+            return Err(RuntimeError::Invalid(
+                commits::UNSETTLED_CHANGE_ERROR.into(),
+            ));
         }
         let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
@@ -477,15 +462,17 @@ impl AccountRuntime {
         let key = group
             .exporter_group_payload()
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        let sealed = SealedPayload::seal(&key, &mls_msg)
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let sealed =
+            SealedPayload::seal(&key, &mls_msg).map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let media_key = carries_encrypted_media(&tags)
             .then(|| group.exporter_encrypted_media().ok())
             .flatten()
             .map(|k| k.to_vec());
 
         // Persist updated ratchet BEFORE posting so generation can never be reused.
-        let snap = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let snap = group
+            .snapshot()
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         {
             let store = self.store.lock().unwrap();
             store.save_group(&GroupRecord {

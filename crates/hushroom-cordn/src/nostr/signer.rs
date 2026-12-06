@@ -75,8 +75,9 @@ impl AccountSigner {
     pub fn npub(&self) -> String {
         match self {
             Self::Local(k) => k.npub(),
-            Self::Nip46(c) => encode_npub(c.user_pubkey_hex())
-                .unwrap_or_else(|| c.user_pubkey_hex().to_string()),
+            Self::Nip46(c) => {
+                encode_npub(c.user_pubkey_hex()).unwrap_or_else(|| c.user_pubkey_hex().to_string())
+            }
         }
     }
 

@@ -10,7 +10,7 @@ use hushroom_cordn::contextvm::client::{ContextVmClient, ContextVmConfig};
 use hushroom_cordn::contextvm::coordinator::CordnCoordinatorApi;
 use hushroom_cordn::nostr::NostrKeys;
 use hushroom_cordn::runtime::{
-    AccountRuntime, TransportOverride, CHANGE_NOTICE_EVENT_PREFIX, LOST_CHANGE_NOTICE,
+    AccountRuntime, CHANGE_NOTICE_EVENT_PREFIX, LOST_CHANGE_NOTICE, TransportOverride,
     UNDONE_CHANGE_NOTICE, UNREADABLE_NOTICE,
 };
 
@@ -69,7 +69,10 @@ async fn pair_where(bob_is_admin: bool) -> Pair {
         runtime
             .add_coordinator(&coordinator_pk, Some("Fake"), vec![], true)
             .unwrap();
-        runtime.reconcile_key_packages(&coordinator_pk).await.unwrap();
+        runtime
+            .reconcile_key_packages(&coordinator_pk)
+            .await
+            .unwrap();
     }
     let admins = if bob_is_admin {
         vec![bob.pubkey_hex().to_string()]
@@ -109,11 +112,16 @@ fn texts(runtime: &AccountRuntime, gid: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn posting_does_not_skip_what_others_posted_first() {
-    let Pair { alice, bob, gid, .. } = &pair().await;
+    let Pair {
+        alice, bob, gid, ..
+    } = &pair().await;
     // Bob's message is on the coordinator before Alice looks, and Alice
     // posts without having fetched it.
     bob.send_text(gid, "from bob, first", None).await.unwrap();
-    alice.send_text(gid, "from alice, second", None).await.unwrap();
+    alice
+        .send_text(gid, "from alice, second", None)
+        .await
+        .unwrap();
 
     alice.catch_up_group(gid).await.unwrap();
     assert_eq!(
@@ -126,12 +134,17 @@ async fn posting_does_not_skip_what_others_posted_first() {
     assert_eq!(texts(alice, gid).len(), 2);
 
     bob.catch_up_group(gid).await.unwrap();
-    assert_eq!(texts(bob, gid), vec!["from bob, first", "from alice, second"]);
+    assert_eq!(
+        texts(bob, gid),
+        vec!["from bob, first", "from alice, second"]
+    );
 }
 
 #[tokio::test]
 async fn changing_the_group_does_not_skip_what_others_posted_first() {
-    let Pair { alice, bob, gid, .. } = &pair().await;
+    let Pair {
+        alice, bob, gid, ..
+    } = &pair().await;
     bob.send_text(gid, "from bob, before the rename", None)
         .await
         .unwrap();
@@ -156,7 +169,10 @@ async fn changing_the_group_does_not_skip_what_others_posted_first() {
     };
     assert_eq!(name(alice).as_deref(), Some("Renamed"));
     assert_eq!(name(bob).as_deref(), Some("Renamed"));
-    alice.send_text(gid, "after the rename", None).await.unwrap();
+    alice
+        .send_text(gid, "after the rename", None)
+        .await
+        .unwrap();
     bob.catch_up_group(gid).await.unwrap();
     assert_eq!(
         texts(bob, gid),
@@ -180,7 +196,9 @@ fn branch(runtime: &AccountRuntime, gid: &str) -> Option<String> {
 #[tokio::test]
 async fn what_cannot_be_read_is_said_once_and_reading_goes_on() {
     let pair = pair().await;
-    let Pair { alice, bob, gid, .. } = &pair;
+    let Pair {
+        alice, bob, gid, ..
+    } = &pair;
     bob.send_text(gid, "before", None).await.unwrap();
     alice.catch_up_group(gid).await.unwrap();
     assert_eq!(notices(alice, gid), 0);
@@ -211,7 +229,13 @@ async fn what_cannot_be_read_is_said_once_and_reading_goes_on() {
 async fn a_long_backlog_comes_in_pages_and_keeps_what_arrived() {
     use std::sync::atomic::Ordering;
     let pair = pair().await;
-    let Pair { alice, bob, gid, coordinator, .. } = &pair;
+    let Pair {
+        alice,
+        bob,
+        gid,
+        coordinator,
+        ..
+    } = &pair;
     let sent: Vec<String> = (1..=5).map(|n| format!("message {n}")).collect();
     for text in &sent {
         alice.send_text(gid, text, None).await.unwrap();
@@ -230,7 +254,10 @@ async fn a_long_backlog_comes_in_pages_and_keeps_what_arrived() {
     bob.catch_up_coordinator(&coordinator_pk).await.unwrap();
     assert_eq!(texts(bob, gid), sent);
     let fetches = coordinator.calls_to("msg_fetch_many").await;
-    assert!(fetches.iter().all(|call| call["limit"] == 500), "every read is bounded");
+    assert!(
+        fetches.iter().all(|call| call["limit"] == 500),
+        "every read is bounded"
+    );
 }
 
 fn name(runtime: &AccountRuntime, gid: &str) -> String {
@@ -254,10 +281,17 @@ fn change_notices(runtime: &AccountRuntime, gid: &str) -> Vec<String> {
 
 /// Each says something and the other reads it: they are in the same epoch.
 async fn assert_they_still_talk(pair: &Pair, tag: &str) {
-    let Pair { alice, bob, gid, .. } = pair;
-    alice.send_text(gid, &format!("alice {tag}"), None).await.unwrap();
+    let Pair {
+        alice, bob, gid, ..
+    } = pair;
+    alice
+        .send_text(gid, &format!("alice {tag}"), None)
+        .await
+        .unwrap();
     bob.catch_up_group(gid).await.unwrap();
-    bob.send_text(gid, &format!("bob {tag}"), None).await.unwrap();
+    bob.send_text(gid, &format!("bob {tag}"), None)
+        .await
+        .unwrap();
     alice.catch_up_group(gid).await.unwrap();
     for runtime in [alice, bob] {
         let said = texts(runtime, gid);
@@ -270,7 +304,13 @@ async fn assert_they_still_talk(pair: &Pair, tag: &str) {
 #[tokio::test]
 async fn a_change_the_coordinator_refused_is_undone() {
     let pair = pair().await;
-    let Pair { alice, bob, gid, coordinator, .. } = &pair;
+    let Pair {
+        alice,
+        bob,
+        gid,
+        coordinator,
+        ..
+    } = &pair;
     let before = epoch(alice, gid);
 
     *coordinator.post_fault.lock().await = PostFault::Refused;
@@ -278,7 +318,10 @@ async fn a_change_the_coordinator_refused_is_undone() {
         .update_group_metadata(gid, Some("Renamed"), None)
         .await
         .unwrap_err();
-    assert!(refused.to_string().contains("The change was not made"), "{refused}");
+    assert!(
+        refused.to_string().contains("The change was not made"),
+        "{refused}"
+    );
     // Alice is where she was, not alone in an epoch nobody else reached.
     assert_eq!(name(alice, gid), "Sync");
     assert_eq!(epoch(alice, gid), before);
@@ -289,7 +332,10 @@ async fn a_change_the_coordinator_refused_is_undone() {
     assert_they_still_talk(&pair, "after the refusal").await;
 
     // And the change can be made again.
-    alice.update_group_metadata(gid, Some("Renamed"), None).await.unwrap();
+    alice
+        .update_group_metadata(gid, Some("Renamed"), None)
+        .await
+        .unwrap();
     bob.catch_up_group(gid).await.unwrap();
     assert_eq!(name(bob, gid), "Renamed");
     assert_they_still_talk(&pair, "after the rename").await;
@@ -298,15 +344,27 @@ async fn a_change_the_coordinator_refused_is_undone() {
 #[tokio::test]
 async fn a_change_whose_answer_was_lost_is_found_in_the_stream() {
     let pair = pair().await;
-    let Pair { alice, bob, gid, coordinator, .. } = &pair;
+    let Pair {
+        alice,
+        bob,
+        gid,
+        coordinator,
+        ..
+    } = &pair;
 
     // The coordinator keeps the commit and the answer never arrives. The
     // commit is not sent again: the stream shows it landed.
     let posts_before = coordinator.calls_to("msg_post").await.len();
     *coordinator.post_fault.lock().await = PostFault::AnswerLost;
-    alice.update_group_metadata(gid, Some("Renamed"), None).await.unwrap();
+    alice
+        .update_group_metadata(gid, Some("Renamed"), None)
+        .await
+        .unwrap();
     *coordinator.post_fault.lock().await = PostFault::None;
-    assert_eq!(coordinator.calls_to("msg_post").await.len(), posts_before + 1);
+    assert_eq!(
+        coordinator.calls_to("msg_post").await.len(),
+        posts_before + 1
+    );
     assert_eq!(name(alice, gid), "Renamed");
 
     bob.catch_up_group(gid).await.unwrap();
@@ -317,7 +375,13 @@ async fn a_change_whose_answer_was_lost_is_found_in_the_stream() {
 #[tokio::test]
 async fn the_change_that_came_second_gives_way_to_the_first() {
     let pair = pair_where(true).await;
-    let Pair { alice, bob, gid, coordinator, .. } = &pair;
+    let Pair {
+        alice,
+        bob,
+        gid,
+        coordinator,
+        ..
+    } = &pair;
     let before = epoch(alice, gid);
 
     // Bob's rename is on its way and Bob is told it failed.
@@ -334,7 +398,11 @@ async fn the_change_that_came_second_gives_way_to_the_first() {
         .update_group_metadata(gid, Some("Alice's name"), None)
         .await
         .unwrap_err();
-    assert!(lost.to_string().contains("Someone else changed the group first"), "{lost}");
+    assert!(
+        lost.to_string()
+            .contains("Someone else changed the group first"),
+        "{lost}"
+    );
     assert_eq!(name(alice, gid), "Bob's name");
     assert_eq!(epoch(alice, gid), before + 1);
 
@@ -349,7 +417,13 @@ async fn the_change_that_came_second_gives_way_to_the_first() {
 async fn a_change_left_unconfirmed_is_settled_by_the_next_read() {
     use std::sync::atomic::Ordering::Relaxed;
     let pair = pair_where(true).await;
-    let Pair { alice, bob, gid, coordinator, .. } = &pair;
+    let Pair {
+        alice,
+        bob,
+        gid,
+        coordinator,
+        ..
+    } = &pair;
 
     // Alice's rename is refused and the stream cannot be read either, as
     // when the connection drops mid-change: nothing is known.
@@ -359,7 +433,10 @@ async fn a_change_left_unconfirmed_is_settled_by_the_next_read() {
         .update_group_metadata(gid, Some("Renamed"), None)
         .await
         .unwrap_err();
-    assert!(unknown.to_string().contains("could not be confirmed"), "{unknown}");
+    assert!(
+        unknown.to_string().contains("could not be confirmed"),
+        "{unknown}"
+    );
     // Until it is known, nothing more is sealed under the new epoch.
     let held = alice.send_text(gid, "too soon", None).await.unwrap_err();
     assert!(held.to_string().contains("still being confirmed"), "{held}");
@@ -414,16 +491,25 @@ async fn newcomer(pair: &Pair, name: &str) -> (Arc<AccountRuntime>, tempfile::Te
     runtime
         .add_coordinator(&coordinator_pk, Some("Fake"), vec![], true)
         .unwrap();
-    runtime.reconcile_key_packages(&coordinator_pk).await.unwrap();
+    runtime
+        .reconcile_key_packages(&coordinator_pk)
+        .await
+        .unwrap();
     (runtime, dir)
 }
 
 #[tokio::test]
 async fn an_invitation_goes_out_only_for_a_commit_that_landed() {
     let pair = pair().await;
-    let Pair { alice, gid, coordinator, .. } = &pair;
+    let Pair {
+        alice,
+        gid,
+        coordinator,
+        ..
+    } = &pair;
     let (carol, _dir) = newcomer(&pair, "Carol").await;
-    let members = |runtime: &AccountRuntime| runtime.store_group(gid).unwrap().unwrap().member_count;
+    let members =
+        |runtime: &AccountRuntime| runtime.store_group(gid).unwrap().unwrap().member_count;
     assert_eq!(members(alice), 2);
 
     // The commit adding Carol is refused: she is not a member, and no
@@ -437,7 +523,10 @@ async fn an_invitation_goes_out_only_for_a_commit_that_landed() {
     assert_eq!(members(alice), 2);
     carol.poll_inbox().await.unwrap();
     assert!(carol.store_pending_welcomes().unwrap().is_empty());
-    assert!(coordinator.calls_to("welcome_store").await.len() == 1, "only Bob's, from the start");
+    assert!(
+        coordinator.calls_to("welcome_store").await.len() == 1,
+        "only Bob's, from the start"
+    );
 
     // The refused commit used up the key package it took; Carol's client
     // puts one back, as it does whenever it finds none served.

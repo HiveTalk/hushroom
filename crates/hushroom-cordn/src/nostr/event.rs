@@ -103,9 +103,7 @@ pub fn compute_id_bytes(
 }
 
 fn is_lower_hex_len(s: &str, expected_chars: usize) -> bool {
-    s.len() == expected_chars
-        && s.bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    s.len() == expected_chars && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 impl NostrEvent {
@@ -141,7 +139,11 @@ impl NostrEvent {
         append_json_string(&mut out, &self.id);
         out.push_str(",\"pubkey\":");
         append_json_string(&mut out, &self.pubkey);
-        let _ = write!(out, ",\"created_at\":{},\"kind\":{},\"tags\":[", self.created_at, self.kind);
+        let _ = write!(
+            out,
+            ",\"created_at\":{},\"kind\":{},\"tags\":[",
+            self.created_at, self.kind
+        );
         for (ti, tag) in self.tags.iter().enumerate() {
             if ti > 0 {
                 out.push(',');
@@ -192,7 +194,9 @@ impl NostrEvent {
             .and_then(Value::as_str)
             .ok_or_else(|| EventError::Malformed("missing id".into()))?;
         if !is_lower_hex_len(id, 64) {
-            return Err(EventError::Malformed("id is not 64-char lowercase hex".into()));
+            return Err(EventError::Malformed(
+                "id is not 64-char lowercase hex".into(),
+            ));
         }
         let pubkey = obj
             .get("pubkey")
@@ -241,7 +245,9 @@ impl NostrEvent {
             .and_then(Value::as_str)
             .ok_or_else(|| EventError::Malformed("missing sig".into()))?;
         if !is_lower_hex_len(sig, 128) {
-            return Err(EventError::Malformed("sig is not 128-char lowercase hex".into()));
+            return Err(EventError::Malformed(
+                "sig is not 128-char lowercase hex".into(),
+            ));
         }
         Ok(Self {
             id: id.to_string(),
@@ -359,8 +365,13 @@ impl Filter {
 #[derive(Clone, Debug)]
 pub enum ClientMessage {
     Event(NostrEvent),
-    Req { sub_id: String, filters: Vec<Filter> },
-    Close { sub_id: String },
+    Req {
+        sub_id: String,
+        filters: Vec<Filter>,
+    },
+    Close {
+        sub_id: String,
+    },
     Auth(NostrEvent),
 }
 
@@ -535,9 +546,6 @@ mod tests {
         // Test empty event canonical array `[0,"<64 zeros>",0,1,[],""]`
         let pk = "0".repeat(64);
         let pre = canonical_preimage(&pk, 0, 1, &[], "");
-        assert_eq!(
-            pre,
-            format!("[0,\"{}\",0,1,[],\"\"]", "0".repeat(64))
-        );
+        assert_eq!(pre, format!("[0,\"{}\",0,1,[],\"\"]", "0".repeat(64)));
     }
 }

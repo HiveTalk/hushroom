@@ -66,7 +66,10 @@ pub async fn unwrap_event_with_signer(
     }
     let sender_bytes = hex::decode(&wrap.pubkey).ok()?;
     let sender32: [u8; 32] = sender_bytes.try_into().ok()?;
-    let inner_json = recipient.nip44_decrypt(&sender32, &wrap.content).await.ok()?;
+    let inner_json = recipient
+        .nip44_decrypt(&sender32, &wrap.content)
+        .await
+        .ok()?;
     let inner = NostrEvent::parse_and_verify(&inner_json).ok()?;
     Some(Unwrapped {
         inner,
@@ -109,7 +112,8 @@ mod tests {
         assert!(unwrap_event(&w, &client).is_none());
 
         // Non-wrap kind rejected
-        let plain = NostrEvent::build_signed(&client, 0, 1, w.tags.clone(), w.content.clone()).unwrap();
+        let plain =
+            NostrEvent::build_signed(&client, 0, 1, w.tags.clone(), w.content.clone()).unwrap();
         assert!(unwrap_event(&plain, &server).is_none());
     }
 }

@@ -127,7 +127,10 @@ mod tests {
     fn the_instance_names_its_own_coordinators_and_no_others() {
         let instance = active();
         let default = instance.default_coordinator();
-        assert_eq!(instance.coordinator_label(default.pubkey), Some(default.label));
+        assert_eq!(
+            instance.coordinator_label(default.pubkey),
+            Some(default.label)
+        );
         assert_eq!(
             instance.coordinator_label(&format!("  {}  ", default.pubkey.to_ascii_uppercase())),
             Some(default.label)

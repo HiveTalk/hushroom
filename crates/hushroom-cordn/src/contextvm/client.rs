@@ -3,22 +3,20 @@
 use crate::contextvm::cep22::{self, OversizedReceiver, ReceiverOutcome};
 use crate::contextvm::contracts::{jsonrpc_progress_notification, jsonrpc_tools_call};
 use crate::contextvm::giftwrap::{self, is_wrap_kind};
-use crate::contextvm::{
-    default_capability_tags, KIND_RPC, KIND_WRAP_EPHEMERAL, SIGNING_ALT,
-};
+use crate::contextvm::{KIND_RPC, KIND_WRAP_EPHEMERAL, SIGNING_ALT, default_capability_tags};
 use crate::nostr::event::{Filter, NostrEvent};
 use crate::nostr::keys::NostrKeys;
-use crate::nostr::relay::{now_unix_millis, now_unix_secs, RelayPool, SubscriptionItem};
+use crate::nostr::relay::{RelayPool, SubscriptionItem, now_unix_millis, now_unix_secs};
 use crate::nostr::signer::AccountSigner;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use thiserror::Error;
-use tokio::sync::{mpsc, oneshot, watch, Mutex, RwLock};
+use tokio::sync::{Mutex, RwLock, mpsc, oneshot, watch};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WrapMode {
@@ -156,7 +154,11 @@ impl ContextVmTransport for RelayTransport {
             let mut tags = BTreeMap::new();
             tags.insert('p', vec![pk]);
             let filter = Filter {
-                kinds: Some(vec![KIND_RPC, KIND_WRAP_EPHEMERAL, crate::contextvm::KIND_WRAP_STORED]),
+                kinds: Some(vec![
+                    KIND_RPC,
+                    KIND_WRAP_EPHEMERAL,
+                    crate::contextvm::KIND_WRAP_STORED,
+                ]),
                 tags,
                 since: Some(since),
                 ..Default::default()
@@ -367,9 +369,10 @@ impl ContextVmClient {
         let mut new_caps = Vec::new();
         for t in &inner.tags {
             if let Some(name) = t.first()
-                && name.starts_with("support_") {
-                    new_caps.push(name.clone());
-                }
+                && name.starts_with("support_")
+            {
+                new_caps.push(name.clone());
+            }
         }
         if !new_caps.is_empty() {
             let mut ro = self.capabilities_ro.write().await;
@@ -408,9 +411,9 @@ impl ContextVmClient {
                         if let Some(req_ev_id) = &req_event_id_opt
                             && let Some(DispatchTarget::Call { tx }) =
                                 st.pending_by_event_id.remove(req_ev_id)
-                            {
-                                let _ = tx.send(Err(ContextVmError::Protocol(reason)));
-                            }
+                        {
+                            let _ = tx.send(Err(ContextVmError::Protocol(reason)));
+                        }
                     }
                     _ => {}
                 }
@@ -432,11 +435,12 @@ impl ContextVmClient {
                         .and_then(|id| st.pending_by_rpc_id.get(id).cloned())
                 });
             if let Some(k) = resolved_ev
-                && let Some(DispatchTarget::Stream { tx }) = st.pending_by_event_id.get(&k) {
-                    let _ = tx.send(InboundStreamMsg::Notification {
-                        params: params.clone(),
-                    });
-                }
+                && let Some(DispatchTarget::Stream { tx }) = st.pending_by_event_id.get(&k)
+            {
+                let _ = tx.send(InboundStreamMsg::Notification {
+                    params: params.clone(),
+                });
+            }
             return;
         }
 
@@ -448,7 +452,11 @@ impl ContextVmClient {
         let rpc_id = body
             .get("id")
             .and_then(|v| v.as_str().map(str::to_string))
-            .or_else(|| body.get("id").and_then(Value::as_i64).map(|n| n.to_string()));
+            .or_else(|| {
+                body.get("id")
+                    .and_then(Value::as_i64)
+                    .map(|n| n.to_string())
+            });
         let parsed_res = parse_rpc_body(&body);
 
         let mut st = self.state.lock().await;
@@ -492,7 +500,11 @@ impl ContextVmClient {
             .map_err(|e| ContextVmError::Protocol(format!("sign failed: {e}")))
     }
 
-    async fn publish_event(&self, inner: &NostrEvent, timeout: Duration) -> Result<(), ContextVmError> {
+    async fn publish_event(
+        &self,
+        inner: &NostrEvent,
+        timeout: Duration,
+    ) -> Result<(), ContextVmError> {
         let wrap = match self.config.wrap_mode {
             WrapMode::GiftWrap => giftwrap::wrap_event(
                 inner,
@@ -563,7 +575,9 @@ impl ContextVmClient {
             let mut first_ev: Option<NostrEvent> = None;
             let mut rest_evs = Vec::with_capacity(frames.len().saturating_sub(1));
             for f in frames {
-                let ev = self.build_request_event(jsonrpc_progress_notification(f)).await?;
+                let ev = self
+                    .build_request_event(jsonrpc_progress_notification(f))
+                    .await?;
                 if first_ev.is_none() {
                     first_ev = Some(ev);
                 } else {
@@ -660,8 +674,7 @@ impl ContextVmClient {
             st.pending_by_rpc_id.insert(rpc_id.clone(), ev_id.clone());
         }
 
-        self
-            .publish_or_cleanup(&ev, &rpc_id, &ev_id, self.config.request_timeout)
+        self.publish_or_cleanup(&ev, &rpc_id, &ev_id, self.config.request_timeout)
             .await?;
 
         let (out_tx, out_rx) = mpsc::unbounded_channel();
@@ -911,9 +924,10 @@ fn parse_rpc_body(body: &Value) -> Result<Value, ContextVmError> {
         .and_then(|arr| arr.first())
         .and_then(|v| v.get("text"))
         .and_then(Value::as_str)
-        && let Ok(parsed) = serde_json::from_str::<Value>(text) {
-            return Ok(parsed);
-        }
+        && let Ok(parsed) = serde_json::from_str::<Value>(text)
+    {
+        return Ok(parsed);
+    }
     Ok(Value::Object(res.clone()))
 }
 
@@ -971,7 +985,8 @@ pub mod test_support {
             &self,
             recipient_pubkey: &str,
             since: i64,
-        ) -> Pin<Box<dyn Future<Output = mpsc::UnboundedReceiver<TransportEvent>> + Send + '_>> {
+        ) -> Pin<Box<dyn Future<Output = mpsc::UnboundedReceiver<TransportEvent>> + Send + '_>>
+        {
             let pk = recipient_pubkey.to_string();
             let mut rx_b = self.tx.subscribe();
             Box::pin(async move {
@@ -980,7 +995,10 @@ pub mod test_support {
                 tokio::spawn(async move {
                     while let Ok(ev) = rx_b.recv().await {
                         if ev.created_at >= since
-                            && ev.tags.iter().any(|t| t.len() >= 2 && t[0] == "p" && t[1] == pk)
+                            && ev
+                                .tags
+                                .iter()
+                                .any(|t| t.len() >= 2 && t[0] == "p" && t[1] == pk)
                             && tx.send(TransportEvent::Event(ev)).is_err()
                         {
                             break;
@@ -1009,7 +1027,8 @@ pub mod test_support {
         pub welcomes: Mutex<Vec<WelcomeRecordStored>>,
         pub joins: Mutex<Vec<JoinRecordStored>>,
         pub messages: Mutex<HashMap<String, Vec<MsgRecordStored>>>,
-        pub stream_subscribers: Mutex<Vec<(HashSet<String>, mpsc::UnboundedSender<MsgRecordStored>)>>,
+        pub stream_subscribers:
+            Mutex<Vec<(HashSet<String>, mpsc::UnboundedSender<MsgRecordStored>)>>,
         pub seen_rpc_ids: Mutex<Vec<String>>,
         pub flaky_calls: AtomicU64,
         /// The most records one page holds, as the reference coordinator's
@@ -1140,14 +1159,22 @@ pub mod test_support {
                     let Ok(body) = serde_json::from_str::<Value>(&inner.content) else {
                         continue;
                     };
-                    if body.get("method").and_then(Value::as_str) == Some("notifications/progress") {
+                    if body.get("method").and_then(Value::as_str) == Some("notifications/progress")
+                    {
                         if let Some(params) = body.get("params")
                             && let ReceiverOutcome::Completed { payload, .. } =
                                 oversized.on_frame(&inner.pubkey, params, now_unix_millis())
-                                && let Ok(full_req) = serde_json::from_str::<Value>(&payload) {
-                                    srv.handle_request(&relay, &inner, wrap_kind, &full_req, &is_last_resort)
-                                        .await;
-                                }
+                            && let Ok(full_req) = serde_json::from_str::<Value>(&payload)
+                        {
+                            srv.handle_request(
+                                &relay,
+                                &inner,
+                                wrap_kind,
+                                &full_req,
+                                &is_last_resort,
+                            )
+                            .await;
+                        }
                         continue;
                     }
                     srv.handle_request(&relay, &inner, wrap_kind, &body, &is_last_resort)
@@ -1207,7 +1234,9 @@ pub mod test_support {
         /// section 5.1 a client can break.
         fn refusal(&self, args: &Value) -> Option<&'static str> {
             let consumed = args.get("consumed").and_then(Value::as_array);
-            if consumed.is_some_and(|acks| acks.len() as u64 > self.max_acks.load(Ordering::Relaxed)) {
+            if consumed
+                .is_some_and(|acks| acks.len() as u64 > self.max_acks.load(Ordering::Relaxed))
+            {
                 return Some("Too many acks in one request");
             }
             if self.page_cap.load(Ordering::Relaxed) == 0 {
@@ -1232,7 +1261,11 @@ pub mod test_support {
         /// One page of a list read in insertion order, and the request for
         /// the page after it. The cursor here is a plain position, which is
         /// enough for a list no test changes between pages.
-        fn list_page(items: Vec<Value>, args: &Value, size: Option<usize>) -> (Vec<Value>, Option<Value>) {
+        fn list_page(
+            items: Vec<Value>,
+            args: &Value,
+            size: Option<usize>,
+        ) -> (Vec<Value>, Option<Value>) {
             let Some(size) = size else {
                 return (items, None);
             };
@@ -1264,7 +1297,9 @@ pub mod test_support {
                 NostrEvent::build_signed(&self.keys, now_unix_secs(), KIND_RPC, tags, content)
                     .unwrap();
             let outbound = match wrap_kind {
-                Some(k) => giftwrap::wrap_event(&inner, &request.pubkey, k, now_unix_secs()).unwrap(),
+                Some(k) => {
+                    giftwrap::wrap_event(&inner, &request.pubkey, k, now_unix_secs()).unwrap()
+                }
                 None => inner,
             };
             relay.deliver(outbound);
@@ -1280,13 +1315,14 @@ pub mod test_support {
         ) {
             let serialized = response.to_string();
             if let Some(tok) = token
-                && serialized.len() > cep22::OVERSIZED_THRESHOLD {
-                    for f in cep22::build_frames(&serialized, json!(tok)) {
-                        self.send_reply(relay, request, wrap_kind, jsonrpc_progress_notification(f))
-                            .await;
-                    }
-                    return;
+                && serialized.len() > cep22::OVERSIZED_THRESHOLD
+            {
+                for f in cep22::build_frames(&serialized, json!(tok)) {
+                    self.send_reply(relay, request, wrap_kind, jsonrpc_progress_notification(f))
+                        .await;
                 }
+                return;
+            }
             self.send_reply(relay, request, wrap_kind, serialized).await;
         }
 
@@ -1307,7 +1343,10 @@ pub mod test_support {
             let params = &body["params"];
             let tool = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = &params["arguments"];
-            self.calls.lock().await.push((tool.to_string(), args.clone()));
+            self.calls
+                .lock()
+                .await
+                .push((tool.to_string(), args.clone()));
             let token = params["_meta"]
                 .get("progressToken")
                 .and_then(Value::as_str)
@@ -1352,7 +1391,10 @@ pub mod test_support {
                 tools::MSG_FETCH_MANY if self.refuse_reads.load(Ordering::Relaxed) => {
                     tool_err("read refused")
                 }
-                tools::KP_LIST | tools::WELCOME_TAKE | tools::JOIN_REQUEST_TAKE_MANY | tools::MSG_FETCH_MANY
+                tools::KP_LIST
+                | tools::WELCOME_TAKE
+                | tools::JOIN_REQUEST_TAKE_MANY
+                | tools::MSG_FETCH_MANY
                     if self.refusal(args).is_some() =>
                 {
                     tool_err(self.refusal(args).unwrap_or_default())
@@ -1378,19 +1420,27 @@ pub mod test_support {
                             "progressToken": tok, "progress": 1,
                             "cvm": { "type": "open-stream", "frameType": "start" }
                         });
-                        srv.send_reply(&rel, &req, wrap_kind, jsonrpc_progress_notification(start)).await;
+                        srv.send_reply(&rel, &req, wrap_kind, jsonrpc_progress_notification(start))
+                            .await;
                         for i in 0..3i64 {
                             let ch = json!({
                                 "progressToken": tok, "progress": i + 2,
                                 "cvm": { "type": "open-stream", "frameType": "chunk", "chunkIndex": i, "data": format!("{{\"cursor\":{},\"gid\":\"g\",\"msg_64\":\"AA==\",\"at\":{i}}}", i + 1) }
                             });
-                            srv.send_reply(&rel, &req, wrap_kind, jsonrpc_progress_notification(ch)).await;
+                            srv.send_reply(
+                                &rel,
+                                &req,
+                                wrap_kind,
+                                jsonrpc_progress_notification(ch),
+                            )
+                            .await;
                         }
                         let close = json!({
                             "progressToken": tok, "progress": 5,
                             "cvm": { "type": "open-stream", "frameType": "close", "lastChunkIndex": 2 }
                         });
-                        srv.send_reply(&rel, &req, wrap_kind, jsonrpc_progress_notification(close)).await;
+                        srv.send_reply(&rel, &req, wrap_kind, jsonrpc_progress_notification(close))
+                            .await;
                         let fin = json!({
                             "jsonrpc": "2.0",
                             "id": id_c,
@@ -1478,12 +1528,14 @@ pub mod test_support {
                     for r in &refs {
                         let Some(k) = list.iter().find(|k| &k.kp_ref == r) else {
                             let err_v = tool_err(&format!("Unknown key package ref: {r}"));
-                            self.emit_response(relay, request, wrap_kind, token.as_deref(), err_v).await;
+                            self.emit_response(relay, request, wrap_kind, token.as_deref(), err_v)
+                                .await;
                             return;
                         };
                         if k.pk != request.pubkey {
                             let err_v = tool_err(&format!("Unauthorized key package ref: {r}"));
-                            self.emit_response(relay, request, wrap_kind, token.as_deref(), err_v).await;
+                            self.emit_response(relay, request, wrap_kind, token.as_deref(), err_v)
+                                .await;
                             return;
                         }
                     }
@@ -1507,7 +1559,9 @@ pub mod test_support {
                         for c in consumed {
                             let kr = c["kp_ref"].as_str().unwrap_or("");
                             let at = c["at"].as_i64().unwrap_or(0);
-                            ws.retain(|w| !(w.target_pk == request.pubkey && w.kp_ref == kr && w.at == at));
+                            ws.retain(|w| {
+                                !(w.target_pk == request.pubkey && w.kp_ref == kr && w.at == at)
+                            });
                         }
                     }
                     let mine: Vec<Value> = ws
@@ -1534,17 +1588,21 @@ pub mod test_support {
                     let kps = self.key_packages.lock().await;
                     let Some(kp) = kps.iter().find(|k| k.kp_ref == kp_ref) else {
                         let err_v = tool_err(&format!("Unknown key package ref: {kp_ref}"));
-                        self.emit_response(relay, request, wrap_kind, token.as_deref(), err_v).await;
+                        self.emit_response(relay, request, wrap_kind, token.as_deref(), err_v)
+                            .await;
                         return;
                     };
                     if kp.pk != request.pubkey {
                         let err_v = tool_err(&format!("Unauthorized key package ref: {kp_ref}"));
-                        self.emit_response(relay, request, wrap_kind, token.as_deref(), err_v).await;
+                        self.emit_response(relay, request, wrap_kind, token.as_deref(), err_v)
+                            .await;
                         return;
                     }
                     drop(kps);
                     let mut js = self.joins.lock().await;
-                    let at = if let Some(ex) = js.iter().find(|j| j.gid == gid && j.pk == request.pubkey) {
+                    let at = if let Some(ex) =
+                        js.iter().find(|j| j.gid == gid && j.pk == request.pubkey)
+                    {
                         ex.at
                     } else {
                         let t = now_unix_millis();
@@ -1580,7 +1638,9 @@ pub mod test_support {
                         let room = size.map_or(usize::MAX, |size| size - items.len());
                         let to = from.saturating_add(room).min(of_group.len());
                         for j in &of_group[from..to] {
-                            items.push(json!({ "gid": j.gid, "pk": j.pk, "kp_ref": j.kp_ref, "at": j.at }));
+                            items.push(
+                                json!({ "gid": j.gid, "pk": j.pk, "kp_ref": j.kp_ref, "at": j.at }),
+                            );
                         }
                         if size.is_some() && (room == 0 || to < of_group.len()) {
                             unfinished.push(json!({ "gid": gid, "cursor": format!("at:{to}") }));
@@ -1663,7 +1723,11 @@ pub mod test_support {
                     let tok = token.clone().unwrap_or_else(|| id.clone());
                     let gids: HashSet<String> = args["groups"]
                         .as_array()
-                        .map(|a| a.iter().filter_map(|g| g["gid"].as_str().map(str::to_string)).collect())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|g| g["gid"].as_str().map(str::to_string))
+                                .collect()
+                        })
                         .unwrap_or_default();
                     let backlog = {
                         let msgs = self.messages.lock().await;
@@ -1682,7 +1746,10 @@ pub mod test_support {
                         out
                     };
                     let (ch_tx, mut ch_rx) = mpsc::unbounded_channel();
-                    self.stream_subscribers.lock().await.push((gids.clone(), ch_tx));
+                    self.stream_subscribers
+                        .lock()
+                        .await
+                        .push((gids.clone(), ch_tx));
                     let srv = self.clone();
                     let rel = relay.clone();
                     let req = request.clone();
@@ -1691,7 +1758,8 @@ pub mod test_support {
                             "progressToken": tok, "progress": 1,
                             "cvm": { "type": "open-stream", "frameType": "start" }
                         });
-                        srv.send_reply(&rel, &req, wrap_kind, jsonrpc_progress_notification(start)).await;
+                        srv.send_reply(&rel, &req, wrap_kind, jsonrpc_progress_notification(start))
+                            .await;
                         let mut idx = 0i64;
                         for m in backlog {
                             let ch = json!({
@@ -1702,7 +1770,13 @@ pub mod test_support {
                                 }
                             });
                             idx += 1;
-                            srv.send_reply(&rel, &req, wrap_kind, jsonrpc_progress_notification(ch)).await;
+                            srv.send_reply(
+                                &rel,
+                                &req,
+                                wrap_kind,
+                                jsonrpc_progress_notification(ch),
+                            )
+                            .await;
                         }
                         while let Some(m) = ch_rx.recv().await {
                             let ch = json!({
@@ -1713,7 +1787,13 @@ pub mod test_support {
                                 }
                             });
                             idx += 1;
-                            srv.send_reply(&rel, &req, wrap_kind, jsonrpc_progress_notification(ch)).await;
+                            srv.send_reply(
+                                &rel,
+                                &req,
+                                wrap_kind,
+                                jsonrpc_progress_notification(ch),
+                            )
+                            .await;
                         }
                     });
                     return;
@@ -1731,8 +1811,8 @@ pub mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::test_support::*;
+    use super::*;
 
     #[tokio::test]
     async fn wrapped_plain_oversized_and_stream_round_trip() {
@@ -1747,9 +1827,17 @@ mod tests {
             relay.clone(),
             ContextVmConfig::default(),
         );
-        let echo_res = client.call("echo", json!({"a": 1, "b": "x"}), None).await.unwrap();
+        let echo_res = client
+            .call("echo", json!({"a": 1, "b": "x"}), None)
+            .await
+            .unwrap();
         assert_eq!(echo_res, json!({"a": 1, "b": "x"}));
-        assert!(client.server_capabilities().await.contains(crate::contextvm::TAG_SUPPORT_OPEN_STREAM));
+        assert!(
+            client
+                .server_capabilities()
+                .await
+                .contains(crate::contextvm::TAG_SUPPORT_OPEN_STREAM)
+        );
 
         // Plain client
         let plain_client = ContextVmClient::new(
@@ -1762,7 +1850,10 @@ mod tests {
             },
         );
         assert_eq!(
-            plain_client.call("echo", json!({"k": "v"}), None).await.unwrap(),
+            plain_client
+                .call("echo", json!({"k": "v"}), None)
+                .await
+                .unwrap(),
             json!({"k": "v"})
         );
 

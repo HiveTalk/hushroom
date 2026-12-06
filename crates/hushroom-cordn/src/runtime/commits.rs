@@ -19,7 +19,7 @@
 
 use super::*;
 use crate::mls::framing::ContentType;
-use crate::store::{commit_status, PendingCommitRecord};
+use crate::store::{PendingCommitRecord, commit_status};
 use serde::{Deserialize, Serialize};
 
 /// Shown in a group where a change of this account's lost to another
@@ -105,7 +105,9 @@ impl AccountRuntime {
     ) -> Result<LandedCommit, RuntimeError> {
         let gid = record.gid.as_str();
         let own_pk = self.signer.pubkey_hex();
-        let post_state = group.snapshot().map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let post_state = group
+            .snapshot()
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let followup = serde_json::to_vec(&staged.followup)
             .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
         // Durable before visible: the record, then the echo, then the state
@@ -212,7 +214,10 @@ impl AccountRuntime {
             ))),
             _ => Err(RuntimeError::Coordinator(format!(
                 "The change could not be confirmed and will be confirmed or undone when the coordinator answers: {}",
-                read.err().map(|e| e.to_string()).or(post_error).unwrap_or_default()
+                read.err()
+                    .map(|e| e.to_string())
+                    .or(post_error)
+                    .unwrap_or_default()
             ))),
         }
     }
@@ -307,7 +312,11 @@ impl AccountRuntime {
     /// goes back to the state before it.
     ///
     /// The caller holds the group's lock, and held it for the whole read.
-    pub(super) fn withdraw_unlanded_commit(&self, gid: &str, say: bool) -> Result<(), RuntimeError> {
+    pub(super) fn withdraw_unlanded_commit(
+        &self,
+        gid: &str,
+        say: bool,
+    ) -> Result<(), RuntimeError> {
         let own_pk = self.signer.pubkey_hex();
         let notice = {
             let store = self.store.lock().unwrap();

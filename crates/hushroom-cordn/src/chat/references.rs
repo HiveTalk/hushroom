@@ -1,8 +1,10 @@
 //! NIP-22 reply, reaction, edit, delete, pin, and mention tag builders/parsers (`References.kt`).
 
-use crate::chat::kinds::{KIND_DELETION, KIND_EDIT, KIND_PIN, KIND_REACTION, KIND_TEXT, KIND_THREAD_REPLY};
+use crate::chat::kinds::{
+    KIND_DELETION, KIND_EDIT, KIND_PIN, KIND_REACTION, KIND_TEXT, KIND_THREAD_REPLY,
+};
 use crate::chat::mentions;
-use crate::codec::imeta::{custom_emoji_name, EmojiMedia, EmojiReference};
+use crate::codec::imeta::{EmojiMedia, EmojiReference, custom_emoji_name};
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,7 +111,12 @@ pub fn reply_tags(target: &MessageTarget) -> Vec<Vec<String>> {
         vec!["E".into(), root_id, "".into(), root_pk.clone()],
         vec!["K".into(), root_kind],
         vec!["P".into(), root_pk],
-        vec!["e".into(), target.id.clone(), "".into(), target.pubkey.clone()],
+        vec![
+            "e".into(),
+            target.id.clone(),
+            "".into(),
+            target.pubkey.clone(),
+        ],
         vec!["k".into(), target.kind.to_string()],
         vec!["p".into(), target.pubkey.clone()],
     ]
@@ -117,7 +124,12 @@ pub fn reply_tags(target: &MessageTarget) -> Vec<Vec<String>> {
 
 pub fn reaction_tags(target: &MessageTarget) -> Vec<Vec<String>> {
     vec![
-        vec!["e".into(), target.id.clone(), "".into(), target.pubkey.clone()],
+        vec![
+            "e".into(),
+            target.id.clone(),
+            "".into(),
+            target.pubkey.clone(),
+        ],
         vec!["p".into(), target.pubkey.clone()],
         vec!["k".into(), target.kind.to_string()],
     ]
@@ -125,7 +137,12 @@ pub fn reaction_tags(target: &MessageTarget) -> Vec<Vec<String>> {
 
 pub fn edit_tags(target: &MessageTarget, extra: Vec<Vec<String>>) -> Vec<Vec<String>> {
     let mut tags = vec![
-        vec!["e".into(), target.id.clone(), "".into(), target.pubkey.clone()],
+        vec![
+            "e".into(),
+            target.id.clone(),
+            "".into(),
+            target.pubkey.clone(),
+        ],
         vec!["p".into(), target.pubkey.clone()],
         vec!["k".into(), target.kind.to_string()],
     ];
@@ -135,14 +152,24 @@ pub fn edit_tags(target: &MessageTarget, extra: Vec<Vec<String>>) -> Vec<Vec<Str
 
 pub fn delete_tags(target: &MessageTarget) -> Vec<Vec<String>> {
     vec![
-        vec!["e".into(), target.id.clone(), "".into(), target.pubkey.clone()],
+        vec![
+            "e".into(),
+            target.id.clone(),
+            "".into(),
+            target.pubkey.clone(),
+        ],
         vec!["k".into(), target.kind.to_string()],
     ]
 }
 
 pub fn pin_tags(target: &MessageTarget, op: PinOp) -> Vec<Vec<String>> {
     vec![
-        vec!["e".into(), target.id.clone(), "".into(), target.pubkey.clone()],
+        vec![
+            "e".into(),
+            target.id.clone(),
+            "".into(),
+            target.pubkey.clone(),
+        ],
         vec!["p".into(), target.pubkey.clone()],
         vec!["k".into(), target.kind.to_string()],
         vec!["op".into(), op.wire().into()],
@@ -158,7 +185,11 @@ pub fn mention_tags(pubkeys: &[String]) -> Vec<Vec<String>> {
         .collect()
 }
 
-pub fn text_outbound(content: &str, reply_to: Option<&MessageTarget>, extra_tags: Vec<Vec<String>>) -> OutboundShape {
+pub fn text_outbound(
+    content: &str,
+    reply_to: Option<&MessageTarget>,
+    extra_tags: Vec<Vec<String>>,
+) -> OutboundShape {
     let body = content.trim().to_string();
     let mut tags = reply_to.map(reply_tags).unwrap_or_default();
     let body_mentions = mention_tags(&mentions::pubkeys_in(&body));
@@ -206,8 +237,14 @@ pub fn parse_reaction(kind: i32, content: &str, tags: &[Vec<String>]) -> Option<
     if kind != KIND_REACTION {
         return None;
     }
-    let e = find_tag(tags, "e")?.get(1).filter(|s| !s.is_empty())?.clone();
-    let p = find_tag(tags, "p")?.get(1).filter(|s| !s.is_empty())?.clone();
+    let e = find_tag(tags, "e")?
+        .get(1)
+        .filter(|s| !s.is_empty())?
+        .clone();
+    let p = find_tag(tags, "p")?
+        .get(1)
+        .filter(|s| !s.is_empty())?
+        .clone();
     let k: i32 = find_tag(tags, "k")?.get(1)?.parse().ok()?;
     let r = content.trim();
     if r.is_empty() {
@@ -227,7 +264,10 @@ pub fn parse_edit(kind: i32, content: &str, tags: &[Vec<String>]) -> Option<Edit
     if kind != KIND_EDIT || content.trim().is_empty() {
         return None;
     }
-    let target_id = find_tag(tags, "e")?.get(1).filter(|s| !s.is_empty())?.clone();
+    let target_id = find_tag(tags, "e")?
+        .get(1)
+        .filter(|s| !s.is_empty())?
+        .clone();
     Some(EditRef { target_id })
 }
 
@@ -235,7 +275,10 @@ pub fn parse_delete(kind: i32, tags: &[Vec<String>]) -> Option<DeleteRef> {
     if kind != KIND_DELETION {
         return None;
     }
-    let target_id = find_tag(tags, "e")?.get(1).filter(|s| !s.is_empty())?.clone();
+    let target_id = find_tag(tags, "e")?
+        .get(1)
+        .filter(|s| !s.is_empty())?
+        .clone();
     let target_kind: i32 = find_tag(tags, "k")?.get(1)?.parse().ok()?;
     Some(DeleteRef {
         target_id,
@@ -247,7 +290,10 @@ pub fn parse_pin(kind: i32, tags: &[Vec<String>]) -> Option<PinRef> {
     if kind != KIND_PIN {
         return None;
     }
-    let target_id = find_tag(tags, "e")?.get(1).filter(|s| !s.is_empty())?.clone();
+    let target_id = find_tag(tags, "e")?
+        .get(1)
+        .filter(|s| !s.is_empty())?
+        .clone();
     let op = PinOp::from_wire(find_tag(tags, "op")?.get(1)?)?;
     Some(PinRef { target_id, op })
 }
@@ -262,13 +308,22 @@ pub fn parse_mentions(tags: &[Vec<String>], content: &str) -> Vec<String> {
         return Vec::new();
     }
     let mut answered = HashSet::new();
-    if let Some(p) = find_tag(tags, "P").and_then(|t| t.get(1)).filter(|s| !s.is_empty()) {
+    if let Some(p) = find_tag(tags, "P")
+        .and_then(|t| t.get(1))
+        .filter(|s| !s.is_empty())
+    {
         answered.insert(p.as_str());
     }
-    if let Some(p) = find_tag(tags, "E").and_then(|t| t.get(3)).filter(|s| !s.is_empty()) {
+    if let Some(p) = find_tag(tags, "E")
+        .and_then(|t| t.get(3))
+        .filter(|s| !s.is_empty())
+    {
         answered.insert(p.as_str());
     }
-    if let Some(p) = find_tag(tags, "e").and_then(|t| t.get(3)).filter(|s| !s.is_empty()) {
+    if let Some(p) = find_tag(tags, "e")
+        .and_then(|t| t.get(3))
+        .filter(|s| !s.is_empty())
+    {
         answered.insert(p.as_str());
     }
     let named: HashSet<String> = if answered.is_empty() {

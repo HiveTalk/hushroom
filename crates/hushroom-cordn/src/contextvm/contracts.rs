@@ -1,7 +1,7 @@
 //! JSON-RPC 2.0 envelopes and Cordn coordinator typed tool contracts (`CordnContracts.kt`).
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub mod tools {
     pub const KP_PUBLISH: &str = "kp_publish";
@@ -17,7 +17,12 @@ pub mod tools {
     pub const MSG_SUB_MANY: &str = "msg_sub_many";
 }
 
-pub fn jsonrpc_tools_call(id: &str, tool: &str, arguments: Value, progress_token: Option<&str>) -> String {
+pub fn jsonrpc_tools_call(
+    id: &str,
+    tool: &str,
+    arguments: Value,
+    progress_token: Option<&str>,
+) -> String {
     let params = match progress_token {
         Some(tok) => json!({
             "name": tool,

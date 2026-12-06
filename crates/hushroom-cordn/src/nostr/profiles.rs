@@ -1,7 +1,7 @@
 //! Nostr kind-0 profiles & NIP-65 kind-10002 relay list parsing and caching.
 
 use crate::nostr::event::{Filter, NostrEvent};
-use crate::nostr::relay::{normalize_relay_url, now_unix_millis, query_relays, RelayPool};
+use crate::nostr::relay::{RelayPool, normalize_relay_url, now_unix_millis, query_relays};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -90,7 +90,12 @@ pub struct RelayListRow {
     pub fetched_at: i64,
 }
 
-pub fn parse_profile(pubkey: &str, content: &str, fetched_at: i64, created_at: Option<i64>) -> ProfileRow {
+pub fn parse_profile(
+    pubkey: &str,
+    content: &str,
+    fetched_at: i64,
+    created_at: Option<i64>,
+) -> ProfileRow {
     let pk = pubkey.to_ascii_lowercase();
     if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(content) {
         let s = |k: &str| {
@@ -354,7 +359,12 @@ pub async fn fetch_coordinator_relays(
     )
     .await;
     let ev = res.newest_by_author().remove(&pk)?;
-    Some(parse_relay_list(&pk, &ev.tags, ev.created_at, now_unix_millis()))
+    Some(parse_relay_list(
+        &pk,
+        &ev.tags,
+        ev.created_at,
+        now_unix_millis(),
+    ))
 }
 
 /// Performs a NIP-50 profile search (`{"kinds":[0],"search":...}`) across configured search relays.
@@ -387,4 +397,3 @@ pub async fn search_profiles_nip50(
         .map(|(pk, ev)| parse_profile(&pk, &ev.content, now, Some(ev.created_at)))
         .collect()
 }
-
