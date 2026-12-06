@@ -346,6 +346,27 @@ impl AccountRuntime {
         .map_err(|e| RuntimeError::Blossom(format!("media decrypt task failed: {e}")))?
     }
 
+    /// A picture or video that an event a message refers to shows, from the
+    /// web in the open: see [`crate::linked_media`]. Nothing of it is kept
+    /// on disk.
+    pub async fn download_linked_media(
+        &self,
+        media: &MediaReference,
+    ) -> Result<Vec<u8>, RuntimeError> {
+        if !matches!(self.transport_override, TransportOverride::RealRelays) {
+            return Err(RuntimeError::Invalid("there is no network here".into()));
+        }
+        let most = if media.is_video() {
+            crate::linked_media::VIDEO_MOST
+        } else {
+            crate::linked_media::PICTURE_MOST
+        };
+        self.linked_media
+            .fetch(&media.url, most)
+            .await
+            .map_err(RuntimeError::Invalid)
+    }
+
     pub async fn send_envelope(
         &self,
         gid: &str,

@@ -817,7 +817,7 @@ impl Cordn {
         let rt = self.runtime.clone();
         let done_tx = self.done_tx.clone();
         self.tasks.spawn(async move {
-            let result = match rt.download_media(&mref, &media_key).await {
+            let result = match media_key.fetch(&rt, &mref).await {
                 Ok(bytes) => std::fs::write(&path, &bytes)
                     .map_err(|_| "Could not write the file to disk."),
                 Err(_) => Err("Could not download and decrypt this attachment."),
@@ -843,7 +843,7 @@ impl Cordn {
         let rt = self.runtime.clone();
         let done_tx = self.done_tx.clone();
         self.tasks.spawn(async move {
-            let bytes = match rt.download_media(&mref, &media_key).await {
+            let bytes = match media_key.fetch(&rt, &mref).await {
                 Ok(bytes) => Ok(bytes),
                 Err(_) => Err("Could not download and decrypt this image."),
             };
@@ -871,7 +871,7 @@ impl Cordn {
         let rt = self.runtime.clone();
         let done_tx = self.done_tx.clone();
         self.tasks.spawn(async move {
-            let picture = match rt.download_media(&mref, &media_key).await {
+            let picture = match media_key.fetch(&rt, &mref).await {
                 Ok(bytes) => tokio::task::spawn_blocking(move || decode_view(&bytes))
                     .await
                     .ok()

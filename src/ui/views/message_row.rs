@@ -32,7 +32,7 @@ use crate::ui::{
     store::{EmojiTarget, HushroomStore},
     theme::{ClientStyle, HushroomPalette},
     views::{
-        chat_markdown::render_chat_message_content,
+        chat_markdown::{render_chat_message_content, render_embed_cards},
         common::{attach_tooltip, copy_with_toast, icon_btn, render_avatar, save_file_async},
         composer::{ComposerEscape, ComposerNewline, ComposerSubmit, ensure_composer_keybindings},
     },
@@ -369,7 +369,6 @@ pub fn render_message_row(
             ix,
             &msg.item,
             &msg.body,
-            &msg.embeds,
             &msg.inline_emojis,
             &revealed_spoilers,
             msg.edited,
@@ -728,6 +727,26 @@ pub fn render_message_row(
                 .into_any_element()
         })
         .collect();
+    // The pictures and videos of the events a message refers to go in those
+    // events' cards; the rest are the message's own files.
+    let mut embed_media: Vec<(usize, gpui::AnyElement)> = Vec::new();
+    let attachments_el: Vec<gpui::AnyElement> = msg
+        .attachments
+        .iter()
+        .zip(attachments_el)
+        .filter_map(|(att, drawn)| match att.placement {
+            chat::Placement::Embed(card) => {
+                embed_media.push((card, drawn));
+                None
+            }
+            _ => Some(drawn),
+        })
+        .collect();
+    let embed_cards = if is_editing || msg.deleted || hide_raw_wire_body {
+        Vec::new()
+    } else {
+        render_embed_cards(ix, &msg.embeds, embed_media, &p)
+    };
 
     // Voice message waveform (Anthos VoiceWaveform)
     let voice_el: Option<gpui::AnyElement> = msg.voice.as_ref().map(|vm| {
@@ -1602,6 +1621,7 @@ pub fn render_message_row(
         let mut chess_el = chess_el;
         bubble = bubble
             .child(body_el)
+            .children(embed_cards)
             .children(attachments_el)
             .children(voice_el)
             .children(poll_el)
@@ -1682,6 +1702,7 @@ pub fn render_message_row(
                             .flex_col()
                             .children(author_header)
                             .child(body_el)
+                            .children(embed_cards)
                             .children(attachments_el)
                             .children(voice_el)
                             .children(poll_el)

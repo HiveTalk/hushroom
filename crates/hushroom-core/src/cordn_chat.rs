@@ -60,6 +60,28 @@ use crate::{
     network::{Network, CORDN_PREFIX},
 };
 
+/// How an attachment's bytes are had.
+pub(crate) enum MediaKey {
+    /// From a media server, sealed under this key.
+    Sealed(Vec<u8>),
+    /// From the web in the open: a picture or video that an event the
+    /// message refers to shows.
+    Linked,
+}
+
+impl MediaKey {
+    async fn fetch(
+        &self,
+        runtime: &AccountRuntime,
+        media: &MediaReference,
+    ) -> Result<Vec<u8>, hushroom_cordn::runtime::RuntimeError> {
+        match self {
+            Self::Sealed(key) => runtime.download_media(media, key).await,
+            Self::Linked => runtime.download_linked_media(media).await,
+        }
+    }
+}
+
 mod account_commands;
 mod commands;
 mod expressions;
@@ -672,6 +694,10 @@ pub(crate) struct Cordn {
     open_room: Option<String>,
     group_links: HashMap<String, String>,
     previews: HashMap<String, Option<Arc<Picture>>>,
+    /// The pictures and videos shown with a message's reference cards, by
+    /// the message's event id: its attachments after its own files, in
+    /// order, as the timeline last built them.
+    linked_media: HashMap<String, Vec<MediaReference>>,
     preview_inflight: HashSet<String>,
     avatar_inflight: HashSet<String>,
     profile_inflight: HashSet<String>,
@@ -760,6 +786,7 @@ impl Cordn {
             sending: HashMap::new(),
             group_links: HashMap::new(),
             previews: HashMap::new(),
+            linked_media: HashMap::new(),
             preview_inflight: HashSet::new(),
             avatar_inflight: HashSet::new(),
             profile_inflight: HashSet::new(),

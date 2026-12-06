@@ -98,7 +98,7 @@ impl CordnVideo {
         height: u32,
         runtime: Arc<AccountRuntime>,
         mref: MediaReference,
-        media_key: Vec<u8>,
+        media_key: MediaKey,
         speakers: Option<String>,
     ) -> Self {
         let (controls, control_rx) = std::sync::mpsc::channel();
@@ -108,7 +108,7 @@ impl CordnVideo {
         let worker_stop = stop.clone();
         let worker_controls = controls.clone();
         let task = tokio::spawn(async move {
-            let bytes = match runtime.download_media(&mref, &media_key).await {
+            let bytes = match media_key.fetch(&runtime, &mref).await {
                 Ok(bytes) => bytes,
                 Err(error) => {
                     let _ = notes_tx.send(VideoNote::Ended(Some(format!(

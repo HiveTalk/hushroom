@@ -139,6 +139,7 @@ pub struct AccountRuntime {
     ephemeral: Arc<NostrKeys>,
     relays: Arc<RelayPool>,
     blossom: BlossomClient,
+    linked_media: crate::linked_media::LinkedMediaClient,
     transport_override: TransportOverride,
     sessions: AsyncMutex<HashMap<String, CordnCoordinatorApi>>,
     group_locks: AsyncMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
@@ -319,6 +320,8 @@ impl AccountRuntime {
         let relays = Arc::new(RelayPool::with_signer(Some(signer.clone())));
         let blossom =
             BlossomClient::new().map_err(|e| RuntimeError::Blossom(e.to_string()))?;
+        let linked_media = crate::linked_media::LinkedMediaClient::new()
+            .map_err(RuntimeError::Blossom)?;
         let (events_tx, _) = broadcast::channel(256);
         Ok(Arc::new(Self {
             store: Arc::new(StdMutex::new(store)),
@@ -326,6 +329,7 @@ impl AccountRuntime {
             ephemeral,
             relays,
             blossom,
+            linked_media,
             transport_override,
             sessions: AsyncMutex::new(HashMap::new()),
             group_locks: AsyncMutex::new(HashMap::new()),

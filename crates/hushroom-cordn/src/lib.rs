@@ -10,6 +10,7 @@ pub mod contextvm;
 pub mod device_key;
 pub mod group_ref;
 pub mod instance;
+pub mod linked_media;
 pub mod links;
 pub mod md;
 pub mod mls;

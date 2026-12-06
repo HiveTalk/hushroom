@@ -209,6 +209,17 @@ reference names only when those do not have it: at most three of them, over
 TLS, and not by number or by a name inside the local network. Four are looked
 up at a time, and one that was not found is left for five minutes.
 
+A note's pictures and videos show in its card: the web addresses in its text
+that end as a picture or video, and the ones its `imeta` tags name, four at
+most, and only for a kind whose content is shown. They become attachments of
+the message after its own files, placed in the card (`Placement::Embed`), so
+the viewer, saving and the video player work on them as on any attachment;
+`MediaKey` in `cordn_chat.rs` says whether an attachment is unsealed with a
+key or fetched in the open. `linked_media.rs` in `hushroom-cordn` does the
+fetching: `https` at a public host only, the same of every redirect, no
+cookie or name sent, a picture up to 20 MB and a video up to 100 MB, and
+nothing kept on disk.
+
 The layers depend downwards only: `nostr/` knows nothing of the layers above
 it, and neither the store nor the protocol modules name a server. Cordn
 defines no servers of its own; a deployment supplies them, and

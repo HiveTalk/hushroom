@@ -148,15 +148,22 @@ How the key is kept is in [architecture](architecture.md). Left open on
 
 ## What a message makes Hushroom fetch, and the image viewer
 
-How references are fetched is in [architecture](architecture.md). Left open
-on 2026-12-05:
+How references and their media are fetched is in
+[architecture](architecture.md). Left open on 2026-12-05:
 
-- **Not looked at by eye.** The image viewer's dragging, scrolling, pinching
-  and double click (`src/ui/image_view.rs`), the reference cards and the short
-  links in the text were built and tested as state and as text, and nobody
-  has watched them on screen: preview mode loads no pictures and has no
-  relays. The lookup itself was run once against the public relays, where a
-  note and an article came back by id and by address in under half a second.
+- **Seen working, and not.** On macOS the person whose app this is has
+  dragged a zoomed picture in the viewer and seen notes and articles show as
+  cards (2026-12-05). Nobody has yet looked at a card's pictures and videos,
+  at the short links in the text, or at any of it on Windows or Linux. The
+  fetching was run by hand against the public relays and one media host: a
+  note with a 40 MB video came back, video and all, in about six seconds.
+- **A linked video is held whole in memory before it plays,** as a sealed
+  one is, and fetched again each time it is played. Past 100 MB it is
+  refused and the card's link is the way to it. Playing while it downloads
+  needs the player to read from a growing file.
+- **A public name can resolve to an address inside the network.** The check
+  on a picture's or relay's address reads the name, not what it resolves to.
+  Closing that needs a resolver that refuses private addresses.
 - **The signing pool answers any relay that asks who is there.**
   `run_peer_loop` in `nostr/relay.rs` signs a kind 22242 for every `AUTH`
   challenge. References and profile lookups no longer go through that pool,
@@ -177,8 +184,8 @@ on 2026-12-05:
 - **Elsewhere a reference still shows whole:** in a reply's quote, a
   notification and the conversation list. A person mentioned inside a
   referred-to note is named only if their profile is already known.
-- **Only cards, no pictures.** An article's `image` tag and the pictures a
-  note links to are not shown on the card.
+- **Audio and other files a note links to are not shown,** only pictures and
+  videos, and a picture shows its first frame if it moves.
 
 ## Ideas raised and not started
 

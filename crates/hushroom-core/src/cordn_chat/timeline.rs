@@ -67,6 +67,7 @@ impl Cordn {
 
         let mut timeline = Vec::new();
         let mut pending_previews: Vec<(String, MediaReference, Vec<u8>)> = Vec::new();
+        let mut pending_linked: Vec<(String, MediaReference)> = Vec::new();
 
         for m in &stored {
             if m.kind == KIND_CALL {
@@ -389,6 +390,7 @@ impl Cordn {
                     matches!(&mm.target, MentionTarget::User(pk) if pk.eq_ignore_ascii_case(&own_pk))
                 });
             let mut embeds = Vec::new();
+            let mut linked: Vec<MediaReference> = Vec::new();
             if !has_poll && !has_chess {
                 // Notes, articles and other events the message refers to.
                 // A repository, issue or patch has a card of its own.
@@ -405,9 +407,60 @@ impl Cordn {
                     if let Some(found) =
                         self.runtime.referenced_or_fetch(&gid, &reference.target)
                     {
+                        // Its pictures and videos are the message's
+                        // attachments after its own files, placed in the card.
+                        for shown in reference_cards::media(&found) {
+                            let media = MediaReference {
+                                url: shown.url.clone(),
+                                mime: shown.mime.clone(),
+                                filename: shown.name(),
+                                plaintext_hash_hex: String::new(),
+                                nonce_hex: String::new(),
+                                version: String::new(),
+                                dim: None,
+                                blurhash: None,
+                                thumbhash: None,
+                                alt: shown.alt.clone(),
+                                duration_ms: None,
+                                waveform: None,
+                            };
+                            let cache_key = format!("linked:{}", shown.url);
+                            let looked = self.previews.get(&cache_key).cloned();
+                            if looked.is_none()
+                                && !shown.is_video()
+                                && !self.preview_inflight.contains(&cache_key)
+                            {
+                                pending_linked.push((cache_key, media.clone()));
+                            }
+                            let preview = looked.clone().flatten();
+                            attachments.push(Attachment {
+                                name: shown.name(),
+                                size: None,
+                                image: !shown.is_video(),
+                                // Where the event does not say, the picture
+                                // itself does once it is here.
+                                dimensions: shown.dimensions.or_else(|| {
+                                    preview.as_ref().map(|p| (p.width, p.height))
+                                }),
+                                preview,
+                                preview_failed: matches!(looked, Some(None)),
+                                placement: Placement::Embed(embeds.len()),
+                                spoiler: false,
+                                video: shown.is_video(),
+                                gif: None,
+                                url: Some(shown.url.as_str().into()),
+                                description: shown.alt.clone(),
+                            });
+                            linked.push(media);
+                        }
                         embeds.push(reference_cards::card(&reference, &found, &profiles));
                     }
                 }
+            }
+            if linked.is_empty() {
+                self.linked_media.remove(&m.event_id);
+            } else {
+                self.linked_media.insert(m.event_id.clone(), linked);
             }
             let formatted = crate::application::compose::has_markdown(&body)
                 || !inline_emojis.is_empty();
@@ -465,6 +518,30 @@ impl Cordn {
             });
         }
 
+        for (cache_key, media) in pending_linked {
+            if !self.preview_inflight.insert(cache_key.clone()) {
+                continue;
+            }
+            let rt = self.runtime.clone();
+            let done_tx = self.done_tx.clone();
+            let room = room.to_owned();
+            self.tasks.spawn(async move {
+                let picture = match rt.download_linked_media(&media).await {
+                    Ok(bytes) => tokio::task::spawn_blocking(move || decode_preview(&bytes))
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(Arc::new),
+                    Err(_) => None,
+                };
+                let _ = done_tx.send(Done::PreviewReady {
+                    room,
+                    cache_key,
+                    picture,
+                });
+            });
+        }
+
         for (cache_key, mref, mk) in pending_previews {
             if !self.preview_inflight.insert(cache_key.clone()) {
                 continue;
@@ -504,12 +581,18 @@ impl Cordn {
         room: &str,
         item: &str,
         index: usize,
-    ) -> Option<(String, MediaReference, Option<Vec<u8>>)> {
+    ) -> Option<(String, MediaReference, Option<MediaKey>)> {
         let gid = parse_room(room)?.to_owned();
         let eid = parse_item(item)?;
         let stored = self.runtime.store_messages(&gid).ok()?;
         let msg = stored.into_iter().find(|m| m.event_id == eid)?;
         let imetas: Vec<MediaReference> = msg.tags.iter().filter_map(|t| Imeta::parse(t)).collect();
+        // Past the message's own files are the pictures and videos of the
+        // events it refers to.
+        if let Some(past) = index.checked_sub(imetas.len()) {
+            let media = self.linked_media.get(eid)?.get(past)?.clone();
+            return Some((gid, media, Some(MediaKey::Linked)));
+        }
         let mut im = imetas.get(index)?.clone();
         if !im.url.starts_with("http://")
             && !im.url.starts_with("https://")
@@ -524,7 +607,7 @@ impl Cordn {
                 .and_then(|cg| cg.exporter_encrypted_media().ok())
                 .map(|k| k.to_vec())
         });
-        Some((gid, im, mk))
+        Some((gid, im, mk.map(MediaKey::Sealed)))
     }
 
     pub(super) fn list_reactors(&self, room: &str, item: &str, key: &str) -> Vec<crate::chat::Reactor> {

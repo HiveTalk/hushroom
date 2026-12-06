@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use hushroom_cordn::{
-    nostr::references::{self, Reference, Referenced},
+    nostr::references::{self, LinkedMedia, Reference, Referenced},
     store::ProfileRecord,
 };
 
@@ -19,6 +19,8 @@ use crate::chat::Embed;
 
 /// The most cards one message shows for what it refers to.
 pub(super) const CARDS_A_MESSAGE: usize = 4;
+/// The most pictures and videos one card shows.
+const MEDIA_A_CARD: usize = 4;
 const CARD_CHARS: usize = 420;
 const CARD_LINES: usize = 8;
 const TITLE_CHARS: usize = 140;
@@ -69,7 +71,19 @@ fn is_long(kind: u32) -> bool {
     matches!(kind, 30023 | 30024 | 30402 | 30403 | 30818)
 }
 
-/// The card for `found`, which `reference` referred to.
+/// The pictures and videos `found`'s card shows: the first few an event that
+/// holds prose shows. What an event of another kind points at is not
+/// fetched, as its content is not shown.
+pub(super) fn media(found: &Referenced) -> &[LinkedMedia] {
+    if says_prose(u32::from(found.kind)) {
+        &found.media[..found.media.len().min(MEDIA_A_CARD)]
+    } else {
+        &[]
+    }
+}
+
+/// The card for `found`, which `reference` referred to. The addresses of
+/// the pictures and videos shown with it are left out of its text.
 pub(super) fn card(
     reference: &Reference,
     found: &Referenced,
@@ -95,6 +109,9 @@ pub(super) fn card(
     } else {
         summary.to_owned()
     };
+    let said = media(found)
+        .iter()
+        .fold(said, |said, shown| said.replace(&shown.url, ""));
     Embed {
         provider: kind_name(kind),
         author: display_author(&found.author_pubkey, profiles),
@@ -202,7 +219,45 @@ mod tests {
             title: None,
             summary: None,
             alt: None,
+            media: Vec::new(),
         }
+    }
+
+    fn picture(url: &str) -> LinkedMedia {
+        LinkedMedia {
+            url: url.into(),
+            mime: "image/png".into(),
+            dimensions: None,
+            alt: None,
+        }
+    }
+
+    #[test]
+    fn pictures_shown_with_a_card_are_not_also_spelt_out_in_it() {
+        let urls: Vec<String> = (1..=6)
+            .map(|n| format!("https://pics.example/{n}.png"))
+            .collect();
+        let mut note = found(
+            1,
+            &format!("before\n{}\n{}\nafter {}", urls[0], urls[1], urls[5]),
+        );
+        note.media = urls.iter().map(|url| picture(url)).collect();
+        let shown: Vec<&str> = media(&note).iter().map(|one| one.url.as_str()).collect();
+        assert_eq!(
+            shown,
+            urls[..MEDIA_A_CARD]
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        );
+        // The sixth is not shown as a picture, so its address stays.
+        let card = card(&reference(), &note, &nobody());
+        assert_eq!(card.description, format!("before\n\nafter {}", urls[5]));
+
+        // An event whose content is not shown has nothing fetched for it.
+        let mut wrapped = found(1059, "");
+        wrapped.media = vec![picture(&urls[0])];
+        assert!(media(&wrapped).is_empty());
     }
 
     #[test]

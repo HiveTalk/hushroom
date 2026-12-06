@@ -25,6 +25,8 @@ pub const NAMED_RELAYS_ASKED: usize = 3;
 /// The most a kept event's text may be. An article can run to megabytes; a
 /// card shows a few lines.
 pub const KEPT_TEXT: usize = 4_000;
+/// The most pictures and videos kept of one event.
+pub const KEPT_MEDIA: usize = 8;
 const KEPT_TAG: usize = 400;
 
 const BECH32_DATA_CHARS: &str = "023456789acdefghjklmnpqrstuvwxyz";
@@ -192,6 +194,132 @@ pub struct Referenced {
     /// Its `alt` tag: what an event of a kind a reader may not know is, in
     /// words.
     pub alt: Option<String>,
+    /// The pictures and videos it shows, in the order it shows them.
+    pub media: Vec<LinkedMedia>,
+}
+
+/// A picture or video an event shows: a file on the web, in the open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkedMedia {
+    /// An `https` address at a public host.
+    pub url: String,
+    /// `image/…` or `video/…`.
+    pub mime: String,
+    pub dimensions: Option<(u32, u32)>,
+    pub alt: Option<String>,
+}
+
+impl LinkedMedia {
+    pub fn is_video(&self) -> bool {
+        self.mime.starts_with("video/")
+    }
+
+    /// The file's name, as the address ends.
+    pub fn name(&self) -> String {
+        let path = self.url.split(['?', '#']).next().unwrap_or("");
+        match path.rsplit('/').next() {
+            Some(name) if !name.is_empty() && !name.contains(':') => cut(name, 120),
+            _ if self.is_video() => "video".to_owned(),
+            _ => "image".to_owned(),
+        }
+    }
+}
+
+/// What kind of file an address ends as, by the kinds shown here.
+fn mime_of(address: &str) -> Option<&'static str> {
+    let path = address.split(['?', '#']).next().unwrap_or("");
+    let (_, ending) = path.rsplit_once('.')?;
+    Some(match ending.to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        _ => return None,
+    })
+}
+
+/// The pictures and videos `event` shows: the addresses in its text that are
+/// one, then the ones only its `imeta` tags name, then an article's `image`.
+/// An `imeta` tag says of an address what kind of file it is and how large it
+/// shows; without one the address's ending says.
+fn media_of(event: &NostrEvent) -> Vec<LinkedMedia> {
+    let mut described: Vec<LinkedMedia> = Vec::new();
+    for tag in event
+        .tags
+        .iter()
+        .filter(|tag| tag.first().is_some_and(|name| name == "imeta"))
+    {
+        let field = |name: &str| {
+            tag[1..]
+                .iter()
+                .find_map(|entry| entry.strip_prefix(name)?.strip_prefix(' '))
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        };
+        let Some(url) = field("url") else {
+            continue;
+        };
+        let mime = field("m")
+            .map(str::to_ascii_lowercase)
+            .or_else(|| mime_of(url).map(str::to_owned))
+            .unwrap_or_default();
+        let dimensions = field("dim").and_then(|dim| {
+            let (width, height) = dim.split_once('x')?;
+            Some((width.parse().ok()?, height.parse().ok()?))
+        });
+        described.push(LinkedMedia {
+            url: url.to_owned(),
+            mime,
+            dimensions: dimensions.filter(|(width, height)| *width > 0 && *height > 0),
+            alt: field("alt").map(|alt| cut(alt, KEPT_TAG)),
+        });
+    }
+
+    let in_text = event.content.split_whitespace().map(|word| {
+        word.trim_start_matches(['(', '<', '['])
+            .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '>', ']', '"', '\''])
+    });
+    let mut media: Vec<LinkedMedia> = Vec::new();
+    let mut take = |one: LinkedMedia| {
+        let shown = one.mime.starts_with("image/") || one.mime.starts_with("video/");
+        if shown
+            && media.len() < KEPT_MEDIA
+            && one.url.len() <= 2_000
+            && public_https(&one.url)
+            && !media.iter().any(|had| had.url == one.url)
+        {
+            media.push(one);
+        }
+    };
+    for address in in_text {
+        if let Some(one) = described.iter().find(|one| one.url == address) {
+            take(one.clone());
+        } else if let Some(mime) = mime_of(address) {
+            take(LinkedMedia {
+                url: address.to_owned(),
+                mime: mime.to_owned(),
+                dimensions: None,
+                alt: None,
+            });
+        }
+    }
+    for one in &described {
+        take(one.clone());
+    }
+    if let Some(cover) = event.first_tag_value("image").map(str::trim)
+        && let Some(mime) = mime_of(cover)
+    {
+        take(LinkedMedia {
+            url: cover.to_owned(),
+            mime: mime.to_owned(),
+            dimensions: None,
+            alt: None,
+        });
+    }
+    media
 }
 
 impl Referenced {
@@ -213,6 +341,7 @@ impl Referenced {
             title: tag(&["title", "name", "subject"]),
             summary: tag(&["summary", "description"]),
             alt: tag(&["alt"]),
+            media: media_of(event),
         }
     }
 }
@@ -228,9 +357,22 @@ fn cut(text: &str, chars: usize) -> String {
 /// and by a name out on the internet. A message must not be able to point
 /// this computer at itself or at the network it is on.
 fn public(relay: &str) -> bool {
-    let Some(rest) = relay.strip_prefix("wss://") else {
-        return false;
-    };
+    relay
+        .strip_prefix("wss://")
+        .is_some_and(names_a_public_host)
+}
+
+/// The same of a web address: `https` and a name out on the internet.
+pub fn public_https(address: &str) -> bool {
+    address
+        .get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+        && names_a_public_host(&address[8..])
+}
+
+/// Whether what follows an address's scheme begins with a host that is a
+/// name, with a top-level domain, and not one kept for inside a network.
+fn names_a_public_host(rest: &str) -> bool {
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.contains('@') || authority.starts_with('[') {
         return false;
@@ -668,6 +810,101 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(count(&lone.told_who), 1);
+    }
+
+    #[test]
+    fn an_events_pictures_and_videos_are_the_public_ones_it_shows_in_its_order() {
+        let event = |kind: u16, tags: Vec<Vec<&str>>, content: &str| NostrEvent {
+            id: "aa".repeat(32),
+            pubkey: "bb".repeat(32),
+            created_at: 1_700_000_000,
+            kind,
+            tags: tags
+                .into_iter()
+                .map(|tag| tag.into_iter().map(str::to_owned).collect())
+                .collect(),
+            content: content.into(),
+            sig: String::new(),
+            raw_json: None,
+        };
+        let note = event(
+            1,
+            vec![
+                vec![
+                    "imeta",
+                    "url https://media.example/abc123",
+                    "m video/mp4",
+                    "dim 1280x720",
+                    "alt A talk",
+                ],
+                vec![
+                    "imeta",
+                    "url https://media.example/only-tagged.PNG",
+                    "dim 0x10",
+                ],
+                vec!["imeta", "m image/png"],
+                vec![
+                    "imeta",
+                    "url https://media.example/notes.pdf",
+                    "m application/pdf",
+                ],
+            ],
+            "look (https://pics.example/a.JPG?size=big), then https://media.example/abc123 \
+             and https://pics.example/a.JPG?size=big again. Not these: \
+             http://plain.example/b.png https://127.0.0.1/c.png https://nas.lan/d.png \
+             https://site.example/page.html https://site.example/",
+        );
+        let media = Referenced::of(&note).media;
+        let seen: Vec<(&str, &str, Option<(u32, u32)>)> = media
+            .iter()
+            .map(|one| (one.url.as_str(), one.mime.as_str(), one.dimensions))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("https://pics.example/a.JPG?size=big", "image/jpeg", None),
+                // No ending says what this is; its tag does.
+                (
+                    "https://media.example/abc123",
+                    "video/mp4",
+                    Some((1280, 720))
+                ),
+                // Not in the text: after the ones that are.
+                ("https://media.example/only-tagged.PNG", "image/png", None),
+            ]
+        );
+        assert_eq!(media[1].alt.as_deref(), Some("A talk"));
+        assert!(media[1].is_video() && !media[0].is_video());
+        assert_eq!(
+            media.iter().map(LinkedMedia::name).collect::<Vec<_>>(),
+            ["a.JPG", "abc123", "only-tagged.PNG"]
+        );
+
+        // An article's cover comes last, and no more than a few are kept.
+        let article = event(
+            30023,
+            vec![vec!["image", "https://pics.example/cover.webp"]],
+            "https://pics.example/in-text.gif",
+        );
+        let urls = |event: &NostrEvent| -> Vec<String> {
+            Referenced::of(event)
+                .media
+                .into_iter()
+                .map(|one| one.url)
+                .collect()
+        };
+        assert_eq!(
+            urls(&article),
+            [
+                "https://pics.example/in-text.gif",
+                "https://pics.example/cover.webp"
+            ]
+        );
+        let many: String = (0..20)
+            .map(|n| format!("https://pics.example/{n}.png "))
+            .collect();
+        assert_eq!(urls(&event(1, vec![], &many)).len(), KEPT_MEDIA);
+        assert!(urls(&event(1, vec![], "no pictures here")).is_empty());
     }
 
     #[test]

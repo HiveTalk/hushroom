@@ -471,15 +471,14 @@ fn extract_links_cached(
 
 /// Renders a full chat message body including multi-line Markdown, clickable `||spoilers||`,
 /// inline `:custom_emojis:`, shrunk inline GIFs, stickers, syntax-highlighted `CodeBlock`s,
-/// unified diffs (`+added -removed`), Git Commit / NIP-34 / Forge cards, Cordn invite cards,
-/// and Nostr note embeds.
+/// unified diffs (`+added -removed`), Git Commit / NIP-34 / Forge cards and Cordn invite cards.
+/// The cards for Nostr events it refers to are [`render_embed_cards`], drawn after it.
 #[allow(clippy::too_many_arguments)]
 pub fn render_chat_message_content(
     store: &Entity<HushroomStore>,
     ix: usize,
     item_id: &str,
     body: &str,
-    embeds: &[Embed],
     inline_emojis: &HashMap<String, Arc<Picture>>,
     revealed_spoilers: &HashSet<(String, usize)>,
     edited: bool,
@@ -629,11 +628,6 @@ pub fn render_chat_message_content(
                 children.push(render_git_card(store, ix, gix, raw_link, git_ref, p));
             }
         }
-    }
-
-    // Nostr Note / External Embed Cards
-    for (eix, emb) in embeds.iter().enumerate() {
-        children.push(render_embed_card(ix, eix, emb, p));
     }
 
     // Cordn Invite Card (`cordn1...`, `https://staircase.chat/...`, `https://cordn.net/...`)
@@ -1668,10 +1662,34 @@ fn render_git_list_card(
         .into_any_element()
 }
 
+/// A message's cards for the Nostr events it refers to. `media` holds the
+/// pictures and videos placed in a card, each with its card's index, already
+/// drawn as the message's attachments are.
+pub fn render_embed_cards(
+    msg_ix: usize,
+    embeds: &[Embed],
+    media: Vec<(usize, AnyElement)>,
+    p: &HushroomPalette,
+) -> Vec<AnyElement> {
+    let mut by_card: Vec<Vec<AnyElement>> = embeds.iter().map(|_| Vec::new()).collect();
+    for (card, shown) in media {
+        if let Some(of_card) = by_card.get_mut(card) {
+            of_card.push(shown);
+        }
+    }
+    embeds
+        .iter()
+        .zip(by_card)
+        .enumerate()
+        .map(|(emb_ix, (emb, media))| render_embed_card(msg_ix, emb_ix, emb, media, p))
+        .collect()
+}
+
 fn render_embed_card(
     msg_ix: usize,
     emb_ix: usize,
     emb: &Embed,
+    media: Vec<AnyElement>,
     p: &HushroomPalette,
 ) -> AnyElement {
     let header_label = if !emb.provider.is_empty() && !emb.author.is_empty() {
@@ -1756,6 +1774,7 @@ fn render_embed_card(
                     .child(emb.description.clone()),
             )
         })
+        .children(media)
         .into_any_element()
 }
 
