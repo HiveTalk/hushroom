@@ -280,11 +280,18 @@ impl Application {
         {
             return vec![];
         }
-        self.state.viewer = Some(Viewer {
-            item,
-            index,
-            pictures: HashMap::new(),
-        });
+        match &mut self.state.viewer {
+            // Stepping to another image of the message keeps the ones that
+            // have loaded.
+            Some(viewer) if viewer.item == item => viewer.index = index,
+            viewer => {
+                *viewer = Some(Viewer {
+                    item,
+                    index,
+                    pictures: HashMap::new(),
+                });
+            }
+        }
         self.load_image()
     }
 

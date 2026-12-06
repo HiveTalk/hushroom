@@ -22,6 +22,7 @@ use hushroom_core::{
 };
 
 use crate::ui::{
+    image_view,
     store::{JoinTab, SwitcherFilter, HushroomStore, lookup_room_invite_link},
     theme::HushroomPalette,
     views::{
@@ -1317,6 +1318,14 @@ pub fn render_dialogs(
         let msg = s.app.state.message(&v.item).cloned();
         (v.clone(), msg)
     });
+    let (image_zoom, image_pan) = s
+        .app
+        .state
+        .viewer
+        .as_ref()
+        .map(|v| s.image_view.shown(&v.item, v.index))
+        .unwrap_or((100.0, gpui::Point::default()));
+    let image_area = s.image_area.clone();
     let confirm_delete_open = s.app.state.confirm_delete.is_some();
     let confirm_end_poll_open = s.app.state.confirm_end_poll.is_some();
     let leave_snap = s.app.state.leave.clone();
@@ -1613,6 +1622,8 @@ pub fn render_dialogs(
     // 7. Image Viewer Lightbox
     if let Some((viewer, Some(msg))) = viewer_snap {
         let mut slides: Vec<LightboxSlide> = Vec::new();
+        // Each slide's attachment, and its picture's size once it has come.
+        let mut shown: Vec<(usize, Option<gpui::Size<u32>>)> = Vec::new();
         let mut active_idx = 0usize;
         for (ix, att) in msg.attachments.iter().enumerate() {
             if !att.image {
@@ -1621,29 +1632,28 @@ pub fn render_dialogs(
             if ix == viewer.index {
                 active_idx = slides.len();
             }
-            let img_opt = viewer
-                .pictures
-                .get(&ix)
-                .and_then(|res| res.as_ref())
-                .and_then(|res| res.as_ref().ok())
-                .and_then(|pic| store.clone().update(cx, |st, _| st.images.get_picture(pic)));
-            let slide = LightboxSlide::new(att.name.clone()).custom_preview(move |zoom, _| {
-                match img_opt.clone() {
-                    Some(ri) => {
-                        let w = 640.0 * (zoom as f32 / 100.0);
-                        let h = 420.0 * (zoom as f32 / 100.0);
-                        div()
-                            .w(px(w))
-                            .h(px(h))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(img(ri).size_full().object_fit(gpui::ObjectFit::Contain))
-                            .into_any_element()
-                    }
+            let loaded = viewer.pictures.get(&ix).and_then(|res| res.as_ref());
+            let failed = loaded.and_then(|res| res.as_ref().err().copied());
+            let staged = loaded.and_then(|res| res.as_ref().ok()).and_then(|pic| {
+                let image = store.clone().update(cx, |st, _| st.images.get_picture(pic))?;
+                Some(image_view::Staged {
+                    item: viewer.item.clone(),
+                    index: ix,
+                    image,
+                    picture: gpui::size(pic.width, pic.height),
+                    zoom: image_zoom,
+                    pan: image_pan,
+                    area: image_area.clone(),
+                })
+            });
+            shown.push((ix, staged.as_ref().map(|staged| staged.picture)));
+            let st_stage = store.clone();
+            let slide = LightboxSlide::new(att.name.clone()).custom_preview(move |_, _| {
+                match staged.clone() {
+                    Some(staged) => image_view::stage(&st_stage, staged),
                     None => div()
                         .text_xs()
-                        .child("Loading high-resolution image...")
+                        .child(failed.unwrap_or("Loading high-resolution image..."))
                         .into_any_element(),
                 }
             });
@@ -1652,15 +1662,42 @@ pub fn render_dialogs(
 
         if !slides.is_empty() {
             let st_close = store.clone();
+            let st_zoom = store.clone();
+            let st_step = store.clone();
+            let (zoom_item, step_item) = (viewer.item.clone(), viewer.item.clone());
+            let active = shown.get(active_idx).copied();
             nodes.push(
                 Lightbox::new("media-lightbox")
                     .open(true)
                     .active_index(active_idx)
+                    .zoom_percent(image_zoom.round() as u32)
                     .slides(slides)
                     .on_open_change(move |open, _, cx| {
                         if !open {
                             st_close.update(cx, |s, cx| s.dispatch(Action::CloseImage, cx));
                         }
+                    })
+                    .on_zoom_change(move |percent, _, cx| {
+                        // The toolbar's buttons: about the middle.
+                        let Some((index, Some(picture))) = active else {
+                            return;
+                        };
+                        st_zoom.update(cx, |s, cx| {
+                            let area = s.image_area.get();
+                            s.image_view
+                                .of(&zoom_item, index)
+                                .zoom_to(percent as f32, None, picture, area);
+                            cx.notify();
+                        });
+                    })
+                    .on_navigate(move |slide, _, cx| {
+                        let Some(&(index, _)) = shown.get(slide) else {
+                            return;
+                        };
+                        let item = step_item.clone();
+                        st_step.update(cx, |s, cx| {
+                            s.dispatch(Action::ViewImage { item, index }, cx);
+                        });
                     })
                     .into_any_element(),
             );

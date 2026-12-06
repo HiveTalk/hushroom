@@ -36,6 +36,7 @@ use hushroom_core::{
 
 use super::{
     browser, emoji_catalog::{self, EmojiEntry},
+    image_view::ImageView,
     images::ImageCache,
     layout_prefs::{AnthosBaseChoice, InputMode, Layout, MessageDensity, RadiusChoice},
     theme::{self, ClientStyle, CustomTheme},
@@ -374,6 +375,11 @@ pub struct HushroomStore {
     pub preview: bool,
     pub layout: Layout,
     pub images: ImageCache,
+    /// The picture in the image viewer: its zoom and where it has been moved.
+    pub image_view: ImageView,
+    /// The viewer's area in the window as last drawn, which the view is kept
+    /// inside.
+    pub image_area: Rc<Cell<Option<Bounds<gpui::Pixels>>>>,
     pub emoji_list: Arc<Vec<EmojiEntry>>,
     pub devices: VoiceDeviceCatalog,
     pub exit_reason: Rc<Cell<Option<super::Exit>>>,
@@ -911,6 +917,8 @@ impl HushroomStore {
             preview,
             layout,
             images: ImageCache::default(),
+            image_view: ImageView::default(),
+            image_area: Rc::new(Cell::new(None)),
             emoji_list: Arc::new(emoji_catalog::catalog()),
             devices: VoiceDeviceCatalog::default(),
             exit_reason,
@@ -1187,6 +1195,10 @@ impl HushroomStore {
     }
 
     pub fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
+        if matches!(&action, Action::ViewImage { .. } | Action::CloseImage) {
+            // A picture opened again starts whole, not where it was left.
+            self.image_view = ImageView::default();
+        }
         if matches!(&action, Action::CloseJoin) {
             // A picked coordinator must never silently leak into later groups/DMs.
             self.create_group_coordinator = None;

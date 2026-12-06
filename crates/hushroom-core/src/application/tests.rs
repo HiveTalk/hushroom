@@ -2054,6 +2054,91 @@ fn videos_play_in_the_open_room_until_it_closes() {
     assert!(app.state.video.is_none(), "leaving the room stops it");
 }
 
+#[test]
+fn stepping_through_a_messages_images_keeps_the_ones_that_have_loaded() {
+    let mut app = connected();
+    let file = |name: &str, image: bool| chat::Attachment {
+        name: name.into(),
+        size: None,
+        image,
+        dimensions: None,
+        preview: None,
+        preview_failed: false,
+        placement: chat::Placement::Message,
+        gif: None,
+        spoiler: false,
+        video: false,
+        url: None,
+        description: None,
+    };
+    let with_images = |item: &str| ChatMessage {
+        id: item.into(),
+        item: item.into(),
+        attachments: vec![
+            file("one.png", true),
+            file("notes.txt", false),
+            file("two.png", true),
+        ],
+        ..Default::default()
+    };
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![with_images("e:m"), with_images("e:n")]),
+    });
+    let view = |item: &str, index| Action::ViewImage {
+        item: item.into(),
+        index,
+    };
+    let arrive = |app: &mut Application, item: &str, index| {
+        app.apply(Event::Image {
+            room: "dm".into(),
+            item: item.into(),
+            index,
+            picture: Ok(Arc::new(Picture::default())),
+        });
+    };
+    let loaded = |app: &Application| {
+        let viewer = app.state.viewer.as_ref().unwrap();
+        let mut loaded: Vec<usize> = viewer
+            .pictures
+            .iter()
+            .filter(|(_, picture)| picture.is_some())
+            .map(|(index, _)| *index)
+            .collect();
+        loaded.sort_unstable();
+        (viewer.item.clone(), viewer.index, loaded)
+    };
+
+    assert!(matches!(
+        app.dispatch(view("e:m", 0)).as_slice(),
+        [Effect::Backend(Command::ViewImage { item, index: 0, .. })] if item == "e:m"
+    ));
+    arrive(&mut app, "e:m", 0);
+    assert!(app.dispatch(view("e:m", 1)).is_empty(), "a file isn't an image");
+    assert_eq!(loaded(&app), ("e:m".into(), 0, vec![0]));
+
+    // The next image is asked for, and the first is still there to go back to.
+    assert!(matches!(
+        app.dispatch(view("e:m", 2)).as_slice(),
+        [Effect::Backend(Command::ViewImage { item, index: 2, .. })] if item == "e:m"
+    ));
+    assert_eq!(loaded(&app), ("e:m".into(), 2, vec![0]));
+    arrive(&mut app, "e:m", 2);
+    assert!(app.dispatch(view("e:m", 0)).is_empty(), "nothing to ask for again");
+    assert_eq!(loaded(&app), ("e:m".into(), 0, vec![0, 2]));
+
+    // Another message's images start from nothing.
+    assert!(matches!(
+        app.dispatch(view("e:n", 0)).as_slice(),
+        [Effect::Backend(Command::ViewImage { item, index: 0, .. })] if item == "e:n"
+    ));
+    assert_eq!(loaded(&app), ("e:n".into(), 0, vec![]));
+    // And so does the first message's once the viewer has closed.
+    app.dispatch(Action::CloseImage);
+    app.dispatch(view("e:m", 0));
+    assert_eq!(loaded(&app), ("e:m".into(), 0, vec![]));
+}
+
 fn member(id: &str, name: &str) -> ChatMember {
     ChatMember {
         bot: false,

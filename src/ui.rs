@@ -13,6 +13,7 @@ use crate::graphics;
 pub mod assets;
 pub mod browser;
 pub mod emoji_catalog;
+pub mod image_view;
 pub mod images;
 #[cfg(feature = "cordn")]
 mod keychain_wait;
