@@ -1321,6 +1321,7 @@ pub fn render_dialogs(
     let confirm_end_poll_open = s.app.state.confirm_end_poll.is_some();
     let leave_snap = s.app.state.leave.clone();
     let confirm_sign_out = s.confirm_sign_out;
+    let confirm_set_aside = s.confirm_set_aside;
     let switch_voice = s.app.state.switch_voice.clone();
     let prof_is_self = prof_snap
         .as_ref()
@@ -1723,6 +1724,36 @@ pub fn render_dialogs(
                 .into_any_element(),
         );
     }
+
+    #[cfg(feature = "cordn")]
+    if confirm_set_aside {
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        nodes.push(
+            AlertDialog::new("confirm-set-aside", "Set the Saved Account Aside?")
+                .open(true)
+                .description(
+                    "Hushroom cannot open the account saved on this device. Setting it aside \
+                     renames its folder, so that you can create an identity or restore a \
+                     backup. Its groups and messages stay in that folder, and open again only \
+                     if it is put back and its key returns.",
+                )
+                .confirm_label("Set Aside")
+                .destructive(true)
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |s, cx| s.set_account_aside(cx));
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| {
+                        s.confirm_set_aside = false;
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        );
+    }
+    #[cfg(not(feature = "cordn"))]
+    let _ = confirm_set_aside;
 
     if confirm_sign_out {
         let st_ok = store.clone();

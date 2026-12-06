@@ -489,6 +489,11 @@ pub struct HushroomStore {
     pub confirm_sign_out: bool,
     pub reveal_secret_key: bool,
     pub sign_in_error: Option<String>,
+    /// The saved account is there and its key does not open it, so the
+    /// sign-in screen offers to set it aside.
+    pub locked_account: bool,
+    /// The question before it is set aside is open.
+    pub confirm_set_aside: bool,
     /// How the account's key is kept, as Settings says it. Read from the data
     /// folder when Settings opens or changes section, never while drawing.
     pub key_storage_line: Option<&'static str>,
@@ -1020,6 +1025,8 @@ impl HushroomStore {
             confirm_sign_out: false,
             reveal_secret_key: false,
             sign_in_error: None,
+            locked_account: false,
+            confirm_set_aside: false,
             key_storage_line: None,
             sign_in_busy: false,
             author_display_name: None,
@@ -1131,6 +1138,7 @@ impl HushroomStore {
             if let Some(locked) = hushroom_core::cordn_chat::locked_reason(&root) {
                 tracing::warn!(reason = %locked, "the saved account is locked");
                 store.sign_in_error = Some(locked);
+                store.locked_account = true;
             }
         }
 
@@ -1404,6 +1412,14 @@ impl HushroomStore {
                                 Event::Error(msg) => {
                                     if !store.settings_open && store.app.state.account.is_none() {
                                         store.sign_in_error = Some(msg.clone());
+                                        // A sign-in that the saved account's
+                                        // key turned away.
+                                        #[cfg(feature = "cordn")]
+                                        {
+                                            store.locked_account =
+                                                hushroom_core::cordn_chat::locked_reason(&store.root)
+                                                    .is_some();
+                                        }
                                     }
                                     let (title, detail) = error_toast(msg);
                                     toast_error(title, detail, cx);
@@ -2956,6 +2972,37 @@ impl HushroomStore {
     pub fn skip_update_version(&mut self, tag: String, cx: &mut Context<Self>) {
         self.layout.skipped_update = Some(tag);
         self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    /// Sets the saved account that its key does not open aside, after the
+    /// person agreed, and asks the keychain again: with that folder gone a
+    /// first key may be made where none was to be had for a sealed one.
+    #[cfg(feature = "cordn")]
+    pub fn set_account_aside(&mut self, cx: &mut Context<Self>) {
+        self.confirm_set_aside = false;
+        match hushroom_core::cordn_chat::set_aside(&self.root) {
+            Ok(aside) => {
+                tracing::warn!(folder = %aside.display(), "the saved account was set aside");
+                self.sign_in_error = None;
+                self.locked_account = false;
+                toast_success(
+                    "Saved account set aside",
+                    Some(format!("It is kept in {}", aside.display())),
+                    cx,
+                );
+                let root = self.root.clone();
+                cx.spawn(async move |_, cx| crate::keychain::unlock(cx, &root).await)
+                    .detach();
+            }
+            Err(error) => {
+                toast_error(
+                    "Could not set the saved account aside",
+                    Some(error.to_string()),
+                    cx,
+                );
+            }
+        }
         cx.notify();
     }
 

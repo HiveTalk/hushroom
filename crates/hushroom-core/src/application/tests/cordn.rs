@@ -1413,3 +1413,46 @@ fn secrets_stay_out_of_the_snapshot_and_go_when_hidden_or_signed_out() {
     assert!(app.state.revealed_secret_key.is_none());
     assert!(app.state.revealed_pairing_uri.is_none());
 }
+
+#[test]
+fn a_saved_account_its_key_does_not_open_can_be_set_aside_and_nothing_is_lost() {
+    use hushroom_cordn::nostr::NostrKeys;
+    use hushroom_cordn::store::CordnStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let data = cordn_chat::data_dir(root);
+    let store = CordnStore::open(&data).unwrap();
+    store.set_account(&NostrKeys::generate(), 1_760_000_000).unwrap();
+    drop(store);
+
+    // An account that opens is not set aside.
+    assert!(cordn_chat::can_restore(root));
+    assert!(cordn_chat::set_aside(root).is_err());
+    assert!(cordn_chat::can_restore(root));
+
+    // Its key file replaced: the account is there and nothing opens it.
+    let real = std::fs::read(data.join("master.key")).unwrap();
+    std::fs::write(data.join("master.key"), [0x42u8; 32]).unwrap();
+    assert!(!cordn_chat::can_restore(root));
+    assert!(cordn_chat::locked_reason(root).is_some());
+
+    let aside = cordn_chat::set_aside(root).unwrap();
+    assert_eq!(aside.parent(), Some(root));
+    assert!(aside.join("staircase.sqlite3").is_file());
+    assert!(aside.join("master.key").is_file());
+    // The data folder is still one that has been used, and holds no account.
+    assert!(data.is_dir());
+    assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0);
+    assert_eq!(cordn_chat::locked_reason(root), None);
+    assert!(!cordn_chat::can_restore(root));
+    // A new account can be made in its place.
+    let store = CordnStore::open(&data).unwrap();
+    store.set_account(&NostrKeys::generate(), 1_760_000_001).unwrap();
+    drop(store);
+    assert!(cordn_chat::can_restore(root));
+
+    // Put back with its key, the one set aside is as it was.
+    std::fs::write(aside.join("master.key"), real).unwrap();
+    assert!(hushroom_cordn::can_restore(&aside));
+}

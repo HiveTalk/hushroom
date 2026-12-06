@@ -90,7 +90,7 @@ holds: the macOS login keychain, Windows Credential Manager, or the Secret
 Service on Linux. So a copy of the data folder alone, from a backup or a
 synced disk, opens nothing. [`src/keychain.rs`](../src/keychain.rs) asks the
 keychain once at start, before anything looks for a saved account, through
-GPUI's credential calls, and hands the key to
+the keychain's own calls, and hands the key to
 [`device_key.rs`](../crates/hushroom-cordn/src/device_key.rs), which seals and
 opens the file. What follows from that:
 
@@ -98,12 +98,14 @@ opens the file. What follows from that:
   user on this device. A folder moved to another device or user account does
   not open there, and Hushroom says so on the sign-in screen instead of
   offering a fresh start over it.
-- Outside macOS the item does not carry that name where a person would look
-  for it, because GPUI names it: the Secret Service item is labelled
-  "zed-github-account" with the name as its `url` attribute, and the Windows
-  credential is "zed:url=Hushroom storage key". Someone tidying their
-  keychain can take it for Zed's and delete it. Calling the keychains
-  directly, under Hushroom's own name, is open work.
+- The item carries that name in Keychain Access, in Windows Credential
+  Manager and in the Linux keyring's viewer. macOS is reached through GPUI's
+  credential calls; Windows (`CredReadW`, `CredWriteW`) and the Secret
+  Service (the `oo7` crate) are called from `src/keychain.rs`, because GPUI
+  names what it stores there as Zed's, and a person tidying their keychain
+  would take the only key to their account for another program's leftover.
+  The Secret Service item is found by its attributes, `application` =
+  `org.hivetalk.Hushroom` and `purpose` = `storage-key`.
 - A `master.key` written before this was 32 plain bytes. The first start
   that gets a device key seals it in place, with the same file name; the
   sealed form is longer and starts with `hushroom-key-1`, so a version from
@@ -113,14 +115,23 @@ opens the file. What follows from that:
   Hushroom leaves that folder as it was, plain key included, and removing it
   is up to the person.
 - The first key is made under a lock file, `keychain.lock` in Hushroom's
-  default data folder, that every start of this user shares. Windows and the
-  Secret Service replace an item that is written twice, so without the lock
-  two first starts could each store a key and leave one of them with a
-  folder sealed under a key nothing holds. Nothing is written where a read
-  found a key, and no key is made for a folder that is already sealed: if
-  its item is gone from the keychain, the folder stays shut and says so.
-  Nothing in the app starts over from there; the message says to move the
-  folder away, and names it.
+  default data folder, that every start of this user shares. Windows
+  replaces a credential that is written twice, so without the lock two first
+  starts could each store a key and leave one of them with a folder sealed
+  under a key nothing holds. macOS keeps the first of two writes itself. The
+  Secret Service is given a second item instead of a replacement, and every
+  read takes the item stored first. Nothing is written where a read found a
+  key, and no key is made for a folder that is already sealed: if its item
+  is gone from the keychain, the folder stays shut and says so.
+- A saved account that its key does not open can be set aside from the
+  sign-in screen, after a question: its `staircase` folder is renamed to
+  `staircase.set-aside-TIME` beside itself, nothing is deleted, and an
+  identity can then be made or a backup restored. An account that opens is
+  never set aside this way.
+- The keychain is asked before the main window exists. If no answer has come
+  after two seconds, a small window says that the keychain is being waited
+  for; there is no time limit, because the person may be typing a password
+  into the system's own prompt.
 - A key file is written beside `master.key` and moved into its place in one
   step, so a start that stops halfway leaves the old file whole. Writing it
   takes a lock, `master.key.lock`, because with several windows two

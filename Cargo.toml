@@ -50,6 +50,7 @@ desktop = [
     "dep:ksni",
     "dep:windows-sys",
     "dep:windows",
+    "dep:oo7",
     "dep:futures-util",
     "dep:x11rb",
     "dep:xkeysym",
@@ -97,6 +98,9 @@ gpui_platform = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"], optional = true }
 wl-clipboard-rs = { version = "0.9.4", optional = true }
 ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"], optional = true }
+# The Secret Service, for the account's storage key (src/keychain.rs). The
+# same source and features as GPUI's own use of it, so it is built once.
+oo7 = { git = "https://github.com/zed-industries/oo7", rev = "731c1215edb6905876c6137ab300428c7b8d7c13", default-features = false, features = ["async-std", "native_crypto"], optional = true }
 futures-util = { workspace = true, optional = true }
 x11rb = { version = "0.13.2", default-features = false, features = ["xinput"], optional = true }
 xkeysym = { version = "0.2.1", optional = true }
@@ -106,8 +110,8 @@ gpui_platform = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"], optional = true }
-# Toasts, through WinRT.
-windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications"], optional = true }
+# Toasts, through WinRT, and Credential Manager for the account's storage key.
+windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Foundation", "Win32_Security_Credentials"], optional = true }
 
 # A stand-in tray on the private test bus; see testing/tray_host.rs.
 [[example]]

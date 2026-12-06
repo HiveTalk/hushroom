@@ -14,6 +14,8 @@ pub mod assets;
 pub mod browser;
 pub mod emoji_catalog;
 pub mod images;
+#[cfg(feature = "cordn")]
+mod keychain_wait;
 pub mod layout_prefs;
 pub mod store;
 pub mod theme;
@@ -85,9 +87,16 @@ pub fn run(
             let keychain_root = (!preview).then(|| root.clone());
             cx.spawn(async move |cx| {
                 #[cfg(feature = "cordn")]
-                if let Some(root) = keychain_root {
-                    crate::keychain::unlock(cx, &root).await;
-                }
+                let waiting = match keychain_root {
+                    Some(root) => {
+                        // Usually there is an answer long before this shows.
+                        let notice =
+                            keychain_wait::after(std::time::Duration::from_secs(2), cx);
+                        crate::keychain::unlock(cx, &root).await;
+                        Some(notice)
+                    }
+                    None => None,
+                };
                 cx.update(|cx| {
                     let store = cx.new(|cx| {
                         store::HushroomStore::new(
@@ -133,6 +142,10 @@ pub fn run(
                         cx.quit();
                     }
                 });
+                #[cfg(feature = "cordn")]
+                if let Some(notice) = waiting {
+                    notice.close(cx);
+                }
             })
             .detach();
         });

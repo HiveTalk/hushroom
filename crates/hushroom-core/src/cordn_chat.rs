@@ -513,6 +513,38 @@ pub fn locked_reason(root: &Path) -> Option<String> {
     hushroom_cordn::store::locked_reason(&data_dir(root))
 }
 
+/// Sets the identity saved under `root` aside, so that a new one can be made
+/// or a backup restored. Only for an identity its key no longer opens (see
+/// [`locked_reason`]); one that opens is left where it is.
+///
+/// Nothing is deleted: the folder is renamed beside itself and its new path
+/// returned. Put back under its old name it is as it was, and opens again
+/// once its key does.
+pub fn set_aside(root: &Path) -> std::io::Result<PathBuf> {
+    use std::io::{Error, ErrorKind};
+    if locked_reason(root).is_none() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "the saved account opens; there is nothing to set aside",
+        ));
+    }
+    let dir = data_dir(root);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let mut aside = root.join(format!("staircase.set-aside-{stamp}"));
+    let mut again = 1;
+    while aside.exists() {
+        again += 1;
+        aside = root.join(format!("staircase.set-aside-{stamp}-{again}"));
+    }
+    std::fs::rename(&dir, &aside)?;
+    // An empty folder in its place: a data folder without one is taken for
+    // a first start, which would copy an older app's account in again.
+    std::fs::create_dir(&dir)?;
+    Ok(aside)
+}
+
 /// What to tell the person when [`open`] fails. A locked store explains
 /// itself in whole sentences and is shown as it is.
 pub(crate) fn open_error_text(error: &RuntimeError) -> String {

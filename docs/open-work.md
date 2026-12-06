@@ -119,29 +119,19 @@ What to know before building it:
 How the key is kept is in [architecture](architecture.md). Left open on
 2026-12-05, most pressing first:
 
-- **The keychain item is named as Zed's outside macOS.** GPUI labels the
-  Secret Service item "zed-github-account" and calls the Windows credential
-  "zed:url=Hushroom storage key". A person who deletes it loses the only key
-  to a sealed folder. On Linux a read also treats an item whose label was
-  changed as no item, and the write that follows replaces it. The fix is to
-  call the keychains directly under Hushroom's name (`oo7` and `CredWriteW`
-  are already in the build through GPUI) and to move an item found under the
-  old name. Worth doing before the first release that seals.
-- **No way in the app to start over when the key is gone for good.** A sealed
-  folder whose keychain item is lost stays shut on every start, and every
-  sign-in path opens the store first, so creating an identity or restoring a
-  backup fails the same way. The message says to move the folder away and
-  names it; a button that does it (after asking) is not built.
-- **No window while the keychain is waited for.** `keychain::unlock` runs
-  before the window is made and has no time limit, since a person may be
-  typing a password into the system's prompt. A Secret Service that never
-  answers, or a second start waiting for the first-use lock while the first
-  sits in such a prompt, shows nothing. A window that says what is being
-  waited for would be the fix.
-- **Unverified on real systems:** the macOS prompt after an update of an
-  unsigned release, Windows Credential Manager and any Linux keyring (the
-  code is only compiled and unit-tested there), KWallet or KeePassXC as the
-  Secret Service, and a Linux session with none.
+- **Unverified on real systems.** The Windows Credential Manager and Secret
+  Service calls in `src/keychain.rs` have been compiled by CI and never run:
+  nobody has started a build that seals on Windows or Linux. Check there
+  that a first start stores "Hushroom storage key", that a second start
+  reads it, and what KWallet or KeePassXC as the Secret Service, and a Linux
+  session with none, do. Also unseen: the macOS prompt after an update of an
+  unsigned release. Nobody has looked at the waiting window
+  (`src/ui/keychain_wait.rs`), which was only checked to open and to close,
+  or at the "Start over on this device" row and its question on the sign-in
+  screen, of which only the function behind them is tested.
+- **A person who closes the waiting window on Windows or Linux ends
+  Hushroom,** because closing the last window does there. It may be what
+  they meant; it is not said anywhere.
 - **A copy from Umbra or Yapfast that stops halfway is not picked up again.**
   `default_directory` in `crates/hushroom-core/src/lib.rs` ignores a failed
   copy; once `staircase/` exists the copy never runs again, so a full disk

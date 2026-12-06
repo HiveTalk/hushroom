@@ -37,6 +37,8 @@ pub fn render_sign_in(
     let tab = s.sign_in_tab;
     let can_restore = chat::can_restore(&s.root);
     let error = s.sign_in_error.clone().or_else(|| s.app.state.notice.clone());
+    let locked_account = s.locked_account;
+    let store_set_aside = store.clone();
     let reveal_secret = s.reveal_secret_key;
     let display_input = s.display_name_input.clone();
     let secret_input = s.secret_key_input.clone();
@@ -556,6 +558,26 @@ pub fn render_sign_in(
                         Alert::destructive()
                             .title("Authentication Notice")
                             .description(SharedString::from(msg)),
+                    )
+                })
+                .when(locked_account, |d| {
+                    d.child(
+                        Item::new("signin-set-aside-item", "Start over on this device")
+                            .icon(Lucide::Archive)
+                            .description(
+                                "Sets the saved account aside in the data folder. Nothing is deleted.",
+                            )
+                            .trailing(
+                                Button::new("btn-set-aside", "Set Aside…")
+                                    .size(ButtonSize::Sm)
+                                    .variant(ButtonVariant::Secondary)
+                                    .on_click(move |_, _, cx| {
+                                        store_set_aside.update(cx, |st, cx| {
+                                            st.confirm_set_aside = true;
+                                            cx.notify();
+                                        });
+                                    }),
+                            ),
                     )
                 })
                 .when(can_restore, |d| {

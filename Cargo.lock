@@ -3148,6 +3148,7 @@ dependencies = [
  "ksni",
  "libc",
  "minisign-verify",
+ "oo7",
  "reqwest 0.13.5",
  "rfd",
  "rustls",
