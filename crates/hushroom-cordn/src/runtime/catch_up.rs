@@ -513,34 +513,17 @@ impl AccountRuntime {
                 };
                 match api.msg_sub_many(cursors).await {
                     Ok(mut stream) => {
-                        let mut framer = crate::contextvm::records::RecordFramer::default();
                         let mut sync_tick =
                             tokio::time::interval(std::time::Duration::from_secs(20));
                         sync_tick.tick().await;
                         loop {
                             tokio::select! {
-                                item = stream.items.recv() => {
-                                    match item {
-                                        // A chunk is a piece of the stream's text,
-                                        // not a record (spec/00 section 5.3).
-                                        Some(StreamItem::Chunk { data, .. }) => {
-                                            for val in framer.push(&data) {
-                                                match serde_json::from_value::<GroupMessageRecord>(
-                                                    val.get("result").cloned().unwrap_or(val),
-                                                ) {
-                                                    Ok(msg) => {
-                                                        let _ = rt.ingest_stream_message(msg).await;
-                                                    }
-                                                    Err(err) => {
-                                                        tracing::warn!(%err, "malformed msg_sub_many record");
-                                                    }
-                                                }
-                                            }
+                                message = stream.next() => {
+                                    match message {
+                                        Some(message) => {
+                                            let _ = rt.ingest_stream_message(message).await;
                                         }
-                                        None
-                                        | Some(StreamItem::Closed)
-                                        | Some(StreamItem::Result(_))
-                                        | Some(StreamItem::Error(_)) => break,
+                                        None => break,
                                     }
                                 }
                                 ev = rt_events.recv() => {

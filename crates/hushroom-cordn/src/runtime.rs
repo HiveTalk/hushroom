@@ -21,7 +21,7 @@ use crate::codec::media::{
 };
 use crate::codec::sealed::{SealedPayload, UnsealedPayload};
 use crate::contextvm::client::{
-    ContextVmClient, ContextVmConfig, ContextVmTransport, RelayTransport, StreamItem,
+    ContextVmClient, ContextVmConfig, ContextVmTransport, RelayTransport,
 };
 use crate::contextvm::contracts::{
     ConsumedJoinRequest, ConsumedWelcome, GroupCursor, GroupMessageRecord,

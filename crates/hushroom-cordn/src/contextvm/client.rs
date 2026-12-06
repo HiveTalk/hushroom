@@ -95,6 +95,21 @@ impl StreamHandle {
     pub fn abort(&self, reason: impl Into<String>) {
         let _ = self.abort_tx.send(reason.into());
     }
+
+    /// What arrives, and the means to end the stream, apart: for a reader
+    /// that hands the items to a task of its own.
+    pub fn into_parts(self) -> (mpsc::UnboundedReceiver<StreamItem>, StreamAbort) {
+        (self.items, StreamAbort(self.abort_tx))
+    }
+}
+
+/// Ends the stream it was taken from.
+pub struct StreamAbort(mpsc::UnboundedSender<String>);
+
+impl StreamAbort {
+    pub fn abort(&self, reason: impl Into<String>) {
+        let _ = self.0.send(reason.into());
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1037,6 +1052,8 @@ pub mod test_support {
         pub page_cap: AtomicU64,
         /// The most acknowledgements one request may carry.
         pub max_acks: AtomicU64,
+        /// The most groups one request may name.
+        pub max_groups: AtomicU64,
         /// Makes every page name its own request as the one to follow, as a
         /// broken coordinator might.
         pub repeat_pages: AtomicBool,
@@ -1126,6 +1143,7 @@ pub mod test_support {
                 flaky_calls: AtomicU64::new(0),
                 page_cap: AtomicU64::new(500),
                 max_acks: AtomicU64::new(500),
+                max_groups: AtomicU64::new(500),
                 repeat_pages: AtomicBool::new(false),
                 calls: Mutex::new(Vec::new()),
                 post_fault: Mutex::new(PostFault::None),
@@ -1243,6 +1261,11 @@ pub mod test_support {
                 return None;
             }
             let groups = args.get("groups").and_then(Value::as_array);
+            if groups
+                .is_some_and(|groups| groups.len() as u64 > self.max_groups.load(Ordering::Relaxed))
+            {
+                return Some("Too many groups in one request");
+            }
             let continued = args.get("cursor").is_some()
                 || groups.is_some_and(|groups| {
                     groups
@@ -1395,6 +1418,7 @@ pub mod test_support {
                 | tools::WELCOME_TAKE
                 | tools::JOIN_REQUEST_TAKE_MANY
                 | tools::MSG_FETCH_MANY
+                | tools::MSG_SUB_MANY
                     if self.refusal(args).is_some() =>
                 {
                     tool_err(self.refusal(args).unwrap_or_default())

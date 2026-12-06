@@ -1,13 +1,16 @@
 //! Typed Cordn coordinator API routing identity-bound calls via `stable` signer
 //! and anonymous/group calls via `ephemeral` key, plus PublishedKeyPackage verification.
 
-use crate::contextvm::client::{CallOptions, ContextVmClient, ContextVmError, StreamHandle};
+use crate::contextvm::client::{
+    CallOptions, ContextVmClient, ContextVmError, StreamAbort, StreamItem,
+};
 use crate::contextvm::contracts::*;
 use crate::nostr::event::NostrEvent;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
+use tokio::sync::mpsc;
 
 /// How many records one page asks for. A coordinator may give fewer, and
 /// one from before bounded pages ignores the number and sends everything.
@@ -15,6 +18,10 @@ pub const PAGE_LIMIT: usize = 500;
 /// The most acknowledgements one request carries; the reference coordinator
 /// refuses a request with more.
 pub const ACKS_PER_REQUEST: usize = 500;
+/// The most groups one request names; the reference coordinator refuses a
+/// request with more. An account with more groups than this on one
+/// coordinator reads them in parts.
+pub const GROUPS_PER_REQUEST: usize = 500;
 
 /// One bounded read, followed a page at a time (spec/00 section 5.1).
 ///
@@ -74,16 +81,55 @@ impl Pages {
 /// A group-message read in progress. Each page can be taken in before the
 /// next is asked for, so a long backlog is neither held in memory at once
 /// nor lost whole when a later page fails.
-pub struct MessagePages(Pages);
+///
+/// More groups than one request may name are read a part at a time, each
+/// part to its end before the next begins.
+pub struct MessagePages(VecDeque<Pages>);
 
 impl MessagePages {
     /// The next page of messages, or `None` when the read is complete.
     pub async fn next_page(&mut self) -> Result<Option<Vec<GroupMessageRecord>>, ContextVmError> {
-        Ok(self
-            .0
-            .page::<MsgFetchManyOutput>()
-            .await?
-            .map(|page| page.messages))
+        while let Some(part) = self.0.front_mut() {
+            if let Some(page) = part.page::<MsgFetchManyOutput>().await? {
+                return Ok(Some(page.messages));
+            }
+            self.0.pop_front();
+        }
+        Ok(None)
+    }
+}
+
+/// Messages as the coordinator sends them, for as long as it is kept.
+///
+/// More groups than one request may name are subscribed to in parts. Each
+/// part's chunks are put back into records on their own, since a record may
+/// be cut across chunks (spec/00 section 5.3), and the records of all parts
+/// come out here.
+pub struct MessageSubscription {
+    records: mpsc::UnboundedReceiver<Option<GroupMessageRecord>>,
+    parts: Vec<StreamAbort>,
+}
+
+impl MessageSubscription {
+    /// The next message, or `None` once any part of the subscription has
+    /// ended: what is left of it would no longer cover every group, so the
+    /// caller subscribes again.
+    pub async fn next(&mut self) -> Option<GroupMessageRecord> {
+        self.records.recv().await.flatten()
+    }
+
+    /// Ends every part.
+    pub fn abort(&self, reason: &str) {
+        for part in &self.parts {
+            part.abort(reason);
+        }
+    }
+}
+
+impl Drop for MessageSubscription {
+    fn drop(&mut self) {
+        // A part that already ended does not hear this.
+        self.abort("subscription dropped");
     }
 }
 
@@ -121,11 +167,18 @@ fn request_of<I: serde::Serialize>(tool: &str, input: &I) -> Result<Value, Conte
 pub struct CordnCoordinatorApi {
     pub stable: ContextVmClient,
     pub ephemeral: ContextVmClient,
+    /// The most groups a request names: `GROUPS_PER_REQUEST`, unless a test
+    /// has a coordinator that takes fewer.
+    pub groups_per_request: usize,
 }
 
 impl CordnCoordinatorApi {
     pub fn new(stable: ContextVmClient, ephemeral: ContextVmClient) -> Self {
-        Self { stable, ephemeral }
+        Self {
+            stable,
+            ephemeral,
+            groups_per_request: GROUPS_PER_REQUEST,
+        }
     }
 
     async fn call_typed<I, O>(
@@ -252,18 +305,40 @@ impl CordnCoordinatorApi {
         consumed: Vec<ConsumedJoinRequest>,
     ) -> Result<JoinRequestTakeManyOutput, ContextVmError> {
         let tool = tools::JOIN_REQUEST_TAKE_MANY;
-        let groups: Vec<GroupIdRef> = groups.into_iter().map(|gid| GroupIdRef { gid }).collect();
-        let consumed = send_leading_acks(
-            &self.ephemeral,
-            tool,
-            &json!({ "groups": groups }),
-            consumed,
-        )
-        .await?;
-        let first = request_of(tool, &JoinRequestTakeManyInput { groups, consumed })?;
-        let requests = Pages::new(&self.ephemeral, tool, first)
-            .all(|page: JoinRequestTakeManyOutput| page.requests)
+        let mut consumed = consumed;
+        let mut requests = Vec::new();
+        let parts: Vec<&[String]> = groups.chunks(self.groups_per_request).collect();
+        for (index, part) in parts.iter().enumerate() {
+            // An acknowledgement goes with the part that names its group;
+            // one for a group no longer asked about goes with the last.
+            let (with_part, later): (Vec<_>, Vec<_>) = consumed
+                .into_iter()
+                .partition(|ack| index + 1 == parts.len() || part.contains(&ack.gid));
+            consumed = later;
+            let groups: Vec<GroupIdRef> = part
+                .iter()
+                .map(|gid| GroupIdRef { gid: gid.clone() })
+                .collect();
+            let with_part = send_leading_acks(
+                &self.ephemeral,
+                tool,
+                &json!({ "groups": groups }),
+                with_part,
+            )
             .await?;
+            let first = request_of(
+                tool,
+                &JoinRequestTakeManyInput {
+                    groups,
+                    consumed: with_part,
+                },
+            )?;
+            requests.extend(
+                Pages::new(&self.ephemeral, tool, first)
+                    .all(|page: JoinRequestTakeManyOutput| page.requests)
+                    .await?,
+            );
+        }
         Ok(JoinRequestTakeManyOutput { requests })
     }
 
@@ -284,11 +359,18 @@ impl CordnCoordinatorApi {
     /// Starts reading what the groups hold after their cursors, a page at
     /// a time. Nothing is asked of the coordinator until the first page is.
     pub fn msg_fetch_pages(&self, groups: Vec<GroupCursor>) -> MessagePages {
-        MessagePages(Pages::new(
-            &self.ephemeral,
-            tools::MSG_FETCH_MANY,
-            json!({ "groups": groups }),
-        ))
+        MessagePages(
+            groups
+                .chunks(self.groups_per_request)
+                .map(|part| {
+                    Pages::new(
+                        &self.ephemeral,
+                        tools::MSG_FETCH_MANY,
+                        json!({ "groups": part }),
+                    )
+                })
+                .collect(),
+        )
     }
 
     /// Everything the groups hold after their cursors, all pages together.
@@ -307,9 +389,47 @@ impl CordnCoordinatorApi {
     pub async fn msg_sub_many(
         &self,
         groups: Vec<GroupCursor>,
-    ) -> Result<StreamHandle, ContextVmError> {
-        let args = json!({ "groups": groups });
-        self.ephemeral.stream(tools::MSG_SUB_MANY, args).await
+    ) -> Result<MessageSubscription, ContextVmError> {
+        if groups.is_empty() {
+            return Err(ContextVmError::Protocol(
+                "no groups to subscribe to".to_string(),
+            ));
+        }
+        let (records_tx, records) = mpsc::unbounded_channel();
+        let mut subscription = MessageSubscription {
+            records,
+            parts: Vec::new(),
+        };
+        for part in groups.chunks(self.groups_per_request) {
+            // A part that cannot be opened ends the ones already open, as
+            // the subscription is dropped on the way out.
+            let stream = self
+                .ephemeral
+                .stream(tools::MSG_SUB_MANY, json!({ "groups": part }))
+                .await?;
+            let (mut items, abort) = stream.into_parts();
+            subscription.parts.push(abort);
+            let records_tx = records_tx.clone();
+            tokio::spawn(async move {
+                let mut framer = crate::contextvm::records::RecordFramer::default();
+                // A chunk is a piece of the stream's text, not a record.
+                while let Some(StreamItem::Chunk { data, .. }) = items.recv().await {
+                    for value in framer.push(&data) {
+                        let record = value.get("result").cloned().unwrap_or(value);
+                        match serde_json::from_value::<GroupMessageRecord>(record) {
+                            Ok(message) => {
+                                if records_tx.send(Some(message)).is_err() {
+                                    return;
+                                }
+                            }
+                            Err(err) => tracing::warn!(%err, "malformed msg_sub_many record"),
+                        }
+                    }
+                }
+                let _ = records_tx.send(None);
+            });
+        }
+        Ok(subscription)
     }
 }
 
@@ -708,5 +828,124 @@ mod tests {
         assert_eq!(calls[0]["groups"], json!([{ "gid": "a" }]));
         assert_eq!(calls[0]["consumed"].as_array().unwrap().len(), 500);
         assert_eq!(calls[1]["consumed"].as_array().unwrap().len(), 1);
+    }
+
+    const FIVE: [&str; 5] = ["a", "b", "c", "d", "e"];
+
+    fn five_groups() -> Vec<GroupCursor> {
+        FIVE.iter()
+            .map(|gid| GroupCursor {
+                gid: gid.to_string(),
+                after: None,
+            })
+            .collect()
+    }
+
+    fn groups_named(calls: &[Value]) -> Vec<usize> {
+        calls
+            .iter()
+            .map(|call| call["groups"].as_array().map_or(0, Vec::len))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn more_groups_than_a_request_may_name_are_asked_for_in_parts() {
+        let (coordinator, _, mut api) = paging(500);
+        coordinator.max_groups.store(2, Ordering::Relaxed);
+        for gid in FIVE {
+            api.msg_post(gid, "AA==").await.unwrap();
+        }
+
+        // In one request, as it used to be sent, the coordinator refuses
+        // all five, and nothing of any group is read.
+        api.groups_per_request = 5;
+        let refused = api.msg_fetch_many(five_groups()).await.unwrap_err();
+        assert!(refused.to_string().contains("Too many groups"), "{refused}");
+
+        api.groups_per_request = 2;
+        let messages = api.msg_fetch_many(five_groups()).await.unwrap().messages;
+        let read: Vec<&str> = messages.iter().map(|m| m.gid.as_str()).collect();
+        assert_eq!(read, FIVE);
+        let calls = coordinator.calls_to(tools::MSG_FETCH_MANY).await;
+        assert_eq!(groups_named(&calls), [5, 2, 2, 1]);
+
+        // Join requests the same way. An acknowledgement goes with the part
+        // that names its group, and one for a group not asked about is
+        // still sent.
+        for (gid, pk) in [("a", "p1"), ("c", "p2"), ("e", "p3"), ("d", "gone")] {
+            coordinator.joins.lock().await.push(JoinRecordStored {
+                gid: gid.into(),
+                pk: pk.into(),
+                kp_ref: String::new(),
+                at: 1,
+            });
+        }
+        let acknowledged = |gid: &str, pk: &str| ConsumedJoinRequest {
+            gid: gid.into(),
+            pk: pk.into(),
+            at: 1,
+        };
+        let requests = api
+            .join_request_take_many(
+                FIVE.iter().map(|gid| gid.to_string()).collect(),
+                vec![acknowledged("zz", "nobody"), acknowledged("d", "gone")],
+            )
+            .await
+            .unwrap()
+            .requests;
+        let who: Vec<&str> = requests.iter().map(|r| r.pk.as_str()).collect();
+        assert_eq!(who, ["p1", "p2", "p3"]);
+        let calls = coordinator.calls_to(tools::JOIN_REQUEST_TAKE_MANY).await;
+        assert_eq!(groups_named(&calls), [2, 2, 1]);
+        let acks = |call: &Value| -> Vec<String> {
+            call["consumed"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|ack| ack["gid"].as_str().unwrap_or_default().to_string())
+                .collect()
+        };
+        assert_eq!(acks(&calls[0]), Vec::<String>::new());
+        assert_eq!(acks(&calls[1]), ["d"]);
+        assert_eq!(acks(&calls[2]), ["zz"]);
+    }
+
+    /// The subscription's next message, or `None` if it ended.
+    async fn soon(subscription: &mut MessageSubscription) -> Option<GroupMessageRecord> {
+        tokio::time::timeout(std::time::Duration::from_secs(10), subscription.next())
+            .await
+            .expect("the subscription said nothing for ten seconds")
+    }
+
+    #[tokio::test]
+    async fn a_subscription_to_more_groups_than_a_request_may_name_hears_them_all() {
+        let (coordinator, _, mut api) = paging(500);
+        coordinator.max_groups.store(2, Ordering::Relaxed);
+        for gid in FIVE {
+            api.msg_post(gid, "AA==").await.unwrap();
+        }
+        // In one request it is refused, and the subscription ends at once.
+        api.groups_per_request = 5;
+        let mut refused = api.msg_sub_many(five_groups()).await.unwrap();
+        assert!(soon(&mut refused).await.is_none());
+
+        api.groups_per_request = 2;
+        let mut subscription = api.msg_sub_many(five_groups()).await.unwrap();
+        let mut heard = Vec::new();
+        for _ in FIVE {
+            heard.push(soon(&mut subscription).await.unwrap().gid);
+        }
+        heard.sort();
+        assert_eq!(heard, FIVE);
+        let calls = coordinator.calls_to(tools::MSG_SUB_MANY).await;
+        assert_eq!(groups_named(&calls), [5, 2, 2, 1]);
+
+        // And what is posted afterwards, in a group of the last part.
+        api.msg_post("e", "AA==").await.unwrap();
+        let live = soon(&mut subscription).await.unwrap();
+        assert_eq!((live.gid.as_str(), live.cursor), ("e", 2));
+
+        // No groups is not a subscription that waits for ever.
+        assert!(api.msg_sub_many(Vec::new()).await.is_err());
     }
 }
