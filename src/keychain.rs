@@ -36,6 +36,9 @@ use crate::build_info::{self, Channel};
 /// item is listed under in Keychain Access, Credential Manager and the
 /// Linux keyring's viewer.
 const ITEM: &str = "Hushroom storage key";
+/// The account the item is stored for. The Secret Service has no such
+/// field: an item there is told by its attributes.
+#[cfg(not(target_os = "linux"))]
 const ACCOUNT: &str = "Hushroom";
 
 /// Of the keys a keychain holds for Hushroom, each with when it was stored,
