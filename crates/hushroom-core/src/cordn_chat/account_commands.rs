@@ -32,6 +32,7 @@ impl Cordn {
             CordnCommand::PollInbox => self.on_poll_inbox().await,
             CordnCommand::DismissAnsweredJoinRequests => self.on_dismiss_answered_join_requests(events),
             CordnCommand::Pins { room } => self.on_pins(room),
+            CordnCommand::Search { query, limit } => self.on_search(query, limit),
             CordnCommand::AddCoordinator {
                 pubkey,
                 label,

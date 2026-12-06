@@ -24,7 +24,9 @@ use crate::ui::{
     theme::HushroomPalette,
     views::{
         call_stage,
-        common::{copy_with_toast, icon_btn, render_avatar, short_id},
+        common::{
+            SegmentedTab, copy_with_toast, icon_btn, render_avatar, segmented_tabs, short_id,
+        },
     },
 };
 
@@ -367,6 +369,21 @@ pub fn render_right_panels(
     if let Some(search) = search_shown {
         let st_close = store.clone();
         let st_more = store.clone();
+        let st_scope = store.clone();
+        // A result from every conversation says which one it is in.
+        let (scope_offered, room_names) = {
+            let state = &store.read(cx).app.state;
+            let names: std::collections::HashMap<String, SharedString> = if search.everywhere {
+                state
+                    .rooms
+                    .iter()
+                    .map(|room| (room.id.clone(), SharedString::from(room.name.clone())))
+                    .collect()
+            } else {
+                Default::default()
+            };
+            (state.searches_everywhere(), names)
+        };
         return div()
             .id("search-panel")
             .relative()
@@ -411,6 +428,21 @@ pub fn render_right_panels(
                         },
                     )),
             )
+            .when(scope_offered, |d| {
+                d.child(div().w_full().px_2p5().pt_2().child(segmented_tabs(
+                    "search-scope-tabs",
+                    vec![
+                        SegmentedTab::new("search-scope-here", "This chat", !search.everywhere),
+                        SegmentedTab::new("search-scope-all", "All chats", search.everywhere),
+                    ],
+                    &p,
+                    move |idx, _, cx| {
+                        st_scope.update(cx, |s, cx| {
+                            s.dispatch(Action::SearchEverywhere(idx == 1), cx);
+                        });
+                    },
+                )))
+            })
             .child(
                 div()
                     .flex_1()
@@ -441,6 +473,7 @@ pub fn render_right_panels(
                                     let st_jmp = store.clone();
                                     let r_id = hit.room.clone();
                                     let m_item = hit.message.item.clone();
+                                    let in_room = room_names.get(&hit.room).cloned();
                                     div()
                                         .id(SharedString::from(format!("sr-hit-{ix}")))
                                         .w_full()
@@ -490,6 +523,15 @@ pub fn render_right_panels(
                                                         )),
                                                 ),
                                         )
+                                        .when_some(in_room, |d, name| {
+                                            d.child(
+                                                div()
+                                                    .text_size(px(10.0))
+                                                    .text_color(p.muted)
+                                                    .truncate()
+                                                    .child(name),
+                                            )
+                                        })
                                         .child(
                                             div()
                                                 .text_xs()

@@ -1216,6 +1216,160 @@ fn a_search_follows_its_conversation_as_the_messages_change() {
     assert!(!app.state.search_shown().unwrap().loading);
 }
 
+/// What a search of every conversation asked the backend for, if it asked.
+#[cfg(feature = "cordn")]
+fn asked_everywhere(effects: &[Effect]) -> Option<(&str, u32)> {
+    match effects {
+        [Effect::Backend(Command::Cordn(chat::CordnCommand::Search { query, limit }))] => {
+            Some((query.as_str(), *limit))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(feature = "cordn")]
+fn hit(room: &str, item: &str, body: &str) -> chat::SearchHit {
+    chat::SearchHit {
+        room: room.into(),
+        message: said(item, body),
+    }
+}
+
+#[cfg(feature = "cordn")]
+#[test]
+fn a_search_of_every_conversation_asks_the_backend_and_lists_what_it_answers() {
+    let mut app = searchable(vec![said("e:1", "lunch here")]);
+    assert!(app.state.searches_everywhere());
+
+    // The scope is chosen with no search showing: nothing is asked yet.
+    assert!(app.dispatch(Action::SearchEverywhere(true)).is_empty());
+    let effects = app.dispatch(Action::Search(" lunch ".into()));
+    assert_eq!(asked_everywhere(&effects), Some(("lunch", 25)));
+    let search = app.state.search_shown().unwrap();
+    assert!(search.everywhere && search.loading && search.results.is_empty());
+
+    app.apply(Event::SearchResults {
+        query: "lunch".into(),
+        limit: 25,
+        hits: vec![hit("general", "e:7", "team lunch"), hit("dm", "e:1", "lunch here")],
+        total: 2,
+    });
+    let search = app.state.search_shown().unwrap();
+    assert_eq!(found(&app), ["e:7", "e:1"]);
+    assert_eq!(search.results[0].room, "general");
+    assert_eq!((search.total, search.next, search.loading), (2, 2, false));
+
+    // An answer to a query no longer asked changes nothing.
+    app.apply(Event::SearchResults {
+        query: "lun".into(),
+        limit: 25,
+        hits: vec![],
+        total: 0,
+    });
+    assert_eq!(found(&app), ["e:7", "e:1"]);
+
+    // Typing on asks again, and what was found shows until the answer.
+    let effects = app.dispatch(Action::Search("lunch here".into()));
+    assert_eq!(asked_everywhere(&effects), Some(("lunch here", 25)));
+    let search = app.state.search_shown().unwrap();
+    assert!(search.loading);
+    assert_eq!(found(&app), ["e:7", "e:1"]);
+
+    // Back to this conversation alone: its own messages answer at once,
+    // and the backend is told to stop reading.
+    let effects = app.dispatch(Action::SearchEverywhere(false));
+    assert_eq!(asked_everywhere(&effects), Some(("", 0)));
+    let search = app.state.search_shown().unwrap();
+    assert!(!search.everywhere && !search.loading);
+    assert_eq!(found(&app), ["e:1"]);
+
+    // Ending a search of every conversation ends the backend's read too.
+    app.dispatch(Action::SearchEverywhere(true));
+    let effects = app.dispatch(Action::Search(String::new()));
+    assert_eq!(asked_everywhere(&effects), Some(("", 0)));
+    assert_eq!(app.state.search, None);
+}
+
+#[cfg(feature = "cordn")]
+#[test]
+fn a_search_of_every_conversation_asks_for_more_and_drops_an_older_answer() {
+    let mut app = searchable(vec![]);
+    app.dispatch(Action::SearchEverywhere(true));
+    app.dispatch(Action::Search("match".into()));
+    let page = |n: u32| (0..n).map(|i| hit("general", &format!("e:{i}"), "match")).collect();
+    app.apply(Event::SearchResults {
+        query: "match".into(),
+        limit: 25,
+        hits: page(25),
+        total: 40,
+    });
+    assert!(app.state.search_shown().unwrap().more());
+
+    let effects = app.dispatch(Action::MoreResults);
+    assert_eq!(asked_everywhere(&effects), Some(("match", 50)));
+    // The answer to the first request, come late, is not the one waited for.
+    app.apply(Event::SearchResults {
+        query: "match".into(),
+        limit: 25,
+        hits: page(3),
+        total: 3,
+    });
+    assert_eq!(found(&app).len(), 25);
+    app.apply(Event::SearchResults {
+        query: "match".into(),
+        limit: 50,
+        hits: page(40),
+        total: 40,
+    });
+    let search = app.state.search_shown().unwrap();
+    assert_eq!((search.total, search.next, search.loading), (40, 40, false));
+    assert!(!search.more());
+    assert!(app.dispatch(Action::MoreResults).is_empty());
+}
+
+#[cfg(feature = "cordn")]
+#[test]
+fn a_search_of_every_conversation_stays_as_its_results_are_opened() {
+    let mut app = searchable(vec![said("e:1", "hello there")]);
+    app.dispatch(Action::SearchEverywhere(true));
+    app.dispatch(Action::Search("hello".into()));
+    app.apply(Event::SearchResults {
+        query: "hello".into(),
+        limit: 25,
+        hits: vec![
+            hit("general", "e:9", "hello all"),
+            hit("general", "e:8", "hello again"),
+            hit("dm", "e:1", "hello there"),
+        ],
+        total: 3,
+    });
+
+    // Opening a result in another conversation keeps the list.
+    app.dispatch(Action::JumpInRoom {
+        room: "general".into(),
+        item: "e:9".into(),
+    });
+    assert_eq!(app.state.selected.as_deref(), Some("general"));
+    assert_eq!(found(&app), ["e:9", "e:8", "e:1"]);
+
+    // That conversation's messages come: one result was deleted since the
+    // backend read it and one no longer says the word. The other
+    // conversation's result is left as it was read.
+    app.apply(window("general", chat::Direction::Around, true));
+    app.apply(Event::Timeline {
+        room: "general".into(),
+        messages: timeline(vec![said("e:8", "goodbye again")]),
+    });
+    assert_eq!(found(&app), ["e:1"]);
+    let search = app.state.search_shown().unwrap();
+    assert_eq!((search.total, search.next), (1, 1));
+
+    // The sample conversations have no backend to read them.
+    let mut preview = Application::default();
+    preview.dispatch(Action::Preview);
+    assert!(!preview.state.searches_everywhere());
+}
+
 #[test]
 fn stale_timeline_and_history_events_do_not_replace_the_selected_room() {
     let mut app = connected();

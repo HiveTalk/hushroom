@@ -87,6 +87,7 @@ mod commands;
 mod expressions;
 mod reference_cards;
 mod rooms;
+mod search;
 mod snapshot;
 mod timeline;
 mod video;
@@ -236,6 +237,13 @@ pub enum CordnCommand {
     DismissAnsweredJoinRequests,
     Pins {
         room: String,
+    },
+    /// Read every conversation for the messages that hold every word of
+    /// `query`, and answer with the newest `limit` of them. An empty query
+    /// only ends a pass that is still reading.
+    Search {
+        query: String,
+        limit: u32,
     },
     AddCoordinator {
         pubkey: String,
@@ -669,6 +677,12 @@ pub(crate) enum Done {
         room: String,
         result: Result<Vec<ChatMessage>, String>,
     },
+    Searched {
+        query: String,
+        limit: u32,
+        hits: Vec<crate::chat::SearchHit>,
+        total: u32,
+    },
     ExpressionsLoaded {
         packs: Vec<EmojiPack>,
         gifs: Vec<UserGif>,
@@ -715,6 +729,9 @@ pub(crate) struct Cordn {
     video: Option<CordnVideo>,
     /// How loud videos play, and whether muted, kept from one video to the next.
     video_sound: (f32, bool),
+    /// The number of the latest search of every conversation. A pass that
+    /// finds another number here was overtaken, and stops.
+    search_pass: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Cordn {
@@ -799,6 +816,7 @@ impl Cordn {
             tasks: JoinSet::new(),
             video: None,
             video_sound: (1.0, false),
+            search_pass: Arc::default(),
         };
 
         this.harvest_stored_expressions();
@@ -1103,6 +1121,19 @@ impl Cordn {
                 }
                 Done::PinsLoaded { room, result } => {
                     let _ = events.send(Event::Pins { room, result });
+                }
+                Done::Searched {
+                    query,
+                    limit,
+                    hits,
+                    total,
+                } => {
+                    let _ = events.send(Event::SearchResults {
+                        query,
+                        limit,
+                        hits,
+                        total,
+                    });
                 }
                 Done::ExpressionsLoaded { packs, gifs } => {
                     self.merge_expressions(packs, gifs);

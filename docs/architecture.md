@@ -399,7 +399,8 @@ used. What remains is smaller, and each item is its own change:
   the desktop still shows them: messaging a person with whom there is no DM
   yet, declining a call, closing a DM, mark unread and the reply's @ON /
   @OFF switch. What they wait for is in [open work](open-work.md). Search
-  works within the open conversation; searching all of them is there too.
+  works, in the open conversation or in all of them; what it leaves out is
+  there too.
 - **Pickers shaped for Discord.** `gifs.rs`, `stickers.rs`, `cosmetics.rs`
   and `reactions.rs` under
   [`application/`](../crates/hushroom-core/src/application).

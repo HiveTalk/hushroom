@@ -13,6 +13,8 @@ own=(
   src/ui/image_view.rs
   src/ui/kept.rs
   crates/hushroom-core/src/cordn_chat/reference_cards.rs
+  crates/hushroom-core/src/cordn_chat/search.rs
+  crates/hushroom-core/src/message_search.rs
 )
 
 rc=0

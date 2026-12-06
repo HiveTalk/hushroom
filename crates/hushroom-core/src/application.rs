@@ -97,6 +97,12 @@ pub struct Pins {
 pub struct Search {
     /// Where it looks: the conversation's room id.
     pub place: String,
+    /// It looks in every conversation, not only in `place`; the backend
+    /// reads them and each result names its own room.
+    pub everywhere: bool,
+    /// How many results the backend was last asked for, when it looks
+    /// everywhere: an answer to any other request is an old one.
+    pub asked: u32,
     pub query: String,
     /// How many messages it found in all, of which `results` are loaded,
     /// the newest first.
@@ -949,10 +955,19 @@ impl AppState {
         Some(room.id.clone())
     }
 
-    /// The search showing beside the selected conversation.
+    /// The search showing beside the selected conversation: one made in it,
+    /// or one of every conversation, which stays as its results are opened.
     pub fn search_shown(&self) -> Option<&Search> {
         let place = self.search_place()?;
-        self.search.as_ref().filter(|search| search.place == place)
+        self.search
+            .as_ref()
+            .filter(|search| search.everywhere || search.place == place)
+    }
+
+    /// Whether a search can look in every conversation: the backend reads
+    /// them, and the sample conversations have none.
+    pub fn searches_everywhere(&self) -> bool {
+        cfg!(feature = "cordn") && !self.preview
     }
 
     /// The selected conversation, when it shows messages this account may
@@ -1247,8 +1262,11 @@ pub enum Action {
     /// Search the selected conversation's messages; an empty query ends
     /// the search.
     Search(String),
-    /// Load the next page of the search's results. No backend has one.
+    /// Load the next page of the search's results.
     MoreResults,
+    /// Have searches look in every conversation, or only in the selected
+    /// one; a search that is showing is made again.
+    SearchEverywhere(bool),
     /// Open the picker that invites people to the selected room, look among
     /// them, choose someone or unchoose them, invite those chosen, or close it.
     OpenAddPeople,
@@ -1398,6 +1416,8 @@ pub struct Application {
     /// The messages around one were asked for. Until they come, the
     /// selected room's timelines are of what showed before, and are left.
     focusing: bool,
+    /// Searches look in every conversation; see [`Action::SearchEverywhere`].
+    search_everywhere: bool,
     /// The last message read in the selected room when it was opened, while
     /// the first message after it is still to be found.
     read_marker: Option<String>,
@@ -1793,6 +1813,7 @@ impl Application {
             | Action::CloseDm(_)
             | Action::MarkUnread(_) => vec![],
             Action::MoreResults => self.more_results(),
+            Action::SearchEverywhere(everywhere) => self.search_everywhere(everywhere),
             Action::Navigate(navigation) => self.navigate(navigation),
             Action::MessagePerson(user) => self.message_person(user),
             Action::ShowProfilePanel(shown) => {
@@ -2180,6 +2201,12 @@ impl Application {
                 }
             }
             Event::Pins { room, result } => self.pins_came(room, result),
+            Event::SearchResults {
+                query,
+                limit,
+                hits,
+                total,
+            } => self.search_came(query, limit, hits, total),
             Event::Reactors {
                 item,
                 key,

@@ -2193,6 +2193,15 @@ pub enum Event {
         room: String,
         result: Result<Vec<ChatMessage>, String>,
     },
+    /// What a search of every conversation found: the newest `limit` of the
+    /// messages that hold every word of `query`, and how many there are in
+    /// all. `query` and `limit` are those of the request it answers.
+    SearchResults {
+        query: String,
+        limit: u32,
+        hits: Vec<SearchHit>,
+        total: u32,
+    },
     /// The group that people were invited to, by room id, or why they
     /// couldn't be.
     GroupChanged(Result<String, String>),

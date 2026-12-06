@@ -31,6 +31,7 @@ pub mod leveling;
 pub mod links;
 pub mod logging;
 pub mod mention;
+mod message_search;
 pub mod meter;
 pub mod network;
 pub mod noise;

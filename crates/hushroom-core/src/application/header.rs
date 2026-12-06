@@ -10,19 +10,12 @@ const ADD_PEOPLE_LIMIT: usize = 100;
 /// time more are asked for.
 const SEARCH_PAGE: usize = 25;
 
-/// A query's words, in lower case.
-fn search_words(query: &str) -> Vec<String> {
-    query.split_whitespace().map(str::to_lowercase).collect()
-}
-
 /// A message a person wrote, still there, whose text holds each of `words`.
 /// Notices are not messages, and a file's name is not searched.
 fn holds_every_word(message: &ChatMessage, words: &[String]) -> bool {
-    if message.notice.is_some() || message.deleted {
-        return false;
-    }
-    let body = message.body.to_lowercase();
-    words.iter().all(|word| body.contains(word.as_str()))
+    message.notice.is_none()
+        && !message.deleted
+        && crate::message_search::holds(&message.body, words)
 }
 
 impl Application {
@@ -60,16 +53,42 @@ impl Application {
         }
     }
 
-    /// Searches the selected conversation for messages that hold every word
-    /// of `query`, whatever the case. It looks through the messages the
-    /// conversation has in memory, which for a Cordn room is all of them, so
-    /// nothing is asked of a backend and the results are there at once.
+    /// Searches for messages that hold every word of `query`, whatever the
+    /// case: in the selected conversation, or in all of them when
+    /// [`Action::SearchEverywhere`] asked for that.
+    ///
+    /// The selected conversation's messages are in memory, which for a
+    /// Cordn room is all of them, so its results are there at once and
+    /// nothing is asked of a backend. The others are read by the backend,
+    /// which answers with [`Event::SearchResults`].
     pub(super) fn search(&mut self, query: String) -> Vec<Effect> {
         let query = query.trim().to_owned();
+        let was = self.state.search.take();
+        let was_everywhere = was.as_ref().is_some_and(|search| search.everywhere);
         let (Some(place), false) = (self.state.search_place(), query.is_empty()) else {
-            self.state.search = None;
-            return vec![];
+            // A pass still reading is for nobody now.
+            return if was_everywhere {
+                self.ask_everywhere(String::new(), 0)
+            } else {
+                vec![]
+            };
         };
+        if self.search_everywhere && self.state.searches_everywhere() {
+            let asked = SEARCH_PAGE as u32;
+            // What the last query found stays until this one answers, so
+            // the list does not empty between one letter and the next.
+            let before = was.filter(|search| search.everywhere).unwrap_or_default();
+            self.state.search = Some(Search {
+                place,
+                everywhere: true,
+                asked,
+                query: query.clone(),
+                loading: true,
+                error: None,
+                ..before
+            });
+            return self.ask_everywhere(query, asked);
+        }
         self.state.search = Some(Search {
             place,
             query,
@@ -77,24 +96,118 @@ impl Application {
             ..Search::default()
         });
         self.fill_search(SEARCH_PAGE);
-        vec![]
+        if was_everywhere {
+            self.ask_everywhere(String::new(), 0)
+        } else {
+            vec![]
+        }
+    }
+
+    /// Has searches look in every conversation, or only in the selected
+    /// one, and makes the search that is showing again.
+    pub(super) fn search_everywhere(&mut self, everywhere: bool) -> Vec<Effect> {
+        self.search_everywhere = everywhere;
+        match self.state.search_shown().map(|search| search.query.clone()) {
+            Some(query) => self.search(query),
+            None => vec![],
+        }
+    }
+
+    /// Asks the backend to read every conversation for `query` and answer
+    /// with the newest `limit` it finds. An empty query asks for nothing
+    /// and ends a pass that is still reading.
+    fn ask_everywhere(&self, query: String, limit: u32) -> Vec<Effect> {
+        #[cfg(feature = "cordn")]
+        {
+            vec![Effect::Backend(Command::Cordn(
+                crate::chat::CordnCommand::Search { query, limit },
+            ))]
+        }
+        #[cfg(not(feature = "cordn"))]
+        {
+            let _ = (query, limit);
+            vec![]
+        }
     }
 
     pub(super) fn more_results(&mut self) -> Vec<Effect> {
-        let shown = self.state.search_shown().filter(|search| search.more());
-        if let Some(shown) = shown.map(|search| search.results.len()) {
-            self.fill_search(shown + SEARCH_PAGE);
+        let Some(shown) = self.state.search_shown().filter(|search| search.more()) else {
+            return vec![];
+        };
+        if !shown.everywhere {
+            let show = shown.results.len() + SEARCH_PAGE;
+            self.fill_search(show);
+            return vec![];
         }
-        vec![]
+        let (query, asked) = (shown.query.clone(), shown.asked + SEARCH_PAGE as u32);
+        if let Some(search) = self.state.search.as_mut() {
+            search.asked = asked;
+            search.loading = true;
+        }
+        self.ask_everywhere(query, asked)
+    }
+
+    /// What the backend found in every conversation. An answer to a query
+    /// or a count no longer asked for is dropped.
+    pub(super) fn search_came(
+        &mut self,
+        query: String,
+        limit: u32,
+        hits: Vec<chat::SearchHit>,
+        total: u32,
+    ) {
+        let waiting = self.state.search.as_mut().filter(|search| {
+            search.everywhere && search.query == query && search.asked == limit
+        });
+        if let Some(search) = waiting {
+            search.next = hits.len() as u32;
+            search.results = hits;
+            search.total = total;
+            search.loading = false;
+            search.error = None;
+            // The open conversation may have changed since the backend read it.
+            self.settle_found_here();
+        }
     }
 
     /// The conversation's messages changed: a search showing beside it is
     /// made again, so it never lists what was since edited or deleted.
     pub(super) fn refresh_search(&mut self) {
-        let shown = self.state.search_shown().map(|search| search.results.len());
-        if let Some(shown) = shown {
-            self.fill_search(shown.max(SEARCH_PAGE));
+        let Some(shown) = self.state.search_shown() else {
+            return;
+        };
+        if shown.everywhere {
+            self.settle_found_here();
+        } else {
+            let show = shown.results.len().max(SEARCH_PAGE);
+            self.fill_search(show);
         }
+    }
+
+    /// Takes out of a search of every conversation what it found in the
+    /// selected one and is no longer there, or no longer holds the words.
+    /// The other conversations are as the backend last read them.
+    fn settle_found_here(&mut self) {
+        let state = &mut self.state;
+        let (Some(search), Some(here)) = (state.search.as_mut(), state.selected.as_deref()) else {
+            return;
+        };
+        // Only a timeline that is whole says a message is gone.
+        if !search.everywhere || !state.room_ready || state.detached {
+            return;
+        }
+        let words = crate::message_search::words(&search.query);
+        let before = search.results.len();
+        search.results.retain(|hit| {
+            hit.room != here
+                || state
+                    .messages
+                    .iter()
+                    .any(|message| message.item == hit.message.item && holds_every_word(message, &words))
+        });
+        let gone = (before - search.results.len()) as u32;
+        search.next = search.results.len() as u32;
+        search.total = search.total.saturating_sub(gone);
     }
 
     /// Fills the open search with the newest `show` of the messages it
@@ -108,7 +221,7 @@ impl Application {
         if state.selected.as_deref() != Some(search.place.as_str()) || !state.room_ready {
             return;
         }
-        let words = search_words(&search.query);
+        let words = crate::message_search::words(&search.query);
         let mut found = state
             .messages
             .iter()

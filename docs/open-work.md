@@ -7,48 +7,77 @@ File references were right on 2026-12-04.
 ## Message search
 
 **What works, since 2026-12-06.** The search box in a conversation's header
-searches that conversation. A message is found when its text holds every
-word typed, whatever the case; the newest come first, 25 at a time, and
-"Load More Results" adds 25. Clicking one jumps to it. Notices and deleted
-messages are not found, and the results follow the conversation: an edit or
-a deletion that takes a message out of them does so at once.
+searches that conversation or, with the switch at the top of the results,
+every conversation. A message is found when its text holds every word
+typed, whatever the case; the newest come first, 25 at a time, and "Load
+More Results" adds 25. Clicking one jumps to it, in
+whichever conversation it is. Notices and deleted messages are not found,
+and an edited message is found by what it says now.
 
-It asks nothing of the backend. A Cordn room's whole timeline is in memory
-while the room is open (`AppState::messages`), so `Application::search`
-(`crates/hushroom-core/src/application/header.rs`) reads through that. This
-replaces stage 1 of the earlier plan, which had the adapter decrypt the room
-again for each query. Measured on a build with `--profile fast`, made-up
-messages of about 120 characters: 1.6 ms to search 10,000 of them and 15 ms
-for 100,000. It runs once for each character typed.
+*This conversation* asks nothing of the backend. A Cordn room's whole
+timeline is in memory while the room is open (`AppState::messages`), so
+`Application::search` (`crates/hushroom-core/src/application/header.rs`)
+reads through that, and the results follow the conversation: an edit or a
+deletion that takes a message out of them does so at once. Measured on a
+build with `--profile fast`, made-up messages of about 120 characters:
+1.6 ms to search 10,000 of them and 15 ms for 100,000. It runs once for each
+character typed.
 
-Tested in the core (`application/tests.rs`: matching, order, pages, following
-the conversation, a query typed before the messages have come). **Not seen
+*Every conversation* is read by the Cordn adapter
+(`crates/hushroom-core/src/cordn_chat/search.rs`), because messages are held
+in `<root>/staircase.sqlite3` with body and tags sealed column by column
+(`content_enc`, `tags_enc`, AES-256-GCM under the key in `<root>/master.key`):
+SQL cannot match them and SQLite's FTS5, though compiled in, has nothing
+readable to index. `CordnCommand::Search` starts a pass on a blocking thread
+that opens each group's messages in turn and answers once, with
+`Event::SearchResults`; a newer query ends the pass at the next group. The
+pass fetches nothing: it does not build timelines, so no picture, profile or
+referred-to event is asked for on behalf of a message that only matched.
+Both scopes share one rule for a match
+(`crates/hushroom-core/src/message_search.rs`). Reading and matching 50,000
+stored messages of about 120 characters in 20 groups took 0.34 s on a build
+with `--profile fast` (timed on the store alone, without the edits and
+mentions the pass also works out), and it runs once for each character
+typed. That is why there is one answer for a pass and not one for each
+group, as the earlier plan had it.
+
+What the list of every conversation's results does not do: it is as the
+backend last read it, so a message edited or deleted in a conversation that
+is not open stays listed until the query changes or that conversation is
+opened. A message that came since is not added until then either.
+
+Tested in the core (`application/tests.rs`: matching, order, pages,
+following the conversation, a query typed before the messages have come,
+the request for every conversation and its answers, old answers dropped, the
+list staying as results are opened) and in the adapter (`search.rs`: one
+group's matches, edits, deletions, notices, polls). **Not tested:** the pass
+over a real account's store, which needs a signed-in runtime; and **not seen
 on screen:** the panel was not opened in a running build, because the
-machine it was written on had the app in use. Two small changes to the panel
-went in unseen with it: a result shows its day as well as its time, and a
-long message shows its first six lines.
+machine it was written on had the app in use. That covers the switch between
+"This chat" and "All chats", the conversation's name on each result of every
+conversation, and two earlier changes: a result shows its day as well as its
+time, and a long message shows its first six lines.
+
+Opening a result in another conversation was the first thing to jump to a
+message of a Cordn room that is not open. The adapter answered that with
+the timeline before the notice that the window was ready, and the
+application drops timelines until that notice, so the conversation would
+have stayed empty until something else redrew it. The order is now the one
+the application expects (`on_around` in `cordn_chat/commands.rs`). Nobody has
+watched it happen.
 
 **What does not work yet**
 
-- **Searching every conversation.** Messages are held in
-  `<root>/staircase.sqlite3` with body and tags sealed column by column
-  (`content_enc`, `tags_enc`, AES-256-GCM under the key in
-  `<root>/master.key`), so SQL cannot match them and SQLite's FTS5, though
-  compiled in, has nothing readable to index. It has to be a scan of
-  decrypted messages on this device, room by room, in the Cordn adapter:
-  a `Command::Search` and an `Event::SearchResults`, one event for each
-  room so the first hits show while the rest are read, and a newer query
-  cancelling the pass. `SearchHit` already names its room and
-  `Action::JumpInRoom` already crosses rooms. Two things to mind:
-  `build_timeline` (`cordn_chat/timeline.rs`) starts a download for every
-  picture in the room it builds, so the pass needs a way to make
-  `ChatMessage`s that does not; and the panel needs a switch between this
-  conversation and all of them.
-- **An index, only if that scan measures too slow.** A plain-text index on
-  disk would undo the sealing of the message columns, so the choices are an
-  index built in memory at start (it costs memory and start-up time) or a
-  sealed one of keyed word hashes (it matches whole words only, and shows
-  how often a word occurs to anyone who reads the file).
+- **An index, only if the pass measures too slow on a real account.** A
+  plain-text index on disk would undo the sealing of the message columns, so
+  the choices are an index built in memory at start (it costs memory and
+  start-up time) or a sealed one of keyed word hashes (it matches whole
+  words only, and shows how often a word occurs to anyone who reads the
+  file).
+- **The sample conversations of `--preview`** have no backend, so the switch
+  is not shown there.
+- **The header's search box keeps its text when another conversation is
+  opened**, while a search of one conversation ends there. Found, not fixed.
 - The search relays in settings are for finding people (NIP-50). Group
   messages are MLS ciphertext to every relay, so no relay can search them.
 
@@ -167,7 +196,11 @@ How references and their media are fetched is in
   needs the player to read from a growing file.
 - **A public name can resolve to an address inside the network.** The check
   on a picture's or relay's address reads the name, not what it resolves to.
-  Closing that needs a resolver that refuses private addresses.
+  Closing that needs a resolver that refuses private addresses. What it
+  leaves open is small: only `https` and `wss` addresses are followed and no
+  client here accepts a certificate it cannot verify, so a name pointed at
+  an inside address gets a connection and the start of a TLS handshake, and
+  no request unless the inside server holds a certificate for that name.
 - **The signing pool answers any relay that asks who is there.**
   `run_peer_loop` in `nostr/relay.rs` signs a kind 22242 for every `AUTH`
   challenge. References and profile lookups no longer go through that pool,

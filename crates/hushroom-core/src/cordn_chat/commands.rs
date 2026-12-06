@@ -211,15 +211,17 @@ impl Cordn {
 
     fn on_around(&mut self, room: String, events: &UnboundedSender<Event>) {
         if parse_room(&room).is_some() {
-            self.publish_timeline(&room, events);
+            // The application drops timelines until it hears that the
+            // window is ready, and shows the one that comes after.
             let _ = events.send(Event::HistoryLoaded {
-                room,
+                room: room.clone(),
                 direction: Direction::Around,
                 history: History::Loaded {
                     start: true,
                     present: true,
                 },
             });
+            self.publish_timeline(&room, events);
         }
     }
 
