@@ -44,12 +44,25 @@ group, as the earlier plan had it.
 What the list of every conversation's results does not do: it is as the
 backend last read it, so a message edited or deleted in a conversation that
 is not open stays listed until the query changes or that conversation is
-opened. A message that came since is not added until then either.
+opened. A message that came since is not added until then either. Results
+in the open conversation are brought up to it as it is now: one that is gone
+or no longer matches is taken out, and one that was edited and still matches
+shows its new text.
+
+A pass that cannot read the conversations says so in the panel, in place of
+"No matching messages found." (`Search::error`); a single group that cannot
+be read is logged and left out, and the others are still searched.
+
+One case is known and left: a message that arrives and matches between the
+backend reading its group and the open conversation's timeline holding it is
+taken out of the results as if it were gone, until the query changes. It
+needs a message to land inside a pass that takes a fraction of a second.
 
 Tested in the core (`application/tests.rs`: matching, order, pages,
 following the conversation, a query typed before the messages have come,
-the request for every conversation and its answers, old answers dropped, the
-list staying as results are opened) and in the adapter (`search.rs`: one
+the request for every conversation and its answers, old answers dropped, a
+pass that failed, the list staying as results are opened and following the
+open conversation's edits) and in the adapter (`search.rs`: one
 group's matches, edits, deletions, notices, polls). **Not tested:** the pass
 over a real account's store, which needs a signed-in runtime; and **not seen
 on screen:** the panel was not opened in a running build, because the
@@ -65,6 +78,36 @@ application drops timelines until that notice, so the conversation would
 have stayed empty until something else redrew it. The order is now the one
 the application expects (`on_around` in `cordn_chat/commands.rs`). Nobody has
 watched it happen.
+
+**Jumping to a message, corrected on 2026-12-06 and not seen on screen.** A
+review of the search found two faults in how the window carries out a jump
+(`src/ui/views/timeline.rs`, `src/ui/store.rs`), both older than the search
+and shared by everything that jumps: a search result, a pinned message, the
+quote above a reply.
+
+- The application counts a room's jumps from nothing each time it shows the
+  room, and the window remembered the last count it had carried out across
+  rooms. The first jump in a room has the count 0, which is what the window
+  started with and what it still held after a first jump anywhere else, so
+  that jump was marked as done without scrolling. The window now forgets
+  the count when no jump is asked for and when the room changes
+  (`NO_JUMP_SEEN`).
+- A timeline at its newest message follows it, and a list that is following
+  puts itself back at the end when it is next laid out. Revealing a message
+  did not stop that, so the list could return to the end at once. It now
+  stops following before it reveals the message, and follows again when it
+  is scrolled back to the end.
+
+Both were found by reading the code of the window and of GPUI's list, and
+the corrections were made the same way: there is no test that scrolls a
+window, and the app was in use. This is the first thing to try in a build:
+search, click a result at the top of a long conversation, and see that the
+timeline moves to it; then the same from "All chats" into another
+conversation, and from a pinned message.
+
+Opening a result of every conversation used to put the list of results back
+at its top, because changing room resets the side panel's scroll. It now
+stays where it was while that list is shown.
 
 **What does not work yet**
 

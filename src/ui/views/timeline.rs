@@ -153,6 +153,10 @@ pub fn render_timeline_with_options(
                     offset_in_item: px(0.0),
                 });
             } else {
+                // A list following its newest message is put back at the end
+                // by its next layout, whatever was revealed, so it stops
+                // following first. It follows again once back at the end.
+                timeline_list.pause_following_tail();
                 timeline_list.scroll_to_reveal_item(pos);
             }
         }

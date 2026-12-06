@@ -2194,13 +2194,13 @@ pub enum Event {
         result: Result<Vec<ChatMessage>, String>,
     },
     /// What a search of every conversation found: the newest `limit` of the
-    /// messages that hold every word of `query`, and how many there are in
-    /// all. `query` and `limit` are those of the request it answers.
+    /// messages that hold every word of `query` and how many there are in
+    /// all, or why the conversations could not be read. `query` and `limit`
+    /// are those of the request it answers.
     SearchResults {
         query: String,
         limit: u32,
-        hits: Vec<SearchHit>,
-        total: u32,
+        result: Result<(Vec<SearchHit>, u32), String>,
     },
     /// The group that people were invited to, by room id, or why they
     /// couldn't be.

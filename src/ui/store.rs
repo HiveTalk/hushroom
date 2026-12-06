@@ -545,6 +545,8 @@ pub struct HushroomStore {
     pub synced_room_id: Option<String>,
     pub synced_reset_version: u64,
     pub synced_selection_version: u64,
+    /// The count of the last jump the timeline carried out, or
+    /// [`NO_JUMP_SEEN`].
     pub synced_jump_seq: u64,
     pub synced_unread_seq: u64,
     pub synced_edit_item: Option<String>,
@@ -638,6 +640,12 @@ fn multi_input(placeholder: &str, cx: &mut App) -> Entity<InputState> {
         s
     })
 }
+
+/// What [`HushroomStore::synced_jump_seq`] holds while no jump has been
+/// carried out: a count no jump has. The application counts a room's jumps
+/// from nothing each time it shows a room, so a count kept from the room
+/// before would make the first jump in the next one look already done.
+pub const NO_JUMP_SEEN: u64 = u64::MAX;
 
 /// Fresh bottom-aligned timeline list following the tail (sticky-bottom chat
 /// semantics): user scroll-up disengages following, scrolling back to the end
@@ -1085,7 +1093,7 @@ impl HushroomStore {
             synced_room_id: None,
             synced_reset_version: 0,
             synced_selection_version: 0,
-            synced_jump_seq: 0,
+            synced_jump_seq: NO_JUMP_SEEN,
             synced_unread_seq: 0,
             synced_edit_item: None,
             synced_video_key: None,
@@ -1749,6 +1757,11 @@ impl HushroomStore {
             tray.show(TrayShown { unread, call });
         }
 
+        // With no jump asked for, none has been carried out: see NO_JUMP_SEEN.
+        if self.app.state.jump.is_none() {
+            self.synced_jump_seq = NO_JUMP_SEEN;
+        }
+
         // Sync composer draft, placeholder & reset sticky timeline scroll on room switch or logout
         let sel = self.app.state.selected.clone();
         if self.synced_room_id != sel
@@ -1776,8 +1789,19 @@ impl HushroomStore {
             });
             self.timeline_list = new_timeline_list();
             self.timeline_list_sync = (0, None, None);
+            // The room's jumps are counted from nothing again.
+            self.synced_jump_seq = NO_JUMP_SEEN;
             self.message_details = None;
-            self.right_panel_scroll.update(cx, |s, _| s.set_scroll_y_synced(0.0));
+            // The results of a search of every conversation stay where they
+            // were read to when one of them is opened.
+            let keeps_place = self
+                .app
+                .state
+                .search_shown()
+                .is_some_and(|search| search.everywhere);
+            if !keeps_place {
+                self.right_panel_scroll.update(cx, |s, _| s.set_scroll_y_synced(0.0));
+            }
         }
 
         let video_key = self

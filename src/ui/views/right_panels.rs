@@ -461,14 +461,22 @@ pub fn render_right_panels(
                                 .when(search.loading && search.results.is_empty(), |d| {
                                     d.child(div().text_xs().text_color(p.muted).child("Searching..."))
                                 })
-                                .when(!search.loading && search.results.is_empty(), |d| {
-                                    d.child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(p.faint)
-                                            .child("No matching messages found."),
-                                    )
+                                .when_some(search.error.clone(), |d, error| {
+                                    d.child(div().text_xs().text_color(p.danger).child(error))
                                 })
+                                .when(
+                                    !search.loading
+                                        && search.results.is_empty()
+                                        && search.error.is_none(),
+                                    |d| {
+                                        d.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(p.faint)
+                                                .child("No matching messages found."),
+                                        )
+                                    },
+                                )
                                 .children(search.results.iter().enumerate().map(|(ix, hit)| {
                                     let st_jmp = store.clone();
                                     let r_id = hit.room.clone();

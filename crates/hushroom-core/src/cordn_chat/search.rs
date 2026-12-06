@@ -26,45 +26,55 @@ impl Cordn {
         self.tasks.spawn(async move {
             // Reading and opening the messages is work for a thread that
             // may block; the adapter goes on meanwhile.
-            let found = tokio::task::spawn_blocking(move || {
+            let read = tokio::task::spawn_blocking(move || {
                 search_account(&runtime, &words, limit as usize, pass, &latest)
             })
-            .await
-            .ok()
-            .flatten();
-            if let Some((hits, total)) = found {
-                let _ = done_tx.send(Done::Searched {
-                    query,
-                    limit,
-                    hits,
-                    total,
-                });
-            }
+            .await;
+            let result = match read {
+                Ok(Ok(Some(found))) => Ok(found),
+                // Overtaken: the pass that overtook it answers.
+                Ok(Ok(None)) => return,
+                Ok(Err(error)) => Err(error),
+                Err(_) => Err("The search stopped before it finished.".to_owned()),
+            };
+            let _ = done_tx.send(Done::Searched {
+                query,
+                limit,
+                result,
+            });
         });
     }
 }
 
 /// The newest `limit` messages in the account's groups that hold every
 /// word, newest first, and how many hold them in all. Nothing, if another
-/// pass began while this one read.
+/// pass began while this one read; why, if the groups could not be listed.
+/// A group whose messages cannot be read is left out and logged.
 fn search_account(
     runtime: &AccountRuntime,
     words: &[String],
     limit: usize,
     pass: u64,
     latest: &AtomicU64,
-) -> Option<(Vec<SearchHit>, u32)> {
-    let groups = runtime.store_snapshot_groups().unwrap_or_default();
+) -> Result<Option<(Vec<SearchHit>, u32)>, String> {
+    let groups = runtime.store_snapshot_groups().map_err(|error| {
+        tracing::warn!(%error, "the conversations could not be listed for a search");
+        "Couldn't read the conversations to search them.".to_owned()
+    })?;
     let profiles = runtime.store_profiles().unwrap_or_default();
     let own = runtime.pubkey_hex();
     let mut hits = Vec::new();
     let mut total = 0;
     for group in groups {
         if latest.load(Ordering::Relaxed) != pass {
-            return None;
+            return Ok(None);
         }
-        let Ok(stored) = runtime.store_messages(&group.gid) else {
-            continue;
+        let stored = match runtime.store_messages(&group.gid) {
+            Ok(stored) => stored,
+            Err(error) => {
+                tracing::warn!(%error, "a conversation could not be read for a search");
+                continue;
+            }
         };
         let (found, count) = search_group(&stored, words, limit, &profiles, &own);
         total += count;
@@ -77,7 +87,7 @@ fn search_account(
     // Each group gave its newest, so the newest of them all are among them.
     hits.sort_by_key(|hit| std::cmp::Reverse(hit.message.timestamp));
     hits.truncate(limit);
-    Some((hits, total))
+    Ok(Some((hits, total)))
 }
 
 /// The newest `limit` messages of one group that hold every word, newest

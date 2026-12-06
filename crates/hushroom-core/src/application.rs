@@ -2204,9 +2204,8 @@ impl Application {
             Event::SearchResults {
                 query,
                 limit,
-                hits,
-                total,
-            } => self.search_came(query, limit, hits, total),
+                result,
+            } => self.search_came(query, limit, result),
             Event::Reactors {
                 item,
                 key,

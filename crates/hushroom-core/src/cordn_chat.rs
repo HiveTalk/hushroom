@@ -680,8 +680,7 @@ pub(crate) enum Done {
     Searched {
         query: String,
         limit: u32,
-        hits: Vec<crate::chat::SearchHit>,
-        total: u32,
+        result: Result<(Vec<crate::chat::SearchHit>, u32), String>,
     },
     ExpressionsLoaded {
         packs: Vec<EmojiPack>,
@@ -1125,14 +1124,12 @@ impl Cordn {
                 Done::Searched {
                     query,
                     limit,
-                    hits,
-                    total,
+                    result,
                 } => {
                     let _ = events.send(Event::SearchResults {
                         query,
                         limit,
-                        hits,
-                        total,
+                        result,
                     });
                 }
                 Done::ExpressionsLoaded { packs, gifs } => {

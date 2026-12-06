@@ -147,26 +147,38 @@ impl Application {
         self.ask_everywhere(query, asked)
     }
 
-    /// What the backend found in every conversation. An answer to a query
-    /// or a count no longer asked for is dropped.
+    /// What the backend found in every conversation, or why it could not
+    /// read them. An answer to a query or a count no longer asked for is
+    /// dropped.
     pub(super) fn search_came(
         &mut self,
         query: String,
         limit: u32,
-        hits: Vec<chat::SearchHit>,
-        total: u32,
+        result: Result<(Vec<chat::SearchHit>, u32), String>,
     ) {
         let waiting = self.state.search.as_mut().filter(|search| {
             search.everywhere && search.query == query && search.asked == limit
         });
-        if let Some(search) = waiting {
-            search.next = hits.len() as u32;
-            search.results = hits;
-            search.total = total;
-            search.loading = false;
-            search.error = None;
-            // The open conversation may have changed since the backend read it.
-            self.settle_found_here();
+        let Some(search) = waiting else {
+            return;
+        };
+        search.loading = false;
+        match result {
+            Ok((hits, total)) => {
+                search.next = hits.len() as u32;
+                search.results = hits;
+                search.total = total;
+                search.error = None;
+                // The open conversation may have changed since the backend read it.
+                self.settle_found_here();
+            }
+            // What was found before is not what this query finds.
+            Err(error) => {
+                search.results.clear();
+                search.next = 0;
+                search.total = 0;
+                search.error = Some(error);
+            }
         }
     }
 
@@ -184,9 +196,11 @@ impl Application {
         }
     }
 
-    /// Takes out of a search of every conversation what it found in the
-    /// selected one and is no longer there, or no longer holds the words.
-    /// The other conversations are as the backend last read them.
+    /// Brings what a search of every conversation found in the selected one
+    /// up to that conversation as it is now: a message that is no longer
+    /// there, or no longer holds the words, is taken out, and one that was
+    /// edited and still holds them says what it says now. The other
+    /// conversations are as the backend last read them.
     fn settle_found_here(&mut self) {
         let state = &mut self.state;
         let (Some(search), Some(here)) = (state.search.as_mut(), state.selected.as_deref()) else {
@@ -198,12 +212,20 @@ impl Application {
         }
         let words = crate::message_search::words(&search.query);
         let before = search.results.len();
-        search.results.retain(|hit| {
-            hit.room != here
-                || state
-                    .messages
-                    .iter()
-                    .any(|message| message.item == hit.message.item && holds_every_word(message, &words))
+        search.results.retain_mut(|hit| {
+            if hit.room != here {
+                return true;
+            }
+            let now = state
+                .messages
+                .iter()
+                .find(|message| message.item == hit.message.item)
+                .filter(|message| holds_every_word(message, &words));
+            if let Some(now) = now {
+                hit.message.body.clone_from(&now.body);
+                hit.message.edited = now.edited;
+            }
+            now.is_some()
         });
         let gone = (before - search.results.len()) as u32;
         search.next = search.results.len() as u32;

@@ -1251,8 +1251,7 @@ fn a_search_of_every_conversation_asks_the_backend_and_lists_what_it_answers() {
     app.apply(Event::SearchResults {
         query: "lunch".into(),
         limit: 25,
-        hits: vec![hit("general", "e:7", "team lunch"), hit("dm", "e:1", "lunch here")],
-        total: 2,
+        result: Ok((vec![hit("general", "e:7", "team lunch"), hit("dm", "e:1", "lunch here")], 2)),
     });
     let search = app.state.search_shown().unwrap();
     assert_eq!(found(&app), ["e:7", "e:1"]);
@@ -1263,8 +1262,7 @@ fn a_search_of_every_conversation_asks_the_backend_and_lists_what_it_answers() {
     app.apply(Event::SearchResults {
         query: "lun".into(),
         limit: 25,
-        hits: vec![],
-        total: 0,
+        result: Ok((vec![], 0)),
     });
     assert_eq!(found(&app), ["e:7", "e:1"]);
 
@@ -1300,8 +1298,7 @@ fn a_search_of_every_conversation_asks_for_more_and_drops_an_older_answer() {
     app.apply(Event::SearchResults {
         query: "match".into(),
         limit: 25,
-        hits: page(25),
-        total: 40,
+        result: Ok((page(25), 40)),
     });
     assert!(app.state.search_shown().unwrap().more());
 
@@ -1311,20 +1308,55 @@ fn a_search_of_every_conversation_asks_for_more_and_drops_an_older_answer() {
     app.apply(Event::SearchResults {
         query: "match".into(),
         limit: 25,
-        hits: page(3),
-        total: 3,
+        result: Ok((page(3), 3)),
     });
     assert_eq!(found(&app).len(), 25);
     app.apply(Event::SearchResults {
         query: "match".into(),
         limit: 50,
-        hits: page(40),
-        total: 40,
+        result: Ok((page(40), 40)),
     });
     let search = app.state.search_shown().unwrap();
     assert_eq!((search.total, search.next, search.loading), (40, 40, false));
     assert!(!search.more());
     assert!(app.dispatch(Action::MoreResults).is_empty());
+}
+
+#[cfg(feature = "cordn")]
+#[test]
+fn a_search_of_every_conversation_says_when_it_could_not_read_them() {
+    let mut app = searchable(vec![]);
+    app.dispatch(Action::SearchEverywhere(true));
+    app.dispatch(Action::Search("hello".into()));
+    app.apply(Event::SearchResults {
+        query: "hello".into(),
+        limit: 25,
+        result: Ok((vec![hit("general", "e:9", "hello all")], 1)),
+    });
+    app.dispatch(Action::Search("hello all".into()));
+    assert_eq!(found(&app), ["e:9"], "shown until the answer");
+
+    app.apply(Event::SearchResults {
+        query: "hello all".into(),
+        limit: 25,
+        result: Err("Couldn't read the conversations to search them.".into()),
+    });
+    let search = app.state.search_shown().unwrap();
+    assert!(!search.loading, "it is not left waiting");
+    assert!(search.results.is_empty() && search.total == 0);
+    assert_eq!(
+        search.error.as_deref(),
+        Some("Couldn't read the conversations to search them.")
+    );
+
+    // The next answer that comes clears it.
+    app.dispatch(Action::Search("hello".into()));
+    app.apply(Event::SearchResults {
+        query: "hello".into(),
+        limit: 25,
+        result: Ok((vec![], 0)),
+    });
+    assert_eq!(app.state.search_shown().unwrap().error, None);
 }
 
 #[cfg(feature = "cordn")]
@@ -1336,12 +1368,11 @@ fn a_search_of_every_conversation_stays_as_its_results_are_opened() {
     app.apply(Event::SearchResults {
         query: "hello".into(),
         limit: 25,
-        hits: vec![
+        result: Ok((vec![
             hit("general", "e:9", "hello all"),
             hit("general", "e:8", "hello again"),
             hit("dm", "e:1", "hello there"),
-        ],
-        total: 3,
+        ], 3)),
     });
 
     // Opening a result in another conversation keeps the list.
@@ -1363,6 +1394,23 @@ fn a_search_of_every_conversation_stays_as_its_results_are_opened() {
     assert_eq!(found(&app), ["e:1"]);
     let search = app.state.search_shown().unwrap();
     assert_eq!((search.total, search.next), (1, 1));
+
+    // Back in the first conversation its result is edited and still says
+    // the word: it stays, saying what the message says now.
+    app.dispatch(Action::Navigate(Navigation::DirectMessages));
+    app.dispatch(Action::SelectRoom("dm".into()));
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![ChatMessage {
+            edited: true,
+            ..said("e:1", "hello everyone")
+        }]),
+    });
+    let search = app.state.search_shown().unwrap();
+    assert_eq!(found(&app), ["e:1"]);
+    assert_eq!(search.results[0].message.body, "hello everyone");
+    assert!(search.results[0].message.edited);
+    assert_eq!(search.total, 1);
 
     // The sample conversations have no backend to read them.
     let mut preview = Application::default();
