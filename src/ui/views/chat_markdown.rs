@@ -32,6 +32,7 @@ use hushroom_core::{
     cordn::{
         BuiltInPack, Nip30,
         links::{self, CordnLink},
+        references,
     },
     git_links::{
         self as git, GIT_CARDS_FULL, GitLinkKind, GitRef, GitStatus, ParsedCommitHeader,
@@ -747,6 +748,53 @@ fn link_ranges(seg: &str) -> Vec<Range<usize>> {
     ranges
 }
 
+/// A stretch of an inline segment that leads somewhere.
+struct InlineLink {
+    range: Range<usize>,
+    /// What is drawn in its place.
+    shown: String,
+    /// The page a click opens.
+    opens: String,
+    /// What a right click copies.
+    copies: String,
+}
+
+/// The web addresses in an inline segment, and the Nostr notes, articles and
+/// other events it refers to. An address shows as it is. A reference shows
+/// short, since the whole of it is a hundred characters that say nothing to a
+/// reader; it opens on njump.me, as the Git cards do, and copies whole.
+fn inline_links(seg: &str) -> Vec<InlineLink> {
+    let mut links: Vec<InlineLink> = link_ranges(seg)
+        .into_iter()
+        .map(|range| {
+            let url = seg[range.clone()].to_owned();
+            InlineLink {
+                range,
+                shown: url.clone(),
+                opens: url.clone(),
+                copies: url,
+            }
+        })
+        .collect();
+    let addresses = links.len();
+    for reference in references::find(seg) {
+        let inside_an_address = links[..addresses].iter().any(|link| {
+            link.range.start < reference.range.end && reference.range.start < link.range.end
+        });
+        if inside_an_address {
+            continue;
+        }
+        links.push(InlineLink {
+            shown: reference.short(),
+            opens: format!("https://njump.me/{}", reference.token),
+            copies: seg[reference.range.clone()].to_owned(),
+            range: reference.range,
+        });
+    }
+    links.sort_by_key(|link| link.range.start);
+    links
+}
+
 /// The longest run of characters one wrap token keeps before it is split, so
 /// flex-wrap can move the rest of it onto the next line. Long unbroken tokens
 /// (URLs, pasted keys) would otherwise overflow the message column no matter
@@ -842,20 +890,25 @@ fn render_segment_with_links(
     italic: bool,
     out: &mut Vec<AnyElement>,
 ) {
-    let ranges = link_ranges(seg);
-    if ranges.is_empty() {
+    let links = inline_links(seg);
+    if links.is_empty() {
         push_word_elements(seg, theme, italic, out);
         return;
     }
     let mut text_start = 0usize;
-    for range in ranges {
+    for InlineLink {
+        range,
+        shown: url,
+        opens,
+        copies,
+    } in links
+    {
         if range.start > text_start {
             let head = &seg[text_start..range.start];
             if !head.is_empty() {
                 push_word_elements(head, theme, italic, out);
             }
         }
-        let url = seg[range.clone()].to_owned();
         // A long URL splits into pieces of its own so the wrap row can break
         // inside it; every piece opens or copies the whole address.
         let mut chunks: Vec<(usize, &str)> = Vec::new();
@@ -871,8 +924,8 @@ fn render_segment_with_links(
         }
         chunks.push((piece_start, &url[piece_start..]));
         for (chunk_index, (piece_start, piece)) in chunks.into_iter().enumerate() {
-            let url_open = url.clone();
-            let url_copy = url.clone();
+            let url_open = opens.clone();
+            let url_copy = copies.clone();
             out.push(
                 div()
                     .id(SharedString::from(format!(
@@ -1631,6 +1684,9 @@ fn render_embed_card(
         "Referenced Note".to_owned()
     };
 
+    // A card that leads somewhere opens it on a click and copies it on a
+    // right click, as a link in the text does.
+    let leads_to = (!emb.url.is_empty()).then(|| emb.url.clone());
     div()
         .id(SharedString::from(format!("msg-embed-{msg_ix}-{emb_ix}")))
         .mt_1()
@@ -1644,6 +1700,22 @@ fn render_embed_card(
         .flex()
         .flex_col()
         .gap_1()
+        .when_some(leads_to, |card, url| {
+            let (open, copy) = (url.clone(), url);
+            let accent = p.accent;
+            card.cursor_pointer()
+                .hover(move |style| style.border_color(accent))
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    crate::ui::browser::open(&open);
+                })
+                .on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    copy_with_toast("link", copy.clone(), cx);
+                })
+        })
         .child(
             div()
                 .flex()
@@ -1859,7 +1931,7 @@ pub fn extract_cordn_link(body: &str) -> Option<(String, String, &'static str)> 
 
 #[cfg(test)]
 mod tests {
-    use super::{WORD_WRAP_CHARS, link_ranges, wrap_token_ranges};
+    use super::{WORD_WRAP_CHARS, inline_links, link_ranges, references, wrap_token_ranges};
 
     fn tokens(text: &str) -> Vec<String> {
         wrap_token_ranges(text)
@@ -1920,5 +1992,37 @@ mod tests {
     fn markdown_link_destinations_are_not_bare_urls() {
         assert!(urls("[site](https://example.com)").is_empty());
         assert_eq!(urls("see https://example.com."), ["https://example.com"]);
+    }
+
+    /// `note1…` for the event whose id is all `11`.
+    const NOTE: &str = "note1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygsglnzgl";
+
+    #[test]
+    fn a_reference_in_the_text_shows_short_opens_on_the_web_and_copies_whole() {
+        assert_eq!(references::find(NOTE).len(), 1, "the test's note decodes");
+        let seg = format!("read nostr:{NOTE} and https://example.com/a?b=c, ok");
+        let links = inline_links(&seg);
+        assert_eq!(links.len(), 2);
+
+        let reference = &links[0];
+        assert_eq!(&seg[reference.range.clone()], format!("nostr:{NOTE}"));
+        assert_eq!(reference.shown, "note1…gsglnzgl");
+        assert_eq!(reference.opens, format!("https://njump.me/{NOTE}"));
+        assert_eq!(reference.copies, format!("nostr:{NOTE}"));
+
+        let address = &links[1];
+        assert_eq!(address.shown, "https://example.com/a?b=c");
+        assert_eq!(address.opens, address.shown);
+        assert_eq!(address.copies, address.shown);
+    }
+
+    #[test]
+    fn a_reference_inside_a_web_address_is_part_of_the_address() {
+        let seg = format!("https://njump.me/{NOTE} {NOTE}");
+        let links = inline_links(&seg);
+        assert_eq!(links.len(), 2);
+        assert_eq!(links[0].shown, format!("https://njump.me/{NOTE}"));
+        assert_eq!(links[1].copies, NOTE);
+        assert!(inline_links("nothing to see, note1 or otherwise").is_empty());
     }
 }

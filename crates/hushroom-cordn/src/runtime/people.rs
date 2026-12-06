@@ -54,7 +54,11 @@ impl AccountRuntime {
             }
         }
         let chase = !matches!(self.transport_override, TransportOverride::Fixed(_));
-        let (rows, _) = profiles::fetch_profiles(&self.relays, pubkeys, &relay_urls, chase).await;
+        // Through connections with no signer. Besides the relays set here,
+        // this asks relays named in a link and, when chasing, relays the
+        // people looked up list as theirs: none of them is owed this
+        // account's key, which the signing pool gives any relay that asks.
+        let (rows, _) = profiles::fetch_profiles(&self.lookups, pubkeys, &relay_urls, chase).await;
         let updated_pks = self.cache_profile_rows(rows)?;
         if !updated_pks.is_empty() {
             let _ = self
@@ -111,70 +115,77 @@ impl AccountRuntime {
         Ok(found)
     }
 
-    /// Returns a cached quoted note preview for `ev_ref` or initiates a relay fetch strictly to
-    /// `ev_ref.relays` (never querying user/discovery relays for hintless references).
-    pub fn note_preview_or_fetch(
-        self: &Arc<Self>,
-        gid: &str,
-        ev_ref: &EventRef,
-    ) -> Option<NotePreviewRecord> {
-        let id = ev_ref.id_hex.to_ascii_lowercase();
-        if let Some(entry) = self.note_cache.lock().unwrap().get(&id).cloned() {
-            match entry {
-                CachedNote::Hit(rec) => return Some(rec),
-                CachedNote::Miss { at_ms }
-                    if now_unix_millis().saturating_sub(at_ms) < NOTE_MISS_TTL_MS =>
-                {
-                    return None;
-                }
-                CachedNote::Miss { .. } => {}
+    /// What `target` refers to, if it has been found. If it has not been
+    /// looked for lately it is looked for now, and `gid`'s timeline is said
+    /// to have changed once it is found.
+    ///
+    /// The look goes through connections that have no signer, to the relays
+    /// this account asks about people and then to a few the reference names:
+    /// see [`references`].
+    pub fn referenced_or_fetch(self: &Arc<Self>, gid: &str, target: &Target) -> Option<Referenced> {
+        let key = target.key();
+        match self.referenced.lock().unwrap().get(&key) {
+            Some(Looked::Found(found)) => return Some(found.clone()),
+            Some(Looked::NotFound { at_ms })
+                if now_unix_millis().saturating_sub(*at_ms) < NOT_FOUND_FOR_MS =>
+            {
+                return None;
             }
+            _ => {}
         }
-        let hinted = normalize_relays(&ev_ref.relays);
-        if hinted.is_empty() || !matches!(self.transport_override, TransportOverride::RealRelays) {
+        if !matches!(self.transport_override, TransportOverride::RealRelays) {
             return None;
         }
-        if !self.note_inflight.lock().unwrap().insert(id.clone()) {
+        if !self.looking.lock().unwrap().insert(key.clone()) {
             return None;
         }
         let rt = self.clone();
         let gid = gid.to_string();
+        let target = target.clone();
         tokio::spawn(async move {
-            let fetched = profiles::fetch_note_from_relays(&rt.relays, &id, &hinted).await;
-            {
-                let mut cache = rt.note_cache.lock().unwrap();
-                match &fetched {
-                    Some(rec) => {
-                        cache.insert(id.clone(), CachedNote::Hit(rec.clone()));
-                    }
-                    None => {
-                        cache.insert(
-                            id.clone(),
-                            CachedNote::Miss {
-                                at_ms: now_unix_millis(),
-                            },
-                        );
-                    }
-                }
-            }
-            rt.note_inflight.lock().unwrap().remove(&id);
-            if let Some(rec) = fetched {
-                let missing_author = rt
-                    .store
-                    .lock()
-                    .unwrap()
-                    .profile(&rec.author_pubkey)
-                    .ok()
-                    .flatten()
-                    .is_none();
-                if missing_author {
-                    let _ = rt
-                        .fetch_profiles_with_hints(&[rec.author_pubkey], &hinted)
+            let known = rt.store_discovery_relays().unwrap_or_default();
+            let found = match rt.looks.acquire().await {
+                Ok(_slot) => references::fetch(&rt.lookups, &target, &known).await,
+                Err(_) => None,
+            };
+            rt.keep_referenced(key.clone(), found.clone());
+            rt.looking.lock().unwrap().remove(&key);
+            let Some(found) = found else {
+                return;
+            };
+            let author_unknown = rt
+                .store
+                .lock()
+                .unwrap()
+                .profile(&found.author_pubkey)
+                .ok()
+                .flatten()
+                .is_none();
+            if author_unknown {
+                // By the same connections, and from the known relays alone.
+                let (rows, _) =
+                    profiles::fetch_profiles(&rt.lookups, &[found.author_pubkey], &known, false)
                         .await;
-                }
-                let _ = rt.events_tx.send(RuntimeEvent::TimelineUpdated { gid });
+                let _ = rt.cache_profile_rows(rows);
             }
+            let _ = rt.events_tx.send(RuntimeEvent::TimelineUpdated { gid });
         });
         None
+    }
+
+    fn keep_referenced(&self, key: String, found: Option<Referenced>) {
+        let mut kept = self.referenced.lock().unwrap();
+        if kept.len() >= REFERENCES_KEPT && !kept.contains_key(&key) {
+            kept.clear();
+        }
+        kept.insert(
+            key,
+            match found {
+                Some(found) => Looked::Found(found),
+                None => Looked::NotFound {
+                    at_ms: now_unix_millis(),
+                },
+            },
+        );
     }
 }

@@ -51,7 +51,7 @@ use hushroom_cordn::{
 use crate::{
     chat::{
         Attachment, ChatMember, ChatMessage, ChatRoom, ChatServer, ChessNip64, Command, Contact,
-        Delivery, Direction, Embed, Event, ForwardFailure, History, NewPoll, Notice, NoticeKind,
+        Delivery, Direction, Event, ForwardFailure, History, NewPoll, Notice, NoticeKind,
         Notification, Picture, Placement, Poll, PollAnswer, Reaction, Reacts, Reply, Role,
         RoomIndex, ServerFolder, Start, Video, VideoCommand, decode_preview, decode_view,
         notification_text, plain_snippet, sort_members,
@@ -63,6 +63,7 @@ use crate::{
 mod account_commands;
 mod commands;
 mod expressions;
+mod reference_cards;
 mod rooms;
 mod snapshot;
 mod timeline;

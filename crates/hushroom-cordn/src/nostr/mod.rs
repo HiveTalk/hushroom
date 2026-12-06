@@ -8,6 +8,7 @@ pub mod nip19;
 pub mod nip44;
 pub mod nip46;
 pub mod profiles;
+pub mod references;
 pub mod relay;
 pub mod signer;
 

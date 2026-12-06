@@ -38,11 +38,11 @@ use crate::mls::messages::ProposalSummary;
 use crate::nostr::bech32::normalize_pubkey;
 use crate::nostr::event::Filter;
 use crate::group_ref::GroupRef;
-use crate::nostr::nip19::EventRef;
 use crate::nostr::nip46::{
     parse_bunker_or_nip05, AuthUrlCallback, Nip46Client, Nip46SessionConfig,
 };
-use crate::nostr::profiles::{self, NotePreviewRecord, ProfileDetails, ProfileRow};
+use crate::nostr::profiles::{self, ProfileDetails, ProfileRow};
+use crate::nostr::references::{self, Referenced, Target};
 use crate::nostr::relay::{
     normalize_relays, now_unix_millis, now_unix_secs, RelayPool, SubscriptionItem,
 };
@@ -117,13 +117,21 @@ pub enum TransportOverride {
     Fixed(Arc<dyn ContextVmTransport>),
 }
 
+/// An event a message refers to, as the last look for it left it.
 #[derive(Clone)]
-enum CachedNote {
-    Hit(NotePreviewRecord),
-    Miss { at_ms: i64 },
+enum Looked {
+    Found(Referenced),
+    NotFound { at_ms: i64 },
 }
 
-const NOTE_MISS_TTL_MS: i64 = 60_000;
+/// How long an event that was not found is left before it is looked for
+/// again. Every look tells relays what this address is reading.
+const NOT_FOUND_FOR_MS: i64 = 5 * 60_000;
+/// How many referred-to events are kept, found or not.
+const REFERENCES_KEPT: usize = 512;
+/// How many are looked for at once: a room full of references must not open
+/// a subscription for each on every relay together.
+const LOOKS_AT_ONCE: usize = 4;
 
 pub struct AccountRuntime {
     store: Arc<StdMutex<CordnStore>>,
@@ -134,8 +142,12 @@ pub struct AccountRuntime {
     transport_override: TransportOverride,
     sessions: AsyncMutex<HashMap<String, CordnCoordinatorApi>>,
     group_locks: AsyncMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
-    note_cache: Arc<StdMutex<HashMap<String, CachedNote>>>,
-    note_inflight: Arc<StdMutex<HashSet<String>>>,
+    /// Connections with no signer, for looking up what messages refer to:
+    /// a relay reached through `relays` that asks who is there is told.
+    lookups: Arc<RelayPool>,
+    referenced: Arc<StdMutex<HashMap<String, Looked>>>,
+    looking: Arc<StdMutex<HashSet<String>>>,
+    looks: Arc<tokio::sync::Semaphore>,
     events_tx: broadcast::Sender<RuntimeEvent>,
 }
 
@@ -317,8 +329,10 @@ impl AccountRuntime {
             transport_override,
             sessions: AsyncMutex::new(HashMap::new()),
             group_locks: AsyncMutex::new(HashMap::new()),
-            note_cache: Arc::new(StdMutex::new(HashMap::new())),
-            note_inflight: Arc::new(StdMutex::new(HashSet::new())),
+            lookups: Arc::new(RelayPool::with_signer(None)),
+            referenced: Arc::new(StdMutex::new(HashMap::new())),
+            looking: Arc::new(StdMutex::new(HashSet::new())),
+            looks: Arc::new(tokio::sync::Semaphore::new(LOOKS_AT_ONCE)),
             events_tx,
         }))
     }

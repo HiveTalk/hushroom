@@ -146,6 +146,40 @@ How the key is kept is in [architecture](architecture.md). Left open on
   `src/ui/views/sign_in.rs` calls `chat::can_restore`, which reads the key
   file and opens the database.
 
+## What a message makes Hushroom fetch, and the image viewer
+
+How references are fetched is in [architecture](architecture.md). Left open
+on 2026-12-05:
+
+- **Not looked at by eye.** The image viewer's dragging, scrolling, pinching
+  and double click (`src/ui/image_view.rs`), the reference cards and the short
+  links in the text were built and tested as state and as text, and nobody
+  has watched them on screen: preview mode loads no pictures and has no
+  relays. The lookup itself was run once against the public relays, where a
+  note and an article came back by id and by address in under half a second.
+- **The signing pool answers any relay that asks who is there.**
+  `run_peer_loop` in `nostr/relay.rs` signs a kind 22242 for every `AUTH`
+  challenge. References and profile lookups no longer go through that pool,
+  but whatever else reaches a relay somebody else named still would. Search
+  (`search_people`) and publishing use relays set in the instance or by the
+  person. Worth doing: let the pool sign only for relays the account has a
+  reason to tell, and say no to the rest.
+- **Profile lookups lost `AUTH`.** They moved to the pool with no signer. A
+  discovery relay that wants `AUTH` before it answers a read now answers
+  nothing; none of the four Hushroom ships with does.
+- **There is no setting for remote content.** Pictures, link previews, media
+  and now referred-to events load as a message is shown, from servers its
+  sender chose. Each tells that server an address and a time. A setting to
+  load on a click would cover them all.
+- **A reference opens on njump.me.** That page is someone else's, and opening
+  it tells them which event was opened. It is the same page the Git cards
+  use; one constant each in `chat_markdown.rs` and `reference_cards.rs`.
+- **Elsewhere a reference still shows whole:** in a reply's quote, a
+  notification and the conversation list. A person mentioned inside a
+  referred-to note is named only if their profile is already known.
+- **Only cards, no pictures.** An article's `image` tag and the pictures a
+  note links to are not shown on the card.
+
 ## Ideas raised and not started
 
 - **Skip the catch-up before a send when the room is current.** Each send

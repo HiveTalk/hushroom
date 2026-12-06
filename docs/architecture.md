@@ -63,7 +63,7 @@ in `cordn_chat/` by area: `commands` (the shared `Command`s),
 `account_commands` (the ones only this network has), `snapshot`, `rooms`,
 `timeline`, `expressions` and `video`.
 `crates/hushroom-cordn` itself is organized by protocol layer:
-`nostr/` (keys, Schnorr, NIP-44, NIP-19/42, relays, profiles), `mls/` (the
+`nostr/` (keys, Schnorr, NIP-44, NIP-19/42, relays, profiles, references), `mls/` (the
 `0x0001` Cordn group, mls-quartz compatible; its `treekem` module holds the
 path-secret rules that both the group and the RFC 9420 test vectors run), `contextvm/` (RPC client,
 coordinator, CEP-22/41 contracts, giftwrap), `codec/` (sealed envelopes,
@@ -187,6 +187,27 @@ kilobyte per member for each kept epoch, measured on groups that had just made
 six commits: 15 KB in all for 10 members, 240 KB for 200, 600 KB for 500. The
 size does not grow with time, but the whole state is sealed and written again
 each time it is saved.
+
+**What a message can make Hushroom fetch.** A message may refer to a Nostr
+event: `note1…`, `nevent1…` or `naddr1…`, bare or after `nostr:`.
+`nostr/references.rs` finds them and fetches the event, of any kind, and
+`cordn_chat/reference_cards.rs` in `hushroom-core` makes the card: what kind
+of event it is, who wrote it, its title, and a few lines of what it says. An
+event of a kind not known to hold prose shows only what its tags say of it,
+never its content, which may be data or ciphertext. In the text the
+reference shows short and opens on njump.me, as the Git cards do
+(`src/ui/views/chat_markdown.rs`).
+
+Asking a relay for an event tells it that this address is reading that event
+now, so who is asked is decided here and not by the message. The runtime
+keeps two relay pools. `relays` signs: it answers a relay's `AUTH` with the
+account's key, which coordinators need. `lookups` has no signer and answers
+no `AUTH`; referred-to events and profiles are fetched through it, so a relay
+somebody else chose learns an address and never a key. A referred-to event is
+asked for at the account's discovery relays first, and at relays the
+reference names only when those do not have it: at most three of them, over
+TLS, and not by number or by a name inside the local network. Four are looked
+up at a time, and one that was not found is left for five minutes.
 
 The layers depend downwards only: `nostr/` knows nothing of the layers above
 it, and neither the store nor the protocol modules name a server. Cordn

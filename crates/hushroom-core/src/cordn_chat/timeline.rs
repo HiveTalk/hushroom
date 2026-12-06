@@ -390,15 +390,22 @@ impl Cordn {
                 });
             let mut embeds = Vec::new();
             if !has_poll && !has_chess {
-                for ev_ref in profiles::extract_nevent_tokens(&body_raw) {
-                    if let Some(note) = self.runtime.note_preview_or_fetch(&gid, &ev_ref) {
-                        embeds.push(Embed {
-                            provider: "Nostr Note".into(),
-                            author: display_author(&note.author_pubkey, &profiles),
-                            description: note.content,
-                            footer: crate::clock::time(note.created_at.max(0) as u64),
-                            ..Default::default()
-                        });
+                // Notes, articles and other events the message refers to.
+                // A repository, issue or patch has a card of its own.
+                let mut referred = HashSet::new();
+                for reference in hushroom_cordn::nostr::references::find(&body_raw) {
+                    if embeds.len() >= reference_cards::CARDS_A_MESSAGE {
+                        break;
+                    }
+                    if crate::git_links::parse_git_link(&reference.token).is_some()
+                        || !referred.insert(reference.target.key())
+                    {
+                        continue;
+                    }
+                    if let Some(found) =
+                        self.runtime.referenced_or_fetch(&gid, &reference.target)
+                    {
+                        embeds.push(reference_cards::card(&reference, &found, &profiles));
                     }
                 }
             }
