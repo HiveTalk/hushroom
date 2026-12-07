@@ -157,9 +157,9 @@ in `src/ui/store.rs`: the `Effect::Notify` arm posts through GPUI's
 `cx.on_system_notification_response`, set when the store is made, raises
 the window and opens the conversation of one that is clicked.
 
-Nobody has watched one arrive. It posts only from an app bundle with a
-bundle id, so the build from a checkout shows nothing, and the machine it
-was written on had the installed app in use. What the tests cover is the tag
+Banners have since been seen arriving from a bundled build (2026-12-07);
+the points below have not been gone through one by one. It posts only from
+an app bundle with a bundle id, so the build from a checkout shows nothing. What the tests cover is the tag
 a notification carries, which is how a click finds its conversation. **To
 check with the first bundled build:**
 
@@ -172,6 +172,19 @@ check with the first bundled build:**
 - Two messages in one conversation should give two banners. Each is posted
   under a tag of its own because macOS replaces a notification whose tag is
   in use, and whether it shows a banner again when it does was not looked up.
+
+**A banner can show an icon the bundle no longer has (2026-12-07).** The
+bundle in `/Applications` had its icon file replaced twice while its
+`Info.plist` stayed as it was, and banners went on showing the first
+drawing through a restart of the Mac, although Finder's own call returned
+the new one. Setting the bundle's version, registering it again with
+`lsregister -f` and restarting `usernoted` and `NotificationCenter` changed
+nothing. What did: removing `/Library/Caches/com.apple.iconservices.store`
+(with `sudo`) and, in the user's cache folder (`getconf
+DARWIN_USER_CACHE_DIR`), `com.apple.iconservices`,
+`com.apple.dock.iconcache` and `com.apple.notificationcenterui`, then
+restarting the Mac. Which of the four held the old picture was not found
+out. A release installed from the disk image has not been seen to do this.
 
 What it does not do:
 
