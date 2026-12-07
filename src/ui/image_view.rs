@@ -14,8 +14,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, Bounds, CursorStyle, Entity, ObjectFit, Pixels, Point, RenderImage, ScrollDelta,
-    SharedString, Size, canvas, div, img, point, prelude::*, px, relative, size,
+    AnyElement, Bounds, Corners, CursorStyle, DevicePixels, Entity, ObjectFit, Pixels, Point,
+    RenderImage, ScrollDelta, SharedString, Size, canvas, div, point, prelude::*, px, relative,
+    size,
 };
 use kit::primitives::{DragAxis, PointerDrag};
 
@@ -174,6 +175,34 @@ pub fn reach(zoom: f32, picture: Size<u32>, area: Option<Bounds<Pixels>>) -> (f3
     )
 }
 
+/// Where a picture of `picture` pixels goes to be whole inside `area`, as
+/// large as fits, in the middle, keeping its shape.
+pub fn whole_within(area: Bounds<Pixels>, picture: Size<DevicePixels>) -> Bounds<Pixels> {
+    ObjectFit::Contain.get_bounds(area, picture)
+}
+
+/// A picture drawn whole inside the box it is given, whatever the box's
+/// shape. GPUI's `img` gives its box the picture's own shape where it can,
+/// so a tall picture asked to fill a wide box came out taller than the box
+/// and was cut off top and bottom; this draws into the box as it is. It
+/// shows a moving picture's first frame, as an `img` without an id does.
+pub fn contained(image: Arc<RenderImage>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            if image.frame_count() == 0 {
+                return;
+            }
+            let place = whole_within(bounds, image.size(0));
+            let _ = window.paint_image(bounds, place, Corners::default(), image.clone(), 0, false);
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 /// One picture in the viewer: what [`stage`] needs to draw it.
 #[derive(Clone)]
 pub struct Staged {
@@ -247,7 +276,7 @@ pub fn stage(store: &Entity<HushroomStore>, staged: Staged) -> AnyElement {
                     .top(relative(inset))
                     .w(relative(scale))
                     .h(relative(scale))
-                    .child(img(image).size_full().object_fit(ObjectFit::Contain)),
+                    .child(contained(image)),
             ),
         )
         .on_scroll(move |event, _, cx| {
@@ -321,6 +350,28 @@ mod tests {
 
     /// Twice as wide as tall, as the area is, so at 100% it fills it.
     const PICTURE: Size<u32> = size(1200, 600);
+
+    #[test]
+    fn a_tall_picture_is_whole_inside_a_wide_area() {
+        let area = area().unwrap();
+        // A phone's video, 9 by 16, in the 600 by 300 area: as tall as the
+        // area, and in the middle of its width.
+        let tall = size(DevicePixels(1080), DevicePixels(1920));
+        let place = whole_within(area, tall);
+        assert_eq!(place.size.height, px(300.0));
+        assert_eq!(place.size.width, px(168.75));
+        assert_eq!(
+            place.origin,
+            point(px(100.0 + (600.0 - 168.75) / 2.0), px(50.0))
+        );
+        assert_eq!(area.intersect(&place), place, "none of it is outside");
+
+        // And a wide one in the same area is as wide as the area.
+        let wide = size(DevicePixels(1600), DevicePixels(400));
+        let place = whole_within(area, wide);
+        assert_eq!(place.size, size(px(600.0), px(150.0)));
+        assert_eq!(place.origin, point(px(100.0), px(50.0 + 75.0)));
+    }
 
     fn at(view: &ImageView) -> (f32, f32) {
         (f32::from(view.pan.x), f32::from(view.pan.y))

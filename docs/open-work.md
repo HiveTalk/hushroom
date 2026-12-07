@@ -251,6 +251,18 @@ How references and their media are fetched is in
   at the short links in the text, or at any of it on Windows or Linux. The
   fetching was run by hand against the public relays and one media host: a
   note with a 40 MB video came back, video and all, in about six seconds.
+- **A tall video or picture was cut off when enlarged, corrected on
+  2026-12-07 and not seen on screen.** The enlarged video player and the
+  picture viewer asked GPUI's `img` to fill a wide box and show the picture
+  whole. `img` gives its box the picture's own shape where it can, so for a
+  picture taller than wide the box came out as wide as the place and far
+  taller, and the place cut it off top and bottom; wide ones fitted. Both
+  now draw the frame into the box as it is (`contained` in
+  `src/ui/image_view.rs`). The fault was reported from a screenshot and the
+  cause read from GPUI's code; what is tested is where a picture is put
+  inside a box. To check: enlarge a phone's video and open a phone's photo.
+  The same `img` call draws a video inside its message, where the frame
+  around it already has the video's shape, and was left.
 - **A linked video is held whole in memory before it plays,** as a sealed
   one is, and fetched again each time it is played. Past 100 MB it is
   refused and the card's link is the way to it. Playing while it downloads

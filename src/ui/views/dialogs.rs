@@ -13,7 +13,7 @@ use kit::ui::{
     toast_info,
 };
 use gpui::{
-    App, Entity, FontWeight, KeyDownEvent, MouseButton, Role, SharedString, Window, div, img,
+    App, Entity, FontWeight, KeyDownEvent, MouseButton, Role, SharedString, Window, div,
     prelude::*, px,
 };
 use hushroom_core::{
@@ -2542,6 +2542,7 @@ pub fn render_video_popout(
         (Some(ri), _) => div()
             .id("video-popout-surface")
             .size_full()
+            .relative()
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();
@@ -2556,7 +2557,9 @@ pub fn render_video_popout(
                     );
                 });
             })
-            .child(img(ri).size_full().object_fit(gpui::ObjectFit::Contain))
+            // Drawn into the stage as it is: an `img` took a tall video's
+            // shape for its box and was cut off (see `image_view::contained`).
+            .child(image_view::contained(ri))
             .into_any_element(),
         (None, Some(error)) => div()
             .size_full()
