@@ -157,6 +157,24 @@ def _keyid_hex(keynum: bytes) -> str:
     return f"{int.from_bytes(keynum, 'little'):016X}"
 
 
+def _write_new_secret(path: Path, text: str) -> None:
+    """Writes a secret key its owner alone can read, and never over a file.
+
+    A key that is already there may be the one released builds trust, and
+    they cannot be given another.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags, 0o600)
+    except FileExistsError:
+        raise SystemExit(
+            f"{path} is already there, and a secret key is not written over. "
+            "Move it away or name another file."
+        ) from None
+    with os.fdopen(fd, "wb") as out:
+        out.write(text.encode("utf-8"))
+
+
 def generate_keypair(name: str, secret_out: Path, pub_out: Path) -> None:
     keynum = secrets.token_bytes(8)
     seed32 = secrets.token_bytes(32)
@@ -168,21 +186,18 @@ def generate_keypair(name: str, secret_out: Path, pub_out: Path) -> None:
 
     secret_out.parent.mkdir(parents=True, exist_ok=True)
     pub_out.parent.mkdir(parents=True, exist_ok=True)
-    secret_out.write_text(
+    _write_new_secret(
+        secret_out,
         f"untrusted comment: Hushroom {name} secret key\n"
         f"{base64.b64encode(sec_blob).decode('ascii')}\n",
-        encoding="utf-8",
-        newline="\n",
     )
-    try:
-        os.chmod(secret_out, 0o600)
-    except OSError:
-        pass
-    pub_out.write_text(
-        f"untrusted comment: minisign public key {_keyid_hex(keynum)}\n"
-        f"{base64.b64encode(pub_blob).decode('ascii')}\n",
-        encoding="utf-8",
-        newline="\n",
+    # Bytes, so that no system turns the line ends into its own. (Python 3.9,
+    # which macOS ships, has no `newline` argument on `write_text`.)
+    pub_out.write_bytes(
+        (
+            f"untrusted comment: minisign public key {_keyid_hex(keynum)}\n"
+            f"{base64.b64encode(pub_blob).decode('ascii')}\n"
+        ).encode("utf-8")
     )
     print(f"Generated {name} keypair ({_keyid_hex(keynum)}): {pub_out}")
 
@@ -217,13 +232,13 @@ def sign_sums(
     target = out_path or Path(f"{sums_path}.minisig")
     sig_line = base64.b64encode(b"ED" + keynum + sig64).decode("ascii")
     global_line = base64.b64encode(global_sig64).decode("ascii")
-    target.write_text(
-        f"untrusted comment: signature from Hushroom {comment_prefix} key\n"
-        f"{sig_line}\n"
-        f"trusted comment: {trusted}\n"
-        f"{global_line}\n",
-        encoding="utf-8",
-        newline="\n",
+    target.write_bytes(
+        (
+            f"untrusted comment: signature from Hushroom {comment_prefix} key\n"
+            f"{sig_line}\n"
+            f"trusted comment: {trusted}\n"
+            f"{global_line}\n"
+        ).encode("utf-8")
     )
     return target
 
