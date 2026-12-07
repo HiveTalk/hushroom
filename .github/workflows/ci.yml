@@ -32,6 +32,9 @@ jobs:
         with:
           key: lint
 
+      - name: Check that no secret signing key is in the repository
+        run: scripts/check-secrets
+
       - name: Check the docs' links
         run: python3 scripts/check-doc-links
 

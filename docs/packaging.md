@@ -252,42 +252,65 @@ disagree. Remove an entry once its release is old.
 
 ## Signing releases
 
-Every release publishes `SHA256SUMS.txt.minisig`, a
+A release publishes `SHA256SUMS.txt.minisig`, a
 [minisign](https://jedisct1.github.io/minisign/) signature of its sums, and
 Update and restart installs nothing without it. The app carries the public
-keys, `packaging/keys/*.pub`, and checks with the `minisign-verify` crate. Two
-kinds of key sign, and the app takes each only for its own releases:
+keys, `packaging/keys/*.pub`, and checks with the `minisign-verify` crate.
+
+The keys are Hushroom's own since 2026-12-06. Builds up to 0.0.5 carry the
+keys of the app Hushroom came from, whose secret halves Hushroom never had,
+and 0.0.5 was published without a signature: those builds cannot update
+themselves, and the first release built with the new keys has to be
+downloaded by hand. From that release on, a build updates itself to the next.
+
+Two kinds of key sign, and the app takes each only for its own releases:
 
 - **Stable**, `stable.pub`, for every version that isn't a nightly. Its secret
-  key is in `~/.minisign/yapfast-stable.key` on the maintainer's machine,
-  behind a password, and never on GitHub. `stable-backup.pub` is a second key,
-  kept offline apart from the first, for when that one is lost or has to be
-  retired: without it, installs would have to be updated by hand.
+  key has no password. It is in `~/.minisign/hushroom-stable.key` on the
+  maintainer's machine, and it is the `HUSHROOM_SIGNING_KEY` secret of the
+  repository's `release` environment, in which the Release workflow's
+  publish job runs. Whoever can run a job in that environment can sign a
+  release. Which branches and tags may, and whether someone has to approve
+  the run first, is set on GitHub under Settings, Environments, and is not
+  recorded in this repository.
+- `stable-backup.pub` is a second stable key, whose secret half is kept
+  offline apart from the first and never on GitHub, for when the first is
+  lost or has to be retired: without it, installs would have to be updated
+  by hand.
 - **Nightly**, `nightly.pub`, for nightlies only. Its secret key, without a
-  password, is the `NIGHTLY_SIGNING_KEY` secret of the repository's `nightly`
-  environment, which only runs from `main` may use. Whoever gets it can sign
+  password, is the `NIGHTLY_SIGNING_KEY` secret of the repository, which
+  every workflow run in the repository can read. Whoever gets it can sign
   nightlies, which reach only the people who turned nightlies on.
 
-The trusted comment, which the signature covers, is `yapfast TAG
+The trusted comment, which the signature covers, is `hushroom TAG
 SHA256SUMS.txt`, and the app requires the tag of the release it is
-installing, so one release's signed sums can't stand in for another's.
+installing, so one release's signed sums can't stand in for another's. The
+app still takes `yapfast TAG SHA256SUMS.txt` as well.
 
-The Nightly workflow signs its own sums. A stable release is signed on the
-maintainer's machine once its sums are final, with `scripts/sign-release DIR
-TAG`, which asks for the key's password and checks the signature against the
-keys in `packaging/keys`. Built elsewhere, say by a workflow that leaves a
-draft release, the release is signed the same way: download its
-`SHA256SUMS.txt`, sign it, upload the signature and publish.
+Both workflows sign their own sums once they are final, with
+`scripts/sign_release.py sign`, which is plain Python and needs nothing
+installed. To sign by hand, say a release built elsewhere:
+`scripts/sign-release DIR TAG` signs `DIR/SHA256SUMS.txt` with
+`~/.minisign/hushroom-stable.key` (or the file `HUSHROOM_SIGNING_KEY_FILE`
+names) and checks the result against `packaging/keys/stable.pub`.
 
-A release with no signature is still published. Its notes then say so, and
+A release with no signature is still published: a workflow whose secret is
+not set says so in a warning and goes on. Its notes then say so, and
 tell people to update by downloading: the Release workflow writes the top of
 every release's notes with `scripts/release_notes.py`, which puts what changed
 (`docs/releases/TAG.md`, when the release has one) above how to install each
 file on a system that asks before running an uncertified build, and adds the
 paragraph about updating that fits whether `SHA256SUMS.txt.minisig` is there.
 
-A new key is made with `minisign -G -p packaging/keys/NAME.pub -s
-~/.minisign/yapfast-NAME.key`. A build trusts the keys it was built with, so
+A new key is made with `python3 scripts/sign_release.py keygen --name NAME
+--secret-out ~/.minisign/hushroom-NAME.key --pub-out packaging/keys/NAME.pub`.
+The secret key it writes has no password and is readable by its owner
+alone, and the command refuses to write over a secret key that is already
+there or to write one inside the repository. No secret key belongs in the
+repository: `*.key` is ignored outside the tests' data, and
+`scripts/check-secrets`, which the commit hook, `scripts/check` and CI's
+lint job run, fails when a staged or tracked file holds a minisign secret
+key or is named like one. A build trusts the keys it was built with, so
 a key added now signs releases only once the builds that carry it are what
 people run; a key retired from the list stops releases it signed from
 installing in builds made after.

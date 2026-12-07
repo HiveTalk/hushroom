@@ -163,6 +163,12 @@ def _write_new_secret(path: Path, text: str) -> None:
     A key that is already there may be the one released builds trust, and
     they cannot be given another.
     """
+    repository = Path(__file__).resolve().parent.parent
+    if repository in path.resolve().parents:
+        raise SystemExit(
+            f"{path} is inside the repository, where a secret key could be committed. "
+            "Name a file outside it, such as ~/.minisign/hushroom-NAME.key."
+        )
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(path, flags, 0o600)

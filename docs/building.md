@@ -105,8 +105,8 @@ Keep the committed one at the latest release, so a build from a checkout
 says which release it follows.
 
 [Packaging](packaging.md) describes the signing and the updater, and is
-partly stale: the signing keys in use are still the ones of the app Hushroom
-was forked from.
+partly stale in its other sections. The signing keys are Hushroom's own
+since 2026-12-06.
 
 ## Windows
 

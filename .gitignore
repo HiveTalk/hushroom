@@ -21,3 +21,8 @@ __pycache__/
 /DESIGN.md
 /PRODUCT.md
 /LINEAGE*
+
+# Secret keys are kept outside the repository (docs/packaging.md, "Signing
+# releases"). The tests' own keys are tracked, and are the one exception.
+*.key
+!/src/update/testdata/*.key

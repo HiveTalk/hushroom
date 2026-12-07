@@ -52,8 +52,9 @@ run() {
 # shared with Yapfast are left as it has them.
 clippy=(cargo clippy --locked "${profile[@]}" -p hushroom-cordn --all-targets)
 workspace=(--workspace)
-steps=(fmt doc-links clippy test build smoke)
+steps=(secrets fmt doc-links clippy test build smoke)
 
+run secrets scripts/check-secrets
 run fmt scripts/check-format
 run doc-links scripts/check-doc-links
 run clippy "${clippy[@]}" -- -D warnings

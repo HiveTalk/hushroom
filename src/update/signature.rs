@@ -3,9 +3,9 @@
 //! trusted.
 //!
 //! Two kinds of key sign releases, and each is accepted only for its own kind:
-//! the stable keys, kept off GitHub on the maintainer's machine, for every
-//! version that isn't a nightly; the nightly key, which the Nightly workflow
-//! holds, for nightlies only. Someone with the nightly key can reach only the
+//! the stable keys, of which the Release workflow holds one and the other is
+//! kept offline, for every version that isn't a nightly; the nightly key,
+//! which the Nightly workflow holds, for nightlies only. Someone with the nightly key can reach only the
 //! people who chose nightlies. The signature's trusted comment names the
 //! release's tag, so a signed file can't be passed off as another release's,
 //! an older one say. See docs/packaging.md.
