@@ -1612,7 +1612,7 @@ pub fn parse_chess_nip64(content: &str, tags: &[Vec<String>]) -> ChessNip64 {
         pgn: content.to_owned(),
         alt: tag_val("alt"),
         game_id: tag_val("d"),
-        wire_json: tag_val("umbra-chess"),
+        wire_json: tag_val("hushroom-chess"),
     }
 }
 
@@ -1651,7 +1651,7 @@ mod tests {
             vec!["alt".to_owned(), "Chess · 1... e5 (*)".to_owned()],
             vec!["d".to_owned(), "chess-room-1".to_owned()],
             vec![
-                "umbra-chess".to_owned(),
+                "hushroom-chess".to_owned(),
                 "{\"MovePlayed\":{\"game_id\":\"chess-room-1\",\"ply\":2,\"uci\":\"e7e5\",\"white_ms\":180000,\"black_ms\":179500}}".to_owned(),
             ],
         ];

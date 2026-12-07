@@ -878,7 +878,7 @@ impl Cordn {
             tags.push(vec!["d".to_owned(), game_id]);
         }
         if let Some(wj) = wire_json.filter(|s| !s.is_empty()) {
-            tags.push(vec!["umbra-chess".to_owned(), wj]);
+            tags.push(vec!["hushroom-chess".to_owned(), wj]);
         }
         let ev = events.clone();
         self.tasks.spawn(async move {

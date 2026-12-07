@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn golden_umbra_chess_v1_fixtures_roundtrip() {
+    fn golden_hushroom_chess_v1_fixtures_roundtrip() {
         #[derive(serde::Deserialize)]
         struct Vector {
             name: String,
@@ -206,11 +206,11 @@ mod tests {
         }
 
         let fixture_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/umbra_chess_v1.json");
+            .join("tests/fixtures/hushroom_chess_v1.json");
         let raw = std::fs::read_to_string(&fixture_path)
-            .expect("golden umbra_chess_v1.json fixture should exist");
+            .expect("golden hushroom_chess_v1.json fixture should exist");
         let vectors: Vec<Vector> =
-            serde_json::from_str(&raw).expect("valid umbra_chess_v1.json array");
+            serde_json::from_str(&raw).expect("valid hushroom_chess_v1.json array");
         assert!(!vectors.is_empty());
 
         for v in vectors {

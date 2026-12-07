@@ -422,6 +422,20 @@ Licences and duplicate versions of one crate are not checked.
   Neither is in this repository. If one does, its messages show here as that
   line and nothing else.
 
+- **Chess and the call code changed names on 2026-12-06, and 0.0.5 does not
+  follow.** A chess move is carried under the tag `hushroom-chess` with the
+  prefix `hushroom-chess:v1:`, and a call's code is made with the label
+  `hushroom-e2ee-voice-sas-v1`; both had Umbra's name before. Hushroom
+  0.0.5 and every Umbra build write and read the old names only. Between
+  one of those and a later build a chess move still shows as a card with
+  its game so far, or as raw text where it was sent as text, and moves no
+  board; and the two ends of a call show different codes, which reads as
+  a call that is not private when it is. Chess messages stored under the
+  old tag show the same way. This is read from the code: no game or call
+  was tried between an old build and a new one. The next release's notes
+  have to say that everyone in a group updates together. Nothing reads
+  the old names, on purpose.
+
 - **A reference client that loses a commit race goes on alone.** When two
   members commit from the same epoch the coordinator's order decides, and
   the group follows the first. Hushroom, when its commit is second, takes

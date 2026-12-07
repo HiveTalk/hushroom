@@ -344,8 +344,10 @@ impl CallKeys {
     /// bound to the current MLS `e2ee-call` exporter, `call_id`, and MLS epoch.
     pub fn privacy_code(exporter: &[u8; 32], call_id: &str, epoch: u64) -> String {
         let mut hasher = Sha256::new();
-        // Umbra's label, kept so both apps show the same code in one call.
-        hasher.update(b"umbra-e2ee-voice-sas-v1");
+        // Until 2026-12-06 the label was Umbra's, `umbra-e2ee-voice-sas-v1`:
+        // a build from before that, Hushroom 0.0.5 included, shows another
+        // code for the same call.
+        hasher.update(b"hushroom-e2ee-voice-sas-v1");
         hasher.update(exporter);
         hasher.update(call_id.as_bytes());
         hasher.update(epoch.to_be_bytes());

@@ -395,7 +395,7 @@ impl ChessActivityState {
         }
     }
 
-    /// Applies an incoming NIP-64 (`kind: 64`) PGN + optional `umbra-chess` sync payload into this board.
+    /// Applies an incoming NIP-64 (`kind: 64`) PGN + optional `hushroom-chess` sync payload into this board.
     pub fn apply_nip64_envelope(
         &mut self,
         pgn: &str,

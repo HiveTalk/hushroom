@@ -4,9 +4,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::session::TimeControl;
 
 /// Structured prefix carried in Hushroom / Cordn MLS / Nostr E2EE chat messages for interactive Chess sync.
-/// It keeps the name of Umbra, the app this format comes from, so games still
-/// play across the two apps.
-pub const CHESS_WIRE_PREFIX: &str = "umbra-chess:v1:";
+/// Until 2026-12-06 it was `umbra-chess:v1:`, the name of the app this format
+/// comes from. A build from before that, Hushroom 0.0.5 included, neither
+/// reads this one nor is read.
+pub const CHESS_WIRE_PREFIX: &str = "hushroom-chess:v1:";
 
 mod color_serde {
     use super::*;
