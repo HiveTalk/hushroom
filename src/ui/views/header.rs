@@ -431,7 +431,7 @@ pub fn render_header(
                     .child(
                         Button::new(SharedString::from(format!("inv-send-{ix}")), "Invite")
                             .size(ButtonSize::Xs)
-                            .disabled(add_people_adding)
+                            .disabled(add_people_adding || !is_admin)
                             .on_click(move |_, _, cx| {
                                 st_inv.update(cx, |st, cx| {
                                     if st.backend.is_none() {
@@ -515,12 +515,22 @@ pub fn render_header(
                     .child(
                         Button::new("hdr-invite-send-btn", "Invite")
                             .size(ButtonSize::Sm)
-                            .disabled(add_people_adding)
+                            .disabled(add_people_adding || !is_admin)
                             .on_click(move |_, _, cx| {
                                 submit_manual_invite(&store_inv_btn, &rid_inv_btn, cx);
                             }),
                     ),
             )
+            // The other members refuse an addition from anyone but an admin,
+            // so one is not offered: the link is how a member brings someone in.
+            .when(!is_admin, |d| {
+                d.child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(p.muted)
+                        .child("Only an admin of this group can add members. Send the invite link below, and an admin can let them in."),
+                )
+            })
             .when_some(add_people_error, |d, err| {
                 d.child(Alert::destructive().title("Could not invite").description(err))
             })

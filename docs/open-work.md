@@ -481,8 +481,10 @@ Licences and duplicate versions of one crate are not checked.
   earlier epochs. It noticed only when an admin's commit moved the others
   on. Now inviting and letting someone in are refused with "Only group
   admins can add members" before a key package is taken, the group type
-  refuses to make any such commit (`require_admin` in `mls/codecs.rs`).
-  Left open:
+  refuses to make any such commit (`require_admin` in `mls/codecs.rs`), and
+  the Invite buttons in the header's box are off for a member who is no
+  admin, with a line that says to send the link (built, not seen on
+  screen). Left open:
   - **Nothing notices a commit of this device's that nobody followed.**
     The same would happen with any commit the others refuse for a reason
     Hushroom does not share. A sign is there to read: after this device's
@@ -495,11 +497,10 @@ Licences and duplicate versions of one crate are not checked.
     which replaces their old place in the group. Whoever was invited by the
     refused commit got an invitation into a group nobody else is in, and
     has to leave it and be invited by an admin.
-  - **The Invite buttons are still offered to a member who is no admin,**
-    in the header and in the invite box opened from the sidebar or a call
-    (`src/ui/views/header.rs`, `src/ui/views/dialogs.rs`); pressing one
-    shows the refusal as an error. The link in the same box is how such a
-    member brings someone in, and the box does not say so.
+  - **The invite box opened from the sidebar or a call still offers its
+    Invite buttons to a member who is no admin** (`src/ui/views/dialogs.rs`);
+    pressing one shows the refusal as an error. The link in the same box
+    is how such a member brings someone in, and that box does not say so.
 
 ## Ideas raised and not started
 
