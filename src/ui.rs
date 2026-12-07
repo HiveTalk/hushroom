@@ -10,6 +10,7 @@ use hushroom_core::runtime::BackgroundRuntime;
 
 use crate::graphics;
 
+mod app_menu;
 pub mod assets;
 pub mod browser;
 pub mod emoji_catalog;
@@ -71,6 +72,7 @@ pub fn run(
         .run(move |cx| {
             kit::base::init(cx);
             kit::text::ensure_input_keybindings(cx);
+            app_menu::init(cx);
             assets::register_fonts(cx);
             theme::apply_layout_globals(&layout, cx);
 
