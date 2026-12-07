@@ -69,7 +69,7 @@ impl Default for HushroomPalette {
 pub enum ClientStyle {
     /// Saved as `yapfast`, the name `layout.json` has always used for it.
     #[default]
-    #[serde(rename = "yapfast", alias = "umbra")]
+    #[serde(rename = "yapfast")]
     Hushroom,
     Classic,
 }

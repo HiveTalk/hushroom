@@ -55,9 +55,9 @@ Other ways to start it:
 Without `--data-dir` the folder is the system's place for an app's local
 data, named for Hushroom (`user_directory` in
 `crates/hushroom-core/src/lib.rs`; on macOS it is
-`~/Library/Application Support/org.hivetalk.Hushroom`). A first start with nothing there copies
-an Umbra or Yapfast folder if it finds one with an account, and leaves the
-older folder as it was.
+`~/Library/Application Support/org.hivetalk.Hushroom`). Hushroom reads no other app's folder:
+an account kept by Umbra comes over as a backup file, exported there and
+restored on Hushroom's sign-in screen.
 
 Do not run two copies on one account at the same time, a development build
 beside the installed app included: each would move the same groups forward

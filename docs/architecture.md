@@ -110,10 +110,10 @@ opens the file. What follows from that:
   that gets a device key seals it in place, with the same file name; the
   sealed form is longer and starts with `hushroom-key-1`, so a version from
   before this refuses it as corrupt instead of making a new key. Copies of
-  the folder made before that start still hold the plain key. So does the
-  folder of Umbra or Yapfast that a first start copied the account from:
-  Hushroom leaves that folder as it was, plain key included, and removing it
-  is up to the person.
+  the folder made before that start still hold the plain key. So does an
+  Umbra folder that Hushroom 0.0.5 or earlier copied the account from: it
+  was left as it was, plain key included, and removing it is up to the
+  person. Hushroom no longer copies or reads another app's folder.
 - The first key is made under a lock file, `keychain.lock` in Hushroom's
   default data folder, that every start of this user shares. Windows
   replaces a credential that is written twice, so without the lock two first

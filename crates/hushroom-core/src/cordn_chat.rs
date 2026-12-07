@@ -571,8 +571,7 @@ pub fn set_aside(root: &Path) -> std::io::Result<PathBuf> {
         aside = root.join(format!("staircase.set-aside-{stamp}-{again}"));
     }
     std::fs::rename(&dir, &aside)?;
-    // An empty folder in its place: a data folder without one is taken for
-    // a first start, which would copy an older app's account in again.
+    // An empty folder in its place, as a data folder that has been used has.
     std::fs::create_dir(&dir)?;
     Ok(aside)
 }

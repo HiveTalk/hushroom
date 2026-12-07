@@ -1175,11 +1175,6 @@ impl HushroomStore {
                 store.sign_in_error = Some(locked);
                 store.locked_account = true;
             }
-            // An account in the older app's folder that could not be copied:
-            // otherwise this looks like a Hushroom nobody has used.
-            if store.sign_in_error.is_none() {
-                store.sign_in_error = hushroom_core::older_data_copy_failure();
-            }
         }
 
         if store.layout.check_for_updates {

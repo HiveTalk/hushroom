@@ -223,15 +223,13 @@ How the key is kept is in [architecture](architecture.md). Left open on
 - **A person who closes the waiting window on Windows or Linux ends
   Hushroom,** because closing the last window does there. It may be what
   they meant; it is not said anywhere.
-- **A folder that an older Hushroom half copied from Umbra or Yapfast is
-  not mended.** The copy is now made aside and moved into place whole, and
-  a failed one is tried again at the next start and named on the sign-in
-  screen (`default_directory` in `crates/hushroom-core/src/lib.rs`). A
-  folder that 0.0.5 or earlier left with `staircase/` and a cut key file
-  still counts as having an account, so nothing copies it again: the
-  sign-in screen reports a damaged or missing key without saying that the
-  whole one is in the older folder. The notice for a failed copy has never
-  been seen on the screen, and no test covers it; the copy itself is tested.
+- **Hushroom no longer copies Umbra's or Yapfast's folder on a first
+  start** (2026-12-06). The copy, its retry and its notice on the sign-in
+  screen are gone, along with the `umbra:` link scheme and the `umbra`
+  spelling of the client style in `layout.json`. A folder that 0.0.5 or
+  earlier left half copied, with `staircase/` and a cut key file, is still
+  reported as a damaged or missing key; the way out is the "Start over on
+  this device" row and a backup file.
 - **The sign-in screen's "Saved Identity Available" row was not looked at**
   after it stopped asking the disk on every draw: the answer is kept in
   `HushroomStore::can_restore` until an action, the backend or setting the

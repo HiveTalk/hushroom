@@ -395,7 +395,7 @@ fn handed_link(arguments: &mut Vec<String>) -> Result<Option<String>, usize> {
 }
 
 /// Links given as arguments, taking them out of `arguments`: anything
-/// under `discord:`, `hushroom:`, `umbra:`, `yapfast:`, or `nostr:`, bare
+/// under `discord:`, `hushroom:`, `yapfast:`, or `nostr:`, bare
 /// `cordn1...` links,
 /// and Cordn or Discord web links that it has.
 fn link_arguments(arguments: &mut Vec<String>) -> Vec<String> {
@@ -404,7 +404,6 @@ fn link_arguments(arguments: &mut Vec<String>) -> Vec<String> {
             argument.split_once(':').is_some_and(|(scheme, _)| {
                 scheme.eq_ignore_ascii_case("discord")
                     || scheme.eq_ignore_ascii_case("hushroom")
-                    || scheme.eq_ignore_ascii_case("umbra")
                     || scheme.eq_ignore_ascii_case("yapfast")
                     || scheme.eq_ignore_ascii_case("nostr")
             }) || argument.starts_with("cordn1")
