@@ -441,6 +441,16 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     assert_eq!(new_w, 1);
     let welcomes = bob.store_pending_welcomes().unwrap();
     assert_eq!(welcomes.len(), 1);
+    // The invitation says what it is for before it is answered, and reading
+    // it does not spend the key package the join needs.
+    assert_eq!(welcomes[0].gid.as_deref(), Some(created.gid.as_str()));
+    assert_eq!(welcomes[0].group_name.as_deref(), Some("E2E Room"));
+    assert_eq!(
+        welcomes[0].sender_pk.as_deref(),
+        Some(alice.pubkey_hex().to_string().as_str())
+    );
+    assert_eq!(welcomes[0].member_count, Some(2));
+    assert_eq!(bob.read_pending_welcomes().unwrap(), 0, "read once");
     let bob_group = bob.accept_welcome(&welcomes[0]).await.unwrap();
     assert_eq!(bob_group.gid, created.gid);
 

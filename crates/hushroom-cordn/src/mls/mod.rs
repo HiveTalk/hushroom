@@ -15,8 +15,8 @@ pub mod treekem;
 pub(crate) mod wipe;
 
 pub use codecs::{
-    CordnGroup, GeneratedKeyPackage, KeyPackageInfo, ProcessOutcome, cordn_known_extensions,
-    generate_cordn_key_package, inspect_key_package,
+    CordnGroup, GeneratedKeyPackage, KeyPackageInfo, ProcessOutcome, WelcomePreview,
+    cordn_known_extensions, generate_cordn_key_package, inspect_key_package,
 };
 pub use extensions::GroupMetadata;
 pub use group::{GroupError, MlsGroup};

@@ -690,6 +690,20 @@ pub fn check_admin_policy(
     metadata.is_none_or(|m| m.is_admin(sid))
 }
 
+/// What an invitation says about its group before it is accepted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WelcomePreview {
+    pub gid: String,
+    /// The group's name, when it has one.
+    pub name: Option<String>,
+    /// The member who made the welcome, as their leaf names them. As with
+    /// every member, the name is what the leaf says: MLS ties the welcome to
+    /// the leaf's key, and nothing ties that key to the Nostr one.
+    pub inviter: Option<String>,
+    /// How many members the group has, the invited one included.
+    pub member_count: usize,
+}
+
 #[derive(Clone)]
 pub struct CordnGroup {
     pub inner: MlsGroup,
@@ -731,6 +745,33 @@ impl CordnGroup {
         Ok(Self {
             inner,
             removed_flag: false,
+        })
+    }
+
+    /// What a welcome says about its group, read without joining it. The
+    /// welcome is opened and checked as a join would, nothing is kept and
+    /// nothing is sent, so the key package stays good for the join itself.
+    pub fn preview_welcome(
+        welcome_bytes: &[u8],
+        kp_bytes: &[u8],
+        bundle_bytes: &[u8],
+    ) -> Result<WelcomePreview, GroupError> {
+        let bundle = decode_key_package_bundle(kp_bytes, bundle_bytes)?;
+        let (inner, signer) =
+            MlsGroup::process_welcome_from(welcome_bytes, &bundle, None, cordn_known_extensions())?;
+        let inviter = inner.member_identity_hex(signer);
+        let group = Self {
+            inner,
+            removed_flag: false,
+        };
+        Ok(WelcomePreview {
+            gid: group.gid(),
+            name: group
+                .metadata()
+                .map(|m| m.name.trim().to_owned())
+                .filter(|name| !name.is_empty()),
+            inviter,
+            member_count: group.members().len(),
         })
     }
 

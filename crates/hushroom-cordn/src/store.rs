@@ -134,9 +134,17 @@ pub struct WelcomeRecord {
     pub after_cursor: Option<i64>,
     pub welcome_b64: String,
     pub status: String,
+    /// The group the welcome is for. Known once the welcome has been read,
+    /// which is before it is answered.
     pub gid: Option<String>,
+    /// The member who made the welcome, read from it.
     pub sender_pk: Option<String>,
+    /// The group's name, read from the welcome. `None` for a group without
+    /// one and for a welcome that has not been read.
     pub group_name: Option<String>,
+    /// How many members the group had when the welcome was made, the
+    /// invited one included.
+    pub member_count: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -405,6 +413,7 @@ impl CordnStore {
                  gid TEXT,
                  sender_pk TEXT,
                  group_name TEXT,
+                 member_count INTEGER,
                  PRIMARY KEY (coordinator_pubkey, kp_ref, at_ms)
              );
              CREATE TABLE IF NOT EXISTS join_requests (
@@ -446,6 +455,7 @@ impl CordnStore {
             "ALTER TABLE coordinators ADD COLUMN last_ok_at INTEGER",
             "ALTER TABLE coordinators ADD COLUMN last_error TEXT",
             "ALTER TABLE groups ADD COLUMN last_read_cursor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE welcomes ADD COLUMN member_count INTEGER",
             "UPDATE groups SET last_read_cursor = last_cursor WHERE last_read_cursor = 0 AND unread_count = 0 AND last_cursor > 0",
         ] {
             let _ = conn.execute(ddl, []);
@@ -1389,8 +1399,8 @@ impl CordnStore {
     pub fn upsert_welcome(&self, w: &WelcomeRecord) -> Result<(), StoreError> {
         self.conn.execute(
             "INSERT OR IGNORE INTO welcomes
-             (coordinator_pubkey, kp_ref, at_ms, after_cursor, welcome_b64, status, gid, sender_pk, group_name)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             (coordinator_pubkey, kp_ref, at_ms, after_cursor, welcome_b64, status, gid, sender_pk, group_name, member_count)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 w.coordinator.to_ascii_lowercase(),
                 w.kp_ref,
@@ -1401,6 +1411,33 @@ impl CordnStore {
                 w.gid,
                 w.sender_pk,
                 w.group_name,
+                w.member_count.map(|n| n as i64),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Writes down what a pending welcome says about its group. One that
+    /// has been answered keeps what it had.
+    pub fn set_welcome_preview(
+        &self,
+        w: &WelcomeRecord,
+        gid: &str,
+        sender_pk: Option<&str>,
+        group_name: Option<&str>,
+        member_count: usize,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE welcomes SET gid = ?1, sender_pk = ?2, group_name = ?3, member_count = ?4
+             WHERE coordinator_pubkey = ?5 AND kp_ref = ?6 AND at_ms = ?7 AND status = 'pending'",
+            params![
+                gid,
+                sender_pk.map(str::to_ascii_lowercase),
+                group_name,
+                member_count as i64,
+                w.coordinator.to_ascii_lowercase(),
+                w.kp_ref,
+                w.at_ms,
             ],
         )?;
         Ok(())
@@ -1424,7 +1461,7 @@ impl CordnStore {
 
     pub fn pending_welcomes(&self) -> Result<Vec<WelcomeRecord>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT coordinator_pubkey, kp_ref, at_ms, after_cursor, welcome_b64, status, gid, sender_pk, group_name
+            "SELECT coordinator_pubkey, kp_ref, at_ms, after_cursor, welcome_b64, status, gid, sender_pk, group_name, member_count
              FROM welcomes WHERE status = 'pending' ORDER BY at_ms DESC",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -1438,6 +1475,9 @@ impl CordnStore {
                 gid: r.get(6)?,
                 sender_pk: r.get(7)?,
                 group_name: r.get(8)?,
+                member_count: r
+                    .get::<_, Option<i64>>(9)?
+                    .and_then(|n| usize::try_from(n).ok()),
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
@@ -2311,6 +2351,66 @@ mod tests {
         // clearing the active override falls back to the first configured server
         store.set_call_service_active("").unwrap();
         assert_eq!(store.call_service_active().unwrap(), list[0]);
+    }
+
+    #[test]
+    fn a_store_from_before_invitations_were_read_keeps_its_welcomes() {
+        let dir = tempfile::tempdir().unwrap();
+        let welcome = WelcomeRecord {
+            coordinator: "aa".repeat(32),
+            kp_ref: "kp-1".into(),
+            at_ms: 7,
+            after_cursor: Some(3),
+            welcome_b64: "AAAA".into(),
+            status: "pending".into(),
+            gid: None,
+            sender_pk: None,
+            group_name: None,
+            member_count: None,
+        };
+        {
+            let store = CordnStore::open(dir.path()).unwrap();
+            store.upsert_welcome(&welcome).unwrap();
+            // The table as earlier builds made it.
+            store
+                .conn
+                .execute("ALTER TABLE welcomes DROP COLUMN member_count", [])
+                .unwrap();
+            assert!(store.pending_welcomes().is_err(), "the column is gone");
+        }
+
+        let store = CordnStore::open(dir.path()).unwrap();
+        assert_eq!(store.pending_welcomes().unwrap(), vec![welcome.clone()]);
+
+        store
+            .set_welcome_preview(
+                &welcome,
+                "gid-1",
+                Some(&"AB".repeat(32)),
+                Some("Builders"),
+                4,
+            )
+            .unwrap();
+        let read = store.pending_welcomes().unwrap();
+        assert_eq!(read[0].gid.as_deref(), Some("gid-1"));
+        assert_eq!(read[0].sender_pk, Some("ab".repeat(32)));
+        assert_eq!(read[0].group_name.as_deref(), Some("Builders"));
+        assert_eq!(read[0].member_count, Some(4));
+
+        // An answered welcome keeps what it had.
+        store
+            .set_welcome_status(&welcome.coordinator, "kp-1", 7, "declined", None)
+            .unwrap();
+        store
+            .set_welcome_preview(&welcome, "gid-2", None, None, 9)
+            .unwrap();
+        let gid: String = store
+            .conn
+            .query_row("SELECT gid FROM welcomes WHERE kp_ref = 'kp-1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(gid, "gid-1");
     }
 
     #[test]

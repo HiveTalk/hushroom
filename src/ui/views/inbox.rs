@@ -332,11 +332,15 @@ pub fn render_inbox_popout(
                                         .text_size(px(11.0))
                                         .text_color(p.muted)
                                         .child(format!(
-                                            "Invited by {} · Coord {}",
+                                            "Invited by {}{} · Coord {}",
                                             if w.inviter_name.is_empty() {
                                                 short_id(&w.inviter_pubkey)
                                             } else {
                                                 w.inviter_name
+                                            },
+                                            match w.member_count {
+                                                Some(n) if n > 2 => format!(" · {n} members"),
+                                                _ => String::new(),
                                             },
                                             short_id(&w.coordinator)
                                         )),

@@ -407,6 +407,9 @@ pub struct CordnWelcome {
     pub inviter_pubkey: String,
     pub inviter_name: String,
     pub at_ms: i64,
+    /// How many members the group has, the invited one included. `None`
+    /// until the invitation has been read.
+    pub member_count: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1438,15 +1441,24 @@ fn welcome_summary(
     profiles: &HashMap<String, ProfileRecord>,
 ) -> CordnWelcome {
     let inviter_pk = w.sender_pk.clone().unwrap_or_default();
+    let name = w.group_name.clone().filter(|s| !s.trim().is_empty());
     CordnWelcome {
         kp_ref: w.kp_ref.clone(),
         coordinator: w.coordinator.clone(),
         group_id: w.gid.clone(),
-        group_name: w
-            .group_name
-            .clone()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Group Invitation".into()),
+        // The name the group carries comes first, so a named group of two
+        // says its name. Hushroom starts a direct message as a group of two
+        // without one.
+        group_name: if let Some(name) = name {
+            name
+        } else if w.member_count == Some(2) {
+            "Direct Message".into()
+        } else if w.gid.is_some() {
+            "Unnamed Group".into()
+        } else {
+            // Not read: its key package is gone, or it is damaged.
+            "Group Invitation".into()
+        },
         inviter_name: if inviter_pk.is_empty() {
             "Coordinator Invite".into()
         } else {
@@ -1454,6 +1466,7 @@ fn welcome_summary(
         },
         inviter_pubkey: inviter_pk,
         at_ms: w.at_ms,
+        member_count: w.member_count,
     }
 }
 
@@ -1670,5 +1683,41 @@ mod tests {
         assert_eq!(parsed.alt.as_deref(), Some("Chess · 1... e5 (*)"));
         assert_eq!(parsed.game_id.as_deref(), Some("chess-room-1"));
         assert!(parsed.wire_json.as_deref().is_some_and(|w| w.contains("e7e5")));
+    }
+
+    #[test]
+    fn an_invitation_says_which_group_it_is_for() {
+        let welcome = |gid: Option<&str>, name: Option<&str>, members: Option<usize>| {
+            let record = WelcomeRecord {
+                coordinator: "cc".repeat(32),
+                kp_ref: "kp".into(),
+                at_ms: 1,
+                after_cursor: None,
+                welcome_b64: String::new(),
+                status: "pending".into(),
+                gid: gid.map(str::to_owned),
+                sender_pk: gid.map(|_| "ab".repeat(32)),
+                group_name: name.map(str::to_owned),
+                member_count: members,
+            };
+            welcome_summary(&record, &HashMap::new())
+        };
+
+        let named = welcome(Some("g1"), Some("Builders"), Some(5));
+        assert_eq!(named.group_name, "Builders");
+        assert_eq!(named.member_count, Some(5));
+        assert_eq!(named.inviter_pubkey, "ab".repeat(32));
+        assert_ne!(named.inviter_name, "Coordinator Invite");
+
+        // A named group of two keeps its name; one without is how Hushroom
+        // starts a direct message.
+        assert_eq!(welcome(Some("g1"), Some("Pair"), Some(2)).group_name, "Pair");
+        assert_eq!(welcome(Some("g1"), None, Some(2)).group_name, "Direct Message");
+        assert_eq!(welcome(Some("g1"), Some("  "), Some(4)).group_name, "Unnamed Group");
+
+        // One that could not be read says only that it is an invitation.
+        let unread = welcome(None, None, None);
+        assert_eq!(unread.group_name, "Group Invitation");
+        assert_eq!(unread.inviter_name, "Coordinator Invite");
     }
 }

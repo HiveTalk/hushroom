@@ -346,6 +346,24 @@ impl MlsGroup {
         external_ratchet_tree: Option<&RatchetTree>,
         known_extension_types: HashSet<u16>,
     ) -> Result<Self, GroupError> {
+        Self::process_welcome_from(
+            welcome_bytes,
+            bundle,
+            external_ratchet_tree,
+            known_extension_types,
+        )
+        .map(|(joined, _)| joined)
+    }
+
+    /// As [`Self::process_welcome`], and also the leaf of the member who
+    /// made the welcome: the one whose signature its group information
+    /// carries, checked here against that leaf's key.
+    pub fn process_welcome_from(
+        welcome_bytes: &[u8],
+        bundle: &KeyPackageBundle,
+        external_ratchet_tree: Option<&RatchetTree>,
+        known_extension_types: HashSet<u16>,
+    ) -> Result<(Self, u32), GroupError> {
         let mut r = TlsReader::new(welcome_bytes);
         let msg = MlsMessage::decode_tls(&mut r)?;
         if msg.wire_format != WireFormat::Welcome {
@@ -511,7 +529,7 @@ impl MlsGroup {
             )?;
             joined.keep_path_keys(group_info.signer as usize, &steps);
         }
-        Ok(joined)
+        Ok((joined, group_info.signer))
     }
 
     pub fn restore(

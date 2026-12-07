@@ -83,6 +83,15 @@ has landed, another member's commit came first and the group goes back and
 follows that one, or a whole read does not hold it and the group goes back.
 Welcomes are sent only for a commit that landed.
 
+A welcome this account receives is read when the inbox is polled
+(`read_pending_welcomes` in `runtime/inbox.rs`): it is opened and checked as
+a join would, and the group's id, its name, the member who made the welcome
+and the number of members are written beside it, so the invitation says what
+it is for before it is answered. Reading sends nothing and leaves the key
+package for the join. The inviter is the member whose leaf signed the
+welcome's group information; as for every member, the name is the one that
+leaf carries.
+
 The store seals what it keeps (the account's secret key, each group's MLS
 state, messages, cached media) with one key, `master.key`, in the account's
 folder. That file is itself sealed with a device key that the system keychain

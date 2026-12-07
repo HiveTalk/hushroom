@@ -436,6 +436,21 @@ Licences and duplicate versions of one crate are not checked.
   have to say that everyone in a group updates together. Nothing reads
   the old names, on purpose.
 
+- **An invitation names its inviter from the invitation alone.** Since
+  2026-12-06 an invitation shows its group's name, the member who made it
+  and the number of members before it is answered. All three are read from
+  the welcome. MLS proves that the member whose leaf signed it holds that
+  leaf's key; the Nostr key the leaf names is what the leaf says. Cordn
+  ties the two when a key package is published (spec/00 section 6), which
+  the member who adds someone checks, and the leaf of the person who made
+  a group was never published. So someone who makes a group can give their
+  own leaf any name, and the invitation, the member list and their
+  messages then show it. This is read from the code, where no further
+  check was found before or after joining; no such group was made to try
+  it. The card does not say so. A check would need the
+  inviter's signed key package, which a welcome does not carry: a question
+  for the Cordn spec.
+
 - **A reference client that loses a commit race goes on alone.** When two
   members commit from the same epoch the coordinator's order decides, and
   the group follows the first. Hushroom, when its commit is second, takes

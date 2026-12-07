@@ -36,7 +36,8 @@ use crate::md::{
     encode_connection_string,
 };
 use crate::mls::codecs::{
-    CordnGroup, GroupMetadata, ProcessOutcome, generate_cordn_key_package, inspect_key_package,
+    CordnGroup, GroupMetadata, ProcessOutcome, WelcomePreview, generate_cordn_key_package,
+    inspect_key_package,
 };
 use crate::mls::messages::ProposalSummary;
 use crate::nostr::NostrKeys;

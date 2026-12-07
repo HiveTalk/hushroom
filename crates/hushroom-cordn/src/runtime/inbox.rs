@@ -35,7 +35,11 @@ impl AccountRuntime {
             new_welcomes += nw;
             new_joins += nj;
         }
-        if new_welcomes > 0 {
+        // After the poll and not only for what it brought: a welcome taken
+        // by an earlier build, or before its key package was at hand, is
+        // read now.
+        let read = self.read_pending_welcomes().unwrap_or(0);
+        if new_welcomes > 0 || read > 0 {
             let _ = self.events_tx.send(RuntimeEvent::WelcomesUpdated);
         }
         if new_joins > 0 {
@@ -81,6 +85,7 @@ impl AccountRuntime {
                         gid: None,
                         sender_pk: None,
                         group_name: None,
+                        member_count: None,
                     })?;
                     new_welcomes += 1;
                 }
@@ -175,6 +180,49 @@ impl AccountRuntime {
             }
         }
         Ok((new_welcomes, new_joins))
+    }
+
+    /// Reads each pending welcome that has not been read yet and writes down
+    /// its group, its group's name, who made it and how many members there
+    /// are, so an invitation can say what it is for before it is answered.
+    /// Reading sends nothing and uses nothing up. A welcome that cannot be
+    /// read (its key package is gone, or it is damaged) is left as it is and
+    /// tried again next time. Returns how many were read.
+    pub fn read_pending_welcomes(&self) -> Result<usize, RuntimeError> {
+        let unread: Vec<(WelcomeRecord, KeyPackageRecord)> = {
+            let store = self.store.locked();
+            let mut unread = Vec::new();
+            for w in store.pending_welcomes()? {
+                if w.gid.is_some() {
+                    continue;
+                }
+                if let Ok(Some(kp)) = store.load_key_package(&w.kp_ref) {
+                    unread.push((w, kp));
+                }
+            }
+            unread
+        };
+        // The store is not held while the welcomes are opened.
+        let previews: Vec<(WelcomeRecord, WelcomePreview)> = unread
+            .into_iter()
+            .filter_map(|(w, kp)| {
+                let bytes = B64.decode(&w.welcome_b64).ok()?;
+                let preview =
+                    CordnGroup::preview_welcome(&bytes, &kp.kp_bytes, &kp.priv_bytes).ok()?;
+                Some((w, preview))
+            })
+            .collect();
+        let store = self.store.locked();
+        for (w, preview) in &previews {
+            store.set_welcome_preview(
+                w,
+                &preview.gid,
+                preview.inviter.as_deref(),
+                preview.name.as_deref(),
+                preview.member_count,
+            )?;
+        }
+        Ok(previews.len())
     }
 
     pub async fn accept_welcome(&self, w: &WelcomeRecord) -> Result<GroupRecord, RuntimeError> {
