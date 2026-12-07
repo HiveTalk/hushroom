@@ -549,6 +549,41 @@ Licences and duplicate versions of one crate are not checked.
   - Making someone an admin or removing them is only in the right-click
     menu, with a line above the list that says so.
 
+- **The web client's settings, set beside Hushroom's (2026-12-07, read
+  from `src/routes/chat/config` in `Cordn-msg/cordn-web`; nothing built).**
+  Hushroom has the identity, coordinators, backup, devices, media server,
+  call service and appearance pages in some form. It has nothing of:
+  - **Key packages.** The web client lists the packages this device holds
+    and the ones each coordinator holds for the account, with the ones no
+    device here has a copy of marked orphaned; makes a single-use or a
+    last-resort package and publishes it to a coordinator; removes one
+    here and there; clears the consumed ones; rotates the last-resort
+    package; and has a switch for publishing by itself. Hushroom makes one
+    last-resort package for each coordinator and publishes it again
+    whenever the coordinator does not list it
+    (`reconcile_key_packages`), shows none of this, and never calls
+    `kp_remove`.
+  - **Another device's last-resort package.** The reference coordinator
+    keeps one last-resort package for an account by default
+    (`maxLastResortPerIdentity: 1`), so publishing one replaces the one
+    there. The web client looks first, and where the package listed is
+    not its own it asks: link the devices, or take over from this one.
+    Hushroom takes over without asking, at each reconcile. For one
+    account used in Hushroom and on `cordn.net`, invitations then open on
+    whichever published last. This is item 3 under "More than one
+    device" in [multi-device.md](multi-device.md), seen from the other
+    client's side.
+  - **Emoji packs:** adding one by `naddr`, searching relays for packs,
+    removing one. Hushroom keeps a collection of saved pictures and has
+    no page for packs.
+  - **Chat and media switches:** what Enter does, reactions as rows in the
+    timeline, folding long messages, turning note cards off, loading
+    media only when asked, hiding avatars and banners.
+  - **On a coordinator's page:** the server's own name and description,
+    the groups that use it, its key packages, and fetching invitations
+    from it by hand.
+  - **Backup:** leaving message history out of an export.
+
 ## Ideas raised and not started
 
 - **Skip the catch-up before a send when the room is current.** Each send
