@@ -162,6 +162,14 @@ impl AccountRuntime {
 
         let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        // The other members refuse an addition from anyone but an admin,
+        // and this client would go on alone with it, read by none of them.
+        // Asked before a key package is taken, which would spend it.
+        if !group.is_admin(self.signer.pubkey_hex()) {
+            return Err(RuntimeError::Invalid(
+                "Only group admins can add members".into(),
+            ));
+        }
         let existing_pks: HashSet<String> = group
             .members()
             .into_iter()

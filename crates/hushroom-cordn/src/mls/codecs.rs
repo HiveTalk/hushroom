@@ -938,7 +938,24 @@ impl CordnGroup {
         self.inner.encrypt(payload, auth_data)
     }
 
+    /// Refuses a change that only an admin may make when this member is not
+    /// one. Every other member refuses such a commit, the coordinator cannot
+    /// tell and stores it all the same, and so the member who made it would
+    /// go on alone in an epoch nobody else is in, read by no one.
+    fn require_admin(&self) -> Result<(), GroupError> {
+        let own = self.inner.member_identity_hex(self.inner.my_leaf_index);
+        if own.is_some_and(|own| self.is_admin(&own)) {
+            Ok(())
+        } else {
+            Err(GroupError::Invalid(
+                "only an admin of this group can add or remove members or change its settings"
+                    .into(),
+            ))
+        }
+    }
+
     pub fn commit_add_members(&mut self, kps: &[&[u8]]) -> Result<CommitResult, GroupError> {
+        self.require_admin()?;
         for kp in kps {
             self.inner.propose_add(kp)?;
         }
@@ -947,6 +964,7 @@ impl CordnGroup {
     }
 
     pub fn commit_remove_member(&mut self, leaf_index: u32) -> Result<CommitResult, GroupError> {
+        self.require_admin()?;
         self.inner.propose_remove(leaf_index)?;
         self.inner
             .commit(Some((EXPORTER_LABEL_CORDN, EXPORTER_CTX_GROUP_PAYLOAD)))
@@ -957,6 +975,7 @@ impl CordnGroup {
         remove_leaves: &[u32],
         kps: &[&[u8]],
     ) -> Result<CommitResult, GroupError> {
+        self.require_admin()?;
         let mut seen = HashSet::new();
         for &l in remove_leaves {
             if seen.insert(l) {
@@ -979,6 +998,7 @@ impl CordnGroup {
         &mut self,
         metadata: &GroupMetadata,
     ) -> Result<CommitResult, GroupError> {
+        self.require_admin()?;
         let mut kept: Vec<Extension> = self
             .inner
             .extensions()

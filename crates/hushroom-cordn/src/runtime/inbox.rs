@@ -327,6 +327,14 @@ impl AccountRuntime {
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {} not found", req.gid)))?;
         let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        // As with an invitation: the other members refuse an addition from
+        // anyone but an admin, so it is not made, and the requester's key
+        // package is not spent on it.
+        if !group.is_admin(self.signer.pubkey_hex()) {
+            return Err(RuntimeError::Invalid(
+                "Only group admins can add members".into(),
+            ));
+        }
         let api = self.session(&req.coordinator).await?;
         let taken = api
             .kp_take(&target)

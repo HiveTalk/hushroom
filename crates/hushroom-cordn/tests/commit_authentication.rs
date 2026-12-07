@@ -146,3 +146,41 @@ fn the_group_still_follows_its_admins_commits() {
     }
     assert!(member.removed_flag);
 }
+
+/// What the other members refuse, this member does not make: the coordinator
+/// would store such a commit all the same, and its maker alone would follow
+/// it, into an epoch whose messages nobody else can open.
+#[test]
+fn a_member_who_is_no_admin_makes_no_change_only_an_admin_may() {
+    let (mut admin, mut member) = admin_and_member();
+    let third = generate_cordn_key_package(&"cc".repeat(32), false).unwrap();
+    let before = member.snapshot().unwrap();
+
+    assert!(member.commit_add_members(&[&third.kp_bytes]).is_err());
+    assert!(member.commit_remove_member(admin.own_leaf_index()).is_err());
+    assert!(
+        member
+            .commit_replace_members(&[admin.own_leaf_index()], &[&third.kp_bytes])
+            .is_err()
+    );
+    assert!(
+        member
+            .commit_metadata(&GroupMetadata {
+                name: "Mine now".into(),
+                admin_pubkeys: vec!["bb".repeat(32)],
+                ..Default::default()
+            })
+            .is_err()
+    );
+    // Nothing was staged by the attempts.
+    assert_eq!(member.snapshot().unwrap(), before);
+    assert_eq!(member.epoch(), admin.epoch());
+
+    // A commit that changes only the member's own keys is anyone's to make.
+    let update = member.commit_self_update().unwrap();
+    match admin.process_with_admin_policy(&update.framed_commit_bytes) {
+        ProcessOutcome::CommitApplied { .. } => {}
+        other => panic!("a member's own update was not applied: {other:?}"),
+    }
+    assert_eq!(admin.epoch(), member.epoch());
+}

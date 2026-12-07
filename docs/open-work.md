@@ -466,6 +466,41 @@ Licences and duplicate versions of one crate are not checked.
   is. Telling the two apart needs the sender's name, and a message that
   does not open does not give it.
 
+- **A member who is no admin could add someone, and went on alone
+  (2026-12-06).** Every client refuses a commit that adds or removes a
+  member or changes the settings unless an admin made it. The coordinator
+  cannot read a commit, stores it all the same, and the client that made
+  it sees it land and follows it. Hushroom checked this before removing a
+  member and before changing settings, and not before inviting or before
+  letting in someone who asked to join. In a group of thirteen on
+  `cordn.net` a member who was no admin invited someone: Hushroom moved to
+  the next epoch by itself, the others stayed, and for 35 minutes nothing it
+  sent could be opened by anyone (the reference client showed "Sealed
+  payload decrypt failed: invalid tag" for each), while Hushroom went on
+  showing the others' messages, which it opens with the keys it keeps for
+  earlier epochs. It noticed only when an admin's commit moved the others
+  on. Now inviting and letting someone in are refused with "Only group
+  admins can add members" before a key package is taken, the group type
+  refuses to make any such commit (`require_admin` in `mls/codecs.rs`).
+  Left open:
+  - **Nothing notices a commit of this device's that nobody followed.**
+    The same would happen with any commit the others refuse for a reason
+    Hushroom does not share. A sign is there to read: after this device's
+    commit lands, messages of other members that open only with the key of
+    the epoch before it. One or two can have been sent before their sender
+    read the commit; a run of them from several members cannot.
+  - **The device that went on alone has no way back by itself.** It no
+    longer holds the state from before its commit. An admin has to remove
+    the member and add them again, or let them in from the group's link,
+    which replaces their old place in the group. Whoever was invited by the
+    refused commit got an invitation into a group nobody else is in, and
+    has to leave it and be invited by an admin.
+  - **The Invite buttons are still offered to a member who is no admin,**
+    in the header and in the invite box opened from the sidebar or a call
+    (`src/ui/views/header.rs`, `src/ui/views/dialogs.rs`); pressing one
+    shows the refusal as an error. The link in the same box is how such a
+    member brings someone in, and the box does not say so.
+
 ## Ideas raised and not started
 
 - **Skip the catch-up before a send when the room is current.** Each send

@@ -454,6 +454,25 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     let bob_group = bob.accept_welcome(&welcomes[0]).await.unwrap();
     assert_eq!(bob_group.gid, created.gid);
 
+    // Bob is no admin of Alice's group. Every other member would refuse an
+    // addition of his, so he does not make one: his group stays where it
+    // was, nothing is left waiting to land, and Charlie is sent nothing.
+    let refused = bob
+        .invite_members(&created.gid, &[charlie.pubkey_hex()])
+        .await
+        .expect_err("a member who is no admin cannot add anyone");
+    assert!(
+        refused
+            .to_string()
+            .contains("Only group admins can add members"),
+        "{refused}"
+    );
+    let bob_after = bob.store_group(&created.gid).unwrap().unwrap();
+    assert_eq!(bob_after.epoch, bob_group.epoch);
+    assert_eq!(bob_after.state_bytes, bob_group.state_bytes);
+    assert_eq!(charlie.poll_inbox().await.unwrap().0, 0);
+    assert!(charlie.store_pending_welcomes().unwrap().is_empty());
+
     // 2. Alice sends text + encrypted Blossom attachment; Bob replies, reacts, pins, creates poll
     let mut alice_events = alice.subscribe();
     let m1 = alice
