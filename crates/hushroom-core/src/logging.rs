@@ -33,17 +33,7 @@ pub fn init_desktop(path: &Path, mirror_stderr: bool) {
     if let Some(directory) = path.parent() {
         let _ = std::fs::create_dir_all(directory);
     }
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .and_then(|file| {
-            if file.metadata()?.len() > LOG_FILE_SIZE {
-                file.set_len(0)?;
-            }
-            Ok(file)
-        });
-    let Ok(file) = file else {
+    let Ok(file) = open_log(path) else {
         return init();
     };
     let writer = file.try_clone().map(std::sync::Mutex::new);
@@ -66,6 +56,21 @@ pub fn init_desktop(path: &Path, mirror_stderr: bool) {
     } else {
         let _ = tracing_subscriber::registry().with(file_layer).try_init();
     }
+}
+
+/// Opens the log at `path` to add to it, making it if it is not there and
+/// emptying one past [`LOG_FILE_SIZE`]. A new one is for its owner alone: its
+/// lines name conversations and the people in them.
+fn open_log(path: &Path) -> std::io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(path)?;
+    if file.metadata()?.len() > LOG_FILE_SIZE {
+        file.set_len(0)?;
+    }
+    Ok(file)
 }
 
 /// Where a worker Hushroom starts writes its logs: Hushroom's log file, or Hushroom's
@@ -160,5 +165,36 @@ mod tests {
         assert!(debug.would_enable("hushroom", &tracing::Level::DEBUG));
         assert!(debug.would_enable("hushroom_core", &tracing::Level::DEBUG));
         assert!(debug.would_enable("livekit::rtc_engine", &tracing::Level::WARN));
+    }
+
+    #[test]
+    fn the_log_is_added_to_until_it_is_too_long_and_is_its_owners_alone() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("hushroom.log");
+
+        open_log(&path).unwrap().write_all(b"first start\n").unwrap();
+        open_log(&path).unwrap().write_all(b"second start\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "first start\nsecond start\n",
+            "a start adds to what the last one wrote"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "nobody else on the machine reads it");
+        }
+
+        // One byte past the most it keeps: the next start begins again.
+        let long = File::options().write(true).open(&path).unwrap();
+        long.set_len(LOG_FILE_SIZE + 1).unwrap();
+        open_log(&path).unwrap().write_all(b"third start\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "third start\n");
+
+        // At the most, it is kept.
+        File::options().write(true).open(&path).unwrap().set_len(LOG_FILE_SIZE).unwrap();
+        open_log(&path).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), LOG_FILE_SIZE);
     }
 }

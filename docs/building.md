@@ -127,11 +127,14 @@ runner's folders.
 
 ## Logs
 
-Hushroom logs its own events at info level and above. On Windows they go to
-`hushroom.log` in the data folder. On macOS and Linux they go to standard
-output and no file is kept (`main` in `src/main.rs`), so an app started from
-the Dock or a launcher leaves no log: start the binary from a terminal to
-read one. Dependencies' logs are off on purpose, because they can
+Hushroom logs its own events at info level and above to `hushroom.log` in
+the data folder, on every system, so an app started from the Dock or a
+launcher leaves something to read and a panic is written down. The same
+lines go to standard error when there is one. The file is the owner's alone
+on macOS and Linux, each start adds to it, and a start that finds it past
+4 MiB empties it first. The commands that open no window (`--version`,
+`--smoke-test` and the like) write no file. Dependencies' logs are off on
+purpose, because they can
 hold tokens or message text, and `RUST_LOG` is ignored; only their errors
 are kept. `HUSHROOM_LOG=debug` turns on Hushroom's own debug lines
 (`YAPFAST_LOG` still works), in `crates/hushroom-core/src/logging.rs`. Typed

@@ -77,14 +77,16 @@ fn main() -> Result<()> {
     }
 
     let gui_session = !is_cli_subcommand(&arguments);
-    #[cfg(all(windows, feature = "desktop"))]
+    // On every system: started from the Dock or a launcher, Hushroom's output
+    // goes nowhere, and a crash there would leave nothing to read.
+    #[cfg(feature = "desktop")]
     match data_directory(&arguments) {
         Some(directory) if gui_session => {
             logging::init_desktop(&directory.join("hushroom.log"), has_console());
         }
         _ => logging::init(),
     }
-    #[cfg(not(all(windows, feature = "desktop")))]
+    #[cfg(not(feature = "desktop"))]
     logging::init();
     install_panic_logging_hook();
     if gui_session {
@@ -219,8 +221,16 @@ fn has_console() -> bool {
     }
 }
 
-/// The folder Hushroom keeps its files in, which holds the log without a console.
-#[cfg(all(windows, feature = "desktop"))]
+/// Elsewhere the output goes where whoever started Hushroom pointed it: a
+/// terminal, a file, the session's journal, or nowhere from the Dock. Writing
+/// it as well as the log file loses nothing.
+#[cfg(all(not(windows), feature = "desktop"))]
+fn has_console() -> bool {
+    true
+}
+
+/// The folder Hushroom keeps its files in, which holds the log.
+#[cfg(feature = "desktop")]
 fn data_directory(arguments: &[String]) -> Option<std::path::PathBuf> {
     match arguments
         .iter()
