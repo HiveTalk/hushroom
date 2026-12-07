@@ -68,7 +68,9 @@ fn open_log(path: &Path) -> std::io::Result<File> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let file = options.open(path)?;
     if file.metadata()?.len() > LOG_FILE_SIZE {
-        file.set_len(0)?;
+        // Through a handle of its own: Windows refuses to shorten a file
+        // through one that was opened only to add to it.
+        File::options().write(true).truncate(true).open(path)?;
     }
     Ok(file)
 }
