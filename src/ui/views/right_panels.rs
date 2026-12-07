@@ -600,18 +600,70 @@ pub fn render_right_panels(
             .and_then(|m| m.as_ref().ok())
             .map(|list| list.len())
             .unwrap_or(0);
-        let about = room_details.as_ref().map(|details| {
-            group_details::render(
-                store,
-                &room_id,
-                details,
-                &room_description,
-                member_count,
-                is_room_admin,
+        // A group has two tabs, its members and its details. Which is in
+        // front is kept for the pane, not for each group.
+        let tab_state = window.use_keyed_state("members-pane-tab", cx, |_, _| {
+            group_details::PaneTab::Members
+        });
+        let tab = if room_details.is_some() {
+            *tab_state.read(cx)
+        } else {
+            group_details::PaneTab::Members
+        };
+        let tabs = room_details.as_ref().map(|details| {
+            let mut members_tab = SegmentedTab::new(
+                "members-pane-tab-members",
+                "Members",
+                tab == group_details::PaneTab::Members,
+            );
+            members_tab.count = (member_count > 0).then_some(member_count as u64);
+            let mut details_tab = SegmentedTab::new(
+                "members-pane-tab-details",
+                "Details",
+                tab == group_details::PaneTab::Details,
+            );
+            details_tab.count = group_details::details_badge(details);
+            let pick = tab_state.clone();
+            div().w_full().px_2p5().pt_2p5().pb_1().child(segmented_tabs(
+                "members-pane-tabs",
+                vec![members_tab, details_tab],
                 &p,
-                window,
-                cx,
-            )
+                move |idx, _, cx| {
+                    pick.update(cx, |tab, cx| {
+                        *tab = if idx == 1 {
+                            group_details::PaneTab::Details
+                        } else {
+                            group_details::PaneTab::Members
+                        };
+                        cx.notify();
+                    });
+                },
+            ))
+        });
+        let about = room_details
+            .as_ref()
+            .filter(|_| tab == group_details::PaneTab::Details)
+            .map(|details| {
+                group_details::render(
+                    store,
+                    &room_id,
+                    details,
+                    selected_room.as_ref().map(|r| r.name.as_str()).unwrap_or(""),
+                    &room_description,
+                    member_count,
+                    is_room_admin,
+                    &p,
+                )
+            });
+        // Where an admin finds what can be done with a member.
+        let admin_hint = (is_room_admin && room_details.is_some()).then(|| {
+            div()
+                .w_full()
+                .px_3()
+                .pt_2()
+                .text_xs()
+                .text_color(p.muted)
+                .child("Right-click a member to make them an admin or remove them.")
         });
 
         let body: gpui::AnyElement = match members {
@@ -679,15 +731,18 @@ pub fn render_right_panels(
             .flex()
             .flex_col()
             .child(make_resize_handle())
+            .children(tabs)
             .child(
-                SmoothScrollViewport::new("members-scroll-vp", &scroll_state).child(
-                    div()
+                SmoothScrollViewport::new("members-scroll-vp", &scroll_state).child(match about {
+                    Some(about) => about,
+                    None => div()
                         .w_full()
                         .flex()
                         .flex_col()
-                        .children(about)
-                        .child(body),
-                ),
+                        .children(admin_hint)
+                        .child(body)
+                        .into_any_element(),
+                }),
             )
             .into_any_element();
     }

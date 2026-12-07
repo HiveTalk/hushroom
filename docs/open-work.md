@@ -527,9 +527,11 @@ Licences and duplicate versions of one crate are not checked.
     naming one names whoever does it too. The timeline says who became an
     admin and who no longer is. Run against the reference client both ways
     (`the_reference_client_acts_as_the_admin_hushroom_made_it`).
-  - **Details above the member list** (`src/ui/views/group_details.rs`):
-    description, how many admins there are, the coordinator, the group's id
-    to copy, and under **Sync** the epoch, the positions known and read, a
+  - **A Details tab beside the member list**
+    (`src/ui/views/group_details.rs`): the group's name with what this
+    account is in it, its description, epoch and member count on a card,
+    how many admins there are, the coordinator, the group's id to copy,
+    and under **Sync** the positions known and read, a
     sentence on what this device could not read, **Sync Now**, and **Clear
     Notices**, which takes the "could not be decrypted" lines out of this
     device's copy and reads nothing new.
@@ -547,7 +549,8 @@ Licences and duplicate versions of one crate are not checked.
     the web client shows under Advanced: Hushroom keeps neither, only one
     line in the timeline for each run of unreadable messages.
   - Making someone an admin or removing them is only in the right-click
-    menu, with a line above the list that says so.
+    menu, with a line above the member list that says so. The Details tab
+    carries a count while there is something on it to look into.
 
 - **The web client's settings, set beside Hushroom's (2026-12-07, read
   from `src/routes/chat/config` in `Cordn-msg/cordn-web`; nothing built).**

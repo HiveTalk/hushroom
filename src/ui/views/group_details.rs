@@ -1,14 +1,15 @@
-//! What the members pane says of the group itself, above its members: its
-//! description, who may change it, where it lives, and how far this device
-//! has followed it, with the two things a member can do about that.
+//! What the members pane says of the group itself, on a tab of its own
+//! beside the member list: its description, who may change it, where it
+//! lives, and how far this device has followed it, with the two things a
+//! member can do about that.
 //!
 //! The member menu's admin items are decided here too, so that what is
 //! offered follows the same rule as what the runtime will do.
 
-use gpui::{AnyElement, App, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Entity, FontWeight, div, prelude::*, px};
 use hushroom_core::chat::{CordnCommand, CordnRoomDetails};
 use kit::icons::Lucide;
-use kit::ui::{Button, ButtonSize, ButtonVariant};
+use kit::ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
 
 use crate::ui::{
     store::HushroomStore,
@@ -103,26 +104,84 @@ pub fn sync_status(details: &CordnRoomDetails) -> (String, bool) {
     }
 }
 
-/// The section itself. `open` says whether its sync part is unfolded.
+/// The pane's two tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PaneTab {
+    #[default]
+    Members,
+    Details,
+}
+
+/// What the Details tab is marked with while the member list is in front:
+/// how many things there are to look into, or nothing.
+pub fn details_badge(details: &CordnRoomDetails) -> Option<u64> {
+    sync_status(details)
+        .1
+        .then(|| (details.sync_notices as u64).max(1))
+}
+
+/// The Details tab's page.
 pub fn render(
     store: &Entity<HushroomStore>,
     room_id: &str,
     details: &CordnRoomDetails,
+    name: &str,
     description: &str,
     members: usize,
-    may_change: bool,
+    is_admin: bool,
     p: &HushroomPalette,
-    window: &mut Window,
-    cx: &mut App,
 ) -> AnyElement {
-    let open_state = window.use_keyed_state(
-        SharedString::from(format!("group-details-sync-{room_id}")),
-        cx,
-        |_, _| false,
-    );
     let (status, warn) = sync_status(details);
-    // What needs looking into is shown without being asked for.
-    let open = *open_state.read(cx) || warn;
+    // The group at a glance: its name, what this account is in it, what it
+    // is for, and how far along it is.
+    let role = match details.status.as_str() {
+        "removed" => Badge::new("Removed").variant(BadgeVariant::Destructive),
+        "left" => Badge::new("Left").variant(BadgeVariant::Outline),
+        _ if is_admin => Badge::new("Admin").variant(BadgeVariant::Outline),
+        _ => Badge::new("Member").variant(BadgeVariant::Outline),
+    };
+    let summary = div()
+        .w_full()
+        .p_3()
+        .rounded_lg()
+        .bg(p.sunken)
+        .border_1()
+        .border_color(p.line)
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.text)
+                        .truncate()
+                        .child(name.to_owned()),
+                )
+                .child(role),
+        )
+        .when(!description.trim().is_empty(), |d| {
+            d.child(
+                div()
+                    .text_xs()
+                    .text_color(p.secondary)
+                    .child(description.trim().to_owned()),
+            )
+        })
+        .child(div().text_xs().text_color(p.muted).child(format!(
+            "Epoch {} · {} {}",
+            details.epoch,
+            members,
+            if members == 1 { "member" } else { "members" }
+        )));
 
     let heading = |text: &'static str| {
         div()
@@ -183,7 +242,6 @@ pub fn render(
     };
     let created = u64::try_from(details.created_at).unwrap_or(0);
 
-    let toggle_state = open_state.clone();
     let st_sync = store.clone();
     let st_clear = store.clone();
     let rid_sync = room_id.to_owned();
@@ -200,27 +258,9 @@ pub fn render(
         .flex()
         .flex_col()
         .gap_1p5()
-        .border_b_1()
-        .border_color(p.line)
-        .child(heading("GROUP"))
-        .when(!description.trim().is_empty(), |d| {
-            d.child(
-                div()
-                    .text_xs()
-                    .text_color(p.text)
-                    .child(description.trim().to_owned()),
-            )
-        })
+        .child(summary)
+        .child(div().pt_2().child(heading("GROUP")))
         .child(div().text_xs().text_color(p.muted).child(admins))
-        .when(may_change && details.status == "active", |d| {
-            d.child(
-                div()
-                    .text_xs()
-                    .text_color(p.muted)
-                    .child("Right-click a member to make them an admin or remove them."),
-            )
-        })
-        .child(row("Members", members.to_string()))
         .when(created > 0, |d| {
             d.child(row("On this device since", hushroom_core::clock::day(created)))
         })
@@ -231,33 +271,14 @@ pub fn render(
             "group ID",
             details.gid.clone(),
         ))
-        .child(
-            Button::new(
-                "group-details-sync-toggle",
-                if open { "Hide Sync" } else { "Sync" },
-            )
-            .size(ButtonSize::Xs)
-            .variant(ButtonVariant::Ghost)
-            .icon(if open {
-                Lucide::ChevronDown
-            } else {
-                Lucide::ChevronRight
-            })
-            .on_click(move |_, _, cx| {
-                toggle_state.update(cx, |open, cx| {
-                    *open = !*open;
-                    cx.notify();
-                });
-            }),
-        )
-        .when(open, |d| {
+        .child(div().pt_2().child(heading("SYNC")))
+        .map(|d| {
             d.child(
                 div()
                     .text_xs()
                     .text_color(if warn { p.danger } else { p.muted })
                     .child(status),
             )
-            .child(row("Epoch", details.epoch.to_string()))
             .child(row("Joined at epoch", details.join_epoch.to_string()))
             .child(row("Last position known", details.last_cursor.to_string()))
             .child(row("Read to position", details.fetch_cursor.to_string()))
@@ -372,5 +393,21 @@ mod tests {
         assert!(warn && said.contains("position 388"), "{said}");
         details.status = "removed".into();
         assert!(sync_status(&details).0.starts_with("You were removed"));
+    }
+
+    #[test]
+    fn the_details_tab_is_marked_only_when_there_is_something_to_look_into() {
+        let mut details = CordnRoomDetails {
+            status: "active".into(),
+            sync_notices: 3,
+            ..Default::default()
+        };
+        // Old notices in a group this device reads again are no alarm.
+        assert_eq!(details_badge(&details), None);
+        details.unread_from = Some(12);
+        assert_eq!(details_badge(&details), Some(3));
+        details.sync_notices = 0;
+        details.status = "removed".into();
+        assert_eq!(details_badge(&details), Some(1));
     }
 }
