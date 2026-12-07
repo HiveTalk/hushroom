@@ -23,7 +23,7 @@ use crate::ui::{
     store::HushroomStore,
     theme::HushroomPalette,
     views::{
-        call_stage,
+        call_stage, group_details,
         common::{
             SegmentedTab, copy_with_toast, icon_btn, render_avatar, segmented_tabs, short_id,
         },
@@ -51,6 +51,8 @@ pub fn render_right_panels(
         panel_profile,
         selected_room,
         admin_rooms,
+        room_details,
+        room_description,
         pictures,
     ) = {
         let s = store.read(cx);
@@ -62,6 +64,16 @@ pub fn render_right_panels(
             .map(|sc| sc.admin_rooms.clone())
             .unwrap_or_default();
         let selected_room = s.app.state.selected_room().cloned();
+        let (room_details, room_description) = selected_room
+            .as_ref()
+            .zip(s.app.state.cordn.as_ref())
+            .map(|(room, sc)| {
+                (
+                    sc.room_details.get(&room.id).cloned(),
+                    sc.room_descriptions.get(&room.id).cloned().unwrap_or_default(),
+                )
+            })
+            .unwrap_or_default();
         (
             s.right_panel_scroll.clone(),
             s.layout.members_px(),
@@ -74,6 +86,8 @@ pub fn render_right_panels(
             s.app.state.panel_profile.as_ref().map(|pv| pv.profile.clone()),
             selected_room,
             admin_rooms,
+            room_details,
+            room_description,
             s.app.state.pictures.clone(),
         )
     };
@@ -578,6 +592,28 @@ pub fn render_right_panels(
             .map(|r| r.id.clone())
             .unwrap_or_default();
 
+        // The admins the group names, where its details are known: what a
+        // member's menu offers about them follows from it.
+        let named_admins = room_details.as_ref().map(|d| d.admins.clone());
+        let member_count = members
+            .as_ref()
+            .and_then(|m| m.as_ref().ok())
+            .map(|list| list.len())
+            .unwrap_or(0);
+        let about = room_details.as_ref().map(|details| {
+            group_details::render(
+                store,
+                &room_id,
+                details,
+                &room_description,
+                member_count,
+                is_room_admin,
+                &p,
+                window,
+                cx,
+            )
+        });
+
         let body: gpui::AnyElement = match members {
             None => div()
                 .p_3()
@@ -621,6 +657,7 @@ pub fn render_right_panels(
                         m,
                         &room_id,
                         is_room_admin,
+                        named_admins.as_deref(),
                         &pictures,
                         &p,
                         cx,
@@ -643,7 +680,14 @@ pub fn render_right_panels(
             .flex_col()
             .child(make_resize_handle())
             .child(
-                SmoothScrollViewport::new("members-scroll-vp", &scroll_state).child(body),
+                SmoothScrollViewport::new("members-scroll-vp", &scroll_state).child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .children(about)
+                        .child(body),
+                ),
             )
             .into_any_element();
     }
@@ -822,6 +866,7 @@ fn render_member_row(
     member: &ChatMember,
     room_id: &str,
     is_room_admin: bool,
+    named_admins: Option<&[String]>,
     pictures: &std::collections::HashMap<String, std::sync::Arc<chat::Picture>>,
     p: &HushroomPalette,
     cx: &mut App,
@@ -938,7 +983,32 @@ fn render_member_row(
                 .on_click(move |_, cx| copy_with_toast("user pubkey", uid_copy.clone(), cx)),
         );
 
-    if is_room_admin && !store.read(cx).app.state.is_cordn_self(&member.id) {
+    let is_self = store.read(cx).app.state.is_cordn_self(&member.id);
+    let admin_item = named_admins
+        .and_then(|admins| group_details::admin_item(admins, &member.id, is_self, is_room_admin));
+    if let Some(item) = admin_item {
+        let st_admin = store.clone();
+        let rid_admin = room_id.to_owned();
+        let uid_admin = member.id.clone();
+        ctx = ctx.separator().item(
+            DropdownMenuItem::new(item.label())
+                .icon(Lucide::Shield)
+                .on_click(move |_, cx| {
+                    st_admin.update(cx, |s, cx| {
+                        s.cordn_cmd(
+                            CordnCommand::SetMemberAdmin {
+                                room: rid_admin.clone(),
+                                member: uid_admin.clone(),
+                                admin: item.makes_admin(),
+                            },
+                            cx,
+                        );
+                    });
+                }),
+        );
+    }
+
+    if is_room_admin && !is_self {
         ctx = ctx.separator().item(
             DropdownMenuItem::new("Remove from Group")
                 .icon(Lucide::Trash2)

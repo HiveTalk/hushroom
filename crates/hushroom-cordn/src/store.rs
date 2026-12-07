@@ -1061,6 +1061,21 @@ impl CordnStore {
         Ok(inserted)
     }
 
+    /// Deletes the rows of a group whose event id starts with `prefix`, and
+    /// says how many there were. For rows this device wrote itself, such as
+    /// the lines saying a message could not be read.
+    pub fn delete_messages_with_event_prefix(
+        &self,
+        gid: &str,
+        prefix: &str,
+    ) -> Result<usize, StoreError> {
+        let deleted = self.conn.execute(
+            "DELETE FROM messages WHERE gid = ?1 AND substr(event_id, 1, ?3) = ?2",
+            params![gid, prefix, prefix.len() as i64],
+        )?;
+        Ok(deleted)
+    }
+
     pub fn has_message_event(&self, gid: &str, event_id: &str) -> Result<bool, StoreError> {
         let count: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM messages WHERE gid = ?1 AND event_id = ?2",

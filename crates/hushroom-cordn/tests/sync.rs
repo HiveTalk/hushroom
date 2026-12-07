@@ -231,6 +231,45 @@ async fn what_cannot_be_read_is_said_once_and_reading_goes_on() {
 }
 
 #[tokio::test]
+async fn clearing_the_notices_takes_them_out_of_this_device_alone() {
+    let pair = pair().await;
+    let Pair {
+        alice, bob, gid, ..
+    } = &pair;
+    bob.send_text(gid, "before", None).await.unwrap();
+    pair.post_unopenable(b"one").await;
+    alice.catch_up_group(gid).await.unwrap();
+    assert_eq!(notices(alice, gid), 1);
+    assert_eq!(branch(alice, gid).as_deref(), Some("stale"));
+    let read_to = alice.store_group(gid).unwrap().unwrap().fetch_cursor;
+
+    // The line and the mark go, what was read stays, and the stream is not
+    // read again from before them.
+    assert_eq!(alice.clear_unreadable_notices(gid).await.unwrap(), 1);
+    assert_eq!(notices(alice, gid), 0);
+    assert_eq!(branch(alice, gid), None);
+    assert_eq!(texts(alice, gid), vec!["before"]);
+    let after = alice.store_group(gid).unwrap().unwrap();
+    assert_eq!(after.behind_cursor, None);
+    assert_eq!(after.fetch_cursor, read_to);
+    assert_eq!(alice.clear_unreadable_notices(gid).await.unwrap(), 0);
+    alice.catch_up_group(gid).await.unwrap();
+    assert_eq!(
+        notices(alice, gid),
+        0,
+        "what was cleared does not come back"
+    );
+
+    // The next one this device cannot open is said again, and the group
+    // goes on as before.
+    pair.post_unopenable(b"two").await;
+    bob.send_text(gid, "after", None).await.unwrap();
+    alice.catch_up_group(gid).await.unwrap();
+    assert_eq!(notices(alice, gid), 1);
+    assert_eq!(texts(alice, gid), vec!["before", "after"]);
+}
+
+#[tokio::test]
 async fn a_message_sent_without_the_seal_is_not_read() {
     use base64::Engine as _;
     use hushroom_cordn::chat::kinds::KIND_TEXT;

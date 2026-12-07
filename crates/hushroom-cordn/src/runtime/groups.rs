@@ -359,6 +359,115 @@ impl AccountRuntime {
         Ok(meta)
     }
 
+    /// Makes a member an admin of the group, or takes that away: a change
+    /// of the admins named in the group's settings, which only an admin can
+    /// make and which every member follows (Cordn spec/01 section 4).
+    ///
+    /// A group that names no admins lets every member act as one. Naming
+    /// the first one ends that for everyone else, so whoever does it is
+    /// named too. The last admin is not taken off the list, which would
+    /// open the group to every member again without anyone having said so.
+    pub async fn set_member_admin(
+        &self,
+        gid: &str,
+        member_pubkey_or_npub: &str,
+        admin: bool,
+    ) -> Result<GroupMetadata, RuntimeError> {
+        let (target_pk, _) = links::parse_user_target(member_pubkey_or_npub).ok_or_else(|| {
+            RuntimeError::Invalid("Enter a valid npub, nprofile, or 64-hex pubkey".into())
+        })?;
+        let target_pk = target_pk.to_ascii_lowercase();
+        let own_pk = self.signer.pubkey_hex().to_ascii_lowercase();
+
+        let lock = self.group_lock(gid).await;
+        let _guard = lock.lock().await;
+        // A commit staged on a view behind the stream is refused by every
+        // member who is not behind (Cordn multi-device section 10.6), so
+        // read what is there first.
+        self.catch_up_group_locked(gid).await?;
+        let record = self
+            .store_group(gid)?
+            .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
+        if record.status != "active" {
+            return Err(RuntimeError::Invalid(format!(
+                "Group {gid} is {}",
+                record.status
+            )));
+        }
+        let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        if !group.is_admin(&own_pk) {
+            return Err(RuntimeError::Invalid(
+                "Only group admins can change who is an admin".into(),
+            ));
+        }
+        let mut meta = group
+            .editable_metadata()
+            .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+        let members: Vec<String> = group
+            .members()
+            .into_iter()
+            .map(|(_, pk)| pk.to_ascii_lowercase())
+            .collect();
+        let admins = admins_after_change(&meta.admin_pubkeys, &members, &own_pk, &target_pk, admin)
+            .map_err(|why| RuntimeError::Invalid(why.into()))?;
+        meta.admin_pubkeys = admins;
+
+        let pre_key = group
+            .exporter_group_payload()
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let commit_res = group
+            .commit_metadata(&meta)
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let sealed_commit = SealedPayload::seal(&pre_key, &commit_res.framed_commit_bytes)
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let label = if admin {
+            format!("Made {} an admin", short_label(&target_pk))
+        } else {
+            format!("{} is no longer an admin", short_label(&target_pk))
+        };
+        let api = self.session(&record.coordinator_pubkey).await?;
+        let posted = self
+            .post_commit_locked(
+                &api,
+                &record,
+                &group,
+                commits::StagedCommit {
+                    sealed: sealed_commit,
+                    echo_event_id: format!("admin-{}", now_unix_millis()),
+                    label: label.clone(),
+                    followup: commits::CommitFollowup::default(),
+                },
+            )
+            .await?;
+
+        let sys_msg = MessageRecord {
+            gid: gid.to_string(),
+            cursor: posted.cursor,
+            event_id: format!("sys-admin-{}-{}", posted.cursor, now_unix_millis()),
+            sender: own_pk,
+            kind: KIND_SYSTEM,
+            created_at: now_unix_secs(),
+            at_ms: posted.at,
+            direction: "outbound".into(),
+            content: label,
+            tags: Vec::new(),
+            media_key: None,
+        };
+        {
+            let store = self.store.locked();
+            store.insert_messages(std::slice::from_ref(&sys_msg))?;
+        }
+        let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
+            gid: gid.to_string(),
+            messages: vec![sys_msg],
+        });
+        let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
+            gid: gid.to_string(),
+        });
+        Ok(meta)
+    }
+
     pub async fn remove_member(
         &self,
         gid: &str,

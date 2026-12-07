@@ -544,29 +544,108 @@ fn unseal_with_fallback(group: &CordnGroup, msg_64: &str) -> Option<Vec<u8>> {
         .find_map(|(_, former_key)| SealedPayload::unseal(&former_key, msg_64).ok())
 }
 
+/// A member as the timeline names them where no profile is at hand: the
+/// start of their npub.
+fn short_label(pubkey_hex: &str) -> String {
+    crate::nostr::bech32::encode_npub(pubkey_hex)
+        .map(|n| n[..12.min(n.len())].to_string())
+        .unwrap_or_else(|| pubkey_hex[..8.min(pubkey_hex.len())].to_string())
+}
+
+/// The admins a group names after `target` is made one (`admin`) or stops
+/// being one, or why the change is not made. All keys are lowercase hex.
+///
+/// A list that is empty lets every member act as an admin, so the first
+/// name on it takes that from everyone else: `own`, who makes the change,
+/// is then named as well. The last name is not taken off, which would give
+/// it back to everyone.
+fn admins_after_change(
+    admins: &[String],
+    members: &[String],
+    own: &str,
+    target: &str,
+    admin: bool,
+) -> Result<Vec<String>, &'static str> {
+    let mut list: Vec<String> = Vec::new();
+    for a in admins {
+        let a = a.to_ascii_lowercase();
+        if !list.contains(&a) {
+            list.push(a);
+        }
+    }
+    let named = list.iter().any(|a| a == target);
+    if admin {
+        if !members.iter().any(|m| m == target) {
+            return Err("That user is not a member of this group");
+        }
+        if named {
+            return Err("That member is already an admin");
+        }
+        if list.is_empty() && target != own {
+            list.push(own.to_string());
+        }
+        list.push(target.to_string());
+    } else {
+        if list.is_empty() {
+            return Err(
+                "This group names no admins, so every member is one. Make someone an admin first.",
+            );
+        }
+        if !named {
+            return Err("That member is not an admin");
+        }
+        if list.len() == 1 {
+            return Err(
+                "This is the group's only admin. Make another member an admin first: a group with none lets every member add and remove people.",
+            );
+        }
+        list.retain(|a| a != target);
+    }
+    Ok(list)
+}
+
 fn summarize_commit(
     sender_pk: Option<&str>,
     proposals: &[ProposalSummary],
     members_before: &[(u32, String)],
     members_after: &[(u32, String)],
+    admins_before: &[String],
+    admins_after: &[String],
 ) -> String {
     let mut parts = Vec::new();
     let before_set: HashSet<&str> = members_before.iter().map(|(_, s)| s.as_str()).collect();
     let after_set: HashSet<&str> = members_after.iter().map(|(_, s)| s.as_str()).collect();
     for (_, id) in members_after {
         if !before_set.contains(id.as_str()) {
-            let label = crate::nostr::bech32::encode_npub(id)
-                .map(|n| n[..12.min(n.len())].to_string())
-                .unwrap_or_else(|| id[..8.min(id.len())].to_string());
-            parts.push(format!("{label} joined"));
+            parts.push(format!("{} joined", short_label(id)));
         }
     }
     for (_, id) in members_before {
         if !after_set.contains(id.as_str()) {
-            let label = crate::nostr::bech32::encode_npub(id)
-                .map(|n| n[..12.min(n.len())].to_string())
-                .unwrap_or_else(|| id[..8.min(id.len())].to_string());
-            parts.push(format!("{label} left"));
+            parts.push(format!("{} left", short_label(id)));
+        }
+    }
+    // Who the group names as admins, where that changed. A list that was
+    // empty or has become so changes what every member may do, and is said
+    // as that rather than name by name.
+    let was = |id: &String| admins_before.iter().any(|a| a.eq_ignore_ascii_case(id));
+    let is = |id: &String| admins_after.iter().any(|a| a.eq_ignore_ascii_case(id));
+    if admins_before.is_empty() != admins_after.is_empty() {
+        if admins_after.is_empty() {
+            parts.push("Every member is an admin now".to_string());
+        } else {
+            let names: Vec<String> = admins_after.iter().map(|a| short_label(a)).collect();
+            parts.push(format!(
+                "Only {} can add and remove members now",
+                names.join(", ")
+            ));
+        }
+    } else {
+        for id in admins_after.iter().filter(|id| !was(id)) {
+            parts.push(format!("{} is now an admin", short_label(id)));
+        }
+        for id in admins_before.iter().filter(|id| !is(id)) {
+            parts.push(format!("{} is no longer an admin", short_label(id)));
         }
     }
     if parts.is_empty() {
@@ -595,4 +674,113 @@ fn new_random_gid() -> String {
         &h[16..20],
         &h[20..32]
     )
+}
+
+#[cfg(test)]
+mod admin_change_tests {
+    use super::*;
+
+    fn keys(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn a_member_is_added_to_the_admins_named_and_taken_off_again() {
+        let members = keys(&["a", "b", "c"]);
+        let admins = keys(&["a"]);
+        let two = admins_after_change(&admins, &members, "a", "b", true).unwrap();
+        assert_eq!(two, keys(&["a", "b"]));
+        assert_eq!(
+            admins_after_change(&two, &members, "b", "a", false).unwrap(),
+            keys(&["b"])
+        );
+        // An admin can step down while another remains.
+        assert_eq!(
+            admins_after_change(&two, &members, "a", "a", false).unwrap(),
+            keys(&["b"])
+        );
+    }
+
+    #[test]
+    fn the_first_admin_named_in_an_open_group_brings_the_one_naming_them() {
+        let members = keys(&["a", "b", "c"]);
+        assert_eq!(
+            admins_after_change(&[], &members, "a", "b", true).unwrap(),
+            keys(&["a", "b"])
+        );
+        assert_eq!(
+            admins_after_change(&[], &members, "a", "a", true).unwrap(),
+            keys(&["a"])
+        );
+    }
+
+    #[test]
+    fn the_last_admin_stays_and_only_members_are_named() {
+        let members = keys(&["a", "b"]);
+        let only = keys(&["a"]);
+        assert!(admins_after_change(&only, &members, "a", "a", false).is_err());
+        assert!(admins_after_change(&[], &members, "a", "b", false).is_err());
+        assert!(admins_after_change(&only, &members, "a", "b", false).is_err());
+        assert!(admins_after_change(&only, &members, "a", "a", true).is_err());
+        assert!(admins_after_change(&only, &members, "a", "z", true).is_err());
+    }
+
+    #[test]
+    fn keys_written_in_capitals_or_twice_are_one_admin() {
+        let members = keys(&["ab", "cd"]);
+        let admins = keys(&["AB", "ab"]);
+        assert_eq!(
+            admins_after_change(&admins, &members, "ab", "cd", true).unwrap(),
+            keys(&["ab", "cd"])
+        );
+    }
+
+    #[test]
+    fn the_timeline_says_who_became_an_admin_and_who_no_longer_is() {
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let members = vec![(0, a.clone()), (1, b.clone())];
+        let change = [ProposalSummary::GroupContextExtensions { new_metadata: None }];
+        let said = summarize_commit(
+            Some(&a),
+            &change,
+            &members,
+            &members,
+            std::slice::from_ref(&a),
+            &[a.clone(), b.clone()],
+        );
+        assert_eq!(said, format!("{} is now an admin", short_label(&b)));
+        let said = summarize_commit(
+            Some(&a),
+            &change,
+            &members,
+            &members,
+            &[a.clone(), b.clone()],
+            std::slice::from_ref(&a),
+        );
+        assert_eq!(said, format!("{} is no longer an admin", short_label(&b)));
+        // Naming the first admins changes what everyone may do.
+        let said = summarize_commit(
+            Some(&a),
+            &change,
+            &members,
+            &members,
+            &[],
+            std::slice::from_ref(&a),
+        );
+        assert!(
+            said.starts_with("Only ") && said.contains(&short_label(&a)),
+            "{said}"
+        );
+        // A change of the name alone is still said as one.
+        let said = summarize_commit(
+            Some(&a),
+            &change,
+            &members,
+            &members,
+            std::slice::from_ref(&a),
+            std::slice::from_ref(&a),
+        );
+        assert!(said.ends_with("updated group settings"), "{said}");
+    }
 }

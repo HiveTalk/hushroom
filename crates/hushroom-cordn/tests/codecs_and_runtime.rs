@@ -702,6 +702,132 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     assert!(bob.store_snapshot_groups().unwrap().is_empty());
 }
 
+/// An admin makes another member an admin, and that member can then do what
+/// admins do, the first admin's removal from the list included. Everyone
+/// follows each change, and whoever is not an admin makes none.
+#[tokio::test]
+async fn an_admin_names_another_admin_who_can_then_act_as_one() {
+    let relay = Arc::new(InMemoryRelay::new());
+    let coord = FakeCordnServer::start(relay.clone());
+    let coord_pk = coord.keys.public_key_hex().to_string();
+    let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+    let make = |i: usize, name: &str| {
+        AccountRuntime::create_identity(
+            dirs[i].path(),
+            Some(name),
+            TransportOverride::Fixed(relay.clone()),
+        )
+        .unwrap()
+    };
+    let (alice, bob, charlie) = (make(0, "Alice"), make(1, "Bob"), make(2, "Charlie"));
+    for rt in [&alice, &bob, &charlie] {
+        rt.add_coordinator(&coord_pk, Some("Local Fake"), vec![], true)
+            .unwrap();
+        rt.reconcile_key_packages(&coord_pk).await.unwrap();
+    }
+    let (a, b, c) = (
+        alice.pubkey_hex().to_string(),
+        bob.pubkey_hex().to_string(),
+        charlie.pubkey_hex().to_string(),
+    );
+
+    let gid = alice
+        .create_group(Some(&coord_pk), "Admins", "", vec![], None)
+        .await
+        .unwrap()
+        .gid;
+    alice
+        .invite_members(&gid, &[b.clone(), c.clone()])
+        .await
+        .unwrap();
+    for rt in [&bob, &charlie] {
+        rt.poll_inbox().await.unwrap();
+        let welcomes = rt.store_pending_welcomes().unwrap();
+        rt.accept_welcome(&welcomes[0]).await.unwrap();
+    }
+    let admins = |rt: &AccountRuntime| {
+        rt.store_group(&gid)
+            .unwrap()
+            .unwrap()
+            .metadata
+            .unwrap()
+            .admin_pubkeys
+    };
+    let epoch = |rt: &AccountRuntime| rt.store_group(&gid).unwrap().unwrap().epoch;
+    assert_eq!(admins(&alice), vec![a.clone()]);
+
+    // Bob is no admin: he names nobody, and his group stays where it was.
+    let before = epoch(&bob);
+    let refused = bob.set_member_admin(&gid, &c, true).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("Only group admins"),
+        "{refused}"
+    );
+    assert_eq!(epoch(&bob), before);
+    // The only admin does not step down, and nobody outside is named.
+    let refused = alice.set_member_admin(&gid, &a, false).await.unwrap_err();
+    assert!(refused.to_string().contains("only admin"), "{refused}");
+    let outsider = "7".repeat(64);
+    let refused = alice
+        .set_member_admin(&gid, &outsider, true)
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("not a member"), "{refused}");
+    assert_eq!(epoch(&alice), before);
+
+    // Alice makes Bob an admin, and all three follow.
+    let meta = alice.set_member_admin(&gid, &b, true).await.unwrap();
+    assert_eq!(meta.admin_pubkeys, vec![a.clone(), b.clone()]);
+    assert_eq!(meta.name, "Admins", "the rest of the settings is kept");
+    for rt in [&bob, &charlie] {
+        rt.catch_up_group(&gid).await.unwrap();
+        assert_eq!(admins(rt), vec![a.clone(), b.clone()]);
+        assert_eq!(epoch(rt), epoch(&alice));
+        let said = rt.store_messages(&gid).unwrap();
+        assert!(
+            said.iter().any(|m| m.content.ends_with("is now an admin")),
+            "the timeline says it"
+        );
+    }
+    assert!(
+        alice
+            .store_messages(&gid)
+            .unwrap()
+            .iter()
+            .any(|m| m.content.starts_with("Made ") && m.content.ends_with(" an admin"))
+    );
+
+    // Bob acts as an admin: he takes Alice off the list. She follows, and
+    // from then on she changes nothing.
+    let meta = bob.set_member_admin(&gid, &a, false).await.unwrap();
+    assert_eq!(meta.admin_pubkeys, vec![b.clone()]);
+    for rt in [&alice, &charlie] {
+        rt.catch_up_group(&gid).await.unwrap();
+        assert_eq!(admins(rt), vec![b.clone()]);
+        assert_eq!(epoch(rt), epoch(&bob));
+    }
+    let settled = epoch(&alice);
+    let refused = alice.set_member_admin(&gid, &c, true).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("Only group admins"),
+        "{refused}"
+    );
+    let refused = alice.remove_member(&gid, &c).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("Only group admins"),
+        "{refused}"
+    );
+    assert_eq!(epoch(&alice), settled);
+
+    // The group still reads itself: all three are on one epoch.
+    charlie.send_text(&gid, "still here", None).await.unwrap();
+    for rt in [&alice, &bob] {
+        rt.catch_up_group(&gid).await.unwrap();
+        let last = rt.store_messages(&gid).unwrap();
+        assert_eq!(last.last().unwrap().content, "still here");
+    }
+}
+
 #[tokio::test]
 async fn cordn_wire_interop_authenticated_data_and_dynamic_stream_resubscribe() {
     let relay = Arc::new(InMemoryRelay::new());

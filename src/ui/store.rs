@@ -1478,6 +1478,9 @@ impl HushroomStore {
                                     let (title, detail) = error_toast(msg);
                                     toast_error(title, detail, cx);
                                 }
+                                Event::GroupDone(said) => {
+                                    toast_success(said.clone(), None::<String>, cx);
+                                }
                                 Event::DevicesSynced { result } => {
                                     match result {
                                         Ok(()) => toast_success(

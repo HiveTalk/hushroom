@@ -981,6 +981,94 @@ async fn a_last_resort_key_package_serves_more_than_one_invitation() {
 
 /// Waits until `seen` holds, asking again every so often; fails if it never
 /// does.
+/// Hushroom makes a reference client an admin, and the reference client
+/// then acts as one: it adds a member, and takes Hushroom off the list of
+/// admins. Each side follows the other's change, and Hushroom, once no
+/// admin, makes none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_reference_client_acts_as_the_admin_hushroom_made_it() {
+    let Some(world) = World::start().await else {
+        return;
+    };
+    let alice = world.hushroom("alice").await;
+    let bob = world.reference_client("bob").await;
+    let gid = alice
+        .runtime
+        .create_group(Some(&world.coordinator), "Admins", "", vec![], None)
+        .await
+        .unwrap()
+        .gid;
+    alice
+        .runtime
+        .invite_members(&gid, std::slice::from_ref(&bob))
+        .await
+        .unwrap();
+    world.join("bob").await;
+
+    // The reference client reads the change as its own kind of metadata:
+    // the list it holds is the one Hushroom wrote, and the name is kept.
+    alice
+        .runtime
+        .set_member_admin(&gid, &bob, true)
+        .await
+        .unwrap();
+    let synced = world.sync("bob").await;
+    assert_eq!(synced["group"]["epoch"], json!(alice.epoch(&gid)));
+    assert_eq!(
+        synced["group"]["metadata"]["adminPubkeys"],
+        json!([alice.pubkey(), bob])
+    );
+    assert_eq!(synced["group"]["metadata"]["name"], json!("Admins"));
+
+    // Now an admin, it adds a member, and Hushroom follows its commit.
+    let carol = world.reference_client("carol").await;
+    world
+        .reference
+        .ask(
+            "addMember",
+            json!({ "name": "bob", "alias": "g", "pubkey": carol }),
+        )
+        .await;
+    let joined = world.join("carol").await;
+    world.say("carol", "carol here").await;
+    assert_eq!(alice.heard(&gid).await.last().unwrap(), "carol here");
+    assert_eq!(json!(alice.epoch(&gid)), joined["epoch"]);
+
+    // It takes Hushroom off the list. Hushroom follows that too, and from
+    // then on changes nothing, where the others would refuse it.
+    let changed = world
+        .reference
+        .ask(
+            "updateMetadata",
+            json!({
+                "name": "bob",
+                "alias": "g",
+                "metadata": { "name": "Admins", "adminPubkeys": [bob] },
+            }),
+        )
+        .await;
+    alice.heard(&gid).await;
+    assert_eq!(json!(alice.epoch(&gid)), changed["epoch"]);
+    let group = alice.runtime.store_group(&gid).unwrap().unwrap();
+    assert_eq!(group.metadata.unwrap().admin_pubkeys, vec![bob.clone()]);
+    let refused = alice
+        .runtime
+        .set_member_admin(&gid, &carol, true)
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("Only group admins"),
+        "{refused}"
+    );
+    assert_eq!(json!(alice.epoch(&gid)), changed["epoch"]);
+
+    alice.say(&gid, "one group still").await;
+    for name in ["bob", "carol"] {
+        assert_eq!(world.heard(name).await.last().unwrap(), "one group still");
+    }
+    world.reference.ask("stop", json!({})).await;
+}
+
 /// A group Hushroom made with one reference client in it, both of them
 /// admins, so either may change it.
 async fn two_admins(world: &World, alice: &Hushroom) -> (String, String) {

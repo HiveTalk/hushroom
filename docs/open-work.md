@@ -514,6 +514,41 @@ Licences and duplicate versions of one crate are not checked.
     pressing one shows the refusal as an error. The link in the same box
     is how such a member brings someone in, and that box does not say so.
 
+- **A group's details, its admins and its sync state, set beside what
+  `cordn.net` shows (2026-12-07, built and not seen on screen).** The
+  reference web client has a page for each group (`src/routes/chat/[id]/info`
+  in `Cordn-msg/cordn-web`). Hushroom had the member list, renaming, and
+  removal in a member's right-click menu, and nothing else of it. Added:
+  - **Admins.** An admin makes a member an admin or takes that away from
+    the member's menu (`set_member_admin` in `runtime/groups.rs`): a change
+    of `adminPubkeys` in the group's settings, as the web client's editor
+    makes. The last admin is not taken off the list, because an empty list
+    lets every member add and remove people; in a group that names none,
+    naming one names whoever does it too. The timeline says who became an
+    admin and who no longer is. Run against the reference client both ways
+    (`the_reference_client_acts_as_the_admin_hushroom_made_it`).
+  - **Details above the member list** (`src/ui/views/group_details.rs`):
+    description, how many admins there are, the coordinator, the group's id
+    to copy, and under **Sync** the epoch, the positions known and read, a
+    sentence on what this device could not read, **Sync Now**, and **Clear
+    Notices**, which takes the "could not be decrypted" lines out of this
+    device's copy and reads nothing new.
+  Not done, each a piece of its own:
+  - **Asking to be let back in.** The web client's "Ask to rejoin" sends
+    the group's admins a request that replaces this device's place in the
+    group, and its "Repair this chat" replays the stream from a saved
+    state. Hushroom keeps no earlier states of a group to replay from, and
+    whether it takes an invitation into a group it still holds has not
+    been tried. This is the way back for the member described above.
+  - **Approving join requests by itself**, per group, as the web client's
+    switch does.
+  - **A group's icon and picture** cannot be changed from Hushroom.
+  - The list of saved states and the list of each unreadable message, which
+    the web client shows under Advanced: Hushroom keeps neither, only one
+    line in the timeline for each run of unreadable messages.
+  - Making someone an admin or removing them is only in the right-click
+    menu, with a line above the list that says so.
+
 ## Ideas raised and not started
 
 - **Skip the catch-up before a send when the room is current.** Each send

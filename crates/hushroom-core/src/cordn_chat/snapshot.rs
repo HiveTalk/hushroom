@@ -59,7 +59,7 @@ impl Cordn {
                 .then_with(|| a.detail.cmp(&b.detail))
         });
 
-        let coordinators = self
+        let coordinators: Vec<CordnCoordinator> = self
             .runtime
             .store_coordinators()
             .unwrap_or_default()
@@ -83,9 +83,48 @@ impl Cordn {
             .map(|r| join_request_summary(&r, &group_names, &profiles))
             .collect();
 
+        let mut room_details: HashMap<String, CordnRoomDetails> = groups
+            .iter()
+            .map(|g| {
+                let label = coordinators
+                    .iter()
+                    .find(|c| c.pubkey.eq_ignore_ascii_case(&g.coordinator_pubkey))
+                    .map(|c| c.label.clone())
+                    .unwrap_or_default();
+                let details = CordnRoomDetails {
+                    gid: g.gid.clone(),
+                    coordinator: g.coordinator_pubkey.clone(),
+                    coordinator_label: label,
+                    created_at: as_seconds(g.created_at),
+                    epoch: g.epoch,
+                    join_epoch: g.join_epoch,
+                    last_cursor: g.last_cursor,
+                    fetch_cursor: g.fetch_cursor,
+                    status: g.status.clone(),
+                    admins: g
+                        .metadata
+                        .as_ref()
+                        .map(|m| m.admin_pubkeys.clone())
+                        .unwrap_or_default(),
+                    unread_from: g.behind_cursor,
+                    sync_notices: 0,
+                };
+                (room_id(&g.gid), details)
+            })
+            .collect();
+
         let mut active_calls: HashMap<String, CallAnnouncement> = HashMap::new();
         for g in &groups {
             if let Ok(msgs) = self.runtime.store_messages(&g.gid) {
+                if let Some(details) = room_details.get_mut(&room_id(&g.gid)) {
+                    details.sync_notices = msgs
+                        .iter()
+                        .filter(|m| {
+                            m.event_id
+                                .starts_with(hushroom_cordn::runtime::UNREADABLE_EVENT_PREFIX)
+                        })
+                        .count();
+                }
                 for m in msgs.iter().rev() {
                     if m.kind == KIND_CALL
                         && let Some(ann) = CallAnnouncement::decode(m.kind, &m.tags)
@@ -119,6 +158,7 @@ impl Cordn {
                 .unwrap_or_else(|_| instance::active().call_service.to_owned()),
             admin_rooms,
             room_descriptions,
+            room_details,
             contacts,
             welcomes,
             join_requests,
@@ -153,6 +193,17 @@ impl Cordn {
     }
 }
 
+/// A group's creation time in seconds. The store holds it in milliseconds
+/// for a group made on this device or joined by invitation, and in seconds
+/// for one that came another way.
+fn as_seconds(stamp: i64) -> i64 {
+    if stamp >= 100_000_000_000 {
+        stamp / 1000
+    } else {
+        stamp
+    }
+}
+
 /// The pool's word on each relay, as the snapshot says it.
 fn relay_health(
     statuses: HashMap<String, hushroom_cordn::nostr::relay::RelayStatus>,
@@ -177,4 +228,16 @@ fn relay_health(
             ))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::as_seconds;
+
+    #[test]
+    fn a_creation_time_in_milliseconds_or_seconds_is_read_as_seconds() {
+        assert_eq!(as_seconds(1_796_600_000_123), 1_796_600_000);
+        assert_eq!(as_seconds(1_796_600_000), 1_796_600_000);
+        assert_eq!(as_seconds(0), 0);
+    }
 }

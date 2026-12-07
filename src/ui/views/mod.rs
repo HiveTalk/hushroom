@@ -7,6 +7,7 @@ pub mod chat_markdown;
 pub mod common;
 pub mod composer;
 pub mod dialogs;
+pub mod group_details;
 pub mod header;
 pub mod inbox;
 pub mod message_row;

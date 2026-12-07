@@ -12,6 +12,7 @@ own=(
   src/notify_macos.rs
   src/ui/image_view.rs
   src/ui/kept.rs
+  src/ui/views/group_details.rs
   crates/hushroom-core/src/cordn_chat/reference_cards.rs
   crates/hushroom-core/src/cordn_chat/search.rs
   crates/hushroom-core/src/cordn_chat/snippets.rs

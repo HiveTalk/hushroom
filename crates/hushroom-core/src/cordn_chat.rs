@@ -293,6 +293,21 @@ pub enum CordnCommand {
         room: String,
         member: String,
     },
+    /// Makes a member an admin of the group, or takes that away.
+    SetMemberAdmin {
+        room: String,
+        member: String,
+        admin: bool,
+    },
+    /// Reads the group's stream to its end now.
+    SyncGroup {
+        room: String,
+    },
+    /// Takes the lines saying a message could not be read out of this
+    /// device's copy of the conversation.
+    ClearSyncNotices {
+        room: String,
+    },
     LeaveGroup {
         room: String,
     },
@@ -446,6 +461,8 @@ pub struct CordnSnapshot {
     pub call_service_active: String,
     pub admin_rooms: HashSet<String>,
     pub room_descriptions: HashMap<String, String>,
+    /// What a group's details show, by room id.
+    pub room_details: HashMap<String, CordnRoomDetails>,
     pub contacts: Vec<Contact>,
     pub welcomes: Vec<CordnWelcome>,
     pub join_requests: Vec<CordnJoinRequest>,
@@ -463,6 +480,34 @@ pub struct CordnSnapshot {
     pub user_gifs: Vec<UserGif>,
     pub custom_emoji_pictures: HashMap<String, Arc<Picture>>,
     pub active_calls: HashMap<String, CallAnnouncement>,
+}
+
+/// What the details of a group show besides its name, description and
+/// members: where it lives and how far this device has followed it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CordnRoomDetails {
+    pub gid: String,
+    pub coordinator: String,
+    pub coordinator_label: String,
+    /// When this device made or joined the group, in seconds.
+    pub created_at: i64,
+    pub epoch: u64,
+    pub join_epoch: u64,
+    /// The last position of the group's stream this device knows of, and
+    /// the last it has read.
+    pub last_cursor: i64,
+    pub fetch_cursor: i64,
+    /// `active`, `left` or `removed`.
+    pub status: String,
+    /// The admins the group names, as hex keys. Empty when it names none,
+    /// and every member may then add and remove people.
+    pub admins: Vec<String>,
+    /// Where in the stream the first message stands that this device could
+    /// not read, while it has not followed the group again since.
+    pub unread_from: Option<i64>,
+    /// How many lines of the conversation say that something could not be
+    /// read.
+    pub sync_notices: usize,
 }
 
 pub fn room_id(group_id_hex: &str) -> String {

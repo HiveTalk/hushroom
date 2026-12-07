@@ -42,6 +42,33 @@ fn note_unreadable(
 }
 
 impl AccountRuntime {
+    /// Takes the lines saying a message could not be read out of this
+    /// device's copy of the conversation, and says how many there were.
+    /// Nothing is read that was not before, and no other device is told:
+    /// the group is no longer marked as having something unread in it, so
+    /// the next message this device cannot open is said again.
+    pub async fn clear_unreadable_notices(&self, gid: &str) -> Result<usize, RuntimeError> {
+        let lock = self.group_lock(gid).await;
+        let _guard = lock.lock().await;
+        let cleared = {
+            let store = self.store.locked();
+            let Some(mut record) = store.load_group(gid)? else {
+                return Err(RuntimeError::Invalid(format!("Group {gid} not found")));
+            };
+            let cleared = store.delete_messages_with_event_prefix(gid, UNREADABLE_EVENT_PREFIX)?;
+            if record.behind_cursor.is_some() || record.branch.is_some() {
+                record.behind_cursor = None;
+                record.branch = None;
+                store.save_group(&record)?;
+            }
+            cleared
+        };
+        let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
+            gid: gid.to_string(),
+        });
+        Ok(cleared)
+    }
+
     pub async fn catch_up_group(&self, gid: &str) -> Result<usize, RuntimeError> {
         let added = {
             let lock = self.group_lock(gid).await;
@@ -228,12 +255,23 @@ impl AccountRuntime {
             store.pending_commits(gid)?
         };
 
+        // The admins the group names, kept as the stream is read so that a
+        // commit which changes them can be said in the timeline.
+        let admins_of = |group: &CordnGroup| {
+            group
+                .metadata()
+                .map(|m| m.admin_pubkeys)
+                .unwrap_or_default()
+        };
+        let mut admins = admins_of(&group);
+
         for msg in sorted {
             if msg.cursor <= record.fetch_cursor {
                 continue;
             }
             if !commits.is_empty() {
                 self.settle_commits_at(&mut commits, &msg, &mut group)?;
+                admins = admins_of(&group);
             }
             // Check outbound echo first (MLS cannot self-decrypt own PrivateMessage).
             let echo = {
@@ -371,12 +409,16 @@ impl AccountRuntime {
                     }
                     record.behind_cursor = None;
                     record.branch = None;
+                    let admins_after = admins_of(&group);
                     let summary = summarize_commit(
                         sender_identity_hex.as_deref(),
                         &proposals,
                         &members_before,
                         &group.members(),
+                        &admins,
+                        &admins_after,
                     );
+                    admins = admins_after;
                     if !summary.is_empty() {
                         new_rows.push(MessageRecord {
                             gid: gid.to_string(),

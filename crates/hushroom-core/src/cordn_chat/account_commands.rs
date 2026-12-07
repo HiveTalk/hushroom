@@ -65,6 +65,13 @@ impl Cordn {
                 description,
             } => self.on_update_group_metadata(room, name, description, events).await,
             CordnCommand::RemoveMember { room, member } => self.on_remove_member(room, member, events).await,
+            CordnCommand::SetMemberAdmin {
+                room,
+                member,
+                admin,
+            } => self.on_set_member_admin(room, member, admin, events),
+            CordnCommand::SyncGroup { room } => self.on_sync_group(room, events),
+            CordnCommand::ClearSyncNotices { room } => self.on_clear_sync_notices(room, events),
             CordnCommand::LeaveGroup { room } => self.on_leave_group(room, events).await,
             CordnCommand::MuteChannel { room, muted } => self.on_mute_channel(room, muted, events),
             CordnCommand::SaveFolders { folders } => {
@@ -556,6 +563,62 @@ impl Cordn {
                 .map(|_| ())
                 .map_err(|e| format!("Couldn't remove member: {e}"));
             let _ = ev.send(Event::PersonSaved(res));
+        });
+    }
+
+    fn on_set_member_admin(
+        &mut self,
+        room: String,
+        member: String,
+        admin: bool,
+        events: &UnboundedSender<Event>,
+    ) {
+        let rt = self.runtime.clone();
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        let ev = events.clone();
+        self.tasks.spawn(async move {
+            let said = match rt.set_member_admin(&gid, &member, admin).await {
+                Ok(_) if admin => Event::GroupDone("They are an admin of this group now".into()),
+                Ok(_) => Event::GroupDone("They are no longer an admin of this group".into()),
+                Err(e) => Event::Error(format!("Couldn't change the group's admins: {e}")),
+            };
+            let _ = ev.send(said);
+        });
+    }
+
+    fn on_sync_group(&mut self, room: String, events: &UnboundedSender<Event>) {
+        let rt = self.runtime.clone();
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        let ev = events.clone();
+        self.tasks.spawn(async move {
+            let said = match rt.catch_up_group(&gid).await {
+                Ok(0) => Event::GroupDone("Nothing new: this device has read the group to its end".into()),
+                Ok(1) => Event::GroupDone("Read 1 new message".into()),
+                Ok(n) => Event::GroupDone(format!("Read {n} new messages")),
+                Err(e) => Event::Error(format!("Couldn't read the group's messages: {e}")),
+            };
+            let _ = ev.send(said);
+        });
+    }
+
+    fn on_clear_sync_notices(&mut self, room: String, events: &UnboundedSender<Event>) {
+        let rt = self.runtime.clone();
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        let ev = events.clone();
+        self.tasks.spawn(async move {
+            let said = match rt.clear_unreadable_notices(&gid).await {
+                Ok(0) => Event::GroupDone("There were no notices to clear".into()),
+                Ok(1) => Event::GroupDone("Cleared 1 notice from this device".into()),
+                Ok(n) => Event::GroupDone(format!("Cleared {n} notices from this device")),
+                Err(e) => Event::Error(format!("Couldn't clear the notices: {e}")),
+            };
+            let _ = ev.send(said);
         });
     }
 

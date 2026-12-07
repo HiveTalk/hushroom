@@ -1728,7 +1728,7 @@ pub enum Direction {
 #[cfg(feature = "cordn")]
 pub use crate::cordn_chat::{
     InviteLinkStyle, new_nostr_connect, restyle_group_link, wait_nostr_connect, CordnCommand,
-    CordnCoordinator, CordnJoinRequest, CordnSnapshot, CordnStart,
+    CordnCoordinator, CordnJoinRequest, CordnRoomDetails, CordnSnapshot, CordnStart,
     CordnWelcome, RelayHealth, RelayState,
 };
 
@@ -2231,6 +2231,9 @@ pub enum Event {
     DevicesSynced {
         result: Result<(), String>,
     },
+    /// Something asked of a group from its details was done: what to say
+    /// of it. What could not be done comes as [`Event::Error`].
+    GroupDone(String),
     /// Whether this account left a group, by its room id, or why not.
     Left {
         place: String,
