@@ -11,7 +11,7 @@ pub mod records;
 pub const KIND_RPC: u16 = 25910;
 pub const KIND_WRAP_STORED: u16 = 1059;
 pub const KIND_WRAP_EPHEMERAL: u16 = 21059;
-pub const SIGNING_ALT: &str = "request to the Cordn coordinator that carries your Staircase chats";
+pub const SIGNING_ALT: &str = "request to the Cordn coordinator that carries your chats";
 
 pub const TAG_SUPPORT_ENCRYPTION: &str = "support_encryption";
 pub const TAG_SUPPORT_ENCRYPTION_EPHEMERAL: &str = "support_encryption_ephemeral";

@@ -716,13 +716,12 @@ pub fn render_sign_in(
                         .flex_col()
                         .items_center()
                         .gap_2p5()
-                        .child(QrCode::new("https://staircase.chat/app/").size(136.0))
                         .child(
                             div()
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.foreground)
-                                .child("Interoperable with Staircase Web & Mobile"),
+                                .child("Works with other Cordn clients"),
                         )
                         .child(
                             div()
@@ -730,7 +729,7 @@ pub fn render_sign_in(
                                 .text_center()
                                 .line_height(px(17.0))
                                 .text_color(theme.muted_foreground)
-                                .child("Share cordn1... invite links and exchange messages bidirectionally across Staircase and Hushroom."),
+                                .child("Share a cordn1... invite code and exchange messages with people on any app that speaks Cordn."),
                         )
                 }
             })

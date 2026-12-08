@@ -123,6 +123,8 @@ pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::Any
     let coords = snap.coordinators.clone();
     let health = snap.relay_health.clone();
     let editing = s.editing_coord_relays.clone();
+    let link_style = s.layout.invite_link_style;
+    let link_custom = s.layout.invite_link_custom.clone();
     let relay_edit_in = s.coord_relay_edit_input.clone();
     let pk_in = s.add_coord_pubkey_input.clone();
     let lbl_in = s.add_coord_label_input.clone();
@@ -142,7 +144,13 @@ pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::Any
             let pk_rec = c.pubkey.clone();
             let pk_rm = c.pubkey.clone();
             let npub_cp = c.npub.clone();
-            let link_cp = c.share_link.clone();
+            let link_cp = c.share_link.as_deref().map(|link| {
+                hushroom_core::chat::restyle_coordinator_link(
+                    link,
+                    link_style,
+                    Some(link_custom.as_str()),
+                )
+            });
             let is_editing = editing.as_deref() == Some(c.pubkey.as_str());
             let st_edit = store.clone();
             let pk_edit = c.pubkey.clone();
@@ -388,15 +396,20 @@ pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::Any
                                 }),
                         )
                         .when_some(link_cp, |d, lnk| {
+                            let (label, what) = if lnk.starts_with("http") {
+                                ("Copy Link", "coordinator link")
+                            } else {
+                                ("Copy nprofile", "coordinator nprofile")
+                            };
                             d.child(
                                 Button::new(
                                     SharedString::from(format!("coord-cplnk-{ix}")),
-                                    "Copy Link",
+                                    label,
                                 )
                                 .size(ButtonSize::Xs)
                                 .variant(ButtonVariant::Ghost)
                                 .on_click(move |_, _, cx| {
-                                    copy_with_toast("coordinator link", lnk.clone(), cx);
+                                    copy_with_toast(what, lnk.clone(), cx);
                                 }),
                             )
                         })

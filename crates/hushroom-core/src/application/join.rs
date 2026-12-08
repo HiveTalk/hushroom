@@ -43,7 +43,7 @@ impl Application {
         }
         let _ = typed;
         join.error =
-            Some("Paste a Cordn invite link (cordn1... or https://staircase.chat/...).".into());
+            Some("Paste a Cordn invite (a cordn1... code or a Cordn web link).".into());
         vec![]
     }
 }

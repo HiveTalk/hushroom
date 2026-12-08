@@ -12,7 +12,11 @@ use serde_json::Value;
 
 /// The `cordn-web` app hosted on cordn.net. It reads the same `#cordn1...`
 /// fragment links as an instance's own web app.
-pub const CORDN_WEB_ORIGIN: &str = "https://cordn.net/app/";
+/// Where the reference web client is served. It routes by path
+/// (`/chat/cordn1...`, `/chat/coordinators?c=...`) from the site's root, where
+/// Staircase's routes hang off a fragment under `/app/`. There is no `/app`
+/// page on it: `https://cordn.net/app/` answers 404 (seen on 2026-12-08).
+pub const CORDN_WEB_SITE: &str = "https://cordn.net/";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShareMetadata {
@@ -257,21 +261,13 @@ pub enum InviteLinkStyle {
     Raw,
     /// `https://staircase.chat/app/#cordn1...`
     StaircaseWeb,
-    /// `https://cordn.net/app/#cordn1...`
+    /// `https://cordn.net/chat/cordn1...`
     CordnWeb,
     /// Operator-supplied `cordn-web` deployment prefix.
     Custom,
 }
 
 impl InviteLinkStyle {
-    pub fn origin(self) -> Option<&'static str> {
-        match self {
-            Self::StaircaseWeb => Some(instance::active().web_origin),
-            Self::CordnWeb => Some(CORDN_WEB_ORIGIN),
-            Self::Raw | Self::Custom => None,
-        }
-    }
-
     pub const ALL: [Self; 4] = [Self::Raw, Self::StaircaseWeb, Self::CordnWeb, Self::Custom];
 
     pub fn label(self) -> &'static str {
@@ -311,13 +307,20 @@ pub fn extract_group_code(link: &str) -> Option<String> {
     if trimmed.starts_with("cordn1") {
         return Some(trimmed.to_owned());
     }
-    let fragment = trimmed.split_once('#')?.1;
-    fragment.starts_with("cordn1").then(|| fragment.to_owned())
+    if let Some((_, fragment)) = trimmed.split_once('#') {
+        return fragment.starts_with("cordn1").then(|| fragment.to_owned());
+    }
+    // the reference web client's own form, `<site>/chat/cordn1...?m=...`
+    let (_, tail) = trimmed.split_once("/chat/")?;
+    let code = tail.split('?').next().unwrap_or(tail);
+    (code.starts_with("cordn1") && !code.contains('/')).then(|| tail.to_owned())
 }
 
 /// Re-presents an existing group invite in the given style. Links whose payload
 /// cannot be extracted are returned unchanged. `Custom` uses
 /// `custom_origin` when it normalizes, and degrades to the raw code otherwise.
+/// Each web style is written as its own site opens it: Staircase's and a
+/// custom prefix with the code as the fragment, cordn.net with it in the path.
 pub fn restyle_group_link(
     link: &str,
     style: InviteLinkStyle,
@@ -326,15 +329,44 @@ pub fn restyle_group_link(
     let Some(code) = extract_group_code(link) else {
         return link.to_owned();
     };
-    if style == InviteLinkStyle::Custom {
-        return match custom_origin.and_then(normalize_custom_origin) {
+    match style {
+        InviteLinkStyle::Raw => code,
+        InviteLinkStyle::StaircaseWeb => format!("{}#{code}", instance::active().web_origin),
+        InviteLinkStyle::CordnWeb => format!("{CORDN_WEB_SITE}chat/{code}"),
+        InviteLinkStyle::Custom => match custom_origin.and_then(normalize_custom_origin) {
             Some(origin) => format!("{origin}#{code}"),
             None => code,
-        };
+        },
     }
-    match style.origin() {
-        Some(origin) => format!("{origin}#{code}"),
-        None => code,
+}
+
+/// Re-presents a coordinator link made by [`coordinator_invite`] in the given
+/// style, as that style's site opens one: Staircase's as it was made;
+/// cordn.net's as `/chat/coordinators?c=<nprofile>`, the form its own share
+/// button writes, which carries no label; a custom prefix the same way, since
+/// such a prefix names a deployment of that web client. Where the style has
+/// no web address (`Raw`, or `Custom` with nothing usable) it is the
+/// coordinator's `nprofile1...` alone. Anything else is returned unchanged.
+pub fn restyle_coordinator_link(
+    link: &str,
+    style: InviteLinkStyle,
+    custom_origin: Option<&str>,
+) -> String {
+    const ROUTE: &str = "chat/coordinators?c=";
+    let Some((_, rest)) = link.split_once(ROUTE) else {
+        return link.to_owned();
+    };
+    let reference = rest.split('&').next().unwrap_or(rest);
+    match style {
+        InviteLinkStyle::Raw => reference.to_owned(),
+        InviteLinkStyle::StaircaseWeb => {
+            format!("{}#/{ROUTE}{rest}", instance::active().web_origin)
+        }
+        InviteLinkStyle::CordnWeb => format!("{CORDN_WEB_SITE}{ROUTE}{reference}"),
+        InviteLinkStyle::Custom => match custom_origin.and_then(normalize_custom_origin) {
+            Some(origin) => format!("{origin}{ROUTE}{reference}"),
+            None => reference.to_owned(),
+        },
     }
 }
 
@@ -1201,10 +1233,73 @@ mod tests {
     }
 
     #[test]
+    fn a_coordinator_link_follows_the_invite_style() {
+        let pk = "ab".repeat(32);
+        let relays = vec!["wss://relay.example.com".to_owned()];
+        let made = coordinator_invite(&pk, &relays, Some("Home base")).unwrap();
+        let (_, tail) = made.split_once("#/chat/coordinators?c=").unwrap();
+        let nprofile = tail.split('&').next().unwrap();
+
+        // Staircase's form is the one it was made in, label and all
+        assert_eq!(
+            restyle_coordinator_link(&made, InviteLinkStyle::StaircaseWeb, None),
+            made
+        );
+        // cordn.net's is the path its own share button writes, with no label
+        let cordn = restyle_coordinator_link(&made, InviteLinkStyle::CordnWeb, None);
+        assert_eq!(
+            cordn,
+            format!("https://cordn.net/chat/coordinators?c={nprofile}")
+        );
+        let custom =
+            restyle_coordinator_link(&made, InviteLinkStyle::Custom, Some("chat.example.org"));
+        assert_eq!(
+            custom,
+            format!("https://chat.example.org/chat/coordinators?c={nprofile}")
+        );
+        // and one already in that form can be put in another
+        assert_eq!(
+            restyle_coordinator_link(&cordn, InviteLinkStyle::Custom, Some("chat.example.org")),
+            custom
+        );
+
+        // with no web address, the coordinator's reference alone
+        for bare in [
+            restyle_coordinator_link(&made, InviteLinkStyle::Raw, None),
+            restyle_coordinator_link(&made, InviteLinkStyle::Custom, Some("  ")),
+        ] {
+            assert_eq!(bare, nprofile);
+            assert!(bare.starts_with("nprofile1"));
+        }
+
+        // every form is read back as the same coordinator
+        for link in [
+            made.clone(),
+            cordn,
+            custom,
+            restyle_coordinator_link(&made, InviteLinkStyle::Raw, None),
+        ] {
+            let Some((got_pk, got_relays, _)) = parse_coordinator_target(&link) else {
+                panic!("not read as a coordinator: {link}");
+            };
+            assert_eq!(got_pk, pk, "{link}");
+            assert_eq!(got_relays, relays, "{link}");
+        }
+
+        // what is not a coordinator link is left as it is
+        let other = "https://example.com/invite/abc";
+        assert_eq!(
+            restyle_coordinator_link(other, InviteLinkStyle::Raw, None),
+            other
+        );
+    }
+
+    #[test]
     fn restyles_group_invite_links_across_hosts() {
         let code = format!("{CORDN1_FULL}?m={META}");
         let staircase = format!("{}#{code}", instance::active().web_origin);
-        let cordn = format!("{}#{code}", CORDN_WEB_ORIGIN);
+        // cordn.net opens a group at a path; it has no `/app` page
+        let cordn = format!("https://cordn.net/chat/{code}");
 
         // web -> web swaps only the host prefix, metadata intact
         assert_eq!(
@@ -1215,6 +1310,17 @@ mod tests {
             restyle_group_link(&cordn, InviteLinkStyle::StaircaseWeb, None),
             staircase
         );
+        // both are read back as the same group, with its name
+        let read = |link: &str| match parse(link).link {
+            Some(CordnLink::Group {
+                reference,
+                metadata,
+                ..
+            }) => (reference.gid, metadata.and_then(|m| m.name)),
+            other => panic!("not read as a group: {link}: {other:?}"),
+        };
+        assert_eq!(read(&cordn), read(&staircase));
+        assert!(read(&cordn).1.is_some());
         // web -> raw strips the prefix entirely
         assert_eq!(
             restyle_group_link(&staircase, InviteLinkStyle::Raw, None),

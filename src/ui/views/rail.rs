@@ -89,7 +89,14 @@ pub fn render_rail(
                             snap.coordinators
                                 .iter()
                                 .find(|c| c.pubkey.eq_ignore_ascii_case(pk))
-                                .and_then(|c| c.share_link.clone())
+                                .and_then(|c| c.share_link.as_deref())
+                                .map(|link| {
+                                    hushroom_core::chat::restyle_coordinator_link(
+                                        link,
+                                        s.layout.invite_link_style,
+                                        Some(s.layout.invite_link_custom.as_str()),
+                                    )
+                                })
                         })
                     });
                 let icon_img = srv
@@ -298,11 +305,18 @@ pub fn render_rail(
                 );
             }
             if let Some(link) = share_link {
+                // With no web address chosen for links, what is copied is
+                // the coordinator's nprofile, and is called that.
+                let (label, what) = if link.starts_with("http") {
+                    ("Copy Coordinator Link", "coordinator link")
+                } else {
+                    ("Copy Coordinator nprofile", "coordinator nprofile")
+                };
                 menu = menu.item(
-                    DropdownMenuItem::new("Copy Coordinator Link")
+                    DropdownMenuItem::new(label)
                         .icon(Lucide::Link)
                         .on_click(move |_, cx| {
-                            copy_with_toast("coordinator link", link.clone(), cx);
+                            copy_with_toast(what, link.clone(), cx);
                         }),
                 );
             }

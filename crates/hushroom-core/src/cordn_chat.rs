@@ -109,7 +109,7 @@ pub const FOLDER_PREFIX: &str = "staircase:folder:";
 /// Message item prefix (`"s:<rumor_event_id>"`).
 pub const ITEM_PREFIX: &str = "s:";
 
-pub use hushroom_cordn::links::{InviteLinkStyle, restyle_group_link};
+pub use hushroom_cordn::links::{InviteLinkStyle, restyle_coordinator_link, restyle_group_link};
 pub use hushroom_cordn::runtime::{CoordinatorKeyPackages, KeyPackageView};
 
 /// Canonical Nostr `npub1` identity of Hushroom's author, the HiveTalk group.

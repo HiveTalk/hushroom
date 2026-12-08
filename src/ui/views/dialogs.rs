@@ -850,7 +850,7 @@ pub fn render_dialogs(
                                 if !st.open_cordn_link(&link, cx) {
                                     toast_error(
                                         "Invalid Cordn invite link",
-                                        Some("Expected https://staircase.chat/... or cordn1..."),
+                                        Some("Expected a cordn1... code or a Cordn web link"),
                                         cx,
                                     );
                                     return;

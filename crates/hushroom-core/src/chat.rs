@@ -1729,7 +1729,7 @@ pub enum Direction {
 
 #[cfg(feature = "cordn")]
 pub use crate::cordn_chat::{
-    InviteLinkStyle, new_nostr_connect, restyle_group_link, wait_nostr_connect, CordnCommand,
+    InviteLinkStyle, new_nostr_connect, restyle_coordinator_link, restyle_group_link, wait_nostr_connect, CordnCommand,
     CordnCoordinator, CordnJoinRequest, CordnRoomDetails, CordnSnapshot, CordnStart,
     CordnWelcome, RelayHealth, RelayState, CoordinatorKeyPackages, KeyPackageView, EventDraft, event_draft, event_draft_changing,
 };

@@ -868,7 +868,7 @@ impl HushroomStore {
         let backup_passphrase_input = single_input("Passphrase (if encrypted)", cx);
         let backup_secret_input = single_input("nsec1...", cx);
 
-        let join_link_input = single_input("cordn1... or https://staircase.chat/...", cx);
+        let join_link_input = single_input("cordn1... or a Cordn web link", cx);
         let create_group_name_input = single_input("e.g. Weekend Builders", cx);
         let create_group_topic_input = single_input("Optional topic or description", cx);
         let new_dm_pubkey_input = single_input("Recipient npub1... or hex pubkey", cx);

@@ -184,7 +184,7 @@ impl AccountRuntime {
         let store = CordnStore::open(dir)?;
         let keys = store
             .load_account()?
-            .ok_or_else(|| RuntimeError::Invalid("No active Staircase account found".into()))?;
+            .ok_or_else(|| RuntimeError::Invalid("No active account found".into()))?;
         Self::from_store_and_keys(store, keys, transport)
     }
 
@@ -196,7 +196,7 @@ impl AccountRuntime {
         let store = CordnStore::open(dir)?;
         let auth = store
             .load_account_auth()?
-            .ok_or_else(|| RuntimeError::Invalid("No active Staircase account found".into()))?;
+            .ok_or_else(|| RuntimeError::Invalid("No active account found".into()))?;
         match auth {
             StoredAccountAuth::Local { secret } => {
                 let keys = NostrKeys::from_secret_bytes(secret)

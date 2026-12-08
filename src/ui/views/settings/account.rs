@@ -421,7 +421,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
             Card::new()
                 .density(CardDensity::Compact)
                 .title("Invite Links")
-                .description("How copied group invite links are presented. The cordn1 payload is identical either way; web links open in the hosted web app, the raw code suits pasting into clients directly.")
+                .description("How copied group invite links are presented. The cordn1 payload is identical either way; web links open in the hosted web app, the raw code suits pasting into clients directly. A coordinator's link is copied the same way, as its nprofile when raw.")
                 .child({
                     let style = store.read(cx).layout.invite_link_style;
                     let custom_input = store.read(cx).invite_custom_origin_input.clone();

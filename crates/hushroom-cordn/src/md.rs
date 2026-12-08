@@ -17,8 +17,7 @@ pub use crate::nostr::nip19::Naddr;
 pub const TIP_OUTER_KIND: u16 = 30078;
 pub const TIP_INNER_KIND: u16 = 178;
 pub const FOLDER_SALT: &str = "staircase/folders/v1";
-pub const SIGNING_ALT: &str =
-    "private index that lets your other Staircase devices find the same chats";
+pub const SIGNING_ALT: &str = "private index that lets your other devices find the same chats";
 
 /// What a pairing connection string carries: where the multi-device tip is, and the
 /// private key that opens it. Treat the string and this as secrets.

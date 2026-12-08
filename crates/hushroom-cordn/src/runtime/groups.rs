@@ -634,7 +634,7 @@ impl AccountRuntime {
             Some(CordnLink::Group { reference, .. }) => reference,
             _ => {
                 return Err(RuntimeError::Invalid(parsed.error.unwrap_or_else(|| {
-                    "Enter a valid cordn1... invite code or https://staircase.chat link".into()
+                    "Enter a valid cordn1... invite code or Cordn web link".into()
                 })));
             }
         };
