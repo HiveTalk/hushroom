@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// Said when a message is larger than a coordinator takes.
+pub const TOO_LONG_MESSAGE: &str = "This message is too long to send. A coordinator takes about 1 MB at most; send it in parts or as a file.";
+
 impl AccountRuntime {
     pub async fn send_text(
         &self,
@@ -464,6 +467,13 @@ impl AccountRuntime {
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let sealed =
             SealedPayload::seal(&key, &mls_msg).map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        // Refused here, the message has used nothing: the state that made
+        // it is dropped and the stored one still holds its place in the
+        // ratchet. Posted, the coordinator would refuse it after that
+        // place was spent.
+        if !payload_fits(&sealed) {
+            return Err(RuntimeError::Invalid(TOO_LONG_MESSAGE.into()));
+        }
         let media_key = carries_encrypted_media(&tags)
             .then(|| group.exporter_encrypted_media().ok())
             .flatten()

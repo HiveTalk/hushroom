@@ -53,6 +53,18 @@ pub const ACKS_PER_REQUEST: usize = 500;
 /// coordinator reads them in parts.
 pub const GROUPS_PER_REQUEST: usize = 500;
 
+/// The most a coordinator takes for one sealed message, commit or welcome,
+/// counted in bytes before base64 (`MAX_COORDINATOR_MLS_PAYLOAD_BYTES` in
+/// `@cordn/core` since 0.7.0). It is the reference server's limit and not a
+/// rule of the protocol, but every coordinator in use runs that server.
+pub const PAYLOAD_MOST: usize = 1024 * 1024;
+
+/// Whether the base64 text of a sealed message, commit or welcome is one a
+/// coordinator takes. The coordinator counts the characters, as this does.
+pub fn payload_fits(base64: &str) -> bool {
+    base64.len() <= PAYLOAD_MOST.div_ceil(3) * 4
+}
+
 /// One bounded read, followed a page at a time (spec/00 section 5.1).
 ///
 /// The coordinator answers a page with `next`, the whole request for the

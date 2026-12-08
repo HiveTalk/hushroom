@@ -55,6 +55,9 @@ impl GroupRef {
         bech32::encode_bytes("cordn", &out)
     }
 
+    /// Reads a reference by the rules of the Cordn group reference spec,
+    /// section 5: one group id, at most one coordinator, and a relay only
+    /// beside a coordinator. Types it does not know are passed over.
     pub fn decode(s: &str) -> Option<Self> {
         let dec = bech32::decode_bytes(strip_nostr_prefix(s))?;
         if dec.hrp != "cordn" {
@@ -67,13 +70,13 @@ impl GroupRef {
             match t {
                 0 => {
                     let g = String::from_utf8(v).ok()?;
-                    if g.is_empty() {
+                    if g.is_empty() || gid.is_some() {
                         return None;
                     }
                     gid = Some(g);
                 }
                 1 => {
-                    if v.len() != 32 {
+                    if v.len() != 32 || coordinator_pubkey.is_some() {
                         return None;
                     }
                     coordinator_pubkey = Some(hex::encode(v));
@@ -118,5 +121,28 @@ mod tests {
         // Rejects relays without coordinator
         let bad = bech32::encode_bytes("cordn", &[2, 3, b'w', b's', b's', 0, 1, b'g']).unwrap();
         assert!(GroupRef::decode(&bad).is_none());
+    }
+
+    #[test]
+    fn a_reference_that_names_its_group_or_coordinator_twice_is_refused() {
+        let encoded = |bytes: &[u8]| bech32::encode_bytes("cordn", bytes).unwrap();
+        let one = encoded(&[0, 1, b'g']);
+        assert_eq!(GroupRef::decode(&one), Some(GroupRef::bare("g")));
+        let two_groups = encoded(&[0, 1, b'g', 0, 1, b'h']);
+        assert_eq!(GroupRef::decode(&two_groups), None);
+
+        let mut coordinator = vec![1, 32];
+        coordinator.extend([7u8; 32]);
+        let mut once = coordinator.clone();
+        once.extend([0, 1, b'g']);
+        assert!(GroupRef::decode(&encoded(&once)).is_some());
+        let mut twice = coordinator.clone();
+        twice.extend(&coordinator);
+        twice.extend([0, 1, b'g']);
+        assert_eq!(GroupRef::decode(&encoded(&twice)), None);
+
+        // A type this version does not know is passed over.
+        let unknown = encoded(&[9, 2, 1, 2, 0, 1, b'g']);
+        assert_eq!(GroupRef::decode(&unknown), Some(GroupRef::bare("g")));
     }
 }

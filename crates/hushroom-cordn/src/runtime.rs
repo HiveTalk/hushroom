@@ -26,7 +26,7 @@ use crate::contextvm::client::{
 use crate::contextvm::contracts::{
     ConsumedJoinRequest, ConsumedWelcome, GroupCursor, GroupMessageRecord,
 };
-use crate::contextvm::coordinator::{CordnCoordinatorApi, verify_taken_key_package};
+use crate::contextvm::coordinator::{CordnCoordinatorApi, payload_fits, verify_taken_key_package};
 use crate::group_ref::GroupRef;
 use crate::instance;
 use crate::links::{self, CordnLink};

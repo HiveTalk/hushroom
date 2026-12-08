@@ -31,6 +31,10 @@ pub const UNDONE_CHANGE_NOTICE: &str = "A change you made to this group did not 
 /// The event ids of the two notices above start with this.
 pub const CHANGE_NOTICE_EVENT_PREFIX: &str = "sys-change-";
 
+/// Said when a commit, or the welcome it owes, is larger than a
+/// coordinator takes.
+pub const TOO_LARGE_CHANGE: &str = "This change is too large for the coordinator to take, so it was not made. Adding fewer people at once may help.";
+
 const LOST_CHANGE_ERROR: &str =
     "Someone else changed the group first, so this change was not applied. Try again.";
 pub(super) const UNSETTLED_CHANGE_ERROR: &str =
@@ -105,6 +109,17 @@ impl AccountRuntime {
     ) -> Result<LandedCommit, RuntimeError> {
         let gid = record.gid.as_str();
         let own_pk = self.signer.pubkey_hex();
+        // Before anything is stored: a commit the coordinator refuses for
+        // its size would be undone at the next read anyway, and a welcome
+        // it refuses would leave whoever the commit added with no way in.
+        let welcome_fits = staged
+            .followup
+            .welcome_64
+            .as_deref()
+            .is_none_or(payload_fits);
+        if !payload_fits(&staged.sealed) || !welcome_fits {
+            return Err(RuntimeError::Invalid(TOO_LARGE_CHANGE.into()));
+        }
         let post_state = group
             .snapshot()
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;

@@ -829,6 +829,60 @@ async fn an_admin_names_another_admin_who_can_then_act_as_one() {
 }
 
 #[tokio::test]
+async fn a_message_larger_than_a_coordinator_takes_is_refused_and_costs_nothing() {
+    let relay = Arc::new(InMemoryRelay::new());
+    let coord = FakeCordnServer::start(relay.clone());
+    let coord_pk = coord.keys.public_key_hex().to_string();
+    let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+    let make = |i: usize, name: &str| {
+        AccountRuntime::create_identity(
+            dirs[i].path(),
+            Some(name),
+            TransportOverride::Fixed(relay.clone()),
+        )
+        .unwrap()
+    };
+    let (alice, bob) = (make(0, "Alice"), make(1, "Bob"));
+    for rt in [&alice, &bob] {
+        rt.add_coordinator(&coord_pk, Some("Local Fake"), vec![], true)
+            .unwrap();
+        rt.reconcile_key_packages(&coord_pk).await.unwrap();
+    }
+    let gid = alice
+        .create_group(Some(&coord_pk), "Sizes", "", vec![], None)
+        .await
+        .unwrap()
+        .gid;
+    alice
+        .invite_members(&gid, &[bob.pubkey_hex().to_string()])
+        .await
+        .unwrap();
+    bob.poll_inbox().await.unwrap();
+    let welcomes = bob.store_pending_welcomes().unwrap();
+    bob.accept_welcome(&welcomes[0]).await.unwrap();
+
+    let too_long = "a".repeat(hushroom_cordn::contextvm::coordinator::PAYLOAD_MOST);
+    let refused = alice.send_text(&gid, &too_long, None).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("too long to send"),
+        "{refused}"
+    );
+
+    // The refused message spent nothing: the next one opens for Bob, which
+    // it would not if it had been made further along than the group knows.
+    alice.send_text(&gid, "short", None).await.unwrap();
+    bob.catch_up_group(&gid).await.unwrap();
+    let heard: Vec<String> = bob
+        .store_messages(&gid)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.kind == 9)
+        .map(|m| m.content)
+        .collect();
+    assert_eq!(heard, vec!["short".to_string()]);
+}
+
+#[tokio::test]
 async fn cordn_wire_interop_authenticated_data_and_dynamic_stream_resubscribe() {
     let relay = Arc::new(InMemoryRelay::new());
     let coord = FakeCordnServer::start(relay.clone());

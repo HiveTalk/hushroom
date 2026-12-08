@@ -685,17 +685,16 @@ clients" above, and is not repeated here.
   5). Hushroom carries both through its codec (`codec/imeta.rs`), sends
   neither, and shows neither.
 
-- **A group link that names its group twice.** The spec has a decoder
-  refuse a `cordn1` reference in which the group id or the coordinator
-  appears more than once (`group-ref.md` section 5). Hushroom takes the
-  last of them (`group_ref.rs`). The other rules in that table were found
-  there and in `nostr/bech32.rs`.
-
-- **Sizes the coordinator refuses.** Since `@cordn/core` 0.7.0 a
-  coordinator turns away a message over 1 MiB, a key package over 64 KiB,
-  and a group id or a key package's reference over 256 characters. No
-  check for these was found before Hushroom sends; what the person sees when a coordinator refuses was not
-  tried.
+- **Mended on 2026-12-07.** A `cordn1` link that names its group or its
+  coordinator twice is refused, as `group-ref.md` section 5 asks
+  (`group_ref.rs`). A message, a change to a group, or the invitation a
+  change owes that is over the 1 MiB a coordinator takes is refused before
+  anything is stored or sent, with a sentence that says so (`payload_fits`
+  in `contextvm/coordinator.rs`); a refused message spends nothing of the
+  group's keys. The limit is the reference server's and not the protocol's,
+  so a coordinator that took more would be held to 1 MiB by Hushroom. A key
+  package is a few hundred bytes and a group id comes from a link that
+  cannot carry more than 255, so neither is checked.
 
 ### What Hushroom has
 
