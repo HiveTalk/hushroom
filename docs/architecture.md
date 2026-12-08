@@ -41,18 +41,22 @@ owns everything session-scoped: the `Application`, the `Backend` handle, the
 composer `InputState`s, the image cache, devices, keybinds, tray and
 notifications. [`src/ui/views/`](../src/ui/views) holds one module per area —
 `rail`, `sidebar`, `timeline`, `composer`, `inbox`, `call_stage`,
-`right_panels`, `settings`, `sign_in`, `dialogs`, `header`, `window_bar`,
-`message_row`, `chat_markdown`, `activities` — rendered from `AppState` and
+`right_panels`, `group_details`, `calendar`, `events_page`, `settings`,
+`sign_in`, `dialogs`, `header`, `window_bar`, `message_row`,
+`chat_markdown`, `activities` — rendered from `AppState` and
 notifying through `cx.notify()`. Shared pieces are in `common.rs`; colours and
 styles are `HushroomPalette`/`ClientStyle`/`CustomTheme` in
 [`src/ui/theme.rs`](../src/ui/theme.rs).
 
 The rest of `src/` is the desktop shell: `main.rs` parses arguments and starts
-the runtime, `tray.rs`/`notify.rs`/`autostart.rs`/`instance.rs` are the
-platform integration, `protocol.rs` handles `hushroom:`/`yapfast:`/`nostr:`/
-`cordn1`/`discord:` links (see `link_arguments` in `main.rs`), `keybinds.rs` maps keys to `Action`s, `paste.rs`/`copy.rs` the clipboard,
-`update/` the minisign-verified self-updater, `build_info.rs` the version
-stamp.
+the runtime, `tray.rs`/`notify.rs`/`notify_macos.rs`/`autostart.rs`/
+`instance.rs` are the platform integration, `keychain.rs` asks the system
+keychain for the device key, `protocol.rs` handles `hushroom:`/`yapfast:`/
+`nostr:`/`cordn1`/`discord:` links (see `link_arguments` in `main.rs`),
+`keybinds.rs` maps keys to `Action`s, `paste.rs`/`copy.rs` are the
+clipboard, `update.rs` and `update/` look for a newer release and install
+one whose signature holds ([packaging](packaging.md#newer-releases)), and
+`build_info.rs` is the version stamp.
 
 The Cordn backend is `crates/hushroom-core/src/cordn_chat.rs` and
 `cordn_voice.rs`, bridging `hushroom_cordn::runtime::AccountRuntime` into
@@ -61,7 +65,11 @@ The Cordn backend is `crates/hushroom-core/src/cordn_chat.rs` and
 `cordn_chat.rs` holds the adapter's types and its event loop; its work is
 in `cordn_chat/` by area: `commands` (the shared `Command`s),
 `account_commands` (the ones only this network has), `snapshot`, `rooms`,
-`timeline`, `expressions` and `video`.
+`timeline`, `expressions`, `video`, `search` (every conversation's stored
+messages), `calendar` and `reminders` (a group's events and the notice
+before one starts), `reference_cards` and `snippets` (what a referred-to
+event and a quote show) and `key_package_answers` (which reading of a
+coordinator's key packages is the latest).
 `crates/hushroom-cordn` itself is organized by protocol layer:
 `nostr/` (keys, Schnorr, NIP-44, NIP-19/42, relays, profiles, references), `mls/` (the
 `0x0001` Cordn group, mls-quartz compatible; its `treekem` module holds the
@@ -73,7 +81,26 @@ marks), `blossom/` (media), `calls/` (call announcements), `group_ref.rs` (the
 tips and pairing), plus `store.rs` (account persistence) and `runtime.rs`
 (the account's operations, whose methods are in `runtime/` by area:
 `coordinators`, `groups`, `inbox`, `messaging`, `catch_up`, `commits`,
-`people`, `multi_device` and `backup`).
+`calendar`, `key_packages`, `people`, `multi_device` and `backup`).
+`supervise.rs` starts a coordinator's reading task again when it panics,
+and `locks.rs` keeps a panic from leaving the store unusable.
+
+A group is its own calendar. An event, an answer to it and its
+cancellation are messages of the group (`chat/calendar.rs` checks and
+orders them, `runtime/calendar.rs` reads and posts them). The adapter reads
+each group's events at sign-in and again when one arrives, and hands them
+over as `Event::Calendar`; the application keeps them in
+`AppState::calendars`, which the Events page, a group's Events tab and the
+reminders are drawn from.
+
+Each device keeps one last-resort key package published at each
+coordinator, so that it can be invited. Looking for it and publishing it
+happen under one lock for each coordinator
+(`reconcile_key_packages` in `runtime/coordinators.rs`), since two looks at
+once would each find none and each make one. Where a coordinator already
+serves a package this device does not hold, nothing is published until the
+person says which device invitations should reach
+(`runtime/key_packages.rs`, and the Key Packages page in Settings).
 
 A commit this account makes (an invite, a removal, a change of settings, an
 approved join request) goes through `runtime/commits.rs`. The state after
@@ -393,8 +420,9 @@ lifecycle.
 
 ## Checks and packaging
 
-`scripts/check [--fast]` runs fmt, doc links, Clippy, tests, a build and
-`hushroom --smoke-test`. Library tests keep disposable fixtures under the workspace's
+`scripts/check [--fast]` runs the check for secret keys, fmt, doc links,
+Clippy, tests, a build and `hushroom --smoke-test`
+([building](building.md#checks)). Library tests keep disposable fixtures under the workspace's
 ignored `.local` directory even though Cargo runs them from the crate
 directory. Windows runtime checks are in the [Windows guide](windows-beta.md).
 

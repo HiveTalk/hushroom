@@ -1,8 +1,12 @@
 # Multi-device: a proposal
 
 Status: a draft to decide from, written 2026-12-06. Nothing here is built,
-apart from the two fixes named under [stage 0](#stage-0-stop-the-damage).
-The decisions it needs are [at the end](#decisions-this-needs).
+apart from what is marked done under [stage 0](#stage-0-stop-the-damage)
+and the question about another device's key package
+([what goes wrong today](#what-goes-wrong-today), point 3). The decisions
+it needs are [at the end](#decisions-this-needs). On 2026-12-07 the work
+was set aside for a release after 0.0.7; until it is done, Settings says
+where devices are paired that groups are not shared between them.
 
 The aim, as decided on 2026-12-05: one account used on two or more devices,
 each seeing every group, reading and sending in all of them, with a new
@@ -95,7 +99,7 @@ Found by reading the code on 2026-12-06; none of it was run for this.
 | Catching up before staging a commit | Yes | `runtime/groups.rs`, `runtime/inbox.rs` |
 | Holding the cursor on a message that will not open | No: it is passed over, with one notice in the timeline | `runtime/catch_up.rs` |
 | Fork detection and resolution, self-update repair | No | |
-| Last-resort key package shared between devices | No: each device makes its own | `runtime/coordinators.rs` |
+| Last-resort key package shared between devices | No: each device makes its own, and since 2026-12-07 asks before it takes the place of another device's | `runtime/coordinators.rs`, `runtime/key_packages.rs` |
 | Reading and writing ts-mls `ClientState` bytes | Yes, tested against states ts-mls wrote; Hushroom's own output has never been read by ts-mls | `mls/codecs.rs`, `tests/mls_vectors.rs` |
 
 Hushroom also syncs two things the spec does not define, as Staircase does:
@@ -181,9 +185,12 @@ Small, and worth doing whatever is decided.
 - Still to do: a message from the device's own leaf at a key number it
   has used is a sibling's send, not damage. Do not mark the group stale
   for it (spec 10.1).
-- Still to do: say in the restore and merge screens that a backup on a
-  second device is a copy, not a linked device, until the stages below
-  exist.
+- Done in part on 2026-12-07: Settings says, above the controls that pair
+  devices, that using one account on several devices is not available yet
+  and what a second device can break (`MULTI_DEVICE_NOTICE` in
+  `src/ui/views/settings/account.rs`). Still to do: say in the restore and
+  merge screens that a backup on a second device is a copy, not a linked
+  device, until the stages below exist.
 
 ### Stage 1: read what another device published
 
@@ -247,8 +254,9 @@ test in the interop job answers it.
 - Whether Staircase's tips carry `x` tags, and so whether a Staircase phone
   and a Hushroom desktop would share groups at all after this work.
   Staircase is not in this repository.
-- Whether coordinators in use keep one last-resort key package for an
-  account, as the spec says they do.
+- Whether the coordinators in use keep one last-resort key package for an
+  account. The reference coordinator does unless it is set otherwise
+  (`maxLastResortPerIdentity: 1`, read on 2026-12-07).
 - How large a group's document is and how many a busy account writes in a
   day. Not measured. The keys kept for one past epoch measured about
   0.25 KB a member, and a whole state holds at least a leaf node for each

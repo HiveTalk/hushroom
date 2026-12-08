@@ -5,7 +5,7 @@ How to build Hushroom, try it, and test it on your own machine.
 releases are made; [architecture](architecture.md) shows how the code fits
 together.
 
-Checked on macOS on 2026-12-06. Linux and Windows are built and tested by CI
+Checked on macOS on 2026-12-06, and again on 2026-12-08. Linux and Windows are built and tested by CI
 for every push, with the commands in `.github/workflows/ci.yml`; nobody has
 followed this page by hand on either.
 
@@ -29,7 +29,10 @@ build.
 A build from a checkout keeps the account's key as a plain file in the data
 folder. A release seals it with a key the system keychain holds; see
 "Where things live" in [architecture](architecture.md#where-things-live) and
-`HUSHROOM_KEYCHAIN` in [AGENTS.md](../AGENTS.md).
+`HUSHROOM_KEYCHAIN` in [AGENTS.md](../AGENTS.md). It also does not look
+for a newer release when it starts, as a release does, unless **Check for
+Updates on Launch** is turned on in Settings, About: it would never be
+offered one ([packaging](packaging.md#newer-releases)).
 
 ## Try it without an account
 
