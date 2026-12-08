@@ -883,6 +883,97 @@ async fn a_message_larger_than_a_coordinator_takes_is_refused_and_costs_nothing(
 }
 
 #[tokio::test]
+async fn a_groups_icon_and_picture_reach_its_members_and_an_unchanged_edit_changes_nothing() {
+    use hushroom_cordn::runtime::GroupEdit;
+    let relay = Arc::new(InMemoryRelay::new());
+    let coord = FakeCordnServer::start(relay.clone());
+    let coord_pk = coord.keys.public_key_hex().to_string();
+    let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+    let make = |i: usize, name: &str| {
+        AccountRuntime::create_identity(
+            dirs[i].path(),
+            Some(name),
+            TransportOverride::Fixed(relay.clone()),
+        )
+        .unwrap()
+    };
+    let (alice, bob) = (make(0, "Alice"), make(1, "Bob"));
+    for rt in [&alice, &bob] {
+        rt.add_coordinator(&coord_pk, Some("Local Fake"), vec![], true)
+            .unwrap();
+        rt.reconcile_key_packages(&coord_pk).await.unwrap();
+    }
+    let gid = alice
+        .create_group(Some(&coord_pk), "Pictures", "what it is for", vec![], None)
+        .await
+        .unwrap()
+        .gid;
+    alice
+        .invite_members(&gid, &[bob.pubkey_hex().to_string()])
+        .await
+        .unwrap();
+    bob.poll_inbox().await.unwrap();
+    let welcomes = bob.store_pending_welcomes().unwrap();
+    bob.accept_welcome(&welcomes[0]).await.unwrap();
+    let settings = |rt: &AccountRuntime| rt.store_group(&gid).unwrap().unwrap().metadata.unwrap();
+    let epoch = |rt: &AccountRuntime| rt.store_group(&gid).unwrap().unwrap().epoch;
+
+    let edit = GroupEdit {
+        icon: Some(" 🪢 ".into()),
+        image_url: Some("https://pics.example/knot.png".into()),
+        ..GroupEdit::default()
+    };
+    alice.edit_group(&gid, &edit).await.unwrap();
+    bob.catch_up_group(&gid).await.unwrap();
+    for rt in [&alice, &bob] {
+        let seen = settings(rt);
+        assert_eq!(seen.icon.as_deref(), Some("🪢"));
+        assert_eq!(
+            seen.image_url.as_deref(),
+            Some("https://pics.example/knot.png")
+        );
+        // What the edit left out is as it was.
+        assert_eq!(seen.name, "Pictures");
+        assert_eq!(seen.description.as_deref(), Some("what it is for"));
+    }
+
+    // The same edit again is no change, and no commit is made for it.
+    let before = epoch(&alice);
+    alice.edit_group(&gid, &edit).await.unwrap();
+    assert_eq!(epoch(&alice), before);
+
+    // An address that is no web address is refused before anything is sent.
+    let refused = alice
+        .edit_group(
+            &gid,
+            &GroupEdit {
+                image_url: Some("file:///etc/passwd".into()),
+                ..GroupEdit::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("web address"), "{refused}");
+    assert_eq!(epoch(&alice), before);
+
+    // An empty field takes the icon or the picture away.
+    alice
+        .edit_group(
+            &gid,
+            &GroupEdit {
+                icon: Some(String::new()),
+                image_url: Some(String::new()),
+                ..GroupEdit::default()
+            },
+        )
+        .await
+        .unwrap();
+    bob.catch_up_group(&gid).await.unwrap();
+    assert_eq!(settings(&bob).icon, None);
+    assert_eq!(settings(&bob).image_url, None);
+}
+
+#[tokio::test]
 async fn cordn_wire_interop_authenticated_data_and_dynamic_stream_resubscribe() {
     let relay = Arc::new(InMemoryRelay::new());
     let coord = FakeCordnServer::start(relay.clone());

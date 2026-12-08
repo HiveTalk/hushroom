@@ -288,6 +288,10 @@ pub enum CordnCommand {
         room: String,
         name: Option<String>,
         description: Option<String>,
+        /// The group's emoji and the address of its picture. `None` leaves
+        /// one as it is, and an empty one takes it away.
+        icon: Option<String>,
+        picture: Option<String>,
     },
     RemoveMember {
         room: String,
@@ -508,6 +512,48 @@ pub struct CordnRoomDetails {
     /// How many lines of the conversation say that something could not be
     /// read.
     pub sync_notices: usize,
+    /// The group's icon and the address of its picture, as its settings
+    /// hold them (Cordn spec/01 sections 5.4 and 5.5).
+    pub icon: Option<String>,
+    pub picture: Option<String>,
+}
+
+/// Whether an icon is the word that marks a group as a voice channel and
+/// not a mark to show.
+pub fn is_voice_icon(icon: &str) -> bool {
+    icon.eq_ignore_ascii_case("voice") || icon.eq_ignore_ascii_case("call") || icon == "🔊"
+}
+
+impl CordnRoomDetails {
+    /// Whether the group's icon marks it as a voice channel.
+    pub fn is_voice(&self) -> bool {
+        self.icon.as_deref().is_some_and(is_voice_icon)
+    }
+
+    /// What to draw for the group's icon: one emoji, or one letter of a
+    /// word. Nothing for a voice channel, whose icon is its marker.
+    pub fn mark(&self) -> Option<String> {
+        let icon = self.icon.as_deref()?.trim();
+        if icon.is_empty() || is_voice_icon(icon) {
+            return None;
+        }
+        let first = icon.chars().next()?;
+        // An emoji may be several characters joined into one picture; a
+        // word is cut to its first letter.
+        let joined = icon.chars().count() <= 16 && !icon.chars().any(char::is_alphanumeric);
+        Some(if joined {
+            icon.to_owned()
+        } else {
+            first.to_uppercase().collect()
+        })
+    }
+
+    /// The address to fetch the group's picture from, where it is one that
+    /// is fetched: a web address. Anything else in the field is not shown.
+    pub fn picture_url(&self) -> Option<&str> {
+        let url = self.picture.as_deref()?.trim();
+        (url.starts_with("https://") || url.starts_with("http://")).then_some(url)
+    }
 }
 
 pub fn room_id(group_id_hex: &str) -> String {
@@ -1697,6 +1743,34 @@ mod attachment_failure_tests {
 mod tests {
     use super::*;
     use hushroom_cordn::codec::envelope::Envelope;
+
+    #[test]
+    fn a_groups_mark_is_its_emoji_or_a_letter_and_never_the_voice_marker() {
+        let with = |icon: &str, picture: &str| CordnRoomDetails {
+            icon: (!icon.is_empty()).then(|| icon.to_owned()),
+            picture: (!picture.is_empty()).then(|| picture.to_owned()),
+            ..CordnRoomDetails::default()
+        };
+        assert_eq!(with("🪢", "").mark().as_deref(), Some("🪢"));
+        // An emoji made of several characters is one mark.
+        assert_eq!(with("👨‍👩‍👧", "").mark().as_deref(), Some("👨‍👩‍👧"));
+        assert_eq!(with("garden", "").mark().as_deref(), Some("G"));
+        assert_eq!(with("", "").mark(), None);
+        for marker in ["voice", "Call", "🔊"] {
+            assert!(with(marker, "").is_voice());
+            assert_eq!(with(marker, "").mark(), None);
+        }
+        assert!(!with("🪢", "").is_voice());
+
+        // Only a web address is fetched as a picture.
+        assert_eq!(
+            with("", "https://pics.example/a.png").picture_url(),
+            Some("https://pics.example/a.png")
+        );
+        for other in ["data:image/png;base64,AAAA", "file:///a.png", "pics.example/a.png"] {
+            assert_eq!(with("", other).picture_url(), None, "{other}");
+        }
+    }
 
     #[test]
     fn nip64_chess_kind_and_envelope_roundtrip() {

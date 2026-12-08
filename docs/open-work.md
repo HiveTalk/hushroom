@@ -557,7 +557,8 @@ Licences and duplicate versions of one crate are not checked.
     been tried. This is the way back for the member described above.
   - **Approving join requests by itself**, per group, as the web client's
     switch does.
-  - **A group's icon and picture** cannot be changed from Hushroom.
+  - **A group's icon and picture** could not be changed from Hushroom;
+    they can since 2026-12-07 (see "The Cordn repository" below).
   - The list of saved states and the list of each unreadable message, which
     the web client shows under Advanced: Hushroom keeps neither, only one
     line in the timeline for each run of unreadable messages.
@@ -675,15 +676,26 @@ clients" above, and is not repeated here.
   account's own key instead, which already publishes the package and so
   gives away nothing more, and then name the account.
 
-- **A group's picture.** `image_url` in a group's settings is read and
-  kept and never shown, and Hushroom has no way to set it. The icon is set
-  when a group is made and cannot be changed after. (Both are also in the
-  list under "A group's details" above.)
+- **Blurred previews of media: left out on purpose (2026-12-07).** An
+  attachment may carry `blurhash` or `thumbhash` to show while the file
+  loads (`encrypted-media.md` section 5). Hushroom carries both through its
+  codec (`codec/imeta.rs`), sends neither, and shows neither. The web
+  client and the command-line client do the same, so nobody would see one
+  that Hushroom sent, and nobody sends one for Hushroom to show.
 
-- **Blurred previews of media.** An attachment may carry `blurhash` or
-  `thumbhash` to show while the file loads (`encrypted-media.md` section
-  5). Hushroom carries both through its codec (`codec/imeta.rs`), sends
-  neither, and shows neither.
+- **A group's picture and icon: built on 2026-12-07, not seen on screen.**
+  A group's emoji, or its picture once fetched, stands where the `#` did
+  in the sidebar and the header, and heads the Details card (`group_mark`
+  in `src/ui/views/group_details.rs`). An admin sets both in Edit Group:
+  one emoji or letter, and a web address for the picture, as the web
+  client has it; there is no upload. An address that is no `https://` or
+  `http://` one is refused when set and not fetched when read, so a
+  `data:` picture another client stored is not shown. A voice channel's
+  icon is the word that makes it one (`is_voice_icon` in
+  `cordn_chat.rs`), so its icon is neither shown nor offered for change.
+  Saving the form with nothing changed no longer makes a commit. Fetching
+  the picture tells its host that this device has the group, as fetching
+  a profile picture tells that host; nothing turns it off.
 
 - **Mended on 2026-12-07.** A `cordn1` link that names its group or its
   coordinator twice is refused, as `group-ref.md` section 5 asks

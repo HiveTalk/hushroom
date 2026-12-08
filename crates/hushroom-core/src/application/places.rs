@@ -581,6 +581,8 @@ impl Application {
                     room,
                     name: Some(settings.name),
                     description: Some(settings.topic),
+                    icon: None,
+                    picture: None,
                 },
                 ChannelAsk::Duplicate(_) | ChannelAsk::Delete(_) => return vec![],
             };

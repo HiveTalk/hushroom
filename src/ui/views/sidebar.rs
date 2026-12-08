@@ -2517,7 +2517,23 @@ fn render_channel_row(
         .into_any_element(),
     );
 
-    let icon_el: gpui::AnyElement = if is_voice {
+    // A group with a picture or an emoji of its own shows that where the
+    // others show a #.
+    let own_mark = (!is_voice && !room.locked)
+        .then(|| {
+            let s = store.read(cx);
+            let details = s
+                .app
+                .state
+                .cordn
+                .as_ref()
+                .and_then(|sc| sc.room_details.get(&room.id));
+            crate::ui::views::group_details::group_mark(s, details, &room.name, 16.0, p)
+        })
+        .flatten();
+    let icon_el: gpui::AnyElement = if let Some(mark) = own_mark {
+        mark
+    } else if is_voice {
         Icon::new(Lucide::Volume2)
             .size(px(15.0))
             .color(if in_this_voice {

@@ -226,6 +226,19 @@ pub fn render_header(
         let room_title = room.name.clone();
         let is_direct = room.direct;
         let is_voice_room = room.voice;
+        // A group's own picture or emoji stands where the # would.
+        let own_mark = (!is_direct && !is_voice_room)
+            .then(|| {
+                let s = store.read(cx);
+                let details = s
+                    .app
+                    .state
+                    .cordn
+                    .as_ref()
+                    .and_then(|sc| sc.room_details.get(&room.id));
+                crate::ui::views::group_details::group_mark(s, details, &room.name, 20.0, &p)
+            })
+            .flatten();
         let is_encrypted = room.encrypted;
         let member_count = room.members;
         let (in_call_here, cam_active, call_elapsed, call_timer) = {
@@ -694,6 +707,8 @@ pub fn render_header(
                     .size(px(17.0))
                     .color(p.muted)
                     .into_any_element()
+            } else if let Some(mark) = own_mark {
+                mark
             } else if is_voice_room {
                 Icon::new(Lucide::Volume2)
                     .size(px(17.0))

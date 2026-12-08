@@ -108,6 +108,8 @@ impl Cordn {
                         .unwrap_or_default(),
                     unread_from: g.behind_cursor,
                     sync_notices: 0,
+                    icon: g.metadata.as_ref().and_then(|m| m.icon.clone()),
+                    picture: g.metadata.as_ref().and_then(|m| m.image_url.clone()),
                 };
                 (room_id(&g.gid), details)
             })

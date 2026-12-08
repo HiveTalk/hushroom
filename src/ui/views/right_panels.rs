@@ -644,11 +644,15 @@ pub fn render_right_panels(
             .as_ref()
             .filter(|_| tab == group_details::PaneTab::Details)
             .map(|details| {
+                let name = selected_room.as_ref().map(|r| r.name.as_str()).unwrap_or("");
+                let mark =
+                    group_details::group_mark(store.read(cx), Some(details), name, 28.0, &p);
                 group_details::render(
                     store,
                     &room_id,
                     details,
-                    selected_room.as_ref().map(|r| r.name.as_str()).unwrap_or(""),
+                    mark,
+                    name,
                     &room_description,
                     member_count,
                     is_room_admin,

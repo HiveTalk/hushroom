@@ -14,8 +14,51 @@ use kit::ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
 use crate::ui::{
     store::HushroomStore,
     theme::HushroomPalette,
-    views::common::{copy_with_toast, short_id},
+    views::common::{copy_with_toast, render_avatar, short_id},
 };
+
+/// A group's own mark at `size`: its picture once that is fetched, or its
+/// emoji. `None` for a group with neither, where the caller draws what it
+/// drew before. Reading a picture that is not here yet asks for it, and the
+/// emoji stands in until it comes.
+pub fn group_mark(
+    s: &HushroomStore,
+    details: Option<&CordnRoomDetails>,
+    name: &str,
+    size: f32,
+    p: &HushroomPalette,
+) -> Option<AnyElement> {
+    let details = details?;
+    if let Some(url) = details.picture_url()
+        && let Some(image) = s.images.get_or_queue(url, &s.app.state.pictures)
+    {
+        return Some(render_avatar(
+            Some(image),
+            name,
+            size,
+            None,
+            None,
+            p.chat,
+            p,
+        ));
+    }
+    let mark = details.mark()?;
+    Some(
+        div()
+            .w(px(size))
+            .h(px(size))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .text_size(px(size * 0.85))
+            .line_height(px(size))
+            .text_color(p.text)
+            .child(mark)
+            .into_any_element(),
+    )
+}
 
 /// What a member's menu offers about being an admin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,10 +164,12 @@ pub fn details_badge(details: &CordnRoomDetails) -> Option<u64> {
 }
 
 /// The Details tab's page.
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     store: &Entity<HushroomStore>,
     room_id: &str,
     details: &CordnRoomDetails,
+    mark: Option<AnyElement>,
     name: &str,
     description: &str,
     members: usize,
@@ -160,11 +205,19 @@ pub fn render(
                 .child(
                     div()
                         .min_w_0()
-                        .text_sm()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(p.text)
-                        .truncate()
-                        .child(name.to_owned()),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .children(mark)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.text)
+                                .truncate()
+                                .child(name.to_owned()),
+                        ),
                 )
                 .child(role),
         )

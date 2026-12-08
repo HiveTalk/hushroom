@@ -590,6 +590,10 @@ pub struct HushroomStore {
     pub invite_member_input: Entity<InputState>,
     pub channel_name_input: Entity<InputState>,
     pub channel_topic_input: Entity<InputState>,
+    /// A Cordn group's emoji and the address of its picture, in the same
+    /// dialog.
+    pub channel_icon_input: Entity<InputState>,
+    pub channel_picture_input: Entity<InputState>,
     pub poll_question_input: Entity<InputState>,
     pub poll_option_inputs: Vec<Entity<InputState>>,
     pub forward_note_input: Entity<InputState>,
@@ -876,6 +880,8 @@ impl HushroomStore {
         };
         let channel_name_input = single_input("Group name", cx);
         let channel_topic_input = single_input("Optional description", cx);
+        let channel_icon_input = single_input("Emoji or letter", cx);
+        let channel_picture_input = single_input("https://…", cx);
         let poll_question_input = single_input("Ask a question...", cx);
         let poll_option_inputs = (0..4)
             .map(|i| single_input(&format!("Option {}", i + 1), cx))
@@ -1130,6 +1136,8 @@ impl HushroomStore {
             invite_custom_origin_input,
             channel_name_input,
             channel_topic_input,
+            channel_icon_input,
+            channel_picture_input,
             poll_question_input,
             poll_option_inputs,
             forward_note_input,
@@ -1884,6 +1892,26 @@ impl HushroomStore {
                     .update(cx, |s, cx| s.set_content(name, cx));
                 self.channel_topic_input
                     .update(cx, |s, cx| s.set_content(topic, cx));
+                let (icon, picture) = match &ch.ask {
+                    hushroom_core::application::ChannelAsk::Edit(room) => self
+                        .app
+                        .state
+                        .cordn
+                        .as_ref()
+                        .and_then(|sc| sc.room_details.get(room))
+                        .map(|d| {
+                            (
+                                d.icon.clone().unwrap_or_default(),
+                                d.picture.clone().unwrap_or_default(),
+                            )
+                        })
+                        .unwrap_or_default(),
+                    _ => Default::default(),
+                };
+                self.channel_icon_input
+                    .update(cx, |s, cx| s.set_content(icon, cx));
+                self.channel_picture_input
+                    .update(cx, |s, cx| s.set_content(picture, cx));
             }
         } else {
             self.synced_channel_dialog_room = None;

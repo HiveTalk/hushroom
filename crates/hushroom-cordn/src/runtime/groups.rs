@@ -303,6 +303,38 @@ impl AccountRuntime {
         name: Option<&str>,
         description: Option<&str>,
     ) -> Result<GroupMetadata, RuntimeError> {
+        self.edit_group(
+            gid,
+            &GroupEdit {
+                name: name.map(str::to_owned),
+                description: description.map(str::to_owned),
+                ..GroupEdit::default()
+            },
+        )
+        .await
+    }
+
+    /// Changes a group's name, description, icon or picture with one commit.
+    /// What `edit` leaves out stays as it is.
+    pub async fn edit_group(
+        &self,
+        gid: &str,
+        edit: &GroupEdit,
+    ) -> Result<GroupMetadata, RuntimeError> {
+        // Checked before anything is asked of the coordinator.
+        let icon = edit
+            .icon
+            .as_deref()
+            .map(checked_icon)
+            .transpose()
+            .map_err(|e| RuntimeError::Invalid(e.into()))?;
+        let image_url = edit
+            .image_url
+            .as_deref()
+            .map(checked_picture)
+            .transpose()
+            .map_err(|e| RuntimeError::Invalid(e.into()))?;
+        let (name, description) = (edit.name.as_deref(), edit.description.as_deref());
         let lock = self.group_lock(gid).await;
         let _guard = lock.lock().await;
         // A commit staged on a view behind the stream is refused by every
@@ -325,12 +357,24 @@ impl AccountRuntime {
         let mut meta = group
             .editable_metadata()
             .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+        let before = meta.clone();
         if let Some(n) = name {
             meta.name = n.trim().to_string();
         }
         if let Some(d) = description {
             let trimmed = d.trim();
             meta.description = (!trimmed.is_empty()).then(|| trimmed.to_string());
+        }
+        if let Some(icon) = icon {
+            meta.icon = icon;
+        }
+        if let Some(image_url) = image_url {
+            meta.image_url = image_url;
+        }
+        // Saving a form nobody changed is no change to the group, and a
+        // commit for it would move every member an epoch on for nothing.
+        if meta == before {
+            return Ok(meta);
         }
         let pre_key = group
             .exporter_group_payload()

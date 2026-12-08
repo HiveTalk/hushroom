@@ -676,6 +676,83 @@ fn new_random_gid() -> String {
     )
 }
 
+/// What an edit of a group's settings changes. A field left `None` stays as
+/// it is; an empty icon or picture takes that one away.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GroupEdit {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    /// A letter or an emoji (Cordn spec/01 section 5.4).
+    pub icon: Option<String>,
+    /// The address of the group's picture (spec/01 section 5.5).
+    pub image_url: Option<String>,
+}
+
+/// The longest icon taken: an emoji may be several characters joined, and
+/// the spec asks for a short one.
+const ICON_MOST_CHARS: usize = 16;
+
+/// An icon as it is stored: trimmed, short, and nothing a line cannot show.
+fn checked_icon(icon: &str) -> Result<Option<String>, &'static str> {
+    let icon = icon.trim();
+    if icon.is_empty() {
+        return Ok(None);
+    }
+    if icon.chars().count() > ICON_MOST_CHARS || icon.chars().any(char::is_control) {
+        return Err("A group's icon is one emoji or letter");
+    }
+    Ok(Some(icon.to_string()))
+}
+
+/// A picture's address as it is stored. Only what other clients can fetch
+/// is taken: a web address, with nothing in it that is not part of one.
+fn checked_picture(url: &str) -> Result<Option<String>, &'static str> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Ok(None);
+    }
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"));
+    let whole = rest.is_some_and(|rest| !rest.is_empty())
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control());
+    if !whole || url.len() > 2048 {
+        return Err("A group's picture has to be a web address that starts with https://");
+    }
+    Ok(Some(url.to_string()))
+}
+
+#[cfg(test)]
+mod group_edit_tests {
+    use super::*;
+
+    #[test]
+    fn an_icon_is_short_and_a_picture_is_a_web_address() {
+        assert_eq!(checked_icon("  "), Ok(None));
+        assert_eq!(checked_icon(" 🪢 "), Ok(Some("🪢".into())));
+        assert_eq!(checked_icon("👨‍👩‍👧‍👦"), Ok(Some("👨‍👩‍👧‍👦".into())));
+        assert!(checked_icon("a much longer text than an icon").is_err());
+        assert!(checked_icon("a\nb").is_err());
+
+        assert_eq!(checked_picture(""), Ok(None));
+        assert_eq!(
+            checked_picture(" https://example.org/a.png "),
+            Ok(Some("https://example.org/a.png".into()))
+        );
+        assert!(checked_picture("http://example.org/a.png").is_ok());
+        for refused in [
+            "https://",
+            "example.org/a.png",
+            "data:image/png;base64,AAAA",
+            "file:///etc/passwd",
+            "https://example.org/a b.png",
+            "javascript:alert(1)",
+        ] {
+            assert!(checked_picture(refused).is_err(), "{refused}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod admin_change_tests {
     use super::*;

@@ -81,11 +81,7 @@ impl Cordn {
                 && g.metadata
                     .as_ref()
                     .and_then(|m| m.icon.as_deref())
-                    .is_some_and(|ic| {
-                        ic.eq_ignore_ascii_case("voice")
-                            || ic.eq_ignore_ascii_case("call")
-                            || ic == "🔊"
-                    });
+                    .is_some_and(super::is_voice_icon);
             let mut voice_started: Option<u64> = None;
             if let Ok(msgs) = self.runtime.store_messages(&g.gid) {
                 for m in msgs.iter().rev() {

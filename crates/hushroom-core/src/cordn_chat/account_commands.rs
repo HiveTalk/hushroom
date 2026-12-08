@@ -63,7 +63,17 @@ impl Cordn {
                 room,
                 name,
                 description,
-            } => self.on_update_group_metadata(room, name, description, events).await,
+                icon,
+                picture,
+            } => {
+                let edit = hushroom_cordn::runtime::GroupEdit {
+                    name,
+                    description,
+                    icon,
+                    image_url: picture,
+                };
+                self.on_update_group_metadata(room, edit, events).await
+            }
             CordnCommand::RemoveMember { room, member } => self.on_remove_member(room, member, events).await,
             CordnCommand::SetMemberAdmin {
                 room,
@@ -519,8 +529,7 @@ impl Cordn {
     async fn on_update_group_metadata(
         &mut self,
         room: String,
-        name: Option<String>,
-        description: Option<String>,
+        edit: hushroom_cordn::runtime::GroupEdit,
         events: &UnboundedSender<Event>,
     ) {
         let rt = self.runtime.clone();
@@ -529,10 +538,7 @@ impl Cordn {
         };
         let ev = events.clone();
         self.tasks.spawn(async move {
-            match rt
-                .update_group_metadata(&gid, name.as_deref(), description.as_deref())
-                .await
-            {
+            match rt.edit_group(&gid, &edit).await {
                 Ok(_) => {
                     let _ = ev.send(Event::ChannelSaved(Ok(None)));
                 }

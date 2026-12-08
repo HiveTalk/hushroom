@@ -989,8 +989,28 @@ pub fn render_dialogs(
     if let Some(ref ch_dlg) = s.app.state.channel_dialog {
         let ch_name_in = s.channel_name_input.clone();
         let ch_topic_in = s.channel_topic_input.clone();
+        let ch_icon_in = s.channel_icon_input.clone();
+        let ch_picture_in = s.channel_picture_input.clone();
         let ask = ch_dlg.ask.clone();
         let kind = ch_dlg.kind;
+        // A Cordn group's settings also hold an emoji and a picture. A
+        // voice channel's icon is the word that makes it one, so there it
+        // is neither shown nor changed.
+        let group_edit = match &ask {
+            ChannelAsk::Edit(room)
+                if room.starts_with("staircase:") && !room.starts_with("staircase:folder:") =>
+            {
+                let voice = s
+                    .app
+                    .state
+                    .cordn
+                    .as_ref()
+                    .and_then(|sc| sc.room_details.get(room))
+                    .is_some_and(|d| d.is_voice());
+                Some(voice)
+            }
+            _ => None,
+        };
         let is_cat = kind == hushroom_core::chat::ChannelKind::Category
             || matches!(&ask, ChannelAsk::Edit(r) | ChannelAsk::Delete(r) if r.starts_with("staircase:folder:"));
         let (dlg_title, confirm_lbl) = match (&ask, is_cat) {
@@ -1018,11 +1038,16 @@ pub fn render_dialogs(
                             && room.starts_with("staircase:")
                             && !room.starts_with("staircase:folder:")
                         {
+                            let icon = st.channel_icon_input.read(cx).content.trim().to_owned();
+                            let picture =
+                                st.channel_picture_input.read(cx).content.trim().to_owned();
                             st.cordn_cmd(
                                 CordnCommand::UpdateGroupMetadata {
                                     room,
                                     name: (!name.is_empty()).then_some(name),
                                     description: Some(description),
+                                    icon: (group_edit == Some(false)).then_some(icon),
+                                    picture: Some(picture),
                                 },
                                 cx,
                             );
@@ -1064,6 +1089,26 @@ pub fn render_dialogs(
                                 Input::new("ch-dlg-topic")
                                     .state(&ch_topic_in)
                                     .placeholder("Topic / description"),
+                            )
+                        })
+                        .when_some(group_edit, |d, voice| {
+                            let label = |text: &'static str| {
+                                div().text_xs().text_color(p.muted).child(text)
+                            };
+                            d.when(!voice, |d| {
+                                d.child(label("Icon: one emoji or letter")).child(
+                                    Input::new("ch-dlg-icon")
+                                        .state(&ch_icon_in)
+                                        .placeholder("🪢"),
+                                )
+                            })
+                            .child(label(
+                                "Picture: a web address every member's app can fetch",
+                            ))
+                            .child(
+                                Input::new("ch-dlg-picture")
+                                    .state(&ch_picture_in)
+                                    .placeholder("https://…"),
                             )
                         }),
                 )
