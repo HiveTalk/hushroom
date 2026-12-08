@@ -1833,18 +1833,18 @@ fn an_event_about_to_start_reminds_the_one_who_posted_it_once() {
         .id
         .clone();
 
-    /// Applies what the backend says for `how_long`, or until a reminder
-    /// comes when `until_one`, and gives the reminders back.
+    /// Applies what the backend says until `done` or for `how_long`,
+    /// whichever is first, and gives the reminders seen back.
     fn reminders(
         app: &mut Application,
         backend: &Backend,
         events: &mut UnboundedReceiver<Event>,
         how_long: Duration,
-        until_one: bool,
+        done: impl Fn(&Application, &[chat::Alert]) -> bool,
     ) -> Vec<chat::Alert> {
         let deadline = Instant::now() + how_long;
         let mut seen = Vec::new();
-        while Instant::now() < deadline && !(until_one && !seen.is_empty()) {
+        while Instant::now() < deadline && !done(app, &seen) {
             while let Ok(event) = events.try_recv() {
                 for effect in app.apply(event) {
                     match effect {
@@ -1860,6 +1860,10 @@ fn an_event_about_to_start_reminds_the_one_who_posted_it_once() {
         }
         seen
     }
+    // A loaded machine takes its time: what must happen is waited for, and
+    // only what must not happen is given a fixed while.
+    const PATIENCE: Duration = Duration::from_secs(60);
+    const QUIET: Duration = Duration::from_millis(2_500);
     let post = |app: &mut Application, title: &str, starts_in: i64| {
         let start = (crate::clock::now_ms() / 1000) as i64 + starts_in;
         dispatch_to_backend(
@@ -1886,14 +1890,6 @@ fn an_event_about_to_start_reminds_the_one_who_posted_it_once() {
     // An event twenty minutes off is not reminded of yet. The group is not
     // open on screen: a reminder does not wait for that.
     post(&mut alice, "Later", 1_200);
-    let early = reminders(
-        &mut alice,
-        &backend,
-        &mut events,
-        Duration::from_millis(2_500),
-        false,
-    );
-    assert!(early.is_empty(), "{early:?}");
     // It is in the list of what is coming up in every group all the same,
     // with the row of the conversation that shows it.
     let coming = |app: &Application| -> Vec<(String, String)> {
@@ -1905,6 +1901,17 @@ fn an_event_about_to_start_reminds_the_one_who_posted_it_once() {
             .map(|listed| (listed.event.title.clone(), listed.item.clone()))
             .collect()
     };
+    let mut early = reminders(&mut alice, &backend, &mut events, PATIENCE, |app, _| {
+        !coming(app).is_empty()
+    });
+    early.extend(reminders(
+        &mut alice,
+        &backend,
+        &mut events,
+        QUIET,
+        |_, _| false,
+    ));
+    assert!(early.is_empty(), "{early:?}");
     let listed = coming(&alice);
     let [(title, item)] = listed.as_slice() else {
         panic!("expected the one event, got {listed:?}");
@@ -1914,26 +1921,25 @@ fn an_event_about_to_start_reminds_the_one_who_posted_it_once() {
 
     // One five minutes off is, as soon as the group has it, and once.
     post(&mut alice, "Standup", 300);
-    let first = reminders(
-        &mut alice,
-        &backend,
-        &mut events,
-        Duration::from_secs(15),
-        true,
-    );
+    let first = reminders(&mut alice, &backend, &mut events, PATIENCE, |_, seen| {
+        !seen.is_empty()
+    });
     let [alert] = first.as_slice() else {
         panic!("expected one reminder, got {first:?}");
     };
     assert_eq!(alert.room, room);
     assert_eq!(alert.title, "Builders");
     assert_eq!(alert.body, "📅 Standup starts in 5 minutes");
-    let again = reminders(
+    let mut again = reminders(&mut alice, &backend, &mut events, PATIENCE, |app, _| {
+        coming(app).len() == 2
+    });
+    again.extend(reminders(
         &mut alice,
         &backend,
         &mut events,
-        Duration::from_millis(2_500),
-        false,
-    );
+        QUIET,
+        |_, _| false,
+    ));
     assert!(again.is_empty(), "{again:?}");
     let mut titles: Vec<String> = coming(&alice).into_iter().map(|(title, _)| title).collect();
     titles.sort();
