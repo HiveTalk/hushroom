@@ -624,8 +624,8 @@ clients" above, and is not repeated here.
 
 - **Calendar events: built on 2026-12-07.** The cards, the form and the
   reminders were tried in the installed app that day by the person it is
-  for; the reminders switch and the Events panel of the window bar, added
-  after, have not been seen on screen
+  for; the reminders switch and the Events page of the window bar, added
+  after, have not been seen on screen by who wrote them
   (`spec/applications/calendar-events.md`, a draft of 2026-11-18). A group
   is its own calendar: an event is a message of kind `31922` (whole days)
   or `31923` (a time), an answer to it is kind `31925`, and its author
@@ -657,19 +657,35 @@ clients" above, and is not repeated here.
     is coming up in the open group, by day, with its own "New Event".
     Choosing an event goes to its card.
   - The window bar has an Events button beside the Inbox's, with a count
-    of what is coming up, which opens a panel of every group's events by
-    day (`src/ui/views/events_panel.rs`): each with its title, its hours,
-    its group, this account's answer and how many answered what. Choosing
-    one opens its group at its card. It lists events this account has not
-    answered too, and those of a muted group. The button is in the window
-    bar and not in the side navigation on purpose, so that it stays where
-    it is if the side navigation is one day laid out as the web client's
-    is (see "Ideas raised and not started"). The panel is fed by the read
-    of each group's events that the reminders make
+    of what is coming up, which opens the Events page in the
+    conversation's place (`src/ui/views/events_page.rs`): a calendar of
+    every group's events, past and to come, by month, week or day. It is
+    laid out as the web client's group calendar is (`GroupCalendar.svelte`,
+    read on 2026-12-07): a month is a grid of days with a dot for each
+    event, up to three, above the events of the day chosen, and a week and
+    a day are lists. An event's row has its title, its hours, its group,
+    this account's answer and how many answered what; choosing it opens
+    its card in place, with the answers and, for its author, Edit and
+    Cancel Event, and the arrow beside it opens its group at its row. One
+    that is over is shown fainter. Where it differs from the web client's:
+    it is of every group, with a list to narrow it to one, where theirs is
+    of the one group; each of the three ranges has steps back and on,
+    where theirs steps through months only; weeks start on Sunday whatever
+    the system says, as the kit's calendar in the event form does; and an
+    unanswered event shows its answers once opened, not on its row. "New
+    Event in …" posts to the group the page is narrowed to, or else to the
+    conversation it was opened over, on the day chosen. Escape, the button
+    again or choosing a conversation closes it. The button is in the
+    window bar and not in the side navigation on purpose, so that it stays
+    where it is if the side navigation is one day laid out as the web
+    client's is (see "Ideas raised and not started"). The page is fed by
+    the read of each group's events that the reminders make
     (`Event::Calendar`, kept in `AppState::calendars`), which now follows
     an event, an answer or a cancellation by under a second and not by up
     to half a minute. A group whose events have not changed is not read
-    again, so the names of who answered are as they were at that read.
+    again, so the names of who answered are as they were at that read. A
+    floating panel listing only what is coming up was built first the same
+    day and replaced by the page before it was released.
   - A reminder comes ten minutes before a timed event starts, as a desktop
     notification titled with the group and a sound, for an event this
     account answered Going or Maybe to, or posted and did not answer Can't
@@ -686,10 +702,14 @@ clients" above, and is not repeated here.
 
   Answers and cancellations no longer raise a group's unread count; an
   event and each change to it do. What it does not do:
-  - **A month grid.** The Events tab and the Events panel are lists by
-    day. The spec asks for neither.
-  - **A new event from the Events panel.** It has no "New Event": an event
-    belongs to a group, and is posted from that group.
+  - **A grid of hours.** The Events page's week and day are lists, as the
+    web client's are, not columns of hours with an event drawn as long as
+    it lasts. A month's day shows dots, not titles.
+  - **The Events page with the system's title bar.** Its button is in
+    Hushroom's own window bar, which that setting takes away; the rail has
+    a button for the Inbox and none for Events.
+  - **A cancelled event on the Events page.** It stays in its
+    conversation, marked, and is left off the page, as on the web client.
   - **Reminders only while Hushroom runs**, and with nothing to set but
     on or off: not how long before, not which events, and none for an
     all-day event,

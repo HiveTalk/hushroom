@@ -311,6 +311,23 @@ impl HushroomStore {
         cx.notify();
     }
 
+    /// Opens the form in `room` for a new event on `day`, at the hour a
+    /// new event would start today.
+    pub fn open_event_form_on(&mut self, room: String, day: NaiveDate, cx: &mut Context<Self>) {
+        self.open_event_form(room, None, cx);
+        let now = chrono::Local::now().naive_local();
+        if let Some(open) = &mut self.event_form
+            && day > now.date()
+        {
+            // In the day's last hour the next full hour would be the day
+            // after.
+            let hour = now.time().hour().min(22);
+            let at = day.and_hms_opt(hour, 0, 0).unwrap_or(now);
+            open.when = EventWhen::starting(at);
+        }
+        cx.notify();
+    }
+
     pub fn close_event_form(&mut self, cx: &mut Context<Self>) {
         if self.event_form.take().is_some() {
             cx.notify();
@@ -505,13 +522,29 @@ pub fn card(
     p: &HushroomPalette,
     cx: &App,
 ) -> AnyElement {
-    let (room, twelve_hour) = {
-        let s = store.read(cx);
-        (
-            s.app.state.selected.clone().unwrap_or_default(),
-            s.layout.twelve_hour_clock,
-        )
-    };
+    let room = store
+        .read(cx)
+        .app
+        .state
+        .selected
+        .clone()
+        .unwrap_or_default();
+    card_in(store, &room, &ix.to_string(), event, sending, p, cx)
+}
+
+/// An event's card for the event of `room`, wherever it is shown: `ix`
+/// tells its buttons from those of the other cards on screen.
+pub fn card_in(
+    store: &Entity<HushroomStore>,
+    room: &str,
+    ix: &str,
+    event: &Arc<CalendarEvent>,
+    sending: bool,
+    p: &HushroomPalette,
+    cx: &App,
+) -> AnyElement {
+    let room = room.to_owned();
+    let twelve_hour = store.read(cx).layout.twelve_hour_clock;
     let now = now();
     let mut when = event.when(now, twelve_hour);
     if event.edited {

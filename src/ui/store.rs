@@ -470,8 +470,9 @@ pub struct HushroomStore {
     pub active_settings: SettingsSection,
     pub inbox_open: bool,
     pub inbox_tab: InboxTab,
-    /// The Events panel of the window bar, every group's events, is open.
-    pub events_panel_open: bool,
+    /// The Events page, a calendar of every group's events, while it is
+    /// open.
+    pub events_page: Option<crate::ui::views::events_page::EventsPage>,
     pub pins_open: bool,
     pub add_people_open: bool,
     pub emoji_picker: Option<EmojiTarget>,
@@ -545,7 +546,7 @@ pub struct HushroomStore {
     pub timeline_last_scroll: Option<Instant>,
     timeline_scroll_watch: bool,
     pub inbox_scroll: Entity<SmoothScrollState>,
-    pub events_panel_scroll: Entity<SmoothScrollState>,
+    pub events_page_scroll: Entity<SmoothScrollState>,
     pub settings_nav_scroll: Entity<SmoothScrollState>,
     pub settings_body_scroll: Entity<SmoothScrollState>,
     pub pins_scroll: Entity<SmoothScrollState>,
@@ -922,7 +923,7 @@ impl HushroomStore {
         let sidebar_scroll = observed_scroll(false, cx);
         let right_panel_scroll = observed_scroll(false, cx);
         let inbox_scroll = observed_scroll(false, cx);
-        let events_panel_scroll = observed_scroll(false, cx);
+        let events_page_scroll = observed_scroll(false, cx);
         let settings_nav_scroll = observed_scroll(false, cx);
         let settings_body_scroll = observed_scroll(false, cx);
         let pins_scroll = observed_scroll(false, cx);
@@ -1047,7 +1048,7 @@ impl HushroomStore {
             settings_open: false,
             active_settings: SettingsSection::Account,
             inbox_open: false,
-            events_panel_open: false,
+            events_page: None,
             inbox_tab: InboxTab::Unreads,
             pins_open: false,
             add_people_open: false,
@@ -1106,7 +1107,7 @@ impl HushroomStore {
             timeline_last_scroll: None,
             timeline_scroll_watch: false,
             inbox_scroll,
-            events_panel_scroll,
+            events_page_scroll,
             settings_nav_scroll,
             settings_body_scroll,
             pins_scroll,
@@ -1280,6 +1281,14 @@ impl HushroomStore {
                 | Action::GoToCall
         ) {
             self.pip_dismissed_key = None;
+        }
+        if matches!(
+            &action,
+            Action::SelectRoom(_) | Action::Open(_) | Action::Navigate(_)
+        ) {
+            // Going to a conversation leaves the Events page, also when it
+            // is the conversation the page was opened over.
+            self.events_page = None;
         }
         let is_send = matches!(action, Action::Send);
         let effects = self.app.dispatch(action);
@@ -3307,7 +3316,6 @@ impl HushroomStore {
             self.inbox_tab = self.preferred_inbox_tab();
             self.inbox_scroll
                 .update(cx, |s, _| s.set_scroll_y_synced(0.0));
-            self.events_panel_open = false;
             self.inbox_open = true;
         }
         cx.notify();

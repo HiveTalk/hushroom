@@ -234,8 +234,8 @@ pub struct Editing {
 #[derive(Default)]
 pub struct AppState {
     pub voice: voice::State,
-    /// The events coming up in each group that has any, by room id: those
-    /// neither cancelled nor over when the group's events were last read.
+    /// The events of each group that has any, by room id: those not
+    /// cancelled when the group's events were last read, past ones too.
     pub calendars: std::collections::BTreeMap<String, Vec<crate::calendar_event::Listed>>,
     /// DMs pinned to the top of the DM list on this device, by room id, the
     /// first pinned first.
@@ -2188,8 +2188,8 @@ impl Application {
                 };
                 return vec![Effect::Remind(alert)];
             }
-            // What is coming up in a group, for the list of every group's
-            // events. A group with nothing coming up is not kept.
+            // A group's events, for the calendar of every group's. A group
+            // with none is not kept.
             Event::Calendar { room, events } => {
                 if events.is_empty() {
                     self.state.calendars.remove(&room);

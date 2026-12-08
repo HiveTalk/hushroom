@@ -8,7 +8,7 @@ pub mod chat_markdown;
 pub mod common;
 pub mod composer;
 pub mod dialogs;
-pub mod events_panel;
+pub mod events_page;
 pub mod group_details;
 pub mod header;
 pub mod inbox;
@@ -193,7 +193,13 @@ impl Render for HushroomRootView {
         let body: gpui::AnyElement = if signed_in {
             let left_nav = (!compact_shell).then(|| sidebar::render_left_navigation(&self.store, window, cx));
 
-            let stage_and_inspector = if voice_stage_mode {
+            // The Events page, while it is open, is in the conversation's
+            // place.
+            let stage_and_inspector = if let Some(page) =
+                events_page::render(&self.store, window, cx)
+            {
+                page
+            } else if voice_stage_mode {
                 div()
                     .flex_1()
                     .h_full()
@@ -203,6 +209,7 @@ impl Render for HushroomRootView {
                     .flex()
                     .child(call_stage::render_full_call_stage_view(&self.store, window, cx))
                     .child(right_panels::render_call_chat_drawer(&self.store, window, cx))
+                    .into_any_element()
             } else {
                 div()
                     .flex_1()
@@ -236,6 +243,7 @@ impl Render for HushroomRootView {
                             )
                             .child(right_panels::render_right_panels(&self.store, window, cx)),
                     )
+                    .into_any_element()
             };
 
             div()
@@ -391,9 +399,11 @@ impl Render for HushroomRootView {
                             s.inbox_open = false;
                             cx.notify();
                             true
-                        } else if s.events_panel_open {
-                            s.events_panel_open = false;
-                            cx.notify();
+                        } else if s.events_page_showing()
+                            && s.event_form.is_none()
+                            && s.event_to_cancel.is_none()
+                        {
+                            s.close_events_page(cx);
                             true
                         } else if s.add_people_open {
                             s.add_people_open = false;
@@ -470,7 +480,6 @@ impl Render for HushroomRootView {
             .child(shell)
             .when_some(compact_drawer_portal, |d, portal| d.child(portal))
             .child(inbox::render_inbox_popout(&self.store, window, cx))
-            .child(events_panel::render(&self.store, window, cx))
             .child(dialogs::render_dialogs(&self.store, window, cx))
             .child(dialogs::render_video_popout(&self.store, window, cx))
             .child(activities::render_activities_modal(&self.store, window, cx))

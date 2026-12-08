@@ -58,8 +58,8 @@ pub struct CalendarEvent {
     pub mine: Option<Answer>,
 }
 
-/// An event in the list of what is coming up in every group: the event,
-/// and the row of its group's conversation that shows it.
+/// An event in the calendar of every group's events: the event, and the
+/// row of its group's conversation that shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
     pub event: std::sync::Arc<CalendarEvent>,

@@ -89,8 +89,8 @@ pub fn render_window_bar(
             .filter(|r| r.mention_badge() || (r.direct && r.unread_badge()))
             .count() as u64;
     let inbox_open = s.inbox_open;
-    let events_open = s.events_panel_open;
-    let events_count = crate::ui::views::events_panel::count(
+    let events_open = s.events_page_showing();
+    let events_count = crate::ui::views::events_page::count(
         &s.app.state.calendars,
         &s.app.state.rooms,
         crate::ui::views::calendar::now_seconds(),
@@ -336,7 +336,7 @@ pub fn render_window_bar(
                                 window.prevent_default();
                                 cx.stop_propagation();
                                 store_events.update(cx, |st, cx| {
-                                    st.toggle_events_panel(cx);
+                                    st.toggle_events_page(cx);
                                 });
                             })
                             .child(Icon::new(Lucide::CalendarDays).size(px(14.5)).color(
@@ -350,7 +350,7 @@ pub fn render_window_bar(
                                 el.child(unread_pill(events_count, false, &p))
                             }),
                         "title-events-tip",
-                        "Events: what is coming up in every group",
+                        "Events: the calendar of every group",
                     ))
                 })
                 .when(signed_in, |d| {

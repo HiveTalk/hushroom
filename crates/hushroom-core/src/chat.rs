@@ -2182,7 +2182,7 @@ pub enum Event {
     Notify(Notification),
     /// A calendar event this account means to go to is about to start.
     Remind(Reminder),
-    /// The events coming up in a group, neither cancelled nor over, sent
+    /// A group's events that are not cancelled, past ones too, sent
     /// whenever they may have changed. None when it has none, or is left.
     Calendar {
         room: String,

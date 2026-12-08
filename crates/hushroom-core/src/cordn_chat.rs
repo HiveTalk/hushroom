@@ -961,16 +961,15 @@ impl Cordn {
         });
     }
 
-    /// Tells the application what is coming up in a group whose events
-    /// were read again: those neither cancelled nor over, each with the row
-    /// of the conversation that shows it.
+    /// Tells the application the events of a group whose events were read
+    /// again: those not cancelled, past ones too, each with the row of the
+    /// conversation that shows it.
     fn publish_calendar(
         &self,
         gid: &str,
         cards: &[hushroom_cordn::chat::calendar::EventCard],
         own_pk: &str,
         profiles: &HashMap<String, ProfileRecord>,
-        now: u64,
         events: &UnboundedSender<Event>,
     ) {
         let listed = cards
@@ -979,7 +978,7 @@ impl Cordn {
                 event: Arc::new(calendar::event_view(card, own_pk, profiles)),
                 item: item_id(&card.id),
             })
-            .filter(|listed| !listed.event.cancelled && !listed.event.is_over(now))
+            .filter(|listed| !listed.event.cancelled)
             .collect();
         let _ = events.send(Event::Calendar {
             room: room_id(gid),
@@ -1469,7 +1468,7 @@ impl Cordn {
                     let profiles = self.profile_map();
                     for (gid, cards) in read {
                         self.reminders.set(&gid, &cards, &own_pk, now);
-                        self.publish_calendar(&gid, &cards, &own_pk, &profiles, now, events);
+                        self.publish_calendar(&gid, &cards, &own_pk, &profiles, events);
                     }
                     self.remind(now, events);
                 }
