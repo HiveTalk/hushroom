@@ -224,15 +224,17 @@ impl Cordn {
     {
         let rt = self.runtime.clone();
         let done_tx = self.done_tx.clone();
+        let readings = self.key_package_readings.clone();
         self.tasks.spawn(async move {
             if let Err(e) = work(rt.clone()).await {
                 let _ = done_tx.send(Done::OperationNotice(Some(e)));
             }
+            let reading = readings.begin();
             let answers = match &coordinator {
                 Some(pk) => rt.key_packages(pk).await.ok().into_iter().collect(),
                 None => rt.key_packages_everywhere().await,
             };
-            let _ = done_tx.send(Done::KeyPackages(answers));
+            let _ = done_tx.send(Done::KeyPackages(reading, answers));
         });
     }
 
@@ -245,6 +247,7 @@ impl Cordn {
     ) {
         let rt = self.runtime.clone();
         let done_tx = self.done_tx.clone();
+        let readings = self.key_package_readings.clone();
         let lbl = label.trim().to_owned();
         self.tasks.spawn(async move {
             let lbl_opt = (!lbl.is_empty()).then_some(lbl.as_str());
@@ -261,8 +264,9 @@ impl Cordn {
             {
                 Ok(rec) => {
                     let _ = rt.reconcile_key_packages(&rec.pubkey).await;
+                    let reading = readings.begin();
                     if let Ok(answer) = rt.key_packages(&rec.pubkey).await {
-                        let _ = done_tx.send(Done::KeyPackages(vec![answer]));
+                        let _ = done_tx.send(Done::KeyPackages(reading, vec![answer]));
                     }
                     // Its stream is watched from `ensure_coordinator_watches`,
                     // which the runtime's word that the coordinators changed
@@ -338,6 +342,7 @@ impl Cordn {
     async fn on_reconcile_coordinator(&mut self, pubkey: String) {
         let rt = self.runtime.clone();
         let done_tx = self.done_tx.clone();
+        let readings = self.key_package_readings.clone();
         self.tasks.spawn(async move {
             if let Err(e) = rt.reconcile_key_packages(&pubkey).await {
                 let _ = done_tx.send(Done::OperationNotice(Some(format!(
@@ -346,8 +351,9 @@ impl Cordn {
             } else {
                 let _ = done_tx.send(Done::RefreshSnapshot);
             }
+            let reading = readings.begin();
             if let Ok(answer) = rt.key_packages(&pubkey).await {
-                let _ = done_tx.send(Done::KeyPackages(vec![answer]));
+                let _ = done_tx.send(Done::KeyPackages(reading, vec![answer]));
             }
         });
     }

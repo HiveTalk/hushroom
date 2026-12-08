@@ -318,11 +318,18 @@ impl AccountRuntime {
     /// reported: another device published it, or an installation before
     /// this one, and publishing here would take its invitations away.
     /// [`Self::take_over_last_resort`] does that when the person says so.
+    ///
+    /// Asked twice at once for one coordinator, the second waits for the
+    /// first, so that no more than one package is made.
     pub async fn reconcile_key_packages(
         &self,
         coordinator_pubkey: &str,
     ) -> Result<Reachable, RuntimeError> {
         let pk = coordinator_pubkey.to_ascii_lowercase();
+        // Signing in and adding a coordinator can both ask at once. The
+        // second waits and finds what the first published.
+        let lock = self.key_package_lock(&pk).await;
+        let _held = lock.lock().await;
         let api = self.session(&pk).await?;
         let served = self.own_key_packages_on(&api, &pk).await?;
         let local = {

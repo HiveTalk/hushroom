@@ -178,6 +178,8 @@ impl AccountRuntime {
         coordinator_pubkey: &str,
     ) -> Result<KeyPackageRecord, RuntimeError> {
         let pk = coordinator_pubkey.to_ascii_lowercase();
+        let lock = self.key_package_lock(&pk).await;
+        let _held = lock.lock().await;
         let api = self.session(&pk).await?;
         let local = {
             let store = self.store.locked();
@@ -194,6 +196,8 @@ impl AccountRuntime {
         coordinator_pubkey: &str,
     ) -> Result<KeyPackageRecord, RuntimeError> {
         let pk = coordinator_pubkey.to_ascii_lowercase();
+        let lock = self.key_package_lock(&pk).await;
+        let _held = lock.lock().await;
         let fresh = self.publish_key_package(&pk, true).await?;
         // The reference coordinator keeps one last-resort package for an
         // account and has dropped the old one already. One that keeps both

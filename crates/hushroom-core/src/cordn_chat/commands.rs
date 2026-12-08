@@ -915,6 +915,7 @@ impl Cordn {
     async fn on_retry_sync(&mut self) {
         let rt = self.runtime.clone();
         let done_tx = self.done_tx.clone();
+        let readings = self.key_package_readings.clone();
         self.tasks.spawn(async move {
             let results = rt.reconcile_all_coordinators().await;
             if let Some((coord, Err(e))) = results.into_iter().find(|(_, r)| r.is_err()) {
@@ -922,7 +923,11 @@ impl Cordn {
                     "KeyPackage reconcile failed ({coord}): {e}"
                 ))));
             }
-            let _ = done_tx.send(Done::KeyPackages(rt.key_packages_everywhere().await));
+            let reading = readings.begin();
+            let _ = done_tx.send(Done::KeyPackages(
+                reading,
+                rt.key_packages_everywhere().await,
+            ));
             let _ = rt.poll_inbox().await;
             let _ = rt.catch_up_all_groups().await;
             if rt.md_config().map(|c| c.enabled).unwrap_or(false)

@@ -258,8 +258,19 @@ pub struct ContextVmClient {
     state: Arc<Mutex<SharedState>>,
     capabilities_ro: Arc<RwLock<HashSet<String>>>,
     started_sub: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
+    /// Whether the subscription that answers arrive on is up. It is set
+    /// with `send_replace` and never `send`: nothing listens to this
+    /// channel between two calls, and `send` keeps no value that nobody is
+    /// there to hear. A subscription that came up before the first caller
+    /// began to listen then stayed "not up" for good, and every call after
+    /// it waited out [`SUBSCRIBED_WAIT`]; one that was restarted stayed
+    /// "up" while it was not.
     subscribed_tx: Arc<watch::Sender<bool>>,
 }
+
+/// How long a call waits for the subscription to come up before it goes
+/// ahead without knowing.
+const SUBSCRIBED_WAIT: Duration = Duration::from_secs(3);
 
 impl ContextVmClient {
     pub fn new(
@@ -314,7 +325,7 @@ impl ContextVmClient {
         {
             let mut guard = self.started_sub.lock().await;
             if guard.as_ref().is_none_or(|h| h.is_finished()) {
-                let _ = self.subscribed_tx.send(false);
+                self.subscribed_tx.send_replace(false);
                 let client = self.clone();
                 let handle = tokio::spawn(async move {
                     client.run_inbound_loop().await;
@@ -324,14 +335,14 @@ impl ContextVmClient {
         }
         let mut rx = self.subscribed_tx.subscribe();
         if !*rx.borrow() {
-            let _ = tokio::time::timeout(Duration::from_secs(3), rx.wait_for(|ready| *ready)).await;
+            let _ = tokio::time::timeout(SUBSCRIBED_WAIT, rx.wait_for(|ready| *ready)).await;
         }
     }
 
     async fn run_inbound_loop(self) {
         let mut first = true;
         loop {
-            let _ = self.subscribed_tx.send(false);
+            self.subscribed_tx.send_replace(false);
             let since = now_unix_secs() - 60;
             let mut rx = self
                 .transport
@@ -346,7 +357,7 @@ impl ContextVmClient {
                 match msg {
                     TransportEvent::Event(ev) => self.on_inbound_event(ev).await,
                     TransportEvent::Eose => {
-                        let _ = self.subscribed_tx.send(true);
+                        self.subscribed_tx.send_replace(true);
                     }
                     TransportEvent::Closed(_) => break,
                 }
@@ -1951,5 +1962,40 @@ mod tests {
         }
         assert_eq!(indices, vec![0, 1, 2]);
         assert!(saw_closed && saw_result);
+    }
+
+    /// The subscription can be up before anything asks whether it is: a
+    /// relay that answers at once, and a caller that is slow to get going.
+    /// Nothing listens for the news at that moment, and it has to be kept
+    /// all the same, or every call from then on waits for it in vain.
+    #[tokio::test]
+    async fn a_subscription_that_came_up_unheard_is_still_known_to_be_up() {
+        let relay = Arc::new(InMemoryRelay::new());
+        let coord = FakeCordnServer::start(relay.clone());
+        let client = ContextVmClient::new(
+            coord.keys.public_key_hex(),
+            Arc::new(NostrKeys::generate()),
+            relay.clone(),
+            ContextVmConfig::default(),
+        );
+
+        // The subscription comes up with nobody waiting on it: the relay
+        // says so at once, and this test only steps aside for it.
+        let inbound = tokio::spawn(client.clone().run_inbound_loop());
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert!(*client.subscribed_tx.borrow(), "the news was dropped");
+
+        // A call made now finds it up, and is answered.
+        *client.started_sub.lock().await = Some(inbound);
+        let echoed = client.call("echo", json!({"a": 1}), None).await.unwrap();
+        assert_eq!(echoed, json!({"a": 1}));
+        assert!(*client.subscribed_tx.borrow());
+
+        // One that is being started again is known not to be up, though
+        // nobody is listening when that is said either.
+        client.subscribed_tx.send_replace(false);
+        assert!(!*client.subscribed_tx.borrow());
     }
 }

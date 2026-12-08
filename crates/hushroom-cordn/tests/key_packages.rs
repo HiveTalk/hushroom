@@ -141,6 +141,32 @@ async fn a_coordinator_is_asked_for_this_accounts_key_packages_and_no_others() {
 }
 
 #[tokio::test]
+async fn asked_twice_at_once_a_device_makes_one_last_resort_package() {
+    // Signing in looks at every coordinator while adding one looks at it
+    // too. Each used to find nothing published and make a package, which
+    // left the device holding one the coordinator no longer served.
+    for _ in 0..20 {
+        let mut world = World::new();
+        let alice = world.account("Alice");
+        let (one, other) = tokio::join!(
+            alice.reconcile_key_packages(&world.coordinator_pk),
+            alice.reconcile_key_packages(&world.coordinator_pk),
+        );
+        let (one, other) = (here(one.unwrap()), here(other.unwrap()));
+        assert_eq!(one, other);
+        assert_eq!(world.served(&alice).await, [format!("*{one}")]);
+        let view = alice.key_packages(&world.coordinator_pk).await.unwrap();
+        let held: Vec<&str> = view
+            .packages
+            .iter()
+            .filter(|k| k.last_resort)
+            .map(|k| k.kp_ref.as_str())
+            .collect();
+        assert_eq!(held, [one.as_str()]);
+    }
+}
+
+#[tokio::test]
 async fn a_last_resort_package_from_another_device_is_left_alone_until_this_one_takes_over() {
     let mut world = World::new();
     let alice = world.account("Alice");

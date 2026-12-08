@@ -163,6 +163,10 @@ pub struct AccountRuntime {
     transport_override: TransportOverride,
     sessions: AsyncMutex<HashMap<String, CordnCoordinatorApi>>,
     group_locks: AsyncMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    /// One lock for each coordinator, held while its last-resort key
+    /// package is looked for and published: two looks at once would each
+    /// find none and each make one.
+    key_package_locks: AsyncMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     /// Connections with no signer, for looking up what messages refer to:
     /// a relay reached through `relays` that asks who is there is told.
     lookups: Arc<RelayPool>,
@@ -357,6 +361,7 @@ impl AccountRuntime {
             transport_override,
             sessions: AsyncMutex::new(HashMap::new()),
             group_locks: AsyncMutex::new(HashMap::new()),
+            key_package_locks: AsyncMutex::new(HashMap::new()),
             lookups: Arc::new(RelayPool::with_signer(None)),
             referenced: Arc::new(StdMutex::new(HashMap::new())),
             looking: Arc::new(StdMutex::new(HashSet::new())),
@@ -525,6 +530,16 @@ impl AccountRuntime {
         let mut locks = self.group_locks.lock().await;
         locks
             .entry(gid.to_string())
+            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+            .clone()
+    }
+
+    /// The lock for a coordinator's last-resort key package. `pk` is the
+    /// coordinator's key in lower case.
+    async fn key_package_lock(&self, pk: &str) -> Arc<AsyncMutex<()>> {
+        let mut locks = self.key_package_locks.lock().await;
+        locks
+            .entry(pk.to_string())
             .or_insert_with(|| Arc::new(AsyncMutex::new(())))
             .clone()
     }

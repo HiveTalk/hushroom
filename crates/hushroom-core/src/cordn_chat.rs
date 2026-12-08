@@ -89,6 +89,7 @@ pub use hushroom_cordn::chat::calendar::EventDraft;
 mod commands;
 mod expressions;
 mod reference_cards;
+mod key_package_answers;
 mod reminders;
 mod rooms;
 mod search;
@@ -854,7 +855,9 @@ pub(crate) enum Done {
     },
     RefreshSnapshot,
     /// What coordinators answered about the account's key packages.
-    KeyPackages(Vec<CoordinatorKeyPackages>),
+    /// What coordinators hold of the account's key packages, with the
+    /// number of the reading that found it: see `key_package_answers`.
+    KeyPackages(u64, Vec<CoordinatorKeyPackages>),
     /// Linked devices were just enabled: the URI to pair the next one with.
     PairingReady(SecretString),
     OperationNotice(Option<String>),
@@ -877,8 +880,10 @@ pub(crate) struct Cordn {
     avatar_inflight: HashSet<String>,
     profile_inflight: HashSet<String>,
     watched_coordinators: HashSet<String>,
-    /// The account's key packages by coordinator, as last asked.
-    key_packages: HashMap<String, CoordinatorKeyPackages>,
+    /// The account's key packages by coordinator, as last asked, and the
+    /// count that puts the askings in order.
+    key_packages: key_package_answers::Answers,
+    key_package_readings: key_package_answers::Readings,
     emoji_packs: Vec<EmojiPack>,
     user_gifs: Vec<UserGif>,
     custom_emoji_pictures: HashMap<String, Arc<Picture>>,
@@ -1068,7 +1073,8 @@ impl Cordn {
             avatar_inflight: HashSet::new(),
             profile_inflight: HashSet::new(),
             watched_coordinators: HashSet::new(),
-            key_packages: HashMap::new(),
+            key_packages: key_package_answers::Answers::default(),
+            key_package_readings: key_package_answers::Readings::default(),
             emoji_packs: vec![BuiltInPack::pack()],
             user_gifs: Vec::new(),
             custom_emoji_pictures,
@@ -1138,9 +1144,14 @@ impl Cordn {
         // Kick off initial background sync + periodic inbox & group catch-up.
         let rt = this.runtime.clone();
         let done_sync = this.done_tx.clone();
+        let readings = this.key_package_readings.clone();
         this.tasks.spawn(async move {
             let _ = rt.reconcile_all_coordinators().await;
-            let _ = done_sync.send(Done::KeyPackages(rt.key_packages_everywhere().await));
+            let reading = readings.begin();
+            let _ = done_sync.send(Done::KeyPackages(
+                reading,
+                rt.key_packages_everywhere().await,
+            ));
             let _ = rt.poll_inbox().await;
             let _ = rt.catch_up_all_groups().await;
             if rt.md_config().map(|c| c.enabled).unwrap_or(false) {
@@ -1472,9 +1483,9 @@ impl Cordn {
                     }
                     self.remind(now, events);
                 }
-                Done::KeyPackages(answers) => {
+                Done::KeyPackages(reading, answers) => {
                     for answer in answers {
-                        self.key_packages.insert(answer.coordinator.clone(), answer);
+                        self.key_packages.keep(reading, answer);
                     }
                     self.publish_snapshot(events);
                 }
