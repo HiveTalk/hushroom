@@ -1639,6 +1639,18 @@ fn a_calendar_event_is_posted_answered_changed_and_cancelled_from_its_card() {
         let first = events.next()?;
         events.next().is_none().then_some(first)
     }
+    /// Whether the group has the event as the conversation shows it. Until
+    /// then its row is one being sent, which nothing can be done with: the
+    /// card's buttons are off, and an answer would be refused.
+    fn sent(app: &Application) -> bool {
+        event(app).is_some()
+            && app
+                .state
+                .messages
+                .iter()
+                .filter(|m| m.event.is_some())
+                .all(|m| m.delivery == chat::Delivery::Sent)
+    }
 
     // The form's event is posted, and the conversation shows it as a card
     // on a row that can be answered but not edited or deleted as a message.
@@ -1665,7 +1677,7 @@ fn a_calendar_event_is_posted_answered_changed_and_cancelled_from_its_card() {
         &mut alice,
         &backend,
         &mut events,
-        |a| event(a).is_some(),
+        sent,
         "the event is in the conversation",
     );
     let posted = event(&alice).unwrap().clone();
@@ -1733,7 +1745,7 @@ fn a_calendar_event_is_posted_answered_changed_and_cancelled_from_its_card() {
         &mut alice,
         &backend,
         &mut events,
-        |a| event(a).is_some_and(|e| e.edited),
+        |a| sent(a) && event(a).is_some_and(|e| e.edited),
         "the change is on the card",
     );
     let changed = event(&alice).unwrap();
