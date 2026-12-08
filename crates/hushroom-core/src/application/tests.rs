@@ -115,6 +115,49 @@ fn send_command(effects: Vec<Effect>) -> Command {
 }
 
 #[test]
+fn a_reminder_is_titled_with_its_group_and_comes_whatever_the_group_is_set_to() {
+    let mut app = connected();
+    let remind = |app: &mut Application, room: &str| {
+        app.apply(Event::Remind(chat::Reminder {
+            room: room.into(),
+            body: "📅 Meetup starts in 10 minutes".into(),
+        }))
+    };
+    let shown = |effects: Vec<Effect>| match effects.as_slice() {
+        [Effect::Notify(alert), Effect::Sound(Sound::Message)] => {
+            assert!(alert.reminder && !alert.call && !alert.mention);
+            assert_eq!(alert.body, "📅 Meetup starts in 10 minutes");
+            (alert.room.clone(), alert.title.clone())
+        }
+        _ => panic!("expected one notification and the message sound"),
+    };
+    assert_eq!(
+        shown(remind(&mut app, "games")),
+        ("games".into(), "games".into())
+    );
+
+    // A muted group still reminds, and so does one open on screen: the
+    // reminder is for an event the person said they would go to, and no
+    // message that they are already reading.
+    let at = app
+        .state
+        .rooms
+        .iter()
+        .position(|room| room.id == "games")
+        .unwrap();
+    let mut room = (*app.state.rooms[at]).clone();
+    room.muted = true;
+    app.state.rooms[at] = Arc::new(room);
+    shown(remind(&mut app, "games"));
+    app.dispatch(Action::WindowFocused(true));
+    app.dispatch(Action::SelectRoom("games".into()));
+    shown(remind(&mut app, "games"));
+
+    // One for a group that is not listed, as after leaving it, is dropped.
+    assert!(remind(&mut app, "unknown").is_empty());
+}
+
+#[test]
 fn notifications_name_the_place_and_open_it() {
     let mut app = connected();
     let notify = |app: &mut Application, room: &str| {

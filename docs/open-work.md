@@ -644,15 +644,38 @@ clients" above, and is not repeated here.
     (`DatePicker`), and a time from two lists, the hour and the minute in
     steps of five: the kit's `TimePicker` steps a minute at a time. A new
     event starts at the next full hour and lasts one; moving the start
-    moves the end with it.
+    moves the end with it. The first build gave the minute list a box too
+    narrow for two digits, which the kit then shows as `…` whatever is
+    chosen, so that a chosen minute looked as if it had not been taken; the
+    three boxes are now the kit's small size and as wide as what they name
+    (`HOUR_LIST_WIDTH`, `MINUTE_LIST_WIDTH`). That cause was worked out
+    from the kit's sizes and not seen on screen.
   - The members pane has an Events tab between Members and Details: what
     is coming up in the open group, by day, with its own "New Event".
     Choosing an event goes to its card.
+  - A reminder comes ten minutes before a timed event starts, as a desktop
+    notification titled with the group and a sound, for an event this
+    account answered Going or Maybe to, or posted and did not answer Can't
+    go (`cordn_chat/reminders.rs` in `hushroom-core`). It is this device's
+    alone: nothing is sent, and the web client has no reminders. It comes
+    whether or not the group is muted or open on screen, and not when
+    notifications are switched off; with message text hidden it says only
+    that an event is about to start. Hushroom looks every half minute, so
+    an event answered or posted inside its last ten minutes is reminded of
+    within that. Each group's events are read once at sign-in and again
+    when an event, an answer or a deletion arrives in it.
 
   Answers and cancellations no longer raise a group's unread count; an
   event and each change to it do. What it does not do:
   - **A month grid.** The Events tab is a list by day. The spec asks for
     neither.
+  - **Reminders only while Hushroom runs**, and with nothing to set: not
+    how long before, not which events, and none for an all-day event,
+    which has no moment to come before. What was reminded of is not kept,
+    so closing and opening Hushroom inside an event's last ten minutes
+    reminds of it a second time; an event whose start is moved is reminded
+    of again on purpose. A reminder is not shown inside the window, only
+    by the desktop.
   - **An all-day event's last day is chosen as the last day**, not as the
     day after it, which is what goes over the wire.
   - **An event cannot change between all-day and timed** once posted: the

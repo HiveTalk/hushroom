@@ -1772,3 +1772,150 @@ fn a_calendar_event_is_posted_answered_changed_and_cancelled_from_its_card() {
     );
     assert_eq!(event(&alice).unwrap().title, "Meetup, moved");
 }
+
+#[test]
+fn an_event_about_to_start_reminds_the_one_who_posted_it_once() {
+    use hushroom_cordn::chat::calendar::DraftTiming;
+
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let relay = Arc::new(InMemoryRelay::new());
+    let server = runtime.block_on(async { FakeCordnServer::start(relay.clone()) });
+    let coord_pk = server.keys.public_key_hex().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let (mut alice, backend, mut events) = start_with_app(
+        runtime.clone(),
+        dir.path(),
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Alice".into(),
+        }),
+        relay.clone(),
+    );
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::AddCoordinator {
+            pubkey: coord_pk.clone(),
+            label: "Fake Coordinator".into(),
+            relays: vec!["wss://relay.local".into()],
+            is_default: true,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| a.state.cordn.as_ref().is_some_and(|s| s.coordinators.len() == 1),
+        "the coordinator is added",
+    );
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::CreateGroup {
+            name: "Builders".into(),
+            description: String::new(),
+            coordinator: Some(coord_pk.clone()),
+            voice: false,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| a.state.rooms.iter().any(|r| r.name == "Builders"),
+        "the group is created",
+    );
+    let room = alice
+        .state
+        .rooms
+        .iter()
+        .find(|r| r.name == "Builders")
+        .unwrap()
+        .id
+        .clone();
+
+    /// Applies what the backend says for `how_long`, or until a reminder
+    /// comes when `until_one`, and gives the reminders back.
+    fn reminders(
+        app: &mut Application,
+        backend: &Backend,
+        events: &mut UnboundedReceiver<Event>,
+        how_long: Duration,
+        until_one: bool,
+    ) -> Vec<chat::Alert> {
+        let deadline = Instant::now() + how_long;
+        let mut seen = Vec::new();
+        while Instant::now() < deadline && !(until_one && !seen.is_empty()) {
+            while let Ok(event) = events.try_recv() {
+                for effect in app.apply(event) {
+                    match effect {
+                        Effect::Backend(command) => {
+                            let _ = backend.send(command);
+                        }
+                        Effect::Notify(alert) if alert.reminder => seen.push(alert),
+                        _ => {}
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        seen
+    }
+    let post = |app: &mut Application, title: &str, starts_in: i64| {
+        let start = (crate::clock::now_ms() / 1000) as i64 + starts_in;
+        dispatch_to_backend(
+            app,
+            &backend,
+            Action::Cordn(CordnCommand::PostEvent {
+                room: room.clone(),
+                draft: chat::EventDraft {
+                    title: title.into(),
+                    description: String::new(),
+                    location: String::new(),
+                    link: String::new(),
+                    image: String::new(),
+                    timing: DraftTiming::Timed {
+                        start,
+                        end: None,
+                        zone: String::new(),
+                    },
+                },
+            }),
+        );
+    };
+
+    // An event twenty minutes off is not reminded of yet. The group is not
+    // open on screen: a reminder does not wait for that.
+    post(&mut alice, "Later", 1_200);
+    let early = reminders(
+        &mut alice,
+        &backend,
+        &mut events,
+        Duration::from_millis(2_500),
+        false,
+    );
+    assert!(early.is_empty(), "{early:?}");
+
+    // One five minutes off is, as soon as the group has it, and once.
+    post(&mut alice, "Standup", 300);
+    let first = reminders(
+        &mut alice,
+        &backend,
+        &mut events,
+        Duration::from_secs(15),
+        true,
+    );
+    let [alert] = first.as_slice() else {
+        panic!("expected one reminder, got {first:?}");
+    };
+    assert_eq!(alert.room, room);
+    assert_eq!(alert.title, "Builders");
+    assert_eq!(alert.body, "📅 Standup starts in 5 minutes");
+    let again = reminders(
+        &mut alice,
+        &backend,
+        &mut events,
+        Duration::from_millis(2_500),
+        false,
+    );
+    assert!(again.is_empty(), "{again:?}");
+}

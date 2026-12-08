@@ -18,6 +18,7 @@ own=(
   src/ui/views/settings/key_packages.rs
   crates/hushroom-core/src/calendar_event.rs
   crates/hushroom-core/src/cordn_chat/calendar.rs
+  crates/hushroom-core/src/cordn_chat/reminders.rs
   crates/hushroom-core/src/cordn_chat/reference_cards.rs
   crates/hushroom-core/src/cordn_chat/search.rs
   crates/hushroom-core/src/cordn_chat/snippets.rs

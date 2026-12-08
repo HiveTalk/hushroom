@@ -2180,6 +2180,8 @@ pub enum Event {
     },
     /// A new message to notify the person of.
     Notify(Notification),
+    /// A calendar event this account means to go to is about to start.
+    Remind(Reminder),
     /// People to start a DM with, as [`Command::FindPeople`] found them.
     People {
         query: String,
@@ -2781,6 +2783,20 @@ pub struct Notification {
     pub mention: bool,
 }
 
+/// A calendar event that is about to start, to remind the person of: the
+/// group it is in, and what to say of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reminder {
+    pub room: String,
+    pub body: String,
+}
+
+impl Reminder {
+    /// What a reminder says when notifications are set not to show what a
+    /// message says: an event's title is no less private than a message.
+    pub const WITHOUT_ITS_TITLE: &str = "An event is about to start";
+}
+
 /// A notification ready to show: its conversation, a title naming who wrote where, the
 /// message, and the author's picture when Hushroom has it.
 #[derive(Clone, Debug)]
@@ -2793,6 +2809,8 @@ pub struct Alert {
     pub call: bool,
     /// A message mentioning this account.
     pub mention: bool,
+    /// A calendar event about to start, rather than a message.
+    pub reminder: bool,
 }
 
 /// What woke the actor. Each network's own events are handled by its module.

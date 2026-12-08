@@ -78,6 +78,8 @@ impl Notifier {
 fn body(alert: &Alert, style: Style) -> String {
     if style.text || alert.call {
         alert.body.clone()
+    } else if alert.reminder {
+        hushroom_core::chat::Reminder::WITHOUT_ITS_TITLE.into()
     } else {
         "New message".into()
     }
@@ -426,6 +428,29 @@ mod windows {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reminder_keeps_its_events_title_to_itself_when_messages_keep_their_text() {
+        let alert = |reminder| hushroom_core::chat::Alert {
+            room: "room".into(),
+            title: "Builders".into(),
+            body: "📅 Meetup starts in 10 minutes".into(),
+            picture: None,
+            call: false,
+            mention: false,
+            reminder,
+        };
+        let style = |text| super::Style { text };
+        assert_eq!(
+            super::body(&alert(true), style(true)),
+            "📅 Meetup starts in 10 minutes"
+        );
+        assert_eq!(
+            super::body(&alert(true), style(false)),
+            "An event is about to start"
+        );
+        assert_eq!(super::body(&alert(false), style(false)), "New message");
+    }
+
     #[test]
     fn the_icon_has_a_png_picture() {
         let png = super::icon_png().unwrap();

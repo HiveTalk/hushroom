@@ -89,6 +89,7 @@ pub use hushroom_cordn::chat::calendar::EventDraft;
 mod commands;
 mod expressions;
 mod reference_cards;
+mod reminders;
 mod rooms;
 mod search;
 mod snapshot;
@@ -790,6 +791,11 @@ pub(crate) enum Wake {
 }
 
 pub(crate) enum Done {
+    /// It is time to look at the calendar events coming up.
+    Reminders,
+    /// Groups' events, read again for the reminders: each group with all
+    /// of its events, or none for a group this account is no longer in.
+    Calendars(Vec<(String, Vec<hushroom_cordn::chat::calendar::EventCard>)>),
     PreviewReady {
         room: String,
         cache_key: String,
@@ -889,9 +895,61 @@ pub(crate) struct Cordn {
     /// The number of the latest search of every conversation. A pass that
     /// finds another number here was overtaken, and stops.
     search_pass: Arc<std::sync::atomic::AtomicU64>,
+    /// The calendar events coming up, to remind of before they start.
+    reminders: reminders::Reminders,
+}
+
+/// Whether a message of this kind can change what a group's events are or
+/// how this account answered them: an event, an answer, or a deletion,
+/// which is how an event is cancelled.
+fn reminders_read(kind: i32) -> bool {
+    hushroom_cordn::chat::calendar::is_event_kind(kind)
+        || kind == kinds::KIND_CALENDAR_RSVP
+        || kind == kinds::KIND_DELETION
 }
 
 impl Cordn {
+    /// Reminds of the events about to start. Groups whose events may have
+    /// changed are read again first, away from this thread, since that
+    /// reads all of a group's messages; the reminders follow when that is
+    /// done.
+    fn look_at_reminders(&mut self, events: &UnboundedSender<Event>) {
+        let stale = self.reminders.take_stale();
+        if stale.is_empty() {
+            self.remind(crate::clock::now_ms() / 1000, events);
+            return;
+        }
+        let rt = self.runtime.clone();
+        let done = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            let read = stale
+                .into_iter()
+                .map(|gid| {
+                    let active = matches!(
+                        rt.store_group(&gid),
+                        Ok(Some(group)) if group.status == "active"
+                    );
+                    let cards = if active {
+                        rt.calendar(&gid).unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    (gid, cards)
+                })
+                .collect();
+            let _ = done.send(Done::Calendars(read));
+        });
+    }
+
+    fn remind(&mut self, now: u64, events: &UnboundedSender<Event>) {
+        for (gid, event) in self.reminders.due(now) {
+            let _ = events.send(Event::Remind(crate::chat::Reminder {
+                room: room_id(&gid),
+                body: reminders::line(&event.title, event.start, now),
+            }));
+        }
+    }
+
     /// Drops messages from those shown as sending: they arrived, or failed.
     fn forget_sending(&mut self, gid: &str, event_ids: &[String]) {
         if let Some(waiting) = self.sending.get_mut(gid) {
@@ -975,6 +1033,7 @@ impl Cordn {
             video: None,
             video_sound: (1.0, false),
             search_pass: Arc::default(),
+            reminders: reminders::Reminders::default(),
         };
 
         this.harvest_stored_expressions();
@@ -1007,6 +1066,24 @@ impl Cordn {
                 tokio::time::sleep(std::time::Duration::from_millis(200)).await;
                 relay_changes.borrow_and_update();
                 if done_relays.send(Done::RefreshSnapshot).is_err() {
+                    break;
+                }
+            }
+        });
+
+        // Reminders of calendar events: every group's events are read once
+        // now, and from then on a group's when they may have changed.
+        if let Ok(groups) = this.runtime.store_snapshot_groups() {
+            for group in groups {
+                this.reminders.touch(&group.gid);
+            }
+        }
+        let done_reminders = this.done_tx.clone();
+        this.tasks.spawn(async move {
+            let mut interval = tokio::time::interval(reminders::CHECK_EVERY);
+            loop {
+                interval.tick().await;
+                if done_reminders.send(Done::Reminders).is_err() {
                     break;
                 }
             }
@@ -1062,6 +1139,8 @@ impl Cordn {
         match wake {
             Wake::Runtime(Ok(ev)) => match ev {
                 RuntimeEvent::GroupUpdated { gid } => {
+                    // Joined or left: its events start or stop counting.
+                    self.reminders.touch(&gid);
                     self.ensure_coordinator_watches();
                     self.fetch_missing_group_profiles();
                     self.publish_lists(events);
@@ -1089,6 +1168,9 @@ impl Cordn {
                     let arrived: Vec<String> =
                         messages.iter().map(|m| m.event_id.clone()).collect();
                     self.forget_sending(&gid, &arrived);
+                    if messages.iter().any(|m| reminders_read(m.kind)) {
+                        self.reminders.touch(&gid);
+                    }
                     self.publish_lists(events);
                     let rid = room_id(&gid);
                     let chess_msgs: Vec<_> = messages
@@ -1331,6 +1413,15 @@ impl Cordn {
                 Done::RefreshSnapshot => {
                     self.publish_lists(events);
                     self.publish_snapshot(events);
+                }
+                Done::Reminders => self.look_at_reminders(events),
+                Done::Calendars(read) => {
+                    let now = crate::clock::now_ms() / 1000;
+                    let own_pk = self.runtime.pubkey_hex();
+                    for (gid, cards) in read {
+                        self.reminders.set(&gid, &cards, &own_pk, now);
+                    }
+                    self.remind(now, events);
                 }
                 Done::KeyPackages(answers) => {
                     for answer in answers {

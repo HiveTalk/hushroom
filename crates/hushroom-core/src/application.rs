@@ -2069,6 +2069,7 @@ impl Application {
             picture,
             call: false,
             mention,
+            reminder: false,
         }
     }
 
@@ -2160,6 +2161,27 @@ impl Application {
                 return vec![
                     Effect::Notify(self.alert(notification)),
                     Effect::Sound(sound),
+                ];
+            }
+            // A reminder is the person's own, set by their answer to the
+            // event: it comes whether or not the group is muted or open on
+            // screen. One for a group that is no longer listed is dropped.
+            Event::Remind(chat::Reminder { room, body }) => {
+                let Some(place) = self.state.rooms.iter().find(|known| known.id == room) else {
+                    return vec![];
+                };
+                let alert = chat::Alert {
+                    title: place.name.clone(),
+                    room,
+                    body,
+                    picture: None,
+                    call: false,
+                    mention: false,
+                    reminder: true,
+                };
+                return vec![
+                    Effect::Notify(alert),
+                    Effect::Sound(crate::sounds::Sound::Message),
                 ];
             }
             Event::Timeline { room, messages } => {
