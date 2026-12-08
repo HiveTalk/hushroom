@@ -1414,6 +1414,101 @@ fn secrets_stay_out_of_the_snapshot_and_go_when_hidden_or_signed_out() {
     assert!(app.state.revealed_pairing_uri.is_none());
 }
 
+/// A data folder as 0.0.7 and earlier left it, with an account in it, and
+/// that account's public key.
+fn data_folder_of_an_earlier_release() -> (tempfile::TempDir, String) {
+    use hushroom_cordn::nostr::NostrKeys;
+    use hushroom_cordn::store::CordnStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let keys = NostrKeys::generate();
+    let made = cordn_chat::data_dir(root);
+    let store = CordnStore::open(&made).unwrap();
+    store.set_account(&keys, 1_760_000_000).unwrap();
+    drop(store);
+    std::fs::rename(made.join("hushroom.sqlite3"), made.join("staircase.sqlite3")).unwrap();
+    std::fs::rename(&made, root.join("staircase")).unwrap();
+    (dir, keys.public_key_hex().to_owned())
+}
+
+fn saved_public_key(root: &std::path::Path) -> String {
+    hushroom_cordn::store::CordnStore::open(&cordn_chat::data_dir(root))
+        .unwrap()
+        .load_account()
+        .unwrap()
+        .expect("an account is saved")
+        .public_key_hex()
+        .to_owned()
+}
+
+#[test]
+fn an_account_from_an_earlier_release_is_read_where_it_is() {
+    let (dir, public_key) = data_folder_of_an_earlier_release();
+    let root = dir.path();
+
+    // A start that may not rename, as a second Hushroom on the folder.
+    assert_eq!(cordn_chat::data_dir(root), root.join("staircase"));
+    assert!(cordn_chat::can_restore(root));
+    assert_eq!(saved_public_key(root), public_key);
+    assert!(!root.join("account").exists());
+    assert!(!root.join("staircase").join("hushroom.sqlite3").exists());
+}
+
+#[test]
+fn an_account_from_an_earlier_release_is_given_its_names_and_is_the_same_account() {
+    let (dir, public_key) = data_folder_of_an_earlier_release();
+    let root = dir.path();
+
+    let renamed = cordn_chat::adopt_names(root);
+    assert_eq!(renamed, ["the account's folder", "the account's database"]);
+    assert!(!root.join("staircase").exists());
+    assert_eq!(cordn_chat::data_dir(root), root.join("account"));
+    assert!(root.join("account").join("hushroom.sqlite3").is_file());
+    assert!(root.join("account").join("master.key").is_file());
+    assert!(cordn_chat::can_restore(root));
+    assert_eq!(cordn_chat::locked_reason(root), None);
+    assert_eq!(saved_public_key(root), public_key);
+
+    // The next start, and a folder that never held an account, rename nothing.
+    assert!(cordn_chat::adopt_names(root).is_empty());
+    let new = tempfile::tempdir().unwrap();
+    assert!(cordn_chat::adopt_names(new.path()).is_empty());
+    assert!(!cordn_chat::can_restore(new.path()));
+}
+
+#[test]
+fn a_start_cut_short_between_the_two_renames_is_finished_by_the_next() {
+    let (dir, public_key) = data_folder_of_an_earlier_release();
+    let root = dir.path();
+    // The folder was renamed and the database in it was not.
+    std::fs::rename(root.join("staircase"), root.join("account")).unwrap();
+
+    assert!(cordn_chat::can_restore(root));
+    assert_eq!(cordn_chat::adopt_names(root), ["the account's database"]);
+    assert!(root.join("account").join("hushroom.sqlite3").is_file());
+    assert_eq!(saved_public_key(root), public_key);
+}
+
+#[test]
+fn a_folder_an_earlier_build_made_afterwards_does_not_take_the_accounts_place() {
+    let (dir, public_key) = data_folder_of_an_earlier_release();
+    let root = dir.path();
+    cordn_chat::adopt_names(root);
+    // An earlier build, started after the rename, finds no account and
+    // makes a folder under the name it knows.
+    std::fs::create_dir(root.join("staircase")).unwrap();
+    std::fs::write(root.join("staircase").join("staircase.sqlite3"), b"another").unwrap();
+
+    assert!(cordn_chat::adopt_names(root).is_empty());
+    assert_eq!(cordn_chat::data_dir(root), root.join("account"));
+    assert_eq!(saved_public_key(root), public_key);
+    assert_eq!(
+        std::fs::read(root.join("staircase").join("staircase.sqlite3")).unwrap(),
+        b"another"
+    );
+}
+
 #[test]
 fn a_saved_account_its_key_does_not_open_can_be_set_aside_and_nothing_is_lost() {
     use hushroom_cordn::nostr::NostrKeys;
@@ -1439,7 +1534,7 @@ fn a_saved_account_its_key_does_not_open_can_be_set_aside_and_nothing_is_lost() 
 
     let aside = cordn_chat::set_aside(root).unwrap();
     assert_eq!(aside.parent(), Some(root));
-    assert!(aside.join("staircase.sqlite3").is_file());
+    assert!(aside.join("hushroom.sqlite3").is_file());
     assert!(aside.join("master.key").is_file());
     // The data folder is still one that has been used, and holds no account.
     assert!(data.is_dir());

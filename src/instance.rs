@@ -102,6 +102,13 @@ fn claim_with(root: &Path, alone: bool, background: bool, launch: Launch) -> Sta
 }
 
 impl Instance {
+    /// Whether this start holds the lock on its folder, so that no other
+    /// Hushroom has anything in it open. One started beside another, with
+    /// more than one window allowed, does not.
+    pub fn holds_folder(&self) -> bool {
+        self._lock.is_some()
+    }
+
     /// Calls `opened` on a thread of its own for each later start that asks
     /// for the window, with the activation token the desktop gave that start.
     pub fn listen(&mut self, opened: impl Fn(Launch) + Send + 'static) {

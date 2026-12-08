@@ -1,11 +1,11 @@
-//! Encrypted SQLite local store under `<data_dir>/staircase/`.
+//! Encrypted SQLite local store, kept in the account's folder.
 
 use crate::chat::folders::FolderDoc;
 use crate::chat::kinds::KIND_SYSTEM;
 use crate::chat::read_marks::{self, ReadMarkRow, ReadMarksDoc};
 use crate::codec::backup::{
-    BACKUP_MAGIC, BackupAccount, BackupCoordinator, BackupDocument, BackupGroup, BackupManifest,
-    BackupMessage, SCHEMA_VERSION, StaircaseExtension, StaircaseGroupExtension,
+    BACKUP_MAGIC, BackupAccount, BackupCoordinator, BackupDocument, BackupExtension, BackupGroup,
+    BackupGroupExtension, BackupManifest, BackupMessage, SCHEMA_VERSION,
 };
 use crate::instance;
 use crate::mls::codecs::{CordnGroup, GroupMetadata, decode_state_envelope, encode_state_envelope};
@@ -248,7 +248,7 @@ pub struct CordnStore {
 /// The saved account's sealed secret, when the database in `dir` holds one.
 /// A folder without a database is left without one.
 fn saved_account(dir: &Path) -> Option<Vec<u8>> {
-    let db_path = dir.join(crate::device_key::DATABASE);
+    let db_path = crate::device_key::database_path(dir);
     if !db_path.is_file() {
         return None;
     }
@@ -295,7 +295,40 @@ fn naming_folder(reason: String, dir: &Path) -> String {
     format!("{reason} The folder is {}", dir.display())
 }
 
-/// Returns `true` when `<dir>` contains an initialized, restorable Staircase account.
+/// Gives a database kept under its name of 0.0.7 and earlier the present
+/// one, and says whether it did. Only for a folder nothing else has open:
+/// the caller holds the lock on the data folder.
+///
+/// It is one rename, so a start cut short leaves the database whole under
+/// one name or the other, and the store opens it under either. A database that was not closed has its last
+/// writes in two files named after it; those are folded in first, and where
+/// that cannot be done it is left under its earlier name for another start.
+pub fn adopt_database_name(dir: &Path) -> Result<bool, StoreError> {
+    use crate::device_key::{DATABASE, DATABASE_BEFORE};
+    let before = dir.join(DATABASE_BEFORE);
+    let now = dir.join(DATABASE);
+    if now.exists() || !before.is_file() {
+        return Ok(false);
+    }
+    let beside = |ending: &str| dir.join(format!("{DATABASE_BEFORE}{ending}"));
+    let (wal, shm) = (beside("-wal"), beside("-shm"));
+    if wal.exists() || shm.exists() {
+        let conn = Connection::open(&before)?;
+        let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        drop(conn);
+        let pending = fs::metadata(&wal).map(|file| file.len()).unwrap_or(0);
+        if busy != 0 || pending != 0 {
+            return Ok(false);
+        }
+        // Empty by now, and nothing has the database open to want them.
+        let _ = fs::remove_file(&wal);
+        let _ = fs::remove_file(&shm);
+    }
+    fs::rename(&before, &now)?;
+    Ok(true)
+}
+
+/// Returns `true` when `<dir>` contains an initialized, restorable account.
 pub fn can_restore(dir: &Path) -> bool {
     if !dir.join("master.key").is_file() {
         return false;
@@ -327,7 +360,7 @@ impl CordnStore {
                     other => other,
                 })?;
 
-        let conn = Connection::open(root.join(crate::device_key::DATABASE))?;
+        let conn = Connection::open(crate::device_key::database_path(&root))?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
@@ -1865,7 +1898,7 @@ impl CordnStore {
                 (cfg.user_pubkey.clone(), "nip46".to_string(), sig)
             }
         };
-        let account_id = format!("staircase-{}", &owner_pk[..12.min(owner_pk.len())]);
+        let account_id = format!("hushroom-{}", &owner_pk[..12.min(owner_pk.len())]);
         let mut acct_raw = Map::new();
         acct_raw.insert("id".into(), Value::String(account_id.clone()));
         acct_raw.insert("type".into(), Value::String(acct_kind.clone()));
@@ -1895,7 +1928,7 @@ impl CordnStore {
             let state_envelope = encode_state_envelope(&ts_bytes, &extras);
             sc_groups.insert(
                 g.gid.clone(),
-                StaircaseGroupExtension {
+                BackupGroupExtension {
                     extras: B64.encode(&state_envelope),
                     extra: Map::new(),
                 },
@@ -1986,7 +2019,7 @@ impl CordnStore {
             active_account_id: Some(account_id),
             coordinators,
             groups,
-            staircase: Some(StaircaseExtension {
+            extension: Some(BackupExtension {
                 format_version: 1,
                 multi_device: md_backup,
                 groups: sc_groups,
@@ -2107,7 +2140,7 @@ impl CordnStore {
                 .decode(&g.state_base64)
                 .map_err(|e| StoreError::Invalid(format!("Invalid group stateBase64: {e}")))?;
             let extras = doc
-                .staircase
+                .extension
                 .as_ref()
                 .and_then(|s| s.groups.get(&g.id))
                 .and_then(|eg| B64.decode(&eg.extras).ok())
@@ -2238,7 +2271,7 @@ impl CordnStore {
         let pairing_set_here =
             matches!(into, TakenInto::AccountInUse) && self.get_kv("md.config")?.is_some();
         if let Some(md) = doc
-            .staircase
+            .extension
             .as_ref()
             .and_then(|s| s.multi_device.as_ref())
             .filter(|_| !pairing_set_here)
@@ -2443,6 +2476,127 @@ mod tests {
         // clearing the active override falls back to the first configured server
         store.set_call_service_active("").unwrap();
         assert_eq!(store.call_service_active().unwrap(), list[0]);
+    }
+
+    /// A folder as 0.0.7 left it: the same store, its database under the
+    /// earlier name.
+    fn folder_of_an_earlier_release(servers: &[String]) -> tempfile::TempDir {
+        use crate::device_key::{DATABASE, DATABASE_BEFORE};
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        store.set_call_servers(servers).unwrap();
+        drop(store);
+        fs::rename(dir.path().join(DATABASE), dir.path().join(DATABASE_BEFORE)).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_database_under_its_earlier_name_is_opened_where_it_is() {
+        use crate::device_key::{DATABASE, DATABASE_BEFORE};
+        let servers = vec!["https://calls.example.com".to_owned()];
+        let dir = folder_of_an_earlier_release(&servers);
+
+        let store = CordnStore::open(dir.path()).unwrap();
+        assert_eq!(store.call_servers().unwrap(), servers);
+        drop(store);
+        // Opening it made no second, empty database beside it.
+        assert!(dir.path().join(DATABASE_BEFORE).is_file());
+        assert!(!dir.path().join(DATABASE).exists());
+    }
+
+    #[test]
+    fn a_database_is_given_its_name_once_and_keeps_what_it_held() {
+        use crate::device_key::{DATABASE, DATABASE_BEFORE};
+        let servers = vec!["https://calls.example.com".to_owned()];
+        let dir = folder_of_an_earlier_release(&servers);
+
+        assert!(adopt_database_name(dir.path()).unwrap());
+        assert!(dir.path().join(DATABASE).is_file());
+        assert!(!dir.path().join(DATABASE_BEFORE).exists());
+        assert_eq!(
+            CordnStore::open(dir.path())
+                .unwrap()
+                .call_servers()
+                .unwrap(),
+            servers
+        );
+        // A second start finds nothing to do, and so does a new folder.
+        assert!(!adopt_database_name(dir.path()).unwrap());
+        assert!(!adopt_database_name(tempfile::tempdir().unwrap().path()).unwrap());
+    }
+
+    #[test]
+    fn a_database_that_was_not_closed_brings_its_last_writes_with_it() {
+        use crate::device_key::{DATABASE, DATABASE_BEFORE};
+        let servers = vec!["https://calls.example.com".to_owned()];
+        // The store is still open while its files are copied, as they would
+        // be left by a crash: the last writes are in the file beside it.
+        let live = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(live.path()).unwrap();
+        store.set_call_servers(&servers).unwrap();
+        let left = tempfile::tempdir().unwrap();
+        let mut beside = 0;
+        for ending in ["", "-wal", "-shm"] {
+            let from = live.path().join(format!("{DATABASE}{ending}"));
+            if from.is_file() {
+                let to = left.path().join(format!("{DATABASE_BEFORE}{ending}"));
+                fs::copy(&from, to).unwrap();
+                beside += usize::from(!ending.is_empty());
+            }
+        }
+        fs::copy(
+            live.path().join("master.key"),
+            left.path().join("master.key"),
+        )
+        .unwrap();
+        assert_eq!(beside, 2, "the open store has its writes beside it");
+        assert!(
+            fs::metadata(left.path().join(format!("{DATABASE_BEFORE}-wal")))
+                .unwrap()
+                .len()
+                > 0
+        );
+
+        assert!(adopt_database_name(left.path()).unwrap());
+        let names: Vec<String> = fs::read_dir(left.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("sqlite3"))
+            .collect();
+        assert_eq!(names, [DATABASE]);
+        assert_eq!(
+            CordnStore::open(left.path())
+                .unwrap()
+                .call_servers()
+                .unwrap(),
+            servers
+        );
+        drop(store);
+    }
+
+    #[test]
+    fn a_database_already_under_its_name_is_not_replaced() {
+        use crate::device_key::DATABASE_BEFORE;
+        let dir = tempfile::tempdir().unwrap();
+        let servers = vec!["https://calls.example.com".to_owned()];
+        let store = CordnStore::open(dir.path()).unwrap();
+        store.set_call_servers(&servers).unwrap();
+        drop(store);
+        // Something an earlier build left behind after this one moved on.
+        fs::write(dir.path().join(DATABASE_BEFORE), b"an older copy").unwrap();
+
+        assert!(!adopt_database_name(dir.path()).unwrap());
+        assert_eq!(
+            CordnStore::open(dir.path())
+                .unwrap()
+                .call_servers()
+                .unwrap(),
+            servers
+        );
+        assert_eq!(
+            fs::read(dir.path().join(DATABASE_BEFORE)).unwrap(),
+            b"an older copy"
+        );
     }
 
     #[test]

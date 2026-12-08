@@ -10,8 +10,8 @@ pub mod sealed;
 
 pub use backup::{
     BackupAccount, BackupCodec, BackupCoordinator, BackupDocument, BackupEnvelope, BackupError,
-    BackupGroup, BackupLock, BackupManifest, BackupMessage, MultiDeviceBackup, StaircaseExtension,
-    StaircaseGroupExtension,
+    BackupExtension, BackupGroup, BackupGroupExtension, BackupLock, BackupManifest, BackupMessage,
+    MultiDeviceBackup,
 };
 pub use envelope::{Envelope, EnvelopeError};
 pub use imeta::{EmojiMedia, EmojiReference, Imeta, MediaReference, carries_encrypted_media};

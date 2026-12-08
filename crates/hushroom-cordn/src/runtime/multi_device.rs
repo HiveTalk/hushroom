@@ -172,7 +172,33 @@ impl AccountRuntime {
         Ok(())
     }
 
-    /// Syncs `FolderDoc` categories with Staircase & Umbra Android (`kind: 30078`, `salt: staircase/folders/v1`).
+    /// What a companion document held under the salt its keys were derived
+    /// with up to 0.0.7, for a pairing none of whose devices has written
+    /// under the present one yet. It is read and merged; nothing is written
+    /// under that salt again.
+    async fn doc_under_earlier_salt(
+        &self,
+        dek_hex: &str,
+        salt: &str,
+        kind: u16,
+        relays: &[String],
+    ) -> Option<String> {
+        let keys = TipDocKeys::derive(dek_hex, salt)?;
+        let (found, _) = self
+            .relays
+            .query_replaceable_with_answered(
+                relays,
+                keys.author_pubkey_hex(),
+                kind,
+                &keys.d_tag,
+                std::time::Duration::from_secs(6),
+            )
+            .await
+            .ok()?;
+        keys.open(&found?.content).ok()
+    }
+
+    /// Syncs `FolderDoc` categories with this account's paired devices (`kind: 30078`, `salt: hushroom/folders/v1`).
     pub async fn sync_folders(&self) -> Result<bool, RuntimeError> {
         let mut cfg = self.md_config()?;
         if !cfg.enabled {
@@ -218,8 +244,20 @@ impl AccountRuntime {
             },
             None => None,
         };
+        let earlier_raw = if existing.is_none() {
+            self.doc_under_earlier_salt(
+                &cfg.dek_hex,
+                FOLDER_SALT_BEFORE,
+                FOLDER_EVENT_KIND,
+                &relays,
+            )
+            .await
+        } else {
+            None
+        };
         let remote_doc = remote_raw
             .as_deref()
+            .or(earlier_raw.as_deref())
             .map(FolderDoc::decode)
             .unwrap_or_default();
         let local_doc = self.store_folders()?;
@@ -251,7 +289,7 @@ impl AccountRuntime {
         Ok(changed_locally)
     }
 
-    /// Syncs per-chat `last_read_cursor` with Staircase & paired devices (`kind: 30078`, `salt: staircase/read/v1`).
+    /// Syncs per-chat `last_read_cursor` with this account's paired devices (`kind: 30078`, `salt: hushroom/read/v1`).
     pub async fn sync_read_marks(&self) -> Result<bool, RuntimeError> {
         let mut cfg = self.md_config()?;
         if !cfg.enabled || cfg.dek_hex.is_empty() {
@@ -289,8 +327,15 @@ impl AccountRuntime {
             },
             None => None,
         };
+        let earlier_raw = if existing.is_none() {
+            self.doc_under_earlier_salt(&cfg.dek_hex, READ_SALT_BEFORE, READ_EVENT_KIND, &relays)
+                .await
+        } else {
+            None
+        };
         let remote_doc = remote_raw
             .as_deref()
+            .or(earlier_raw.as_deref())
             .map(read_marks::decode)
             .unwrap_or_default();
 

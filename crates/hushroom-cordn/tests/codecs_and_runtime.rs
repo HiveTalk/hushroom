@@ -128,7 +128,7 @@ fn backup_codec_and_envelope_match_cordn_web() {
     assert_eq!(doc.coordinators.len(), 1);
     assert_eq!(doc.groups.len(), 1);
     assert_eq!(doc.groups[0].messages.len(), 3);
-    assert!(doc.staircase.is_none());
+    assert!(doc.extension.is_none());
 
     // Unknown fields survive decode -> encode pass
     let re_encoded = BackupCodec::encode(&doc).unwrap();

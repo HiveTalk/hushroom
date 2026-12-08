@@ -30,6 +30,13 @@ pub enum BackupError {
     Message(String),
 }
 
+/// The key of a backup file under which Hushroom's own part is written.
+pub const EXTENSION_KEY: &str = "hushroom";
+
+/// That key up to 0.0.7, which is also the one the Staircase app writes.
+/// Read where the present one is absent, and never written.
+pub const EXTENSION_KEY_BEFORE: &str = "staircase";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct BackupDocument {
     pub manifest: BackupManifest,
@@ -37,7 +44,11 @@ pub struct BackupDocument {
     pub active_account_id: Option<String>,
     pub coordinators: Vec<BackupCoordinator>,
     pub groups: Vec<BackupGroup>,
-    pub staircase: Option<StaircaseExtension>,
+    /// What Hushroom keeps beside the reference format: the pairing and
+    /// each group's extras. Written under [`EXTENSION_KEY`], and read from
+    /// there or, in a backup made up to 0.0.7 or by the Staircase app, from
+    /// [`EXTENSION_KEY_BEFORE`].
+    pub extension: Option<BackupExtension>,
     pub extra: Map<String, Value>,
 }
 
@@ -102,10 +113,10 @@ pub struct BackupMessage {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct StaircaseExtension {
+pub struct BackupExtension {
     pub format_version: i64,
     pub multi_device: Option<MultiDeviceBackup>,
-    pub groups: BTreeMap<String, StaircaseGroupExtension>,
+    pub groups: BTreeMap<String, BackupGroupExtension>,
     pub extra: Map<String, Value>,
 }
 
@@ -117,7 +128,7 @@ pub struct MultiDeviceBackup {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct StaircaseGroupExtension {
+pub struct BackupGroupExtension {
     pub extras: String,
     pub extra: Map<String, Value>,
 }
@@ -182,8 +193,8 @@ impl BackupCodec {
             "groups".into(),
             Value::Array(doc.groups.iter().map(encode_group).collect()),
         );
-        if let Some(sc) = &doc.staircase {
-            root.insert("staircase".into(), encode_staircase(sc));
+        if let Some(extension) = &doc.extension {
+            root.insert(EXTENSION_KEY.into(), encode_extension(extension));
         }
         Value::Object(root)
     }
@@ -289,10 +300,12 @@ impl BackupCodec {
             .map(|arr| arr.iter().filter_map(decode_group).collect())
             .unwrap_or_default();
 
-        let staircase = root
-            .get("staircase")
+        // One key or the other; where a file has both, the present one.
+        let extension = root
+            .get(EXTENSION_KEY)
             .and_then(Value::as_object)
-            .map(decode_staircase);
+            .or_else(|| root.get(EXTENSION_KEY_BEFORE).and_then(Value::as_object))
+            .map(decode_extension);
 
         Ok(BackupDocument {
             manifest,
@@ -303,7 +316,7 @@ impl BackupCodec {
                 .map(str::to_string),
             coordinators,
             groups,
-            staircase,
+            extension,
             extra: without_keys(
                 root,
                 &[
@@ -312,7 +325,8 @@ impl BackupCodec {
                     "activeAccountId",
                     "coordinators",
                     "groups",
-                    "staircase",
+                    EXTENSION_KEY,
+                    EXTENSION_KEY_BEFORE,
                 ],
             ),
         })
@@ -748,7 +762,7 @@ fn encode_message(m: &BackupMessage) -> Value {
     Value::Object(o)
 }
 
-fn decode_staircase(o: &Map<String, Value>) -> StaircaseExtension {
+fn decode_extension(o: &Map<String, Value>) -> BackupExtension {
     let multi_device = o
         .get("multiDevice")
         .and_then(Value::as_object)
@@ -779,7 +793,7 @@ fn decode_staircase(o: &Map<String, Value>) -> StaircaseExtension {
                     let extras = go.get("extras").and_then(Value::as_str)?.to_string();
                     Some((
                         gid.clone(),
-                        StaircaseGroupExtension {
+                        BackupGroupExtension {
                             extras,
                             extra: without_keys(go, &["extras"]),
                         },
@@ -788,7 +802,7 @@ fn decode_staircase(o: &Map<String, Value>) -> StaircaseExtension {
                 .collect()
         })
         .unwrap_or_default();
-    StaircaseExtension {
+    BackupExtension {
         format_version: o.get("formatVersion").and_then(Value::as_i64).unwrap_or(1),
         multi_device,
         groups,
@@ -796,7 +810,7 @@ fn decode_staircase(o: &Map<String, Value>) -> StaircaseExtension {
     }
 }
 
-fn encode_staircase(s: &StaircaseExtension) -> Value {
+fn encode_extension(s: &BackupExtension) -> Value {
     let mut o = s.extra.clone();
     o.insert("formatVersion".into(), json!(s.format_version));
     o.insert(
@@ -819,4 +833,74 @@ fn encode_staircase(s: &StaircaseExtension) -> Value {
     }
     o.insert("groups".into(), Value::Object(groups_map));
     Value::Object(o)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn backup_with(own_part: Value) -> String {
+        let mut root = json!({
+            "manifest": {
+                "magic": BACKUP_MAGIC,
+                "schemaVersion": SCHEMA_VERSION,
+                "createdAt": 1,
+                "appVersion": "0.0.7",
+                "ownerPubkey": "ab".repeat(32),
+                "includeMessages": true,
+                "encrypted": false,
+            },
+            "accounts": [],
+            "coordinators": [],
+            "groups": [],
+        });
+        for (key, value) in own_part.as_object().unwrap() {
+            root[key] = value.clone();
+        }
+        root.to_string()
+    }
+
+    fn own_part(connection: &str) -> Value {
+        json!({
+            "formatVersion": 1,
+            "multiDevice": { "connection": connection, "blossomServers": ["https://files.example"] },
+            "groups": { "aa": { "extras": "kept" } },
+        })
+    }
+
+    #[test]
+    fn a_backup_of_an_earlier_release_keeps_its_pairing_and_is_written_under_the_new_key() {
+        let earlier = backup_with(json!({ EXTENSION_KEY_BEFORE: own_part("nostr+md://one") }));
+        let doc = BackupCodec::decode(&earlier).unwrap();
+        let read = doc.extension.as_ref().expect("the earlier key is read");
+        assert_eq!(
+            read.multi_device.as_ref().map(|md| md.connection.as_str()),
+            Some("nostr+md://one")
+        );
+        assert_eq!(read.groups["aa"].extras, "kept");
+        // It is not also carried along as a field nobody knows.
+        assert!(!doc.extra.contains_key(EXTENSION_KEY_BEFORE));
+
+        let written = BackupCodec::encode_object(&doc);
+        assert_eq!(written[EXTENSION_KEY], own_part("nostr+md://one"));
+        assert!(written.get(EXTENSION_KEY_BEFORE).is_none());
+        assert_eq!(BackupCodec::decode(&written.to_string()).unwrap(), doc);
+    }
+
+    #[test]
+    fn a_backup_with_both_keys_is_read_by_the_present_one() {
+        let both = backup_with(json!({
+            EXTENSION_KEY: own_part("nostr+md://new"),
+            EXTENSION_KEY_BEFORE: own_part("nostr+md://old"),
+        }));
+        let doc = BackupCodec::decode(&both).unwrap();
+        let connection = doc
+            .extension
+            .as_ref()
+            .and_then(|own| own.multi_device.as_ref())
+            .map(|md| md.connection.as_str());
+        assert_eq!(connection, Some("nostr+md://new"));
+        let written = BackupCodec::encode_object(&doc);
+        assert!(written.get(EXTENSION_KEY_BEFORE).is_none());
+    }
 }

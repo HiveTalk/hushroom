@@ -1,7 +1,7 @@
-//! Read-marker synchronization document (`staircase/read/v1`).
+//! Read-marker synchronization document (`hushroom/read/v1`).
 //!
 //! Mirrors upstream Staircase `ReadMarks.kt`:
-//! - Compact JSON payload encrypted with `TipDocKeys::derive(dek, "staircase/read/v1")`
+//! - Compact JSON payload encrypted with `TipDocKeys::derive(dek, "hushroom/read/v1")`
 //! - Stored in `kind: 30078` app-specific replaceable event with `"d"` tag derived from DEK
 //! - Wire format: `{"v":1,"m":{"<gid16>":[cursor_ms, day]}}`
 //! - Retention: marks drop after `CARRY_DAYS` (30 days) of inactivity when not bumped
@@ -13,7 +13,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const READ_EVENT_KIND: u16 = 30078;
-pub const READ_SALT: &str = "staircase/read/v1";
+pub const READ_SALT: &str = "hushroom/read/v1";
+/// The salt up to 0.0.7, which is also the Staircase app's. Marks found only
+/// under it are read once; nothing is written there.
+pub const READ_SALT_BEFORE: &str = "staircase/read/v1";
 pub const VERSION: u32 = 1;
 pub const CARRY_DAYS: i64 = 30;
 pub const MAX_BYTES: usize = 65_535;

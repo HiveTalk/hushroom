@@ -132,7 +132,7 @@ impl CordnVideo {
                     ".mp4"
                 };
                 let mut file = match tempfile::Builder::new()
-                    .prefix("staircase-video-")
+                    .prefix("hushroom-video-")
                     .suffix(suffix)
                     .tempfile()
                 {

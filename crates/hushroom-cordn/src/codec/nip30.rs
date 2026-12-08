@@ -1,5 +1,5 @@
 //! NIP-30 custom emoji packs (`kind 30030` sets & `kind 10030` user emoji list),
-//! built-in Staircase stickers (`BuiltInPack`), and Nostr GIF/emoji preloading (`kind 1063`, `10030`, `30030`).
+//! the built-in stickers (`BuiltInPack`), and Nostr GIF/emoji preloading (`kind 1063`, `10030`, `30030`).
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -48,6 +48,7 @@ pub struct EmojiPack {
 impl EmojiPack {
     pub fn is_sticker_pack(&self) -> bool {
         self.coordinate == BuiltInPack::COORDINATE
+            || self.coordinate == BuiltInPack::COORDINATE_BEFORE
     }
 }
 
@@ -59,13 +60,29 @@ pub struct UserGif {
     pub url: String,
 }
 
-/// Built-in Staircase sticker pack (`BuiltInPack.kt`), embedded directly in the binary.
+/// The built-in sticker pack, embedded directly in the binary. The drawings
+/// and their names are the Staircase app's (`BuiltInPack.kt`).
+///
+/// A sticker goes out as its `:name:` with the picture sealed beside it, so
+/// the scheme below is never sent: it names a sticker in this device's own
+/// lists, and is read in an `emoji` tag another client wrote.
 pub struct BuiltInPack;
 
 impl BuiltInPack {
-    pub const SCHEME: &'static str = "staircase-builtin:sticker/";
-    pub const COORDINATE: &'static str = "builtin:staircase-stickers";
-    pub const TITLE: &'static str = "Staircase stickers";
+    pub const SCHEME: &'static str = "hushroom-builtin:sticker/";
+    /// The scheme up to 0.0.7, which is the one the Staircase app writes.
+    /// Read wherever [`Self::SCHEME`] is, and never written.
+    pub const SCHEME_BEFORE: &'static str = "staircase-builtin:sticker/";
+    pub const COORDINATE: &'static str = "builtin:hushroom-stickers";
+    /// The pack's coordinate up to 0.0.7.
+    pub const COORDINATE_BEFORE: &'static str = "builtin:staircase-stickers";
+    pub const TITLE: &'static str = "Built-in stickers";
+
+    /// What follows either scheme in `url`, when it has one.
+    fn after_scheme(url: &str) -> Option<&str> {
+        url.strip_prefix(Self::SCHEME)
+            .or_else(|| url.strip_prefix(Self::SCHEME_BEFORE))
+    }
 
     pub const NAMES: [&'static str; 12] = [
         "cindy-wave",
@@ -101,7 +118,7 @@ impl BuiltInPack {
     }
 
     pub fn holds(url: &str) -> bool {
-        url.starts_with(Self::SCHEME)
+        Self::after_scheme(url).is_some()
     }
 
     pub fn is_builtin(name: &str) -> bool {
@@ -109,7 +126,7 @@ impl BuiltInPack {
     }
 
     pub fn name_of(url: &str) -> Option<&'static str> {
-        let rest = url.strip_prefix(Self::SCHEME)?;
+        let rest = Self::after_scheme(url)?;
         Self::NAMES.iter().copied().find(|&n| n == rest)
     }
 
@@ -119,11 +136,9 @@ impl BuiltInPack {
             .then(|| format!("{}{name}", Self::SCHEME))
     }
 
-    /// Returns the embedded `.webp` bytes for a built-in sticker by shortcode name or `staircase-builtin:sticker/...` URL.
+    /// Returns the embedded `.webp` bytes for a built-in sticker by shortcode name or by its URL under either scheme.
     pub fn bytes(name_or_url: &str) -> Option<&'static [u8]> {
-        let name = name_or_url
-            .strip_prefix(Self::SCHEME)
-            .unwrap_or(name_or_url);
+        let name = Self::after_scheme(name_or_url).unwrap_or(name_or_url);
         match name {
             "cindy-wave" => Some(include_bytes!("../../assets/stickers/cindy-wave.webp")),
             "cindy-laugh" => Some(include_bytes!("../../assets/stickers/cindy-laugh.webp")),
@@ -563,6 +578,42 @@ mod tests {
                 "hey :pepeJAM: check https://example.com:8080 and :cindy-wave:!"
             ),
             vec!["pepeJAM".to_owned(), "cindy-wave".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_built_in_sticker_is_known_under_its_scheme_and_the_earlier_one() {
+        let now = BuiltInPack::url_of("wolf-peek").unwrap();
+        assert_eq!(now, "hushroom-builtin:sticker/wolf-peek");
+        let before = "staircase-builtin:sticker/wolf-peek";
+        for url in [now.as_str(), before] {
+            assert!(BuiltInPack::holds(url), "{url}");
+            assert_eq!(BuiltInPack::name_of(url), Some("wolf-peek"), "{url}");
+            assert_eq!(BuiltInPack::bytes(url), BuiltInPack::bytes("wolf-peek"));
+        }
+        // The pack offers its stickers under the present scheme only.
+        assert!(
+            BuiltInPack::emoji()
+                .iter()
+                .all(|sticker| sticker.url.starts_with(BuiltInPack::SCHEME))
+        );
+        // A tag another client wrote with the earlier scheme is still an emoji.
+        let tags = vec![vec![
+            "emoji".to_owned(),
+            "wolf-peek".to_owned(),
+            before.to_owned(),
+        ]];
+        assert_eq!(Nip30::emoji_in(&tags).len(), 1);
+        // A pack saved under the earlier coordinate is still the sticker pack.
+        let mut saved = BuiltInPack::pack();
+        assert!(saved.is_sticker_pack());
+        saved.coordinate = BuiltInPack::COORDINATE_BEFORE.to_owned();
+        assert!(saved.is_sticker_pack());
+        // And nothing else passes for one.
+        assert!(!BuiltInPack::holds("other-builtin:sticker/wolf-peek"));
+        assert_eq!(
+            BuiltInPack::name_of("staircase-builtin:sticker/nobody"),
+            None
         );
     }
 }

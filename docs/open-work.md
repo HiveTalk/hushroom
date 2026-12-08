@@ -203,7 +203,7 @@ How the key is kept is in [architecture](architecture.md). Left open on
   Hushroom,** because closing the last window does there. It may be what
   they meant; it is not said anywhere.
 - **A folder that 0.0.5 or earlier left half copied from Umbra,** with
-  `staircase/` and a cut key file, is reported as a damaged or missing key.
+  an account folder and a cut key file, is reported as a damaged or missing key.
   Nothing copies another client's folder any more; the way out is the
   "Start over on this device" row and a backup file.
 - **The sign-in screen's "Saved Identity Available" row was not looked at**
@@ -663,66 +663,61 @@ limits).
 ## Names left from Staircase
 
 Asked for on 2026-12-08 by the person Hushroom is for: move off the names
-below, with a way across for the two accounts in use (their own, and one
-still on 0.0.5). Nothing is built. Who else reads each name was looked up
-that day in the code and in `Cordn-msg/cordn-web` and `Cordn-msg/cordn`
-(GitHub's code search, which may miss a file); the Staircase app's own
-source is not public and was not read.
+Staircase left, with a way across for the two accounts in use (their own,
+and one still on 0.0.5). Built that day for the release after 0.0.7, for
+every name but two. Who else reads each name was looked up in the code and
+in `Cordn-msg/cordn-web` and `Cordn-msg/cordn` (GitHub's code search, which
+may miss a file); the Staircase app's own source was not read.
 
-Kept on this device only, so a rename needs a change made once at start and
-nobody else to agree:
+**Renamed, each with a way across.** How the folder and database are
+renamed is in [architecture](architecture.md).
 
-- **The folder `staircase/` and `staircase.sqlite3` inside it**
-  (`data_dir` in `cordn_chat.rs`, `DATABASE` in the Cordn crate's
-  `device_key.rs`). The folder holds `master.key` too. To rename: before
-  anything opens the store and after the check for a second running copy,
-  rename the folder, then the database with its `-wal` and `-shm` files,
-  each only if the old name is there and the new one is not, so that a
-  start cut short is finished by the next. A sealed `master.key` does not
-  name its folder. A build from before the rename, started after it, finds
-  no account and offers to make one; the saved one is untouched under its
-  new name. The name a set-aside folder gets (`staircase.set-aside-…`) and
-  the account's id inside the database (`staircase-<12 hex>`) go with it or
-  stay; neither is shown.
-- **The ids `staircase:<group>`, `staircase:coord:<key>` and
-  `staircase:folder:<id>`** (`CORDN_PREFIX` in `network.rs`, and written
-  out as text in about ten files of the window's code). They are made
-  afresh at each start and kept only in `layout.json`, as the keys of what
-  is collapsed, pinned and last opened. Those files are shared with
-  Yapfast, so renaming the text in them makes each later change taken from
-  Yapfast harder to apply, for a name nobody sees.
+- **The folder `staircase/` is `account/`, and `staircase.sqlite3` is
+  `hushroom.sqlite3`.** Tested on stores made by the tests, among them one
+  copied while open, as a crash leaves it. **Not run on a real account, and
+  not on Windows or Linux:** the first start of a build with this on the
+  two accounts in use is the first time. A copy of the data folder made
+  before that start is the way back.
+- **`staircase/folders/v1` and `staircase/read/v1` are `hushroom/…`**
+  (`md.rs`, `chat/read_marks.rs`): what an account's paired devices derive
+  the keys to its folder list and read marks from. Where nothing is found
+  under the new name, what is under the earlier one is read and merged, and
+  the result is written under the new. **Not run:** sync talks to real
+  relays only, so no test reaches this; what is tested is that the two
+  names give different keys. A device on 0.0.7 or earlier and one on a
+  later release no longer see each other's folders and read marks, and the
+  same holds for the Staircase app on that account, which is why the
+  pairing box no longer names it.
+- **A backup's `staircase` key is `hushroom`** (`codec/backup.rs`): the
+  pairing and each group's extras. Either is read. A backup written by a
+  later release and restored in 0.0.7 or earlier, or in the Staircase app,
+  loses that part and keeps the account and its groups. The account's id
+  in a backup starts with `hushroom-` where it started with `staircase-`;
+  nothing compares it.
+- **`staircase-builtin:sticker/` is `hushroom-builtin:sticker/`, and the
+  pack is `builtin:hushroom-stickers`** (`codec/nip30.rs`). Either is read.
+  It turned out that Hushroom never sends the scheme: a sticker goes out as
+  its `:name:` with the picture sealed beside it, so nothing changes for
+  whoever receives one. The drawings and their names are still the
+  Staircase app's.
 
-Read by other programs:
+**Kept, and why**
 
 - **`staircase-call-auth`** (`calls.rs`), from which each member of a call
   makes the key that asks the call service for a place and by which
-  members know each other there. **cordn.net's web client uses the same
-  text** (`src/lib/chat/calls.ts`). Renaming it ends calls between Hushroom
-  and cordn.net, in both directions. It is by now a name of the protocol
-  and not of the app.
-- **`staircase/folders/v1` and `staircase/read/v1`** (`md.rs`,
-  `chat/read_marks.rs`), from which an account's paired devices make the
-  keys to its folder list and read marks. Not found in the web client or
-  the reference repository. A rename matters only between devices of one
-  account: a device on the new names and one on the old stop seeing each
-  other's folders and read marks, as would the Staircase app on that
-  account. To cross: read under the old name once where nothing is found
-  under the new, and write the new.
-- **The `staircase` key of a backup file** (`codec/backup.rs`), which
-  holds the pairing and each group's extras. The web client's backup has no
-  such key. To cross: write `hushroom`, read either. A backup written by
-  the new build and restored in 0.0.7 or earlier loses that part and keeps
-  the account and its groups.
-- **`staircase-builtin:sticker/` and the pack `builtin:staircase-stickers`**
-  (`codec/nip30.rs`), which name a built-in sticker in a message. Not found
-  in the web client. To cross: read either, write the new. A sticker sent
-  by the new build shows as text in 0.0.7 and earlier and in the Staircase
-  app, for good; one from them still shows here.
+  members know each other there. cordn.net's web client uses the same text
+  (`src/lib/chat/calls.ts`), so renaming it would end calls between
+  Hushroom and cordn.net. It is by now a name of the protocol.
+- **The ids `staircase:<group>`, `staircase:coord:<key>` and
+  `staircase:folder:<id>`** (`CORDN_PREFIX` in `network.rs`, and written
+  out as text in about ten files of the window's code). They are made
+  afresh at each start and kept only in `layout.json`. Those files are
+  shared with Yapfast, so renaming the text in them makes each later change
+  taken from Yapfast harder to apply, for a name nobody sees.
 
 Still named on screen, on purpose: the `staircase.chat` choice among the
-invite link styles, "Scan with Staircase or Hushroom" under an invite's QR
-code, and the pairing box's "another Hushroom or Staircase device". Each is
-true of the Staircase app.
+invite link styles and "Scan with Staircase or Hushroom" under an invite's
+QR code. Both are true of the Staircase app.
 
 ## Ideas raised and not started
 

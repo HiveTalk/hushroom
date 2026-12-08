@@ -599,7 +599,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                             "Pair With Existing Device",
                             Input::new("acct-md-conn-in")
                                 .state(&md_in)
-                                .placeholder("Paste the pairing code from another Hushroom or Staircase device"),
+                                .placeholder("Paste the pairing code from another Hushroom device"),
                             &p,
                         )),
                 )

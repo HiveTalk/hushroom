@@ -1,5 +1,5 @@
 //! Staircase Multi-Device Tip (`kind: 30078` / `178`), `DekSeal`, `TipDocKeys`, and
-//! `FolderSync` (`salt = "staircase/folders/v1"`) compatible with Staircase & Umbra Android.
+//! `FolderSync` (`salt = "hushroom/folders/v1"`; Staircase and Hushroom up to 0.0.7 use `staircase/folders/v1`).
 
 use crate::nostr::event::NostrEvent;
 use crate::nostr::keys::NostrKeys;
@@ -16,7 +16,11 @@ pub use crate::nostr::nip19::Naddr;
 
 pub const TIP_OUTER_KIND: u16 = 30078;
 pub const TIP_INNER_KIND: u16 = 178;
-pub const FOLDER_SALT: &str = "staircase/folders/v1";
+/// What the keys to an account's folder list are derived with.
+pub const FOLDER_SALT: &str = "hushroom/folders/v1";
+/// The same up to 0.0.7, which is also what the Staircase app derives them
+/// with. A list found only under it is read once; nothing is written there.
+pub const FOLDER_SALT_BEFORE: &str = "staircase/folders/v1";
 pub const SIGNING_ALT: &str = "private index that lets your other devices find the same chats";
 
 /// What a pairing connection string carries: where the multi-device tip is, and the
@@ -360,6 +364,25 @@ mod tests {
         let sealed = a.seal("{\"v\":1,\"folders\":[],\"chats\":[]}").unwrap();
         let opened = b.open(&sealed).unwrap();
         assert_eq!(opened, "{\"v\":1,\"folders\":[],\"chats\":[]}");
+    }
+
+    #[test]
+    fn the_earlier_salt_gives_other_keys_that_still_open_what_was_sealed_with_them() {
+        let dek = "11".repeat(32);
+        let now = TipDocKeys::derive(&dek, FOLDER_SALT).unwrap();
+        let before = TipDocKeys::derive(&dek, FOLDER_SALT_BEFORE).unwrap();
+        // Another address and another author: the two do not meet on a relay.
+        assert_ne!(now.d_tag, before.d_tag);
+        assert_ne!(now.author_pubkey_hex(), before.author_pubkey_hex());
+        // What an earlier release sealed is read with the earlier keys only.
+        let sealed = before
+            .seal("{\"v\":1,\"folders\":[],\"chats\":[]}")
+            .unwrap();
+        assert_eq!(
+            before.open(&sealed).unwrap(),
+            "{\"v\":1,\"folders\":[],\"chats\":[]}"
+        );
+        assert!(now.open(&sealed).is_err());
     }
 
     #[test]

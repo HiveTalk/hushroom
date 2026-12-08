@@ -356,7 +356,7 @@ async fn merging_a_backup_keeps_what_was_set_on_this_device() {
     other["label"] = "From the backup".into();
     other["isDefault"] = true.into();
     doc["coordinators"].as_array_mut().unwrap().push(other);
-    doc["staircase"]["multiDevice"] = serde_json::json!({
+    doc["hushroom"]["multiDevice"] = serde_json::json!({
         "connection": "",
         "blossomServers": ["https://blossom.example"],
     });

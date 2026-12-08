@@ -8,7 +8,7 @@ use crate::chat::folders::{FOLDER_EVENT_KIND, FolderDoc};
 use crate::chat::kinds::KIND_SYSTEM;
 use crate::chat::mentions;
 use crate::chat::polls::{self, PollDefinition, PollDraft};
-use crate::chat::read_marks::{self, READ_EVENT_KIND, READ_SALT};
+use crate::chat::read_marks::{self, READ_EVENT_KIND, READ_SALT, READ_SALT_BEFORE};
 use crate::chat::references::{
     MessageTarget, PinOp, delete_tags, edit_tags, mention_tags, parse_mentions, pin_tags,
     reaction_tags, text_outbound,
@@ -32,8 +32,8 @@ use crate::instance;
 use crate::links::{self, CordnLink};
 use crate::locks::Locked;
 use crate::md::{
-    DekSeal, FOLDER_SALT, Naddr, TIP_OUTER_KIND, Tip, TipDocKeys, decode_connection_string,
-    encode_connection_string,
+    DekSeal, FOLDER_SALT, FOLDER_SALT_BEFORE, Naddr, TIP_OUTER_KIND, Tip, TipDocKeys,
+    decode_connection_string, encode_connection_string,
 };
 use crate::mls::codecs::{
     CordnGroup, GroupMetadata, ProcessOutcome, WelcomePreview, generate_cordn_key_package,

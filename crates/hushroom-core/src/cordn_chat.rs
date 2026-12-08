@@ -680,8 +680,51 @@ pub fn parse_item(item: &str) -> Option<&str> {
     item.strip_prefix(ITEM_PREFIX).filter(|rest| !rest.is_empty())
 }
 
+/// The folder under the data folder that holds the account: its key, its
+/// database and its media.
+const ACCOUNT_DIR: &str = "account";
+
+/// That folder's name up to 0.0.7.
+const ACCOUNT_DIR_BEFORE: &str = "staircase";
+
+/// Where the account is kept under `root`: in its folder, or in the one of
+/// the earlier name where that has not been brought over.
 pub fn data_dir(root: &Path) -> PathBuf {
-    root.join("staircase")
+    let now = root.join(ACCOUNT_DIR);
+    if now.exists() {
+        return now;
+    }
+    let before = root.join(ACCOUNT_DIR_BEFORE);
+    if before.is_dir() { before } else { now }
+}
+
+/// Gives the account's folder and the database in it the names they have
+/// since 0.0.8, where they still have those of 0.0.7 and earlier, and says
+/// what it renamed. Nothing is copied or rewritten: each is one rename, so a
+/// start cut short leaves the account whole under one name or the other, and
+/// [`data_dir`] finds it under either.
+///
+/// Only for a start that holds the lock on `root`, before anything opens the
+/// account: a folder cannot be renamed under another running Hushroom. What
+/// cannot be renamed is left where it is and used there.
+pub fn adopt_names(root: &Path) -> Vec<&'static str> {
+    let mut renamed = Vec::new();
+    let now = root.join(ACCOUNT_DIR);
+    let before = root.join(ACCOUNT_DIR_BEFORE);
+    if !now.exists() && before.is_dir() {
+        match std::fs::rename(&before, &now) {
+            Ok(()) => renamed.push("the account's folder"),
+            Err(error) => {
+                tracing::warn!(%error, "the account's folder keeps its earlier name");
+            }
+        }
+    }
+    match hushroom_cordn::store::adopt_database_name(&data_dir(root)) {
+        Ok(true) => renamed.push("the account's database"),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, "the account's database keeps its earlier name"),
+    }
+    renamed
 }
 
 /// Returns whether a Cordn identity exists on disk under `root`.
@@ -720,15 +763,15 @@ pub fn set_aside(root: &Path) -> std::io::Result<PathBuf> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
-    let mut aside = root.join(format!("staircase.set-aside-{stamp}"));
+    let mut aside = root.join(format!("{ACCOUNT_DIR}.set-aside-{stamp}"));
     let mut again = 1;
     while aside.exists() {
         again += 1;
-        aside = root.join(format!("staircase.set-aside-{stamp}-{again}"));
+        aside = root.join(format!("{ACCOUNT_DIR}.set-aside-{stamp}-{again}"));
     }
     std::fs::rename(&dir, &aside)?;
     // An empty folder in its place, as a data folder that has been used has.
-    std::fs::create_dir(&dir)?;
+    std::fs::create_dir(root.join(ACCOUNT_DIR))?;
     Ok(aside)
 }
 

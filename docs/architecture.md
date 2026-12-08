@@ -119,6 +119,18 @@ package for the join. The inviter is the member whose leaf signed the
 welcome's group information; as for every member, the name is the one that
 leaf carries.
 
+The account is kept in the folder `account` under the data folder: its
+database `hushroom.sqlite3`, its key file and its media. Up to 0.0.7 they
+were `staircase` and `staircase.sqlite3`. The first start of a later release
+that has the data folder to itself renames both (`adopt_names` in
+`cordn_chat.rs`, called from [`src/ui.rs`](../src/ui.rs) before anything
+opens the account), each with one rename and the database only after the
+writes a crash left beside it are folded in; a start that may not rename,
+or could not, reads the account under the earlier names where it is
+(`data_dir`, and `database_path` in the Cordn crate). A release from before
+the rename, started after it, finds no account and offers to make one; the
+account is untouched in `account`.
+
 The store seals what it keeps (the account's secret key, each group's MLS
 state, messages, cached media) with one key, `master.key`, in the account's
 folder. That file is itself sealed with a device key that the system keychain
@@ -160,8 +172,8 @@ opens the file. What follows from that:
   key, and no key is made for a folder that is already sealed: if its item
   is gone from the keychain, the folder stays shut and says so.
 - A saved account that its key does not open can be set aside from the
-  sign-in screen, after a question: its `staircase` folder is renamed to
-  `staircase.set-aside-TIME` beside itself, nothing is deleted, and an
+  sign-in screen, after a question: its `account` folder is renamed to
+  `account.set-aside-TIME` beside itself, nothing is deleted, and an
   identity can then be made or a backup restored. An account that opens is
   never set aside this way.
 - The keychain is asked before the main window exists. If no answer has come

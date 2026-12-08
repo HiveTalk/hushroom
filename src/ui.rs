@@ -56,6 +56,17 @@ pub fn run(
         }
     };
 
+    // The account's folder and database had Staircase's names up to 0.0.7.
+    // They are renamed here, before anything opens them, and only by a start
+    // that has the folder to itself; any other reads them where they are.
+    #[cfg(feature = "cordn")]
+    if instance.as_ref().is_some_and(|held| held.holds_folder()) {
+        let renamed = hushroom_core::cordn_chat::adopt_names(&root);
+        if !renamed.is_empty() {
+            tracing::info!(?renamed, "gave the account its names of 0.0.8");
+        }
+    }
+
     if gpu_failure.is_some() && layout.gpu_rendering {
         layout.gpu_rendering = false;
         layout.write(&root);

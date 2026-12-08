@@ -204,10 +204,25 @@ pub fn locked_reason(dir: &Path) -> Option<String> {
 }
 
 /// The store's database, which is only ever made after its key.
-pub(crate) const DATABASE: &str = "staircase.sqlite3";
+pub(crate) const DATABASE: &str = "hushroom.sqlite3";
+
+/// Its name up to 0.0.7. A folder that still has it under this name is read
+/// where it is, and `store::adopt_database_name` renames it.
+pub(crate) const DATABASE_BEFORE: &str = "staircase.sqlite3";
+
+/// Where the store's database is in `dir`: under its name, or under the
+/// earlier one in a folder that has not been brought over.
+pub(crate) fn database_path(dir: &Path) -> PathBuf {
+    let now = dir.join(DATABASE);
+    if now.exists() {
+        return now;
+    }
+    let before = dir.join(DATABASE_BEFORE);
+    if before.is_file() { before } else { now }
+}
 
 fn has_database(dir: &Path) -> bool {
-    dir.join(DATABASE).is_file()
+    database_path(dir).is_file()
 }
 
 const KEY_GONE: &str = "Hushroom could not open the account saved on this device: its key file, \
