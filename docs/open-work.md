@@ -6,113 +6,48 @@ Every file and function of Hushroom's named here was looked for again on
 2026-12-08 and found. A section's own dates say when what it claims was last
 seen to be true.
 
+What was built and has nothing left open is not listed: it is in the notes
+of each release (`docs/releases/`) and in [architecture](architecture.md).
+Finished entries were taken out on 2026-12-08, and the history of this file
+has them.
+
 ## Message search
 
-**What works, since 2026-12-06.** The search box in a conversation's header
-searches that conversation or, with the switch at the top of the results,
-every conversation. A message is found when its text holds every word
-typed, whatever the case; the newest come first, 25 at a time, and "Load
-More Results" adds 25. Clicking one jumps to it, in
-whichever conversation it is. Notices and deleted messages are not found,
-and an edited message is found by what it says now.
+Built on 2026-12-06 and in every release since 0.0.6: the search box in a
+conversation's header searches that conversation in memory
+(`Application::search`) or, with the switch at the top of the results, every
+conversation's stored messages (`cordn_chat/search.rs`), which are sealed
+column by column and so read and matched one group at a time.
 
-*This conversation* asks nothing of the backend. A Cordn room's whole
-timeline is in memory while the room is open (`AppState::messages`), so
-`Application::search` (`crates/hushroom-core/src/application/header.rs`)
-reads through that, and the results follow the conversation: an edit or a
-deletion that takes a message out of them does so at once. Measured on a
-build with `--profile fast`, made-up messages of about 120 characters:
-1.6 ms to search 10,000 of them and 15 ms for 100,000. It runs once for each
-character typed.
+**Not tested, and not seen on screen**
 
-*Every conversation* is read by the Cordn adapter
-(`crates/hushroom-core/src/cordn_chat/search.rs`), because messages are held
-in `<root>/staircase.sqlite3` with body and tags sealed column by column
-(`content_enc`, `tags_enc`, AES-256-GCM under the key in `<root>/master.key`):
-SQL cannot match them and SQLite's FTS5, though compiled in, has nothing
-readable to index. `CordnCommand::Search` starts a pass on a blocking thread
-that opens each group's messages in turn and answers once, with
-`Event::SearchResults`; a newer query ends the pass at the next group. The
-pass fetches nothing: it does not build timelines, so no picture, profile or
-referred-to event is asked for on behalf of a message that only matched.
-Both scopes share one rule for a match
-(`crates/hushroom-core/src/message_search.rs`). Reading and matching 50,000
-stored messages of about 120 characters in 20 groups took 0.34 s on a build
-with `--profile fast` (timed on the store alone, without the edits and
-mentions the pass also works out), and it runs once for each character
-typed. That is why there is one answer for a pass and not one for each
-group, as the earlier plan had it.
+- The pass over a real account's store, which needs a signed-in runtime.
+  Reading and matching 50,000 made-up messages in 20 groups took 0.34 s on a
+  build with `--profile fast`, and it runs once for each character typed.
+- The panel itself was not opened in a running build by who wrote it: the
+  switch between "This chat" and "All chats", the conversation's name on
+  each result of every conversation, a result's day beside its time, and a
+  long message cut to its first six lines.
+- **Jumping to a message.** Two faults in how the window carries out a jump
+  were corrected on 2026-12-06 by reading the code of the window and of
+  GPUI's list (`NO_JUMP_SEEN`, and a timeline that stops following its
+  newest message before it reveals another), and a jump into a Cordn room
+  that is not open was given the order the application expects (`on_around`
+  in `cordn_chat/commands.rs`). There is no test that scrolls a window. To
+  try: search, click a result at the top of a long conversation, and see
+  that the timeline moves to it; then the same from "All chats" into another
+  conversation, from a pinned message, and from the quote above a reply.
 
-What the list of every conversation's results does not do: it is as the
-backend last read it, so a message edited or deleted in a conversation that
-is not open stays listed until the query changes or that conversation is
-opened. A message that came since is not added until then either. Results
-in the open conversation are brought up to it as it is now: one that is gone
-or no longer matches is taken out, and one that was edited and still matches
-shows its new text.
+**What it does not do**
 
-A pass that cannot read the conversations says so in the panel, in place of
-"No matching messages found." (`Search::error`); a single group that cannot
-be read is logged and left out, and the others are still searched.
-
-One case is known and left: a message that arrives and matches between the
-backend reading its group and the open conversation's timeline holding it is
-taken out of the results as if it were gone, until the query changes. It
-needs a message to land inside a pass that takes a fraction of a second.
-
-Tested in the core (`application/tests.rs`: matching, order, pages,
-following the conversation, a query typed before the messages have come,
-the request for every conversation and its answers, old answers dropped, a
-pass that failed, the list staying as results are opened and following the
-open conversation's edits) and in the adapter (`search.rs`: one
-group's matches, edits, deletions, notices, polls). **Not tested:** the pass
-over a real account's store, which needs a signed-in runtime; and **not seen
-on screen:** the panel was not opened in a running build, because the
-machine it was written on had the app in use. That covers the switch between
-"This chat" and "All chats", the conversation's name on each result of every
-conversation, and two earlier changes: a result shows its day as well as its
-time, and a long message shows its first six lines.
-
-Opening a result in another conversation was the first thing to jump to a
-message of a Cordn room that is not open. The adapter answered that with
-the timeline before the notice that the window was ready, and the
-application drops timelines until that notice, so the conversation would
-have stayed empty until something else redrew it. The order is now the one
-the application expects (`on_around` in `cordn_chat/commands.rs`). Nobody has
-watched it happen.
-
-**Jumping to a message, corrected on 2026-12-06 and not seen on screen.** A
-review of the search found two faults in how the window carries out a jump
-(`src/ui/views/timeline.rs`, `src/ui/store.rs`), both older than the search
-and shared by everything that jumps: a search result, a pinned message, the
-quote above a reply.
-
-- The application counts a room's jumps from nothing each time it shows the
-  room, and the window remembered the last count it had carried out across
-  rooms. The first jump in a room has the count 0, which is what the window
-  started with and what it still held after a first jump anywhere else, so
-  that jump was marked as done without scrolling. The window now forgets
-  the count when no jump is asked for and when the room changes
-  (`NO_JUMP_SEEN`).
-- A timeline at its newest message follows it, and a list that is following
-  puts itself back at the end when it is next laid out. Revealing a message
-  did not stop that, so the list could return to the end at once. It now
-  stops following before it reveals the message, and follows again when it
-  is scrolled back to the end.
-
-Both were found by reading the code of the window and of GPUI's list, and
-the corrections were made the same way: there is no test that scrolls a
-window, and the app was in use. This is the first thing to try in a build:
-search, click a result at the top of a long conversation, and see that the
-timeline moves to it; then the same from "All chats" into another
-conversation, and from a pinned message.
-
-Opening a result of every conversation used to put the list of results back
-at its top, because changing room resets the side panel's scroll. It now
-stays where it was while that list is shown.
-
-**What does not work yet**
-
+- The list of every conversation's results is as the backend last read it:
+  a message edited or deleted in a conversation that is not open stays
+  listed until the query changes or that conversation is opened, and one
+  that came since is not added until then.
+- A message that arrives and matches between the backend reading its group
+  and the open conversation's timeline holding it is taken out of the
+  results as if it were gone, until the query changes. It needs a message
+  to land inside a pass that takes a fraction of a second.
 - **An index, only if the pass measures too slow on a real account.** A
   plain-text index on disk would undo the sealing of the message columns, so
   the choices are an index built in memory at start (it costs memory and
@@ -151,19 +86,11 @@ were postponed on 2026-12-04, to revisit as Cordn features.
 
 ## Desktop notifications on macOS
 
-**Built on 2026-12-06 and never seen.** macOS now gets a notification where
-Linux and Windows do, and the two switches for it in settings are no longer
-marked unavailable there. The code is `src/notify_macos.rs` and two places
-in `src/ui/store.rs`: the `Effect::Notify` arm posts through GPUI's
-`cx.show_system_notification` (`UNUserNotificationCenter` underneath), and
-`cx.on_system_notification_response`, set when the store is made, raises
-the window and opens the conversation of one that is clicked.
-
-Banners have since been seen arriving from a bundled build (2026-12-07);
-the points below have not been gone through one by one. It posts only from
-an app bundle with a bundle id, so the build from a checkout shows nothing. What the tests cover is the tag
-a notification carries, which is how a click finds its conversation. **To
-check with the first bundled build:**
+Built on 2026-12-06 (`src/notify_macos.rs` and the `Effect::Notify` arm in
+`src/ui/store.rs`); banners were seen arriving from a bundled build on
+2026-12-07. It posts only from an app bundle with a bundle id, so the build
+from a checkout shows nothing. The points below have not been gone through
+one by one:
 
 - macOS asks for permission when the first notification is posted. See that
   it asks, and that after "Allow" a message in another conversation shows a
@@ -202,21 +129,17 @@ What it does not do:
 
 ## A task that stops
 
-A task that panics while it holds the account's store no longer leaves
-every later use of the store panicking (`locks.rs` in the Cordn crate), and
-since 2026-12-06 the task that reads a coordinator's stream is started
-again when it panics, after a pause that grows from two seconds to five
-minutes (`supervise.rs`). Before that, one bad record ended the reading of
-that coordinator until the next start, while sending went on working.
+Since 2026-12-06 the task that reads a coordinator's stream is started again
+when it panics, after a pause that grows from two seconds to five minutes
+(`supervise.rs`), and a panic while the account's store is held no longer
+breaks every later use of it (`locks.rs` in the Cordn crate).
 
 What it does not do: a record that makes the reader panic every time is
 met again at each new start of the task, since the place in the stream
 moves only past records that were handled, so each run gets as far as that
 record and no further. Each start is a line in the log and nothing on
 screen. No such record is known; the tests feed damaged input to the
-decoders and to a live group for this reason. Adding a coordinator in
-Settings used to start a second task reading the same stream, one that
-nothing could stop; it no longer does. The other long-lived
+decoders and to a live group for this reason. The other long-lived
 tasks (the watch on paired devices, look-ups of referred-to events) are not
 kept running this way; a panic in one ends it until the next start.
 
@@ -279,13 +202,10 @@ How the key is kept is in [architecture](architecture.md). Left open on
 - **A person who closes the waiting window on Windows or Linux ends
   Hushroom,** because closing the last window does there. It may be what
   they meant; it is not said anywhere.
-- **Hushroom no longer copies Umbra's or Yapfast's folder on a first
-  start** (2026-12-06). The copy, its retry and its notice on the sign-in
-  screen are gone, along with the `umbra:` link scheme and the `umbra`
-  spelling of the client style in `layout.json`. A folder that 0.0.5 or
-  earlier left half copied, with `staircase/` and a cut key file, is still
-  reported as a damaged or missing key; the way out is the "Start over on
-  this device" row and a backup file.
+- **A folder that 0.0.5 or earlier left half copied from Umbra,** with
+  `staircase/` and a cut key file, is reported as a damaged or missing key.
+  Nothing copies another client's folder any more; the way out is the
+  "Start over on this device" row and a backup file.
 - **The sign-in screen's "Saved Identity Available" row was not looked at**
   after it stopped asking the disk on every draw: the answer is kept in
   `HushroomStore::can_restore` until an action, the backend or setting the
@@ -307,18 +227,12 @@ How references and their media are fetched is in
   at the short links in the text, or at any of it on Windows or Linux. The
   fetching was run by hand against the public relays and one media host: a
   note with a 40 MB video came back, video and all, in about six seconds.
-- **A tall video or picture was cut off when enlarged, corrected on
-  2026-12-07 and not seen on screen.** The enlarged video player and the
-  picture viewer asked GPUI's `img` to fill a wide box and show the picture
-  whole. `img` gives its box the picture's own shape where it can, so for a
-  picture taller than wide the box came out as wide as the place and far
-  taller, and the place cut it off top and bottom; wide ones fitted. Both
-  now draw the frame into the box as it is (`contained` in
-  `src/ui/image_view.rs`). The fault was reported from a screenshot and the
-  cause read from GPUI's code; what is tested is where a picture is put
-  inside a box. To check: enlarge a phone's video and open a phone's photo.
-  The same `img` call draws a video inside its message, where the frame
-  around it already has the video's shape, and was left.
+- **A tall video or picture enlarged, corrected on 2026-12-07 and not seen
+  on screen.** The enlarged video player and the picture viewer now draw
+  the frame into the box as it is (`contained` in `src/ui/image_view.rs`);
+  before, one taller than wide was cut off top and bottom. The cause was
+  read from GPUI's code and what is tested is where a picture is put inside
+  a box. To check: enlarge a phone's video and open a phone's photo.
 - **A linked video is held whole in memory before it plays,** as a sealed
   one is, and fetched again each time it is played. Past 100 MB it is
   refused and the card's link is the way to it. Playing while it downloads
@@ -344,41 +258,22 @@ How references and their media are fetched is in
   and now referred-to events load as a message is shown, from servers its
   sender chose. Each tells that server an address and a time. A setting to
   load on a click would cover them all.
-- **Only a plain web address is opened, since 2026-12-06.** Every click
-  that opens a page goes through `open` in `src/ui/browser.rs`: a link in a
-  message, a card, the page a remote signer asks for while signing in, a
-  link Hushroom was started with. It handed whatever it was given to the
-  system, which gives a `file:` address or another program's kind of link
-  to whatever takes it. The check for this was in the code Hushroom came
-  from (`links::openable`) and nothing called it. It is called there now.
-  A link it refuses does nothing and leaves a line in the log; the person
-  who clicked is not told why. That covers an address with a name before
-  the host (`https://name@host`) and one with an unseen character in it,
-  which are refused because they can read as another site.
-- **A file's name is the sender's, and is cleaned before it is shown,
-  since 2026-12-06** (`shown_file_name` in the Cordn crate's
-  `codec/imeta.rs`). It was offered as it came in the save box, and a
-  system's save box takes a path typed into its name field as a path, so a
-  name such as `..\..\run.bat` could have been saved somewhere other than
-  the folder the box showed. Now it is the last part of a path, without
-  characters that turn text round or that Windows refuses, with a run of
-  blanks made one space (so that `photo.png`, forty spaces, `.exe` shows
-  its ending) and a name Windows takes for a device (`NUL.txt`) given a
-  `_` in front. Tested on names; what each system's box did with the old
-  names was not tried.
+- **A link that is refused does nothing.** Only a plain web address is
+  opened (`open` in `src/ui/browser.rs`); an address with a name before the
+  host or an unseen character in it leaves a line in the log, and the
+  person who clicked is not told why.
+- **What a system's save box does with a sender's file name was not
+  tried.** The name is cleaned before it is offered (`shown_file_name` in
+  the Cordn crate's `codec/imeta.rs`), tested on names only.
 - **A reference opens on njump.me.** That page is someone else's, and opening
   it tells them which event was opened. It is the same page the Git cards
   use; one constant each in `chat_markdown.rs` and `reference_cards.rs`.
-- **Quotes and notifications read as the message does, since 2026-12-06.**
-  The quote above a reply and a notification's text were made from the
-  stored text, so a person mentioned by key showed as the whole
-  `nostr:npub1…` and a referred-to event as the whole `nostr:nevent1…`.
-  Both now name the person and cut the reference short
-  (`cordn_chat/snippets.rs`), as do the bar over the composer while
-  replying and the quote in the forward box (`reference_text.rs`). Tested
-  on the text; not seen on screen. A person mentioned inside a referred-to
-  note is named only if their profile is already known, and the same holds
-  for these lines.
+- **A person mentioned inside a referred-to note is named only if their
+  profile is already known,** in the note's card and in the quote above a
+  reply, a notification's text, the bar over the composer and the forward
+  box, which read as the message does since 2026-12-06
+  (`cordn_chat/snippets.rs`, `reference_text.rs`). Those four were tested
+  on the text and not seen on screen.
 - **Audio and other files a note links to are not shown,** only pictures and
   videos, and a picture shows its first frame if it moves.
 
@@ -430,34 +325,14 @@ fixed, because each needs the backup to say more than it does:
 
 `.github/workflows/audit.yml` checks the locked dependencies against the
 RustSec advisories and against where they may come from (`deny.toml`), when
-they change and once a week. Its first run on GitHub, on 2026-12-06, read
-`deny.toml` without complaint, passed the check of sources, and failed on
-the advisories in the first entry below, which were updated the same day.
-`cargo-deny` is not installed where this is written, so before a push the
-lock file is checked by asking osv.dev instead.
+they change and once a week. `cargo-deny` is not installed where this is
+written, so before a push the lock file is checked by asking osv.dev
+instead.
 
-What the advisory database lists for `Cargo.lock` (asked of osv.dev on
-2026-12-06, for the 819 packages from crates.io):
+What the advisory database still lists for `Cargo.lock` (asked of osv.dev
+on 2026-12-06, for the 819 packages from crates.io; what was updated since
+is not listed):
 
-- **Updated on 2026-12-06, and no longer listed.** `rustls` 0.23.48 (four
-  advisories against 0.23.45: secrets in `Debug` output, memory taken before
-  a certificate is checked, data sent after an ECH rejection, a downgrade of
-  later key exchanges), `rustls-webpki` 0.103.17, `webpki-roots` and
-  `webpki-root-certs` 1.0.12 (distrusted intermediates still trusted),
-  `quinn-proto` 0.11.19 and `quinn-udp` 0.5.16, `url` 2.5.9,
-  `pulldown-cmark` 0.13.6, and three that were reported as unsound: `tokio`
-  1.54.1, `rustix` 1.1.6, `heapless` 0.9.4. With them, four versions that
-  had been withdrawn from crates.io: `async-executor`, `clipboard-win`,
-  `pin-project-lite`, `yoke-derive`. Nothing else in the lock file was
-  moved. `serde_json` 1.0.157 followed on 2026-12-07, for two advisories
-  the weekly check then reported.
-- **`rusqlite` 0.41, for the SQLite it bundles.** The SQLite in
-  `libsqlite3-sys` 0.38 can return stale memory when it opens a database
-  beside a `-wal` file somebody else wrote; 0.39, which `rusqlite` 0.41
-  asks for, bundles the fixed one. Hushroom opens only its own database, in
-  its own folder, so the fault needed someone who could already write
-  there. `rusqlite` 0.43 is the newest and was not taken: 0.41 is the
-  smallest step that carries the fix.
 - **No fix that fits: `crypto-bigint` 0.5.5** (operations meant to take the
   same time whatever the secret may not). `k256` 0.13, which signs and does
   the key agreement for Nostr, holds it at 0.5; the fix is in 0.7, with
@@ -481,15 +356,12 @@ Licences and duplicate versions of one crate are not checked.
 
 ## Other Cordn clients
 
-- **A message posted without the group's seal is not read.** Until
-  2026-12-06 an MLSMessage posted bare was taken in if MLS accepted it. The
-  spec has every payload sealed, and the reference client has sent none bare
-  since its 0.5.0, whose change log says the window for older readers is
-  closed. Hushroom now passes one over like any payload its keys do not
-  open, with the "could not be decrypted" line in the timeline. **Not checked:**
+- **A message posted without the group's seal is not read,** since
+  2026-12-06: it shows as the "could not be decrypted" line, like any
+  payload the keys do not open. The spec has every payload sealed and the
+  reference client has sent none bare since its 0.5.0. **Not checked:**
   whether any Staircase or Umbra build still in use sends bare messages.
-  Neither is in this repository. If one does, its messages show here as that
-  line and nothing else.
+  Neither is in this repository.
 
 - **Chess and the call code changed names on 2026-12-06, and 0.0.5 does not
   follow.** A chess move is carried under the tag `hushroom-chess` with the
@@ -501,9 +373,8 @@ Licences and duplicate versions of one crate are not checked.
   board; and the two ends of a call show different codes, which reads as
   a call that is not private when it is. Chess messages stored under the
   old tag show the same way. This is read from the code: no game or call
-  was tried between an old build and a new one. The notes of 0.0.6 say
-  that everyone in a group updates together. Nothing reads the old names,
-  on purpose.
+  was tried between an old build and a new one. Nothing reads the old
+  names, on purpose.
 
 - **An invitation names its inviter from the invitation alone.** Since
   2026-12-06 an invitation shows its group's name, the member who made it
@@ -535,25 +406,15 @@ Licences and duplicate versions of one crate are not checked.
   is. Telling the two apart needs the sender's name, and a message that
   does not open does not give it.
 
-- **A member who is no admin could add someone, and went on alone
-  (2026-12-06).** Every client refuses a commit that adds or removes a
-  member or changes the settings unless an admin made it. The coordinator
-  cannot read a commit, stores it all the same, and the client that made
-  it sees it land and follows it. Hushroom checked this before removing a
-  member and before changing settings, and not before inviting or before
-  letting in someone who asked to join. In a group of thirteen on
-  `cordn.net` a member who was no admin invited someone: Hushroom moved to
-  the next epoch by itself, the others stayed, and for 35 minutes nothing it
-  sent could be opened by anyone (the reference client showed "Sealed
-  payload decrypt failed: invalid tag" for each), while Hushroom went on
-  showing the others' messages, which it opens with the keys it keeps for
-  earlier epochs. It noticed only when an admin's commit moved the others
-  on. Now inviting and letting someone in are refused with "Only group
-  admins can add members" before a key package is taken, the group type
-  refuses to make any such commit (`require_admin` in `mls/codecs.rs`), and
-  the Invite buttons in the header's box are off for a member who is no
-  admin, with a line that says to send the link (built, not seen on
-  screen). Left open:
+- **A commit of this device's that the others refuse (2026-12-06).** Every
+  client refuses a commit that adds or removes a member or changes the
+  settings unless an admin made it; the coordinator cannot read a commit
+  and stores it all the same. A member who was no admin invited someone
+  from Hushroom in a group of thirteen on `cordn.net`, and Hushroom went
+  on alone for 35 minutes. Inviting and letting someone in are now refused
+  for a member who is no admin, before a key package is taken
+  (`require_admin` in `mls/codecs.rs`), and the Invite buttons in the
+  header's box are off for them (built, not seen on screen). Left open:
   - **Nothing notices a commit of this device's that nobody followed.**
     The same would happen with any commit the others refuse for a reason
     Hushroom does not share. A sign is there to read: after this device's
@@ -571,28 +432,13 @@ Licences and duplicate versions of one crate are not checked.
     pressing one shows the refusal as an error. The link in the same box
     is how such a member brings someone in, and that box does not say so.
 
-- **A group's details, its admins and its sync state, set beside what
-  `cordn.net` shows (2026-12-07, built and not seen on screen).** The
-  reference web client has a page for each group (`src/routes/chat/[id]/info`
-  in `Cordn-msg/cordn-web`). Hushroom had the member list, renaming, and
-  removal in a member's right-click menu, and nothing else of it. Added:
-  - **Admins.** An admin makes a member an admin or takes that away from
-    the member's menu (`set_member_admin` in `runtime/groups.rs`): a change
-    of `adminPubkeys` in the group's settings, as the web client's editor
-    makes. The last admin is not taken off the list, because an empty list
-    lets every member add and remove people; in a group that names none,
-    naming one names whoever does it too. The timeline says who became an
-    admin and who no longer is. Run against the reference client both ways
-    (`the_reference_client_acts_as_the_admin_hushroom_made_it`).
-  - **A Details tab beside the member list**
-    (`src/ui/views/group_details.rs`): the group's name with what this
-    account is in it, its description, epoch and member count on a card,
-    how many admins there are, the coordinator, the group's id to copy,
-    and under **Sync** the positions known and read, a
-    sentence on what this device could not read, **Sync Now**, and **Clear
-    Notices**, which takes the "could not be decrypted" lines out of this
-    device's copy and reads nothing new.
-  Not done, each a piece of its own:
+- **A group's details, its admins and its sync state (built on 2026-12-07,
+  in 0.0.7, and not seen on screen by who wrote them):** making a member an
+  admin or taking that away from the member's menu, and the Details tab
+  beside the member list (`src/ui/views/group_details.rs`) with **Sync Now**
+  and **Clear Notices**. Set beside the page the reference web client has
+  for each group (`src/routes/chat/[id]/info` in `Cordn-msg/cordn-web`),
+  not done, each a piece of its own:
   - **Asking to be let back in.** The web client's "Ask to rejoin" sends
     the group's admins a request that replaces this device's place in the
     group, and its "Repair this chat" replays the stream from a saved
@@ -601,8 +447,6 @@ Licences and duplicate versions of one crate are not checked.
     been tried. This is the way back for the member described above.
   - **Approving join requests by itself**, per group, as the web client's
     switch does.
-  - **A group's icon and picture** could not be changed from Hushroom;
-    they can since 2026-12-07 (see "The Cordn repository" below).
   - The list of saved states and the list of each unreadable message, which
     the web client shows under Advanced: Hushroom keeps neither, only one
     line in the timeline for each run of unreadable messages.
@@ -610,38 +454,41 @@ Licences and duplicate versions of one crate are not checked.
     menu, with a line above the member list that says so. The Details tab
     carries a count while there is something on it to look into.
 
+- **Web links in the style of each site (2026-12-08, read from
+  `Cordn-msg/cordn-web` and not tried in a browser beyond one page).**
+  cordn.net routes by path from its root (`/chat/cordn1…`,
+  `/chat/coordinators?c=<nprofile>`) and answers 404 at `/app/`, which was
+  seen; Staircase's routes hang off a fragment under `/app/`. An invite and
+  a coordinator's link in the cordn.net style are now written as cordn.net
+  writes them (`restyle_group_link`, `restyle_coordinator_link` in
+  `links.rs`). Left open:
+  - **Nobody opened either link at cordn.net.** The forms are the ones its
+    own share buttons make, read from its source.
+  - **A prefix of the person's own** is taken for a Staircase-like site for
+    an invite (`<prefix>#cordn1…`) and for a deployment of the web client
+    for a coordinator (`<prefix>chat/coordinators?c=…`). A deployment of
+    the web client does not open the first. The setting does not ask which
+    kind of site the prefix is.
+  - **The staircase.chat forms were not opened either**; they are as
+    Hushroom has always written them.
+  - `links::profile_link` and `links::message_share` still write only the
+    instance's own address, staircase.chat, and nothing calls them.
+
 - **The web client's settings, set beside Hushroom's (2026-12-07, read
-  from `src/routes/chat/config` in `Cordn-msg/cordn-web`; nothing built).**
+  from `src/routes/chat/config` in `Cordn-msg/cordn-web`).**
   Hushroom has the identity, coordinators, backup, devices, media server,
   call service and appearance pages in some form. It has nothing of the
-  last four below; the first two were built on 2026-12-07:
-  - **Key packages: a page since 2026-12-07, not seen on screen.**
-    Settings has a Key Packages page (`src/ui/views/settings/key_packages.rs`),
-    with a card for each coordinator: the packages this device holds set
-    beside the ones the coordinator lists for the account, each saying
-    where invitations made with it open. It makes a one-use package,
-    removes a package here and on the coordinator, publishes a new
-    last-resort package in place of this device's, and clears the used
-    ones. It differs from the web client's page in three ways. There is no
-    switch for publishing by itself: Hushroom always keeps a last-resort
-    package published, so the one in use can be replaced and not removed.
-    A one-use package cannot be given a label. And a package no device
-    here holds is listed as "another device holds it" and not as orphaned.
-  - **Another device's last-resort package: asked about since
-    2026-12-07, not seen on screen.** The reference coordinator keeps one
-    last-resort package for an account by default
-    (`maxLastResortPerIdentity: 1`), so publishing one replaces the one
-    there. Hushroom now looks first, as the web client does
-    (`reconcile_key_packages`). Where the coordinator serves a last-resort
-    package this device does not hold, it publishes nothing and asks:
-    "Use This Device" or "Not Now". "Not Now" is remembered for that
-    package, in the account's store, and asked again only about another.
-    The web client's third choice, linking the devices so that they share
-    the package, is not offered: Hushroom has no linking
-    ([multi-device.md](multi-device.md)). The question also comes after a
-    backup is restored on a new machine while the old one's package is
-    still served, since a backup carries no key packages; there "Use This
-    Device" is the answer.
+  last four below; the first was built on 2026-12-07:
+  - **Key packages: a page and a question since 2026-12-07, neither seen
+    on screen by who wrote them.** The Key Packages page
+    (`src/ui/views/settings/key_packages.rs`) differs from the web client's
+    in three ways: there is no switch for publishing by itself, a one-use
+    package cannot be given a label, and a package no device here holds is
+    listed as "another device holds it" and not as orphaned. Where a
+    coordinator serves a last-resort package this device does not hold,
+    Hushroom asks "Use This Device" or "Not Now" before it publishes one;
+    the web client's third choice, linking the devices so that they share
+    the package, is not offered ([multi-device.md](multi-device.md)).
   - **Emoji packs:** adding one by `naddr`, searching relays for packs,
     removing one. Hushroom keeps a collection of saved pictures and has
     no page for packs.
@@ -661,8 +508,7 @@ specs (`spec/00.md` to `03.md`), the six application specs
 (`packages/core/src/contracts.ts`), and the commands and change log of the
 command-line client (`packages/cli`). Each item was then looked for in
 Hushroom's code. Nothing was run against the reference client for this
-list. What was missing and has been built since has a list of its own
-below. What the web client (`Cordn-msg/cordn-web`) has is under "Other Cordn
+What the web client (`Cordn-msg/cordn-web`) has is under "Other Cordn
 clients" above, and is not repeated here.
 
 ### What Hushroom does not have
@@ -697,92 +543,15 @@ clients" above, and is not repeated here.
   client and the command-line client do the same, so nobody would see one
   that Hushroom sent, and nobody sends one for Hushroom to show.
 
-### Built since, and what each leaves open
+### Built in 0.0.7, and what each leaves open
 
-These were on the list above when it was made on 2026-12-07 and were
-built that day; all of them are in 0.0.7. Each entry says what was built
-and then what it still does not do.
-
-- **Calendar events: built on 2026-12-07.** The cards, the form and the
-  reminders were tried in the installed app that day by the person it is
-  for; the reminders switch and the Events page of the window bar, added
-  after, have not been seen on screen by who wrote them
-  (`spec/applications/calendar-events.md`, a draft of 2026-11-18). A group
-  is its own calendar: an event is a message of kind `31922` (whole days)
-  or `31923` (a time), an answer to it is kind `31925`, and its author
-  cancels it with a kind `5` that carries the event's `a` tag. A later
-  message with the same `d` replaces the event in place. Hushroom reads
-  and writes all four (`chat/calendar.rs` and `runtime/calendar.rs` in
-  `hushroom-cordn`), with the checks of section 4 and the order of
-  revisions (`created_at`, then the cursor). On screen
-  (`src/ui/views/calendar.rs`):
-  - An event is one row in the conversation, a card with its title, when
-    it is, where, its link and description, the three answers (Going,
-    Maybe, Can't go) with who gave each, and for its author Edit and Cancel
-    Event. A changed event stays one row and says "changed"; a cancelled
-    one stays, marked, and takes no more answers. An event that breaks the
-    format's rules is a line that says it could not be read.
-  - "New Event" is in the + menu beside the message box, under Create Poll.
-    The form takes a title, All day, a start and an end, a location, a link
-    and a description. A day is chosen from the kit's calendar
-    (`DatePicker`), and a time from two lists, the hour and the minute in
-    steps of five: the kit's `TimePicker` steps a minute at a time. A new
-    event starts at the next full hour and lasts one; moving the start
-    moves the end with it. The first build gave the minute list a box too
-    narrow for two digits, which the kit then shows as `…` whatever is
-    chosen, so that a chosen minute looked as if it had not been taken; the
-    three boxes are now the kit's small size and as wide as what they name
-    (`HOUR_LIST_WIDTH`, `MINUTE_LIST_WIDTH`). That cause was worked out
-    from the kit's sizes and not seen on screen.
-  - The members pane has an Events tab between Members and Details: what
-    is coming up in the open group, by day, with its own "New Event".
-    Choosing an event goes to its card.
-  - The window bar has an Events button beside the Inbox's, with a count
-    of what is coming up, which opens the Events page in the
-    conversation's place (`src/ui/views/events_page.rs`): a calendar of
-    every group's events, past and to come, by month, week or day. It is
-    laid out as the web client's group calendar is (`GroupCalendar.svelte`,
-    read on 2026-12-07): a month is a grid of days with a dot for each
-    event, up to three, above the events of the day chosen, and a week and
-    a day are lists. An event's row has its title, its hours, its group,
-    this account's answer and how many answered what; choosing it opens
-    its card in place, with the answers and, for its author, Edit and
-    Cancel Event, and the arrow beside it opens its group at its row. One
-    that is over is shown fainter. Where it differs from the web client's:
-    it is of every group, with a list to narrow it to one, where theirs is
-    of the one group; each of the three ranges has steps back and on,
-    where theirs steps through months only; weeks start on Sunday whatever
-    the system says, as the kit's calendar in the event form does; and an
-    unanswered event shows its answers once opened, not on its row. "New
-    Event in …" posts to the group the page is narrowed to, or else to the
-    conversation it was opened over, on the day chosen. Escape, the button
-    again or choosing a conversation closes it. The button is in the
-    window bar and not in the side navigation on purpose, so that it stays
-    where it is if the side navigation is one day laid out as the web
-    client's is (see "Ideas raised and not started"). The page is fed by
-    the read of each group's events that the reminders make
-    (`Event::Calendar`, kept in `AppState::calendars`), which now follows
-    an event, an answer or a cancellation by under a second and not by up
-    to half a minute. A group whose events have not changed is not read
-    again, so the names of who answered are as they were at that read. A
-    floating panel listing only what is coming up was built first the same
-    day and replaced by the page before it was released.
-  - A reminder comes ten minutes before a timed event starts, as a desktop
-    notification titled with the group and a sound, for an event this
-    account answered Going or Maybe to, or posted and did not answer Can't
-    go (`cordn_chat/reminders.rs` in `hushroom-core`). It is this device's
-    alone: nothing is sent, and the web client has no reminders. It comes
-    whether or not the group is muted or open on screen. "Event Reminders"
-    under Settings, Notifications turns reminders off by themselves, banner
-    and sound; with desktop notifications off the sound still comes, as a
-    message's does; with message text hidden the banner says only that an
-    event is about to start. Hushroom looks every half minute, so
-    an event answered or posted inside its last ten minutes is reminded of
-    within that. Each group's events are read once at sign-in and again
-    when an event, an answer or a deletion arrives in it.
-
-  Answers and cancellations no longer raise a group's unread count; an
-  event and each change to it do. What it does not do:
+- **Calendar events** (`spec/applications/calendar-events.md`, a draft of
+  2026-11-18; `src/ui/views/calendar.rs`, `src/ui/views/events_page.rs`,
+  `cordn_chat/reminders.rs`). The cards, the form and the reminders were
+  tried in the installed app on 2026-12-07 by the person it is for; the
+  reminders switch and the Events page have not been seen on screen by who
+  wrote them. The width of the form's hour and minute lists was corrected
+  from the kit's sizes, not from the screen. What it does not do:
   - **A grid of hours.** The Events page's week and day are lists, as the
     web client's are, not columns of hours with an event drawn as long as
     it lasts. A month's day shows dots, not titles.
@@ -837,59 +606,18 @@ and then what it still does not do.
     replaces when that one's time is ahead of this device's clock, since
     the later of two by their own times is the one that stands.
 
-- **A key package for one invitation: built on 2026-12-07.** The Key
-  Packages page makes one ("Make One-Use Package"), as the command-line
-  client's `gen-kp` does without `--last-resort`. A coordinator hands a
-  one-use package out before the last-resort one, and it is marked used
-  when the invitation made with it is accepted (`runtime/inbox.rs`).
+- **Taking a key package back when signing out: one case not handled.** A
+  one-use package made for a request to join is taken back with the rest
+  (`withdraw_key_packages` in `runtime/key_packages.rs`), so a request
+  still waiting when its sender signs out cannot be approved, and has to be
+  made again. A coordinator that does not answer within four seconds keeps
+  its packages.
 
-- **Taking a key package back: built on 2026-12-07** (`kp_remove`,
-  spec/00 section 12). The Key Packages page removes one package, and
-  signing out takes back every package this device holds
-  (`withdraw_key_packages` in `runtime/key_packages.rs`), so that nobody is
-  invited through a device that has stopped reading. A package another
-  device published is left alone. Signing out waits four seconds at most
-  for the coordinators; one that does not answer keeps its packages. The
-  packages stay in the account's store, and signing in again publishes
-  the same last-resort package. **Not handled:** a one-use package made
-  for a request to join is taken back with the rest, so a request still
-  waiting when its sender signs out cannot be approved, and has to be
-  made again.
-
-- **Asking for one account's key packages: built on 2026-12-07** (`search`
-  on `kp_list`, in `@cordn/core` 0.8.0 of 2026-12-03). Hushroom names its
-  own account when it asks what a coordinator lists (`kp_list_own` in
-  `contextvm/coordinator.rs`), under the account's own key, which already
-  publishes the packages and so gives away nothing more. It no longer
-  reads every account's list. A coordinator from before `search` answers
-  with everyone's, and what is not this account's is dropped. The call
-  that lists every account (`kp_list`) is still there for
-  `examples/probe_coordinators.rs` and is not used by the app.
-
-- **A group's picture and icon: built on 2026-12-07, not seen on screen.**
-  A group's emoji, or its picture once fetched, stands where the `#` did
-  in the sidebar and the header, and heads the Details card (`group_mark`
-  in `src/ui/views/group_details.rs`). An admin sets both in Edit Group:
-  one emoji or letter, and a web address for the picture, as the web
-  client has it; there is no upload. An address that is no `https://` or
-  `http://` one is refused when set and not fetched when read, so a
-  `data:` picture another client stored is not shown. A voice channel's
-  icon is the word that makes it one (`is_voice_icon` in
-  `cordn_chat.rs`), so its icon is neither shown nor offered for change.
-  Saving the form with nothing changed no longer makes a commit. Fetching
-  the picture tells its host that this device has the group, as fetching
-  a profile picture tells that host; nothing turns it off.
-
-- **Mended on 2026-12-07.** A `cordn1` link that names its group or its
-  coordinator twice is refused, as `group-ref.md` section 5 asks
-  (`group_ref.rs`). A message, a change to a group, or the invitation a
-  change owes that is over the 1 MiB a coordinator takes is refused before
-  anything is stored or sent, with a sentence that says so (`payload_fits`
-  in `contextvm/coordinator.rs`); a refused message spends nothing of the
-  group's keys. The limit is the reference server's and not the protocol's,
-  so a coordinator that took more would be held to 1 MiB by Hushroom. A key
-  package is a few hundred bytes and a group id comes from a link that
-  cannot carry more than 255, so neither is checked.
+- **A group's picture and icon: not seen on screen.** An admin sets one
+  emoji or letter and a web address for the picture in Edit Group; there is
+  no upload. Fetching the picture tells its host that this device has the
+  group, as fetching a profile picture tells that host; nothing turns it
+  off.
 
 ### What Hushroom has
 
@@ -984,7 +712,8 @@ limits).
   anyone else a card for the group with a way to ask to join; the link
   carries the group's code and the event's id and nothing the event says.
   What is there to build on: `links::message_share` makes such a link but
-  only for the instance's own origin and nothing calls it; the link reader
+  only for the instance's own origin and nothing calls it (cordn.net wants
+  the path form, as `restyle_group_link` now writes for an invite); the link reader
   understands one (`GroupTarget::Message`) and nothing acts on the message
   it names; `Listed::item` is the row to jump to; `AppState::calendars` has
   every group's events to find the one linked.
@@ -1075,13 +804,6 @@ Names that only have to agree with each other (`YAPFAST_SKIA_*`,
 `YAPFAST_FRAMEWORK_*`) work and are cosmetic. Names kept on purpose are in
 [architecture](architecture.md#what-matrix-and-discord-left-behind).
 
-**Docs.** Every page in `docs/` was read against the code on 2026-12-08.
-[packaging](packaging.md), [the tray](tray.md), [keybinds](keybinds.md) and
-[Windows](windows-beta.md) described the earlier client and were written
-again from the workflows and the code; the others were corrected. None of it
-was tried on Linux or Windows: those four pages say what the code does
-there, and each lists what nobody has seen.
-
 **What a release lost with the earlier packaging.** The workflows that build
 a release replaced scripts that did more (read from both on 2026-12-08;
 [packaging](packaging.md#left-from-the-earlier-client)):
@@ -1114,5 +836,3 @@ a release replaced scripts that did more (read from both on 2026-12-08;
 `nix develop path:./nix` by themselves when `nix` is installed, as
 `scripts/build-appimage` among the packaging scripts does. That shell
 is the earlier client's and has not been tried with Hushroom, so on a
-machine with Nix the check may fail before it starts. The commit hook no
-longer does: it runs `scripts/check-format` with the tools installed.
