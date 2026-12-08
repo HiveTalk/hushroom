@@ -255,6 +255,9 @@ pub struct Layout {
     pub soundboard_muted_people: BTreeSet<String>,
     pub notifications: Option<bool>,
     pub notification_text: Option<bool>,
+    /// Whether a calendar event about to start is reminded of. On unless
+    /// turned off.
+    pub event_reminders: Option<bool>,
     pub sound_set: SoundSet,
     pub sound_volume: Option<u8>,
     pub adjust_each_sound: bool,

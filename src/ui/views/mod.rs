@@ -8,6 +8,7 @@ pub mod chat_markdown;
 pub mod common;
 pub mod composer;
 pub mod dialogs;
+pub mod events_panel;
 pub mod group_details;
 pub mod header;
 pub mod inbox;
@@ -390,6 +391,10 @@ impl Render for HushroomRootView {
                             s.inbox_open = false;
                             cx.notify();
                             true
+                        } else if s.events_panel_open {
+                            s.events_panel_open = false;
+                            cx.notify();
+                            true
                         } else if s.add_people_open {
                             s.add_people_open = false;
                             cx.notify();
@@ -465,6 +470,7 @@ impl Render for HushroomRootView {
             .child(shell)
             .when_some(compact_drawer_portal, |d, portal| d.child(portal))
             .child(inbox::render_inbox_popout(&self.store, window, cx))
+            .child(events_panel::render(&self.store, window, cx))
             .child(dialogs::render_dialogs(&self.store, window, cx))
             .child(dialogs::render_video_popout(&self.store, window, cx))
             .child(activities::render_activities_modal(&self.store, window, cx))

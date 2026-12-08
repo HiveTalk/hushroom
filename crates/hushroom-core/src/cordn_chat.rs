@@ -897,6 +897,9 @@ pub(crate) struct Cordn {
     search_pass: Arc<std::sync::atomic::AtomicU64>,
     /// The calendar events coming up, to remind of before they start.
     reminders: reminders::Reminders,
+    /// A look at the reminders is on its way sooner than the next regular
+    /// one, since an event or an answer to one arrived.
+    reminders_soon: bool,
 }
 
 /// Whether a message of this kind can change what a group's events are or
@@ -914,6 +917,7 @@ impl Cordn {
     /// reads all of a group's messages; the reminders follow when that is
     /// done.
     fn look_at_reminders(&mut self, events: &UnboundedSender<Event>) {
+        self.reminders_soon = false;
         let stale = self.reminders.take_stale();
         if stale.is_empty() {
             self.remind(crate::clock::now_ms() / 1000, events);
@@ -938,6 +942,48 @@ impl Cordn {
                 })
                 .collect();
             let _ = done.send(Done::Calendars(read));
+        });
+    }
+
+    /// Looks at the reminders in a moment and not at the next regular look,
+    /// so that an event just posted, changed or answered shows in the list
+    /// of every group's events without a wait. Asked again before that
+    /// moment, it is still the one look: a group catching up brings many
+    /// such messages at once.
+    fn look_at_reminders_soon(&mut self) {
+        if std::mem::replace(&mut self.reminders_soon, true) {
+            return;
+        }
+        let done = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            tokio::time::sleep(reminders::SOON).await;
+            let _ = done.send(Done::Reminders);
+        });
+    }
+
+    /// Tells the application what is coming up in a group whose events
+    /// were read again: those neither cancelled nor over, each with the row
+    /// of the conversation that shows it.
+    fn publish_calendar(
+        &self,
+        gid: &str,
+        cards: &[hushroom_cordn::chat::calendar::EventCard],
+        own_pk: &str,
+        profiles: &HashMap<String, ProfileRecord>,
+        now: u64,
+        events: &UnboundedSender<Event>,
+    ) {
+        let listed = cards
+            .iter()
+            .map(|card| crate::calendar_event::Listed {
+                event: Arc::new(calendar::event_view(card, own_pk, profiles)),
+                item: item_id(&card.id),
+            })
+            .filter(|listed| !listed.event.cancelled && !listed.event.is_over(now))
+            .collect();
+        let _ = events.send(Event::Calendar {
+            room: room_id(gid),
+            events: listed,
         });
     }
 
@@ -1034,6 +1080,7 @@ impl Cordn {
             video_sound: (1.0, false),
             search_pass: Arc::default(),
             reminders: reminders::Reminders::default(),
+            reminders_soon: false,
         };
 
         this.harvest_stored_expressions();
@@ -1170,6 +1217,7 @@ impl Cordn {
                     self.forget_sending(&gid, &arrived);
                     if messages.iter().any(|m| reminders_read(m.kind)) {
                         self.reminders.touch(&gid);
+                        self.look_at_reminders_soon();
                     }
                     self.publish_lists(events);
                     let rid = room_id(&gid);
@@ -1418,8 +1466,10 @@ impl Cordn {
                 Done::Calendars(read) => {
                     let now = crate::clock::now_ms() / 1000;
                     let own_pk = self.runtime.pubkey_hex();
+                    let profiles = self.profile_map();
                     for (gid, cards) in read {
                         self.reminders.set(&gid, &cards, &own_pk, now);
+                        self.publish_calendar(&gid, &cards, &own_pk, &profiles, now, events);
                     }
                     self.remind(now, events);
                 }

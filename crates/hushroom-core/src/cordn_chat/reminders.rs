@@ -23,6 +23,11 @@ pub const LEAD_SECS: u64 = 10 * 60;
 pub const CHECK_EVERY: std::time::Duration =
     std::time::Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
+/// How long after an event, an answer to one or a cancellation arrives its
+/// group's events are read again, when that is sooner than the next regular
+/// look. Long enough for what arrives together to be read once.
+pub const SOON: std::time::Duration = std::time::Duration::from_millis(750);
+
 /// An event this account is to be reminded of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Upcoming {

@@ -1851,7 +1851,7 @@ fn an_event_about_to_start_reminds_the_one_who_posted_it_once() {
                         Effect::Backend(command) => {
                             let _ = backend.send(command);
                         }
-                        Effect::Notify(alert) if alert.reminder => seen.push(alert),
+                        Effect::Remind(alert) => seen.push(alert),
                         _ => {}
                     }
                 }
@@ -1894,6 +1894,23 @@ fn an_event_about_to_start_reminds_the_one_who_posted_it_once() {
         false,
     );
     assert!(early.is_empty(), "{early:?}");
+    // It is in the list of what is coming up in every group all the same,
+    // with the row of the conversation that shows it.
+    let coming = |app: &Application| -> Vec<(String, String)> {
+        app.state
+            .calendars
+            .get(&room)
+            .into_iter()
+            .flatten()
+            .map(|listed| (listed.event.title.clone(), listed.item.clone()))
+            .collect()
+    };
+    let listed = coming(&alice);
+    let [(title, item)] = listed.as_slice() else {
+        panic!("expected the one event, got {listed:?}");
+    };
+    assert_eq!(title, "Later");
+    assert!(!item.is_empty());
 
     // One five minutes off is, as soon as the group has it, and once.
     post(&mut alice, "Standup", 300);
@@ -1918,4 +1935,7 @@ fn an_event_about_to_start_reminds_the_one_who_posted_it_once() {
         false,
     );
     assert!(again.is_empty(), "{again:?}");
+    let mut titles: Vec<String> = coming(&alice).into_iter().map(|(title, _)| title).collect();
+    titles.sort();
+    assert_eq!(titles, ["Later", "Standup"]);
 }

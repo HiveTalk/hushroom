@@ -398,33 +398,49 @@ pub fn answer_counts(event: &CalendarEvent) -> String {
     parts.join(" · ")
 }
 
-/// One day of the Events tab: the events listed under it, each with the
-/// conversation row that shows it.
-pub type Day = (NaiveDate, Vec<(Arc<CalendarEvent>, String)>);
+/// One day of a list of events: the events under it, each with what the
+/// list keeps beside it.
+pub type DayOf<T> = (NaiveDate, Vec<(Arc<CalendarEvent>, T)>);
+
+/// One day of the Events tab: each event with the conversation row that
+/// shows it.
+pub type Day = DayOf<String>;
 
 /// What the Events tab lists: the events of the open conversation that are
-/// neither cancelled nor over, soonest first and by day. One that began on
-/// an earlier day and is still on is listed under today.
+/// neither cancelled nor over, soonest first and by day.
 pub fn upcoming(messages: &[Arc<ChatMessage>], now: u64) -> Vec<Day> {
+    by_day(
+        messages
+            .iter()
+            .filter_map(|message| Some((message.event.clone()?, message.item.clone()))),
+        now,
+    )
+}
+
+/// Events by day, soonest first, without those cancelled or over. One that
+/// began on an earlier day and is still on is listed under today.
+pub fn by_day<T>(
+    listed: impl IntoIterator<Item = (Arc<CalendarEvent>, T)>,
+    now: u64,
+) -> Vec<DayOf<T>> {
     let today = clock::date(now);
-    let mut events: Vec<(NaiveDate, Arc<CalendarEvent>, String)> = messages
-        .iter()
-        .filter_map(|message| Some((message.event.clone()?, message.item.clone())))
+    let mut events: Vec<(NaiveDate, Arc<CalendarEvent>, T)> = listed
+        .into_iter()
         .filter(|(event, _)| !event.cancelled && !event.is_over(now))
-        .map(|(event, item)| {
+        .map(|(event, with)| {
             let day = today.map_or(event.first_day, |today| event.first_day.max(today));
-            (day, event, item)
+            (day, event, with)
         })
         .collect();
     // Within a day, all-day events come first, then by the hour.
     events.sort_by(|a, b| {
         (a.0, !a.1.all_day, a.1.start, &a.1.title).cmp(&(b.0, !b.1.all_day, b.1.start, &b.1.title))
     });
-    let mut days: Vec<Day> = Vec::new();
-    for (day, event, item) in events {
+    let mut days: Vec<DayOf<T>> = Vec::new();
+    for (day, event, with) in events {
         match days.last_mut() {
-            Some((last, listed)) if *last == day => listed.push((event, item)),
-            _ => days.push((day, vec![(event, item)])),
+            Some((last, listed)) if *last == day => listed.push((event, with)),
+            _ => days.push((day, vec![(event, with)])),
         }
     }
     days
@@ -970,6 +986,100 @@ pub fn dialogs(
     nodes
 }
 
+/// The heading of a day in a list of what is coming up.
+pub fn day_title(day: NaiveDate, today: Option<NaiveDate>, p: &HushroomPalette) -> AnyElement {
+    div()
+        .w_full()
+        .pt_2()
+        .text_size(px(11.0))
+        .font_weight(FontWeight::BOLD)
+        .text_color(p.muted)
+        .child(day_heading(day, today).to_uppercase())
+        .into_any_element()
+}
+
+/// An event's row in a list of what is coming up, under the heading of
+/// `day`: its title and this account's answer, its hours, the group it is
+/// in when the list is of more than one, where it is and who answered.
+/// What choosing it does is the list's to say.
+pub fn row(
+    id: SharedString,
+    event: &CalendarEvent,
+    day: NaiveDate,
+    group: Option<&str>,
+    now: u64,
+    twelve_hour: bool,
+    p: &HushroomPalette,
+) -> gpui::Stateful<gpui::Div> {
+    let counts = answer_counts(event);
+    let hover = p.row_hover;
+    div()
+        .id(id)
+        .w_full()
+        .min_w_0()
+        .p_2()
+        .rounded_md()
+        .bg(p.sunken)
+        .border_1()
+        .border_color(p.line)
+        .hover(move |d| d.bg(hover))
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .truncate()
+                        .child(event.title.clone()),
+                )
+                .when_some(event.mine, |d, mine| {
+                    d.child(Badge::new(mine.label()).variant(match mine {
+                        Answer::Going => BadgeVariant::Success,
+                        Answer::Maybe => BadgeVariant::Outline,
+                        Answer::CantGo => BadgeVariant::Secondary,
+                    }))
+                }),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(p.secondary)
+                .child(hours(event, day, now, twelve_hour)),
+        )
+        .when_some(group, |d, group| {
+            d.child(
+                div()
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.accent)
+                    .truncate()
+                    .child(group.to_owned()),
+            )
+        })
+        .when(!event.location.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(p.muted)
+                    .truncate()
+                    .child(event.location.clone()),
+            )
+        })
+        .when(!counts.is_empty(), |d| {
+            d.child(div().text_size(px(11.0)).text_color(p.muted).child(counts))
+        })
+}
+
 /// The Events tab's page: what is coming up in the open conversation, by
 /// day. Choosing an event goes to its card in the conversation.
 pub fn render_tab(
@@ -1005,81 +1115,24 @@ pub fn render_tab(
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut ix = 0usize;
     for (day, listed) in &days {
-        rows.push(
-            div()
-                .w_full()
-                .pt_2()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(p.muted)
-                .child(day_heading(*day, today).to_uppercase())
-                .into_any_element(),
-        );
+        rows.push(day_title(*day, today, p));
         for (event, item) in listed {
             let st = store.clone();
             let item = item.clone();
-            let counts = answer_counts(event);
-            let hover = p.row_hover;
             rows.push(
-                div()
-                    .id(SharedString::from(format!("events-tab-row-{ix}")))
-                    .w_full()
-                    .min_w_0()
-                    .p_2()
-                    .rounded_md()
-                    .bg(p.sunken)
-                    .border_1()
-                    .border_color(p.line)
-                    .hover(move |d| d.bg(hover))
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                        st.update(cx, |s, cx| s.dispatch(Action::Jump(item.clone()), cx));
-                    })
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .truncate()
-                                    .child(event.title.clone()),
-                            )
-                            .when_some(event.mine, |d, mine| {
-                                d.child(Badge::new(mine.label()).variant(match mine {
-                                    Answer::Going => BadgeVariant::Success,
-                                    Answer::Maybe => BadgeVariant::Outline,
-                                    Answer::CantGo => BadgeVariant::Secondary,
-                                }))
-                            }),
-                    )
-                    .child(div().text_xs().text_color(p.secondary).child(hours(
-                        event,
-                        *day,
-                        now,
-                        twelve_hour,
-                    )))
-                    .when(!event.location.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(p.muted)
-                                .truncate()
-                                .child(event.location.clone()),
-                        )
-                    })
-                    .when(!counts.is_empty(), |d| {
-                        d.child(div().text_size(px(11.0)).text_color(p.muted).child(counts))
-                    })
-                    .into_any_element(),
+                row(
+                    SharedString::from(format!("events-tab-row-{ix}")),
+                    event,
+                    *day,
+                    None,
+                    now,
+                    twelve_hour,
+                    p,
+                )
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    st.update(cx, |s, cx| s.dispatch(Action::Jump(item.clone()), cx));
+                })
+                .into_any_element(),
             );
             ix += 1;
         }

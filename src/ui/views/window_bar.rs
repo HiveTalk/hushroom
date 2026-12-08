@@ -89,6 +89,12 @@ pub fn render_window_bar(
             .filter(|r| r.mention_badge() || (r.direct && r.unread_badge()))
             .count() as u64;
     let inbox_open = s.inbox_open;
+    let events_open = s.events_panel_open;
+    let events_count = crate::ui::views::events_panel::count(
+        &s.app.state.calendars,
+        &s.app.state.rooms,
+        crate::ui::views::calendar::now_seconds(),
+    ) as u64;
     let maximized = window.is_maximized();
     let close_to_tray = s.layout.close_to_tray.unwrap_or(false);
 
@@ -97,6 +103,7 @@ pub fn render_window_bar(
     let store_fwd = store.clone();
     let store_switch = store.clone();
     let store_inbox = store.clone();
+    let store_events = store.clone();
     let store_settings = store.clone();
     let store_about = store.clone();
     let store_close = store.clone();
@@ -307,6 +314,45 @@ pub fn render_window_bar(
                     is_narrow,
                     cx,
                 ))
+                // Every group's events. Its count is of what is coming up
+                // and asks for nothing, so it is not in the Inbox's red.
+                .when(signed_in, |d| {
+                    d.child(attach_tooltip(
+                        div()
+                            .id("title-events-btn")
+                            .h(px(26.0))
+                            .px_2()
+                            .rounded(theme.radius_sm())
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .bg(if events_open {
+                                p.active
+                            } else {
+                                gpui::transparent_black()
+                            })
+                            .hover(move |st| st.bg(p.hover))
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                store_events.update(cx, |st, cx| {
+                                    st.toggle_events_panel(cx);
+                                });
+                            })
+                            .child(Icon::new(Lucide::CalendarDays).size(px(14.5)).color(
+                                if events_open {
+                                    p.accent
+                                } else {
+                                    p.secondary
+                                },
+                            ))
+                            .when(events_count > 0, |el| {
+                                el.child(unread_pill(events_count, false, &p))
+                            }),
+                        "title-events-tip",
+                        "Events: what is coming up in every group",
+                    ))
+                })
                 .when(signed_in, |d| {
                     d.child(attach_tooltip(
                         div()

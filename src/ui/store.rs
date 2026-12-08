@@ -470,6 +470,8 @@ pub struct HushroomStore {
     pub active_settings: SettingsSection,
     pub inbox_open: bool,
     pub inbox_tab: InboxTab,
+    /// The Events panel of the window bar, every group's events, is open.
+    pub events_panel_open: bool,
     pub pins_open: bool,
     pub add_people_open: bool,
     pub emoji_picker: Option<EmojiTarget>,
@@ -543,6 +545,7 @@ pub struct HushroomStore {
     pub timeline_last_scroll: Option<Instant>,
     timeline_scroll_watch: bool,
     pub inbox_scroll: Entity<SmoothScrollState>,
+    pub events_panel_scroll: Entity<SmoothScrollState>,
     pub settings_nav_scroll: Entity<SmoothScrollState>,
     pub settings_body_scroll: Entity<SmoothScrollState>,
     pub pins_scroll: Entity<SmoothScrollState>,
@@ -919,6 +922,7 @@ impl HushroomStore {
         let sidebar_scroll = observed_scroll(false, cx);
         let right_panel_scroll = observed_scroll(false, cx);
         let inbox_scroll = observed_scroll(false, cx);
+        let events_panel_scroll = observed_scroll(false, cx);
         let settings_nav_scroll = observed_scroll(false, cx);
         let settings_body_scroll = observed_scroll(false, cx);
         let pins_scroll = observed_scroll(false, cx);
@@ -1043,6 +1047,7 @@ impl HushroomStore {
             settings_open: false,
             active_settings: SettingsSection::Account,
             inbox_open: false,
+            events_panel_open: false,
             inbox_tab: InboxTab::Unreads,
             pins_open: false,
             add_people_open: false,
@@ -1101,6 +1106,7 @@ impl HushroomStore {
             timeline_last_scroll: None,
             timeline_scroll_watch: false,
             inbox_scroll,
+            events_panel_scroll,
             settings_nav_scroll,
             settings_body_scroll,
             pins_scroll,
@@ -1453,6 +1459,25 @@ impl HushroomStore {
                     }
                 }
                 Effect::Sound(sound) => {
+                    if Self::sound_effect_audible(&self.app.state.voice, sound) {
+                        self.play_sound(sound);
+                    }
+                }
+                // A reminder of an event: a notification and the sound of a
+                // message, as each of those is set, and neither when
+                // reminders are turned off.
+                Effect::Remind(_) if !self.layout.event_reminders.unwrap_or(true) => {}
+                Effect::Remind(alert) => {
+                    if self.layout.notifications.unwrap_or(true) {
+                        let style = notify::Style {
+                            text: self.layout.notification_text.unwrap_or(true),
+                        };
+                        #[cfg(target_os = "macos")]
+                        notify::macos::show(cx, &alert, style);
+                        #[cfg(not(target_os = "macos"))]
+                        self.notifier.show(alert, style);
+                    }
+                    let sound = hushroom_core::sounds::Sound::Message;
                     if Self::sound_effect_audible(&self.app.state.voice, sound) {
                         self.play_sound(sound);
                     }
@@ -3282,6 +3307,7 @@ impl HushroomStore {
             self.inbox_tab = self.preferred_inbox_tab();
             self.inbox_scroll
                 .update(cx, |s, _| s.set_scroll_y_synced(0.0));
+            self.events_panel_open = false;
             self.inbox_open = true;
         }
         cx.notify();

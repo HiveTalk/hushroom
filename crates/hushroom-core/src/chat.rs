@@ -2182,6 +2182,12 @@ pub enum Event {
     Notify(Notification),
     /// A calendar event this account means to go to is about to start.
     Remind(Reminder),
+    /// The events coming up in a group, neither cancelled nor over, sent
+    /// whenever they may have changed. None when it has none, or is left.
+    Calendar {
+        room: String,
+        events: Vec<crate::calendar_event::Listed>,
+    },
     /// People to start a DM with, as [`Command::FindPeople`] found them.
     People {
         query: String,

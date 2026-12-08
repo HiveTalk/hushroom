@@ -30,7 +30,7 @@ use super::{
     theme::{self, ClientStyle, CustomTheme},
 };
 
-fn test_room(id: &str, name: &str, direct: bool, members: u64) -> ChatRoom {
+pub(crate) fn test_room(id: &str, name: &str, direct: bool, members: u64) -> ChatRoom {
     ChatRoom {
         id: id.to_owned(),
         network: Network::Cordn,

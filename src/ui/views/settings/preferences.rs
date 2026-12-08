@@ -67,10 +67,12 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
 
     let notifs = s.layout.notifications.unwrap_or(true);
     let notif_text = s.layout.notification_text.unwrap_or(true);
+    let reminders = s.layout.event_reminders.unwrap_or(true);
     let close_tray = s.layout.close_to_tray.unwrap_or(false);
 
     let st1 = store.clone();
     let st2 = store.clone();
+    let st3 = store.clone();
     let st4 = store.clone();
 
     const ALERTS: (&str, &str) = (
@@ -80,6 +82,10 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
     const TEXT: (&str, &str) = (
         "Show Message Text Preview",
         "Include message excerpts in desktop notification banners.",
+    );
+    const REMINDERS: (&str, &str) = (
+        "Event Reminders",
+        "Remind ten minutes before a calendar event starts that you posted or answered Going or Maybe to.",
     );
     const TRAY: (&str, &str) = (
         "Minimize to System Tray on Close",
@@ -118,6 +124,20 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
                 });
             },
         ))
+        .child(toggle_row(
+            "notif-reminders",
+            REMINDERS.0,
+            REMINDERS.1,
+            reminders,
+            &p,
+            move |checked, _, cx| {
+                st3.update(cx, |st, cx| {
+                    st.layout.event_reminders = Some(checked);
+                    st.schedule_save_layout(cx);
+                    cx.notify();
+                });
+            },
+        ))
     } else {
         card.child(unavailable_row(
             "notif-en",
@@ -130,6 +150,13 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
             "notif-txt",
             TEXT.0,
             TEXT.1,
+            NOT_ON_THIS_SYSTEM,
+            &p,
+        ))
+        .child(unavailable_row(
+            "notif-reminders",
+            REMINDERS.0,
+            REMINDERS.1,
             NOT_ON_THIS_SYSTEM,
             &p,
         ))

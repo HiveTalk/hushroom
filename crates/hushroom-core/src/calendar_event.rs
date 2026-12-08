@@ -58,6 +58,14 @@ pub struct CalendarEvent {
     pub mine: Option<Answer>,
 }
 
+/// An event in the list of what is coming up in every group: the event,
+/// and the row of its group's conversation that shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub event: std::sync::Arc<CalendarEvent>,
+    pub item: String,
+}
+
 impl CalendarEvent {
     /// The first and last local day of a timed event.
     pub fn local_days(start: u64, end: Option<u64>) -> (NaiveDate, NaiveDate) {

@@ -622,7 +622,10 @@ clients" above, and is not repeated here.
 
 ### What Hushroom does not have
 
-- **Calendar events: built on 2026-12-07, not seen on screen**
+- **Calendar events: built on 2026-12-07.** The cards, the form and the
+  reminders were tried in the installed app that day by the person it is
+  for; the reminders switch and the Events panel of the window bar, added
+  after, have not been seen on screen
   (`spec/applications/calendar-events.md`, a draft of 2026-11-18). A group
   is its own calendar: an event is a message of kind `31922` (whole days)
   or `31923` (a time), an answer to it is kind `31925`, and its author
@@ -653,24 +656,43 @@ clients" above, and is not repeated here.
   - The members pane has an Events tab between Members and Details: what
     is coming up in the open group, by day, with its own "New Event".
     Choosing an event goes to its card.
+  - The window bar has an Events button beside the Inbox's, with a count
+    of what is coming up, which opens a panel of every group's events by
+    day (`src/ui/views/events_panel.rs`): each with its title, its hours,
+    its group, this account's answer and how many answered what. Choosing
+    one opens its group at its card. It lists events this account has not
+    answered too, and those of a muted group. The button is in the window
+    bar and not in the side navigation on purpose, so that it stays where
+    it is if the side navigation is one day laid out as the web client's
+    is (see "Ideas raised and not started"). The panel is fed by the read
+    of each group's events that the reminders make
+    (`Event::Calendar`, kept in `AppState::calendars`), which now follows
+    an event, an answer or a cancellation by under a second and not by up
+    to half a minute. A group whose events have not changed is not read
+    again, so the names of who answered are as they were at that read.
   - A reminder comes ten minutes before a timed event starts, as a desktop
     notification titled with the group and a sound, for an event this
     account answered Going or Maybe to, or posted and did not answer Can't
     go (`cordn_chat/reminders.rs` in `hushroom-core`). It is this device's
     alone: nothing is sent, and the web client has no reminders. It comes
-    whether or not the group is muted or open on screen, and not when
-    notifications are switched off; with message text hidden it says only
-    that an event is about to start. Hushroom looks every half minute, so
+    whether or not the group is muted or open on screen. "Event Reminders"
+    under Settings, Notifications turns reminders off by themselves, banner
+    and sound; with desktop notifications off the sound still comes, as a
+    message's does; with message text hidden the banner says only that an
+    event is about to start. Hushroom looks every half minute, so
     an event answered or posted inside its last ten minutes is reminded of
     within that. Each group's events are read once at sign-in and again
     when an event, an answer or a deletion arrives in it.
 
   Answers and cancellations no longer raise a group's unread count; an
   event and each change to it do. What it does not do:
-  - **A month grid.** The Events tab is a list by day. The spec asks for
-    neither.
-  - **Reminders only while Hushroom runs**, and with nothing to set: not
-    how long before, not which events, and none for an all-day event,
+  - **A month grid.** The Events tab and the Events panel are lists by
+    day. The spec asks for neither.
+  - **A new event from the Events panel.** It has no "New Event": an event
+    belongs to a group, and is posted from that group.
+  - **Reminders only while Hushroom runs**, and with nothing to set but
+    on or off: not how long before, not which events, and none for an
+    all-day event,
     which has no moment to come before. What was reminded of is not kept,
     so closing and opening Hushroom inside an event's last ten minutes
     reminds of it a second time; an event whose start is moved is reminded
@@ -860,6 +882,18 @@ limits).
   connections would save sockets on coordinators not in use, at the price of
   a reconnect before the next send to them. This was reasoned from the code,
   not measured.
+
+- **A side navigation laid out as the web client's is.** Raised on
+  2026-12-07 by the person Hushroom is for. Hushroom's is Discord's: a rail
+  of coordinators, and beside it the groups of the one chosen. The web
+  client lists every group in one column, which the person sorts into
+  folders of their own, whatever coordinator each group is on. The idea is
+  to let the person choose between the two. Hushroom already reads and
+  writes the folder list (`chat/folders.rs`) and shows its folders as the
+  headings of a coordinator's groups, so what is missing is the one column
+  across coordinators. Nothing is designed. What is
+  reached from the window bar (the Inbox, Events, Settings) would stay
+  where it is under either.
 
 ## Leftovers found and not fixed
 

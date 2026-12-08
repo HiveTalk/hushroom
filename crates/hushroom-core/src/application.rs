@@ -234,6 +234,9 @@ pub struct Editing {
 #[derive(Default)]
 pub struct AppState {
     pub voice: voice::State,
+    /// The events coming up in each group that has any, by room id: those
+    /// neither cancelled nor over when the group's events were last read.
+    pub calendars: std::collections::BTreeMap<String, Vec<crate::calendar_event::Listed>>,
     /// DMs pinned to the top of the DM list on this device, by room id, the
     /// first pinned first.
     pub pinned: Vec<String>,
@@ -1348,6 +1351,10 @@ pub enum Effect {
     Notify(chat::Alert),
     /// Play one of Hushroom's sounds, as the person set them.
     Sound(crate::sounds::Sound),
+    /// Remind the person of a calendar event about to start, with a
+    /// notification and the sound of a message, unless they turned
+    /// reminders off.
+    Remind(chat::Alert),
     /// List the system's audio devices for the preview, then report them
     /// through [`Application::preview_devices`].
     ListDevices,
@@ -2179,10 +2186,16 @@ impl Application {
                     mention: false,
                     reminder: true,
                 };
-                return vec![
-                    Effect::Notify(alert),
-                    Effect::Sound(crate::sounds::Sound::Message),
-                ];
+                return vec![Effect::Remind(alert)];
+            }
+            // What is coming up in a group, for the list of every group's
+            // events. A group with nothing coming up is not kept.
+            Event::Calendar { room, events } => {
+                if events.is_empty() {
+                    self.state.calendars.remove(&room);
+                } else {
+                    self.state.calendars.insert(room, events);
+                }
             }
             Event::Timeline { room, messages } => {
                 // A window on its way replaces what showed before.

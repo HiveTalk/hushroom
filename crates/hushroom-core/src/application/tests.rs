@@ -124,12 +124,14 @@ fn a_reminder_is_titled_with_its_group_and_comes_whatever_the_group_is_set_to() 
         }))
     };
     let shown = |effects: Vec<Effect>| match effects.as_slice() {
-        [Effect::Notify(alert), Effect::Sound(Sound::Message)] => {
+        // Its own effect and no message's, so that reminders can be turned
+        // off by themselves.
+        [Effect::Remind(alert)] => {
             assert!(alert.reminder && !alert.call && !alert.mention);
             assert_eq!(alert.body, "📅 Meetup starts in 10 minutes");
             (alert.room.clone(), alert.title.clone())
         }
-        _ => panic!("expected one notification and the message sound"),
+        _ => panic!("expected one reminder"),
     };
     assert_eq!(
         shown(remind(&mut app, "games")),
@@ -155,6 +157,51 @@ fn a_reminder_is_titled_with_its_group_and_comes_whatever_the_group_is_set_to() 
 
     // One for a group that is not listed, as after leaving it, is dropped.
     assert!(remind(&mut app, "unknown").is_empty());
+}
+
+#[test]
+fn what_is_coming_up_is_kept_by_group_and_dropped_with_its_last_event() {
+    use crate::calendar_event::{CalendarEvent, Listed};
+
+    let mut app = connected();
+    let listed = |title: &str| Listed {
+        event: Arc::new(CalendarEvent {
+            title: title.into(),
+            ..Default::default()
+        }),
+        item: format!("row-{title}"),
+    };
+    let titles = |app: &Application, room: &str| -> Vec<String> {
+        app.state
+            .calendars
+            .get(room)
+            .into_iter()
+            .flatten()
+            .map(|listed| listed.event.title.clone())
+            .collect()
+    };
+    let calendar = |room: &str, events: Vec<Listed>| Event::Calendar {
+        room: room.into(),
+        events,
+    };
+
+    app.apply(calendar("games", vec![listed("Meetup"), listed("Finals")]));
+    app.apply(calendar("general", vec![listed("Standup")]));
+    assert_eq!(titles(&app, "games"), ["Meetup", "Finals"]);
+    assert_eq!(titles(&app, "general"), ["Standup"]);
+
+    // What comes for a group replaces what was kept for it, and no other's.
+    app.apply(calendar("games", vec![listed("Finals")]));
+    assert_eq!(titles(&app, "games"), ["Finals"]);
+    assert_eq!(titles(&app, "general"), ["Standup"]);
+
+    // A group with nothing left, or left itself, is not kept at all.
+    app.apply(calendar("games", vec![]));
+    assert!(!app.state.calendars.contains_key("games"));
+
+    // Signing out forgets every group's.
+    app.apply(Event::LoggedOut);
+    assert!(app.state.calendars.is_empty());
 }
 
 #[test]
