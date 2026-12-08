@@ -619,29 +619,16 @@ clients" above, and is not repeated here.
   group, as fetching a profile picture tells that host; nothing turns it
   off.
 
-### What Hushroom has
+### Not run against the reference client
 
-Each found in the code. `tests/interop_reference.rs` runs joining a group
-from either side, messages, the live stream, a last-resort package used
-twice, a change of admins, competing commits and files against the
-reference client and coordinator; the rest of this list is not run
-against them.
-
-- All eleven coordinator calls by the names in `contracts.ts`, with reads in
-  pages that follow the coordinator's `next`, acknowledgements and groups
-  split at 500 to a request, and the live stream read as lines whatever
-  the chunks (`contextvm/coordinator.rs`, `contextvm/records.rs`).
-- Sealed payloads (spec/03), the message envelope with its id and its
-  sender checked (spec/02), and the group settings extension with its
-  admins (spec/01).
-- Invitations with the `after` hint, and requests to join: sending one from
-  a link, letting someone in, declining, and acknowledging.
-- Encrypted media as `cordn-em-v1`, and `cordn1` group links.
-- A published key package is checked against its signer before it is used
-  (spec/00 section 9).
-- Requests to a coordinator are gift-wrapped by default
-  (`contextvm/client.rs`), which the command-line client does only when
-  told `--transport-encryption required`.
+`tests/interop_reference.rs` runs joining a group from either side,
+messages, the live stream, a last-resort package used twice, a change of
+admins, competing commits and files against the reference client and
+coordinator. The rest of what Hushroom has of the specs was found in the
+code and is run only against Hushroom itself: reads in pages and requests
+split at 500, requests to join and declining one, the `after` hint on an
+invitation, the check of a published key package against its signer, and
+requests to a coordinator gift-wrapped by default.
 
 ### Where Hushroom differs on purpose
 
@@ -669,7 +656,7 @@ every name but two. Who else reads each name was looked up in the code and
 in `Cordn-msg/cordn-web` and `Cordn-msg/cordn` (GitHub's code search, which
 may miss a file); the Staircase app's own source was not read.
 
-**Renamed, each with a way across.** How the folder and database are
+**Renamed, with something still to see.** How the folder and database are
 renamed is in [architecture](architecture.md).
 
 - **The folder `staircase/` is `account/`, and `staircase.sqlite3` is
@@ -691,18 +678,6 @@ renamed is in [architecture](architecture.md).
   later release no longer see each other's folders and read marks, and the
   same holds for the Staircase app on that account, which is why the
   pairing box no longer names it.
-- **A backup's `staircase` key is `hushroom`** (`codec/backup.rs`): the
-  pairing and each group's extras. Either is read. A backup written by a
-  later release and restored in 0.0.7 or earlier, or in the Staircase app,
-  loses that part and keeps the account and its groups. The account's id
-  in a backup starts with `hushroom-` where it started with `staircase-`;
-  nothing compares it.
-- **`staircase-builtin:sticker/` is `hushroom-builtin:sticker/`, and the
-  pack is `builtin:hushroom-stickers`** (`codec/nip30.rs`). Either is read.
-  It turned out that Hushroom never sends the scheme: a sticker goes out as
-  its `:name:` with the picture sealed beside it, so nothing changes for
-  whoever receives one. The drawings and their names are still the
-  Staircase app's.
 
 **Kept, and why**
 
