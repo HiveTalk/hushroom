@@ -2,7 +2,9 @@
 
 What was looked at and deliberately left, so it can be picked up without
 finding it all again. Each section says what is known and what is undecided.
-File references were right on 2026-12-04.
+Every file and function of Hushroom's named here was looked for again on
+2026-12-08 and found. A section's own dates say when what it claims was last
+seen to be true.
 
 ## Message search
 
@@ -218,6 +220,47 @@ nothing could stop; it no longer does. The other long-lived
 tasks (the watch on paired devices, look-ups of referred-to events) are not
 kept running this way; a panic in one ends it until the next start.
 
+## Newer releases, and updating from inside the app
+
+How Hushroom looks for a release and installs one is in
+[packaging](packaging.md#newer-releases). Left open on 2026-12-08, most
+pressing first:
+
+- **Nobody has seen an update install.** Releases carry a signature made
+  with Hushroom's own key since 0.0.6, and 0.0.7 (2026-12-08) is the first
+  release a released copy could move to. The signature on 0.0.7's
+  `SHA256SUMS.txt` was checked by hand against `packaging/keys/stable.pub`,
+  and the tests cover which file is chosen, the signature and the checksum
+  (`src/update.rs`, `src/update/`). Pressing **Update and Restart** in a
+  released copy has not been done on any system: the download, the app
+  bundle put in place on macOS, the AppImage renamed over itself, the silent
+  run of the Windows installer, and the new copy starting. To try: in a
+  0.0.6 or 0.0.7 from its release, Settings, About, **Check for Updates**,
+  then **Update and Restart** once a newer release is out. On macOS, see
+  also whether the keychain asks for the login password after it (the next
+  section) and whether notifications stay allowed.
+- **The Windows and Linux files of a release have not been started by who
+  wrote this.** CI builds and tests on both, and the release workflow
+  packages them. Of 0.0.7, only the app inside the macOS disk image was run
+  (`--version` and `--smoke-test`).
+- **Looking when it starts, on by default, has not run in a release.** It
+  is in `main` since 2026-12-08 for the release after 0.0.7. A build from a
+  checkout keeps it off, so only the tests have run it: the default for
+  each kind of build, a choice that is kept, and a `layout.json` from 0.0.7.
+  An install that had the earlier switch off looks from then on, since that
+  switch could not tell "off" from "never asked"; the notes for 0.0.8 say
+  so.
+- **Someone on 0.0.7 or earlier is not told of 0.0.8** unless they turned
+  the look on themselves. A line on 0.0.7's release page asking them to was
+  thought of and not written.
+- **It looks when it starts and not again.** A copy left running for weeks
+  hears of a release at its next start, or when **Check for Updates** is
+  pressed.
+- **The "Update" button for a release that is out is in Hushroom's own
+  window bar.** A narrow window leaves it out, and the system's title bar
+  takes that bar away, as it does the Events button. The message in the
+  window and the About page still tell.
+
 ## The account key and the keychain
 
 How the key is kept is in [architecture](architecture.md). Left open on
@@ -406,7 +449,8 @@ What the advisory database lists for `Cargo.lock` (asked of osv.dev on
   1.54.1, `rustix` 1.1.6, `heapless` 0.9.4. With them, four versions that
   had been withdrawn from crates.io: `async-executor`, `clipboard-win`,
   `pin-project-lite`, `yoke-derive`. Nothing else in the lock file was
-  moved.
+  moved. `serde_json` 1.0.157 followed on 2026-12-07, for two advisories
+  the weekly check then reported.
 - **`rusqlite` 0.41, for the SQLite it bundles.** The SQLite in
   `libsqlite3-sys` 0.38 can return stale memory when it opens a database
   beside a `-wal` file somebody else wrote; 0.39, which `rusqlite` 0.41
@@ -457,9 +501,9 @@ Licences and duplicate versions of one crate are not checked.
   board; and the two ends of a call show different codes, which reads as
   a call that is not private when it is. Chess messages stored under the
   old tag show the same way. This is read from the code: no game or call
-  was tried between an old build and a new one. The next release's notes
-  have to say that everyone in a group updates together. Nothing reads
-  the old names, on purpose.
+  was tried between an old build and a new one. The notes of 0.0.6 say
+  that everyone in a group updates together. Nothing reads the old names,
+  on purpose.
 
 - **An invitation names its inviter from the invitation alone.** Since
   2026-12-06 an invitation shows its group's name, the member who made it
@@ -617,10 +661,47 @@ specs (`spec/00.md` to `03.md`), the six application specs
 (`packages/core/src/contracts.ts`), and the commands and change log of the
 command-line client (`packages/cli`). Each item was then looked for in
 Hushroom's code. Nothing was run against the reference client for this
-list. What the web client (`Cordn-msg/cordn-web`) has is under "Other Cordn
+list. What was missing and has been built since has a list of its own
+below. What the web client (`Cordn-msg/cordn-web`) has is under "Other Cordn
 clients" above, and is not repeated here.
 
 ### What Hushroom does not have
+
+- **More than one device** (`spec/applications/multi-device.md`). The
+  command-line client builds it (`packages/cli/src/multiDevice.ts`), and
+  its 0.10.0 added the choice between forks, relay hints in a group's
+  document, and the list of coordinators a last-resort package is
+  published to. Hushroom has the tip,
+  the pairing code, and sync of folders and read marks. The plan and the
+  decisions it needs are in [multi-device](multi-device.md).
+
+- **A group that moves to another coordinator.** This is a draft on the
+  branch `feat/coordinator-handoff-spec`
+  (`spec/applications/coordinator-handoff.md`, last changed on 2026-10-02
+  and not merged), but the reference code on `master` already carries its
+  field: `coordinator_routing`, after `image_url` in a group's settings,
+  which names the coordinator in use and the ones the group may fall back
+  to. Hushroom keeps those bytes and writes them back when it changes a
+  group's settings (`mls/extensions.rs`), and reads none of them. It does
+  not follow a group whose admins move it, try a fallback when a
+  coordinator stops answering, write the `prev` tags the draft links
+  messages with, or look for gaps. A group moved by another client would
+  go quiet in Hushroom, which would go on reading and posting at the old
+  coordinator. Whether any client makes such a move today was not checked.
+  Worth waiting for the draft to be merged before building on it.
+
+- **Blurred previews of media: left out on purpose (2026-12-07).** An
+  attachment may carry `blurhash` or `thumbhash` to show while the file
+  loads (`encrypted-media.md` section 5). Hushroom carries both through its
+  codec (`codec/imeta.rs`), sends neither, and shows neither. The web
+  client and the command-line client do the same, so nobody would see one
+  that Hushroom sent, and nobody sends one for Hushroom to show.
+
+### Built since, and what each leaves open
+
+These were on the list above when it was made on 2026-12-07 and were
+built that day; all of them are in 0.0.7. Each entry says what was built
+and then what it still does not do.
 
 - **Calendar events: built on 2026-12-07.** The cards, the form and the
   reminders were tried in the installed app that day by the person it is
@@ -756,29 +837,6 @@ clients" above, and is not repeated here.
     replaces when that one's time is ahead of this device's clock, since
     the later of two by their own times is the one that stands.
 
-- **More than one device** (`spec/applications/multi-device.md`). The
-  command-line client builds it (`packages/cli/src/multiDevice.ts`), and
-  its 0.10.0 added the choice between forks, relay hints in a group's
-  document, and the list of coordinators a last-resort package is
-  published to. Hushroom has the tip,
-  the pairing code, and sync of folders and read marks. The plan and the
-  decisions it needs are in [multi-device](multi-device.md).
-
-- **A group that moves to another coordinator.** This is a draft on the
-  branch `feat/coordinator-handoff-spec`
-  (`spec/applications/coordinator-handoff.md`, last changed on 2026-10-02
-  and not merged), but the reference code on `master` already carries its
-  field: `coordinator_routing`, after `image_url` in a group's settings,
-  which names the coordinator in use and the ones the group may fall back
-  to. Hushroom keeps those bytes and writes them back when it changes a
-  group's settings (`mls/extensions.rs`), and reads none of them. It does
-  not follow a group whose admins move it, try a fallback when a
-  coordinator stops answering, write the `prev` tags the draft links
-  messages with, or look for gaps. A group moved by another client would
-  go quiet in Hushroom, which would go on reading and posting at the old
-  coordinator. Whether any client makes such a move today was not checked.
-  Worth waiting for the draft to be merged before building on it.
-
 - **A key package for one invitation: built on 2026-12-07.** The Key
   Packages page makes one ("Make One-Use Package"), as the command-line
   client's `gen-kp` does without `--last-resort`. A coordinator hands a
@@ -807,13 +865,6 @@ clients" above, and is not repeated here.
   with everyone's, and what is not this account's is dropped. The call
   that lists every account (`kp_list`) is still there for
   `examples/probe_coordinators.rs` and is not used by the app.
-
-- **Blurred previews of media: left out on purpose (2026-12-07).** An
-  attachment may carry `blurhash` or `thumbhash` to show while the file
-  loads (`encrypted-media.md` section 5). Hushroom carries both through its
-  codec (`codec/imeta.rs`), sends neither, and shows neither. The web
-  client and the command-line client do the same, so nobody would see one
-  that Hushroom sent, and nobody sends one for Hushroom to show.
 
 - **A group's picture and icon: built on 2026-12-07, not seen on screen.**
   A group's emoji, or its picture once fetched, stands where the `#` did
