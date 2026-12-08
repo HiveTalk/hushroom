@@ -4,6 +4,7 @@ pub mod account;
 pub mod appearance;
 pub mod preferences;
 pub mod cordn;
+pub mod key_packages;
 pub mod voice;
 
 use kit::core::{ActiveTheme, Space};
@@ -86,6 +87,7 @@ pub fn render_settings_modal(
     let body: gpui::AnyElement = match active {
         SettingsSection::Account => account::render(store, cx),
         SettingsSection::Coordinators => cordn::render_coordinators(store, cx),
+        SettingsSection::KeyPackages => key_packages::render(store, cx),
         SettingsSection::Relays => cordn::render_relays(store, cx),
         SettingsSection::Voice => voice::render(store, cx),
         SettingsSection::Appearance => appearance::render(store, window, cx),

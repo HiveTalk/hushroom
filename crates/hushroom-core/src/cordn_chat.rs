@@ -105,6 +105,7 @@ pub const FOLDER_PREFIX: &str = "staircase:folder:";
 pub const ITEM_PREFIX: &str = "s:";
 
 pub use hushroom_cordn::links::{InviteLinkStyle, restyle_group_link};
+pub use hushroom_cordn::runtime::{CoordinatorKeyPackages, KeyPackageView};
 
 /// Canonical Nostr `npub1` identity of Hushroom's author, the HiveTalk group.
 pub const HUSHROOM_AUTHOR_NPUB: &str =
@@ -274,6 +275,37 @@ pub enum CordnCommand {
     ReconcileCoordinator {
         pubkey: String,
     },
+    /// Ask every coordinator again which of the account's key packages it
+    /// lists; [`CordnCoordinator::key_packages`] follows.
+    RefreshKeyPackages,
+    /// Publish a key package that one invitation uses up.
+    MakeKeyPackage {
+        coordinator: String,
+    },
+    /// Take a key package back from its coordinator and forget it here.
+    RemoveKeyPackage {
+        coordinator: String,
+        kp_ref: String,
+    },
+    /// Publish a new last-resort key package in place of this device's.
+    ReplaceLastResortKeyPackage {
+        coordinator: String,
+    },
+    /// Publish this device's last-resort key package in place of the one
+    /// another device published, so that invitations open here.
+    UseThisDeviceForInvitations {
+        coordinator: String,
+    },
+    /// Leave another device's last-resort key package where it is, and do
+    /// not ask about that one again.
+    LeaveKeyPackageElsewhere {
+        coordinator: String,
+        kp_ref: String,
+    },
+    /// Forget the one-use key packages that invitations have used up.
+    ClearUsedKeyPackages {
+        coordinator: String,
+    },
     SaveRelaySettings {
         discovery_relays: Vec<String>,
         search_relays: Vec<String>,
@@ -415,6 +447,9 @@ pub struct CordnCoordinator {
     pub last_ok_at: Option<i64>,
     pub last_error: Option<String>,
     pub share_link: Option<String>,
+    /// The account's key packages for this coordinator, on this device and
+    /// as the coordinator lists them. `None` until it has been asked.
+    pub key_packages: Option<CoordinatorKeyPackages>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -787,6 +822,8 @@ pub(crate) enum Done {
         picture: Option<Arc<Picture>>,
     },
     RefreshSnapshot,
+    /// What coordinators answered about the account's key packages.
+    KeyPackages(Vec<CoordinatorKeyPackages>),
     /// Linked devices were just enabled: the URI to pair the next one with.
     PairingReady(SecretString),
     OperationNotice(Option<String>),
@@ -809,6 +846,8 @@ pub(crate) struct Cordn {
     avatar_inflight: HashSet<String>,
     profile_inflight: HashSet<String>,
     watched_coordinators: HashSet<String>,
+    /// The account's key packages by coordinator, as last asked.
+    key_packages: HashMap<String, CoordinatorKeyPackages>,
     emoji_packs: Vec<EmojiPack>,
     user_gifs: Vec<UserGif>,
     custom_emoji_pictures: HashMap<String, Arc<Picture>>,
@@ -901,6 +940,7 @@ impl Cordn {
             avatar_inflight: HashSet::new(),
             profile_inflight: HashSet::new(),
             watched_coordinators: HashSet::new(),
+            key_packages: HashMap::new(),
             emoji_packs: vec![BuiltInPack::pack()],
             user_gifs: Vec::new(),
             custom_emoji_pictures,
@@ -952,6 +992,7 @@ impl Cordn {
         let done_sync = this.done_tx.clone();
         this.tasks.spawn(async move {
             let _ = rt.reconcile_all_coordinators().await;
+            let _ = done_sync.send(Done::KeyPackages(rt.key_packages_everywhere().await));
             let _ = rt.poll_inbox().await;
             let _ = rt.catch_up_all_groups().await;
             if rt.md_config().map(|c| c.enabled).unwrap_or(false) {
@@ -1254,6 +1295,12 @@ impl Cordn {
                     self.publish_lists(events);
                     self.publish_snapshot(events);
                 }
+                Done::KeyPackages(answers) => {
+                    for answer in answers {
+                        self.key_packages.insert(answer.coordinator.clone(), answer);
+                    }
+                    self.publish_snapshot(events);
+                }
                 Done::PairingReady(uri) => {
                     let _ = events.send(Event::PairingUri(Some(uri)));
                 }
@@ -1524,6 +1571,7 @@ fn coordinator_summary(c: &CoordinatorRecord) -> CordnCoordinator {
             &c.relays,
             (!lbl.is_empty()).then_some(lbl),
         ),
+        key_packages: None,
     }
 }
 

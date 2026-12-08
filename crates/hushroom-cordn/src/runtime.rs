@@ -24,7 +24,7 @@ use crate::contextvm::client::{
     ContextVmClient, ContextVmConfig, ContextVmTransport, RelayTransport,
 };
 use crate::contextvm::contracts::{
-    ConsumedJoinRequest, ConsumedWelcome, GroupCursor, GroupMessageRecord,
+    ConsumedJoinRequest, ConsumedWelcome, GroupCursor, GroupMessageRecord, KeyPackageMeta,
 };
 use crate::contextvm::coordinator::{CordnCoordinatorApi, payload_fits, verify_taken_key_package};
 use crate::group_ref::GroupRef;
@@ -54,9 +54,9 @@ use crate::nostr::relay::{
 use crate::nostr::signer::AccountSigner;
 use crate::secret::SecretString;
 use crate::store::{
-    AckRecord, CoordinatorRecord, CordnStore, GroupRecord, JoinRequestRecord, KeyPackageRecord,
-    MessageRecord, OutboundEchoRecord, ProfileRecord, StoredAccountAuth, StoredMdConfig,
-    WelcomeRecord,
+    AckRecord, CoordinatorRecord, CordnStore, GroupRecord, JoinRequestRecord, KeyPackageInfo,
+    KeyPackageRecord, MessageRecord, OutboundEchoRecord, ProfileRecord, StoredAccountAuth,
+    StoredMdConfig, WelcomeRecord,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -72,6 +72,8 @@ mod catch_up;
 mod coordinators;
 mod groups;
 mod inbox;
+mod key_packages;
+pub use key_packages::{CoordinatorKeyPackages, KeyPackageView, Reachable};
 mod messaging;
 mod multi_device;
 pub use catch_up::{UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE};

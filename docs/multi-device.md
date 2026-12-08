@@ -116,9 +116,13 @@ leaf with none of the rules above. Then:
 2. **Two devices sending at about the same time** use the same message
    key number. Each drops the other's message as unreadable.
 3. **Each device publishes its own last-resort key package.** Where the
-   coordinator keeps one for an account they replace each other's at every
-   start, and a Welcome made for one device's package cannot be opened on
-   the other.
+   coordinator keeps one for an account, only one device's is served, and
+   a Welcome made for that device's package cannot be opened on the other.
+   Until 2026-12-07 the devices replaced each other's at every start.
+   Since then a device that finds another's package served leaves it and
+   asks whether to take its place (`reconcile_key_packages`,
+   `take_over_last_resort`), so invitations stay with one device until
+   the person moves them.
 4. **"Generate New Sync Key" after pairing or after turning sync off**
    makes no new key: it publishes the tip again, without reading it first.
    Today that loses nothing, as the tip holds no inventory. Once tips do,

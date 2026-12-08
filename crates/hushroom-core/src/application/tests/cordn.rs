@@ -1456,3 +1456,118 @@ fn a_saved_account_its_key_does_not_open_can_be_set_aside_and_nothing_is_lost() 
     std::fs::write(aside.join("master.key"), real).unwrap();
     assert!(hushroom_cordn::can_restore(&aside));
 }
+
+#[test]
+fn key_packages_reach_the_settings_page_and_signing_out_takes_them_back() {
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let relay = Arc::new(InMemoryRelay::new());
+    let server = runtime.block_on(async { FakeCordnServer::start(relay.clone()) });
+    let coord_pk = server.keys.public_key_hex().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let (mut alice, backend, mut events) = start_with_app(
+        runtime.clone(),
+        dir.path(),
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Alice".into(),
+        }),
+        relay.clone(),
+    );
+    let alice_pk = alice.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+    let served = || {
+        runtime.block_on(async {
+            server
+                .key_packages
+                .lock()
+                .await
+                .iter()
+                .filter(|k| k.pk == alice_pk)
+                .count()
+        })
+    };
+    /// The packages the snapshot lists for the only coordinator, once the
+    /// coordinator has answered.
+    fn listed(app: &Application) -> Option<&[chat::KeyPackageView]> {
+        let snapshot = app.state.cordn.as_ref()?;
+        let answer = snapshot.coordinators.first()?.key_packages.as_ref()?;
+        Some(&answer.packages)
+    }
+
+    // Adding a coordinator publishes the last-resort package, and the
+    // snapshot says where it is.
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::AddCoordinator {
+            pubkey: coord_pk.clone(),
+            label: "Fake Coordinator".into(),
+            relays: vec!["wss://relay.local".into()],
+            is_default: true,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| listed(a).is_some_and(|packages| packages.len() == 1),
+        "the last-resort key package is listed",
+    );
+    let first = &listed(&alice).unwrap()[0];
+    assert!(first.last_resort && first.here && first.published);
+    let answer = alice.state.cordn.as_ref().unwrap().coordinators[0]
+        .key_packages
+        .clone()
+        .unwrap();
+    assert!(!answer.elsewhere && answer.error.is_none());
+    assert_eq!(served(), 1);
+
+    // A one-use package is made from the page, then removed from it.
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::MakeKeyPackage {
+            coordinator: coord_pk.clone(),
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| listed(a).is_some_and(|packages| packages.len() == 2),
+        "the one-use key package is listed",
+    );
+    assert_eq!(served(), 2);
+    let once = listed(&alice)
+        .unwrap()
+        .iter()
+        .find(|k| !k.last_resort)
+        .unwrap()
+        .kp_ref
+        .clone();
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::RemoveKeyPackage {
+            coordinator: coord_pk.clone(),
+            kp_ref: once,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| listed(a).is_some_and(|packages| packages.len() == 1),
+        "the one-use key package is gone",
+    );
+    assert_eq!(served(), 1);
+
+    // Signing out leaves nothing on the coordinator to invite Alice with.
+    dispatch_to_backend(&mut alice, &backend, Action::Logout);
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| a.state.account.is_none(),
+        "signed out",
+    );
+    assert_eq!(served(), 0);
+}

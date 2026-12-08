@@ -4,6 +4,10 @@
 use super::*;
 use crate::chat::OutgoingFile;
 
+/// How long signing out waits for the coordinators to take the account's
+/// key packages back.
+const SIGN_OUT_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+
 impl Cordn {
     /// Execute a routed command. Returns `false` when logged out.
     pub(crate) async fn command(
@@ -96,6 +100,15 @@ impl Cordn {
             Command::Video(command) => self.on_video(command, events),
             Command::RetrySync => self.on_retry_sync().await,
             Command::Logout => {
+                // Nobody should be invited through a device that has
+                // stopped reading, so its key packages are taken back from
+                // the coordinators first. One that does not answer in time
+                // keeps them; signing out does not wait for it.
+                let _ = tokio::time::timeout(
+                    SIGN_OUT_WAIT,
+                    self.runtime.withdraw_key_packages(),
+                )
+                .await;
                 self.tasks.abort_all();
                 return false;
             }
@@ -909,6 +922,7 @@ impl Cordn {
                     "KeyPackage reconcile failed ({coord}): {e}"
                 ))));
             }
+            let _ = done_tx.send(Done::KeyPackages(rt.key_packages_everywhere().await));
             let _ = rt.poll_inbox().await;
             let _ = rt.catch_up_all_groups().await;
             if rt.md_config().map(|c| c.enabled).unwrap_or(false)

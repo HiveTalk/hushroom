@@ -64,7 +64,10 @@ impl Cordn {
             .store_coordinators()
             .unwrap_or_default()
             .into_iter()
-            .map(|c| coordinator_summary(&c))
+            .map(|c| CordnCoordinator {
+                key_packages: self.key_packages.get(&c.pubkey).cloned(),
+                ..coordinator_summary(&c)
+            })
             .collect();
 
         let welcomes = self

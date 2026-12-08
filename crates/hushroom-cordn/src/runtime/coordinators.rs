@@ -309,40 +309,62 @@ impl AccountRuntime {
         Ok(rec)
     }
 
+    /// Sees that invitations for this account on a coordinator open on this
+    /// device: that the coordinator serves a last-resort key package this
+    /// device holds. One the coordinator has lost is published again, and
+    /// with none at all a new one is made.
+    ///
+    /// A last-resort package this device does not hold is left alone and
+    /// reported: another device published it, or an installation before
+    /// this one, and publishing here would take its invitations away.
+    /// [`Self::take_over_last_resort`] does that when the person says so.
     pub async fn reconcile_key_packages(
         &self,
         coordinator_pubkey: &str,
-    ) -> Result<KeyPackageRecord, RuntimeError> {
+    ) -> Result<Reachable, RuntimeError> {
         let pk = coordinator_pubkey.to_ascii_lowercase();
         let api = self.session(&pk).await?;
-        let existing_local = {
+        let served = self.own_key_packages_on(&api, &pk).await?;
+        let local = {
             let store = self.store.locked();
-            store.last_resort_key_package(&pk)?
-        };
-        if let Some(rec) = existing_local {
-            // Check if server still lists a key package matching this ref.
-            match api.kp_list().await {
-                Ok(list) => {
-                    self.record_coordinator_result(&pk, Ok(()));
-                    let own_pk = self.signer.pubkey_hex();
-                    let served = list
-                        .key_packages
-                        .iter()
-                        .any(|k| k.pk.eq_ignore_ascii_case(own_pk) && k.kp_ref == rec.kp_ref);
-                    if served {
-                        return Ok(rec);
-                    }
-                }
-                Err(e) => {
-                    let msg = e.to_string();
-                    self.record_coordinator_result(&pk, Err(&msg));
-                    return Err(RuntimeError::Coordinator(msg));
+            let mut held = None;
+            for k in served.iter().filter(|k| k.last_resort) {
+                if let Some(rec) = store.load_key_package(&k.kp_ref)? {
+                    held = Some(rec);
+                    break;
                 }
             }
-            // Republish existing or mint new if missing on coordinator.
+            match held {
+                Some(rec) => return Ok(Reachable::Here(rec)),
+                None => store.last_resort_key_package(&pk)?,
+            }
+        };
+        if let Some(theirs) = served.into_iter().find(|k| k.last_resort) {
+            tracing::info!(
+                coord = &pk[..pk.len().min(8)],
+                "the coordinator serves a last-resort key package this device does not hold"
+            );
+            return Ok(Reachable::Elsewhere(theirs));
+        }
+        self.publish_last_resort(&api, &pk, local)
+            .await
+            .map(Reachable::Here)
+    }
+
+    /// Publishes this device's last-resort key package to a coordinator,
+    /// which then serves it in place of any other of this account's: the
+    /// one this device has, or a new one when it has none or the
+    /// coordinator will not take it again.
+    pub(super) async fn publish_last_resort(
+        &self,
+        api: &CordnCoordinatorApi,
+        pk: &str,
+        local: Option<KeyPackageRecord>,
+    ) -> Result<KeyPackageRecord, RuntimeError> {
+        if let Some(rec) = local {
             let kp_64 = B64.encode(&rec.kp_bytes);
             if api.kp_publish(&rec.kp_ref, &kp_64).await.is_ok() {
-                self.record_coordinator_result(&pk, Ok(()));
+                self.record_coordinator_result(pk, Ok(()));
                 tracing::info!(
                     coord = &pk[..pk.len().min(8)],
                     uploaded = false,
@@ -351,7 +373,7 @@ impl AccountRuntime {
                 return Ok(rec);
             }
         }
-        let published = self.publish_key_package(&pk, true).await;
+        let published = self.publish_key_package(pk, true).await;
         match &published {
             Ok(_) => tracing::info!(
                 coord = &pk[..pk.len().min(8)],
@@ -365,6 +387,26 @@ impl AccountRuntime {
             ),
         }
         published
+    }
+
+    /// This account's key packages as a coordinator lists them, with the
+    /// coordinator's health noted either way.
+    pub(super) async fn own_key_packages_on(
+        &self,
+        api: &CordnCoordinatorApi,
+        pk: &str,
+    ) -> Result<Vec<KeyPackageMeta>, RuntimeError> {
+        match api.kp_list_own(self.signer.pubkey_hex()).await {
+            Ok(list) => {
+                self.record_coordinator_result(pk, Ok(()));
+                Ok(list)
+            }
+            Err(e) => {
+                let msg = e.to_string();
+                self.record_coordinator_result(pk, Err(&msg));
+                Err(RuntimeError::Coordinator(msg))
+            }
+        }
     }
 
     pub async fn reconcile_all_coordinators(&self) -> Vec<(String, Result<(), String>)> {

@@ -1375,6 +1375,21 @@ pub fn render_dialogs(
     let confirm_end_poll_open = s.app.state.confirm_end_poll.is_some();
     let leave_snap = s.app.state.leave.clone();
     let confirm_sign_out = s.confirm_sign_out;
+    // Asked over the chat, not over Settings, whose Key Packages page has
+    // the same choice on it.
+    #[cfg(feature = "cordn")]
+    let key_package_question = s
+        .app
+        .state
+        .cordn
+        .as_ref()
+        .filter(|_| !s.settings_open)
+        .and_then(|snap| {
+            crate::ui::views::settings::key_packages::question(
+                &snap.coordinators,
+                &s.key_package_answers,
+            )
+        });
     let confirm_set_aside = s.confirm_set_aside;
     let switch_voice = s.app.state.switch_voice.clone();
     let prof_is_self = prof_snap
@@ -1836,6 +1851,53 @@ pub fn render_dialogs(
     }
     #[cfg(not(feature = "cordn"))]
     let _ = confirm_set_aside;
+
+    #[cfg(feature = "cordn")]
+    if let Some(question) = key_package_question {
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        let (ask_ok, ask_cancel) = (question.clone(), question.clone());
+        nodes.push(
+            AlertDialog::new("key-package-elsewhere", "Key Package Found on Another Device")
+                .open(true)
+                .description(format!(
+                    "Another device, or an earlier installation of Hushroom, already published \
+                     the key package people on {} invite you with. Invitations made with it \
+                     open there and not on this device. Using this device instead replaces \
+                     it; invitations already sent may need to be sent again. You can change \
+                     this later in Settings, under Key Packages.",
+                    question.label
+                ))
+                .confirm_label("Use This Device")
+                .cancel_label("Not Now")
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |s, cx| {
+                        s.key_package_answers.insert(ask_ok.key());
+                        s.cordn_cmd(
+                            CordnCommand::UseThisDeviceForInvitations {
+                                coordinator: ask_ok.coordinator.clone(),
+                            },
+                            cx,
+                        );
+                        cx.notify();
+                    });
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| {
+                        s.key_package_answers.insert(ask_cancel.key());
+                        s.cordn_cmd(
+                            CordnCommand::LeaveKeyPackageElsewhere {
+                                coordinator: ask_cancel.coordinator.clone(),
+                                kp_ref: ask_cancel.kp_ref.clone(),
+                            },
+                            cx,
+                        );
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        );
+    }
 
     if confirm_sign_out {
         let st_ok = store.clone();

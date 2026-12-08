@@ -569,27 +569,35 @@ Licences and duplicate versions of one crate are not checked.
 - **The web client's settings, set beside Hushroom's (2026-12-07, read
   from `src/routes/chat/config` in `Cordn-msg/cordn-web`; nothing built).**
   Hushroom has the identity, coordinators, backup, devices, media server,
-  call service and appearance pages in some form. It has nothing of:
-  - **Key packages.** The web client lists the packages this device holds
-    and the ones each coordinator holds for the account, with the ones no
-    device here has a copy of marked orphaned; makes a single-use or a
-    last-resort package and publishes it to a coordinator; removes one
-    here and there; clears the consumed ones; rotates the last-resort
-    package; and has a switch for publishing by itself. Hushroom makes one
-    last-resort package for each coordinator and publishes it again
-    whenever the coordinator does not list it
-    (`reconcile_key_packages`), shows none of this, and never calls
-    `kp_remove`.
-  - **Another device's last-resort package.** The reference coordinator
-    keeps one last-resort package for an account by default
+  call service and appearance pages in some form. It has nothing of the
+  last four below; the first two were built on 2026-12-07:
+  - **Key packages: a page since 2026-12-07, not seen on screen.**
+    Settings has a Key Packages page (`src/ui/views/settings/key_packages.rs`),
+    with a card for each coordinator: the packages this device holds set
+    beside the ones the coordinator lists for the account, each saying
+    where invitations made with it open. It makes a one-use package,
+    removes a package here and on the coordinator, publishes a new
+    last-resort package in place of this device's, and clears the used
+    ones. It differs from the web client's page in three ways. There is no
+    switch for publishing by itself: Hushroom always keeps a last-resort
+    package published, so the one in use can be replaced and not removed.
+    A one-use package cannot be given a label. And a package no device
+    here holds is listed as "another device holds it" and not as orphaned.
+  - **Another device's last-resort package: asked about since
+    2026-12-07, not seen on screen.** The reference coordinator keeps one
+    last-resort package for an account by default
     (`maxLastResortPerIdentity: 1`), so publishing one replaces the one
-    there. The web client looks first, and where the package listed is
-    not its own it asks: link the devices, or take over from this one.
-    Hushroom takes over without asking, at each reconcile. For one
-    account used in Hushroom and on `cordn.net`, invitations then open on
-    whichever published last. This is item 3 under "More than one
-    device" in [multi-device.md](multi-device.md), seen from the other
-    client's side.
+    there. Hushroom now looks first, as the web client does
+    (`reconcile_key_packages`). Where the coordinator serves a last-resort
+    package this device does not hold, it publishes nothing and asks:
+    "Use This Device" or "Not Now". "Not Now" is remembered for that
+    package, in the account's store, and asked again only about another.
+    The web client's third choice, linking the devices so that they share
+    the package, is not offered: Hushroom has no linking
+    ([multi-device.md](multi-device.md)). The question also comes after a
+    backup is restored on a new machine while the old one's package is
+    still served, since a backup carries no key packages; there "Use This
+    Device" is the answer.
   - **Emoji packs:** adding one by `naddr`, searching relays for packs,
     removing one. Hushroom keeps a collection of saved pictures and has
     no page for packs.
@@ -655,26 +663,34 @@ clients" above, and is not repeated here.
   coordinator. Whether any client makes such a move today was not checked.
   Worth waiting for the draft to be merged before building on it.
 
-- **A key package for one invitation.** The command-line client's `gen-kp`
-  makes a package that one invitation uses up, unless told `--last-resort`.
-  Hushroom makes last-resort packages only, one for each coordinator. It
-  does mark a one-use package as used when an invitation made with one is
-  accepted (`runtime/inbox.rs`), and nothing makes one.
+- **A key package for one invitation: built on 2026-12-07.** The Key
+  Packages page makes one ("Make One-Use Package"), as the command-line
+  client's `gen-kp` does without `--last-resort`. A coordinator hands a
+  one-use package out before the last-resort one, and it is marked used
+  when the invitation made with it is accepted (`runtime/inbox.rs`).
 
-- **Taking a key package back** (`kp_remove`, spec/00 section 12). The
-  call is written (`contextvm/coordinator.rs`) and nothing uses it. An
-  account that signs out leaves its package on every coordinator it used,
-  and can still be invited there to a group nobody will open.
+- **Taking a key package back: built on 2026-12-07** (`kp_remove`,
+  spec/00 section 12). The Key Packages page removes one package, and
+  signing out takes back every package this device holds
+  (`withdraw_key_packages` in `runtime/key_packages.rs`), so that nobody is
+  invited through a device that has stopped reading. A package another
+  device published is left alone. Signing out waits four seconds at most
+  for the coordinators; one that does not answer keeps its packages. The
+  packages stay in the account's store, and signing in again publishes
+  the same last-resort package. **Not handled:** a one-use package made
+  for a request to join is taken back with the rest, so a request still
+  waiting when its sender signs out cannot be approved, and has to be
+  made again.
 
-- **Asking for one account's key packages** (`search` on `kp_list`, in
-  `@cordn/core` 0.8.0 of 2026-12-03). Hushroom reads the coordinator's
-  whole list, every account's, each time it checks that its own package is
-  still there (`reconcile_key_packages`), 500 to a page. That is on
-  purpose: the list is asked for under the key that reads groups, and
-  naming this account there would tie that key to it. The cost grows with
-  the number of people a coordinator serves. **Undecided:** ask under the
-  account's own key instead, which already publishes the package and so
-  gives away nothing more, and then name the account.
+- **Asking for one account's key packages: built on 2026-12-07** (`search`
+  on `kp_list`, in `@cordn/core` 0.8.0 of 2026-12-03). Hushroom names its
+  own account when it asks what a coordinator lists (`kp_list_own` in
+  `contextvm/coordinator.rs`), under the account's own key, which already
+  publishes the packages and so gives away nothing more. It no longer
+  reads every account's list. A coordinator from before `search` answers
+  with everyone's, and what is not this account's is dropped. The call
+  that lists every account (`kp_list`) is still there for
+  `examples/probe_coordinators.rs` and is not used by the app.
 
 - **Blurred previews of media: left out on purpose (2026-12-07).** An
   attachment may carry `blurhash` or `thumbhash` to show while the file

@@ -52,6 +52,57 @@ impl Cordn {
                 self.tasks.spawn(async move { rt.reconnect_relay(&url).await });
             }
             CordnCommand::ReconcileCoordinator { pubkey } => self.on_reconcile_coordinator(pubkey).await,
+            CordnCommand::RefreshKeyPackages => self.key_package_task(None, |_| async { Ok(()) }),
+            CordnCommand::MakeKeyPackage { coordinator } => {
+                let pk = coordinator.clone();
+                self.key_package_task(Some(coordinator), move |rt| async move {
+                    rt.publish_key_package(&pk, false)
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| format!("Couldn't make a key package: {e}"))
+                });
+            }
+            CordnCommand::RemoveKeyPackage { coordinator, kp_ref } => {
+                let pk = coordinator.clone();
+                self.key_package_task(Some(coordinator), move |rt| async move {
+                    rt.remove_key_package(&pk, &kp_ref)
+                        .await
+                        .map_err(|e| format!("Couldn't remove the key package: {e}"))
+                });
+            }
+            CordnCommand::ReplaceLastResortKeyPackage { coordinator } => {
+                let pk = coordinator.clone();
+                self.key_package_task(Some(coordinator), move |rt| async move {
+                    rt.replace_last_resort(&pk)
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| format!("Couldn't replace the last-resort key package: {e}"))
+                });
+            }
+            CordnCommand::UseThisDeviceForInvitations { coordinator } => {
+                let pk = coordinator.clone();
+                self.key_package_task(Some(coordinator), move |rt| async move {
+                    rt.take_over_last_resort(&pk)
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| format!("Couldn't publish a key package from this device: {e}"))
+                });
+            }
+            CordnCommand::LeaveKeyPackageElsewhere { coordinator, kp_ref } => {
+                let pk = coordinator.clone();
+                self.key_package_task(Some(coordinator), move |rt| async move {
+                    rt.leave_key_package_elsewhere(&pk, &kp_ref)
+                        .map_err(|e| format!("Couldn't save that choice: {e}"))
+                });
+            }
+            CordnCommand::ClearUsedKeyPackages { coordinator } => {
+                let pk = coordinator.clone();
+                self.key_package_task(Some(coordinator), move |rt| async move {
+                    rt.clear_used_key_packages(&pk)
+                        .map(|_| ())
+                        .map_err(|e| format!("Couldn't clear the used key packages: {e}"))
+                });
+            }
             CordnCommand::SaveRelaySettings {
                 discovery_relays,
                 search_relays,
@@ -151,6 +202,28 @@ impl Cordn {
 
 /// One method for each command above, carried out as it was in the match.
 impl Cordn {
+    /// Does `work` on the account's key packages off the actor, then asks
+    /// what the coordinator lists now (every coordinator when none is
+    /// named), whether the work succeeded or not.
+    fn key_package_task<F, Fut>(&mut self, coordinator: Option<String>, work: F)
+    where
+        F: FnOnce(Arc<AccountRuntime>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<(), String>> + Send,
+    {
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            if let Err(e) = work(rt.clone()).await {
+                let _ = done_tx.send(Done::OperationNotice(Some(e)));
+            }
+            let answers = match &coordinator {
+                Some(pk) => rt.key_packages(pk).await.ok().into_iter().collect(),
+                None => rt.key_packages_everywhere().await,
+            };
+            let _ = done_tx.send(Done::KeyPackages(answers));
+        });
+    }
+
     async fn on_add_coordinator(
         &mut self,
         pubkey: String,
@@ -176,6 +249,9 @@ impl Cordn {
             {
                 Ok(rec) => {
                     let _ = rt.reconcile_key_packages(&rec.pubkey).await;
+                    if let Ok(answer) = rt.key_packages(&rec.pubkey).await {
+                        let _ = done_tx.send(Done::KeyPackages(vec![answer]));
+                    }
                     // Its stream is watched from `ensure_coordinator_watches`,
                     // which the runtime's word that the coordinators changed
                     // sets off. A second watch started here would read the
@@ -257,6 +333,9 @@ impl Cordn {
                 ))));
             } else {
                 let _ = done_tx.send(Done::RefreshSnapshot);
+            }
+            if let Ok(answer) = rt.key_packages(&pubkey).await {
+                let _ = done_tx.send(Done::KeyPackages(vec![answer]));
             }
         });
     }

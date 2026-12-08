@@ -950,6 +950,8 @@ pub mod test_support {
     use super::*;
     use crate::contextvm::cep22::StrictOversizedReceiver;
     use crate::contextvm::contracts::tools;
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD as B64;
     use std::sync::atomic::AtomicBool;
     use tokio::sync::broadcast;
 
@@ -1127,7 +1129,18 @@ pub mod test_support {
 
     impl FakeCordnServer {
         pub fn start(relay: Arc<InMemoryRelay>) -> Arc<Self> {
-            Self::start_with_detector(relay, Arc::new(|_kp64| false))
+            // Reads the package as the reference coordinator does, so
+            // that a last-resort one is kept when taken and replaces the
+            // account's earlier one when published.
+            Self::start_with_detector(
+                relay,
+                Arc::new(|kp_64| {
+                    B64.decode(kp_64)
+                        .ok()
+                        .and_then(|bytes| crate::mls::codecs::inspect_key_package(&bytes).ok())
+                        .is_some_and(|info| info.is_last_resort)
+                }),
+            )
         }
 
         pub fn start_with_detector(
@@ -1500,8 +1513,21 @@ pub mod test_support {
                 }
                 crate::contextvm::contracts::tools::KP_LIST => {
                     let list = self.key_packages.lock().await;
+                    // `search` came after bounded pages, so a coordinator
+                    // from before them ignores it as it ignores `limit`.
+                    let wanted: Option<Vec<&str>> = args
+                        .get("search")
+                        .and_then(Value::as_array)
+                        .filter(|_| self.page_cap.load(Ordering::Relaxed) > 0)
+                        .map(|pks| pks.iter().filter_map(Value::as_str).collect());
                     let items: Vec<Value> = list
                         .iter()
+                        .rev()
+                        .filter(|k| {
+                            wanted
+                                .as_ref()
+                                .is_none_or(|pks| pks.contains(&k.pk.as_str()))
+                        })
                         .map(|k| {
                             json!({
                                 "pk": k.pk, "kp_ref": k.kp_ref, "last_resort": k.last_resort, "at": k.at

@@ -141,6 +141,7 @@ pub enum SettingsSection {
     #[default]
     Account,
     Coordinators,
+    KeyPackages,
     Relays,
     Voice,
     Appearance,
@@ -157,6 +158,7 @@ impl SettingsSection {
         &[
             Self::Account,
             Self::Coordinators,
+            Self::KeyPackages,
             Self::Relays,
             Self::Voice,
             Self::Appearance,
@@ -173,6 +175,7 @@ impl SettingsSection {
         match self {
             Self::Account => "My Account",
             Self::Coordinators => "Coordinators",
+            Self::KeyPackages => "Key Packages",
             Self::Relays => "Relays & Media",
             Self::Voice => "Voice & Video",
             Self::Appearance => "Appearance",
@@ -187,7 +190,7 @@ impl SettingsSection {
 
     pub fn category(self) -> &'static str {
         match self {
-            Self::Account | Self::Coordinators | Self::Relays => "USER & CORDN",
+            Self::Account | Self::Coordinators | Self::KeyPackages | Self::Relays => "USER & CORDN",
             Self::Voice | Self::Appearance | Self::Messages | Self::Notifications | Self::Sounds | Self::Keybinds => {
                 "APP SETTINGS"
             }
@@ -200,6 +203,7 @@ impl SettingsSection {
         match self {
             Self::Account => Lucide::User,
             Self::Coordinators => Lucide::Server,
+            Self::KeyPackages => Lucide::Key,
             Self::Relays => Lucide::Globe,
             Self::Voice => Lucide::Mic,
             Self::Appearance => Lucide::Palette,
@@ -214,7 +218,7 @@ impl SettingsSection {
 
     pub fn scope_badge(self) -> &'static str {
         match self {
-            Self::Account | Self::Coordinators | Self::Relays => "Cordn · MLS",
+            Self::Account | Self::Coordinators | Self::KeyPackages | Self::Relays => "Cordn · MLS",
             Self::Voice => "Audio & Video",
             Self::Appearance => "Theme Studio",
             Self::Messages | Self::Notifications | Self::Sounds | Self::Keybinds => "Workspace",
@@ -493,6 +497,10 @@ pub struct HushroomStore {
     pub theme_filter_cat: u8,
     pub autocomplete_idx: usize,
     pub confirm_sign_out: bool,
+    /// The last-resort key packages on other devices that the person has
+    /// answered about since the last snapshot, as `coordinator:reference`,
+    /// so that the question goes away at once.
+    pub key_package_answers: HashSet<String>,
     pub reveal_secret_key: bool,
     pub sign_in_error: Option<String>,
     /// Whether the folder holds an account to resume, which the sign-in
@@ -1063,6 +1071,7 @@ impl HushroomStore {
             theme_filter_cat: 0,
             autocomplete_idx: 0,
             confirm_sign_out: false,
+            key_package_answers: HashSet::new(),
             reveal_secret_key: false,
             sign_in_error: None,
             saved_account: Default::default(),
@@ -3133,6 +3142,12 @@ impl HushroomStore {
         self.refresh_key_storage_line();
         if section == SettingsSection::Voice {
             self.refresh_devices(cx);
+        }
+        // What a coordinator lists changes without this device's doing, so
+        // the page asks afresh each time it is opened.
+        #[cfg(feature = "cordn")]
+        if section == SettingsSection::KeyPackages && self.app.state.cordn.is_some() {
+            self.cordn_cmd(chat::CordnCommand::RefreshKeyPackages, cx);
         }
         if section == SettingsSection::About && self.author_display_name.is_none() {
             self.fetch_author_profile(cx);

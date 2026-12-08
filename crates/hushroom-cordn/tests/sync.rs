@@ -613,8 +613,9 @@ async fn an_invitation_goes_out_only_for_a_commit_that_landed() {
         "only Bob's, from the start"
     );
 
-    // The refused commit used up the key package it took; Carol's client
-    // puts one back, as it does whenever it finds none served.
+    // The refused commit took Carol's key package. It is her last-resort
+    // one, which a coordinator goes on serving; her client checks that it
+    // is, as it does at every start.
     let coordinator_pk = coordinator.keys.public_key_hex().to_string();
     carol.reconcile_key_packages(&coordinator_pk).await.unwrap();
 

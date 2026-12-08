@@ -266,6 +266,23 @@ impl CordnCoordinatorApi {
         Ok(KpListOutput { key_packages })
     }
 
+    /// This account's own key packages on the coordinator, newest first.
+    ///
+    /// It names the account with `search` and so goes out under the
+    /// account's key, the one that publishes those packages already; the
+    /// key that reads groups never asks for one identity. A coordinator
+    /// from before `search` answers with everyone's, so what comes back is
+    /// kept only where it is this account's.
+    pub async fn kp_list_own(&self, own_pk: &str) -> Result<Vec<KeyPackageMeta>, ContextVmError> {
+        let listed = Pages::new(&self.stable, tools::KP_LIST, json!({ "search": [own_pk] }))
+            .all(|page: KpListOutput| page.key_packages)
+            .await?;
+        Ok(listed
+            .into_iter()
+            .filter(|k| k.pk.eq_ignore_ascii_case(own_pk))
+            .collect())
+    }
+
     pub async fn kp_take(&self, id: &str) -> Result<KpTakeOutput, ContextVmError> {
         Self::call_typed(
             &self.ephemeral,

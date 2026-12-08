@@ -126,6 +126,16 @@ pub struct KeyPackageRecord {
 
 crate::mls::wipe::wipe_on_drop!(KeyPackageRecord { priv_bytes });
 
+/// A key package this device holds, without its bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyPackageInfo {
+    pub kp_ref: String,
+    pub coordinator_pubkey: String,
+    pub is_last_resort: bool,
+    pub consumed: bool,
+    pub created_at: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WelcomeRecord {
     pub coordinator: String,
@@ -1401,6 +1411,73 @@ impl CordnStore {
             Some(kp_ref) => self.load_key_package(&kp_ref),
             None => Ok(None),
         }
+    }
+
+    /// Every key package this device holds, newest first, without the
+    /// private half: what a list of them needs.
+    pub fn key_package_infos(&self) -> Result<Vec<KeyPackageInfo>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT kp_ref, coordinator_pubkey, is_last_resort, consumed, created_at
+             FROM key_packages ORDER BY created_at DESC, kp_ref",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(KeyPackageInfo {
+                kp_ref: r.get(0)?,
+                coordinator_pubkey: r.get(1)?,
+                is_last_resort: r.get::<_, i64>(2)? != 0,
+                consumed: r.get::<_, i64>(3)? != 0,
+                created_at: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Forgets a key package. An invitation made with it can no longer be
+    /// opened on this device. Returns whether there was one.
+    pub fn delete_key_package(&self, kp_ref: &str) -> Result<bool, StoreError> {
+        let gone = self.conn.execute(
+            "DELETE FROM key_packages WHERE kp_ref = ?1",
+            params![kp_ref],
+        )?;
+        Ok(gone > 0)
+    }
+
+    /// Forgets the one-use key packages for a coordinator that an accepted
+    /// invitation has used up. Returns how many there were.
+    pub fn delete_used_key_packages(&self, coordinator_pubkey: &str) -> Result<usize, StoreError> {
+        Ok(self.conn.execute(
+            "DELETE FROM key_packages
+             WHERE coordinator_pubkey = ?1 AND consumed = 1 AND is_last_resort = 0",
+            params![coordinator_pubkey.to_ascii_lowercase()],
+        )?)
+    }
+
+    /// The last-resort key package on a coordinator that the person chose
+    /// to leave with the device that published it, by its reference.
+    pub fn key_package_left_elsewhere(
+        &self,
+        coordinator_pubkey: &str,
+    ) -> Result<Option<String>, StoreError> {
+        let key = format!(
+            "kp_left_elsewhere:{}",
+            coordinator_pubkey.to_ascii_lowercase()
+        );
+        Ok(self
+            .get_kv(&key)?
+            .and_then(|raw| String::from_utf8(raw).ok()))
+    }
+
+    /// Notes that choice; it holds for that package and no later one.
+    pub fn set_key_package_left_elsewhere(
+        &self,
+        coordinator_pubkey: &str,
+        kp_ref: &str,
+    ) -> Result<(), StoreError> {
+        let key = format!(
+            "kp_left_elsewhere:{}",
+            coordinator_pubkey.to_ascii_lowercase()
+        );
+        self.set_kv(&key, kp_ref.as_bytes())
     }
 
     pub fn mark_key_package_consumed(&self, kp_ref: &str) -> Result<(), StoreError> {
