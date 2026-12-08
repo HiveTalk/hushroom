@@ -1,210 +1,147 @@
-# The tray
+# The tray, starting again, links and starting at sign-in
 
-> **Partly stale:** written for the earlier client. It still describes
-> closing to the tray, `yapfast` file names, Discord links or the Slint
-> window in places; see [open work](open-work.md#leftovers-found-and-not-fixed).
+How Hushroom sits on the desktop outside its window: the tray icon on Linux
+and Windows, what a second start does, the links other apps hand it, and
+starting when the person signs in.
 
-Closing the window leaves Hushroom running in the system tray: the session, a call, notifications, ringing and sounds go on. The
-tray icon is Hushroom's mushroom in violet, with a red dot cut into its
-corner while a mention or a DM waits unread, as Discord counts them. Clicking
-it opens the window. Its menu has Open Hushroom, Disconnect during a call, and
-Quit.
+Written again on 2026-12-08 from the code. This page described the earlier
+client, whose window could be closed while the app went on in the tray;
+Hushroom's cannot. Nothing here was tried on Linux or Windows for this
+page, so it says what the code does there, and
+[what is left over](#left-over-from-the-earlier-client) lists the code that
+is still in the tree and no longer reached.
 
-Settings → Advanced has "Close to tray", on unless turned off
-(`close_to_tray` in `layout.json`). Off, or with no tray to show the icon,
-closing the window quits Hushroom; the setting's description
-says when there's no tray. A tray that starts after Hushroom, or comes back,
-still gets the icon.
+## Closing the window
+
+Closing the window quits Hushroom, on every system: the handler for a close
+that comes from the system (`on_window_should_close` in `src/ui.rs`) quits
+whatever the settings say. Hushroom never runs without a window.
+
+**Settings, Notifications, "Minimize to System Tray on Close"**
+(`close_to_tray` in `layout.json`, off unless turned on) is offered on Linux
+and Windows. With it on, the close button Hushroom draws in its own window
+bar minimises the window (`src/ui/views/window_bar.rs`): it goes to the
+taskbar, not out of sight behind the tray icon. A close from the system (a
+keyboard shortcut, the taskbar's menu) still quits, and with the system's
+title bar turned on there is no such button, so the setting does nothing.
+macOS has neither the setting nor the button.
+
+## The tray icon
+
+Linux and Windows have one (`src/tray.rs`); macOS has none. It is Hushroom's
+mushroom in violet, with a red dot in its corner while a mention or a direct
+message waits unread. Clicking it brings the window forward. Its menu has
+**Open Hushroom**, **Disconnect** during a call, and **Quit**.
+
+- **Linux:** a StatusNotifierItem through
+  [`ksni`](https://crates.io/crates/ksni), on a thread named
+  `hushroom-tray`. KDE Plasma and most bars such as Waybar show one; GNOME
+  needs the AppIndicator extension. Hushroom notes whether a watcher is
+  there and does nothing with it: without a tray the icon is not shown and
+  everything else is as it was.
+- **Windows:** `Shell_NotifyIconW` on a hidden window of its own. A left
+  click opens Hushroom, a right click shows the menu at the pointer, and
+  when Explorer starts again the icon is added again. Whether GPUI's
+  message loop reaches that hidden window was not looked up, and the icon
+  has not been tried on Windows.
 
 ## Starting again
 
 Starting Hushroom while it runs on the same data folder brings the running
-one's window forward, making it again if it was closed to the tray, and the
-new start ends (`src/instance.rs`). A start can carry one link (see
-[Links from other apps](#links-from-other-apps)), which the running Hushroom
-opens. A start with `--background`, as at sign-in, just ends. Settings → Advanced → "Allow multiple windows"
+one's window forward and the new start ends (`src/instance.rs`). A start can
+carry one link (see [Links from other apps](#links-from-other-apps)), which
+the running Hushroom opens. **Settings, Advanced, "Allow Multiple Windows"**
 (`multiple_windows` in `layout.json`, off unless turned on) starts another
-Hushroom instead, with its own window and tray icon. Each folder is its own:
-another `--data-dir` always starts. The preview never asks.
+Hushroom instead. Each folder is its own: another `--data-dir` always
+starts. The preview never asks.
 
 The first start holds a lock on `instance.lock` in the folder, which the
 system lets go of when the process ends, so a crash leaves nothing to clean
-up. It listens on `instance.socket` beside it on Linux; on Windows on a
-named event, `Local\yapfast-` and a hash of the folder's path. A later start
-that finds the lock taken asks for the window there, trying for 5 seconds
-while the first may still be starting or restarting with another renderer,
-and starts anyway if nothing answers. On Linux it passes on the activation
-token and link the desktop launched it with (`XDG_ACTIVATION_TOKEN` on Wayland,
-`DESKTOP_STARTUP_ID` on X11), so the window can take the focus: a window made
-again takes it through winit, and a shown one through Hushroom's own
-`xdg_activation_v1` on winit's Wayland connection. On Windows the later start
-lets any process take the foreground, which the first then does. Its link
-waits as a small file in `instance-links` for the first to take and remove;
-a new first start clears any left there by one that has gone.
+up. It listens on `instance.socket` beside it on Linux and macOS; on Windows
+on a named event, `Local\hushroom-` and a hash of the folder's path, with a
+link waiting as a small file in `instance-links` for the first to take. A
+later start that finds the lock taken asks for the window there, trying for
+five seconds while the first may still be starting, and starts anyway if
+nothing answers.
+
+On Wayland a window may be raised only with the token the launcher gave the
+new start. The second start sends it (`XDG_ACTIVATION_TOKEN`, or
+`DESKTOP_STARTUP_ID` on X11) and the first does not use it, so the
+compositor may only mark the window as wanting attention
+([open work](open-work.md#leftovers-found-and-not-fixed)).
 
 ## Links from other apps
 
-The desktop hands Hushroom a link after `--open-link`: Windows runs
-`"…\yapfast.exe" --open-link "%1"`, and the desktop entry
-`yapfast --open-link %u`. Windows puts the link into that command line as it
-comes, quotes included, so one link can split into several arguments. Nothing
-after `--open-link` is read as an option, and when more than one argument
-follows it, Hushroom starts, or shows the running one's window, without the
-link (`src/main.rs`). A link given on its own, as in
-`yapfast https://discord.com/channels/…`, opens too. Every argument under
-`discord:` or `yapfast:` counts as a link; one naming no place Hushroom has,
-such as Discord's library or settings, only starts Hushroom or shows its
-window, as every link does in a Matrix-only build. The link passes on as the
-URL standard writes it, a space percent-encoded, so it stays one word on the
-socket. Hushroom opens the place once Discord is online, and a first start
-waits for its snapshot in the same way. A link that comes while a dialog is
-open waits until it closes, so a link from another app or a web page never
-swaps what an Authorize, Redeem or Join click is for. The restart a changed renderer setting
-makes doesn't open it again; the one after a failed GPU start does, as nothing
-opened it yet.
+The desktop hands Hushroom a link after `--open-link`: the Windows installer
+registers `"…\hushroom.exe" --open-link "%1"` for `hushroom:` links, and the
+Linux desktop entry `hushroom --open-link %u` for the same. Windows puts the
+link into that command line as it comes, quotes included, so one link can
+split into several arguments; nothing after `--open-link` is read as an
+option, and when more than one argument follows it, Hushroom starts, or
+shows the running one's window, without the link (`src/main.rs`). A link
+given on its own, as in `hushroom cordn1…`, opens too.
 
-Settings → Advanced → "Open Discord links in Hushroom" claims `discord://`
-for this Hushroom, and its own `yapfast://` with it; turning it off gives each
-back as it was (`src/protocol.rs`). Showing the switch reads a file or the
-registry and starts no process.
+What is opened (`written_link` in `src/main.rs`): a `cordn1…` group link, a
+`nostr:` link, and a web link under `https://cordn.net/` or
+`https://staircase.chat/`. A group link opens the group if the account is in
+it and asks to join it if not. A first start keeps the link until an account
+is signed in.
 
-- **Windows**: the switch is the current user's
-  `Software\Classes\discord` command. The one there before is kept, in its
-  own registry type, under `Software\Yapfast\DiscordProtocol`. The installer
-  registers only `yapfast://`; uninstalling runs `yapfast.exe
-  --release-discord-links`, which gives `discord://` back, and removes the key.
-- **Linux**: the switch is the person's own `mimeapps.list`, in
-  `$XDG_CONFIG_HOME` or `~/.config`, and it's on while its
-  `[Default Applications]` name Hushroom's entry first for
-  `x-scheme-handler/discord`. Claiming keeps each scheme's line as it was, or
-  that there was none, in `discord-protocol-previous` in the data folder;
-  turning the switch off puts that line back or takes Hushroom's out, and
-  leaves a default someone chose since. The list is written where a link to
-  it points, as home-manager or a dotfiles folder links it, keeping its
-  permissions; one that can't be written, as in a read-only store, fails the
-  switch and stays as it was. Hushroom's desktop entry declares only
-  `x-scheme-handler/yapfast`. gio and xdg-open follow a default to an entry
-  that doesn't declare the scheme, so the claim works, and without a Discord
-  app installed the desktop doesn't fall back to Hushroom for Discord's links.
+**A `hushroom:` link opens nothing.** It is the one kind the installer and
+the desktop entry register, it is taken as a link, and `written_link` then
+has no place for it, so it only starts Hushroom or shows its window. The
+same holds for `yapfast:` and `discord:` links, which are still taken. This
+is in [open work](open-work.md#leftovers-found-and-not-fixed).
 
 ## Starting at sign-in
 
-Settings → Advanced → "Start when you sign in" starts Hushroom with
-`--background` when the person signs in to their computer (`src/autostart.rs`).
-The entry is the setting, not `layout.json`: on Windows a value named
-`Hushroom` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, on Linux
-`io.github.yapfast.Yapfast.desktop` in `$XDG_CONFIG_HOME/autostart`. Each
-window reads it, so turning Hushroom off in Task Manager's Startup apps (an odd
-first byte in `Explorer\StartupApproved\Run`), or a desktop setting
-`Hidden=true` or deleting the file, shows as off. Turning it on here clears
-Task Manager's record too. Each start, outside the preview, rewrites an entry
-that's on with this Hushroom's path, so moving its folder or an update keeps it
-working. The entry keeps `--data-dir` if Hushroom had one; an AppImage's entry
-names the AppImage, not its temporary mount. The preview, and platforms
-without either, don't show the switch. The Windows installer's "Start Hushroom
-automatically when Windows starts" writes the same value, and uninstalling removes it.
+**Settings, Advanced, "Start Hushroom on Login"** is offered on Linux and
+Windows (`src/autostart.rs`); macOS has no such row. The entry is the
+setting, not `layout.json`: on Windows a value named `Hushroom` in
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, on Linux
+`org.hivetalk.Hushroom.desktop` in `$XDG_CONFIG_HOME/autostart`. The page
+reads it, so turning Hushroom off in Task Manager's Startup apps, or a
+desktop setting `Hidden=true` or deleting the file, shows as off. Turning it
+on here clears Task Manager's record too. The entry keeps `--data-dir` if
+Hushroom had one, and an AppImage's entry names the AppImage, not its
+temporary mount. The Windows installer's "Start Hushroom automatically when
+Windows starts" writes the same value, and uninstalling removes it.
 
-`--background` restores the saved session and goes to the tray without
-showing the window, or shows it when there's no session to restore, since
-signing in needs it. Windows knows at once whether the icon went into the
-notification area; without it the window shows. On Linux the bus says a
-moment later, and a tray that's missing, or goes while the window is closed,
-opens the window. A window made late, from the tray, fails over to Skia
-Software as the first does when the GPU fails.
+The entry starts Hushroom with `--background`. That argument does one thing
+today: a start with it that finds Hushroom already running just ends. A
+first start with it opens the window like any other; there is no start into
+the tray.
 
-## The window
+Two things the earlier client did and Hushroom does not: the entry is not
+written again at each start, so moving Hushroom's folder leaves an entry
+that names the old place until the switch is turned off and on
+(`autostart::refresh` has no caller); and a failure to write the entry is
+not shown.
 
-`src/ui/shell.rs` holds the window. Closing it drops the whole component, its
-renderer and its window, rather than hiding it: a hidden Slint window keeps
-all of that, and saves nothing (measurements).
-What only the window used stops with it: the microphone meters and the camera
-test that Voice settings run, the image viewer's picture and an open file
-dialog. Half a second later Hushroom gives freed memory back: `malloc_trim` on
-Linux; on Windows `HeapCompact` on the process heap, which Rust allocates
-from, and `SetProcessWorkingSetSize(-1, -1)`, which empties the working set.
-Task Manager's Memory column is the private working set, which the window's
-pages would otherwise stay in; they come back from the standby list if
-touched.
+## The window's size and place
 
-The models stay with the adapter, so a new window shows them without building
-them again. Releasing the timeline's rows, the window's copies of pictures and
-Skia's caches as well saved almost nothing, so they stay.
+`layout.json` can hold the window's size and whether it was maximised
+(`window`), and a start reads them, clamps the size and centres the window.
+Nothing writes them any more, so every start opens at the default size
+unless the file was edited by hand.
 
-Opening makes the window again with the size, place and maximized state of
-the last one (Wayland ignores the place), the same conversation scrolled to
-the message that was at its top, or to the newest if that showed, and
-everything else from the application's state. The adapter remembers what it
-last set for a few properties, such as the sidebar's title and the topic, to
-set them only on a change; attaching a window forgets that, so the first
-refresh fills them in. Hushroom's event loop runs until quit, so Quit, the
-renderer restart and closing without a tray end it.
+## Left over from the earlier client
 
-Without a window, backend events still apply. After each burst Hushroom rings for
-an incoming DM call, or stops, and updates the tray icon. A notification
-clicked while the window is closed opens it on that conversation.
+Still in the tree, and reached by nothing or by one command:
 
-## Linux
+- `instance::give_next_window` and `tray::take_activation_token`, the two
+  halves of raising a window on Wayland.
+- `autostart::refresh`, which rewrote the sign-in entry at each start.
+- `src/protocol.rs`, which claimed `discord:` links for the earlier client.
+  The only way into it is `--release-discord-links`, which the Windows
+  uninstaller still runs to give `discord:` back to whatever had it; there
+  is no switch for it in Settings.
+- `scripts/ui-session`, `testing/tray_host.rs` and `testing/measure_tray.py`,
+  the rig that stood in for a desktop's tray. They build and start a
+  `yapfast` binary and drive it through variables no code reads.
 
-The icon is a StatusNotifierItem through [`ksni`](https://crates.io/crates/ksni),
-pure Rust over the zbus Hushroom already has for notifications, with ksni's
-async-io and blocking features, so it adds only `ksni`, `task-local`,
-`arc-swap` and `crossbeam-queue` to `Cargo.lock`. It connects to the session bus Hushroom is given. A thread
-(`yapfast-tray`) registers it and sends it the unread dot and the call as they
-change, since each update waits on the bus; ksni's own thread answers the
-tray. ksni follows the StatusNotifierWatcher: Hushroom counts the tray as there
-while the watcher is.
-
-KDE Plasma, and most bars such as Waybar, run a watcher. GNOME needs the
-AppIndicator extension; without it closing quits.
-
-On Wayland a window comes to the front only with an xdg-activation token
-from input the compositor saw. KDE Plasma sends one just before a click on the
-icon or Open Hushroom, and Hushroom raises the window with it, as it does with
-a later start's token. Without one, as with Waybar, Hushroom asks the compositor
-through winit's `request_user_attention`, and the compositor decides:
-Hyprland marks the window urgent, or focuses it with
-`misc:focus_on_activate`.
-
-## Windows
-
-The icon is `Shell_NotifyIconW` through `windows-sys`, already in the tree for
-winit, on a hidden window of the UI thread, whose messages winit's loop
-dispatches. A left click opens Hushroom; a right click shows the menu at the
-pointer with `TrackPopupMenu`. When Explorer starts again it sends
-`TaskbarCreated`, and Hushroom adds the icon again. If the notification area
-won't take the icon, closing quits.
-
-The bar is a cross-build and Wine (`scripts/build-windows`, see
-[the Windows beta](windows-beta.md)). On real Windows, check:
-
-- the icon is crisp at 100%, 125%, 150% and 200% scaling, and its dot shows
-  for an unread DM or a mention;
-- a left click opens the window, at its size and place, on the same
-  conversation; a right click shows Open Hushroom, Disconnect in a call, and
-  Quit, which closes when clicking elsewhere;
-- a call keeps going with the window closed, and Disconnect ends it;
-- Task Manager's Memory column drops when the window closes, and stays down
-  for a minute;
-- after restarting Explorer, the icon comes back;
-- the icon goes when Hushroom quits, and doesn't linger until hovered;
-- with "Start when you sign in" on, signing out and in starts Hushroom in the
-  tray with no window, and Task Manager's Startup apps lists it; turning it
-  off there shows as off in Settings;
-- the installer's "Start Hushroom automatically when Windows starts" does the same, an update
-  installs over a running Hushroom, and uninstalling leaves nothing in Startup
-  apps.
-
-The registry side is checked under Wine: `autostart::windows::tests`, ignored
-since it writes the current user's Run key, passes with a throwaway
-`WINEPREFIX`, and the installer installs, updates over Task Manager's "off",
-and uninstalls under `xvfb-run` in one, leaving the data folder.
-
-## Testing
-
-`scripts/ui-session start --tray` runs `testing/tray_host.rs`, a minimal
-StatusNotifierWatcher, on the session's private bus. It refuses to run
-outside the isolated display, where it would stand in for the desktop's tray.
-`do 'tray menu'`, `'tray click Disconnect'`, `'tray activate'` and
-`'tray icon NAME'` act as a tray would, `'tray off'` and `'tray on'` take the
-tray away and bring it back, and `'window close'` closes the window as its
-close button does. `testing/measure_tray.py` measures memory through these.
+What to check on a real Linux or Windows desktop, none of it done: the icon
+and its dot, a left and a right click, Disconnect during a call, the icon
+coming back after Explorer restarts and going when Hushroom quits, a second
+start raising the window, and the sign-in entry starting Hushroom and
+showing in Task Manager's Startup apps.

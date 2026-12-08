@@ -131,9 +131,9 @@ To make release `X.Y.Z`:
    `SHA256SUMS.txt`, and that the app in it says the new version
    (`--version`) and passes `--smoke-test`.
 
-[Packaging](packaging.md) describes the signing and the updater, and is
-partly stale in its other sections. The signing keys are Hushroom's own
-since 2026-12-06.
+[Packaging](packaging.md) says what each file of a release is, how the
+sums are signed and how an installed copy updates itself. The signing keys
+are Hushroom's own since 2026-12-06.
 
 ## Windows
 
@@ -144,8 +144,9 @@ hushroom`. That is the supported way.
 `scripts/build-windows`, `scripts/package-windows.py`,
 `scripts/prepare-windows-skia.py` and `nix develop path:./nix#windows` are
 the earlier client's cross-build from Linux. They ask for features and a
-package name that no longer exist and stop at once; the
-[Windows guide](windows-beta.md) that walks through them is stale with them.
+package name that no longer exist and stop at once. The
+[Windows page](windows-beta.md) says what Hushroom does on Windows and how
+little of it has been seen there.
 
 A binary built on your own machine names its folders in its panic messages
 and debug paths. `scripts/release-env TARGET`, sourced before a build, maps

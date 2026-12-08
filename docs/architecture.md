@@ -422,9 +422,11 @@ lifecycle.
 
 `scripts/check [--fast]` runs the check for secret keys, fmt, doc links,
 Clippy, tests, a build and `hushroom --smoke-test`
-([building](building.md#checks)). Library tests keep disposable fixtures under the workspace's
-ignored `.local` directory even though Cargo runs them from the crate
-directory. Windows runtime checks are in the [Windows guide](windows-beta.md).
+([building](building.md#checks)). Library tests keep disposable fixtures
+under the workspace's ignored `.local` directory even though Cargo runs
+them from the crate directory. How a release is packaged is in
+[packaging](packaging.md), and what is unseen on Windows in the
+[Windows page](windows-beta.md).
 
 ## What Matrix and Discord left behind
 
@@ -452,6 +454,8 @@ used. What remains is smaller, and each item is its own change:
   `src/protocol.rs` with the `--release-discord-links` option.
 - **Comments** in `chat.rs` and elsewhere that still describe Discord's
   behaviour.
-- **Docs and rigs.** Four pages are marked partly stale, and packaging, nix
-  and the UI session rigs still name a `yapfast` binary; which ones, and how
+- **Scripts and rigs.** The packaging scripts, the Nix files and the UI
+  session rigs still build and start a `yapfast` binary; which ones, and how
   each breaks, is in [open work](open-work.md#leftovers-found-and-not-fixed).
+  The pages that described them were written again from the code on
+  2026-12-08.

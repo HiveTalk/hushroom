@@ -1003,8 +1003,49 @@ Hushroom draws in its own window bar calls `minimize_window`
 (`src/ui/views/window_bar.rs`): the window goes to the taskbar, not out of
 sight behind the tray icon, and a close that comes from the system (a
 keyboard shortcut, the taskbar's menu) still quits
-(`on_window_should_close` in `src/ui.rs`). Read from the code on macOS,
-where neither the setting nor the button is shown; nobody has tried it.
+(`on_window_should_close` in `src/ui.rs`). With the system's title bar
+turned on there is no such button, so the setting does nothing. Read from
+the code on macOS, where neither the setting nor the button is shown;
+nobody has tried it.
+
+**Found on 2026-12-08, while the pages on [keybinds](keybinds.md) and
+[the tray](tray.md) were written again from the code.** Each was read, not
+seen, and none is fixed:
+
+- **A `hushroom:` link opens nothing.** The Windows installer and the Linux
+  desktop entry register that scheme for Hushroom and no other. A link under
+  it is taken as a link and then dropped, because `written_link` in
+  `src/main.rs` has a place only for `cordn1…`, `nostr:` and the web links
+  of cordn.net and staircase.chat. Hushroom starts, or shows its window,
+  and that is all. Either the scheme should carry a group link, or it should
+  not be registered.
+- **Escape does not stop the recording of a keybind,** and the page gives no
+  other key that does. Escape is not a key that can be recorded, and while
+  something records, such a key is taken and dropped
+  (`handle_recorder_key` in `src/ui/views/mod.rs`). Pressing the record
+  button again, or closing Settings by its button, stops it.
+- **Keybinds fire while one is being recorded.** `keybinds::pause` is there
+  to stop that and nothing calls it, so pressing a toggle's keys to record
+  them toggles it.
+- **Mouse 4 and Mouse 5 cannot be recorded.** The Windows hook still runs a
+  keybind that holds one, and nothing in the window records a mouse button
+  (`Key::mouse` and `handle_gpui_mouse` have no callers outside tests).
+- **A modifier is always recorded as the left one,** since GPUI does not
+  say which side was pressed, and a key outside the table in
+  `map_gpui_key` (the number pad, F13 and above, the media keys) cannot be
+  recorded at all. Whether GPUI's name for a key follows the keyboard
+  layout was not looked up.
+- **The Keybinds page does not say which keys a Wayland desktop gave a
+  keybind.** It is worked out (`Status::given_note`) and not shown.
+- **The window's size is not remembered.** A start reads `window` from
+  `layout.json` and nothing writes it.
+- **The sign-in entry is not kept up.** `autostart::refresh`, which wrote
+  it again at each start so that a moved folder or an update kept it
+  working, has no caller, and a failure to write the entry is not shown.
+  `--background`, which the entry passes, no longer starts without a
+  window: there is no start into the tray.
+- **Nothing is done with whether a tray is there.** The Linux icon notes a
+  watcher coming and going and nobody reads it.
 
 **`--release-discord-links`.** The Windows uninstaller still runs it
 (`packaging/windows/hushroom.iss`) and `src/protocol.rs` still handles
@@ -1034,15 +1075,40 @@ Names that only have to agree with each other (`YAPFAST_SKIA_*`,
 `YAPFAST_FRAMEWORK_*`) work and are cosmetic. Names kept on purpose are in
 [architecture](architecture.md#what-matrix-and-discord-left-behind).
 
-**Docs.** [building](building.md) and [development](development.md) were
-written again on 2026-12-06, from the workflows and from what runs on macOS;
-nobody has followed them on Linux or Windows. Four pages are still marked
-partly stale: [windows-beta](windows-beta.md), which walks through the
-cross-build scripts that no longer work, and [tray](tray.md),
-[packaging](packaging.md) and [keybinds](keybinds.md), which still describe
-closing to the tray (closing the window quits), `yapfast` file names,
-Discord links and the Slint window. Each needs someone at a Linux or Windows
-machine to say what is true there now.
+**Docs.** Every page in `docs/` was read against the code on 2026-12-08.
+[packaging](packaging.md), [the tray](tray.md), [keybinds](keybinds.md) and
+[Windows](windows-beta.md) described the earlier client and were written
+again from the workflows and the code; the others were corrected. None of it
+was tried on Linux or Windows: those four pages say what the code does
+there, and each lists what nobody has seen.
+
+**What a release lost with the earlier packaging.** The workflows that build
+a release replaced scripts that did more (read from both on 2026-12-08;
+[packaging](packaging.md#left-from-the-earlier-client)):
+
+- **No notices of third-party code.** The earlier packages carried the
+  licences and notices of what they were built from and a list of it. A
+  Hushroom release carries Hushroom's own licence and nothing for LiveKit's
+  libwebrtc, the fonts or the crates. Worth a look by someone who knows
+  what those licences ask of a binary.
+- **Nothing holds the Linux build to an older glibc.** It is built on
+  `ubuntu-latest` and uses the system's libraries, so it needs a system at
+  least that new, and which distributions it runs on has not been tried.
+- **`appimagetool` is fetched as its "continuous" build at each release,**
+  with no version and no hash to hold it to.
+- **The AppImage carries no update information,** so AppImage managers do
+  not find a newer release. Hushroom's own update does.
+- **Nothing puts the desktop entry in place for an AppImage,** so a Wayland
+  desktop shows no icon for its window unless an AppImage manager made the
+  entry. The code that wrote it at each start (`src/desktop_entry.rs`) is
+  reached only from the link switch that is no longer shown.
+- **`--renderer gpu|software` and `gpu_rendering` in `layout.json` are read
+  and do nothing.** `--help` still lists the argument.
+- **The comments at the top of `packaging/windows/hushroom.iss`,
+  `src/build_info.rs`, `src/update/install.rs` and `src/protocol.rs`** still
+  describe the earlier client: Inno Setup 7 under Wine, `yapfast --version`,
+  two installs that replace themselves where there are three, a switch for
+  Discord's links.
 
 **Nix.** `scripts/check` and `scripts/warm-worktree` enter
 `nix develop path:./nix` by themselves when `nix` is installed, as
