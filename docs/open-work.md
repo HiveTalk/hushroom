@@ -600,6 +600,144 @@ Licences and duplicate versions of one crate are not checked.
     from it by hand.
   - **Backup:** leaving message history out of an export.
 
+## The Cordn repository, set beside Hushroom
+
+Read on 2026-12-07 from `Cordn-msg/cordn` at `0a96e5b7`: the four core
+specs (`spec/00.md` to `03.md`), the six application specs
+(`spec/applications/`), the coordinator's contracts
+(`packages/core/src/contracts.ts`), and the commands and change log of the
+command-line client (`packages/cli`). Each item was then looked for in
+Hushroom's code. Nothing was run against the reference client for this
+list. What the web client (`Cordn-msg/cordn-web`) has is under "Other Cordn
+clients" above, and is not repeated here.
+
+### What Hushroom does not have
+
+- **Calendar events** (`spec/applications/calendar-events.md`, a draft of
+  2026-11-18). A group is its own calendar: an event is a message of kind
+  `31922` (whole days) or `31923` (a time), an answer to it is kind `31925`,
+  and its author cancels it with a kind `5` that carries the event's `a`
+  tag. A later message with the same `d` replaces the event in place.
+  Hushroom stores such a message, as it stores any kind, and shows nothing:
+  the timeline draws text, replies, polls, chess and calls only
+  (`cordn_chat/timeline.rs`). So an event made in another client cannot be
+  seen from Hushroom, and it and each answer to it raise the group's unread
+  count with nothing new to read (`is_stream_hidden` in `chat/kinds.rs`
+  hides reactions, edits, deletions, pins and poll answers, and no others).
+  That is read from the code; no event was sent to try it. The pieces: an
+  event's card with its answers counted once for each account, the answer
+  buttons, a form to make or change an event, the order of revisions
+  (`created_at`, then the cursor), cancelling and reviving, and the checks
+  of section 4, with a line for an event that fails them. A view of a month
+  is not asked for by the spec.
+
+- **More than one device** (`spec/applications/multi-device.md`). The
+  command-line client builds it (`packages/cli/src/multiDevice.ts`), and
+  its 0.10.0 added the choice between forks, relay hints in a group's
+  document, and the list of coordinators a last-resort package is
+  published to. Hushroom has the tip,
+  the pairing code, and sync of folders and read marks. The plan and the
+  decisions it needs are in [multi-device](multi-device.md).
+
+- **A group that moves to another coordinator.** This is a draft on the
+  branch `feat/coordinator-handoff-spec`
+  (`spec/applications/coordinator-handoff.md`, last changed on 2026-10-02
+  and not merged), but the reference code on `master` already carries its
+  field: `coordinator_routing`, after `image_url` in a group's settings,
+  which names the coordinator in use and the ones the group may fall back
+  to. Hushroom keeps those bytes and writes them back when it changes a
+  group's settings (`mls/extensions.rs`), and reads none of them. It does
+  not follow a group whose admins move it, try a fallback when a
+  coordinator stops answering, write the `prev` tags the draft links
+  messages with, or look for gaps. A group moved by another client would
+  go quiet in Hushroom, which would go on reading and posting at the old
+  coordinator. Whether any client makes such a move today was not checked.
+  Worth waiting for the draft to be merged before building on it.
+
+- **A key package for one invitation.** The command-line client's `gen-kp`
+  makes a package that one invitation uses up, unless told `--last-resort`.
+  Hushroom makes last-resort packages only, one for each coordinator. It
+  does mark a one-use package as used when an invitation made with one is
+  accepted (`runtime/inbox.rs`), and nothing makes one.
+
+- **Taking a key package back** (`kp_remove`, spec/00 section 12). The
+  call is written (`contextvm/coordinator.rs`) and nothing uses it. An
+  account that signs out leaves its package on every coordinator it used,
+  and can still be invited there to a group nobody will open.
+
+- **Asking for one account's key packages** (`search` on `kp_list`, in
+  `@cordn/core` 0.8.0 of 2026-12-03). Hushroom reads the coordinator's
+  whole list, every account's, each time it checks that its own package is
+  still there (`reconcile_key_packages`), 500 to a page. That is on
+  purpose: the list is asked for under the key that reads groups, and
+  naming this account there would tie that key to it. The cost grows with
+  the number of people a coordinator serves. **Undecided:** ask under the
+  account's own key instead, which already publishes the package and so
+  gives away nothing more, and then name the account.
+
+- **A group's picture.** `image_url` in a group's settings is read and
+  kept and never shown, and Hushroom has no way to set it. The icon is set
+  when a group is made and cannot be changed after. (Both are also in the
+  list under "A group's details" above.)
+
+- **Blurred previews of media.** An attachment may carry `blurhash` or
+  `thumbhash` to show while the file loads (`encrypted-media.md` section
+  5). Hushroom carries both through its codec (`codec/imeta.rs`), sends
+  neither, and shows neither.
+
+- **A group link that names its group twice.** The spec has a decoder
+  refuse a `cordn1` reference in which the group id or the coordinator
+  appears more than once (`group-ref.md` section 5). Hushroom takes the
+  last of them (`group_ref.rs`). The other rules in that table were found
+  there and in `nostr/bech32.rs`.
+
+- **Sizes the coordinator refuses.** Since `@cordn/core` 0.7.0 a
+  coordinator turns away a message over 1 MiB, a key package over 64 KiB,
+  and a group id or a key package's reference over 256 characters. No
+  check for these was found before Hushroom sends; what the person sees when a coordinator refuses was not
+  tried.
+
+### What Hushroom has
+
+Each found in the code. `tests/interop_reference.rs` runs joining a group
+from either side, messages, the live stream, a last-resort package used
+twice, a change of admins, competing commits and files against the
+reference client and coordinator; the rest of this list is not run
+against them.
+
+- All eleven coordinator calls by the names in `contracts.ts`, with reads in
+  pages that follow the coordinator's `next`, acknowledgements and groups
+  split at 500 to a request, and the live stream read as lines whatever
+  the chunks (`contextvm/coordinator.rs`, `contextvm/records.rs`).
+- Sealed payloads (spec/03), the message envelope with its id and its
+  sender checked (spec/02), and the group settings extension with its
+  admins (spec/01).
+- Invitations with the `after` hint, and requests to join: sending one from
+  a link, letting someone in, declining, and acknowledging.
+- Encrypted media as `cordn-em-v1`, and `cordn1` group links.
+- A published key package is checked against its signer before it is used
+  (spec/00 section 9).
+- Requests to a coordinator are gift-wrapped by default
+  (`contextvm/client.rs`), which the command-line client does only when
+  told `--transport-encryption required`.
+
+### Where Hushroom differs on purpose
+
+- **Keys of earlier epochs are kept.** spec/03 section 8 has a client keep
+  no key of an epoch it has left, and gives the reading of late messages
+  to the multi-device documents. Hushroom keeps what opens the five last
+  epochs (`RETAIN_EPOCHS` in `mls/group.rs`, and
+  [architecture](architecture.md)), so that a message sent just before a
+  change still opens without those documents. It is one of the decisions
+  listed in [multi-device](multi-device.md).
+
+### Not for a desktop client
+
+The command-line client's daemon, its folders of messages to send and
+received for other programs to read, its use as a library, and everything
+about running a coordinator (`packages/server`, the Docker image, its rate
+limits).
+
 ## Ideas raised and not started
 
 - **Skip the catch-up before a send when the room is current.** Each send
