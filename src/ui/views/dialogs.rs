@@ -1213,6 +1213,9 @@ pub fn render_dialogs(
         );
     }
 
+    // The calendar event form, and the question before one is cancelled.
+    nodes.extend(crate::ui::views::calendar::dialogs(store, s, &p));
+
     // 5. Forward Message Dialog
     if let Some(ref fwd) = s.app.state.forwarding {
         let note_in = s.forward_note_input.clone();

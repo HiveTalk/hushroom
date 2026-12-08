@@ -68,6 +68,7 @@ use thiserror::Error;
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
 mod backup;
+mod calendar;
 mod catch_up;
 mod coordinators;
 mod groups;

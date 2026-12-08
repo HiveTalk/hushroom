@@ -62,6 +62,7 @@ desktop = [
 
 [dependencies]
 anyhow.workspace = true
+chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 gpui = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec", optional = true }
@@ -141,6 +142,9 @@ anyhow = "1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 directories = "6"
 futures-util = "0.3"
+# The name of this device's time zone, which a calendar event states. Chrono
+# already builds it on macOS and Linux for the local clock.
+iana-time-zone = "0.1.65"
 livekit = { version = "=0.7.48", features = ["rustls-tls-native-roots", "rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", features = ["aws_lc_rs"] }
 serde = { version = "1", features = ["derive", "rc"] }

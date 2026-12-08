@@ -13,8 +13,11 @@ own=(
   src/ui/app_menu.rs
   src/ui/image_view.rs
   src/ui/kept.rs
+  src/ui/views/calendar.rs
   src/ui/views/group_details.rs
   src/ui/views/settings/key_packages.rs
+  crates/hushroom-core/src/calendar_event.rs
+  crates/hushroom-core/src/cordn_chat/calendar.rs
   crates/hushroom-core/src/cordn_chat/reference_cards.rs
   crates/hushroom-core/src/cordn_chat/search.rs
   crates/hushroom-core/src/cordn_chat/snippets.rs

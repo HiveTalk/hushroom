@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use base64::Engine;
-use hushroom_cordn::chat::{polls, references};
+use hushroom_cordn::chat::{calendar, polls, references};
 use hushroom_cordn::codec::{EmojiMedia, Envelope, Imeta, SealedPayload};
 use hushroom_cordn::contextvm::records::RecordFramer;
 use hushroom_cordn::group_ref::GroupRef;
@@ -531,6 +531,23 @@ fn no_event_or_envelope_panics_its_reader() {
         "emoji\tshroom\thttps://example.com/s.png\tx 1234".to_string(),
         "poll_option\t0\tyes\npoll_option\t1\tno\nvalue_maximum\t1\nclosed_at\t1765000000".to_string(),
         "response\t0\ne\tabababab\nk\t1068".to_string(),
+        // A timed calendar event, a whole-day one, an answer and a
+        // cancellation.
+        format!(
+            "d\t{d}\ntitle\tMeetup\nstart\t1798761600\nend\t1798768800\nD\t20818\nstart_tzid\tEurope/Lisbon\nlocation\tThe usual place\nr\thttps://example.com/meetup\nalt\tCalendar event: Meetup",
+            d = "0123456789abcdef".repeat(2)
+        ),
+        "d\ttrip\ntitle\tTrip\nstart\t2026-12-30\nend\t2027-01-03\nimage\thttps://example.com/t.png\nsummary\tPack light".to_string(),
+        format!(
+            "a\t31923:{author}:trip\ne\t{id}\t\t{author}\nd\trsvp-trip\nstatus\taccepted\np\t{author}\nalt\tRSVP: Going",
+            author = "ab".repeat(32),
+            id = "cd".repeat(32)
+        ),
+        format!(
+            "a\t31922:{author}:trip\ne\t{id}\nk\t31922\nalt\tCalendar event cancelled",
+            author = "ab".repeat(32),
+            id = "cd".repeat(32)
+        ),
     ]);
     mutate::fuzz("tags", &tag_texts, 40_000, |bytes, _| {
         let text = String::from_utf8_lossy(bytes);
@@ -552,6 +569,25 @@ fn no_event_or_envelope_panics_its_reader() {
             let _ = references::parse_delete(kind, &tags);
             let _ = references::parse_pin(kind, &tags);
             let _ = polls::parse_response(kind, &tags);
+        }
+        for kind in [5, 31_922, 31_923, 31_925, 40_000] {
+            // An event this reader takes is one the writer would send.
+            if let Some(event) = calendar::parse_event(kind, &content, &tags) {
+                assert!(!event.title.is_empty() && !event.d.is_empty());
+                let _ = event.last_date();
+                let _ = event.all_day_dates();
+            }
+            let _ = calendar::parse_rsvp(kind, &tags);
+            let _ = calendar::parse_cancellation(kind, &tags);
+        }
+        for tag in &tags {
+            for field in tag {
+                let _ = calendar::parse_coordinate(field);
+                let _ = calendar::is_http_url(field);
+                if let Some(days) = calendar::date_to_days(field) {
+                    assert_eq!(calendar::days_to_date(days), *field);
+                }
+            }
         }
     });
 }

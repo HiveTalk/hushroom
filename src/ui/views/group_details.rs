@@ -1,5 +1,5 @@
 //! What the members pane says of the group itself, on a tab of its own
-//! beside the member list: its description, who may change it, where it
+//! beside the member list and the group's events (`calendar.rs`): its description, who may change it, where it
 //! lives, and how far this device has followed it, with the two things a
 //! member can do about that.
 //!
@@ -147,12 +147,19 @@ pub fn sync_status(details: &CordnRoomDetails) -> (String, bool) {
     }
 }
 
-/// The pane's two tabs.
+/// The pane's tabs: who is in the group, what is coming up in it, and the
+/// group itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PaneTab {
     #[default]
     Members,
+    Events,
     Details,
+}
+
+impl PaneTab {
+    /// The tabs in the order they are drawn.
+    pub const ALL: [Self; 3] = [Self::Members, Self::Events, Self::Details];
 }
 
 /// What the Details tab is marked with while the member list is in front:

@@ -838,6 +838,7 @@ pub fn render_composer(
     let store_attach = store.clone();
     let store_thread = store.clone();
     let store_poll = store.clone();
+    let in_cordn_group = room.id.starts_with("staircase:");
     let store_apps = store.clone();
     let store_send = store.clone();
     let store_emoji_toggle = store.clone();
@@ -1008,6 +1009,22 @@ pub fn render_composer(
                             st.update(cx, |s, cx| {
                                 s.composer_plus_open = false;
                                 s.dispatch(Action::OpenPollDraft, cx);
+                            });
+                        }),
+                )
+            })
+            // A calendar event, in a group.
+            .when(can_polls && in_cordn_group, |d| {
+                let st = store_poll.clone();
+                d.child(
+                    plus_menu_row("plus-menu-event", Lucide::CalendarDays, "New Event", false)
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            st.update(cx, |s, cx| {
+                                if let Some(room) = s.app.state.selected.clone() {
+                                    s.open_event_form(room, None, cx);
+                                }
                             });
                         }),
                 )

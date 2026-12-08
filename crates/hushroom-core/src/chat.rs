@@ -1578,6 +1578,8 @@ pub struct ChatMessage {
     pub thread: Option<ThreadLink>,
     /// The Discord poll it asks.
     pub poll: Option<Poll>,
+    /// The calendar event it posts, as that event stands now.
+    pub event: Option<Arc<crate::calendar_event::CalendarEvent>>,
     /// NIP-64 (`kind: 64`) Chess game PGN envelope carried inside Cordn MLS.
     pub chess: Option<ChessNip64>,
     /// A Discord voice message's recording, its first attachment, which
@@ -1729,7 +1731,7 @@ pub enum Direction {
 pub use crate::cordn_chat::{
     InviteLinkStyle, new_nostr_connect, restyle_group_link, wait_nostr_connect, CordnCommand,
     CordnCoordinator, CordnJoinRequest, CordnRoomDetails, CordnSnapshot, CordnStart,
-    CordnWelcome, RelayHealth, RelayState, CoordinatorKeyPackages, KeyPackageView,
+    CordnWelcome, RelayHealth, RelayState, CoordinatorKeyPackages, KeyPackageView, EventDraft, event_draft,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]

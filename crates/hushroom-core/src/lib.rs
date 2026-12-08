@@ -20,6 +20,7 @@ mod audio_io;
 pub use audio_io::set_windows_effects;
 pub mod backend;
 pub mod blocks;
+pub mod calendar_event;
 pub mod camera;
 pub mod chat;
 pub mod cli;

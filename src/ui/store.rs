@@ -501,6 +501,11 @@ pub struct HushroomStore {
     /// answered about since the last snapshot, as `coordinator:reference`,
     /// so that the question goes away at once.
     pub key_package_answers: HashSet<String>,
+    /// The calendar event form: its fields, whether it is open, and the
+    /// event its author was asked about cancelling.
+    pub event_inputs: crate::ui::views::calendar::EventInputs,
+    pub event_form: Option<crate::ui::views::calendar::OpenEventForm>,
+    pub event_to_cancel: Option<crate::ui::views::calendar::EventToCancel>,
     pub reveal_secret_key: bool,
     pub sign_in_error: Option<String>,
     /// Whether the folder holds an account to resume, which the sign-in
@@ -1072,6 +1077,9 @@ impl HushroomStore {
             autocomplete_idx: 0,
             confirm_sign_out: false,
             key_package_answers: HashSet::new(),
+            event_inputs: crate::ui::views::calendar::EventInputs::new(cx),
+            event_form: None,
+            event_to_cancel: None,
             reveal_secret_key: false,
             sign_in_error: None,
             saved_account: Default::default(),

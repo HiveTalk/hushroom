@@ -25,6 +25,7 @@ anyhow.workspace = true
 chrono.workspace = true
 directories.workspace = true
 futures-util.workspace = true
+iana-time-zone.workspace = true
 # Decode received images with bounded dimensions before the UI sees them.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 # Discord's large badge pictures are SVGs.

@@ -52,6 +52,18 @@ impl Cordn {
                 self.tasks.spawn(async move { rt.reconnect_relay(&url).await });
             }
             CordnCommand::ReconcileCoordinator { pubkey } => self.on_reconcile_coordinator(pubkey).await,
+            CordnCommand::PostEvent { room, draft } => self.on_post_event(room, draft),
+            CordnCommand::ReviseEvent {
+                room,
+                coordinate,
+                draft,
+            } => self.on_revise_event(room, coordinate, draft),
+            CordnCommand::AnswerEvent {
+                room,
+                coordinate,
+                answer,
+            } => self.on_answer_event(room, coordinate, answer),
+            CordnCommand::CancelEvent { room, coordinate } => self.on_cancel_event(room, coordinate),
             CordnCommand::RefreshKeyPackages => self.key_package_task(None, |_| async { Ok(()) }),
             CordnCommand::MakeKeyPackage { coordinator } => {
                 let pk = coordinator.clone();

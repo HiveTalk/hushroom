@@ -1,6 +1,7 @@
 //! Cordn chat semantics: kinds, NIP-22 references, mentions, NIP-88 polls, annotations, and LWW folders.
 
 pub mod annotations;
+pub mod calendar;
 pub mod folders;
 pub mod kinds;
 pub mod mentions;
@@ -11,9 +12,9 @@ pub mod references;
 pub use annotations::{AnnotationIndex, ChatMessageLike, PinEntry, ReactionEntry};
 pub use folders::{ChatEntry, Folder, FolderDoc, Lww, Stamp};
 pub use kinds::{
-    KIND_CALL, KIND_CHESS, KIND_DELETION, KIND_EDIT, KIND_PIN, KIND_POLL, KIND_POLL_RESPONSE,
-    KIND_REACTION, KIND_SYSTEM, KIND_TEXT, KIND_THREAD_REPLY, is_annotation, is_primary,
-    is_stream_hidden, is_system,
+    KIND_CALENDAR_DATE, KIND_CALENDAR_RSVP, KIND_CALENDAR_TIME, KIND_CALL, KIND_CHESS,
+    KIND_DELETION, KIND_EDIT, KIND_PIN, KIND_POLL, KIND_POLL_RESPONSE, KIND_REACTION, KIND_SYSTEM,
+    KIND_TEXT, KIND_THREAD_REPLY, is_annotation, is_primary, is_stream_hidden, is_system,
 };
 pub use polls::{
     PollDefinition, PollDraft, PollOption, PollOptionResult, PollTally, PollType, PollVote,

@@ -622,23 +622,56 @@ clients" above, and is not repeated here.
 
 ### What Hushroom does not have
 
-- **Calendar events** (`spec/applications/calendar-events.md`, a draft of
-  2026-11-18). A group is its own calendar: an event is a message of kind
-  `31922` (whole days) or `31923` (a time), an answer to it is kind `31925`,
-  and its author cancels it with a kind `5` that carries the event's `a`
-  tag. A later message with the same `d` replaces the event in place.
-  Hushroom stores such a message, as it stores any kind, and shows nothing:
-  the timeline draws text, replies, polls, chess and calls only
-  (`cordn_chat/timeline.rs`). So an event made in another client cannot be
-  seen from Hushroom, and it and each answer to it raise the group's unread
-  count with nothing new to read (`is_stream_hidden` in `chat/kinds.rs`
-  hides reactions, edits, deletions, pins and poll answers, and no others).
-  That is read from the code; no event was sent to try it. The pieces: an
-  event's card with its answers counted once for each account, the answer
-  buttons, a form to make or change an event, the order of revisions
-  (`created_at`, then the cursor), cancelling and reviving, and the checks
-  of section 4, with a line for an event that fails them. A view of a month
-  is not asked for by the spec.
+- **Calendar events: built on 2026-12-07, not seen on screen**
+  (`spec/applications/calendar-events.md`, a draft of 2026-11-18). A group
+  is its own calendar: an event is a message of kind `31922` (whole days)
+  or `31923` (a time), an answer to it is kind `31925`, and its author
+  cancels it with a kind `5` that carries the event's `a` tag. A later
+  message with the same `d` replaces the event in place. Hushroom reads
+  and writes all four (`chat/calendar.rs` and `runtime/calendar.rs` in
+  `hushroom-cordn`), with the checks of section 4 and the order of
+  revisions (`created_at`, then the cursor). On screen
+  (`src/ui/views/calendar.rs`):
+  - An event is one row in the conversation, a card with its title, when
+    it is, where, its link and description, the three answers (Going,
+    Maybe, Can't go) with who gave each, and for its author Edit and Cancel
+    Event. A changed event stays one row and says "changed"; a cancelled
+    one stays, marked, and takes no more answers. An event that breaks the
+    format's rules is a line that says it could not be read.
+  - "New Event" is in the + menu beside the message box, under Create Poll.
+    The form takes a title, All day, a start and an end, a location, a link
+    and a description. Dates and times are typed (`2026-12-24`, `18:30` or
+    `6:30 pm`): the kit's date and time pickers are used nowhere in the app
+    yet, and were not tried.
+  - The members pane has an Events tab between Members and Details: what
+    is coming up in the open group, by day, with its own "New Event".
+    Choosing an event goes to its card.
+
+  Answers and cancellations no longer raise a group's unread count; an
+  event and each change to it do. What it does not do:
+  - **A month grid.** The Events tab is a list by day. The spec asks for
+    neither.
+  - **An all-day event's last day is typed as the last day**, not as the
+    day after it, which is what goes over the wire.
+  - **An event cannot change between all-day and timed** once posted: the
+    two are different kinds, and so different addresses. Cancel it and post
+    another.
+  - **A cover picture** cannot be set. One set by another client is kept
+    when the event is changed, and is not shown.
+  - **Time zones.** A time is sent with this device's zone and shown by
+    the reader's clock; the author's zone is not shown. A zone's name is
+    checked for its shape only, where the web client checks it against the
+    list of zones.
+  - **Reactions, pins and forwarding** are not offered on an event's row;
+    a reply is.
+  - **An answer cannot be taken back**, only changed for another: the
+    format has no "no answer".
+  - **Reviving a cancelled event** from Hushroom: a later version from
+    another client revives it here, and Hushroom offers no Edit on a
+    cancelled event.
+  - It was run between two Hushroom accounts on the test relay
+    (`tests/calendar.rs`) and through the app's backend
+    (`application/tests/cordn.rs`), not against the web client.
 
 - **More than one device** (`spec/applications/multi-device.md`). The
   command-line client builds it (`packages/cli/src/multiDevice.ts`), and

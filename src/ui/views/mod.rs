@@ -2,6 +2,7 @@
 //! and modular view hierarchy.
 
 pub mod activities;
+pub mod calendar;
 pub mod call_stage;
 pub mod chat_markdown;
 pub mod common;

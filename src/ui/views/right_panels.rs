@@ -23,7 +23,7 @@ use crate::ui::{
     store::HushroomStore,
     theme::HushroomPalette,
     views::{
-        call_stage, group_details,
+        calendar, call_stage, group_details,
         common::{
             SegmentedTab, copy_with_toast, icon_btn, render_avatar, segmented_tabs, short_id,
         },
@@ -600,8 +600,8 @@ pub fn render_right_panels(
             .and_then(|m| m.as_ref().ok())
             .map(|list| list.len())
             .unwrap_or(0);
-        // A group has two tabs, its members and its details. Which is in
-        // front is kept for the pane, not for each group.
+        // A group has three tabs: its members, its events and its details.
+        // Which is in front is kept for the pane, not for each group.
         let tab_state = window.use_keyed_state("members-pane-tab", cx, |_, _| {
             group_details::PaneTab::Members
         });
@@ -623,23 +623,36 @@ pub fn render_right_panels(
                 tab == group_details::PaneTab::Details,
             );
             details_tab.count = group_details::details_badge(details);
+            let mut events_tab = SegmentedTab::new(
+                "members-pane-tab-events",
+                "Events",
+                tab == group_details::PaneTab::Events,
+            );
+            let upcoming = calendar::upcoming_count(
+                &store.read(cx).app.state.messages,
+                calendar::now_seconds(),
+            );
+            events_tab.count = (upcoming > 0).then_some(upcoming as u64);
             let pick = tab_state.clone();
             div().w_full().px_2p5().pt_2p5().pb_1().child(segmented_tabs(
                 "members-pane-tabs",
-                vec![members_tab, details_tab],
+                vec![members_tab, events_tab, details_tab],
                 &p,
                 move |idx, _, cx| {
                     pick.update(cx, |tab, cx| {
-                        *tab = if idx == 1 {
-                            group_details::PaneTab::Details
-                        } else {
-                            group_details::PaneTab::Members
-                        };
+                        *tab = group_details::PaneTab::ALL
+                            .get(idx)
+                            .copied()
+                            .unwrap_or_default();
                         cx.notify();
                     });
                 },
             ))
         });
+        let events = room_details
+            .as_ref()
+            .filter(|_| tab == group_details::PaneTab::Events)
+            .map(|_| calendar::render_tab(store, &room_id, &p, cx));
         let about = room_details
             .as_ref()
             .filter(|_| tab == group_details::PaneTab::Details)
@@ -737,8 +750,8 @@ pub fn render_right_panels(
             .child(make_resize_handle())
             .children(tabs)
             .child(
-                SmoothScrollViewport::new("members-scroll-vp", &scroll_state).child(match about {
-                    Some(about) => about,
+                SmoothScrollViewport::new("members-scroll-vp", &scroll_state).child(match about.or(events) {
+                    Some(page) => page,
                     None => div()
                         .w_full()
                         .flex()

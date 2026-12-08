@@ -1571,3 +1571,192 @@ fn key_packages_reach_the_settings_page_and_signing_out_takes_them_back() {
     );
     assert_eq!(served(), 0);
 }
+
+#[test]
+fn a_calendar_event_is_posted_answered_changed_and_cancelled_from_its_card() {
+    use crate::calendar_event::{Answer, EventForm};
+
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let relay = Arc::new(InMemoryRelay::new());
+    let server = runtime.block_on(async { FakeCordnServer::start(relay.clone()) });
+    let coord_pk = server.keys.public_key_hex().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let (mut alice, backend, mut events) = start_with_app(
+        runtime.clone(),
+        dir.path(),
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Alice".into(),
+        }),
+        relay.clone(),
+    );
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::AddCoordinator {
+            pubkey: coord_pk.clone(),
+            label: "Fake Coordinator".into(),
+            relays: vec!["wss://relay.local".into()],
+            is_default: true,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| a.state.cordn.as_ref().is_some_and(|s| s.coordinators.len() == 1),
+        "the coordinator is added",
+    );
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::CreateGroup {
+            name: "Builders".into(),
+            description: String::new(),
+            coordinator: Some(coord_pk.clone()),
+            voice: false,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| a.state.rooms.iter().any(|r| r.name == "Builders"),
+        "the group is created",
+    );
+    let room = alice
+        .state
+        .rooms
+        .iter()
+        .find(|r| r.name == "Builders")
+        .unwrap()
+        .id
+        .clone();
+    dispatch_to_backend(&mut alice, &backend, Action::SelectRoom(room.clone()));
+
+    /// The only event in the open conversation, once there is one.
+    fn event(app: &Application) -> Option<&crate::calendar_event::CalendarEvent> {
+        let mut events = app.state.messages.iter().filter_map(|m| m.event.as_deref());
+        let first = events.next()?;
+        events.next().is_none().then_some(first)
+    }
+
+    // The form's event is posted, and the conversation shows it as a card
+    // on a row that can be answered but not edited or deleted as a message.
+    let mut form = EventForm {
+        title: "Meetup".into(),
+        start_date: "2031-05-06".into(),
+        start_time: "18:30".into(),
+        end_time: "8 pm".into(),
+        location: "The usual place".into(),
+        link: "https://example.com/meetup".into(),
+        description: "Bring a friend.".into(),
+        ..Default::default()
+    };
+    let draft = chat::event_draft(&form).unwrap();
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::PostEvent {
+            room: room.clone(),
+            draft,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| event(a).is_some(),
+        "the event is in the conversation",
+    );
+    let posted = event(&alice).unwrap().clone();
+    assert!(posted.own && !posted.edited && !posted.cancelled && !posted.all_day);
+    assert_eq!(posted.title, "Meetup");
+    assert_eq!(posted.location, "The usual place");
+    assert_eq!(posted.link.as_deref(), Some("https://example.com/meetup"));
+    assert_eq!(posted.end, Some(posted.start + 5_400));
+    assert_eq!(posted.mine, None);
+    // The form for changing it holds what was typed.
+    let again = EventForm::of(&posted);
+    assert_eq!(
+        (again.start_date.as_str(), again.start_time.as_str(), again.end_time.as_str()),
+        ("2031-05-06", "18:30", "20:00")
+    );
+    let row = alice
+        .state
+        .messages
+        .iter()
+        .find(|m| m.event.is_some())
+        .unwrap();
+    assert_eq!(row.body, "📅 Meetup");
+    assert!(row.can_reply && !row.can_edit && !row.can_delete && !row.can_react);
+
+    // An answer, then another in its place.
+    for (answer, what) in [
+        (Answer::Maybe, "the answer is on the card"),
+        (Answer::Going, "the answer is changed"),
+    ] {
+        dispatch_to_backend(
+            &mut alice,
+            &backend,
+            Action::Cordn(CordnCommand::AnswerEvent {
+                room: room.clone(),
+                coordinate: posted.coordinate.clone(),
+                answer,
+            }),
+        );
+        pump_until(
+            &mut alice,
+            &backend,
+            &mut events,
+            |a| event(a).is_some_and(|e| e.mine == Some(answer)),
+            what,
+        );
+    }
+    let answered = event(&alice).unwrap();
+    assert_eq!(answered.going, vec!["You".to_owned()]);
+    assert!(answered.maybe.is_empty() && answered.declined.is_empty());
+
+    // Changing it keeps it one row, at the same address, with its answers.
+    form.title = "Meetup, moved".into();
+    form.start_time = "19:00".into();
+    form.end_time.clear();
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::ReviseEvent {
+            room: room.clone(),
+            coordinate: posted.coordinate.clone(),
+            draft: chat::event_draft(&form).unwrap(),
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| event(a).is_some_and(|e| e.edited),
+        "the change is on the card",
+    );
+    let changed = event(&alice).unwrap();
+    assert_eq!(changed.coordinate, posted.coordinate);
+    assert_eq!(changed.title, "Meetup, moved");
+    assert_eq!((changed.start, changed.end), (posted.start + 1_800, None));
+    assert_eq!(changed.mine, Some(Answer::Going));
+
+    // Cancelling it leaves the card, marked.
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::CancelEvent {
+            room: room.clone(),
+            coordinate: posted.coordinate.clone(),
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| event(a).is_some_and(|e| e.cancelled),
+        "the event is cancelled",
+    );
+    assert_eq!(event(&alice).unwrap().title, "Meetup, moved");
+}

@@ -110,6 +110,12 @@ pub fn day(seconds: u64) -> String {
     day_in(&Local, seconds, format_for(false))
 }
 
+/// A calendar date that belongs to no time zone, such as an all-day event's,
+/// written as [`day`] writes one.
+pub fn date_text(date: chrono::NaiveDate) -> String {
+    date.format(format_for(false).long()).to_string()
+}
+
 /// A profile's date as Discord's client writes it, such as `Nov 5, 2026`,
 /// whatever the date format chosen; empty when unknown.
 pub fn profile_day(seconds: u64) -> String {

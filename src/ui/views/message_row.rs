@@ -255,7 +255,9 @@ pub fn render_message_row(
             }
         })
     });
-    let hide_raw_wire_body = msg.chess.is_none() && chess_payload.is_some();
+    // An event is drawn as its card; its text is what a reply quotes.
+    let hide_raw_wire_body =
+        (msg.chess.is_none() && chess_payload.is_some()) || msg.event.is_some();
 
     // Body content OR inline editor
     let body_el: gpui::AnyElement = if is_editing {
@@ -936,6 +938,12 @@ pub fn render_message_row(
             )
             .into_any_element()
     });
+
+    // Calendar event card
+    let event_el: Option<gpui::AnyElement> = msg
+        .event
+        .as_ref()
+        .map(|event| crate::ui::views::calendar::card(store, ix, event, &p, cx));
 
     // NIP-64 (`kind: 64`) Chess interactive card
     let chess_el: Option<gpui::AnyElement> = chess_payload.map(|chess| {
@@ -1625,6 +1633,7 @@ pub fn render_message_row(
             .children(attachments_el)
             .children(voice_el)
             .children(poll_el)
+            .children(event_el)
             .children(chess_el.take());
 
         let mut message_card = Message::new(SharedString::from(format!("msg-turn-{ix}")))
@@ -1706,6 +1715,7 @@ pub fn render_message_row(
                             .children(attachments_el)
                             .children(voice_el)
                             .children(poll_el)
+                            .children(event_el)
                             .children(chess_el)
                             .children(reactions_el)
                             .children(delivery_el),

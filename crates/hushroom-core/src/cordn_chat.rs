@@ -83,6 +83,9 @@ impl MediaKey {
 }
 
 mod account_commands;
+mod calendar;
+pub use calendar::{UNREADABLE_EVENT, event_draft, event_line};
+pub use hushroom_cordn::chat::calendar::EventDraft;
 mod commands;
 mod expressions;
 mod reference_cards;
@@ -274,6 +277,28 @@ pub enum CordnCommand {
     },
     ReconcileCoordinator {
         pubkey: String,
+    },
+    /// Post a calendar event to a group.
+    PostEvent {
+        room: String,
+        draft: EventDraft,
+    },
+    /// Post a changed version of an event this account posted.
+    ReviseEvent {
+        room: String,
+        coordinate: String,
+        draft: EventDraft,
+    },
+    /// Answer an event: going, maybe or not.
+    AnswerEvent {
+        room: String,
+        coordinate: String,
+        answer: crate::calendar_event::Answer,
+    },
+    /// Cancel an event this account posted.
+    CancelEvent {
+        room: String,
+        coordinate: String,
     },
     /// Ask every coordinator again which of the account's key packages it
     /// lists; [`CordnCoordinator::key_packages`] follows.
@@ -1114,6 +1139,18 @@ impl Cordn {
                             parse_chess_nip64(&last.content, &last.tags)
                                 .alt
                                 .unwrap_or_else(|| "Chess (NIP-64)".to_owned())
+                        } else if hushroom_cordn::chat::calendar::is_event_kind(last.kind) {
+                            // An event's text is its description; its title
+                            // is what says what it is.
+                            hushroom_cordn::chat::calendar::parse_event(
+                                last.kind,
+                                &last.content,
+                                &last.tags,
+                            )
+                            .map_or_else(
+                                || calendar::event_line("Calendar event"),
+                                |event| calendar::event_line(&event.title),
+                            )
                         } else {
                             notification_text(&snippets::readable(&last.content, &profiles))
                         };

@@ -57,6 +57,14 @@ impl Cordn {
         let annotations = AnnotationIndex::build(&msg_refs);
         let now_secs = (crate::clock::now_ms() / 1000) as i64;
         let tallies = polls::build_tallies(&msg_refs, &own_pk, now_secs);
+        // Every version of an event leads to the event as it stands now;
+        // only the latest is a row.
+        let event_cards = hushroom_cordn::chat::calendar::project(&msg_refs, &own_pk);
+        let events_by_version: HashMap<&str, &hushroom_cordn::chat::calendar::EventCard> =
+            event_cards
+                .iter()
+                .flat_map(|card| card.revision_ids.iter().map(move |id| (id.as_str(), card)))
+                .collect();
         let msg_by_id: HashMap<&str, &MessageRecord> =
             stored.iter().map(|m| (m.event_id.as_str(), m)).collect();
         let group_media_key = CordnGroup::restore_snapshot(&group.state_bytes)
@@ -127,6 +135,49 @@ impl Cordn {
                 });
                 continue;
             }
+            if hushroom_cordn::chat::calendar::is_event_kind(m.kind) {
+                let card = events_by_version.get(m.event_id.as_str());
+                // An earlier version is stood for by the latest.
+                if card.is_some_and(|card| card.id != m.event_id) {
+                    continue;
+                }
+                let own = m.sender.eq_ignore_ascii_case(&own_pk);
+                let timestamp = m.created_at.max(0) as u64;
+                let event =
+                    card.map(|card| Arc::new(super::calendar::event_view(card, &own_pk, &profiles)));
+                timeline.push(ChatMessage {
+                    id: item_id(&m.event_id),
+                    item: item_id(&m.event_id),
+                    sender: m.sender.clone(),
+                    author: display_author(&m.sender, &profiles),
+                    avatar: profiles
+                        .get(&m.sender)
+                        .and_then(|p| p.details.picture.clone())
+                        .filter(|s| !s.is_empty()),
+                    // What a reply quotes and a search finds; the card is
+                    // drawn from `event`.
+                    body: match &event {
+                        Some(event) => super::calendar::event_line(&event.title),
+                        None => super::calendar::UNREADABLE_EVENT.to_owned(),
+                    },
+                    time: crate::clock::time(timestamp),
+                    timestamp,
+                    own,
+                    delivery: if sending.contains(&m.event_id) {
+                        Delivery::Sending
+                    } else {
+                        Delivery::Sent
+                    },
+                    edited: event.as_ref().is_some_and(|event| event.edited),
+                    // An event is changed and cancelled as an event, by its
+                    // card: deleting one version would bring back the one
+                    // before it.
+                    can_reply: event.is_some(),
+                    event,
+                    ..Default::default()
+                });
+                continue;
+            }
             let is_chat_kind = m.kind == kinds::KIND_TEXT
                 || m.kind == kinds::KIND_THREAD_REPLY
                 || m.kind == KIND_POLL
@@ -154,6 +205,25 @@ impl Cordn {
             let reply = thread_ref.as_ref().and_then(|thr| {
                 let target_id = thr.parent_id.as_str();
                 let orig = msg_by_id.get(target_id)?;
+                // A reply to any version of an event quotes the event, and
+                // leads to its row. A cancelled one is still quoted: its
+                // card says it was cancelled.
+                if let Some(card) = events_by_version.get(target_id) {
+                    return Some(Reply {
+                        author: if card.author.eq_ignore_ascii_case(&own_pk) {
+                            "You".to_owned()
+                        } else {
+                            display_author(&card.author, &profiles)
+                        },
+                        avatar: profiles
+                            .get(&card.author)
+                            .and_then(|p| p.details.picture.clone())
+                            .filter(|s| !s.is_empty()),
+                        body: super::calendar::event_line(&card.definition.title),
+                        item: Some(item_id(&card.id)),
+                        color: None,
+                    });
+                }
                 if annotations.is_deleted(target_id) {
                     return None;
                 }
