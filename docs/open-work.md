@@ -915,6 +915,29 @@ limits).
   reached from the window bar (the Inbox, Events, Settings) would stay
   where it is under either.
 
+- **Event cards laid out as Discord's are, and a link to an event.** Raised
+  on 2026-12-07 by the person Hushroom is for, with screenshots, and set for
+  the release after 0.0.7. The card: a line with the date and time, who
+  posted it and how many are going at the top right, the title large, the
+  description, and along the bottom the place or link at the left and a
+  menu, Copy Link and the answer at the right. Cordn has three answers
+  (Going, Maybe, Can't go) where Discord has one, and the card has to keep
+  the three. The link, as decided that day: a web link in the style the
+  person chose for invitations under Settings (cordn.net, staircase.chat or
+  their own prefix), `<prefix>/chat/<group code>/e/<event id>`, which is the
+  address the web client opens an event at. Not a bare `nevent`: an event
+  is encrypted in its group and never reaches a public relay, so a `nevent`
+  shows nothing in another Nostr app and cannot tell someone outside the
+  group which group to ask to join. Pasted into a chat in Hushroom, the
+  link should show the event's card to a member of that group, and to
+  anyone else a card for the group with a way to ask to join; the link
+  carries the group's code and the event's id and nothing the event says.
+  What is there to build on: `links::message_share` makes such a link but
+  only for the instance's own origin and nothing calls it; the link reader
+  understands one (`GroupTarget::Message`) and nothing acts on the message
+  it names; `Listed::item` is the row to jump to; `AppState::calendars` has
+  every group's events to find the one linked.
+
 ## Leftovers found and not fixed
 
 **Starting Hushroom again on Wayland.** A second launch now raises the first
