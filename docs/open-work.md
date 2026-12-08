@@ -167,15 +167,15 @@ pressing first:
   packages them. Of 0.0.7, only the app inside the macOS disk image was run
   (`--version` and `--smoke-test`).
 - **Looking when it starts, on by default, has not run in a release.** It
-  is in `main` since 2026-12-08 for the release after 0.0.7. A build from a
+  is in 0.0.8. A build from a
   checkout keeps it off, so only the tests have run it: the default for
   each kind of build, a choice that is kept, and a `layout.json` from 0.0.7.
   An install that had the earlier switch off looks from then on, since that
   switch could not tell "off" from "never asked"; the notes for 0.0.8 say
   so.
 - **Someone on 0.0.7 or earlier is not told of 0.0.8** unless they turned
-  the look on themselves. A line on 0.0.7's release page asking them to was
-  thought of and not written.
+  the look on themselves. The notes of 0.0.8 say how to ask by hand; a line
+  on 0.0.7's release page was thought of and not written.
 - **It looks when it starts and not again.** A copy left running for weeks
   hears of a release at its next start, or when **Check for Updates** is
   pressed.
@@ -664,7 +664,7 @@ limits).
 
 Asked for on 2026-12-08 by the person Hushroom is for: move off the names
 Staircase left, with a way across for the two accounts in use (their own,
-and one still on 0.0.5). Built that day for the release after 0.0.7, for
+and one still on 0.0.5). Built that day, in 0.0.8, for
 every name but two. Who else reads each name was looked up in the code and
 in `Cordn-msg/cordn-web` and `Cordn-msg/cordn` (GitHub's code search, which
 may miss a file); the Staircase app's own source was not read.
@@ -674,9 +674,12 @@ renamed is in [architecture](architecture.md).
 
 - **The folder `staircase/` is `account/`, and `staircase.sqlite3` is
   `hushroom.sqlite3`.** Tested on stores made by the tests, among them one
-  copied while open, as a crash leaves it. **Not run on a real account, and
-  not on Windows or Linux:** the first start of a build with this on the
-  two accounts in use is the first time. A copy of the data folder made
+  copied while open, as a crash leaves it. Run on one real account, on
+  macOS, on 2026-12-08, from a build of the source with a plain key file:
+  both were renamed, with the writes a stopped copy had left beside the
+  database, and the account opened on its conversations. **Not run** on
+  Windows or Linux, on the other account in use (still on 0.0.5), or from
+  a release, whose key file is sealed. A copy of the data folder made
   before that start is the way back.
 - **`staircase/folders/v1` and `staircase/read/v1` are `hushroom/…`**
   (`md.rs`, `chat/read_marks.rs`): what an account's paired devices derive
@@ -742,7 +745,8 @@ QR code. Both are true of the Staircase app.
   not measured.
 
 - **A side navigation laid out as the web client's is.** Raised on
-  2026-12-07 by the person Hushroom is for. Hushroom's is Discord's: a rail
+  2026-12-07 by the person Hushroom is for, and set on 2026-12-08 to follow
+  the event cards. Hushroom's is Discord's: a rail
   of coordinators, and beside it the groups of the one chosen. The web
   client lists every group in one column, which the person sorts into
   folders of their own, whatever coordinator each group is on. The idea is
@@ -754,8 +758,8 @@ QR code. Both are true of the Staircase app.
   where it is under either.
 
 - **Event cards laid out as Discord's are, and a link to an event.** Raised
-  on 2026-12-07 by the person Hushroom is for, with screenshots, and set for
-  the release after 0.0.7. The card: a line with the date and time, who
+  on 2026-12-07 by the person Hushroom is for, with screenshots, and set on
+  2026-12-08 for the release after 0.0.8. The card: a line with the date and time, who
   posted it and how many are going at the top right, the title large, the
   description, and along the bottom the place or link at the left and a
   menu, Copy Link and the answer at the right. Cordn has three answers

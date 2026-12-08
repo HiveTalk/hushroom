@@ -4,7 +4,7 @@
 
 pkgname=hushroom
 # The release to build, by its tag; scripts/set-version keeps it at Cargo.toml's version.
-pkgver=0.0.7
+pkgver=0.0.8
 pkgrel=1
 _id=org.hivetalk.Hushroom
 # The prebuilt native parts nix/native.nix pins.
