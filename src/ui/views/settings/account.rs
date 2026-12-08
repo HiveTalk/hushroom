@@ -22,6 +22,12 @@ use crate::ui::{
         settings::labeled_field,
     },
 };
+/// What the devices section says above its controls, as a heading and a
+/// sentence: pairing carries folders and read marks, and nothing of a group.
+const MULTI_DEVICE_NOTICE: (&str, &str) = (
+    "Using one account on several devices is not available yet",
+    "Pairing syncs your categories and unread marks, and nothing else. Your groups are not shared between devices: signing in to this account on a second device, or in another Cordn app, can leave one of them unable to read a group or to open an invitation.",
+);
 
 pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
@@ -457,7 +463,14 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
             let md_status = if md_enabled {
                 let synced_lbl = md_last_synced
                     .filter(|ts| *ts > 0)
-                    .map(|ts| format!(" · synced @ {ts}"))
+                    .and_then(|ts| u64::try_from(ts).ok())
+                    .map(|ts| {
+                        format!(
+                            " · synced {}, {}",
+                            hushroom_core::clock::day(ts),
+                            hushroom_core::clock::time(ts)
+                        )
+                    })
                     .unwrap_or_default();
                 format!("Active · {live_folder_count} folders{synced_lbl}")
             } else {
@@ -473,6 +486,33 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                         .flex()
                         .flex_col()
                         .gap_2p5()
+                        // What pairing does not do, said where it is offered:
+                        // groups are not shared between devices yet
+                        // (docs/multi-device.md).
+                        .child(
+                            div()
+                                .w_full()
+                                .p_2p5()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(p.danger)
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.text)
+                                        .child(MULTI_DEVICE_NOTICE.0),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.secondary)
+                                        .child(MULTI_DEVICE_NOTICE.1),
+                                ),
+                        )
                         .child(
                             div()
                                 .flex()
