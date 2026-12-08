@@ -109,6 +109,8 @@ See [Building](docs/building.md#checks).
 - [Development](docs/development.md)
 - [Architecture](docs/architecture.md)
 - [Building](docs/building.md)
+- [Cordn coverage](docs/cordn-coverage.md): what Hushroom has of the protocol
+- [Open work](docs/open-work.md): what is outstanding
 
 ## License
 

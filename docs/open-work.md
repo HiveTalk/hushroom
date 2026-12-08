@@ -6,10 +6,12 @@ Every file and function of Hushroom's named here was looked for again on
 2026-12-08 and found. A section's own dates say when what it claims was last
 seen to be true.
 
-What was built and has nothing left open is not listed: it is in the notes
-of each release (`docs/releases/`) and in [architecture](architecture.md).
-Finished entries were taken out on 2026-12-08, and the history of this file
-has them.
+Only what is outstanding is listed. What was built and has nothing left
+open is in the notes of each release (`docs/releases/`) and in
+[architecture](architecture.md); what Hushroom has of the Cordn specs, and
+what it leaves out or keeps on purpose, is in
+[Cordn coverage](cordn-coverage.md). Finished entries were taken out on
+2026-12-08, and the history of this file has them.
 
 ## Message search
 
@@ -508,6 +510,8 @@ specs (`spec/00.md` to `03.md`), the six application specs
 (`packages/core/src/contracts.ts`), and the commands and change log of the
 command-line client (`packages/cli`). Each item was then looked for in
 Hushroom's code. Nothing was run against the reference client for this
+list. What Hushroom has of them, where it differs on purpose and what
+is not for a desktop client are in [Cordn coverage](cordn-coverage.md).
 What the web client (`Cordn-msg/cordn-web`) has is under "Other Cordn
 clients" above, and is not repeated here.
 
@@ -536,14 +540,7 @@ clients" above, and is not repeated here.
   coordinator. Whether any client makes such a move today was not checked.
   Worth waiting for the draft to be merged before building on it.
 
-- **Blurred previews of media: left out on purpose (2026-12-07).** An
-  attachment may carry `blurhash` or `thumbhash` to show while the file
-  loads (`encrypted-media.md` section 5). Hushroom carries both through its
-  codec (`codec/imeta.rs`), sends neither, and shows neither. The web
-  client and the command-line client do the same, so nobody would see one
-  that Hushroom sent, and nobody sends one for Hushroom to show.
-
-### Built in 0.0.7, and what each leaves open
+### Left open by what was built in 0.0.7
 
 - **Calendar events** (`spec/applications/calendar-events.md`, a draft of
   2026-11-18; `src/ui/views/calendar.rs`, `src/ui/views/events_page.rs`,
@@ -624,40 +621,23 @@ clients" above, and is not repeated here.
 `tests/interop_reference.rs` runs joining a group from either side,
 messages, the live stream, a last-resort package used twice, a change of
 admins, competing commits and files against the reference client and
-coordinator. The rest of what Hushroom has of the specs was found in the
-code and is run only against Hushroom itself: reads in pages and requests
+coordinator. The rest of what Hushroom has of the specs
+([Cordn coverage](cordn-coverage.md)) was found in the code and is run
+only against Hushroom itself: reads in pages and requests
 split at 500, requests to join and declining one, the `after` hint on an
 invitation, the check of a published key package against its signer, and
 requests to a coordinator gift-wrapped by default.
-
-### Where Hushroom differs on purpose
-
-- **Keys of earlier epochs are kept.** spec/03 section 8 has a client keep
-  no key of an epoch it has left, and gives the reading of late messages
-  to the multi-device documents. Hushroom keeps what opens the five last
-  epochs (`RETAIN_EPOCHS` in `mls/group.rs`, and
-  [architecture](architecture.md)), so that a message sent just before a
-  change still opens without those documents. It is one of the decisions
-  listed in [multi-device](multi-device.md).
-
-### Not for a desktop client
-
-The command-line client's daemon, its folders of messages to send and
-received for other programs to read, its use as a library, and everything
-about running a coordinator (`packages/server`, the Docker image, its rate
-limits).
 
 ## Names left from Staircase
 
 Asked for on 2026-12-08 by the person Hushroom is for: move off the names
 Staircase left, with a way across for the two accounts in use (their own,
-and one still on 0.0.5). Built that day, in 0.0.8, for
-every name but two. Who else reads each name was looked up in the code and
-in `Cordn-msg/cordn-web` and `Cordn-msg/cordn` (GitHub's code search, which
-may miss a file); the Staircase app's own source was not read.
-
-**Renamed, with something still to see.** How the folder and database are
-renamed is in [architecture](architecture.md).
+and one still on 0.0.5). Built that day, in 0.0.8, for every name but two,
+which are kept on purpose
+([Cordn coverage](cordn-coverage.md#names-kept-from-staircase)). Who else
+reads each name was looked up in the code and in `Cordn-msg/cordn-web` and
+`Cordn-msg/cordn` (GitHub's code search, which may miss a file); the
+Staircase app's own source was not read. What is left to see:
 
 - **The folder `staircase/` is `account/`, and `staircase.sqlite3` is
   `hushroom.sqlite3`.** Tested on stores made by the tests, among them one
@@ -678,24 +658,6 @@ renamed is in [architecture](architecture.md).
   later release no longer see each other's folders and read marks, and the
   same holds for the Staircase app on that account, which is why the
   pairing box no longer names it.
-
-**Kept, and why**
-
-- **`staircase-call-auth`** (`calls.rs`), from which each member of a call
-  makes the key that asks the call service for a place and by which
-  members know each other there. cordn.net's web client uses the same text
-  (`src/lib/chat/calls.ts`), so renaming it would end calls between
-  Hushroom and cordn.net. It is by now a name of the protocol.
-- **The ids `staircase:<group>`, `staircase:coord:<key>` and
-  `staircase:folder:<id>`** (`CORDN_PREFIX` in `network.rs`, and written
-  out as text in about ten files of the window's code). They are made
-  afresh at each start and kept only in `layout.json`. Those files are
-  shared with Yapfast, so renaming the text in them makes each later change
-  taken from Yapfast harder to apply, for a name nobody sees.
-
-Still named on screen, on purpose: the `staircase.chat` choice among the
-invite link styles and "Scan with Staircase or Hushroom" under an invite's
-QR code. Both are true of the Staircase app.
 
 ## Ideas raised and not started
 
