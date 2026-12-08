@@ -585,7 +585,7 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
         .updates
         .evaluate(s.layout.update_nightlies, s.layout.skipped_update.as_deref());
     let nightlies = s.layout.update_nightlies;
-    let check_auto = s.layout.check_for_updates;
+    let check_auto = s.layout.checks_for_updates();
 
     let author_npub = hushroom_core::cordn_chat::HUSHROOM_AUTHOR_NPUB;
     let cordn_repo_url = hushroom_core::cordn_chat::CORDN_REPOSITORY_URL;
@@ -879,12 +879,12 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
                 .child(toggle_row(
                     "about-auto-upd",
                     "Check for Updates on Launch",
-                    "Query releases in the background when Hushroom starts.",
+                    "Ask GitHub for the list of releases when Hushroom starts.",
                     check_auto,
                     &p,
                     move |checked, _, cx| {
                         st_auto.update(cx, |st, cx| {
-                            st.layout.check_for_updates = checked;
+                            st.layout.update_check_on_launch = Some(checked);
                             st.schedule_save_layout(cx);
                             cx.notify();
                         });

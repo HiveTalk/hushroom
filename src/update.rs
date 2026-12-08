@@ -4,11 +4,13 @@
 //! and, when a person presses Update and restart, install it ([`install`]).
 //! The decisions are pure functions of the release list, this build and where
 //! its program sits, so tests cover them without a network. [`check`] is the
-//! one small request when a person turns the check on or presses Check now.
+//! one small request, made when Hushroom starts or a person presses Check for
+//! Updates.
 //!
-//! The check is off until it's turned on: Hushroom makes no request of its own
-//! to GitHub otherwise, and it installs only what a person asked for. See
-//! docs/packaging.md.
+//! A release looks once when it starts unless a person turned that off in
+//! About; a build from a checkout looks only when asked. Hushroom makes no
+//! other request of its own to GitHub, and it installs only what a person
+//! asked for. See docs/packaging.md.
 
 use std::cmp::Ordering;
 

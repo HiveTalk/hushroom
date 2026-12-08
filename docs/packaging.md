@@ -153,24 +153,32 @@ page in the browser, and Skip this version, which hides that release until a
 newer one comes. It also links to the website, the GitHub project and the
 Discord server, each button with its mark.
 
-The look is off until a person turns on Check for updates, so a fresh install
-makes no request to GitHub. On, Hushroom looks when it starts and every six
-hours while it runs, with one request for the list of releases
-(`api.github.com/repos/yapfast/yapfast/releases`) that carries only
-`Hushroom/VERSION` as its user agent and no account or identifier. A look nobody
-asked for tells of a newer release in a notification, once for each release
-(`announced_update` in `layout.json`), unless notifications are off or the
-release was skipped; clicking it opens About. Check now looks once, whatever
-the switch says, and doesn't notify. Nightlies count as newer only with
-Include nightly builds, so a stable install isn't offered one. A build from
-source is never offered an update: its version is that of the release it grew
-from, so every later release would look new. A nightly is offered the stable
-release that follows it.
+A release looks for a newer one each time it starts, unless a person turned
+off Check for Updates on Launch in About. It looks once, not again while it
+runs, with one request for the list of releases
+(`api.github.com/repos/HiveTalk/hushroom/releases`) that carries only
+`Hushroom/VERSION` as its user agent and no account or identifier. A build
+from a checkout does not look when it starts unless the switch was turned on,
+and `--preview` never does. A look that finds a newer release says so in a
+message in the window, once for each release (`announced_update` in
+`layout.json`), unless the release was skipped or Settings is open, where
+About shows it already. Check for Updates looks once, whatever the switch
+says. Nightlies count as newer only with Include Pre-Release Nightly Builds,
+so a stable install isn't offered one. A build from source is never offered
+an update: its version is that of the release it grew from, so every later
+release would look new. A nightly is offered the stable release that follows
+it.
+
+Up to and including 0.0.7 the look was off until a person turned it on, so someone who
+installed a release was never told of the next one. That switch
+(`check_for_updates`) could not tell "off" from "never asked", so it is no
+longer read: an install that had it off looks from 0.0.8 on, until it is
+turned off again.
 
 `src/update.rs` compares versions as SemVer does and decides from the list
 what to offer, in functions the tests call without a network;
-`src/ui/updates.rs` keeps the last list for the session, looks on its timer and
-fills the `Updates` global. The saved choices are `check_for_updates`,
+`src/ui/updates.rs` keeps the last list for the session. The saved choices
+are `update_check_on_launch` (unset until a person chooses),
 `update_nightlies` and `skipped_update` in `layout.json`.
 
 It also works out how Hushroom was installed, from the program's path and the

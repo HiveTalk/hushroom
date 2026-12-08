@@ -1209,7 +1209,8 @@ impl HushroomStore {
             }
         }
 
-        if store.layout.check_for_updates {
+        // The samples are shown offline, so `--preview` asks nothing.
+        if !preview && store.layout.checks_for_updates() {
             store.check_for_updates(cx);
         }
         store.fetch_author_profile(cx);

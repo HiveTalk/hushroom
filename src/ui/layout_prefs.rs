@@ -267,7 +267,12 @@ pub struct Layout {
     pub custom_themes: Vec<CustomTheme>,
     pub close_to_tray: Option<bool>,
     pub multiple_windows: bool,
-    pub check_for_updates: bool,
+    /// Whether to look for a newer release when Hushroom starts, once a
+    /// person has said: unset, a release looks and a build from a checkout
+    /// does not ([`Layout::checks_for_updates`]). The earlier
+    /// `check_for_updates` could not tell "off" from "never asked", so it is
+    /// no longer read.
+    pub update_check_on_launch: Option<bool>,
     pub update_nightlies: bool,
     pub skipped_update: Option<String>,
     pub announced_update: Option<String>,
@@ -331,6 +336,19 @@ impl Layout {
             }
             Err(error) => tracing::warn!(%error, "could not serialize layout preferences"),
         }
+    }
+
+    /// Whether Hushroom looks for a newer release when it starts.
+    pub fn checks_for_updates(&self) -> bool {
+        self.checks_for_updates_in(crate::build_info::current().channel())
+    }
+
+    /// A person's choice if they made one. Otherwise a release looks, so
+    /// that whoever installed it hears of the next one, and a build from a
+    /// checkout does not: it is never offered an update.
+    fn checks_for_updates_in(&self, channel: crate::build_info::Channel) -> bool {
+        self.update_check_on_launch
+            .unwrap_or(channel != crate::build_info::Channel::Development)
     }
 
     pub fn sidebar_px(&self) -> f32 {
@@ -493,5 +511,51 @@ impl Layout {
             }
         });
         talk.chain(others).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::build_info::Channel;
+
+    #[test]
+    fn a_release_looks_for_updates_until_a_person_says_otherwise() {
+        let unset = Layout::default();
+        assert!(unset.checks_for_updates_in(Channel::Stable));
+        assert!(unset.checks_for_updates_in(Channel::Nightly));
+        assert!(unset.checks_for_updates_in(Channel::Prerelease));
+        // A build from a checkout is never offered an update, so it does
+        // not ask for the list.
+        assert!(!unset.checks_for_updates_in(Channel::Development));
+
+        let off = Layout {
+            update_check_on_launch: Some(false),
+            ..Layout::default()
+        };
+        assert!(!off.checks_for_updates_in(Channel::Stable));
+        let on = Layout {
+            update_check_on_launch: Some(true),
+            ..Layout::default()
+        };
+        assert!(on.checks_for_updates_in(Channel::Development));
+    }
+
+    #[test]
+    fn a_choice_about_updates_is_kept_and_the_earlier_switch_is_not_read() {
+        // What 0.0.7 and earlier saved: off there meant "never asked" for
+        // nearly everyone, so it does not count as a choice.
+        let earlier: Layout = serde_json::from_str(r#"{"check_for_updates": false}"#).unwrap();
+        assert_eq!(earlier.update_check_on_launch, None);
+        assert!(earlier.checks_for_updates_in(Channel::Stable));
+
+        let off = Layout {
+            update_check_on_launch: Some(false),
+            ..Layout::default()
+        };
+        let saved = serde_json::to_string(&off).unwrap();
+        let read: Layout = serde_json::from_str(&saved).unwrap();
+        assert_eq!(read.update_check_on_launch, Some(false));
+        assert!(!read.checks_for_updates_in(Channel::Stable));
     }
 }
