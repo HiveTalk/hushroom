@@ -943,7 +943,10 @@ pub fn render_message_row(
     let event_el: Option<gpui::AnyElement> = msg
         .event
         .as_ref()
-        .map(|event| crate::ui::views::calendar::card(store, ix, event, &p, cx));
+        .map(|event| {
+            let sending = !matches!(msg.delivery, Delivery::Sent);
+            crate::ui::views::calendar::card(store, ix, event, sending, &p, cx)
+        });
 
     // NIP-64 (`kind: 64`) Chess interactive card
     let chess_el: Option<gpui::AnyElement> = chess_payload.map(|chess| {

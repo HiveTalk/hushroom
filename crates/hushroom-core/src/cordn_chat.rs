@@ -84,7 +84,7 @@ impl MediaKey {
 
 mod account_commands;
 mod calendar;
-pub use calendar::{UNREADABLE_EVENT, event_draft, event_line};
+pub use calendar::{UNREADABLE_EVENT, event_draft, event_draft_changing, event_line};
 pub use hushroom_cordn::chat::calendar::EventDraft;
 mod commands;
 mod expressions;

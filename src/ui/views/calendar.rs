@@ -102,7 +102,7 @@ impl EventInputs {
 pub struct OpenEventForm {
     pub room: String,
     /// The event being changed, or none for a new one.
-    pub coordinate: Option<String>,
+    pub original: Option<Arc<CalendarEvent>>,
     pub all_day: bool,
     /// What was wrong with the form when it was last sent.
     pub error: Option<String>,
@@ -126,7 +126,7 @@ impl HushroomStore {
     pub fn open_event_form(
         &mut self,
         room: String,
-        event: Option<&CalendarEvent>,
+        event: Option<&Arc<CalendarEvent>>,
         cx: &mut Context<Self>,
     ) {
         let form = match event {
@@ -142,7 +142,7 @@ impl HushroomStore {
         self.composer_plus_open = false;
         self.event_form = Some(OpenEventForm {
             room,
-            coordinate: event.map(|event| event.coordinate.clone()),
+            original: event.cloned(),
             all_day: form.all_day,
             error: None,
         });
@@ -162,14 +162,18 @@ impl HushroomStore {
             return;
         };
         let form = self.event_inputs.read(open.all_day, cx);
-        match chat::event_draft(&form) {
+        let draft = match &open.original {
+            Some(original) => chat::event_draft_changing(&form, original),
+            None => chat::event_draft(&form),
+        };
+        match draft {
             Ok(draft) => {
                 self.event_form = None;
                 self.cordn_cmd(
-                    match open.coordinate {
-                        Some(coordinate) => CordnCommand::ReviseEvent {
+                    match open.original {
+                        Some(original) => CordnCommand::ReviseEvent {
                             room: open.room,
-                            coordinate,
+                            coordinate: original.coordinate.clone(),
                             draft,
                         },
                         None => CordnCommand::PostEvent {
@@ -299,11 +303,14 @@ fn detail(icon: Lucide, text: String, p: &HushroomPalette) -> gpui::Div {
         )
 }
 
-/// The card a conversation shows for the event of row `ix`.
+/// The card a conversation shows for the event of row `ix`. While the row
+/// is still `sending`, the group does not have the event yet, and nothing
+/// can be done with it.
 pub fn card(
     store: &Entity<HushroomStore>,
     ix: usize,
     event: &Arc<CalendarEvent>,
+    sending: bool,
     p: &HushroomPalette,
     cx: &App,
 ) -> AnyElement {
@@ -395,6 +402,7 @@ pub fn card(
                 } else {
                     ButtonVariant::Secondary
                 })
+                .disabled(sending)
                 .on_click(move |_, _, cx| {
                     // An answer is changed for another, not taken back.
                     if mine {
@@ -432,6 +440,7 @@ pub fn card(
                     .size(ButtonSize::Xs)
                     .variant(ButtonVariant::Ghost)
                     .icon(Lucide::Pencil)
+                    .disabled(sending)
                     .on_click(move |_, _, cx| {
                         st_edit.update(cx, |s, cx| {
                             s.open_event_form(edit_room.clone(), Some(&edit_event), cx);
@@ -445,6 +454,7 @@ pub fn card(
                 )
                 .size(ButtonSize::Xs)
                 .variant(ButtonVariant::Ghost)
+                .disabled(sending)
                 .on_click(move |_, _, cx| {
                     st_cancel.update(cx, |s, cx| {
                         s.event_to_cancel = Some(asked.clone());
@@ -513,7 +523,7 @@ pub fn dialogs(
 
     if let Some(open) = &s.event_form {
         let inputs = &s.event_inputs;
-        let editing = open.coordinate.is_some();
+        let editing = open.original.is_some();
         let all_day = open.all_day;
         let st_send = store.clone();
         let st_cancel = store.clone();

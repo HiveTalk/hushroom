@@ -36,12 +36,49 @@ fn status_of(answer: Answer) -> Rsvp {
 /// the send path checks is checked here, so that a form that passes is
 /// posted.
 pub fn event_draft(form: &EventForm) -> Result<EventDraft, String> {
-    let timing = match form.time()? {
-        EventTime::AllDay { first, last } => DraftTiming::AllDay { first, last },
-        EventTime::Timed { start, end } => DraftTiming::Timed {
-            start,
-            end,
-            zone: iana_time_zone::get_timezone().unwrap_or_default(),
+    draft_of(form, None)
+}
+
+/// The same for a form that changes `original`. Where the form still says
+/// when the event was, as it was filled in, the event keeps its moments
+/// and they are not read back from the clock: an hour that comes twice
+/// when the clocks go back would otherwise be read as its first pass, and
+/// saving a changed title would move the event.
+pub fn event_draft_changing(
+    form: &EventForm,
+    original: &CalendarEvent,
+) -> Result<EventDraft, String> {
+    draft_of(form, Some(original))
+}
+
+fn draft_of(form: &EventForm, original: Option<&CalendarEvent>) -> Result<EventDraft, String> {
+    let zone = || iana_time_zone::get_timezone().unwrap_or_default();
+    let untouched = original
+        .filter(|event| !event.all_day && !form.all_day)
+        .filter(|event| {
+            let was = EventForm::of(event);
+            [
+                (&was.start_date, &form.start_date),
+                (&was.start_time, &form.start_time),
+                (&was.end_date, &form.end_date),
+                (&was.end_time, &form.end_time),
+            ]
+            .iter()
+            .all(|(was, typed)| was.as_str() == typed.trim())
+        });
+    let timing = match untouched {
+        Some(event) => DraftTiming::Timed {
+            start: i64::try_from(event.start).unwrap_or(i64::MAX),
+            end: event.end.map(|end| i64::try_from(end).unwrap_or(i64::MAX)),
+            zone: zone(),
+        },
+        None => match form.time()? {
+            EventTime::AllDay { first, last } => DraftTiming::AllDay { first, last },
+            EventTime::Timed { start, end } => DraftTiming::Timed {
+                start,
+                end,
+                zone: zone(),
+            },
         },
     };
     let draft = EventDraft {
@@ -254,6 +291,41 @@ mod tests {
         assert!(refused(&|f| f.link = "example.com".into()).contains("link"));
         assert!(refused(&|f| f.start_date = "24 Dec".into()).contains("start date"));
         assert!(refused(&|f| f.end_time = "17:00".into()).contains("after the start"));
+    }
+
+    #[test]
+    fn a_change_that_leaves_the_time_alone_keeps_the_events_moments() {
+        // Thirty seconds past the minute: what the form shows cannot say
+        // it, as it cannot say which pass of a repeated hour was meant.
+        let start = 1_900_000_830;
+        let (first_day, last_day) = CalendarEvent::local_days(start, Some(start + 3_600));
+        let event = CalendarEvent {
+            title: "Meetup".into(),
+            start,
+            end: Some(start + 3_600),
+            first_day,
+            last_day,
+            ..Default::default()
+        };
+        let mut form = EventForm::of(&event);
+        form.title = "Meetup, renamed".into();
+        let timing = |form: &EventForm| event_draft_changing(form, &event).unwrap().timing;
+        assert!(matches!(
+            timing(&form),
+            DraftTiming::Timed { start: kept, end: Some(end), .. }
+                if kept == start as i64 && end == start as i64 + 3_600
+        ));
+        // A new event from the same form is read from the clock, as typed.
+        assert!(matches!(
+            event_draft(&form).unwrap().timing,
+            DraftTiming::Timed { start: read, .. } if read == start as i64 - 30
+        ));
+        // And so is a change that touches the time.
+        form.end_time.clear();
+        assert!(matches!(
+            timing(&form),
+            DraftTiming::Timed { start: read, end: None, .. } if read == start as i64 - 30
+        ));
     }
 
     #[test]

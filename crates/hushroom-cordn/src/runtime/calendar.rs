@@ -85,7 +85,25 @@ impl AccountRuntime {
                     .into(),
             ));
         }
-        self.send_envelope(gid, kind, &content, tags).await
+        // The later version by its own clock is the one that stands, so
+        // this one is stamped after the one it replaces.
+        self.send_envelope_after(gid, kind, &content, tags, Some(card.created_at))
+            .await
+    }
+
+    /// When this account's standing answer to an event says it was made.
+    fn own_answer_at(&self, gid: &str, coordinate: &str) -> Result<Option<i64>, RuntimeError> {
+        let me = self.signer.pubkey_hex();
+        Ok(self
+            .store_messages(gid)?
+            .iter()
+            .filter(|m| m.kind == KIND_CALENDAR_RSVP && m.sender.eq_ignore_ascii_case(me))
+            .filter(|m| {
+                calendar::parse_rsvp(m.kind, &m.tags)
+                    .is_some_and(|(address, _)| address == coordinate)
+            })
+            .map(|m| m.created_at)
+            .max())
     }
 
     /// Answers an event for this account. A later answer replaces this one.
@@ -100,7 +118,10 @@ impl AccountRuntime {
             return Err(RuntimeError::Invalid("That event was cancelled".into()));
         }
         let tags = calendar::rsvp_tags(&card.target(), status);
-        self.send_envelope(gid, KIND_CALENDAR_RSVP, status.label(), tags)
+        // As with a changed event: an answer given from a clock ahead of
+        // this one must not outlast the answer that replaces it.
+        let after = self.own_answer_at(gid, coordinate)?;
+        self.send_envelope_after(gid, KIND_CALENDAR_RSVP, status.label(), tags, after)
             .await
     }
 

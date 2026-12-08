@@ -672,6 +672,22 @@ clients" above, and is not repeated here.
   - It was run between two Hushroom accounts on the test relay
     (`tests/calendar.rs`) and through the app's backend
     (`application/tests/cordn.rs`), not against the web client.
+  - **Where it and the web client would disagree**, from reading the web
+    client's `calendar.ts` on 2026-12-07; none of it was tried:
+    - Someone other than the author sends a cancellation after the
+      author's. Hushroom ignores it, as section 6 says, and the event stays
+      cancelled. The web client keeps only the latest cancellation for an
+      address before it looks at who sent it, so there the event comes
+      back. Worth reporting to `Cordn-msg/cordn-web`.
+    - A time written as `1.7e9` or `1700000000.0`, which the web client's
+      `Number()` takes and Hushroom refuses, and an all-day date in a year
+      before 0100, which Hushroom takes and the web client refuses. Neither
+      client writes either.
+    - A link with a control or direction-changing character in it, which
+      Hushroom refuses for what it would look like on a card.
+  - A changed event or answer is stamped one second after the one it
+    replaces when that one's time is ahead of this device's clock, since
+    the later of two by their own times is the one that stands.
 
 - **More than one device** (`spec/applications/multi-device.md`). The
   command-line client builds it (`packages/cli/src/multiDevice.ts`), and

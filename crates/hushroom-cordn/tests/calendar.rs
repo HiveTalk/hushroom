@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use hushroom_cordn::chat::calendar::{DraftTiming, EventCard, EventDraft, Rsvp};
+use hushroom_cordn::chat::calendar::{self, DraftTiming, EventCard, EventDraft, Rsvp};
 use hushroom_cordn::chat::kinds::{KIND_CALENDAR_RSVP, KIND_CALENDAR_TIME, KIND_DELETION};
 use hushroom_cordn::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay};
 use hushroom_cordn::runtime::{AccountRuntime, TransportOverride};
@@ -184,4 +184,86 @@ async fn an_event_is_posted_answered_changed_and_cancelled_between_two_members()
     bad.link = "javascript:alert(1)".into();
     assert!(alice.post_event(&gid, &bad).await.is_err());
     assert_eq!(coord.calls_to("msg_post").await.len(), sent);
+}
+
+/// Another of the account's devices, or the web client in a browser whose
+/// clock is fast, may have written the version that stands. The later of
+/// two by their own clocks wins, so a change made here has to be stamped
+/// after it, or it would be sent and never shown.
+#[tokio::test]
+async fn a_change_made_here_replaces_one_stamped_by_a_clock_that_is_ahead() {
+    let relay = Arc::new(InMemoryRelay::new());
+    let coord = FakeCordnServer::start(relay.clone());
+    let coord_pk = coord.keys.public_key_hex().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let alice = AccountRuntime::create_identity(
+        dir.path(),
+        Some("Alice"),
+        TransportOverride::Fixed(relay.clone()),
+    )
+    .unwrap();
+    alice
+        .add_coordinator(&coord_pk, Some("Local Fake"), vec![], true)
+        .unwrap();
+    alice.reconcile_key_packages(&coord_pk).await.unwrap();
+    let gid = alice
+        .create_group(Some(&coord_pk), "Planning", "", vec![], None)
+        .await
+        .unwrap()
+        .gid;
+    let only = |rt: &AccountRuntime| -> EventCard {
+        let mut cards = rt.calendar(&gid).unwrap();
+        assert_eq!(cards.len(), 1);
+        cards.remove(0)
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let ahead = now + 7_200;
+
+    // The event and an answer to it, both from a clock two hours fast.
+    let (kind, content, tags) =
+        calendar::event_message("meetup", &draft("Meetup", 2_000_000_000)).unwrap();
+    alice
+        .send_envelope_after(&gid, kind, &content, tags, Some(ahead))
+        .await
+        .unwrap();
+    let card = only(&alice);
+    assert!(card.created_at > ahead);
+    alice
+        .send_envelope_after(
+            &gid,
+            KIND_CALENDAR_RSVP,
+            "",
+            calendar::rsvp_tags(&card.target(), Rsvp::Declined),
+            Some(ahead),
+        )
+        .await
+        .unwrap();
+    assert_eq!(only(&alice).my_status, Some(Rsvp::Declined));
+
+    // Changed and answered again by this device's clock: both stand.
+    alice
+        .revise_event(
+            &gid,
+            &card.coordinate,
+            &draft("Meetup, moved", 2_000_003_600),
+        )
+        .await
+        .unwrap();
+    let changed = only(&alice);
+    assert_eq!(changed.definition.title, "Meetup, moved");
+    assert!(changed.created_at > card.created_at);
+    alice
+        .answer_event(&gid, &card.coordinate, Rsvp::Accepted)
+        .await
+        .unwrap();
+    assert_eq!(only(&alice).my_status, Some(Rsvp::Accepted));
+    // And once more, after the answer that was itself stamped ahead.
+    alice
+        .answer_event(&gid, &card.coordinate, Rsvp::Tentative)
+        .await
+        .unwrap();
+    assert_eq!(only(&alice).my_status, Some(Rsvp::Tentative));
 }

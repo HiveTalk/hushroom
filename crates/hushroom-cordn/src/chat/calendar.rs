@@ -151,22 +151,17 @@ fn is_description(value: &str) -> bool {
     is_display_text(&value.replace(['\r', '\n'], " "))
 }
 
-/// Whether `value` is a web address a card may link to.
+/// Whether `value` is a web address a card may link to: one the URL
+/// standard reads as `http` or `https` with a host, which is what the web
+/// client's `new URL()` takes, so that the two agree on which events they
+/// show. A space in a path is such an address. Control and direction
+/// characters are refused on top of that, since the address is shown.
 pub fn is_http_url(value: &str) -> bool {
-    let rest = ["https://", "http://"].iter().find_map(|scheme| {
-        value
-            .get(..scheme.len())
-            .filter(|head| head.eq_ignore_ascii_case(scheme))
-            .map(|_| &value[scheme.len()..])
-    });
-    let Some(rest) = rest else {
+    if value.chars().any(|c| c.is_control() || is_bidi(c)) {
         return false;
-    };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    !host.is_empty()
-        && !value
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || is_bidi(c))
+    }
+    url::Url::parse(value)
+        .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
 }
 
 /// Whether `value` has the shape of an IANA zone name such as
@@ -666,7 +661,15 @@ pub fn project<M: ChatMessageLike>(messages: &[M], my_pubkey: &str) -> Vec<Event
     for message in messages {
         let kind = message.kind();
         if kind == KIND_DELETION {
-            if let Some(address) = parse_cancellation(kind, message.tags()) {
+            // Only the author's count: an address names its author, and
+            // anyone else's cancellation must not stand in for theirs.
+            let by_author = |address: &str| {
+                parse_coordinate(address)
+                    .is_some_and(|(_, author, _)| message.sender().eq_ignore_ascii_case(&author))
+            };
+            if let Some(address) = parse_cancellation(kind, message.tags())
+                && by_author(&address)
+            {
                 let later = cancellations
                     .get(&address)
                     .is_none_or(|current| message.cursor() > current.cursor());
@@ -721,10 +724,9 @@ pub fn project<M: ChatMessageLike>(messages: &[M], my_pubkey: &str) -> Vec<Event
         .into_iter()
         .map(|(address, event)| {
             let author = event.latest.sender().to_ascii_lowercase();
-            let cancelled = cancellations.get(&address).is_some_and(|cancel| {
-                cancel.sender().eq_ignore_ascii_case(&author)
-                    && cancel.cursor() > event.latest.cursor()
-            });
+            let cancelled = cancellations
+                .get(&address)
+                .is_some_and(|cancel| cancel.cursor() > event.latest.cursor());
             let (mut going, mut maybe, mut declined) = (Vec::new(), Vec::new(), Vec::new());
             let mut my_status = None;
             for (pubkey, (message, status)) in answers.remove(&address).unwrap_or_default() {
@@ -1177,6 +1179,32 @@ mod tests {
     }
 
     #[test]
+    fn a_link_is_what_the_web_client_reads_as_one() {
+        for good in [
+            "https://example.com",
+            "HTTP://Example.com/a?b#c",
+            "https://example.com/my doc",
+            "https:example.com",
+            "https://example.com:8443/x",
+        ] {
+            assert!(is_http_url(good), "{good}");
+        }
+        for bad in [
+            "",
+            "example.com",
+            "ftp://example.com",
+            "https://",
+            "https://example.com:abc",
+            "https://exa^mple.com",
+            "mailto:someone@example.com",
+            "https://example.com/\u{202e}gpj.exe",
+            "https://example.com/a\tb",
+        ] {
+            assert!(!is_http_url(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn only_the_author_cancels_and_a_later_revision_brings_the_event_back() {
         let (alice, bob) = (pk('a'), pk('b'));
         let posted = event("e1", &alice, "meet", &timed("Meetup", 5_000, None), 100, 1);
@@ -1186,6 +1214,16 @@ mod tests {
         // Another member's cancellation does nothing.
         let cards = project(&[posted.clone(), cancel(&bob, &target, 2)], &alice);
         assert!(!cards[0].cancelled);
+        // Nor does it undo the author's when it comes after it.
+        let cards = project(
+            &[
+                posted.clone(),
+                cancel(&alice, &target, 3),
+                cancel(&bob, &target, 4),
+            ],
+            &alice,
+        );
+        assert!(cards[0].cancelled);
         // The author's does.
         let cancelled = [posted.clone(), cancel(&alice, &target, 3)];
         assert!(project(&cancelled, &alice)[0].cancelled);

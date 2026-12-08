@@ -363,6 +363,22 @@ impl AccountRuntime {
         content: &str,
         tags: Vec<Vec<String>>,
     ) -> Result<MessageRecord, RuntimeError> {
+        self.send_envelope_after(gid, kind, content, tags, None)
+            .await
+    }
+
+    /// Sends a message that has to count as later than one that stands, for
+    /// the kinds where the later of two by their own clocks wins: it is
+    /// stamped with this device's time, or with the second after `after`
+    /// when the message it replaces came from a clock ahead of this one.
+    pub async fn send_envelope_after(
+        &self,
+        gid: &str,
+        kind: i32,
+        content: &str,
+        tags: Vec<Vec<String>>,
+        after: Option<i64>,
+    ) -> Result<MessageRecord, RuntimeError> {
         // The envelope's id depends on nothing the group's state decides, so
         // the message can be announced before anything is asked of the
         // coordinator: both the catch-up below and the post take a round trip.
@@ -372,7 +388,9 @@ impl AccountRuntime {
             u16::try_from(kind).unwrap_or(crate::chat::kinds::KIND_TEXT as u16),
             tags.clone(),
             content,
-            now_unix_secs(),
+            after.map_or_else(now_unix_secs, |after| {
+                now_unix_secs().max(after.saturating_add(1))
+            }),
         );
         let event_id = env.id.clone();
         self.announce_pending(gid, &env, &own_pk, kind, content, &tags, None);
