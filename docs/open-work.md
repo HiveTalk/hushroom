@@ -640,9 +640,11 @@ clients" above, and is not repeated here.
     format's rules is a line that says it could not be read.
   - "New Event" is in the + menu beside the message box, under Create Poll.
     The form takes a title, All day, a start and an end, a location, a link
-    and a description. Dates and times are typed (`2026-12-24`, `18:30` or
-    `6:30 pm`): the kit's date and time pickers are used nowhere in the app
-    yet, and were not tried.
+    and a description. A day is chosen from the kit's calendar
+    (`DatePicker`), and a time from two lists, the hour and the minute in
+    steps of five: the kit's `TimePicker` steps a minute at a time. A new
+    event starts at the next full hour and lasts one; moving the start
+    moves the end with it.
   - The members pane has an Events tab between Members and Details: what
     is coming up in the open group, by day, with its own "New Event".
     Choosing an event goes to its card.
@@ -651,7 +653,7 @@ clients" above, and is not repeated here.
   event and each change to it do. What it does not do:
   - **A month grid.** The Events tab is a list by day. The spec asks for
     neither.
-  - **An all-day event's last day is typed as the last day**, not as the
+  - **An all-day event's last day is chosen as the last day**, not as the
     day after it, which is what goes over the wire.
   - **An event cannot change between all-day and timed** once posted: the
     two are different kinds, and so different addresses. Cancel it and post
