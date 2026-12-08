@@ -21,6 +21,7 @@ use hushroom_core::{
     clock,
 };
 use kit::icons::{Icon, Lucide};
+use kit::primitives::{ControlSize, Sizable};
 use kit::text::{Input, InputState};
 use kit::ui::{
     AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, DatePicker, Dialog,
@@ -212,6 +213,15 @@ impl EventWhen {
         }
     }
 }
+
+/// How wide the form's hour and minute lists are. A list's box holds its
+/// padding, its arrow and the gap between them, 50 pixels at the size the
+/// form uses, and has to leave room for the widest thing it names, `12 PM`
+/// and `00`: a box too narrow for that shows `…` whatever is chosen. With
+/// the day's box of 240 and two gaps of 8, the row comes to 428, inside the
+/// 430 a dialog's body has.
+const HOUR_LIST_WIDTH: f32 = 98.0;
+const MINUTE_LIST_WIDTH: f32 = 74.0;
 
 /// The minutes the form offers: every fifth, and the one `chosen` when an
 /// event made elsewhere is at another.
@@ -728,6 +738,7 @@ pub fn dialogs(
             |name: &'static str, day: NaiveDate, change: fn(&mut EventWhen, NaiveDate)| {
                 let st = store.clone();
                 DatePicker::new(SharedString::from(format!("event-form-{name}-{serial}")))
+                    .with_control_size(ControlSize::Sm)
                     .date(Some(simple_date(day)))
                     .selected_date(Some(clock::date_text(day)))
                     .on_select_date(move |picked, _, cx| {
@@ -758,11 +769,13 @@ pub fn dialogs(
                     minute_list = minute_list.option(minute.to_string(), format!("{minute:02}"));
                 }
                 let (st_hour, st_minute) = (store.clone(), store.clone());
+                let hour_list = hour_list.with_control_size(ControlSize::Sm);
+                let minute_list = minute_list.with_control_size(ControlSize::Sm);
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().w(px(96.0)).flex_shrink_0().child(
+                    .child(div().w(px(HOUR_LIST_WIDTH)).flex_shrink_0().child(
                         hour_list.selected(Some(time.hour() as usize)).on_select(
                             move |hour, _, cx| {
                                 let picked = NaiveTime::from_hms_opt(hour as u32, time.minute(), 0);
@@ -775,7 +788,7 @@ pub fn dialogs(
                         ),
                     ))
                     .child(
-                        div().w(px(72.0)).flex_shrink_0().child(
+                        div().w(px(MINUTE_LIST_WIDTH)).flex_shrink_0().child(
                             minute_list
                                 .selected(chosen_minute)
                                 .on_select(move |index, _, cx| {
