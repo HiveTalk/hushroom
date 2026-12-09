@@ -484,7 +484,8 @@ impl CordnStore {
                  about TEXT,
                  nip05 TEXT,
                  lud16 TEXT,
-                 updated_at INTEGER NOT NULL
+                 updated_at INTEGER NOT NULL,
+                 banner TEXT
              );
              CREATE TABLE IF NOT EXISTS kv (
                  key TEXT PRIMARY KEY,
@@ -499,6 +500,7 @@ impl CordnStore {
             "ALTER TABLE coordinators ADD COLUMN last_error TEXT",
             "ALTER TABLE groups ADD COLUMN last_read_cursor INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE welcomes ADD COLUMN member_count INTEGER",
+            "ALTER TABLE profiles ADD COLUMN banner TEXT",
             "UPDATE groups SET last_read_cursor = last_cursor WHERE last_read_cursor = 0 AND unread_count = 0 AND last_cursor > 0",
         ] {
             let _ = conn.execute(ddl, []);
@@ -1736,8 +1738,8 @@ impl CordnStore {
         updated_at: i64,
     ) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO profiles (pubkey, name, display_name, picture, about, nip05, lud16, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO profiles (pubkey, name, display_name, picture, about, nip05, lud16, updated_at, banner)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(pubkey) DO UPDATE SET
                name = excluded.name,
                display_name = excluded.display_name,
@@ -1745,7 +1747,8 @@ impl CordnStore {
                about = excluded.about,
                nip05 = excluded.nip05,
                lud16 = excluded.lud16,
-               updated_at = excluded.updated_at",
+               updated_at = excluded.updated_at,
+               banner = excluded.banner",
             params![
                 pubkey.to_ascii_lowercase(),
                 details.name,
@@ -1754,7 +1757,8 @@ impl CordnStore {
                 details.about,
                 details.nip05,
                 details.lud16,
-                updated_at
+                updated_at,
+                details.banner
             ],
         )?;
         Ok(())
@@ -1763,7 +1767,7 @@ impl CordnStore {
     pub fn profile(&self, pubkey: &str) -> Result<Option<ProfileRecord>, StoreError> {
         self.conn
             .query_row(
-                "SELECT pubkey, name, display_name, picture, about, nip05, lud16, updated_at
+                "SELECT pubkey, name, display_name, picture, about, nip05, lud16, updated_at, banner
                  FROM profiles WHERE pubkey = ?1",
                 params![pubkey.to_ascii_lowercase()],
                 |r| {
@@ -1776,6 +1780,7 @@ impl CordnStore {
                             about: r.get(4)?,
                             nip05: r.get(5)?,
                             lud16: r.get(6)?,
+                            banner: r.get(8)?,
                             ..Default::default()
                         },
                         updated_at: r.get(7)?,
@@ -1788,7 +1793,7 @@ impl CordnStore {
 
     pub fn profiles(&self) -> Result<HashMap<String, ProfileRecord>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT pubkey, name, display_name, picture, about, nip05, lud16, updated_at FROM profiles",
+            "SELECT pubkey, name, display_name, picture, about, nip05, lud16, updated_at, banner FROM profiles",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(ProfileRecord {
@@ -1800,6 +1805,7 @@ impl CordnStore {
                     about: r.get(4)?,
                     nip05: r.get(5)?,
                     lud16: r.get(6)?,
+                    banner: r.get(8)?,
                     ..Default::default()
                 },
                 updated_at: r.get(7)?,
@@ -2451,6 +2457,51 @@ pub fn normalize_http_urls(urls: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_keeps_its_banner_about_and_nip05() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let details = ProfileDetails {
+            name: Some("liminal".into()),
+            about: Some("Builds things.".into()),
+            nip05: Some("liminal@nostr4.social".into()),
+            banner: Some("https://example.com/banner.png".into()),
+            ..Default::default()
+        };
+        store.upsert_profile("ABCD", &details, 7).unwrap();
+        let kept = store.profile("abcd").unwrap().unwrap().details;
+        assert_eq!(kept.about.as_deref(), Some("Builds things."));
+        assert_eq!(kept.nip05.as_deref(), Some("liminal@nostr4.social"));
+        assert_eq!(
+            kept.banner.as_deref(),
+            Some("https://example.com/banner.png")
+        );
+        assert_eq!(store.profiles().unwrap()["abcd"].details, kept);
+        // A profile without one loses the banner it had.
+        store
+            .upsert_profile("abcd", &ProfileDetails::default(), 8)
+            .unwrap();
+        assert_eq!(store.profile("abcd").unwrap().unwrap().details.banner, None);
+    }
+
+    #[test]
+    fn a_profiles_table_from_before_banners_gains_the_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        store
+            .conn
+            .execute("ALTER TABLE profiles DROP COLUMN banner", [])
+            .unwrap();
+        drop(store);
+        let store = CordnStore::open(dir.path()).unwrap();
+        let details = ProfileDetails {
+            banner: Some("https://example.com/b.png".into()),
+            ..Default::default()
+        };
+        store.upsert_profile("ab", &details, 1).unwrap();
+        assert_eq!(store.profile("ab").unwrap().unwrap().details, details);
+    }
 
     #[test]
     fn store_persists_call_server_settings() {

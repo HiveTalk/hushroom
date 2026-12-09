@@ -29,6 +29,7 @@ use crate::ui::{
         call_stage,
         common::{invite_copy_label, SegmentedTab, copy_with_toast, render_avatar, segmented_tabs, short_id},
         message_row::render_video_controls_bar,
+        profile_card,
     },
 };
 
@@ -1362,6 +1363,7 @@ pub fn render_dialogs(
         .profile
         .as_ref()
         .map(|pv| (pv.profile.clone(), s.app.state.pictures.clone()));
+    let prof_groups = s.app.state.profile.as_ref().map(|pv| pv.groups.clone());
     let viewer_snap = s.app.state.viewer.as_ref().map(|v| {
         let msg = s.app.state.message(&v.item).cloned();
         (v.clone(), msg)
@@ -1477,6 +1479,18 @@ pub fn render_dialogs(
             .avatar
             .as_deref()
             .and_then(|u| store.read(cx).images.get_or_queue(u, &pictures));
+        let banner_img = prof
+            .banner
+            .as_deref()
+            .and_then(|u| store.read(cx).images.get_or_queue(u, &pictures));
+        let groups_view = (!prof_is_self).then(|| {
+            profile_card::groups_in_common(
+                prof_groups.as_ref().and_then(|g| g.as_deref()),
+                store,
+                store.read(cx),
+                &p,
+            )
+        });
         let st_ok = store.clone();
         let st_call = store.clone();
         let st_cancel = store.clone();
@@ -1490,7 +1504,8 @@ pub fn render_dialogs(
         let dm_rid_call = prof_dm_room;
 
         nodes.push(
-            Dialog::new("user-profile-dialog", prof.name.clone())
+            Dialog::new("user-profile-dialog", "Profile")
+                .w(px(560.0))
                 .open(true)
                 .description(short_id(&prof.handle))
                 .confirm_label("Send 1-on-1 DM")
@@ -1525,16 +1540,14 @@ pub fn render_dialogs(
                                 .w_full()
                                 .flex()
                                 .flex_col()
+                                .child(profile_card::banner(
+                                    prof.banner.as_deref(),
+                                    banner_img,
+                                    &p,
+                                ))
                                 .child(
                                     div()
-                                        .w_full()
-                                        .h(px(52.0))
-                                        .rounded_t_lg()
-                                        .bg(p.accent_soft),
-                                )
-                                .child(
-                                    div()
-                                        .mt(px(-28.0))
+                                        .mt(px(-profile_card::AVATAR_OVERLAP))
                                         .px_2()
                                         .flex()
                                         .items_end()
@@ -1543,7 +1556,7 @@ pub fn render_dialogs(
                                         .child(render_avatar(
                                             av_img,
                                             &prof.name,
-                                            56.0,
+                                            72.0,
                                             None,
                                             prof.presence,
                                             p.panel,
@@ -1615,9 +1628,12 @@ pub fn render_dialogs(
                                         ),
                                 ),
                         )
-                        .when(!prof.bio.is_empty(), |d| {
-                            d.child(div().text_xs().text_color(p.secondary).child(prof.bio))
-                        })
+                        .child(profile_card::name_and_address(
+                            &prof.name,
+                            prof.nip05.as_deref(),
+                            &p,
+                        ))
+                        .child(profile_card::about(&prof.bio, &p))
                         .when(!prof_is_self, |d| {
                             d.child(
                                 div()
@@ -1636,6 +1652,7 @@ pub fn render_dialogs(
                                     )),
                             )
                         })
+                        .children(groups_view)
                         .when(!prof.id.is_empty(), |d| {
                             d.child(
                                 div()

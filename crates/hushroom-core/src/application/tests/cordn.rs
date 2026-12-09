@@ -183,6 +183,140 @@ fn cordn_application_dispatch_and_events() {
 }
 
 #[test]
+fn a_cordn_card_shows_the_nostr_profile_and_asks_for_the_groups_in_common() {
+    let own = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
+    let bob = "e4b2c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
+    let builders = cordn_chat::room_id("aa");
+    let dm = cordn_chat::room_id("bb");
+    let quiet = cordn_chat::room_id("cc");
+    let card = |banner: &str| chat::CordnProfileCard {
+        about: "Builds things.".into(),
+        nip05: Some("bob@example.com".into()),
+        banner: Some(banner.into()),
+    };
+    let snapshot = |banner: &str| chat::CordnSnapshot {
+        pubkey_hex: own.into(),
+        contacts: vec![chat::Contact {
+            id: bob.into(),
+            name: "Bob".into(),
+            avatar: None,
+            detail: "npub1bob".into(),
+            discord: false,
+        }],
+        profile_cards: [(bob.to_owned(), card(banner))].into(),
+        room_descriptions: [(builders.clone(), " Making things. ".to_owned())].into(),
+        room_details: [(
+            builders.clone(),
+            chat::CordnRoomDetails {
+                icon: Some("🔨".into()),
+                picture: Some("https://example.com/builders.png".into()),
+                ..Default::default()
+            },
+        )]
+        .into(),
+        ..Default::default()
+    };
+    let mut app = Application::default();
+    app.apply(Event::Connected {
+        user: "npub1own".into(),
+        trusted: true,
+        storage: "encrypted",
+    });
+    app.apply(Event::Sync(true));
+    app.apply(Event::Cordn(snapshot("https://example.com/a.png")));
+    app.apply(Event::Rooms(RoomIndex {
+        rooms: vec![
+            preview::preview_room(&builders, "Builders", false, 3),
+            ChatRoom {
+                person: Some(bob.into()),
+                ..preview::preview_room(&dm, "Bob", true, 2)
+            },
+            preview::preview_room(&quiet, "Quiet", false, 5),
+        ],
+        servers: vec![],
+    }));
+
+    let effects = app.dispatch(Action::ShowProfile {
+        user: bob.into(),
+        large: false,
+    });
+    let looked_up = |effects: &[Effect]| {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Backend(Command::Cordn(CordnCommand::LookUpPerson { pubkey })) => {
+                    Some(pubkey.clone())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(looked_up(&effects), [bob]);
+    // Its banner is fetched like an avatar.
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Pictures(urls)) if urls.iter().any(|u| u == "https://example.com/a.png")
+    )));
+    let view = app.state.profile.as_ref().expect("a card");
+    assert_eq!(view.profile.name, "Bob");
+    assert_eq!(view.profile.bio, "Builds things.");
+    assert_eq!(view.profile.nip05.as_deref(), Some("bob@example.com"));
+    assert_eq!(view.profile.banner.as_deref(), Some("https://example.com/a.png"));
+    assert_eq!(view.groups, None);
+
+    // Someone else's answer is not theirs.
+    app.apply(Event::CommonGroups {
+        person: own.into(),
+        rooms: vec![builders.clone()],
+    });
+    assert_eq!(app.state.profile.as_ref().unwrap().groups, None);
+
+    // Theirs lists the groups in the room list's order, without the DM and
+    // a room that isn't listed.
+    let effects = app.apply(Event::CommonGroups {
+        person: bob.to_ascii_uppercase(),
+        rooms: vec![quiet.clone(), dm.clone(), "cordn:gone".into(), builders.clone()],
+    });
+    // The groups' pictures are fetched with the card's.
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Pictures(urls)) if urls.iter().any(|u| u == "https://example.com/builders.png")
+    )));
+    let groups = app.state.profile.as_ref().unwrap().groups.clone().unwrap();
+    assert_eq!(
+        groups,
+        [
+            CommonGroup {
+                room: builders.clone(),
+                name: "Builders".into(),
+                description: "Making things.".into(),
+                picture: Some("https://example.com/builders.png".into()),
+                mark: Some("🔨".into()),
+                voice: false,
+            },
+            CommonGroup {
+                room: quiet.clone(),
+                name: "Quiet".into(),
+                ..Default::default()
+            },
+        ]
+    );
+
+    // A profile fetched since shows on the open card.
+    app.apply(Event::Cordn(snapshot("https://example.com/b.png")));
+    let view = app.state.profile.as_ref().unwrap();
+    assert_eq!(view.profile.banner.as_deref(), Some("https://example.com/b.png"));
+    assert_eq!(view.groups.as_ref().map(Vec::len), Some(2));
+
+    // Your own card doesn't ask which groups you share with yourself.
+    let effects = app.dispatch(Action::ShowProfile {
+        user: own.into(),
+        large: false,
+    });
+    assert!(looked_up(&effects).is_empty());
+}
+
+#[test]
 fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
     let runtime = Arc::new(BackgroundRuntime::new().unwrap());
     let relay = Arc::new(InMemoryRelay::new());
@@ -436,6 +570,45 @@ fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
         |a| a.state.rooms.iter().any(|r| r.id == alice_room && r.direct && r.name == "Bob"),
         "alice sees 2-member DM named after Bob",
     );
+
+    // Bob's card asks Alice's backend which groups they share: it finds
+    // their group from its member list, and the card leaves it out as the
+    // DM it is.
+    let bob_pk = bob.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::ShowProfile {
+            user: bob_pk.clone(),
+            large: false,
+        },
+    );
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let shared = loop {
+        assert!(Instant::now() < deadline, "timed out waiting for CommonGroups");
+        match alice_events.try_recv() {
+            Ok(Event::CommonGroups { person, rooms }) => {
+                assert_eq!(person, bob_pk);
+                let event = Event::CommonGroups {
+                    person,
+                    rooms: rooms.clone(),
+                };
+                alice.apply(event);
+                break rooms;
+            }
+            Ok(event) => {
+                for effect in alice.apply(event) {
+                    if let Effect::Backend(cmd) = effect {
+                        let _ = alice_backend.send(cmd);
+                    }
+                }
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    };
+    assert_eq!(shared, [alice_room.clone()]);
+    let card = alice.state.profile.take().expect("bob's card");
+    assert_eq!(card.groups, Some(vec![]));
     alice.dispatch(Action::Navigate(Navigation::DirectMessages));
     dispatch_to_backend(&mut alice, &alice_backend, Action::SelectRoom(alice_room.clone()));
     pump_until(
