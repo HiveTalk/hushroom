@@ -25,10 +25,7 @@ impl AccountRuntime {
             .publish(&relay_urls, ev, std::time::Duration::from_secs(5))
             .await;
         let own_pk = self.signer.pubkey_hex().to_string();
-        {
-            let store = self.store.locked();
-            store.upsert_profile(&own_pk, details, now_unix_secs())?;
-        }
+        self.with_store(|store| store.upsert_profile(&own_pk, details, now_unix_secs()))?;
         let _ = self
             .events_tx
             .send(RuntimeEvent::ProfilesUpdated(vec![own_pk]));
@@ -76,23 +73,24 @@ impl AccountRuntime {
         if rows.is_empty() {
             return Ok(updated_pks);
         }
-        let store = self.store.locked();
-        for row in rows {
-            if row.raw_json.is_some()
-                || row.name.is_some()
-                || row.display_name.is_some()
-                || row.picture.is_some()
-            {
-                let details = row.details();
-                store.upsert_profile(
-                    &row.pubkey,
-                    &details,
-                    row.created_at.unwrap_or(row.fetched_at),
-                )?;
-                updated_pks.push(row.pubkey);
+        self.with_store(|store| {
+            for row in rows {
+                if row.raw_json.is_some()
+                    || row.name.is_some()
+                    || row.display_name.is_some()
+                    || row.picture.is_some()
+                {
+                    let details = row.details();
+                    store.upsert_profile(
+                        &row.pubkey,
+                        &details,
+                        row.created_at.unwrap_or(row.fetched_at),
+                    )?;
+                    updated_pks.push(row.pubkey);
+                }
             }
-        }
-        Ok(updated_pks)
+            Ok(updated_pks)
+        })
     }
 
     pub async fn search_people(&self, query: &str) -> Result<Vec<ProfileRecord>, RuntimeError> {
@@ -108,14 +106,12 @@ impl AccountRuntime {
                 .events_tx
                 .send(RuntimeEvent::ProfilesUpdated(updated_pks.clone()));
         }
-        let store = self.store.locked();
-        let mut found = Vec::new();
-        for pk in updated_pks {
-            if let Ok(Some(rec)) = store.profile(&pk) {
-                found.push(rec);
-            }
-        }
-        Ok(found)
+        Ok(self.with_store(|store| {
+            updated_pks
+                .into_iter()
+                .filter_map(|pk| store.profile(&pk).ok().flatten())
+                .collect()
+        }))
     }
 
     /// What `target` refers to, if it has been found. If it has not been
@@ -157,9 +153,7 @@ impl AccountRuntime {
                 return;
             };
             let author_unknown = rt
-                .store
-                .locked()
-                .profile(&found.author_pubkey)
+                .with_store(|store| store.profile(&found.author_pubkey))
                 .ok()
                 .flatten()
                 .is_none();

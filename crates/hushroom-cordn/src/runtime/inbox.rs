@@ -5,15 +5,11 @@ use super::*;
 
 impl AccountRuntime {
     pub fn answered_join_requests_count(&self) -> Result<usize, RuntimeError> {
-        let store = self.store.locked();
-        Ok(store.answered_join_requests_count()?)
+        Ok(self.with_store(|store| store.answered_join_requests_count())?)
     }
 
     pub fn dismiss_answered_join_requests(&self) -> Result<usize, RuntimeError> {
-        let n = {
-            let store = self.store.locked();
-            store.dismiss_answered_join_requests()?
-        };
+        let n = self.with_store(|store| store.dismiss_answered_join_requests())?;
         if n > 0 {
             let _ = self.events_tx.send(RuntimeEvent::JoinRequestsUpdated);
         }
@@ -56,10 +52,7 @@ impl AccountRuntime {
         let mut new_welcomes = 0usize;
         let mut new_joins = 0usize;
         let api = self.session(&coord_pk).await?;
-        let w_acks = {
-            let store = self.store.locked();
-            store.acks(&coord_pk, "welcome")?
-        };
+        let w_acks = self.with_store(|store| store.acks(&coord_pk, "welcome"))?;
         let consumed_w: Vec<ConsumedWelcome> = w_acks
             .iter()
             .map(|a| ConsumedWelcome {
@@ -69,8 +62,7 @@ impl AccountRuntime {
             .collect();
         let mut any_error: Option<String> = None;
         match api.welcome_take(consumed_w).await {
-            Ok(w_out) => {
-                let store = self.store.locked();
+            Ok(w_out) => self.with_store(|store| {
                 for a in &w_acks {
                     let _ = store.remove_ack(a);
                 }
@@ -89,30 +81,25 @@ impl AccountRuntime {
                     })?;
                     new_welcomes += 1;
                 }
-            }
+                Ok::<_, RuntimeError>(())
+            })?,
             Err(e) => {
                 any_error = Some(e.to_string());
             }
         }
 
-        let admin_gids: Vec<String> = {
-            let store = self.store.locked();
-            store
-                .groups()?
-                .into_iter()
-                .filter(|g| {
-                    g.coordinator_pubkey == coord_pk
-                        && g.status == "active"
-                        && g.metadata.as_ref().is_none_or(|m| m.is_admin(&own_pk))
-                })
-                .map(|g| g.gid)
-                .collect()
-        };
+        let admin_gids: Vec<String> = self
+            .with_store(|store| store.groups())?
+            .into_iter()
+            .filter(|g| {
+                g.coordinator_pubkey == coord_pk
+                    && g.status == "active"
+                    && g.metadata.as_ref().is_none_or(|m| m.is_admin(&own_pk))
+            })
+            .map(|g| g.gid)
+            .collect();
         if !admin_gids.is_empty() {
-            let j_acks = {
-                let store = self.store.locked();
-                store.acks(&coord_pk, "join")?
-            };
+            let j_acks = self.with_store(|store| store.acks(&coord_pk, "join"))?;
             let consumed_j: Vec<ConsumedJoinRequest> = j_acks
                 .iter()
                 .map(|a| ConsumedJoinRequest {
@@ -124,9 +111,10 @@ impl AccountRuntime {
             match api.join_request_take_many(admin_gids, consumed_j).await {
                 Ok(j_out) => {
                     let mut to_auto_admit: Vec<(JoinRequestRecord, Option<String>)> = Vec::new();
-                    {
-                        let folders = self.store_folders().unwrap_or_default();
-                        let store = self.store.locked();
+                    // Read before the store is taken below, which reading
+                    // them takes as well.
+                    let folders = self.store_folders().unwrap_or_default();
+                    self.with_store(|store| {
                         for a in &j_acks {
                             let _ = store.remove_ack(a);
                         }
@@ -155,7 +143,8 @@ impl AccountRuntime {
                                 to_auto_admit.push((rec, greeting));
                             }
                         }
-                    }
+                        Ok::<_, RuntimeError>(())
+                    })?;
                     for (rec, greeting) in to_auto_admit {
                         if self.approve_join_request(&rec).await.is_ok()
                             && let Some(text) = greeting
@@ -189,8 +178,7 @@ impl AccountRuntime {
     /// read (its key package is gone, or it is damaged) is left as it is and
     /// tried again next time. Returns how many were read.
     pub fn read_pending_welcomes(&self) -> Result<usize, RuntimeError> {
-        let unread: Vec<(WelcomeRecord, KeyPackageRecord)> = {
-            let store = self.store.locked();
+        let unread: Vec<(WelcomeRecord, KeyPackageRecord)> = self.with_store(|store| {
             let mut unread = Vec::new();
             for w in store.pending_welcomes()? {
                 if w.gid.is_some() {
@@ -200,48 +188,51 @@ impl AccountRuntime {
                     unread.push((w, kp));
                 }
             }
-            unread
-        };
+            Ok::<_, RuntimeError>(unread)
+        })?;
         // The store is not held while the welcomes are opened.
-        let previews: Vec<(WelcomeRecord, WelcomePreview)> = unread
-            .into_iter()
-            .filter_map(|(w, kp)| {
-                let bytes = B64.decode(&w.welcome_b64).ok()?;
-                let preview =
-                    CordnGroup::preview_welcome(&bytes, &kp.kp_bytes, &kp.priv_bytes).ok()?;
-                Some((w, preview))
-            })
-            .collect();
-        let store = self.store.locked();
-        for (w, preview) in &previews {
-            store.set_welcome_preview(
-                w,
-                &preview.gid,
-                preview.inviter.as_deref(),
-                preview.name.as_deref(),
-                preview.member_count,
-            )?;
-        }
-        Ok(previews.len())
+        let previews: Vec<(WelcomeRecord, WelcomePreview)> = off_workers(|| {
+            unread
+                .into_iter()
+                .filter_map(|(w, kp)| {
+                    let bytes = B64.decode(&w.welcome_b64).ok()?;
+                    let preview =
+                        CordnGroup::preview_welcome(&bytes, &kp.kp_bytes, &kp.priv_bytes).ok()?;
+                    Some((w, preview))
+                })
+                .collect()
+        });
+        self.with_store(|store| {
+            for (w, preview) in &previews {
+                store.set_welcome_preview(
+                    w,
+                    &preview.gid,
+                    preview.inviter.as_deref(),
+                    preview.name.as_deref(),
+                    preview.member_count,
+                )?;
+            }
+            Ok(previews.len())
+        })
     }
 
     pub async fn accept_welcome(&self, w: &WelcomeRecord) -> Result<GroupRecord, RuntimeError> {
-        let kp = {
-            let store = self.store.locked();
-            store.load_key_package(&w.kp_ref)?
-        }
-        .ok_or_else(|| {
-            RuntimeError::Invalid(format!(
-                "Missing local key package for welcome {}",
-                w.kp_ref
-            ))
-        })?;
+        let kp = self
+            .with_store(|store| store.load_key_package(&w.kp_ref))?
+            .ok_or_else(|| {
+                RuntimeError::Invalid(format!(
+                    "Missing local key package for welcome {}",
+                    w.kp_ref
+                ))
+            })?;
 
         let welcome_bytes = B64
             .decode(&w.welcome_b64)
             .map_err(|_| RuntimeError::Invalid("Invalid welcome base64".into()))?;
-        let group = CordnGroup::join_from_welcome(&welcome_bytes, &kp.kp_bytes, &kp.priv_bytes)
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let group = off_workers(|| {
+            CordnGroup::join_from_welcome(&welcome_bytes, &kp.kp_bytes, &kp.priv_bytes)
+        })
+        .map_err(|e| RuntimeError::Mls(e.to_string()))?;
 
         let gid = group.gid();
         let own_pk = self.signer.pubkey_hex();
@@ -271,8 +262,7 @@ impl AccountRuntime {
             behind_cursor: None,
             branch: None,
         };
-        {
-            let store = self.store.locked();
+        self.with_store(|store| {
             store.save_group(&rec)?;
             if !kp.is_last_resort {
                 store.mark_key_package_consumed(&kp.kp_ref)?;
@@ -284,8 +274,8 @@ impl AccountRuntime {
                 gid: String::new(),
                 ref_id: w.kp_ref.clone(),
                 at_ms: w.at_ms,
-            })?;
-        }
+            })
+        })?;
         let _ = self.catch_up_group(&gid).await;
         let _ = self
             .events_tx
@@ -296,14 +286,15 @@ impl AccountRuntime {
     }
 
     pub fn decline_welcome(&self, w: &WelcomeRecord) -> Result<(), RuntimeError> {
-        let store = self.store.locked();
-        store.set_welcome_status(&w.coordinator, &w.kp_ref, w.at_ms, "declined", None)?;
-        store.add_ack(&AckRecord {
-            coordinator: w.coordinator.clone(),
-            kind: "welcome".into(),
-            gid: String::new(),
-            ref_id: w.kp_ref.clone(),
-            at_ms: w.at_ms,
+        self.with_store(|store| {
+            store.set_welcome_status(&w.coordinator, &w.kp_ref, w.at_ms, "declined", None)?;
+            store.add_ack(&AckRecord {
+                coordinator: w.coordinator.clone(),
+                kind: "welcome".into(),
+                gid: String::new(),
+                ref_id: w.kp_ref.clone(),
+                at_ms: w.at_ms,
+            })
         })?;
         let _ = self.events_tx.send(RuntimeEvent::WelcomesUpdated);
         Ok(())
@@ -325,8 +316,7 @@ impl AccountRuntime {
         let record = self
             .store_group(&req.gid)?
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {} not found", req.gid)))?;
-        let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let mut group = restore_group(&record.state_bytes)?;
         // As with an invitation: the other members refuse an addition from
         // anyone but an admin, so it is not made, and the requester's key
         // package is not spent on it.
@@ -341,20 +331,21 @@ impl AccountRuntime {
             .await
             .map_err(|e| RuntimeError::Coordinator(e.to_string()))?;
         let Some(pkg) = taken.key_package else {
-            let store = self.store.locked();
-            store.set_join_request_status(
-                &req.coordinator,
-                &req.gid,
-                &req.requester_pk,
-                req.at_ms,
-                "consumed-elsewhere",
-            )?;
-            store.add_ack(&AckRecord {
-                coordinator: req.coordinator.clone(),
-                kind: "join".into(),
-                gid: req.gid.clone(),
-                ref_id: req.requester_pk.clone(),
-                at_ms: req.at_ms,
+            self.with_store(|store| {
+                store.set_join_request_status(
+                    &req.coordinator,
+                    &req.gid,
+                    &req.requester_pk,
+                    req.at_ms,
+                    "consumed-elsewhere",
+                )?;
+                store.add_ack(&AckRecord {
+                    coordinator: req.coordinator.clone(),
+                    kind: "join".into(),
+                    gid: req.gid.clone(),
+                    ref_id: req.requester_pk.clone(),
+                    at_ms: req.at_ms,
+                })
             })?;
             let _ = self.events_tx.send(RuntimeEvent::JoinRequestsUpdated);
             return Ok(());
@@ -416,20 +407,21 @@ impl AccountRuntime {
     }
 
     pub fn decline_join_request(&self, req: &JoinRequestRecord) -> Result<(), RuntimeError> {
-        let store = self.store.locked();
-        store.set_join_request_status(
-            &req.coordinator,
-            &req.gid,
-            &req.requester_pk,
-            req.at_ms,
-            "declined",
-        )?;
-        store.add_ack(&AckRecord {
-            coordinator: req.coordinator.clone(),
-            kind: "join".into(),
-            gid: req.gid.clone(),
-            ref_id: req.requester_pk.clone(),
-            at_ms: req.at_ms,
+        self.with_store(|store| {
+            store.set_join_request_status(
+                &req.coordinator,
+                &req.gid,
+                &req.requester_pk,
+                req.at_ms,
+                "declined",
+            )?;
+            store.add_ack(&AckRecord {
+                coordinator: req.coordinator.clone(),
+                kind: "join".into(),
+                gid: req.gid.clone(),
+                ref_id: req.requester_pk.clone(),
+                at_ms: req.at_ms,
+            })
         })?;
         let _ = self.events_tx.send(RuntimeEvent::JoinRequestsUpdated);
         Ok(())

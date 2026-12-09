@@ -2,6 +2,7 @@
 //! Nostr (keys, Schnorr, NIP-44, NIP-19/42, relays, profiles), ContextVM RPC/CEP-22/41,
 //! MLS `0x0001` (`mls-quartz` compatible), encrypted chat codecs, Blossom media, backups, and runtime.
 
+mod blocking;
 pub mod blossom;
 pub mod calls;
 pub mod chat;

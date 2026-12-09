@@ -42,18 +42,16 @@ impl AccountRuntime {
         let record = self
             .store_group(gid)?
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
-        let group = CordnGroup::restore_snapshot(&record.state_bytes)
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let group = restore_group(&record.state_bytes)?;
         let media_key = group
             .exporter_encrypted_media()
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let enc = encrypt_media(&media_key, plaintext, mime, filename)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        let servers = {
-            let store = self.store.locked();
+        let servers = Self::media_upload_servers(self.with_store(|store| {
             let _ = store.save_media_cache(&enc.plaintext_hash_hex(), plaintext);
-            Self::media_upload_servers(store.blossom_servers()?)
-        };
+            store.blossom_servers()
+        })?);
         let uploaded = self
             .blossom
             .upload_with_fallback(&servers, &enc.blob, Some(&self.signer), true)
@@ -106,8 +104,7 @@ impl AccountRuntime {
                 record.status
             )));
         }
-        let group = CordnGroup::restore_snapshot(&record.state_bytes)
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let group = restore_group(&record.state_bytes)?;
         let exporter = group
             .exporter_call_key()
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
@@ -263,19 +260,17 @@ impl AccountRuntime {
         let record = self
             .store_group(gid)?
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
-        let group = CordnGroup::restore_snapshot(&record.state_bytes)
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let group = restore_group(&record.state_bytes)?;
         let media_key = group
             .exporter_encrypted_media()
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let enc = encrypt_media(&media_key, plaintext, mime, filename)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
 
-        let servers = {
-            let store = self.store.locked();
+        let servers = Self::media_upload_servers(self.with_store(|store| {
             let _ = store.save_media_cache(&enc.plaintext_hash_hex(), plaintext);
-            Self::media_upload_servers(store.blossom_servers()?)
-        };
+            store.blossom_servers()
+        })?);
         let uploaded = self
             .blossom
             .upload_with_fallback(&servers, &enc.blob, Some(&self.signer), true)
@@ -305,7 +300,7 @@ impl AccountRuntime {
         media_ref: &MediaReference,
         media_key: &[u8],
     ) -> Result<Vec<u8>, RuntimeError> {
-        let cache = self.store.locked().media_cache();
+        let cache = self.with_store(|store| store.media_cache());
         let hash_hex = media_ref.plaintext_hash_hex.clone();
         let cached = tokio::task::spawn_blocking(move || {
             let res = cache.load(&hash_hex);
@@ -463,8 +458,7 @@ impl AccountRuntime {
                 commits::UNSETTLED_CHANGE_ERROR.into(),
             ));
         }
-        let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let mut group = restore_group(&record.state_bytes)?;
         let own_pk = self.signer.pubkey_hex().trim().to_ascii_lowercase();
         let announced = prepared.is_some();
         let env = prepared.unwrap_or_else(|| {
@@ -501,8 +495,7 @@ impl AccountRuntime {
         let snap = group
             .snapshot()
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        {
-            let store = self.store.locked();
+        self.with_store(|store| {
             store.save_group(&GroupRecord {
                 state_bytes: snap.into(),
                 epoch: group.epoch(),
@@ -520,8 +513,8 @@ impl AccountRuntime {
                 content: content.to_string(),
                 tags: tags.clone(),
                 media_key: media_key.clone(),
-            })?;
-        }
+            })
+        })?;
 
         if !announced {
             self.announce_pending(gid, &env, &own_pk, kind, content, &tags, media_key.clone());
@@ -564,8 +557,7 @@ impl AccountRuntime {
             tags,
             media_key,
         };
-        {
-            let store = self.store.locked();
+        self.with_store(|store| {
             store.insert_messages(std::slice::from_ref(&msg_row))?;
             if let Some(mut g) = store.load_group(gid)? {
                 g.last_cursor = g.last_cursor.max(posted.cursor);
@@ -574,7 +566,8 @@ impl AccountRuntime {
                 // comes back through the stream as its own echo.
                 store.save_group(&g)?;
             }
-        }
+            Ok::<_, RuntimeError>(())
+        })?;
         let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
             gid: gid.to_string(),
             messages: vec![msg_row.clone()],

@@ -3,6 +3,8 @@
 
 use super::*;
 
+use std::ops::ControlFlow;
+
 impl AccountRuntime {
     pub fn add_coordinator(
         &self,
@@ -53,10 +55,7 @@ impl AccountRuntime {
             last_ok_at: None,
             last_error: None,
         };
-        {
-            let store = self.store.locked();
-            store.upsert_coordinator(&rec)?;
-        }
+        self.with_store(|store| store.upsert_coordinator(&rec))?;
         let _ = self.events_tx.send(RuntimeEvent::CoordinatorsChanged);
         Ok(rec)
     }
@@ -120,10 +119,7 @@ impl AccountRuntime {
             last_ok_at: None,
             last_error: None,
         };
-        {
-            let store = self.store.locked();
-            store.upsert_coordinator(&rec)?;
-        }
+        self.with_store(|store| store.upsert_coordinator(&rec))?;
         self.sessions.lock().await.remove(&pk);
         let _ = self.events_tx.send(RuntimeEvent::CoordinatorsChanged);
         Ok(rec)
@@ -132,10 +128,7 @@ impl AccountRuntime {
     pub async fn set_default_coordinator(&self, pubkey: &str) -> Result<(), RuntimeError> {
         let pk = normalize_pubkey(pubkey)
             .ok_or_else(|| RuntimeError::Invalid("Invalid coordinator public key".into()))?;
-        {
-            let store = self.store.locked();
-            store.set_default_coordinator(&pk)?;
-        }
+        self.with_store(|store| store.set_default_coordinator(&pk))?;
         let _ = self.events_tx.send(RuntimeEvent::CoordinatorsChanged);
         Ok(())
     }
@@ -154,10 +147,7 @@ impl AccountRuntime {
                 "Enter at least one valid ws:// or wss:// relay URL".into(),
             ));
         }
-        {
-            let store = self.store.locked();
-            store.update_coordinator_relays(&pk, &norm, pinned)?;
-        }
+        self.with_store(|store| store.update_coordinator_relays(&pk, &norm, pinned))?;
         self.sessions.lock().await.remove(&pk);
         let _ = self.events_tx.send(RuntimeEvent::CoordinatorsChanged);
         Ok(())
@@ -184,10 +174,7 @@ impl AccountRuntime {
                 "Coordinator NIP-65 relay list contained no valid relay URLs".into(),
             ));
         }
-        {
-            let store = self.store.locked();
-            store.update_coordinator_relays(&pk, &discovered, false)?;
-        }
+        self.with_store(|store| store.update_coordinator_relays(&pk, &discovered, false))?;
         self.sessions.lock().await.remove(&pk);
         let _ = self.events_tx.send(RuntimeEvent::CoordinatorsChanged);
         Ok(discovered)
@@ -195,10 +182,7 @@ impl AccountRuntime {
 
     pub async fn remove_coordinator(&self, pubkey: &str) -> Result<(), RuntimeError> {
         let pk = pubkey.to_ascii_lowercase();
-        {
-            let store = self.store.locked();
-            store.remove_coordinator(&pk)?;
-        }
+        self.with_store(|store| store.remove_coordinator(&pk))?;
         let mut sessions = self.sessions.lock().await;
         sessions.remove(&pk);
         let _ = self.events_tx.send(RuntimeEvent::CoordinatorsChanged);
@@ -206,17 +190,14 @@ impl AccountRuntime {
     }
 
     pub(super) fn record_coordinator_result(&self, coord_pk: &str, ok: Result<(), &str>) {
-        let updated = {
-            let store = self.store.locked();
-            match ok {
-                Ok(()) => store
-                    .set_coordinator_health(coord_pk, Some(now_unix_millis()), None)
-                    .is_ok(),
-                Err(err) => store
-                    .set_coordinator_health(coord_pk, None, Some(err))
-                    .is_ok(),
-            }
-        };
+        let updated = self.with_store(|store| match ok {
+            Ok(()) => store
+                .set_coordinator_health(coord_pk, Some(now_unix_millis()), None)
+                .is_ok(),
+            Err(err) => store
+                .set_coordinator_health(coord_pk, None, Some(err))
+                .is_ok(),
+        });
         if updated {
             let _ = self.events_tx.send(RuntimeEvent::CoordinatorsChanged);
         }
@@ -242,22 +223,19 @@ impl AccountRuntime {
                 return Ok(api.clone());
             }
         }
-        let relays = {
-            let store = self.store.locked();
-            store
-                .coordinators()?
-                .into_iter()
-                .find(|c| c.pubkey == pk)
-                .map(|c| c.relays)
-                .filter(|r| !r.is_empty())
-                .unwrap_or_else(|| {
-                    instance::active()
-                        .coordinator_fallback_relays
-                        .iter()
-                        .map(|relay| (*relay).to_string())
-                        .collect()
-                })
-        };
+        let relays = self
+            .with_store(|store| store.coordinators())?
+            .into_iter()
+            .find(|c| c.pubkey == pk)
+            .map(|c| c.relays)
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| {
+                instance::active()
+                    .coordinator_fallback_relays
+                    .iter()
+                    .map(|relay| (*relay).to_string())
+                    .collect()
+            });
         let transport: Arc<dyn ContextVmTransport> = match &self.transport_override {
             TransportOverride::RealRelays => {
                 Arc::new(RelayTransport::new((*self.relays).clone(), relays))
@@ -302,10 +280,7 @@ impl AccountRuntime {
             consumed: false,
             created_at: now_unix_millis(),
         };
-        {
-            let store = self.store.locked();
-            store.save_key_package(&rec)?;
-        }
+        self.with_store(|store| store.save_key_package(&rec))?;
         Ok(rec)
     }
 
@@ -332,19 +307,18 @@ impl AccountRuntime {
         let _held = lock.lock().await;
         let api = self.session(&pk).await?;
         let served = self.own_key_packages_on(&api, &pk).await?;
-        let local = {
-            let store = self.store.locked();
-            let mut held = None;
+        // `Break` with a package the coordinator serves that this device
+        // holds, else `Continue` with this device's last-resort package.
+        let local = match self.with_store(|store| {
             for k in served.iter().filter(|k| k.last_resort) {
                 if let Some(rec) = store.load_key_package(&k.kp_ref)? {
-                    held = Some(rec);
-                    break;
+                    return Ok::<_, RuntimeError>(ControlFlow::Break(rec));
                 }
             }
-            match held {
-                Some(rec) => return Ok(Reachable::Here(rec)),
-                None => store.last_resort_key_package(&pk)?,
-            }
+            Ok(ControlFlow::Continue(store.last_resort_key_package(&pk)?))
+        })? {
+            ControlFlow::Break(held) => return Ok(Reachable::Here(held)),
+            ControlFlow::Continue(local) => local,
         };
         if let Some(theirs) = served.into_iter().find(|k| k.last_resort) {
             tracing::info!(

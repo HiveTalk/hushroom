@@ -50,8 +50,7 @@ impl AccountRuntime {
     pub async fn clear_unreadable_notices(&self, gid: &str) -> Result<usize, RuntimeError> {
         let lock = self.group_lock(gid).await;
         let _guard = lock.lock().await;
-        let cleared = {
-            let store = self.store.locked();
+        let cleared = self.with_store(|store| {
             let Some(mut record) = store.load_group(gid)? else {
                 return Err(RuntimeError::Invalid(format!("Group {gid} not found")));
             };
@@ -61,8 +60,8 @@ impl AccountRuntime {
                 record.branch = None;
                 store.save_group(&record)?;
             }
-            cleared
-        };
+            Ok(cleared)
+        })?;
         let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
             gid: gid.to_string(),
         });
@@ -179,10 +178,9 @@ impl AccountRuntime {
         // This read began at no known moment relative to a commit's post,
         // so it cannot say a commit never landed. A read of the one group
         // under its lock can.
-        let with_commits = {
-            let store = self.store.locked();
-            store.groups_with_pending_commits().unwrap_or_default()
-        };
+        let with_commits = self
+            .with_store(|store| store.groups_with_pending_commits())
+            .unwrap_or_default();
         for gid in with_commits {
             if !groups.iter().any(|g| g.gid == gid) {
                 continue;
@@ -229,7 +227,18 @@ impl AccountRuntime {
         added
     }
 
+    /// Takes in records of the group's stream. Reading them is MLS work and
+    /// a store lookup or two for each, so all of it is done off the
+    /// runtime's workers.
     pub(super) fn ingest_messages_locked(
+        &self,
+        gid: &str,
+        incoming: &[GroupMessageRecord],
+    ) -> Result<usize, RuntimeError> {
+        off_workers(|| self.ingest_messages_off_workers(gid, incoming))
+    }
+
+    fn ingest_messages_off_workers(
         &self,
         gid: &str,
         incoming: &[GroupMessageRecord],
@@ -243,17 +252,13 @@ impl AccountRuntime {
         let mut record = self
             .store_group(gid)?
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
-        let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let mut group = restore_group(&record.state_bytes)?;
         let own_pk = self.signer.pubkey_hex();
         let mut new_rows = Vec::new();
         let mut new_unread = 0u32;
         let mut new_mentions = 0u32;
         // Commits of this account's whose fate the stream has yet to show.
-        let mut commits = {
-            let store = self.store.locked();
-            store.pending_commits(gid)?
-        };
+        let mut commits = self.with_store(|store| store.pending_commits(gid))?;
 
         // The admins the group names, kept as the stream is read so that a
         // commit which changes them can be said in the timeline.
@@ -274,16 +279,14 @@ impl AccountRuntime {
                 admins = admins_of(&group);
             }
             // Check outbound echo first (MLS cannot self-decrypt own PrivateMessage).
-            let echo = {
-                let store = self.store.locked();
-                store.take_outbound_echo(&msg.msg_64)?
-            };
+            let echo = self.with_store(|store| store.take_outbound_echo(&msg.msg_64))?;
             if let Some(echo) = echo {
-                let already = {
-                    let store = self.store.locked();
-                    store.has_message_event(gid, &echo.event_id)?
-                        || store.has_message_cursor(gid, msg.cursor)?
-                };
+                let already = self.with_store(|store| {
+                    Ok::<_, RuntimeError>(
+                        store.has_message_event(gid, &echo.event_id)?
+                            || store.has_message_cursor(gid, msg.cursor)?,
+                    )
+                })?;
                 if !already && echo.kind != KIND_SYSTEM {
                     new_rows.push(MessageRecord {
                         gid: gid.to_string(),
@@ -304,13 +307,10 @@ impl AccountRuntime {
                 continue;
             }
 
-            {
-                let store = self.store.locked();
-                if store.has_message_cursor(gid, msg.cursor)? {
-                    record.fetch_cursor = msg.cursor;
-                    record.last_cursor = record.last_cursor.max(msg.cursor);
-                    continue;
-                }
+            if self.with_store(|store| store.has_message_cursor(gid, msg.cursor))? {
+                record.fetch_cursor = msg.cursor;
+                record.last_cursor = record.last_cursor.max(msg.cursor);
+                continue;
             }
 
             // Unseal outer layer using current epoch or retained former epoch payload key.
@@ -358,10 +358,7 @@ impl AccountRuntime {
                         record.fetch_cursor = msg.cursor;
                         continue;
                     }
-                    let already = {
-                        let store = self.store.locked();
-                        store.has_message_event(gid, &env.id)?
-                    };
+                    let already = self.with_store(|store| store.has_message_event(gid, &env.id))?;
                     if !already {
                         let media_key = carries_encrypted_media(&env.tags)
                             .then(|| group.exporter_encrypted_media().ok())
@@ -470,12 +467,11 @@ impl AccountRuntime {
         record.unread_count = record.unread_count.saturating_add(new_unread);
         record.mention_count = record.mention_count.saturating_add(new_mentions);
 
-        let inserted = {
-            let store = self.store.locked();
+        let inserted = self.with_store(|store| {
             let count = store.insert_messages(&new_rows)?;
             store.save_group(&record)?;
-            count
-        };
+            Ok::<_, RuntimeError>(count)
+        })?;
         if !new_rows.is_empty() {
             let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
                 gid: gid.to_string(),

@@ -9,10 +9,9 @@ impl AccountRuntime {
         include_messages: bool,
         app_version: &str,
     ) -> Result<String, RuntimeError> {
-        let doc: BackupDocument = {
-            let store = self.store.locked();
-            store.export_backup(include_messages, app_version, now_unix_millis())?
-        };
+        let doc: BackupDocument = self.with_store(|store| {
+            store.export_backup(include_messages, app_version, now_unix_millis())
+        })?;
         let plain = BackupCodec::encode(&doc).map_err(|e| RuntimeError::Backup(e.to_string()))?;
         match passphrase.map(str::trim).filter(|p| !p.is_empty()) {
             Some(pass) => BackupEnvelope::seal_with_passphrase(&plain, pass)
@@ -76,10 +75,7 @@ impl AccountRuntime {
         for gid in gids {
             held.push(self.group_lock(gid).await.lock_owned().await);
         }
-        let stats = {
-            let store = self.store.locked();
-            store.merge_backup(&doc, &own, now_unix_millis())?
-        };
+        let stats = self.with_store(|store| store.merge_backup(&doc, &own, now_unix_millis()))?;
         drop(held);
         // A coordinator the backup added has to be watched, and its groups
         // listed.

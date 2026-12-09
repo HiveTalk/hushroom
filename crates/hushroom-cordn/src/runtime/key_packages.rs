@@ -69,13 +69,11 @@ impl AccountRuntime {
         coordinator_pubkey: &str,
     ) -> Result<CoordinatorKeyPackages, RuntimeError> {
         let pk = coordinator_pubkey.to_ascii_lowercase();
-        let local: Vec<KeyPackageInfo> = {
-            let store = self.store.locked();
-            store.key_package_infos()?
-        }
-        .into_iter()
-        .filter(|k| k.coordinator_pubkey == pk)
-        .collect();
+        let local: Vec<KeyPackageInfo> = self
+            .with_store(|store| store.key_package_infos())?
+            .into_iter()
+            .filter(|k| k.coordinator_pubkey == pk)
+            .collect();
         let served = match self.session(&pk).await {
             Ok(api) => self.own_key_packages_on(&api, &pk).await,
             Err(e) => Err(e),
@@ -125,7 +123,7 @@ impl AccountRuntime {
         };
         let elsewhere = served_last_resort(false) && !served_last_resort(true);
         let elsewhere_left = elsewhere && {
-            let left = self.store.locked().key_package_left_elsewhere(&pk)?;
+            let left = self.with_store(|store| store.key_package_left_elsewhere(&pk))?;
             packages
                 .iter()
                 .find(|k| k.published && k.last_resort)
@@ -166,8 +164,8 @@ impl AccountRuntime {
         coordinator_pubkey: &str,
         kp_ref: &str,
     ) -> Result<(), RuntimeError> {
-        let store = self.store.locked();
-        Ok(store.set_key_package_left_elsewhere(coordinator_pubkey, kp_ref)?)
+        Ok(self
+            .with_store(|store| store.set_key_package_left_elsewhere(coordinator_pubkey, kp_ref))?)
     }
 
     /// Makes this device the one invitations on a coordinator open on,
@@ -181,10 +179,7 @@ impl AccountRuntime {
         let lock = self.key_package_lock(&pk).await;
         let _held = lock.lock().await;
         let api = self.session(&pk).await?;
-        let local = {
-            let store = self.store.locked();
-            store.last_resort_key_package(&pk)?
-        };
+        let local = self.with_store(|store| store.last_resort_key_package(&pk))?;
         self.publish_last_resort(&api, &pk, local).await
     }
 
@@ -236,16 +231,14 @@ impl AccountRuntime {
                 .await
                 .map_err(|e| RuntimeError::Coordinator(e.to_string()))?;
         }
-        let store = self.store.locked();
-        store.delete_key_package(kp_ref)?;
+        self.with_store(|store| store.delete_key_package(kp_ref))?;
         Ok(())
     }
 
     /// Forgets the one-use key packages for a coordinator that have been
     /// used up. Returns how many there were.
     pub fn clear_used_key_packages(&self, coordinator_pubkey: &str) -> Result<usize, RuntimeError> {
-        let store = self.store.locked();
-        Ok(store.delete_used_key_packages(coordinator_pubkey)?)
+        Ok(self.with_store(|store| store.delete_used_key_packages(coordinator_pubkey))?)
     }
 
     /// Takes this device's key packages back from every coordinator, as
@@ -257,13 +250,12 @@ impl AccountRuntime {
     /// Returns how many packages were taken back. A coordinator that
     /// cannot be reached keeps its packages; the caller bounds the wait.
     pub async fn withdraw_key_packages(&self) -> usize {
-        let held: HashSet<String> = {
-            let store = self.store.locked();
-            store.key_package_infos().unwrap_or_default()
-        }
-        .into_iter()
-        .map(|k| k.kp_ref)
-        .collect();
+        let held: HashSet<String> = self
+            .with_store(|store| store.key_package_infos())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|k| k.kp_ref)
+            .collect();
         let coords = self.store_coordinators().unwrap_or_default();
         let held = &held;
         futures_util::future::join_all(coords.into_iter().map(|c| async move {

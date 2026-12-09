@@ -81,10 +81,7 @@ impl AccountRuntime {
             behind_cursor: None,
             branch: None,
         };
-        {
-            let store = self.store.locked();
-            store.save_group(&rec)?;
-        }
+        self.with_store(|store| store.save_group(&rec))?;
         let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
             gid: rec.gid.clone(),
         });
@@ -130,8 +127,7 @@ impl AccountRuntime {
             // Mark aborted group inactive so empty failed DM doesn't clutter rail.
             let mut failed = created.clone();
             failed.status = "inactive".into();
-            let store = self.store.locked();
-            let _ = store.save_group(&failed);
+            let _ = self.with_store(|store| store.save_group(&failed));
             return Err(err);
         }
         self.store_group(&created.gid)?
@@ -160,8 +156,7 @@ impl AccountRuntime {
             )));
         }
 
-        let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let mut group = restore_group(&record.state_bytes)?;
         // The other members refuse an addition from anyone but an admin,
         // and this client would go on alone with it, read by none of them.
         // Asked before a key package is taken, which would spend it.
@@ -283,10 +278,7 @@ impl AccountRuntime {
             tags: Vec::new(),
             media_key: None,
         };
-        {
-            let store = self.store.locked();
-            store.insert_messages(std::slice::from_ref(&sys_msg))?;
-        }
+        self.with_store(|store| store.insert_messages(std::slice::from_ref(&sys_msg)))?;
         let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
             gid: gid.to_string(),
             messages: vec![sys_msg],
@@ -345,8 +337,7 @@ impl AccountRuntime {
         let record = self
             .store_group(gid)?
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
-        let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let mut group = restore_group(&record.state_bytes)?;
         // The other members refuse a change of settings from anyone but an
         // admin, and this client would go on alone with it.
         if !group.is_admin(self.signer.pubkey_hex()) {
@@ -438,8 +429,7 @@ impl AccountRuntime {
                 record.status
             )));
         }
-        let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let mut group = restore_group(&record.state_bytes)?;
         if !group.is_admin(&own_pk) {
             return Err(RuntimeError::Invalid(
                 "Only group admins can change who is an admin".into(),
@@ -498,10 +488,7 @@ impl AccountRuntime {
             tags: Vec::new(),
             media_key: None,
         };
-        {
-            let store = self.store.locked();
-            store.insert_messages(std::slice::from_ref(&sys_msg))?;
-        }
+        self.with_store(|store| store.insert_messages(std::slice::from_ref(&sys_msg)))?;
         let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
             gid: gid.to_string(),
             messages: vec![sys_msg],
@@ -544,8 +531,7 @@ impl AccountRuntime {
             )));
         }
 
-        let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let mut group = restore_group(&record.state_bytes)?;
         if !group.is_admin(&own_pk) {
             return Err(RuntimeError::Invalid(
                 "Only group admins can remove members".into(),
@@ -597,10 +583,7 @@ impl AccountRuntime {
             tags: Vec::new(),
             media_key: None,
         };
-        {
-            let store = self.store.locked();
-            store.insert_messages(std::slice::from_ref(&sys_msg))?;
-        }
+        self.with_store(|store| store.insert_messages(std::slice::from_ref(&sys_msg)))?;
         let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
             gid: gid.to_string(),
             messages: vec![sys_msg],
@@ -615,13 +598,12 @@ impl AccountRuntime {
     pub async fn leave_group(&self, gid: &str) -> Result<(), RuntimeError> {
         let lock = self.group_lock(gid).await;
         let _guard = lock.lock().await;
-        {
-            let store = self.store.locked();
+        self.with_store(|store| {
             if store.load_group(gid)?.is_none() {
                 return Err(RuntimeError::Invalid(format!("Group {gid} not found")));
             }
-            store.set_group_status(gid, "left")?;
-        }
+            Ok(store.set_group_status(gid, "left")?)
+        })?;
         let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
             gid: gid.to_string(),
         });

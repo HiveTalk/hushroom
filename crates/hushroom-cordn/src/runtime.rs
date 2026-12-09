@@ -3,6 +3,7 @@
 //! outbound sealing + self-echo correlation, inbound ingestion, Blossom encrypted media,
 //! profile sync, backups, and live ContextVM streaming.
 
+use crate::blocking::off_workers;
 use crate::blossom::BlossomClient;
 use crate::chat::folders::{FOLDER_EVENT_KIND, FolderDoc};
 use crate::chat::kinds::KIND_SYSTEM;
@@ -426,45 +427,38 @@ impl AccountRuntime {
     }
 
     pub fn store_snapshot_groups(&self) -> Result<Vec<GroupRecord>, RuntimeError> {
-        let store = self.store.locked();
-        Ok(store
-            .groups()?
+        Ok(self
+            .with_store(|store| store.groups())?
             .into_iter()
             .filter(|g| g.status == "active")
             .collect())
     }
 
     pub fn store_discovery_relays(&self) -> Result<Vec<String>, RuntimeError> {
-        let store = self.store.locked();
-        Ok(store.discovery_relays()?)
+        Ok(self.with_store(|store| store.discovery_relays())?)
     }
 
     pub fn store_search_relays(&self) -> Result<Vec<String>, RuntimeError> {
-        let store = self.store.locked();
-        Ok(store.search_relays()?)
+        Ok(self.with_store(|store| store.search_relays())?)
     }
 
     pub fn store_blossom_servers(&self) -> Result<Vec<String>, RuntimeError> {
-        let store = self.store.locked();
-        Ok(store.blossom_servers()?)
+        Ok(self.with_store(|store| store.blossom_servers())?)
     }
 
     pub fn store_call_servers(&self) -> Result<Vec<String>, RuntimeError> {
-        let store = self.store.locked();
-        Ok(store.call_servers()?)
+        Ok(self.with_store(|store| store.call_servers())?)
     }
 
     pub fn store_call_service_active(&self) -> Result<String, RuntimeError> {
-        let store = self.store.locked();
-        Ok(store.call_service_active()?)
+        Ok(self.with_store(|store| store.call_service_active())?)
     }
 
     pub fn set_call_settings(&self, servers: &[String], active: &str) -> Result<(), RuntimeError> {
-        {
-            let store = self.store.locked();
+        self.with_store(|store| {
             store.set_call_servers(servers)?;
-            store.set_call_service_active(active)?;
-        }
+            store.set_call_service_active(active)
+        })?;
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         Ok(())
     }
@@ -475,55 +469,60 @@ impl AccountRuntime {
         search_relays: &[String],
         blossom_servers: &[String],
     ) -> Result<(), RuntimeError> {
-        {
-            let store = self.store.locked();
+        self.with_store(|store| {
             store.set_discovery_relays(discovery_relays)?;
             store.set_search_relays(search_relays)?;
-            store.set_blossom_servers(blossom_servers)?;
-        }
+            store.set_blossom_servers(blossom_servers)
+        })?;
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         Ok(())
     }
 
     pub fn reset_relay_settings(&self) -> Result<(), RuntimeError> {
-        {
-            let store = self.store.locked();
+        self.with_store(|store| {
             store.set_discovery_relays(&[])?;
             store.set_search_relays(&[])?;
-            store.set_blossom_servers(&[])?;
-        }
+            store.set_blossom_servers(&[])
+        })?;
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         Ok(())
     }
 
     pub fn store_group(&self, gid: &str) -> Result<Option<GroupRecord>, RuntimeError> {
-        let store = self.store.locked();
-        Ok(store.load_group(gid)?)
+        Ok(self.with_store(|store| store.load_group(gid))?)
     }
 
     pub fn store_messages(&self, gid: &str) -> Result<Vec<MessageRecord>, RuntimeError> {
-        let store = self.store.locked();
-        Ok(store.messages(gid)?)
+        Ok(self.with_store(|store| store.messages(gid))?)
     }
 
     pub fn store_coordinators(&self) -> Result<Vec<CoordinatorRecord>, RuntimeError> {
-        let store = self.store.locked();
-        Ok(store.coordinators()?)
+        Ok(self.with_store(|store| store.coordinators())?)
     }
 
     pub fn store_profiles(&self) -> Result<HashMap<String, ProfileRecord>, RuntimeError> {
-        let store = self.store.locked();
-        Ok(store.profiles()?)
+        Ok(self.with_store(|store| store.profiles())?)
     }
 
     pub fn store_pending_welcomes(&self) -> Result<Vec<WelcomeRecord>, RuntimeError> {
-        let store = self.store.locked();
-        Ok(store.pending_welcomes()?)
+        Ok(self.with_store(|store| store.pending_welcomes())?)
     }
 
     pub fn store_pending_join_requests(&self) -> Result<Vec<JoinRequestRecord>, RuntimeError> {
-        let store = self.store.locked();
-        Ok(store.pending_join_requests()?)
+        Ok(self.with_store(|store| store.pending_join_requests())?)
+    }
+
+    /// Runs `work` with the account's store, freeing the runtime worker it
+    /// is called on first (see [`off_workers`]): the store may wait on the
+    /// disk, or on another task that does. All use of the store goes
+    /// through here.
+    ///
+    /// What has to be done under one hold of the store is done in one call.
+    /// The store is taken after any group lock or session the caller holds,
+    /// never before them. Nothing in `work` may take the store again (the
+    /// `store_*` methods do): the lock is not reentrant.
+    fn with_store<T>(&self, work: impl FnOnce(&CordnStore) -> T) -> T {
+        off_workers(|| work(&self.store.locked()))
     }
 
     async fn group_lock(&self, gid: &str) -> Arc<AsyncMutex<()>> {
@@ -545,6 +544,13 @@ impl AccountRuntime {
     }
 
     // ---- KeyPackages
+}
+
+/// A group's MLS state from its stored snapshot. A large group's takes a
+/// while to read back, so it is read off the runtime's workers.
+fn restore_group(snapshot: &[u8]) -> Result<CordnGroup, RuntimeError> {
+    off_workers(|| CordnGroup::restore_snapshot(snapshot))
+        .map_err(|e| RuntimeError::Mls(e.to_string()))
 }
 
 /// Opens the outer seal with the group's key, or with one it keeps from an

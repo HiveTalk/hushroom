@@ -83,7 +83,13 @@ tips and pairing), plus `store.rs` (account persistence) and `runtime.rs`
 `coordinators`, `groups`, `inbox`, `messaging`, `catch_up`, `commits`,
 `calendar`, `key_packages`, `people`, `multi_device` and `backup`).
 `supervise.rs` starts a coordinator's reading task again when it panics,
-and `locks.rs` keeps a panic from leaving the store unusable.
+and `locks.rs` keeps a panic from leaving the store unusable. The store is
+one SQLite connection behind a mutex, used only through
+`AccountRuntime::with_store`, which with `blocking.rs` hands the network
+worker to the runtime's other tasks first: a write waiting on the disk, or
+a task waiting for that write, would otherwise stall relay pings, AUTH and
+coordinator replies. Restoring a group's MLS state and taking in a page of
+its stream are done the same way.
 
 A group is its own calendar. An event, an answer to it and its
 cancellation are messages of the group (`chat/calendar.rs` checks and
