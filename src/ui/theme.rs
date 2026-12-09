@@ -1,4 +1,4 @@
-//! Hushroom's 10 built-in color palettes, JSON custom themes (`layout.json` compatible),
+//! Hushroom's 12 built-in color palettes, JSON custom themes (`layout.json` compatible),
 //! full 12-palette Anthos Handbook `BaseColor` integration (Light & Dark), and GPUI
 //! `Theme` + `GlobalAppSettings` + `HushroomPalette` global synchronization.
 
@@ -54,6 +54,37 @@ pub struct HushroomPalette {
 }
 
 impl Global for HushroomPalette {}
+
+/// Names every color of a [`HushroomPalette`] by its field name, so a saved
+/// custom theme keeps all of them and not only the six the editor shows.
+macro_rules! palette_tokens {
+    ($($field:ident),* $(,)?) => {
+        impl HushroomPalette {
+            pub const TOKEN_NAMES: &'static [&'static str] = &[$(stringify!($field)),*];
+
+            pub fn token(&self, name: &str) -> Option<Hsla> {
+                match name {
+                    $(stringify!($field) => Some(self.$field),)*
+                    _ => None,
+                }
+            }
+
+            pub fn token_mut(&mut self, name: &str) -> Option<&mut Hsla> {
+                match name {
+                    $(stringify!($field) => Some(&mut self.$field),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+palette_tokens!(
+    rail, sidebar, panel, chat, stage, raised, field, sunken, hover, active, row_hover, line,
+    outline, outline_chat, outline_field, edge, text, secondary, muted, faint, accent,
+    accent_hover, on_accent, accent_soft, danger, danger_hover, on_danger, live, loud, link,
+    button_default, button_default_hover, overlay, shimmer, reply_spine, tooltip, avatar,
+);
 
 impl Default for HushroomPalette {
     fn default() -> Self {
@@ -477,6 +508,51 @@ pub const TOKYO_NIGHT: BuiltInTheme = BuiltInTheme {
     },
 };
 
+pub const NAVY: BuiltInTheme = BuiltInTheme {
+    id: "navy",
+    name: "Navy",
+    palette: HushroomPalette {
+        dark: true,
+        rail: hex_rgb(0x0d1422),
+        sidebar: hex_rgb(0x101a2b),
+        panel: hex_rgb(0x1a2745),
+        chat: hex_rgb(0x101a2b),
+        stage: hex_rgb(0x101a2b),
+        raised: hex_rgb(0x16213a),
+        field: hex_rgb(0x1d2a4a),
+        sunken: hex_rgb(0x0a111c),
+        hover: hex_rgb(0x1a2440),
+        active: hex_rgb(0x22325a),
+        row_hover: hex_rgba(0x1a24406b),
+        line: hex_rgb(0x263456),
+        outline: hex_rgb(0x263456),
+        outline_chat: hex_rgb(0x263456),
+        outline_field: hex_rgb(0x2c3c62),
+        edge: hex_rgb(0x263456),
+        text: hex_rgb(0xc3cede),
+        secondary: hex_rgba(0xc3ceded6),
+        muted: hex_rgb(0x8598b8),
+        faint: hex_rgba(0x8598b8ad),
+        accent: hex_rgb(0x8fb0dd),
+        accent_hover: hex_rgba(0x8fb0dde6),
+        on_accent: hex_rgb(0x0e1830),
+        accent_soft: hex_rgba(0x8fb0dd29),
+        danger: hex_rgb(0xe08585),
+        danger_hover: hex_rgba(0xe08585e0),
+        on_danger: hex_rgb(0x101a2b),
+        live: hex_rgb(0x4cc38a),
+        loud: hex_rgb(0xf59e5b),
+        link: hex_rgb(0x8fb0dd),
+        button_default: hex_rgb(0x1d2a4a),
+        button_default_hover: hex_rgb(0x22325a),
+        overlay: hex_rgb(0xffffff),
+        shimmer: hex_rgba(0xffffff0f),
+        reply_spine: hex_rgb(0x2c3c62),
+        tooltip: hex_rgb(0x1a2745),
+        avatar: hex_rgb(0x8598b8),
+    },
+};
+
 pub const CATPPUCCIN_LATTE: BuiltInTheme = BuiltInTheme {
     id: "catppuccin-latte",
     name: "Catppuccin Latte",
@@ -612,7 +688,52 @@ pub const SAKURA: BuiltInTheme = BuiltInTheme {
     },
 };
 
-pub const BUILT_IN: [BuiltInTheme; 10] = [
+pub const NAVY_LIGHT: BuiltInTheme = BuiltInTheme {
+    id: "navy-light",
+    name: "Navy Light",
+    palette: HushroomPalette {
+        dark: false,
+        rail: hex_rgb(0xe1e8f4),
+        sidebar: hex_rgb(0xeef2f9),
+        panel: hex_rgb(0xfbfcfe),
+        chat: hex_rgb(0xeef2f9),
+        stage: hex_rgb(0xeef2f9),
+        raised: hex_rgb(0xf7f9fd),
+        field: hex_rgb(0xdfe7f4),
+        sunken: hex_rgb(0xe3eaf5),
+        hover: hex_rgb(0xe3eaf5),
+        active: hex_rgb(0xd9e4f6),
+        row_hover: hex_rgba(0xe3eaf58c),
+        line: hex_rgb(0xd3ddef),
+        outline: hex_rgb(0xd3ddef),
+        outline_chat: hex_rgb(0xd3ddef),
+        outline_field: hex_rgb(0xc8d5ea),
+        edge: hex_rgb(0xd3ddef),
+        text: hex_rgb(0x24304a),
+        secondary: hex_rgba(0x24304ad6),
+        muted: hex_rgb(0x5a6a88),
+        faint: hex_rgba(0x5a6a88ad),
+        accent: hex_rgb(0x1f3f7a),
+        accent_hover: hex_rgba(0x1f3f7ae6),
+        on_accent: hex_rgb(0xf0f5fd),
+        accent_soft: hex_rgba(0x1f3f7a1f),
+        danger: hex_rgb(0xb3362f),
+        danger_hover: hex_rgba(0xb3362fe0),
+        on_danger: hex_rgb(0xffffff),
+        live: hex_rgb(0x2f8f5b),
+        loud: hex_rgb(0xd9733a),
+        link: hex_rgb(0x4a71b5),
+        button_default: hex_rgb(0xdfe7f4),
+        button_default_hover: hex_rgb(0xd9e4f6),
+        overlay: hex_rgb(0x24304a),
+        shimmer: hex_rgba(0xffffff80),
+        reply_spine: hex_rgb(0xc8d5ea),
+        tooltip: hex_rgb(0xfbfcfe),
+        avatar: hex_rgb(0x5a6a88),
+    },
+};
+
+pub const BUILT_IN: [BuiltInTheme; 12] = [
     YAP,
     BONFIRE,
     CATPPUCCIN_MOCHA,
@@ -620,9 +741,11 @@ pub const BUILT_IN: [BuiltInTheme; 10] = [
     NORD,
     GRUVBOX_DARK,
     TOKYO_NIGHT,
+    NAVY,
     CATPPUCCIN_LATTE,
     ROSE_PINE_DAWN,
     SAKURA,
+    NAVY_LIGHT,
 ];
 
 /// Saved user theme in `layout.json` compatible with historical Yapfast themes.
@@ -632,6 +755,10 @@ pub struct CustomTheme {
     pub name: String,
     pub base: &'static str,
     pub palette: HushroomPalette,
+    /// The same theme in the other color mode, when it has one (a theme
+    /// imported from Cordn carries both). Switching between light and dark
+    /// swaps it with `palette`.
+    pub twin: Option<HushroomPalette>,
 }
 
 impl HushroomPalette {
@@ -757,6 +884,35 @@ struct StoredCustomTheme {
     base: String,
     dark: Option<bool>,
     colours: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    twin_dark: Option<bool>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    twin_colours: std::collections::BTreeMap<String, String>,
+}
+
+/// Every color of `palette` by field name, as `#rrggbb` (or `#rrggbbaa`).
+fn palette_to_colours(palette: &HushroomPalette) -> std::collections::BTreeMap<String, String> {
+    HushroomPalette::TOKEN_NAMES
+        .iter()
+        .filter_map(|name| Some(((*name).to_owned(), hsla_to_hex(palette.token(name)?))))
+        .collect()
+}
+
+/// Lays saved colors over `palette`. The six editor slots go first, through
+/// `set_slot`, so a theme saved before every color was kept still fills the
+/// colors each slot drives; then every color saved by name is put back as it
+/// was, which a later theme has for all of them.
+fn apply_colours(palette: &mut HushroomPalette, colours: &std::collections::BTreeMap<String, String>) {
+    for (idx, name) in HushroomPalette::SLOT_NAMES.iter().enumerate() {
+        if let Some(c) = colours.get(*name).and_then(|hex| parse_hex(hex)) {
+            palette.set_slot(idx, c);
+        }
+    }
+    for (name, hex) in colours {
+        if let (Some(slot), Some(c)) = (palette.token_mut(name), parse_hex(hex)) {
+            *slot = c;
+        }
+    }
 }
 
 impl From<StoredCustomTheme> for CustomTheme {
@@ -767,36 +923,33 @@ impl From<StoredCustomTheme> for CustomTheme {
             .unwrap_or(&YAP);
         let mut palette = base.palette;
         palette.dark = stored.dark.unwrap_or(palette.dark);
-        for (idx, name) in HushroomPalette::SLOT_NAMES.iter().enumerate() {
-            if let Some(hex) = stored.colours.get(*name)
-                && let Some(c) = parse_hex(hex)
-            {
-                palette.set_slot(idx, c);
-            }
-        }
+        apply_colours(&mut palette, &stored.colours);
+        let twin = (!stored.twin_colours.is_empty()).then(|| {
+            let mut twin = base.palette;
+            twin.dark = stored.twin_dark.unwrap_or(!palette.dark);
+            apply_colours(&mut twin, &stored.twin_colours);
+            twin
+        });
         Self {
             id: stored.id,
             name: stored.name,
             base: base.id,
             palette,
+            twin,
         }
     }
 }
 
 impl From<&CustomTheme> for StoredCustomTheme {
     fn from(custom: &CustomTheme) -> Self {
-        let mut colours = std::collections::BTreeMap::new();
-        for (idx, name) in HushroomPalette::SLOT_NAMES.iter().enumerate() {
-            if let Some(c) = custom.palette.slot(idx) {
-                colours.insert((*name).to_owned(), hsla_to_hex(c));
-            }
-        }
         Self {
             id: custom.id.clone(),
             name: custom.name.clone(),
             base: custom.base.to_owned(),
             dark: Some(custom.palette.dark),
-            colours,
+            colours: palette_to_colours(&custom.palette),
+            twin_dark: custom.twin.map(|t| t.dark),
+            twin_colours: custom.twin.as_ref().map(palette_to_colours).unwrap_or_default(),
         }
     }
 }

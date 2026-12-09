@@ -13,6 +13,7 @@ use crate::graphics;
 mod app_menu;
 pub mod assets;
 pub mod browser;
+pub mod cordn_theme;
 pub mod emoji_catalog;
 pub mod image_view;
 pub mod images;

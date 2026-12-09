@@ -11,6 +11,7 @@ own=(
   src/keychain.rs
   src/notify_macos.rs
   src/ui/app_menu.rs
+  src/ui/cordn_theme.rs
   src/ui/image_view.rs
   src/ui/kept.rs
   src/ui/views/calendar.rs
