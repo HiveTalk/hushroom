@@ -186,6 +186,24 @@ opens the file. What follows from that:
   processes share a data folder and would otherwise each make a first key.
   A file that is cut short is reported as damaged, and a database whose key
   file is gone gets no new key.
+- Each sealed value is bound to where it is kept: its table, its column and
+  its row's key (a group's id, a message's group and event id, a key
+  package's reference, a setting's name) are the AES-GCM associated data,
+  and a cached media file is bound to its name, the SHA-256 of what it
+  holds. So someone who can write the database cannot copy one group's
+  state into another's row, or one message's text into another message, and
+  have it open (`SealedColumn` in
+  [`store.rs`](../crates/hushroom-cordn/src/store.rs)). Values written
+  before this had no associated data. The first start that finds them seals
+  each one again in place, in one transaction, and sets the database's
+  `user_version` to 1. From then on a value in the earlier form is refused.
+  A media file in the earlier form is taken only if it holds what its name
+  says. A database bound this way no longer opens in a release from before
+  the change, which reads it as sealed under another key. This guards
+  against values being moved around inside the database. It does not guard
+  against rollback: a whole older copy of the database, or one whose
+  `user_version` was set back to 0 and that holds values from such a copy,
+  still opens.
 - A `master.key` that does not open the account the database holds is
   refused before the key file is rewritten or a table is changed. Signing in
   saves the account under

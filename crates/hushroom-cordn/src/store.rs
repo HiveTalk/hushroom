@@ -13,7 +13,7 @@ use crate::nostr::NostrKeys;
 use crate::nostr::nip46::Nip46SessionConfig;
 use crate::nostr::profiles::ProfileDetails;
 use crate::nostr::relay::normalize_relays;
-use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -21,6 +21,7 @@ use rand::RngCore;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -247,15 +248,38 @@ pub struct CordnStore {
 
 /// The saved account's sealed secret, when the database in `dir` holds one.
 /// A folder without a database is left without one.
-fn saved_account(dir: &Path) -> Option<Vec<u8>> {
+fn saved_account(dir: &Path) -> Option<SavedAccount> {
     let db_path = crate::device_key::database_path(dir);
     if !db_path.is_file() {
         return None;
     }
     let conn = Connection::open(&db_path).ok()?;
-    conn.query_row("SELECT secret_enc FROM accounts LIMIT 1", [], |r| r.get(0))
-        .ok()
+    conn.query_row("SELECT id, secret_enc FROM accounts LIMIT 1", [], |r| {
+        Ok(SavedAccount {
+            id: r.get(0)?,
+            sealed: r.get(1)?,
+        })
+    })
+    .ok()
 }
+
+/// The row of the saved account, its secret still sealed.
+struct SavedAccount {
+    id: String,
+    sealed: Vec<u8>,
+}
+
+impl SavedAccount {
+    /// The account's secret, read as these checks read it: in either form,
+    /// since they come before the store has bound its values to their place.
+    fn open(&self, master_key: &[u8; 32]) -> Result<Zeroizing<Vec<u8>>, StoreError> {
+        open_bound_or_earlier(master_key, ACCOUNT_SECRET.at(&[&self.id]), &self.sealed)
+            .map(Zeroizing::new)
+    }
+}
+
+/// The key of the one row of `accounts`.
+const PRIMARY_ACCOUNT: &str = "primary";
 
 const NOT_THE_ACCOUNTS_KEY: &str = "Hushroom could not open the account saved on this device: \
      the key file in its data folder, master.key, is not the one the account was saved with. \
@@ -269,7 +293,7 @@ const NOT_THE_ACCOUNTS_KEY: &str = "Hushroom could not open the account saved on
 /// placed the file knows.
 fn key_opens_saved_account(dir: &Path, master_key: &[u8; 32]) -> Result<(), StoreError> {
     match saved_account(dir) {
-        Some(sealed) if open_with_key(master_key, &sealed).is_err() => {
+        Some(saved) if saved.open(master_key).is_err() => {
             Err(StoreError::Locked(NOT_THE_ACCOUNTS_KEY.into()))
         }
         _ => Ok(()),
@@ -336,10 +360,10 @@ pub fn can_restore(dir: &Path) -> bool {
     let Ok(master_key) = crate::device_key::read_master_key(dir) else {
         return false;
     };
-    let Some(sealed) = saved_account(dir) else {
+    let Some(saved) = saved_account(dir) else {
         return false;
     };
-    let Ok(plain) = open_with_key(&master_key, &sealed).map(Zeroizing::new) else {
+    let Ok(plain) = saved.open(&master_key) else {
         return false;
     };
     <[u8; 32]>::try_from(plain.as_slice()).is_ok()
@@ -506,23 +530,114 @@ impl CordnStore {
             let _ = conn.execute(ddl, []);
         }
 
-        Ok(Self {
+        let store = Self {
             root,
             master_key,
             conn,
-        })
+        };
+        store.bind_sealed_values()?;
+        Ok(store)
     }
 
     pub fn root_dir(&self) -> &Path {
         &self.root
     }
 
-    fn seal(&self, plain: &[u8]) -> Result<Vec<u8>, StoreError> {
-        seal_with_key(&self.master_key, plain)
+    fn seal(&self, place: Place<'_>, plain: &[u8]) -> Result<Vec<u8>, StoreError> {
+        seal_with_key(&self.master_key, place, plain)
     }
 
-    fn open_blob(&self, sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
-        open_with_key(&self.master_key, sealed)
+    fn open_blob(&self, place: Place<'_>, sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
+        open_with_key(&self.master_key, place, sealed)
+    }
+
+    /// Seals again, bound to its place, each value that a database written
+    /// before values were bound holds in the earlier form, all in one
+    /// transaction; from then on a value in that form is refused. Done
+    /// once: the database's `user_version` says it was.
+    ///
+    /// A value that opens neither way is left as it was, and reading it
+    /// fails as it did before.
+    fn bind_sealed_values(&self) -> Result<(), StoreError> {
+        let bound = |conn: &Connection| -> Result<bool, StoreError> {
+            let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            Ok(version >= VALUES_BOUND)
+        };
+        if bound(&self.conn)? {
+            return Ok(());
+        }
+        // Taken for writing from the start, and asked again once it is: two
+        // windows can open the folder at once, and the second then waits
+        // for the first and finds the work done, where in a transaction
+        // that read first it would be refused its write.
+        let writes = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if bound(&self.conn)? {
+            return Ok(());
+        }
+        let cipher = cipher_for(&self.master_key)?;
+        for column in SEALED_COLUMNS {
+            self.bind_column(&cipher, column)?;
+        }
+        self.conn
+            .execute_batch(&format!("PRAGMA user_version = {VALUES_BOUND}"))?;
+        writes.commit()?;
+        Ok(())
+    }
+
+    /// Binds the values of one column, a batch of rows at a time.
+    fn bind_column(
+        &self,
+        cipher: &Aes256Gcm,
+        column: &'static SealedColumn,
+    ) -> Result<(), StoreError> {
+        const BATCH: i64 = 256;
+        let SealedColumn {
+            table,
+            column: name,
+            key,
+        } = *column;
+        let mut select = self.conn.prepare(&format!(
+            "SELECT rowid, {name}, {} FROM {table}
+             WHERE rowid > ?1 AND {name} IS NOT NULL ORDER BY rowid LIMIT ?2",
+            key.join(", ")
+        ))?;
+        let mut update = self
+            .conn
+            .prepare(&format!("UPDATE {table} SET {name} = ?1 WHERE rowid = ?2"))?;
+        let mut after = i64::MIN;
+        loop {
+            let rows = select
+                .query_map(params![after, BATCH], |r| {
+                    let row: Option<Vec<String>> = (0..key.len())
+                        .map(|i| r.get_ref(2 + i).map(|v| v.as_str().ok().map(str::to_owned)))
+                        .collect::<Result<_, _>>()?;
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?, row))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let Some(&(last, ..)) = rows.last() else {
+                return Ok(());
+            };
+            after = last;
+            for (rowid, sealed, row) in rows {
+                // A row whose key is not text was not written by the store.
+                let Some(row) = row else { continue };
+                let row: Vec<&str> = row.iter().map(String::as_str).collect();
+                let place = column.at(&row);
+                if open_bound(cipher, place, &sealed)
+                    .map(Zeroizing::new)
+                    .is_some()
+                {
+                    continue;
+                }
+                let Some(plain) = open_unbound(cipher, &sealed).map(Zeroizing::new) else {
+                    continue;
+                };
+                update.execute(params![self.seal(place, &plain)?, rowid])?;
+            }
+        }
     }
 
     /// Standalone handle for encrypted media-cache files on disk, usable off
@@ -538,13 +653,13 @@ impl CordnStore {
 
     pub fn set_account(&self, keys: &NostrKeys, created_at: i64) -> Result<(), StoreError> {
         let mut sec = *keys.secret_bytes();
-        let enc = self.seal(&sec)?;
+        let enc = self.seal(ACCOUNT_SECRET.at(&[PRIMARY_ACCOUNT]), &sec)?;
         sec.zeroize();
         let pk = keys.public_key_hex();
         self.conn.execute("DELETE FROM accounts", [])?;
         self.conn.execute(
             "INSERT INTO accounts (id, pubkey, secret_enc, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params!["primary", pk, enc, created_at],
+            params![PRIMARY_ACCOUNT, pk, enc, created_at],
         )?;
         Ok(())
     }
@@ -556,13 +671,13 @@ impl CordnStore {
     ) -> Result<(), StoreError> {
         let mut payload = serde_json::to_vec(&StoredAccountAuth::Nip46(cfg.clone()))
             .map_err(|e| StoreError::Crypto(e.to_string()))?;
-        let enc = self.seal(&payload)?;
+        let enc = self.seal(ACCOUNT_SECRET.at(&[PRIMARY_ACCOUNT]), &payload)?;
         payload.zeroize();
         self.conn.execute("DELETE FROM accounts", [])?;
         self.conn.execute(
             "INSERT INTO accounts (id, pubkey, secret_enc, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![
-                "primary",
+                PRIMARY_ACCOUNT,
                 cfg.user_pubkey.to_ascii_lowercase(),
                 enc,
                 created_at
@@ -572,13 +687,15 @@ impl CordnStore {
     }
 
     pub fn load_account_auth(&self) -> Result<Option<StoredAccountAuth>, StoreError> {
-        let row: Option<Vec<u8>> = self
+        let row: Option<(String, Vec<u8>)> = self
             .conn
-            .query_row("SELECT secret_enc FROM accounts LIMIT 1", [], |r| r.get(0))
+            .query_row("SELECT id, secret_enc FROM accounts LIMIT 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .optional()?;
         match row {
-            Some(enc) => {
-                let mut plain = self.open_blob(&enc)?;
+            Some((id, enc)) => {
+                let mut plain = self.open_blob(ACCOUNT_SECRET.at(&[&id]), &enc)?;
                 if let Ok(sec) = <[u8; 32]>::try_from(plain.as_slice()) {
                     plain.zeroize();
                     return Ok(Some(StoredAccountAuth::Local { secret: sec }));
@@ -830,7 +947,7 @@ impl CordnStore {
     // ---- Groups
 
     pub fn save_group(&self, g: &GroupRecord) -> Result<(), StoreError> {
-        let state_enc = self.seal(&g.state_bytes)?;
+        let state_enc = self.seal(GROUP_STATE.at(&[&g.gid]), &g.state_bytes)?;
         let meta_json = g.metadata.as_ref().map(|m| {
             json!({
                 "name": m.name,
@@ -937,7 +1054,7 @@ impl CordnStore {
                 behind_cursor,
                 branch,
             )) => {
-                let state_bytes = self.open_blob(&state_enc)?.into();
+                let state_bytes = self.open_blob(GROUP_STATE.at(&[&gid]), &state_enc)?.into();
                 Ok(Some(GroupRecord {
                     gid,
                     coordinator_pubkey,
@@ -1076,11 +1193,12 @@ impl CordnStore {
     pub fn insert_messages(&self, msgs: &[MessageRecord]) -> Result<usize, StoreError> {
         let mut inserted = 0;
         for m in msgs {
-            let content_enc = self.seal(m.content.as_bytes())?;
+            let row = [m.gid.as_str(), m.event_id.as_str()];
+            let content_enc = self.seal(MESSAGE_CONTENT.at(&row), m.content.as_bytes())?;
             let tags_json = serde_json::to_vec(&m.tags).unwrap_or_else(|_| b"[]".to_vec());
-            let tags_enc = self.seal(&tags_json)?;
+            let tags_enc = self.seal(MESSAGE_TAGS.at(&row), &tags_json)?;
             let media_key_enc = match &m.media_key {
-                Some(mk) => Some(self.seal(mk)?),
+                Some(mk) => Some(self.seal(MESSAGE_MEDIA_KEY.at(&row), mk)?),
                 None => None,
             };
             let n = self.conn.execute(
@@ -1176,12 +1294,14 @@ impl CordnStore {
                 tags_enc,
                 media_key_enc,
             ) = row?;
-            let content = String::from_utf8(self.open_blob(&content_enc)?)
-                .map_err(|e| StoreError::Crypto(e.to_string()))?;
-            let tags_bytes = self.open_blob(&tags_enc)?;
+            let row = [gid.as_str(), event_id.as_str()];
+            let content =
+                String::from_utf8(self.open_blob(MESSAGE_CONTENT.at(&row), &content_enc)?)
+                    .map_err(|e| StoreError::Crypto(e.to_string()))?;
+            let tags_bytes = self.open_blob(MESSAGE_TAGS.at(&row), &tags_enc)?;
             let tags: Vec<Vec<String>> = serde_json::from_slice(&tags_bytes).unwrap_or_default();
             let media_key = match media_key_enc {
-                Some(enc) => Some(self.open_blob(&enc)?),
+                Some(enc) => Some(self.open_blob(MESSAGE_MEDIA_KEY.at(&row), &enc)?),
                 None => None,
             };
             out.push(MessageRecord {
@@ -1202,11 +1322,12 @@ impl CordnStore {
     }
 
     pub fn record_outbound_echo(&self, echo: &OutboundEchoRecord) -> Result<(), StoreError> {
-        let content_enc = self.seal(echo.content.as_bytes())?;
+        let row = [echo.sealed_b64.as_str()];
+        let content_enc = self.seal(ECHO_CONTENT.at(&row), echo.content.as_bytes())?;
         let tags_json = serde_json::to_vec(&echo.tags).unwrap_or_else(|_| b"[]".to_vec());
-        let tags_enc = self.seal(&tags_json)?;
+        let tags_enc = self.seal(ECHO_TAGS.at(&row), &tags_json)?;
         let media_key_enc = match &echo.media_key {
-            Some(mk) => Some(self.seal(mk)?),
+            Some(mk) => Some(self.seal(ECHO_MEDIA_KEY.at(&row), mk)?),
             None => None,
         };
         self.conn.execute(
@@ -1229,6 +1350,7 @@ impl CordnStore {
 
     /// Writes a commit's record, replacing the one for the same commit.
     pub fn save_pending_commit(&self, commit: &PendingCommitRecord) -> Result<(), StoreError> {
+        let row = [commit.gid.as_str(), commit.sealed_b64.as_str()];
         self.conn.execute(
             "INSERT OR REPLACE INTO pending_commits
              (gid, sealed_b64, pre_epoch, pre_state_enc, post_state_enc, status,
@@ -1238,12 +1360,12 @@ impl CordnStore {
                 commit.gid,
                 commit.sealed_b64,
                 commit.pre_epoch as i64,
-                self.seal(&commit.pre_state)?,
-                self.seal(&commit.post_state)?,
+                self.seal(COMMIT_PRE_STATE.at(&row), &commit.pre_state)?,
+                self.seal(COMMIT_POST_STATE.at(&row), &commit.post_state)?,
                 commit.status,
                 commit.landed_cursor,
                 commit.landed_at,
-                self.seal(&commit.followup)?,
+                self.seal(COMMIT_FOLLOWUP.at(&row), &commit.followup)?,
                 commit.created_at,
             ],
         )?;
@@ -1286,16 +1408,20 @@ impl CordnStore {
                 followup,
                 created_at,
             ) = row?;
+            let row = [gid.as_str(), sealed_b64.as_str()];
+            let pre_state = self.open_blob(COMMIT_PRE_STATE.at(&row), &pre)?;
+            let post_state = self.open_blob(COMMIT_POST_STATE.at(&row), &post)?;
+            let followup = self.open_blob(COMMIT_FOLLOWUP.at(&row), &followup)?;
             commits.push(PendingCommitRecord {
                 gid,
                 sealed_b64,
                 pre_epoch: pre_epoch as u64,
-                pre_state: self.open_blob(&pre)?,
-                post_state: self.open_blob(&post)?,
+                pre_state,
+                post_state,
                 status,
                 landed_cursor,
                 landed_at,
-                followup: self.open_blob(&followup)?,
+                followup,
                 created_at,
             });
         }
@@ -1350,12 +1476,14 @@ impl CordnStore {
             "DELETE FROM outbound_echoes WHERE sealed_b64 = ?1",
             params![sealed_b64],
         )?;
-        let content = String::from_utf8(self.open_blob(&c_enc)?)
+        let row = [sealed_b64.as_str()];
+        let content = String::from_utf8(self.open_blob(ECHO_CONTENT.at(&row), &c_enc)?)
             .map_err(|e| StoreError::Crypto(e.to_string()))?;
         let tags: Vec<Vec<String>> =
-            serde_json::from_slice(&self.open_blob(&t_enc)?).unwrap_or_default();
+            serde_json::from_slice(&self.open_blob(ECHO_TAGS.at(&row), &t_enc)?)
+                .unwrap_or_default();
         let media_key = match mk_enc {
-            Some(enc) => Some(self.open_blob(&enc)?),
+            Some(enc) => Some(self.open_blob(ECHO_MEDIA_KEY.at(&row), &enc)?),
             None => None,
         };
         Ok(Some(OutboundEchoRecord {
@@ -1373,7 +1501,7 @@ impl CordnStore {
     // ---- Key packages, welcomes, join requests, acks
 
     pub fn save_key_package(&self, kp: &KeyPackageRecord) -> Result<(), StoreError> {
-        let priv_enc = self.seal(&kp.priv_bytes)?;
+        let priv_enc = self.seal(KEY_PACKAGE_PRIVATE.at(&[&kp.kp_ref]), &kp.priv_bytes)?;
         self.conn.execute(
             "INSERT OR REPLACE INTO key_packages
              (kp_ref, coordinator_pubkey, kp_bytes, priv_enc, is_last_resort, consumed, created_at)
@@ -1413,7 +1541,7 @@ impl CordnStore {
             .optional()?;
         match row {
             Some((kp_ref, coord, kp_bytes, priv_enc, is_last_resort, consumed, created_at)) => {
-                let priv_bytes = self.open_blob(&priv_enc)?;
+                let priv_bytes = self.open_blob(KEY_PACKAGE_PRIVATE.at(&[&kp_ref]), &priv_enc)?;
                 Ok(Some(KeyPackageRecord {
                     kp_ref,
                     coordinator_pubkey: coord,
@@ -1854,7 +1982,7 @@ impl CordnStore {
     }
 
     fn set_kv(&self, key: &str, val: &[u8]) -> Result<(), StoreError> {
-        let enc = self.seal(val)?;
+        let enc = self.seal(KV_VALUE.at(&[key]), val)?;
         self.conn.execute(
             "INSERT INTO kv (key, val_enc) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET val_enc = excluded.val_enc",
@@ -1871,7 +1999,7 @@ impl CordnStore {
             })
             .optional()?;
         match enc {
-            Some(b) => self.open_blob(&b).map(Some),
+            Some(b) => self.open_blob(KV_VALUE.at(&[key]), &b).map(Some),
             None => Ok(None),
         }
     }
@@ -2385,54 +2513,275 @@ pub struct MediaCache {
 }
 
 impl MediaCache {
-    fn path_for(&self, key_hex: &str) -> PathBuf {
-        let safe = key_hex
+    /// The file's name: the hex digits of `key_hex`, the SHA-256 of what
+    /// the file holds.
+    fn file_name(key_hex: &str) -> String {
+        key_hex
             .chars()
             .filter(|c| c.is_ascii_hexdigit())
-            .collect::<String>();
-        self.root.join("media").join(safe)
+            .collect::<String>()
     }
 
+    fn path_for(&self, name: &str) -> PathBuf {
+        self.root.join("media").join(name)
+    }
+
+    /// Keeps `bytes`, sealed bound to the file's name.
     pub fn save(&self, key_hex: &str, bytes: &[u8]) -> Result<PathBuf, StoreError> {
-        let path = self.path_for(key_hex);
-        let sealed = seal_with_key(&self.master_key, bytes)?;
+        let name = Self::file_name(key_hex);
+        let path = self.path_for(&name);
+        let sealed = seal_with_key(&self.master_key, MEDIA_FILE.at(&[&name]), bytes)?;
         fs::write(&path, sealed)?;
         Ok(path)
     }
 
+    /// What was kept under `key_hex`. A file sealed before files were bound
+    /// to their name is taken only when what it holds has the hash it is
+    /// named for, so a file put in another's place is refused either way.
     pub fn load(&self, key_hex: &str) -> Result<Option<Vec<u8>>, StoreError> {
-        let path = self.path_for(key_hex);
+        let name = Self::file_name(key_hex);
+        let path = self.path_for(&name);
         if !path.is_file() {
             return Ok(None);
         }
         let sealed = fs::read(&path)?;
-        open_with_key(&self.master_key, &sealed).map(Some)
+        let cipher = cipher_for(&self.master_key)?;
+        if let Some(plain) = open_bound(&cipher, MEDIA_FILE.at(&[&name]), &sealed) {
+            return Ok(Some(plain));
+        }
+        open_unbound(&cipher, &sealed)
+            .filter(|plain| hex::encode(Sha256::digest(plain)).eq_ignore_ascii_case(&name))
+            .map(Some)
+            .ok_or_else(not_opened)
     }
 }
 
-fn seal_with_key(master_key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, StoreError> {
-    let cipher =
-        Aes256Gcm::new_from_slice(master_key).map_err(|e| StoreError::Crypto(e.to_string()))?;
-    let mut nonce_bytes = [0u8; 12];
+// ---- Sealing
+//
+// A value is sealed with AES-256-GCM under the master key, with where it is
+// kept (its table, its column and its row's key) as associated data, so that
+// it opens there and nowhere else: one group's state copied into another
+// group's row, or a message's text into another message, does not open. On
+// disk that is `BOUND`, the 12-byte nonce, then the ciphertext and its tag.
+//
+// Before that a value was the nonce and the ciphertext alone, sealed with no
+// associated data. The first start that finds such a database seals each of
+// its values again in place (`CordnStore::bind_sealed_values`); the checks of
+// the saved account before the store opens read either form.
+
+/// The first byte of a value sealed bound to its place.
+const BOUND: u8 = 1;
+const NONCE_LEN: usize = 12;
+
+/// The `PRAGMA user_version` from which every value in the database is
+/// sealed bound to its place, and one sealed before is refused.
+const VALUES_BOUND: i64 = 1;
+
+/// A column of sealed values, and the columns that name a row of its table.
+struct SealedColumn {
+    table: &'static str,
+    column: &'static str,
+    key: &'static [&'static str],
+}
+
+impl SealedColumn {
+    /// The place of the value in the row whose key is `row`, given in the
+    /// order of `self.key`.
+    fn at<'a>(&'static self, row: &'a [&'a str]) -> Place<'a> {
+        debug_assert_eq!(row.len(), self.key.len(), "{}.{}", self.table, self.column);
+        Place { column: self, row }
+    }
+}
+
+static ACCOUNT_SECRET: SealedColumn = SealedColumn {
+    table: "accounts",
+    column: "secret_enc",
+    key: &["id"],
+};
+static GROUP_STATE: SealedColumn = SealedColumn {
+    table: "groups",
+    column: "state_enc",
+    key: &["gid"],
+};
+static MESSAGE_CONTENT: SealedColumn = SealedColumn {
+    table: "messages",
+    column: "content_enc",
+    key: &["gid", "event_id"],
+};
+static MESSAGE_TAGS: SealedColumn = SealedColumn {
+    table: "messages",
+    column: "tags_enc",
+    key: &["gid", "event_id"],
+};
+static MESSAGE_MEDIA_KEY: SealedColumn = SealedColumn {
+    table: "messages",
+    column: "media_key_enc",
+    key: &["gid", "event_id"],
+};
+static ECHO_CONTENT: SealedColumn = SealedColumn {
+    table: "outbound_echoes",
+    column: "content_enc",
+    key: &["sealed_b64"],
+};
+static ECHO_TAGS: SealedColumn = SealedColumn {
+    table: "outbound_echoes",
+    column: "tags_enc",
+    key: &["sealed_b64"],
+};
+static ECHO_MEDIA_KEY: SealedColumn = SealedColumn {
+    table: "outbound_echoes",
+    column: "media_key_enc",
+    key: &["sealed_b64"],
+};
+static COMMIT_PRE_STATE: SealedColumn = SealedColumn {
+    table: "pending_commits",
+    column: "pre_state_enc",
+    key: &["gid", "sealed_b64"],
+};
+static COMMIT_POST_STATE: SealedColumn = SealedColumn {
+    table: "pending_commits",
+    column: "post_state_enc",
+    key: &["gid", "sealed_b64"],
+};
+static COMMIT_FOLLOWUP: SealedColumn = SealedColumn {
+    table: "pending_commits",
+    column: "followup_enc",
+    key: &["gid", "sealed_b64"],
+};
+static KEY_PACKAGE_PRIVATE: SealedColumn = SealedColumn {
+    table: "key_packages",
+    column: "priv_enc",
+    key: &["kp_ref"],
+};
+static KV_VALUE: SealedColumn = SealedColumn {
+    table: "kv",
+    column: "val_enc",
+    key: &["key"],
+};
+/// A file of the media cache, named for the hash of what it holds. Not a
+/// table: the name stands for the place all the same.
+static MEDIA_FILE: SealedColumn = SealedColumn {
+    table: "media",
+    column: "file",
+    key: &["name"],
+};
+
+/// Every column of the database that holds sealed values.
+static SEALED_COLUMNS: [&SealedColumn; 13] = [
+    &ACCOUNT_SECRET,
+    &GROUP_STATE,
+    &MESSAGE_CONTENT,
+    &MESSAGE_TAGS,
+    &MESSAGE_MEDIA_KEY,
+    &ECHO_CONTENT,
+    &ECHO_TAGS,
+    &ECHO_MEDIA_KEY,
+    &COMMIT_PRE_STATE,
+    &COMMIT_POST_STATE,
+    &COMMIT_FOLLOWUP,
+    &KEY_PACKAGE_PRIVATE,
+    &KV_VALUE,
+];
+
+/// Where a sealed value is kept.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    column: &'static SealedColumn,
+    row: &'a [&'a str],
+}
+
+impl Place<'_> {
+    /// The table, the column and each part of the row's key, each after its
+    /// length, so that no two places give the same bytes.
+    fn associated_data(&self) -> Vec<u8> {
+        let mut out = b"hushroom store 1".to_vec();
+        let parts = [self.column.table, self.column.column]
+            .into_iter()
+            .chain(self.row.iter().copied());
+        for part in parts {
+            out.extend_from_slice(&(part.len() as u64).to_be_bytes());
+            out.extend_from_slice(part.as_bytes());
+        }
+        out
+    }
+}
+
+fn cipher_for(master_key: &[u8; 32]) -> Result<Aes256Gcm, StoreError> {
+    Aes256Gcm::new_from_slice(master_key).map_err(|e| StoreError::Crypto(e.to_string()))
+}
+
+fn seal_with_key(
+    master_key: &[u8; 32],
+    place: Place<'_>,
+    plain: &[u8],
+) -> Result<Vec<u8>, StoreError> {
+    let mut nonce_bytes = [0u8; NONCE_LEN];
     rand::rng().fill_bytes(&mut nonce_bytes);
-    let ct = cipher
-        .encrypt(Nonce::from_slice(&nonce_bytes), plain)
+    let aad = place.associated_data();
+    let ct = cipher_for(master_key)?
+        .encrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload {
+                msg: plain,
+                aad: &aad,
+            },
+        )
         .map_err(|e| StoreError::Crypto(e.to_string()))?;
-    let mut out = Vec::with_capacity(12 + ct.len());
+    let mut out = Vec::with_capacity(1 + NONCE_LEN + ct.len());
+    out.push(BOUND);
     out.extend_from_slice(&nonce_bytes);
     out.extend_from_slice(&ct);
     Ok(out)
 }
 
-fn open_with_key(master_key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>, StoreError> {
-    if sealed.len() < 12 {
-        return Err(StoreError::Crypto("ciphertext truncated".into()));
+/// The value sealed bound to `place`; `None` for anything else, a value
+/// sealed for another place or before values were bound included.
+fn open_bound(cipher: &Aes256Gcm, place: Place<'_>, sealed: &[u8]) -> Option<Vec<u8>> {
+    let rest = sealed.strip_prefix(&[BOUND])?;
+    if rest.len() < NONCE_LEN {
+        return None;
     }
-    let cipher =
-        Aes256Gcm::new_from_slice(master_key).map_err(|e| StoreError::Crypto(e.to_string()))?;
+    let (nonce, ct) = rest.split_at(NONCE_LEN);
+    let aad = place.associated_data();
     cipher
-        .decrypt(Nonce::from_slice(&sealed[..12]), &sealed[12..])
-        .map_err(|_| StoreError::Crypto("decryption failed".into()))
+        .decrypt(Nonce::from_slice(nonce), Payload { msg: ct, aad: &aad })
+        .ok()
+}
+
+/// A value sealed before values were bound to their place.
+fn open_unbound(cipher: &Aes256Gcm, sealed: &[u8]) -> Option<Vec<u8>> {
+    if sealed.len() < NONCE_LEN {
+        return None;
+    }
+    let (nonce, ct) = sealed.split_at(NONCE_LEN);
+    cipher.decrypt(Nonce::from_slice(nonce), ct).ok()
+}
+
+fn not_opened() -> StoreError {
+    StoreError::Crypto("decryption failed".into())
+}
+
+/// Opens a value of a store whose values are all bound to their place.
+fn open_with_key(
+    master_key: &[u8; 32],
+    place: Place<'_>,
+    sealed: &[u8],
+) -> Result<Vec<u8>, StoreError> {
+    open_bound(&cipher_for(master_key)?, place, sealed).ok_or_else(not_opened)
+}
+
+/// Opens a value bound to `place`, or one sealed before values were bound:
+/// only for the checks made of a database before the store binds its
+/// values, which are not where what it holds is read.
+fn open_bound_or_earlier(
+    master_key: &[u8; 32],
+    place: Place<'_>,
+    sealed: &[u8],
+) -> Result<Vec<u8>, StoreError> {
+    let cipher = cipher_for(master_key)?;
+    open_bound(&cipher, place, sealed)
+        .or_else(|| open_unbound(&cipher, sealed))
+        .ok_or_else(not_opened)
 }
 
 pub fn normalize_http_urls(urls: &[String]) -> Vec<String> {
@@ -2843,5 +3192,419 @@ mod tests {
             assert_eq!(store.pending_join_requests().unwrap().len(), 1);
         }
         assert!(can_restore(dir.path()));
+    }
+
+    // ---- Values bound to their place
+
+    fn group(gid: &str, state: &[u8]) -> GroupRecord {
+        GroupRecord {
+            gid: gid.into(),
+            coordinator_pubkey: "c0".repeat(32),
+            epoch: 1,
+            last_cursor: 0,
+            fetch_cursor: 0,
+            join_epoch: 1,
+            status: "active".into(),
+            metadata: None,
+            state_bytes: state.to_vec().into(),
+            created_at: 1,
+            unread_count: 0,
+            mention_count: 0,
+            last_read_cursor: 0,
+            member_count: 1,
+            other_member: None,
+            behind_cursor: None,
+            branch: None,
+        }
+    }
+
+    fn message(gid: &str, event_id: &str, content: &str) -> MessageRecord {
+        MessageRecord {
+            gid: gid.into(),
+            cursor: 1,
+            event_id: event_id.into(),
+            sender: "ab".repeat(32),
+            kind: 9,
+            created_at: 1,
+            at_ms: 1000,
+            direction: "in".into(),
+            content: content.into(),
+            tags: vec![vec!["t".into(), event_id.into()]],
+            media_key: Some(vec![7; 32]),
+        }
+    }
+
+    fn echo(sealed_b64: &str, content: &str) -> OutboundEchoRecord {
+        OutboundEchoRecord {
+            sealed_b64: sealed_b64.into(),
+            gid: "g".into(),
+            event_id: format!("event of {sealed_b64}"),
+            kind: 9,
+            created_at: 1,
+            content: content.into(),
+            tags: Vec::new(),
+            media_key: None,
+        }
+    }
+
+    fn commit(sealed_b64: &str) -> PendingCommitRecord {
+        PendingCommitRecord {
+            gid: "g".into(),
+            sealed_b64: sealed_b64.into(),
+            pre_epoch: 1,
+            pre_state: b"before".to_vec(),
+            post_state: b"after".to_vec(),
+            status: commit_status::PENDING.into(),
+            landed_cursor: None,
+            landed_at: None,
+            followup: b"owed".to_vec(),
+            created_at: 1,
+        }
+    }
+
+    fn key_package(kp_ref: &str, private: u8) -> KeyPackageRecord {
+        KeyPackageRecord {
+            kp_ref: kp_ref.into(),
+            coordinator_pubkey: "c0".repeat(32),
+            kp_bytes: kp_ref.as_bytes().to_vec(),
+            priv_bytes: vec![private; 32],
+            is_last_resort: false,
+            consumed: false,
+            created_at: 1,
+        }
+    }
+
+    /// Copies the sealed value `from` names over the one `to` names, as
+    /// someone who can write the database file could. Each is
+    /// `(table, column, where)`.
+    fn copy_value(store: &CordnStore, from: (&str, &str, &str), to: (&str, &str, &str)) {
+        let value: Vec<u8> = store
+            .conn
+            .query_row(
+                &format!("SELECT {} FROM {} WHERE {}", from.1, from.0, from.2),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let changed = store
+            .conn
+            .execute(
+                &format!("UPDATE {} SET {} = ?1 WHERE {}", to.0, to.1, to.2),
+                params![value],
+            )
+            .unwrap();
+        assert_eq!(changed, 1, "{to:?} names one row");
+    }
+
+    fn value_of(store: &CordnStore, table: &str, column: &str, row: &str) -> Vec<u8> {
+        store
+            .conn
+            .query_row(
+                &format!("SELECT {column} FROM {table} WHERE {row}"),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    fn seal_the_earlier_way(master_key: &[u8; 32], plain: &[u8]) -> Vec<u8> {
+        let mut nonce = [0u8; NONCE_LEN];
+        rand::rng().fill_bytes(&mut nonce);
+        let mut sealed = nonce.to_vec();
+        sealed.extend(
+            cipher_for(master_key)
+                .unwrap()
+                .encrypt(Nonce::from_slice(&nonce), plain)
+                .unwrap(),
+        );
+        sealed
+    }
+
+    #[test]
+    fn a_value_moved_to_another_row_does_not_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        store.set_account(&NostrKeys::generate(), 1).unwrap();
+        store.save_group(&group("a", b"state of a")).unwrap();
+        store.save_group(&group("b", b"state of b")).unwrap();
+        store
+            .insert_messages(&[message("a", "e1", "one"), message("a", "e2", "two")])
+            .unwrap();
+        store.record_outbound_echo(&echo("s1", "one")).unwrap();
+        store.record_outbound_echo(&echo("s2", "two")).unwrap();
+        store.save_pending_commit(&commit("c1")).unwrap();
+        store.save_pending_commit(&commit("c2")).unwrap();
+        store.save_key_package(&key_package("kp-1", 1)).unwrap();
+        store.save_key_package(&key_package("kp-2", 2)).unwrap();
+        store
+            .set_blossom_servers(&["https://blossom.example.com".into()])
+            .unwrap();
+        store
+            .set_call_servers(&["https://calls.example.com".into()])
+            .unwrap();
+
+        // One group's state in the other's row.
+        copy_value(
+            &store,
+            ("groups", "state_enc", "gid = 'a'"),
+            ("groups", "state_enc", "gid = 'b'"),
+        );
+        assert!(store.load_group("b").is_err());
+        assert_eq!(
+            &**store.load_group("a").unwrap().unwrap().state_bytes,
+            b"state of a"
+        );
+
+        // One message's text, tags or media key in another message.
+        for column in ["content_enc", "tags_enc", "media_key_enc"] {
+            let held = value_of(&store, "messages", column, "event_id = 'e2'");
+            copy_value(
+                &store,
+                ("messages", column, "event_id = 'e1'"),
+                ("messages", column, "event_id = 'e2'"),
+            );
+            assert!(store.messages("a").is_err(), "messages.{column}");
+            store
+                .conn
+                .execute(
+                    &format!("UPDATE messages SET {column} = ?1 WHERE event_id = 'e2'"),
+                    params![held],
+                )
+                .unwrap();
+            assert_eq!(store.messages("a").unwrap().len(), 2);
+        }
+        // A message whose row was given another key no longer opens either.
+        store
+            .conn
+            .execute("UPDATE messages SET gid = 'b' WHERE event_id = 'e1'", [])
+            .unwrap();
+        assert!(store.messages("b").is_err());
+
+        copy_value(
+            &store,
+            ("outbound_echoes", "content_enc", "sealed_b64 = 's1'"),
+            ("outbound_echoes", "content_enc", "sealed_b64 = 's2'"),
+        );
+        assert!(store.take_outbound_echo("s2").is_err());
+        assert_eq!(
+            store.take_outbound_echo("s1").unwrap().unwrap().content,
+            "one"
+        );
+
+        for column in ["pre_state_enc", "post_state_enc", "followup_enc"] {
+            copy_value(
+                &store,
+                ("pending_commits", column, "sealed_b64 = 'c1'"),
+                ("pending_commits", column, "sealed_b64 = 'c2'"),
+            );
+            assert!(
+                store.pending_commits("g").is_err(),
+                "pending_commits.{column}"
+            );
+            store.delete_pending_commit("g", "c2").unwrap();
+            store.save_pending_commit(&commit("c2")).unwrap();
+        }
+
+        copy_value(
+            &store,
+            ("key_packages", "priv_enc", "kp_ref = 'kp-1'"),
+            ("key_packages", "priv_enc", "kp_ref = 'kp-2'"),
+        );
+        assert!(store.load_key_package("kp-2").is_err());
+        assert_eq!(
+            store.load_key_package("kp-1").unwrap().unwrap().priv_bytes,
+            vec![1; 32]
+        );
+
+        copy_value(
+            &store,
+            ("kv", "val_enc", "key = 'blossom_servers'"),
+            ("kv", "val_enc", "key = 'call_servers'"),
+        );
+        assert!(store.call_servers().is_err());
+        assert_eq!(
+            store.blossom_servers().unwrap(),
+            ["https://blossom.example.com"]
+        );
+
+        // The account's secret under another row key.
+        store
+            .conn
+            .execute("UPDATE accounts SET id = 'other'", [])
+            .unwrap();
+        assert!(store.load_account().is_err());
+        drop(store);
+        assert!(!can_restore(dir.path()));
+    }
+
+    #[test]
+    fn a_value_moved_to_another_column_or_table_does_not_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        store.insert_messages(&[message("a", "e1", "one")]).unwrap();
+        copy_value(
+            &store,
+            ("messages", "tags_enc", "event_id = 'e1'"),
+            ("messages", "content_enc", "event_id = 'e1'"),
+        );
+        assert!(store.messages("a").is_err());
+
+        // The state before a commit and the one after, swapped.
+        store.save_pending_commit(&commit("c1")).unwrap();
+        let pre = value_of(
+            &store,
+            "pending_commits",
+            "pre_state_enc",
+            "sealed_b64 = 'c1'",
+        );
+        copy_value(
+            &store,
+            ("pending_commits", "post_state_enc", "sealed_b64 = 'c1'"),
+            ("pending_commits", "pre_state_enc", "sealed_b64 = 'c1'"),
+        );
+        store
+            .conn
+            .execute(
+                "UPDATE pending_commits SET post_state_enc = ?1 WHERE sealed_b64 = 'c1'",
+                params![pre],
+            )
+            .unwrap();
+        assert!(store.pending_commits("g").is_err());
+
+        // A group's state in a setting whose key is the same text.
+        store.save_group(&group("a", b"state of a")).unwrap();
+        store.set_kv("a", b"a setting").unwrap();
+        copy_value(
+            &store,
+            ("groups", "state_enc", "gid = 'a'"),
+            ("kv", "val_enc", "key = 'a'"),
+        );
+        assert!(store.get_kv("a").is_err());
+    }
+
+    #[test]
+    fn a_media_file_put_in_another_ones_place_does_not_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = CordnStore::open(dir.path()).unwrap().media_cache();
+        let (one, two) = (b"one picture".to_vec(), b"another picture".to_vec());
+        let (one_hash, two_hash) = (
+            hex::encode(Sha256::digest(&one)),
+            hex::encode(Sha256::digest(&two)),
+        );
+        let one_path = cache.save(&one_hash, &one).unwrap();
+        let two_path = cache.save(&two_hash, &two).unwrap();
+        assert_eq!(cache.load(&two_hash).unwrap().unwrap(), two);
+        fs::copy(&one_path, &two_path).unwrap();
+        assert!(cache.load(&two_hash).is_err());
+        assert_eq!(cache.load(&one_hash).unwrap().unwrap(), one);
+
+        // A file written before files were bound to their name opens where
+        // what it holds has the hash it is named for, and nowhere else.
+        fs::write(&one_path, seal_the_earlier_way(&cache.master_key, &one)).unwrap();
+        assert_eq!(cache.load(&one_hash).unwrap().unwrap(), one);
+        fs::copy(&one_path, &two_path).unwrap();
+        assert!(cache.load(&two_hash).is_err());
+    }
+
+    #[test]
+    fn a_value_sealed_the_earlier_way_is_refused_once_values_are_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let version: i64 = store
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, VALUES_BOUND, "a new store starts bound");
+        store.save_group(&group("a", b"state of a")).unwrap();
+        // As someone could put back a value from a copy made before.
+        let earlier = seal_the_earlier_way(&store.master_key, b"state of a");
+        store
+            .conn
+            .execute(
+                "UPDATE groups SET state_enc = ?1 WHERE gid = 'a'",
+                params![earlier],
+            )
+            .unwrap();
+        assert!(store.load_group("a").is_err());
+        drop(store);
+        // Opening it again does not take it up.
+        let store = CordnStore::open(dir.path()).unwrap();
+        assert!(store.load_group("a").is_err());
+    }
+
+    #[test]
+    fn values_of_an_earlier_database_are_bound_in_place_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = NostrKeys::generate();
+        let store = CordnStore::open(dir.path()).unwrap();
+        store.set_account(&keys, 1).unwrap();
+        store.save_group(&group("a", b"state of a")).unwrap();
+        store
+            .insert_messages(&[message("a", "e1", "one"), message("a", "e2", "two")])
+            .unwrap();
+        // Written the earlier way, and one value that opens neither way.
+        let master_key = *store.master_key;
+        for (table, column, row, plain) in [
+            (
+                "accounts",
+                "secret_enc",
+                "id = 'primary'",
+                keys.secret_bytes().to_vec(),
+            ),
+            ("groups", "state_enc", "gid = 'a'", b"state of a".to_vec()),
+            (
+                "messages",
+                "content_enc",
+                "event_id = 'e1'",
+                b"one".to_vec(),
+            ),
+        ] {
+            store
+                .conn
+                .execute(
+                    &format!("UPDATE {table} SET {column} = ?1 WHERE {row}"),
+                    params![seal_the_earlier_way(&master_key, &plain)],
+                )
+                .unwrap();
+        }
+        let damaged = vec![0xEE; 40];
+        store
+            .conn
+            .execute(
+                "UPDATE messages SET content_enc = ?1 WHERE event_id = 'e2'",
+                params![damaged],
+            )
+            .unwrap();
+        store.conn.execute_batch("PRAGMA user_version = 0").unwrap();
+        drop(store);
+        // The checks made before the store opens read the earlier form.
+        assert!(can_restore(dir.path()));
+        assert!(locked_reason(dir.path()).is_none());
+
+        let store = CordnStore::open(dir.path()).unwrap();
+        assert_eq!(
+            store.load_account().unwrap().unwrap().public_key_hex(),
+            keys.public_key_hex()
+        );
+        assert_eq!(
+            &**store.load_group("a").unwrap().unwrap().state_bytes,
+            b"state of a"
+        );
+        let bound = value_of(&store, "messages", "content_enc", "event_id = 'e1'");
+        assert_eq!(bound[0], BOUND);
+        assert_eq!(
+            value_of(&store, "messages", "content_enc", "event_id = 'e2'"),
+            damaged,
+            "a value that opens neither way is left as it was"
+        );
+        assert!(store.messages("a").is_err());
+        drop(store);
+
+        // A second start seals nothing again.
+        let store = CordnStore::open(dir.path()).unwrap();
+        assert_eq!(
+            value_of(&store, "messages", "content_enc", "event_id = 'e1'"),
+            bound
+        );
     }
 }
