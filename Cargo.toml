@@ -130,9 +130,13 @@ required-features = ["desktop"]
 hushroom-core = { path = "crates/hushroom-core", default-features = false, features = ["test-fixtures"] }
 tempfile.workspace = true
 
-# testing/record_host.rs: Weston's capture protocol, and signals and poll.
+# testing/record_host.rs: Weston's capture protocol (the code
+# wayland-scanner generates names wayland_backend), its shared-memory
+# buffers, and signals and poll.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc = "0.2.189"
+memmap2 = "0.9.11"
+wayland-backend = "0.3.17"
 wayland-client = "0.31.15"
 wayland-scanner = "0.31.11"
 
