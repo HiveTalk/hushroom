@@ -1729,6 +1729,66 @@ fn bob_live_in_lounge() -> Application {
 }
 
 #[test]
+fn the_rooms_someone_is_in_are_found_by_their_key_in_either_case() {
+    let groups = vec![
+        ("a".to_owned(), vec!["ABCD", "ef01"]),
+        ("b".to_owned(), vec!["ef01"]),
+        ("c".to_owned(), vec![]),
+        ("d".to_owned(), vec!["abcd"]),
+    ];
+    assert_eq!(chat::rooms_with_member("abcd", groups.clone()), ["a", "d"]);
+    assert_eq!(chat::rooms_with_member("EF01", groups.clone()), ["a", "b"]);
+    assert!(chat::rooms_with_member("9999", groups).is_empty());
+}
+
+#[test]
+fn a_sample_card_shows_a_banner_an_about_and_the_groups_in_common() {
+    let mut app = Application::default();
+    app.dispatch(Action::Preview);
+    let effects = app.dispatch(Action::ShowProfile {
+        user: "@sam:preview.local".into(),
+        large: false,
+    });
+    // The preview asks no backend who Sam is.
+    assert!(!effects.iter().any(|effect| matches!(effect, Effect::Backend(Command::Cordn(_)))));
+    let view = app.state.profile.as_ref().expect("a card");
+    assert!(view.profile.bio.contains("co-op"));
+    assert_eq!(view.profile.nip05.as_deref(), Some("sam@preview.local"));
+    let banner = view.profile.banner.as_deref().expect("a banner");
+    assert!(app.state.pictures.contains_key(banner));
+    let groups = view.groups.as_ref().expect("groups worked out");
+    let rooms: Vec<_> = groups.iter().map(|g| g.room.as_str()).collect();
+    // Every group Sam is in, in the room list's order; not the DMs with
+    // them, "sam" and "party".
+    assert_eq!(
+        rooms,
+        [
+            "general",
+            "games",
+            "weekend",
+            "announcements",
+            "looking-for-group",
+            "lounge",
+            "party-voice"
+        ]
+    );
+    assert_eq!(groups[0].name, "general");
+    assert_eq!(groups[0].description, "Everything that isn't games.");
+    assert!(groups[5].voice);
+
+    // Morgan is only in the rooms everyone is in, and has no profile.
+    app.dispatch(Action::ShowProfile {
+        user: "@morgan:preview.local".into(),
+        large: true,
+    });
+    let view = app.state.profile.as_ref().expect("a card");
+    assert!(view.profile.bio.is_empty());
+    assert_eq!(view.profile.banner, None);
+    let rooms: Vec<_> = view.groups.iter().flatten().map(|g| g.room.as_str()).collect();
+    assert_eq!(rooms, ["general", "games", "weekend", "lounge", "party-voice"]);
+}
+
+#[test]
 fn someone_in_a_voice_channel_has_a_card_without_being_listed() {
     let mut app = bob_live_in_lounge();
     app.dispatch(Action::SelectRoom("lounge".into()));

@@ -682,6 +682,9 @@ pub struct Profile {
     pub pronouns: String,
     /// Their "About me", as Markdown.
     pub bio: String,
+    /// The address their Nostr profile says they are (NIP-05), such as
+    /// `alice@example.com`.
+    pub nip05: Option<String>,
     pub presence: Option<Presence>,
     pub activity: Option<String>,
     pub activities: Activities,
@@ -724,6 +727,23 @@ pub struct Profile {
     pub recent_asked: bool,
     /// Discord's answer to it came, even an empty or failed one.
     pub recent_came: bool,
+}
+
+/// The rooms of `groups`, each a room id and its members' keys, that have
+/// `person` among their members. Keys match in either case.
+pub fn rooms_with_member<M: AsRef<str>>(
+    person: &str,
+    groups: impl IntoIterator<Item = (String, Vec<M>)>,
+) -> Vec<String> {
+    groups
+        .into_iter()
+        .filter(|(_, members)| {
+            members
+                .iter()
+                .any(|m| m.as_ref().eq_ignore_ascii_case(person))
+        })
+        .map(|(room, _)| room)
+        .collect()
 }
 
 /// One picture of a profile frame; see `hushroom_discord::profile::FrameLayer`.
@@ -1730,7 +1750,7 @@ pub enum Direction {
 #[cfg(feature = "cordn")]
 pub use crate::cordn_chat::{
     InviteLinkStyle, new_nostr_connect, restyle_coordinator_link, restyle_group_link, wait_nostr_connect, CordnCommand,
-    CordnCoordinator, CordnJoinRequest, CordnRoomDetails, CordnSnapshot, CordnStart,
+    CordnCoordinator, CordnJoinRequest, CordnProfileCard, CordnRoomDetails, CordnSnapshot, CordnStart,
     CordnWelcome, RelayHealth, RelayState, CoordinatorKeyPackages, KeyPackageView, EventDraft, event_draft, event_draft_changing,
 };
 
@@ -2333,6 +2353,13 @@ pub enum Event {
     Error(String),
     #[cfg(feature = "cordn")]
     Cordn(CordnSnapshot),
+    /// The groups [`CordnCommand::LookUpPerson`] found `person` in, by room
+    /// id.
+    #[cfg(feature = "cordn")]
+    CommonGroups {
+        person: String,
+        rooms: Vec<String>,
+    },
     /// The account's secret key, for the person who asked to see it, sent
     /// this once; or `None` to stop showing it, which is also the answer
     /// when a remote signer holds the key.

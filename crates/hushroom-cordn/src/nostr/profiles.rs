@@ -397,3 +397,36 @@ pub async fn search_profiles_nip50(
         .map(|(pk, ev)| parse_profile(&pk, &ev.content, now, Some(ev.created_at)))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kind_0_profile_gives_its_banner_about_and_nip05() {
+        let content = r#"{"name":"liminal","about":"  Builds things.\n","nip05":"liminal@nostr4.social","banner":"https://example.com/banner.png","picture":""}"#;
+        let details = parse_profile("ABCD", content, 1, Some(2)).details();
+        assert_eq!(details.name.as_deref(), Some("liminal"));
+        assert_eq!(details.about.as_deref(), Some("Builds things."));
+        assert_eq!(details.nip05.as_deref(), Some("liminal@nostr4.social"));
+        assert_eq!(
+            details.banner.as_deref(),
+            Some("https://example.com/banner.png")
+        );
+        // An empty field is no field.
+        assert_eq!(details.picture, None);
+    }
+
+    #[test]
+    fn a_profile_without_them_has_none() {
+        let details = parse_profile("ab", r#"{"name":"x","banner":"  "}"#, 1, None).details();
+        assert_eq!(
+            (details.about, details.nip05, details.banner),
+            (None, None, None)
+        );
+        assert_eq!(
+            parse_profile("ab", "not json", 1, None).details(),
+            ProfileDetails::default()
+        );
+    }
+}

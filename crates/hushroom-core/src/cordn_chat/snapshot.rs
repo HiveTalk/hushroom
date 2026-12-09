@@ -52,6 +52,13 @@ impl Cordn {
                 }
             })
             .collect();
+        let profile_cards = profiles
+            .values()
+            .filter_map(|p| {
+                let card = CordnProfileCard::of(&p.details)?;
+                Some((p.pubkey.to_ascii_lowercase(), card))
+            })
+            .collect();
         contacts.sort_by(|a, b| {
             a.name
                 .to_lowercase()
@@ -165,6 +172,7 @@ impl Cordn {
             room_descriptions,
             room_details,
             contacts,
+            profile_cards,
             welcomes,
             join_requests,
             answered_join_requests: self

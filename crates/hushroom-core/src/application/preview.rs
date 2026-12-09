@@ -73,6 +73,10 @@ impl Application {
         .map(Arc::new)
         .collect();
         self.state.list_changes = self.state.list_changes.wrapping_add(1);
+        // Sam's banner, drawn here: the preview fetches nothing.
+        self.state
+            .pictures
+            .insert(PREVIEW_BANNER.into(), Arc::new(preview_banner()));
         for (room, lines) in [
             (
                 "announcements",
@@ -276,6 +280,58 @@ pub(super) fn preview_members(room: &str) -> Vec<ChatMember> {
         .collect();
     chat::sort_members(&mut members);
     members
+}
+
+/// The address Sam's sample banner is kept under.
+pub(super) const PREVIEW_BANNER: &str = "preview:banner/sam";
+
+/// What a sample person's profile says about them: their about, NIP-05
+/// address and banner.
+pub(super) fn preview_card(
+    id: &str,
+) -> Option<(&'static str, Option<&'static str>, Option<&'static str>)> {
+    match id {
+        "@sam:preview.local" => Some((
+            "Plays co-op most evenings and hosts the Friday games. Ask about the board game shelf.",
+            Some("sam@preview.local"),
+            Some(PREVIEW_BANNER),
+        )),
+        "@riley:preview.local" => Some(("", Some("riley@preview.local"), None)),
+        _ => None,
+    }
+}
+
+/// What a sample group says it is for.
+pub(super) fn preview_description(room: &str) -> &'static str {
+    match room {
+        "general" => "Everything that isn't games.",
+        "games" => "What we're playing, and what's next.",
+        "weekend" => "Plans for Saturday and Sunday.",
+        "announcements" => "News from the crew. Admins post here.",
+        "looking-for-group" => "Find people for a game tonight.",
+        _ => "",
+    }
+}
+
+/// A wide banner fading across the preview's colors, made of pixels: the
+/// preview has no network to fetch a picture from.
+fn preview_banner() -> Picture {
+    let (width, height) = (480u32, 120u32);
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let t = x as f32 / (width - 1) as f32;
+            let glow = 1.0 - (y as f32 / height as f32 - 0.5).abs();
+            let mix = |a: f32, b: f32| ((a + (b - a) * t) * (0.7 + 0.3 * glow)) as u8;
+            rgba.extend_from_slice(&[mix(40.0, 120.0), mix(60.0, 200.0), mix(140.0, 190.0), 255]);
+        }
+    }
+    Picture {
+        width,
+        height,
+        rgba: chat::Pixels::new(width, height, rgba),
+        animation: None,
+    }
 }
 
 /// Preview messages support every local action; sent ones are also editable.

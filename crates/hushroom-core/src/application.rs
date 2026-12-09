@@ -8,7 +8,7 @@ use std::{
 use crate::{
     chat::{
         self, ChatMember, ChatMessage, ChatRoom, ChatServer, Command, Event, ForwardFailure,
-        Picture, Profile, ProfileRole, Reaction, Reacts, Reply, Role,
+        Picture, Profile, ProfileRole, Reaction, Reacts, Reply, Role, rooms_with_member,
     },
     mention::{self, Candidate, Target},
     network::Network,
@@ -47,7 +47,7 @@ pub use stickers::{FREQUENT_STICKERS, ServerStickers, StickerPicker, StickerPict
 
 use calls::call_sounds;
 use compose::has_markdown;
-use preview::{preview_members, sample_actions};
+use preview::{preview_card, preview_description, preview_members, sample_actions};
 
 /// How many people the composer suggests for an `@` word.
 const MENTION_SUGGESTIONS: usize = 8;
@@ -195,6 +195,23 @@ pub struct Viewer {
 pub struct ProfileView {
     pub profile: Profile,
     pub large: bool,
+    /// The groups this account shares with them, in the room list's order;
+    /// `None` until it's known.
+    pub groups: Option<Vec<CommonGroup>>,
+}
+
+/// A group a profile's person is in with this account.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommonGroup {
+    /// As in [`ChatRoom::id`].
+    pub room: String,
+    pub name: String,
+    pub description: String,
+    /// The address of its picture, and the emoji or letter that stands for
+    /// it without one.
+    pub picture: Option<String>,
+    pub mark: Option<String>,
+    pub voice: bool,
 }
 
 /// Somewhere the main area shows, which the title bar's back and forward
@@ -1546,6 +1563,7 @@ fn pictures_on_screen<'a>(
                                 .flat_map(|server| [&server.icon, &server.banner]),
                         )
                         .chain(profile.friends.iter().map(|friend| &friend.avatar))
+                        .chain(view.groups.iter().flatten().map(|group| &group.picture))
                         .filter_map(Option::as_deref)
                         .chain(cosmetics.decoration(profile.decoration.as_deref()))
                         .chain(tag_badge(cosmetics, &profile.tag))
@@ -2366,8 +2384,11 @@ impl Application {
                     )));
                 }
                 self.state.cordn = Some(Arc::new(snapshot));
+                self.refresh_profile_card();
                 return effects;
             }
+            #[cfg(feature = "cordn")]
+            Event::CommonGroups { person, rooms } => self.common_groups_found(&person, &rooms),
             #[cfg(feature = "cordn")]
             Event::SecretKey(key) => self.state.revealed_secret_key = key,
             #[cfg(feature = "cordn")]
