@@ -1505,7 +1505,8 @@ pub fn render_dialogs(
 
         nodes.push(
             Dialog::new("user-profile-dialog", "Profile")
-                .w(px(560.0))
+                .w(px(profile_card::CARD_WIDTH))
+                .max_w_full()
                 .open(true)
                 .description(short_id(&prof.handle))
                 .confirm_label("Send 1-on-1 DM")
@@ -1534,7 +1535,7 @@ pub fn render_dialogs(
                         .w_full()
                         .flex()
                         .flex_col()
-                        .gap_3()
+                        .gap_4()
                         .child(
                             div()
                                 .w_full()
@@ -1556,7 +1557,7 @@ pub fn render_dialogs(
                                         .child(render_avatar(
                                             av_img,
                                             &prof.name,
-                                            72.0,
+                                            profile_card::AVATAR_SIZE,
                                             None,
                                             prof.presence,
                                             p.panel,
@@ -1628,72 +1629,96 @@ pub fn render_dialogs(
                                         ),
                                 ),
                         )
-                        .child(profile_card::name_and_address(
-                            &prof.name,
-                            prof.nip05.as_deref(),
-                            &p,
-                        ))
-                        .child(profile_card::about(&prof.bio, &p))
-                        .when(!prof_is_self, |d| {
-                            d.child(
-                                div()
-                                    .w_full()
-                                    .p_2p5()
-                                    .rounded_lg()
-                                    .bg(p.sunken)
-                                    .border_1()
-                                    .border_color(p.line)
-                                    .child(call_stage::render_volume_popover_content(
-                                        &prof.id,
-                                        &prof.name,
-                                        true,
-                                        store,
-                                        &p,
-                                    )),
-                            )
-                        })
-                        .children(groups_view)
-                        .when(!prof.id.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .w_full()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .child(
-                                        DescriptionList::vertical()
-                                            .bordered(true)
-                                            .with_control_size(ControlSize::Xs)
-                                            .item("Nostr Identity", prof.id.clone(), 1),
-                                    )
-                                    .child(
-                                        Button::new(
-                                            "prof-toggle-qr",
-                                            if prof_qr_open {
-                                                "Hide Identity QR"
-                                            } else {
-                                                "Show Identity QR"
-                                            },
-                                        )
-                                        .size(ButtonSize::Xs)
-                                        .variant(ButtonVariant::Ghost)
-                                        .icon(Lucide::Shield)
-                                        .on_click(move |_, _, cx| {
-                                            qr_toggle.update(cx, |v, _| *v = !*v);
+                        .child(
+                            // Who they are, their voice and their key on the
+                            // left; the groups in common on the right, or
+                            // under the rest when the window is narrow.
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_wrap()
+                                .items_start()
+                                .gap_5()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(profile_card::COLUMN_MIN_WIDTH))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_3()
+                                        .child(profile_card::name_and_address(
+                                            &prof.name,
+                                            prof.nip05.as_deref(),
+                                            &p,
+                                        ))
+                                        .child(profile_card::about(&prof.bio, &p))
+                                        .when(!prof_is_self, |d| {
+                                            d.child(
+                                                div()
+                                                    .w_full()
+                                                    .p_2p5()
+                                                    .rounded_lg()
+                                                    .bg(p.sunken)
+                                                    .border_1()
+                                                    .border_color(p.line)
+                                                    .child(call_stage::render_volume_popover_content(
+                                                        &prof.id,
+                                                        &prof.name,
+                                                        true,
+                                                        store,
+                                                        &p,
+                                                    )),
+                                            )
+                                        })
+                                        .when(!prof.id.is_empty(), |d| {
+                                            d.child(
+                                                div()
+                                                    .w_full()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap_2()
+                                                    .child(
+                                                        DescriptionList::vertical()
+                                                            .bordered(true)
+                                                            .with_control_size(ControlSize::Xs)
+                                                            .item("Nostr Identity", prof.id.clone(), 1),
+                                                    )
+                                                    .child(
+                                                        Button::new(
+                                                            "prof-toggle-qr",
+                                                            if prof_qr_open {
+                                                                "Hide Identity QR"
+                                                            } else {
+                                                                "Show Identity QR"
+                                                            },
+                                                        )
+                                                        .size(ButtonSize::Xs)
+                                                        .variant(ButtonVariant::Ghost)
+                                                        .icon(Lucide::Shield)
+                                                        .on_click(move |_, _, cx| {
+                                                            qr_toggle.update(cx, |v, _| *v = !*v);
+                                                        }),
+                                                    )
+                                                    .when(prof_qr_open, |qd| {
+                                                        qd.child(
+                                                            div()
+                                                                .w_full()
+                                                                .py_2()
+                                                                .flex()
+                                                                .justify_center()
+                                                                .child(QrCode::new(prof.id.clone()).size(136.0)),
+                                                        )
+                                                    }),
+                                            )
                                         }),
-                                    )
-                                    .when(prof_qr_open, |qd| {
-                                        qd.child(
-                                            div()
-                                                .w_full()
-                                                .py_2()
-                                                .flex()
-                                                .justify_center()
-                                                .child(QrCode::new(prof.id.clone()).size(136.0)),
-                                        )
-                                    }),
-                            )
-                        }),
+                                )
+                                .children(groups_view.map(|groups| {
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(profile_card::COLUMN_MIN_WIDTH))
+                                        .child(groups)
+                                })),
+                        ),
                 )
                 .into_any_element(),
         );

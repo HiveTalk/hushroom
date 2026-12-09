@@ -15,11 +15,17 @@ use kit::ui::Pressable;
 
 use crate::ui::{store::HushroomStore, theme::HushroomPalette, views::common::render_avatar};
 
+/// How wide the card is, as near the Settings window's width as the
+/// window allows.
+pub const CARD_WIDTH: f32 = 920.0;
 /// How tall the banner is, and the plain strip when there is none.
-const BANNER_HEIGHT: f32 = 120.0;
-const STRIP_HEIGHT: f32 = 52.0;
-/// How far the avatar reaches up over the banner.
-pub const AVATAR_OVERLAP: f32 = 36.0;
+const BANNER_HEIGHT: f32 = 180.0;
+const STRIP_HEIGHT: f32 = 64.0;
+/// How large the avatar is, and how far it reaches up over the banner.
+pub const AVATAR_SIZE: f32 = 88.0;
+pub const AVATAR_OVERLAP: f32 = 44.0;
+/// The narrowest either column gets before the groups move under the rest.
+pub const COLUMN_MIN_WIDTH: f32 = 320.0;
 /// How large a group's picture is in its row.
 const GROUP_PICTURE: f32 = 40.0;
 
@@ -64,7 +70,7 @@ pub fn name_and_address(name: &str, nip05: Option<&str>, p: &HushroomPalette) ->
         .min_w_0()
         .child(
             div()
-                .text_lg()
+                .text_xl()
                 .font_weight(FontWeight::BOLD)
                 .text_color(p.text)
                 .truncate()
@@ -258,7 +264,7 @@ fn group_row(
                         div()
                             .text_xs()
                             .text_color(p.secondary)
-                            .truncate()
+                            .line_clamp(2)
                             .child(group.description.clone()),
                     )
                 }),
