@@ -27,7 +27,8 @@ use super::{
         InboxTab, RightInspectorTab, SettingsSection, SwitcherFilter, HushroomStore, device_rows,
         lookup_room_invite_link, resolve_preferred_inbox_tab,
     },
-    theme::{self, ClientStyle, CustomTheme},
+    cordn_theme,
+    theme::{self, ClientStyle, CustomTheme, HushroomPalette},
 };
 
 pub(crate) fn test_room(id: &str, name: &str, direct: bool, members: u64) -> ChatRoom {
@@ -113,8 +114,12 @@ fn picture_to_render_image_swaps_rgba_to_bgra_and_rejects_invalid() {
 }
 
 #[test]
-fn all_ten_themes_map_to_anthos_and_custom_themes_round_trip() {
-    assert_eq!(theme::BUILT_IN.len(), 10);
+fn all_built_in_themes_map_to_anthos_and_custom_themes_round_trip() {
+    assert_eq!(theme::BUILT_IN.len(), 12);
+    let navy = theme::lookup(Some("navy"), &[]);
+    let navy_light = theme::lookup(Some("navy-light"), &[]);
+    assert_eq!((navy.0, navy.1.dark), ("navy", true));
+    assert_eq!((navy_light.0, navy_light.1.dark), ("navy-light", false));
     for bt in theme::BUILT_IN {
         let anthos = theme::to_anthos_theme(
             &bt.palette,
@@ -137,6 +142,7 @@ fn all_ten_themes_map_to_anthos_and_custom_themes_round_trip() {
             pal.set_slot(4, hsla(0.12, 0.9, 0.55, 1.0));
             pal
         },
+        twin: None,
     }];
     theme::tidy_custom(&mut custom);
     assert!(custom[0].id.starts_with("custom:"));
@@ -1430,3 +1436,138 @@ fn video_time_formatting_and_timed_frame_cache_work() {
 
 
 
+
+/// The Navy theme as the Cordn site exports it.
+const CORDN_NAVY: &str = r##"{
+	"format": "cordn-theme",
+	"version": 1,
+	"name": "Navy (custom)",
+	"light": {
+		"background": "#eef2f9",
+		"foreground": "#24304a",
+		"card": "#f7f9fd",
+		"card-foreground": "#24304a",
+		"popover": "#fbfcfe",
+		"popover-foreground": "#24304a",
+		"primary": "#1f3f7a",
+		"primary-foreground": "#f0f5fd",
+		"secondary": "#dfe7f4",
+		"secondary-foreground": "#2b3b5c",
+		"muted": "#e3eaf5",
+		"muted-foreground": "#5a6a88",
+		"accent": "#d9e4f6",
+		"accent-foreground": "#1f3f7a",
+		"destructive": "#b3362f",
+		"border": "#d3ddef",
+		"input": "#c8d5ea",
+		"ring": "#4a71b5",
+		"radius": "0.6rem"
+	},
+	"dark": {
+		"background": "#101a2b",
+		"foreground": "#c3cede",
+		"card": "#16213a",
+		"card-foreground": "#c3cede",
+		"popover": "#1a2745",
+		"popover-foreground": "#c3cede",
+		"primary": "#8fb0dd",
+		"primary-foreground": "#0e1830",
+		"secondary": "#1d2a4a",
+		"secondary-foreground": "#cdd9ec",
+		"muted": "#1a2440",
+		"muted-foreground": "#8598b8",
+		"accent": "#22325a",
+		"accent-foreground": "#d3def0",
+		"destructive": "#e08585",
+		"border": "#263456",
+		"input": "#2c3c62",
+		"ring": "#8fb0dd",
+		"radius": "0.6rem"
+	}
+}"##;
+
+fn palette_hexes(p: &HushroomPalette) -> Vec<(&'static str, String)> {
+    HushroomPalette::TOKEN_NAMES
+        .iter()
+        .map(|name| (*name, theme::hsla_to_hex(p.token(name).expect("known token"))))
+        .collect()
+}
+
+#[test]
+fn cordn_navy_file_imports_as_the_built_in_navy_themes() {
+    let navy = cordn_theme::parse(CORDN_NAVY).expect("parse Cordn Navy");
+    assert_eq!(navy.name, "Navy (custom)");
+    assert!(navy.dark.dark && !navy.light.dark);
+    assert_eq!(palette_hexes(&navy.dark), palette_hexes(&theme::NAVY.palette));
+    assert_eq!(palette_hexes(&navy.light), palette_hexes(&theme::NAVY_LIGHT.palette));
+}
+
+#[test]
+fn cordn_theme_export_reads_back_as_the_same_theme() {
+    let navy = cordn_theme::parse(CORDN_NAVY).expect("parse Cordn Navy");
+    let text = cordn_theme::export(&navy.name, &navy.light, &navy.dark, 9.6);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("export is JSON");
+    assert_eq!(json["format"], "cordn-theme");
+    assert_eq!(json["version"], 1);
+    assert_eq!(json["dark"]["background"], "#101a2b");
+    assert_eq!(json["light"]["primary"], "#1f3f7a");
+    assert_eq!(json["dark"]["radius"], "0.6rem");
+    let again = cordn_theme::parse(&text).expect("parse exported theme");
+    assert_eq!(palette_hexes(&again.dark), palette_hexes(&navy.dark));
+    assert_eq!(palette_hexes(&again.light), palette_hexes(&navy.light));
+    assert_eq!(cordn_theme::file_name("Navy (custom)"), "navy-custom.json");
+}
+
+#[test]
+fn cordn_theme_import_names_what_is_wrong() {
+    let not_cordn = CORDN_NAVY.replace("\"cordn-theme\"", "\"vscode-theme\"");
+    assert!(cordn_theme::parse(&not_cordn).unwrap_err().contains("vscode-theme"));
+    let newer = CORDN_NAVY.replace("\"version\": 1", "\"version\": 2");
+    assert!(cordn_theme::parse(&newer).unwrap_err().contains("version 2"));
+    let missing = CORDN_NAVY.replacen("\"primary\": \"#1f3f7a\",", "", 1);
+    let err = cordn_theme::parse(&missing).unwrap_err();
+    assert!(err.starts_with("Light:") && err.contains("\"primary\""), "{err}");
+    let bad = CORDN_NAVY.replace("\"#e08585\"", "\"oklch(0.7 0.1 20)\"");
+    let err = cordn_theme::parse(&bad).unwrap_err();
+    assert!(err.starts_with("Dark:") && err.contains("\"destructive\""), "{err}");
+    assert!(cordn_theme::parse("not json").is_err());
+}
+
+#[test]
+fn custom_themes_keep_every_color_and_their_twin_across_a_save() {
+    let custom = CustomTheme {
+        id: "custom:1".to_owned(),
+        name: "Paired".to_owned(),
+        base: "yap",
+        palette: theme::TOKYO_NIGHT.palette,
+        twin: Some(theme::CATPPUCCIN_LATTE.palette),
+    };
+    let json = serde_json::to_string(&custom).expect("serialize custom theme");
+    let decoded: CustomTheme = serde_json::from_str(&json).expect("deserialize custom theme");
+    assert_eq!(palette_hexes(&decoded.palette), palette_hexes(&custom.palette));
+    let twin = decoded.twin.expect("twin kept");
+    assert!(!twin.dark);
+    assert_eq!(palette_hexes(&twin), palette_hexes(&theme::CATPPUCCIN_LATTE.palette));
+
+    let single = CustomTheme { twin: None, ..custom };
+    let json = serde_json::to_string(&single).expect("serialize custom theme");
+    assert!(!json.contains("twin"), "{json}");
+    let decoded: CustomTheme = serde_json::from_str(&json).expect("deserialize custom theme");
+    assert!(decoded.twin.is_none());
+}
+
+#[test]
+fn custom_themes_saved_with_six_colors_still_load() {
+    let old = r##"{"id":"custom:3","name":"Old","base":"yap","dark":true,
+        "colours":{"rail":"#121214","sidebar":"#121214","chat":"#1a1a1e",
+        "text":"#efeff1","accent":"#5865f2","danger":"#d22d39"}}"##;
+    let decoded: CustomTheme = serde_json::from_str(old).expect("deserialize old custom theme");
+    let p = decoded.palette;
+    assert_eq!(theme::hsla_to_hex(p.accent), "#5865f2");
+    assert_eq!(p.accent_hover, p.accent);
+    assert_eq!(p.panel, p.sidebar);
+    assert_eq!(p.stage, p.chat);
+    assert_eq!(p.danger_hover, p.danger);
+    assert_eq!(p.raised, theme::YAP.palette.raised);
+    assert!(decoded.twin.is_none());
+}

@@ -21,7 +21,7 @@
 - **Sovereign Group & DM Messaging (`crates/hushroom-cordn`)**: Native Cordn MLS (`RFC 9420`, cipher suite `0x0001`), ContextVM (`25910` / `NIP-59` gift wraps), Staircase `NIP-78` synced channel folders and categories, and **Blossom** (`BUD-01`..`12`) media uploads.
 - **Voice, Video & Screen Sharing (`crates/hushroom-core`)**: LiveKit end-to-end encrypted audio/video calls, per-participant volume controls, camera capture, screen/window sharing, and DeepFilterNet / RNNoise audio options.
 - **Embedded Room Activities (`anthos-chess`)**: Interactive in-call multiplayer chess synced over `NIP-64` PGN room messages.
-- **Fast GPUI + Anthos Kit Interface (`src/ui`)**: 10 built-in Hushroom palettes plus Anthos Theme Studio presets (light & dark), compact/cozy density modes, responsive collapsible drawer (`< 760px`), Quick Switcher (`Ctrl+K` / `⌘K`), floating Inbox, and native window chrome (including macOS traffic-light integration).
+- **Fast GPUI + Anthos Kit Interface (`src/ui`)**: 12 built-in Hushroom palettes plus Anthos Theme Studio presets (light & dark), compact/cozy density modes, responsive collapsible drawer (`< 760px`), Quick Switcher (`Ctrl+K` / `⌘K`), floating Inbox, and native window chrome (including macOS traffic-light integration).
 
 ## Architecture
 

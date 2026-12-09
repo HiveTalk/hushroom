@@ -1,6 +1,6 @@
 //! Settings -> Appearance & Theme Studio:
 //! - Anthos Handbook Curated & Shadcn Palettes (12 `BaseColor` families × Light & Dark split cards)
-//! - Hushroom Signature Themes (10 built-in + Custom Theme Builder with `ColorPicker` per slot)
+//! - Hushroom Signature Themes (12 built-in + Custom Theme Builder with `ColorPicker` per slot)
 //! - Layout Geometry (`RadiusChoice`), Message Density (`Cozy` / `Compact`), Client Style (`Hushroom` Stream Rows vs `Classic` Chat Bubbles)
 //! - UI Zoom (`75%..=150%`), Telemetry Status Bar toggle, and Clock & Date formatting.
 
@@ -22,7 +22,7 @@ use crate::ui::{
     store::HushroomStore,
     theme::{self, ClientStyle, CustomTheme, HushroomPalette},
     views::{
-        common::{SegmentedTab, segmented_tabs},
+        common::{SegmentedTab, pick_file_async, save_file_async, segmented_tabs},
         settings::{labeled_field, toggle_row},
     },
 };
@@ -71,6 +71,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
     let st_sec = store.clone();
     let st_df = store.clone();
     let st_new_custom = store.clone();
+    let st_import = store.clone();
 
     let st_pol = store.clone();
     let st_cat = store.clone();
@@ -251,6 +252,10 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
             let cid_e = ct.id.clone();
             let ct_clone = ct.clone();
             let cid_d = ct.id.clone();
+            let cid_x = ct.id.clone();
+            let st_export = store.clone();
+            let export_name = crate::ui::cordn_theme::file_name(&ct.name);
+            let can_export = ct.twin.is_some();
 
             div()
                 .w_full()
@@ -312,6 +317,23 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
                                     });
                                 }),
                         )
+                        .when(can_export, |d| {
+                            d.child(
+                                Button::new(SharedString::from(format!("ct-export-{ix}")), "Export")
+                                    .size(ButtonSize::Xs)
+                                    .variant(ButtonVariant::Ghost)
+                                    .on_click(move |_, _, cx| {
+                                        let id = cid_x.clone();
+                                        save_file_async(
+                                            "Export theme",
+                                            export_name.clone(),
+                                            &st_export,
+                                            cx,
+                                            move |path, st, cx| st.export_cordn_theme(&id, &path, cx),
+                                        );
+                                    }),
+                            )
+                        })
                         .child(
                             Button::new(SharedString::from(format!("ct-del-{ix}")), "Delete")
                                 .size(ButtonSize::Xs)
@@ -339,6 +361,9 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
         let st_cancel = store.clone();
         let st_dark = store.clone();
         let dark_flag = draft.palette.dark;
+        // A theme with both a light and a dark set keeps each in its own mode:
+        // the light and dark switch picks between them.
+        let paired = draft.twin.is_some();
 
         let slot_pickers: Vec<gpui::AnyElement> = HushroomPalette::SLOT_NAMES
             .iter()
@@ -396,7 +421,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
                             .placeholder("My Custom Palette"),
                         &p,
                     ))
-                    .child(toggle_row(
+                    .when(!paired, |d| d.child(toggle_row(
                         "ct-dark-sw",
                         "Dark Mode Surfaces",
                         "Controls dark/light theme polarity.",
@@ -410,7 +435,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
                                 }
                             });
                         },
-                    ))
+                    )))
                     .child(
                         div()
                             .w_full()
@@ -623,6 +648,20 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
                                 .child("Custom Themes"),
                         )
                         .child(
+                            div().flex().items_center().gap_1p5().child(
+                                Button::new("ct-import-btn", "Import Theme")
+                                    .size(ButtonSize::Xs)
+                                    .variant(ButtonVariant::Ghost)
+                                    .icon(Lucide::Upload)
+                                    .on_click(move |_, _, cx| {
+                                        pick_file_async(
+                                            "Import a Cordn theme",
+                                            &st_import,
+                                            cx,
+                                            |path, st, cx| st.import_cordn_theme(&path, cx),
+                                        );
+                                    }),
+                            ).child(
                             Button::new("ct-new-btn", "New Custom Theme")
                                 .size(ButtonSize::Xs)
                                 .variant(ButtonVariant::Secondary)
@@ -639,6 +678,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
                                             name: format!("{cur_name} Remix"),
                                             base: "yap",
                                             palette: cur_pal,
+                                            twin: None,
                                         };
                                         st.custom_theme_name_input.update(cx, |i, cx| {
                                             i.set_content(draft.name.clone(), cx)
@@ -648,7 +688,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
                                         cx.notify();
                                     });
                                 }),
-                        ),
+                        )),
                 )
                 .children(custom_rows)
                 .when_some(custom_editor_el, |d, el| d.child(el)),
