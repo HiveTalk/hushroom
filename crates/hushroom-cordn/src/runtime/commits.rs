@@ -81,6 +81,30 @@ pub(super) struct LandedCommit {
     pub at: i64,
 }
 
+/// A change to this account's commit records that a read of the stream
+/// decided, stored together with the rest of what the read brought.
+pub(super) enum CommitWrite {
+    Save(PendingCommitRecord),
+    Delete { gid: String, sealed_b64: String },
+}
+
+impl CommitWrite {
+    fn delete(commit: &PendingCommitRecord) -> Self {
+        Self::Delete {
+            gid: commit.gid.clone(),
+            sealed_b64: commit.sealed_b64.clone(),
+        }
+    }
+
+    pub(super) fn store(&self, store: &CordnStore) -> Result<(), RuntimeError> {
+        match self {
+            Self::Save(commit) => store.save_pending_commit(commit)?,
+            Self::Delete { gid, sealed_b64 } => store.delete_pending_commit(gid, sealed_b64)?,
+        }
+        Ok(())
+    }
+}
+
 fn waiting(commit: &PendingCommitRecord) -> bool {
     commit.status == commit_status::PENDING || commit.status == commit_status::WITHDRAWN
 }
@@ -125,50 +149,53 @@ impl AccountRuntime {
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let followup = serde_json::to_vec(&staged.followup)
             .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
-        // Durable before visible: the record, then the echo, then the state
-        // the group now runs on. Stopped anywhere in between, the next read
-        // of the stream finds no such commit and goes back to the record's
-        // state before, which is where the group still was.
-        {
-            let store = self.store.locked();
-            for old in store.pending_commits(gid)? {
-                if old.status == commit_status::WITHDRAWN && old.pre_epoch != record.epoch {
-                    store.delete_pending_commit(gid, &old.sealed_b64)?;
+        // Durable before visible: the record, the echo and the state the
+        // group now runs on are stored in one transaction, all or none, and
+        // all before the post. Should the program stop after it, the next
+        // read of the stream either finds the commit or goes back to the
+        // record's state before.
+        self.store
+            .locked()
+            .atomically(|store| -> Result<(), RuntimeError> {
+                for old in store.pending_commits(gid)? {
+                    if old.status == commit_status::WITHDRAWN && old.pre_epoch != record.epoch {
+                        store.delete_pending_commit(gid, &old.sealed_b64)?;
+                    }
                 }
-            }
-            store.save_pending_commit(&PendingCommitRecord {
-                gid: gid.to_string(),
-                sealed_b64: staged.sealed.clone(),
-                pre_epoch: record.epoch,
-                pre_state: record.state_bytes.to_vec(),
-                post_state: post_state.clone(),
-                status: commit_status::PENDING.into(),
-                landed_cursor: None,
-                landed_at: None,
-                followup,
-                created_at: now_unix_millis(),
+                store.save_pending_commit(&PendingCommitRecord {
+                    gid: gid.to_string(),
+                    sealed_b64: staged.sealed.clone(),
+                    pre_epoch: record.epoch,
+                    pre_state: record.state_bytes.to_vec(),
+                    post_state: post_state.clone(),
+                    status: commit_status::PENDING.into(),
+                    landed_cursor: None,
+                    landed_at: None,
+                    followup,
+                    created_at: now_unix_millis(),
+                })?;
+                // Our own commit cannot be read back as a member's would be;
+                // this lets it pass when the stream returns it.
+                store.record_outbound_echo(&OutboundEchoRecord {
+                    sealed_b64: staged.sealed.clone(),
+                    gid: gid.to_string(),
+                    event_id: staged.echo_event_id,
+                    kind: KIND_SYSTEM,
+                    created_at: now_unix_secs(),
+                    content: staged.label,
+                    tags: Vec::new(),
+                    media_key: None,
+                })?;
+                store.save_group(&GroupRecord {
+                    epoch: group.epoch(),
+                    metadata: group.metadata(),
+                    state_bytes: post_state.into(),
+                    member_count: group.members().len(),
+                    other_member: group.other_member(own_pk),
+                    ..record.clone()
+                })?;
+                Ok(())
             })?;
-            // Our own commit cannot be read back as a member's would be;
-            // this lets it pass when the stream returns it.
-            store.record_outbound_echo(&OutboundEchoRecord {
-                sealed_b64: staged.sealed.clone(),
-                gid: gid.to_string(),
-                event_id: staged.echo_event_id,
-                kind: KIND_SYSTEM,
-                created_at: now_unix_secs(),
-                content: staged.label,
-                tags: Vec::new(),
-                media_key: None,
-            })?;
-            store.save_group(&GroupRecord {
-                epoch: group.epoch(),
-                metadata: group.metadata(),
-                state_bytes: post_state.into(),
-                member_count: group.members().len(),
-                other_member: group.other_member(own_pk),
-                ..record.clone()
-            })?;
-        }
 
         // A post is never sent twice: the coordinator would keep both.
         let posted = api.msg_post(gid, &staged.sealed).await;
@@ -243,18 +270,23 @@ impl AccountRuntime {
     /// It may replace `group` with the state the group really stands on:
     /// the state after a commit of ours that arrived late, or the state
     /// before one that lost. The record is then read on that state.
+    ///
+    /// What it decides about the commit records is put in `writes`, not
+    /// stored: the caller stores it in the same transaction as the group's
+    /// state, so the records never say a commit landed while the stored
+    /// state is still from before it.
     pub(super) fn settle_commits_at(
         &self,
         commits: &mut Vec<PendingCommitRecord>,
         msg: &GroupMessageRecord,
         group: &mut CordnGroup,
+        writes: &mut Vec<CommitWrite>,
     ) -> Result<(), RuntimeError> {
         let pending = commits
             .iter()
             .position(|commit| commit.status == commit_status::PENDING);
         // The epoch the group stands on with what is unconfirmed set aside.
         let settled_epoch = pending.map_or(group.epoch(), |at| commits[at].pre_epoch);
-        let store = self.store.locked();
 
         let own = commits
             .iter()
@@ -263,7 +295,7 @@ impl AccountRuntime {
             if commits[own].pre_epoch != settled_epoch {
                 // The group left that epoch by another commit: nobody takes
                 // this one, and its echo passes in silence.
-                store.delete_pending_commit(&commits[own].gid, &commits[own].sealed_b64)?;
+                writes.push(CommitWrite::delete(&commits[own]));
                 commits.remove(own);
                 return Ok(());
             }
@@ -277,13 +309,13 @@ impl AccountRuntime {
                     commit.status = commit_status::LANDED.into();
                     commit.landed_cursor = Some(msg.cursor);
                     commit.landed_at = Some(msg.at);
-                    store.save_pending_commit(commit)?;
+                    writes.push(CommitWrite::Save(commit.clone()));
                 } else if Some(at) == pending {
                     // Made from the same epoch, and the other got there.
                     commit.status = commit_status::LOST.into();
-                    store.save_pending_commit(commit)?;
+                    writes.push(CommitWrite::Save(commit.clone()));
                 } else if waiting(commit) {
-                    store.delete_pending_commit(&commit.gid, &commit.sealed_b64)?;
+                    writes.push(CommitWrite::delete(commit));
                     commit.status.clear();
                 }
             }
@@ -311,9 +343,9 @@ impl AccountRuntime {
             for (at, commit) in commits.iter_mut().enumerate() {
                 if at == pending {
                     commit.status = commit_status::LOST.into();
-                    store.save_pending_commit(commit)?;
+                    writes.push(CommitWrite::Save(commit.clone()));
                 } else if waiting(commit) {
-                    store.delete_pending_commit(&commit.gid, &commit.sealed_b64)?;
+                    writes.push(CommitWrite::delete(commit));
                     commit.status.clear();
                 }
             }
@@ -333,17 +365,17 @@ impl AccountRuntime {
         say: bool,
     ) -> Result<(), RuntimeError> {
         let own_pk = self.signer.pubkey_hex();
-        let notice = {
-            let store = self.store.locked();
+        // `None` when there was nothing to withdraw.
+        let withdrawn = self.store.locked().atomically(|store| {
             let Some(mut commit) = store
                 .pending_commits(gid)?
                 .into_iter()
                 .find(|commit| commit.status == commit_status::PENDING)
             else {
-                return Ok(());
+                return Ok(None);
             };
             let Some(mut record) = store.load_group(gid)? else {
-                return Ok(());
+                return Ok(None);
             };
             let before = CordnGroup::restore_snapshot(&commit.pre_state)
                 .map_err(|e| RuntimeError::Mls(e.to_string()))?;
@@ -359,7 +391,10 @@ impl AccountRuntime {
             if let Some(notice) = &notice {
                 store.insert_messages(std::slice::from_ref(notice))?;
             }
-            notice
+            Ok::<_, RuntimeError>(Some(notice))
+        })?;
+        let Some(notice) = withdrawn else {
+            return Ok(());
         };
         if let Some(notice) = notice {
             let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {

@@ -15,8 +15,15 @@ pub struct BackgroundRuntime {
 
 impl BackgroundRuntime {
     pub fn new() -> std::io::Result<Self> {
+        // The account's store is SQLite behind a mutex, read and written in
+        // place on these workers. With two, two tasks waiting on it at once
+        // stall every relay socket and coordinator call; a few more keep
+        // the network moving while one writes, at little cost in memory.
+        let workers = std::thread::available_parallelism()
+            .map_or(2, std::num::NonZeroUsize::get)
+            .clamp(2, 4);
         let runtime = Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(workers)
             .thread_name("hushroom-network")
             .enable_all()
             .build()?;

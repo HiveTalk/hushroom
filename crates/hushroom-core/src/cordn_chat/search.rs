@@ -167,7 +167,7 @@ mod tests {
             kind: kinds::KIND_TEXT,
             created_at: at,
             at_ms: at * 1000,
-            direction: "in".to_owned(),
+            direction: "inbound".to_owned(),
             content: content.to_owned(),
             tags: vec![],
             media_key: None,

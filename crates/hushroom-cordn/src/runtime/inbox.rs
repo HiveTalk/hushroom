@@ -272,18 +272,31 @@ impl AccountRuntime {
             branch: None,
         };
         {
-            let store = self.store.locked();
-            store.save_group(&rec)?;
-            if !kp.is_last_resort {
-                store.mark_key_package_consumed(&kp.kp_ref)?;
-            }
-            store.set_welcome_status(&w.coordinator, &w.kp_ref, w.at_ms, "accepted", Some(&gid))?;
-            store.add_ack(&AckRecord {
-                coordinator: w.coordinator.clone(),
-                kind: "welcome".into(),
-                gid: String::new(),
-                ref_id: w.kp_ref.clone(),
-                at_ms: w.at_ms,
+            // A group joined again may still be read by its stream: the
+            // lock keeps that read from saving the old state over this one.
+            let lock = self.group_lock(&gid).await;
+            let _guard = lock.lock().await;
+            // All or none: a group stored with its key package left unused
+            // and its welcome still pending would be joined twice.
+            self.store.locked().atomically(|store| {
+                store.save_group(&rec)?;
+                if !kp.is_last_resort {
+                    store.mark_key_package_consumed(&kp.kp_ref)?;
+                }
+                store.set_welcome_status(
+                    &w.coordinator,
+                    &w.kp_ref,
+                    w.at_ms,
+                    "accepted",
+                    Some(&gid),
+                )?;
+                store.add_ack(&AckRecord {
+                    coordinator: w.coordinator.clone(),
+                    kind: "welcome".into(),
+                    gid: String::new(),
+                    ref_id: w.kp_ref.clone(),
+                    at_ms: w.at_ms,
+                })
             })?;
         }
         let _ = self.catch_up_group(&gid).await;

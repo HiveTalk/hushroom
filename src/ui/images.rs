@@ -188,16 +188,37 @@ impl ImageCache {
         Some(render)
     }
 
-    /// Returns a cached local image thumbnail for a staged file, decoding on demand.
+    /// The thumbnail of a staged file, once it has been decoded. Decoding a
+    /// picture of many megabytes takes long enough to stall a frame, so it is
+    /// never done here: [`Self::begin_staged_thumbnail`] starts it off the UI
+    /// thread and [`Self::finish_staged_thumbnail`] puts the result in place.
     pub fn staged_thumbnail(&self, path: &Path) -> Option<Arc<RenderImage>> {
+        let key = path.to_string_lossy();
+        self.inner
+            .borrow()
+            .staged_thumbs
+            .get(key.as_ref())
+            .cloned()
+            .flatten()
+    }
+
+    /// Whether the thumbnail of `path` still has to be decoded. Says yes
+    /// once for each path, so a decode is started only once.
+    pub fn begin_staged_thumbnail(&self, path: &Path) -> bool {
         let key = path.to_string_lossy().into_owned();
         let mut inner = self.inner.borrow_mut();
-        if let Some(cached) = inner.staged_thumbs.get(&key) {
-            return cached.clone();
+        if inner.staged_thumbs.contains_key(&key) {
+            return false;
         }
-        let thumb = path_to_thumbnail(path, 240);
-        inner.staged_thumbs.insert(key, thumb.clone());
-        thumb
+        // Absent until decoded: `staged_thumbnail` shows nothing meanwhile.
+        inner.staged_thumbs.insert(key, None);
+        true
+    }
+
+    /// Puts a decoded staged thumbnail in place.
+    pub fn finish_staged_thumbnail(&self, path: &Path, thumb: Option<Arc<RenderImage>>) {
+        let key = path.to_string_lossy().into_owned();
+        self.inner.borrow_mut().staged_thumbs.insert(key, thumb);
     }
 
     /// Drains newly requested picture URLs so the store can dispatch `Action::LoadPictures`.

@@ -1337,7 +1337,7 @@ impl Cordn {
                         }
                     }
                     if let Some(last) = messages.iter().rfind(|m| {
-                        m.direction != "out"
+                        m.direction != "outbound"
                             && m.sender != self.runtime.pubkey_hex()
                             && kinds::is_primary(m.kind)
                     }) {

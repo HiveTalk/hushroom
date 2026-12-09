@@ -7,10 +7,12 @@
 //! nothing on screen to say so.
 //!
 //! What these locks guard does not need that. The store is a SQLite
-//! connection: each statement it ran is whole or not made, and a run of
-//! statements a panic cut short is left as a killed program would leave it,
-//! which the next start already has to cope with. The rest are caches that
-//! are right or absent entry by entry. So [`Locked::locked`]
+//! connection: each statement it ran is whole or not made, and the writes
+//! that must go together (a group's state with the messages, echoes and
+//! commit records of the same step) are made in one transaction by
+//! `CordnStore::atomically`, which a panic rolls back as it unwinds. So no
+//! panic leaves the store half way through such a step. The rest are caches
+//! that are right or absent entry by entry. So [`Locked::locked`]
 //! takes the lock either way, clears the mark and says once in the log that
 //! it happened.
 

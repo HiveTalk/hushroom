@@ -264,21 +264,32 @@ impl AccountRuntime {
                 .unwrap_or_default()
         };
         let mut admins = admins_of(&group);
+        // Nothing the read decides is stored until the end, where it is
+        // stored with the group's state and fetch cursor in one
+        // transaction: rows written past a cursor whose state was never
+        // saved would be skipped on the next read, and an echo deleted
+        // before then would leave this account's own message unreadable to
+        // it (MLS keeps no keys for what this device sent).
+        let mut commit_writes = Vec::new();
+        let mut echoes_read = Vec::new();
 
         for msg in sorted {
             if msg.cursor <= record.fetch_cursor {
                 continue;
             }
             if !commits.is_empty() {
-                self.settle_commits_at(&mut commits, &msg, &mut group)?;
+                self.settle_commits_at(&mut commits, &msg, &mut group, &mut commit_writes)?;
                 admins = admins_of(&group);
             }
             // Check outbound echo first (MLS cannot self-decrypt own PrivateMessage).
-            let echo = {
+            let echo = if echoes_read.contains(&msg.msg_64) {
+                None
+            } else {
                 let store = self.store.locked();
-                store.take_outbound_echo(&msg.msg_64)?
+                store.outbound_echo(&msg.msg_64)?
             };
             if let Some(echo) = echo {
+                echoes_read.push(msg.msg_64.clone());
                 let already = {
                     let store = self.store.locked();
                     store.has_message_event(gid, &echo.event_id)?
@@ -470,12 +481,17 @@ impl AccountRuntime {
         record.unread_count = record.unread_count.saturating_add(new_unread);
         record.mention_count = record.mention_count.saturating_add(new_mentions);
 
-        let inserted = {
-            let store = self.store.locked();
+        let inserted = self.store.locked().atomically(|store| {
+            for write in &commit_writes {
+                write.store(store)?;
+            }
+            for sealed in &echoes_read {
+                store.delete_outbound_echo(sealed)?;
+            }
             let count = store.insert_messages(&new_rows)?;
             store.save_group(&record)?;
-            count
-        };
+            Ok::<_, RuntimeError>(count)
+        })?;
         if !new_rows.is_empty() {
             let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
                 gid: gid.to_string(),

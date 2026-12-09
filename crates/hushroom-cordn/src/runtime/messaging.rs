@@ -497,12 +497,14 @@ impl AccountRuntime {
             .flatten()
             .map(|k| k.to_vec());
 
-        // Persist updated ratchet BEFORE posting so generation can never be reused.
+        // Persist updated ratchet BEFORE posting so generation can never be
+        // reused, and with it, in the same transaction, the echo the stream
+        // is read back against: a ratchet stepped without its echo would
+        // leave this message unreadable to this device when it comes back.
         let snap = group
             .snapshot()
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        {
-            let store = self.store.locked();
+        self.store.locked().atomically(|store| {
             store.save_group(&GroupRecord {
                 state_bytes: snap.into(),
                 epoch: group.epoch(),
@@ -520,8 +522,8 @@ impl AccountRuntime {
                 content: content.to_string(),
                 tags: tags.clone(),
                 media_key: media_key.clone(),
-            })?;
-        }
+            })
+        })?;
 
         if !announced {
             self.announce_pending(gid, &env, &own_pk, kind, content, &tags, media_key.clone());
@@ -564,8 +566,7 @@ impl AccountRuntime {
             tags,
             media_key,
         };
-        {
-            let store = self.store.locked();
+        self.store.locked().atomically(|store| {
             store.insert_messages(std::slice::from_ref(&msg_row))?;
             if let Some(mut g) = store.load_group(gid)? {
                 g.last_cursor = g.last_cursor.max(posted.cursor);
@@ -574,7 +575,8 @@ impl AccountRuntime {
                 // comes back through the stream as its own echo.
                 store.save_group(&g)?;
             }
-        }
+            Ok::<_, RuntimeError>(())
+        })?;
         let _ = self.events_tx.send(RuntimeEvent::MessagesAdded {
             gid: gid.to_string(),
             messages: vec![msg_row.clone()],

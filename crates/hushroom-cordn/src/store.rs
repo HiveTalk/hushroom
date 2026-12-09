@@ -361,9 +361,13 @@ impl CordnStore {
                 })?;
 
         let conn = Connection::open(crate::device_key::database_path(&root))?;
+        // FULL, not NORMAL: in WAL mode NORMAL can lose the last
+        // transactions to a power cut. A group's state is stored before
+        // what it sealed is posted, so a lost state would seal the next
+        // message with a key and nonce already used for the one before.
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
+             PRAGMA synchronous = FULL;
              CREATE TABLE IF NOT EXISTS accounts (
                  id TEXT PRIMARY KEY,
                  pubkey TEXT NOT NULL,
@@ -515,6 +519,33 @@ impl CordnStore {
 
     pub fn root_dir(&self) -> &Path {
         &self.root
+    }
+
+    /// Runs `writes` as one SQLite transaction: every statement it makes is
+    /// stored, or none is.
+    ///
+    /// A step of a group is several rows (its state, the messages it
+    /// brought, the echoes and commits it closed), and a crash, an error or
+    /// a panic between two of them would leave the state of one epoch
+    /// beside the messages or cursor of another. The transaction is
+    /// committed only when `writes` returns `Ok`; an `Err`, or a panic that
+    /// unwinds through here, rolls it back.
+    ///
+    /// Called inside another, it joins that one, which then decides.
+    pub fn atomically<T, E>(&self, writes: impl FnOnce(&Self) -> Result<T, E>) -> Result<T, E>
+    where
+        E: From<StoreError>,
+    {
+        if !self.conn.is_autocommit() {
+            return writes(self);
+        }
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| E::from(e.into()))?;
+        let out = writes(self)?;
+        tx.commit().map_err(|e| E::from(e.into()))?;
+        Ok(out)
     }
 
     fn seal(&self, plain: &[u8]) -> Result<Vec<u8>, StoreError> {
@@ -1043,11 +1074,20 @@ impl CordnStore {
                     params![mark.cursor, gid],
                 )?;
             } else {
-                let remaining_unread: i64 = self.conn.query_row(
-                    "SELECT COUNT(*) FROM messages WHERE gid = ?1 AND cursor > ?2 AND direction = 'in'",
-                    params![gid, mark.cursor],
-                    |r| r.get(0),
+                // Counted as the stream counts them when they arrive: other
+                // members' messages, without annotations, answers or the
+                // lines this device writes itself.
+                let mut kinds = self.conn.prepare_cached(
+                    "SELECT kind FROM messages WHERE gid = ?1 AND cursor > ?2 AND direction = 'inbound'",
                 )?;
+                let remaining_unread = kinds
+                    .query_map(params![gid, mark.cursor], |r| r.get::<_, i32>(0))?
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_iter()
+                    .filter(|&kind| {
+                        kind != KIND_SYSTEM && !crate::chat::kinds::is_stream_hidden(kind)
+                    })
+                    .count() as i64;
                 let capped = remaining_unread.min(cur_unread).max(0);
                 self.conn.execute(
                     "UPDATE groups
@@ -1074,6 +1114,13 @@ impl CordnStore {
     // ---- Messages & Outbound Echoes
 
     pub fn insert_messages(&self, msgs: &[MessageRecord]) -> Result<usize, StoreError> {
+        if msgs.len() > 1 {
+            return self.atomically(|store| store.insert_messages_each(msgs));
+        }
+        self.insert_messages_each(msgs)
+    }
+
+    fn insert_messages_each(&self, msgs: &[MessageRecord]) -> Result<usize, StoreError> {
         let mut inserted = 0;
         for m in msgs {
             let content_enc = self.seal(m.content.as_bytes())?;
@@ -1319,7 +1366,10 @@ impl CordnStore {
         Ok(())
     }
 
-    pub fn take_outbound_echo(
+    /// The echo filed for `sealed_b64`, left in place. It is deleted with
+    /// [`Self::delete_outbound_echo`] in the same transaction that stores
+    /// what reading it brought, so a read cut short finds it again.
+    pub fn outbound_echo(
         &self,
         sealed_b64: &str,
     ) -> Result<Option<OutboundEchoRecord>, StoreError> {
@@ -1346,10 +1396,6 @@ impl CordnStore {
         let Some((sealed_b64, gid, event_id, kind, created_at, c_enc, t_enc, mk_enc)) = row else {
             return Ok(None);
         };
-        self.conn.execute(
-            "DELETE FROM outbound_echoes WHERE sealed_b64 = ?1",
-            params![sealed_b64],
-        )?;
         let content = String::from_utf8(self.open_blob(&c_enc)?)
             .map_err(|e| StoreError::Crypto(e.to_string()))?;
         let tags: Vec<Vec<String>> =
@@ -1368,6 +1414,14 @@ impl CordnStore {
             tags,
             media_key,
         }))
+    }
+
+    pub fn delete_outbound_echo(&self, sealed_b64: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "DELETE FROM outbound_echoes WHERE sealed_b64 = ?1",
+            params![sealed_b64],
+        )?;
+        Ok(())
     }
 
     // ---- Key packages, welcomes, join requests, acks
@@ -2457,6 +2511,155 @@ pub fn normalize_http_urls(urls: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn group_record(gid: &str, last_cursor: i64, unread: u32, read: i64) -> GroupRecord {
+        let group = CordnGroup::create(gid, &"22".repeat(32), None).unwrap();
+        GroupRecord {
+            gid: gid.into(),
+            coordinator_pubkey: "33".repeat(32),
+            epoch: group.epoch(),
+            last_cursor,
+            fetch_cursor: last_cursor,
+            join_epoch: group.epoch(),
+            status: "active".into(),
+            metadata: None,
+            state_bytes: group.snapshot().unwrap().into(),
+            created_at: 1_700_000_000_000,
+            unread_count: unread,
+            mention_count: 1,
+            last_read_cursor: read,
+            member_count: 2,
+            other_member: None,
+            behind_cursor: None,
+            branch: None,
+        }
+    }
+
+    fn row(gid: &str, cursor: i64, kind: i32, direction: &str) -> MessageRecord {
+        MessageRecord {
+            gid: gid.into(),
+            cursor,
+            event_id: format!("ev-{cursor}"),
+            sender: "44".repeat(32),
+            kind,
+            created_at: cursor,
+            at_ms: cursor * 1000,
+            direction: direction.into(),
+            content: "hi".into(),
+            tags: Vec::new(),
+            media_key: None,
+        }
+    }
+
+    #[test]
+    fn a_read_mark_from_another_device_keeps_what_is_unread_after_it() {
+        use crate::chat::kinds::{KIND_REACTION, KIND_TEXT};
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let gid = "0123456789abcdef0123456789abcdef";
+        store.save_group(&group_record(gid, 10, 5, 4)).unwrap();
+        store
+            .insert_messages(&[
+                row(gid, 5, KIND_TEXT, "inbound"),
+                row(gid, 6, KIND_TEXT, "inbound"),
+                // After the mark: two of them are unread, the rest are
+                // this account's own, a reaction and a line of the device's.
+                row(gid, 7, KIND_TEXT, "inbound"),
+                row(gid, 8, KIND_TEXT, "outbound"),
+                row(gid, 9, KIND_REACTION, "inbound"),
+                row(gid, 10, KIND_SYSTEM, "inbound"),
+                row(gid, 11, KIND_TEXT, "inbound"),
+            ])
+            .unwrap();
+
+        let mut marks = BTreeMap::new();
+        marks.insert(
+            read_marks::key(gid),
+            read_marks::ReadMark {
+                cursor: 6,
+                day: read_marks::day_of(1_700_000_000_000),
+            },
+        );
+        let raised = store.raise_read_marks(&ReadMarksDoc { marks }).unwrap();
+        assert_eq!(raised, vec![gid.to_string()]);
+        let reloaded = store.load_group(gid).unwrap().unwrap();
+        assert_eq!(reloaded.last_read_cursor, 6);
+        assert_eq!(reloaded.unread_count, 2);
+        assert_eq!(reloaded.mention_count, 1, "kept while something is unread");
+    }
+
+    #[test]
+    fn writes_made_atomically_are_all_kept_or_all_undone() {
+        use crate::chat::kinds::KIND_TEXT;
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let gid = "0123456789abcdef0123456789abcdef";
+        store.save_group(&group_record(gid, 1, 0, 0)).unwrap();
+
+        // An error part way undoes what came before it.
+        let failed = store.atomically(|store| {
+            store.insert_messages(&[row(gid, 2, KIND_TEXT, "inbound")])?;
+            store.save_group(&group_record(gid, 2, 1, 0))?;
+            Err::<(), _>(StoreError::Invalid("cut short".into()))
+        });
+        assert!(failed.is_err());
+        assert!(!store.has_message_cursor(gid, 2).unwrap());
+        assert_eq!(store.load_group(gid).unwrap().unwrap().fetch_cursor, 1);
+
+        // So does a panic, and the store goes on working after it.
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = store.atomically(|store| {
+                store.insert_messages(&[row(gid, 2, KIND_TEXT, "inbound")])?;
+                if store.has_message_cursor(gid, 2)? {
+                    panic!("between two writes");
+                }
+                Ok::<_, StoreError>(())
+            });
+        }));
+        assert!(panicked.is_err());
+        assert!(!store.has_message_cursor(gid, 2).unwrap());
+
+        // Nested, the inner one joins the outer one.
+        store
+            .atomically(|store| {
+                store.insert_messages(&[
+                    row(gid, 2, KIND_TEXT, "inbound"),
+                    row(gid, 3, KIND_TEXT, "inbound"),
+                ])?;
+                store.save_group(&group_record(gid, 3, 2, 0))
+            })
+            .unwrap();
+        assert!(store.has_message_cursor(gid, 3).unwrap());
+        assert_eq!(store.load_group(gid).unwrap().unwrap().fetch_cursor, 3);
+    }
+
+    #[test]
+    fn an_echo_is_read_without_being_used_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let echo = OutboundEchoRecord {
+            sealed_b64: "c2VhbGVk".into(),
+            gid: "g".into(),
+            event_id: "e".into(),
+            kind: 9,
+            created_at: 1,
+            content: "mine".into(),
+            tags: Vec::new(),
+            media_key: None,
+        };
+        store.record_outbound_echo(&echo).unwrap();
+        assert_eq!(
+            store
+                .outbound_echo(&echo.sealed_b64)
+                .unwrap()
+                .unwrap()
+                .content,
+            "mine"
+        );
+        assert!(store.outbound_echo(&echo.sealed_b64).unwrap().is_some());
+        store.delete_outbound_echo(&echo.sealed_b64).unwrap();
+        assert!(store.outbound_echo(&echo.sealed_b64).unwrap().is_none());
+    }
 
     #[test]
     fn a_profile_keeps_its_banner_about_and_nip05() {

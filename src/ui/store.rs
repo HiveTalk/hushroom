@@ -567,6 +567,10 @@ pub struct HushroomStore {
     pub synced_jump_seq: u64,
     pub synced_unread_seq: u64,
     pub synced_edit_item: Option<String>,
+    /// The profile last put into the five profile inputs, in their order
+    /// (display name, name, about, picture, NIP-05): an input still holding
+    /// it has not been edited, and takes the next one that arrives.
+    pub synced_profile: [String; 5],
     pub synced_video_key: Option<(String, String, usize)>,
     pub video_popout_open: bool,
 
@@ -1126,6 +1130,7 @@ impl HushroomStore {
             synced_jump_seq: NO_JUMP_SEEN,
             synced_unread_seq: 0,
             synced_edit_item: None,
+            synced_profile: Default::default(),
             synced_video_key: None,
             video_popout_open: false,
 
@@ -1256,15 +1261,14 @@ impl HushroomStore {
 
     /// Whether the folder holds an account that can be resumed. Finding out
     /// reads the key file and opens the database, so the answer is kept
-    /// until an action, something from the backend, or setting the account
-    /// aside could have changed it.
+    /// until, with nobody signed in, an action, something from the backend,
+    /// or setting the account aside could have changed it.
     pub fn can_restore(&self) -> bool {
         self.saved_account
             .get_or(|| chat::can_restore(&self.root))
     }
 
     pub fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
-        self.saved_account.forget();
         if matches!(&action, Action::ViewImage { .. } | Action::CloseImage) {
             // A picture opened again starts whole, not where it was left.
             self.image_view = ImageView::default();
@@ -1518,8 +1522,6 @@ impl HushroomStore {
                 }
                 let alive = this
                     .update(cx, |store, cx| {
-                        // The backend is what writes the account.
-                        store.saved_account.forget();
                         let mut all_effects = Vec::new();
                         for ev in batch {
                             match &ev {
@@ -1803,6 +1805,13 @@ impl HushroomStore {
     }
 
     fn after_state_change(&mut self, cx: &mut Context<Self>) {
+        // An action or the backend (which writes the account) may have
+        // changed whether one can be resumed. Only the sign-in page asks, so
+        // the disk is read again only while nobody is signed in.
+        if self.app.state.account.is_none() {
+            self.saved_account.forget();
+        }
+
         // Sync tray unread badge and call status
         if let Some(ref tray) = self.tray {
             let unread = self
@@ -1891,34 +1900,37 @@ impl HushroomStore {
             _ => {}
         }
 
-        // Populate Cordn profile editor inputs once snapshot arrives if empty
+        // Bring the profile editor's inputs up to the account's profile as it
+        // arrives or changes on another device, leaving an input the person
+        // has edited as they left it.
         #[cfg(feature = "cordn")]
         if let Some(ref snap) = self.app.state.cordn {
-            if self.profile_display_input.read(cx).content.is_empty()
-                && !snap.own_display_name.is_empty()
+            let remote = [
+                snap.own_display_name.clone(),
+                snap.own_name.clone(),
+                snap.own_about.clone(),
+                snap.own_picture.clone().unwrap_or_default(),
+                snap.own_nip05.clone().unwrap_or_default(),
+            ];
+            let inputs = [
+                self.profile_display_input.clone(),
+                self.profile_name_input.clone(),
+                self.profile_about_input.clone(),
+                self.profile_avatar_input.clone(),
+                self.profile_nip05_input.clone(),
+            ];
+            for ((input, synced), remote) in
+                inputs.iter().zip(self.synced_profile.iter_mut()).zip(remote)
             {
-                let v = snap.own_display_name.clone();
-                self.profile_display_input.update(cx, |s, cx| s.set_content(v, cx));
-            }
-            if self.profile_name_input.read(cx).content.is_empty() && !snap.own_name.is_empty() {
-                let v = snap.own_name.clone();
-                self.profile_name_input.update(cx, |s, cx| s.set_content(v, cx));
-            }
-            if self.profile_about_input.read(cx).content.is_empty() && !snap.own_about.is_empty() {
-                let v = snap.own_about.clone();
-                self.profile_about_input.update(cx, |s, cx| s.set_content(v, cx));
-            }
-            if self.profile_avatar_input.read(cx).content.is_empty()
-                && let Some(ref pic) = snap.own_picture
-            {
-                let v = pic.clone();
-                self.profile_avatar_input.update(cx, |s, cx| s.set_content(v, cx));
-            }
-            if self.profile_nip05_input.read(cx).content.is_empty()
-                && let Some(ref nip) = snap.own_nip05
-            {
-                let v = nip.clone();
-                self.profile_nip05_input.update(cx, |s, cx| s.set_content(v, cx));
+                if *synced == remote {
+                    continue;
+                }
+                let shown = input.read(cx).content.clone();
+                if shown.is_empty() || shown.as_ref() == synced.as_str() {
+                    let value = remote.clone();
+                    input.update(cx, |s, cx| s.set_content(value, cx));
+                }
+                *synced = remote;
             }
         }
 
@@ -1971,6 +1983,30 @@ impl HushroomStore {
 
         // Sync incoming NIP-64 / Chess moves from the open room's timeline
         self.sync_room_chess_timeline(cx);
+
+        // Decode the thumbnails of newly staged pictures off the UI thread.
+        let to_decode: Vec<std::path::PathBuf> = self
+            .app
+            .state
+            .staged()
+            .iter()
+            .filter(|staged| staged.image && self.images.begin_staged_thumbnail(&staged.path))
+            .map(|staged| staged.path.clone())
+            .collect();
+        for path in to_decode {
+            cx.spawn(async move |this, cx| {
+                let decoding = path.clone();
+                let thumb = cx
+                    .background_executor()
+                    .spawn(async move { super::images::path_to_thumbnail(&decoding, 240) })
+                    .await;
+                let _ = this.update(cx, |s, cx| {
+                    s.images.finish_staged_thumbnail(&path, thumb);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
 
         // Flush any uncached image URLs referenced during last frame
         let pending = self.images.take_pending();
