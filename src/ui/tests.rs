@@ -1571,3 +1571,60 @@ fn custom_themes_saved_with_six_colors_still_load() {
     assert_eq!(p.raised, theme::YAP.palette.raised);
     assert!(decoded.twin.is_none());
 }
+
+/// What a chat bubble of `variant` is filled with, laid over the chat
+/// background, as the kit's `Bubble` paints it.
+fn bubble_surface(variant: kit::ui::BubbleVariant, t: &kit::core::Theme) -> gpui::Hsla {
+    use kit::ui::BubbleVariant;
+    let fill = match variant {
+        BubbleVariant::Default => t.primary,
+        BubbleVariant::Secondary => t.secondary,
+        BubbleVariant::Muted => t.muted,
+        BubbleVariant::Tinted => t.primary.opacity(0.13),
+        BubbleVariant::Outline => t.card,
+        other => panic!("no surface worked out for {other:?}"),
+    };
+    let top: gpui::Rgba = fill.into();
+    let under: gpui::Rgba = t.background.into();
+    let mix = |a: f32, b: f32| a * top.a + b * (1.0 - top.a);
+    gpui::Rgba {
+        r: mix(top.r, under.r),
+        g: mix(top.g, under.g),
+        b: mix(top.b, under.b),
+        a: 1.0,
+    }
+    .into()
+}
+
+#[test]
+fn chat_bubble_text_is_readable_in_every_theme() {
+    use kit::wcag_contrast;
+
+    let mut layouts = Vec::new();
+    for bt in theme::BUILT_IN {
+        let mut layout = Layout::default();
+        layout.theme = Some(bt.id.to_owned());
+        layouts.push(layout);
+    }
+    for &choice in &AnthosBaseChoice::ALL {
+        for dark in [true, false] {
+            let mut layout = Layout::default();
+            layout.use_anthos_palette = true;
+            layout.anthos_base = choice;
+            layout.anthos_dark_mode = Some(dark);
+            layouts.push(layout);
+        }
+    }
+    for layout in layouts {
+        let (_, t, name) = theme::resolve_layout_themes(&layout);
+        for own in [true, false] {
+            let surface = bubble_surface(super::views::message_row::bubble_variant(own), &t);
+            let ratio = wcag_contrast(t.foreground, surface);
+            assert!(
+                ratio >= 4.5,
+                "{name}: text in {} bubble has contrast {ratio:.2}, below WCAG AA 4.5",
+                if own { "your own" } else { "someone else's" },
+            );
+        }
+    }
+}
