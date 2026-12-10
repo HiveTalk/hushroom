@@ -54,7 +54,7 @@ use crate::{
         Delivery, Direction, Event, ForwardFailure, History, NewPoll, Notice, NoticeKind,
         Notification, Picture, Placement, Poll, PollAnswer, Reaction, Reacts, Reply, Role,
         RoomIndex, ServerFolder, Start, Video, VideoCommand, decode_preview, decode_view,
-        notification_text, plain_snippet, sort_members,
+        notification_text, plain_snippet, rooms_with_member, sort_members,
     },
     mention::{Mentioned, Target as MentionTarget},
     network::{Network, CORDN_PREFIX},
@@ -419,6 +419,11 @@ pub enum CordnCommand {
     FetchPictures {
         urls: Vec<String>,
     },
+    /// Find the groups `pubkey` is in with this account, answered with
+    /// [`Event::CommonGroups`], and fetch their profile afresh.
+    LookUpPerson {
+        pubkey: String,
+    },
     AddCustomEmoji {
         shortcode: String,
         url: String,
@@ -530,6 +535,9 @@ pub struct CordnSnapshot {
     /// What a group's details show, by room id.
     pub room_details: HashMap<String, CordnRoomDetails>,
     pub contacts: Vec<Contact>,
+    /// What people's profile cards show besides their name and avatar, by
+    /// their hex key in lower case. Only people whose profile has some of it.
+    pub profile_cards: HashMap<String, CordnProfileCard>,
     pub welcomes: Vec<CordnWelcome>,
     pub join_requests: Vec<CordnJoinRequest>,
     pub answered_join_requests: usize,
@@ -546,6 +554,32 @@ pub struct CordnSnapshot {
     pub user_gifs: Vec<UserGif>,
     pub custom_emoji_pictures: HashMap<String, Arc<Picture>>,
     pub active_calls: HashMap<String, CallAnnouncement>,
+}
+
+/// What a person's Nostr profile (kind 0) says besides their name and
+/// picture.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CordnProfileCard {
+    pub about: String,
+    pub nip05: Option<String>,
+    pub banner: Option<String>,
+}
+
+impl CordnProfileCard {
+    fn of(details: &hushroom_cordn::nostr::profiles::ProfileDetails) -> Option<Self> {
+        let given = |v: &Option<String>| {
+            v.as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+        };
+        let card = Self {
+            about: given(&details.about).unwrap_or_default(),
+            nip05: given(&details.nip05),
+            banner: given(&details.banner),
+        };
+        (card != Self::default()).then_some(card)
+    }
 }
 
 /// What the details of a group show besides its name, description and

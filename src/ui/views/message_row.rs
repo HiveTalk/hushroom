@@ -65,6 +65,18 @@ pub fn starts_new_day(prev: Option<&ChatMessage>, cur: &ChatMessage) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The look of a chat bubble. Your own messages sit on a light tint of the
+/// accent rather than on the solid accent: the text in a bubble, its code
+/// blocks and its cards keep the theme's own colors, and on a solid accent
+/// that text could not be read in any theme.
+pub(crate) fn bubble_variant(own: bool) -> BubbleVariant {
+    if own {
+        BubbleVariant::Tinted
+    } else {
+        BubbleVariant::Muted
+    }
+}
+
 pub fn render_message_row(
     store: &Entity<HushroomStore>,
     ix: usize,
@@ -1618,13 +1630,8 @@ pub fn render_message_row(
         } else {
             MessageAlign::Start
         };
-        let bubble_variant = if msg.own {
-            BubbleVariant::Default
-        } else {
-            BubbleVariant::Muted
-        };
         let mut bubble = Bubble::new(SharedString::from(format!("msg-bubble-{ix}")))
-            .variant(bubble_variant)
+            .variant(bubble_variant(msg.own))
             .max_w(px(540.0));
         if let Some(ref r) = msg.reply {
             bubble = bubble.reply_to(format!("@{}", r.author), r.body.clone());

@@ -11,11 +11,13 @@ own=(
   src/keychain.rs
   src/notify_macos.rs
   src/ui/app_menu.rs
+  src/ui/cordn_theme.rs
   src/ui/image_view.rs
   src/ui/kept.rs
   src/ui/views/calendar.rs
   src/ui/views/events_page.rs
   src/ui/views/group_details.rs
+  src/ui/views/profile_card.rs
   src/ui/views/settings/key_packages.rs
   crates/hushroom-core/src/calendar_event.rs
   crates/hushroom-core/src/cordn_chat/calendar.rs

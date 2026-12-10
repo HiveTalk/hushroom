@@ -189,6 +189,7 @@ impl Cordn {
             CordnCommand::FetchPictures { urls } => {
                 self.fetch_pictures(urls);
             }
+            CordnCommand::LookUpPerson { pubkey } => self.on_look_up_person(pubkey, events),
             CordnCommand::AddCustomEmoji { shortcode, url } => self.on_add_custom_emoji(shortcode, url, events),
             CordnCommand::AddUserGif {
                 shortcode,
@@ -568,6 +569,30 @@ impl Cordn {
             )));
         } else {
             self.publish_snapshot(events);
+        }
+    }
+
+    /// Answers which groups someone is in with this account, from each
+    /// group's member list as this device holds it, and asks relays for
+    /// their profile again, which may since have gained a banner or an
+    /// about.
+    fn on_look_up_person(&mut self, pubkey: String, events: &UnboundedSender<Event>) {
+        let groups = self.runtime.store_snapshot_groups().unwrap_or_default();
+        let rooms = rooms_with_member(
+            &pubkey,
+            groups
+                .iter()
+                .map(|g| (room_id(&g.gid), group_member_pubkeys(g))),
+        );
+        let _ = events.send(Event::CommonGroups {
+            person: pubkey.clone(),
+            rooms,
+        });
+        if pubkey.len() == 64 && pubkey.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let rt = self.runtime.clone();
+            self.tasks.spawn(async move {
+                let _ = rt.fetch_profiles(&[pubkey.to_ascii_lowercase()]).await;
+            });
         }
     }
 

@@ -13,6 +13,7 @@ pub mod group_details;
 pub mod header;
 pub mod inbox;
 pub mod message_row;
+pub mod profile_card;
 pub mod rail;
 pub mod right_panels;
 pub mod settings;

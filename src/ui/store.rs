@@ -2926,6 +2926,18 @@ impl HushroomStore {
         if cur_pal.dark == want_dark {
             return;
         }
+        let cur_custom = self.layout.theme.as_deref().and_then(|id| {
+            self.layout.custom_themes.iter_mut().find(|c| c.id == id)
+        });
+        if let Some(custom) = cur_custom
+            && let Some(twin) = custom.twin
+            && twin.dark == want_dark
+        {
+            custom.twin = Some(std::mem::replace(&mut custom.palette, twin));
+            let id = custom.id.clone();
+            self.cycle_theme(Some(id), window, cx);
+            return;
+        }
         let cur_id = self.layout.theme.as_deref().unwrap_or("yap");
         if want_dark {
             match cur_id {
@@ -2936,6 +2948,7 @@ impl HushroomStore {
                     self.select_anthos_palette(AnthosBaseChoice::RosePine, true, window, cx)
                 }
                 "sakura" => self.cycle_theme(Some("bonfire".to_owned()), window, cx),
+                "navy-light" => self.cycle_theme(Some("navy".to_owned()), window, cx),
                 _ => self.cycle_theme(Some("yap".to_owned()), window, cx),
             }
         } else {
@@ -2953,6 +2966,7 @@ impl HushroomStore {
                 "tokyo-night" => {
                     self.select_anthos_palette(AnthosBaseChoice::TokyoNight, false, window, cx)
                 }
+                "navy" => self.cycle_theme(Some("navy-light".to_owned()), window, cx),
                 _ => self.cycle_theme(Some("catppuccin-latte".to_owned()), window, cx),
             }
         }
