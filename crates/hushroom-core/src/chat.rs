@@ -14,6 +14,10 @@ use crate::{
 pub const MAX_MESSAGE_BYTES: usize = 16_000;
 pub const PREVIEW_WIDTH: u32 = 550;
 pub const PREVIEW_HEIGHT: u32 = 400;
+/// Inline expressions are never shown anywhere near attachment size; decoding
+/// them at their real order of magnitude is what keeps animated ones small.
+pub const EXPRESSION_PREVIEW_WIDTH: u32 = 160;
+pub const EXPRESSION_PREVIEW_HEIGHT: u32 = 160;
 /// The pictures a pinned message's or a search result's card shows at
 /// most; it names the rest.
 pub const FOUND_PICTURES: usize = 4;
@@ -2398,6 +2402,12 @@ pub(crate) fn decode_preview(data: &[u8]) -> Option<Picture> {
     decode_picture(data, PREVIEW_WIDTH, PREVIEW_HEIGHT)
 }
 
+/// Decode a custom emoji or inline GIF at the size expressions show.
+#[cfg(any(feature = "cordn", test))]
+pub(crate) fn decode_expression_preview(data: &[u8]) -> Option<Picture> {
+    decode_picture(data, EXPRESSION_PREVIEW_WIDTH, EXPRESSION_PREVIEW_HEIGHT)
+}
+
 /// Decode an image for the viewer, shrunk to fit a large window.
 #[cfg(any(feature = "cordn", test))]
 pub(crate) fn decode_view(data: &[u8]) -> Option<Picture> {
@@ -3223,6 +3233,8 @@ mod tests {
         let preview = decode_preview(&png(800, 500)).unwrap();
         // Discord's previews go up to 550 by 400.
         assert_eq!((preview.width, preview.height), (550, 344));
+        let expression = decode_expression_preview(&png(800, 500)).unwrap();
+        assert_eq!((expression.width, expression.height), (160, 100));
     }
 
     #[test]

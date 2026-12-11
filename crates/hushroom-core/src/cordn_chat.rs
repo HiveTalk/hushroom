@@ -53,8 +53,9 @@ use crate::{
         Attachment, ChatMember, ChatMessage, ChatRoom, ChatServer, ChessNip64, Command, Contact,
         Delivery, Direction, Event, ForwardFailure, History, NewPoll, Notice, NoticeKind,
         Notification, Picture, Placement, Poll, PollAnswer, Reaction, Reacts, Reply, Role,
-        RoomIndex, ServerFolder, Start, Video, VideoCommand, decode_preview, decode_view,
-        notification_text, plain_snippet, rooms_with_member, sort_members,
+        RoomIndex, ServerFolder, Start, Video, VideoCommand, decode_expression_preview,
+        decode_preview, decode_view, notification_text, plain_snippet, rooms_with_member,
+        sort_members,
     },
     mention::{Mentioned, Target as MentionTarget},
     network::{Network, CORDN_PREFIX},
@@ -1209,7 +1210,7 @@ impl Cordn {
         for &sc in &BuiltInPack::NAMES {
             if let Some(bytes) = BuiltInPack::bytes(sc) {
                 initial_bytes.insert(sc.to_owned(), ("image/webp".to_owned(), bytes.to_vec()));
-                if let Some(pic) = decode_preview(bytes) {
+                if let Some(pic) = decode_expression_preview(bytes) {
                     custom_emoji_pictures.insert(sc.to_owned(), Arc::new(pic));
                 }
             }

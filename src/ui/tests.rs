@@ -139,6 +139,36 @@ fn picture_to_render_image_keeps_animation_frames_and_delays() {
 }
 
 #[test]
+fn picture_to_render_image_samples_long_animations_within_memory_budget() {
+    let (width, height, count) = (200, 200, 80);
+    let mut data = Vec::new();
+    {
+        let mut encoder = image::codecs::gif::GifEncoder::new(&mut data);
+        for index in 0..count {
+            let frame = Frame::from_parts(
+                RgbaImage::from_pixel(width, height, image::Rgba([index as u8, 0, 0, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(50, 1),
+            );
+            encoder.encode_frame(frame).expect("gif frame encodes");
+        }
+    }
+    let picture = decode_picture(&data, width, height).expect("long gif decodes");
+    let rendered = picture_to_render_image(&picture).expect("long animation converts");
+
+    // A 200x200 frame is 160,000 bytes, so 80 whole frames would take over
+    // 12 MiB. Keeping every other one stays under the 8 MiB animation budget
+    // and doubles their delays, preserving roughly the same loop duration.
+    assert_eq!(rendered.frame_count(), 40);
+    assert_eq!(rendered.delay(0).numer_denom_ms(), (100, 1));
+    let bytes: usize = (0..rendered.frame_count())
+        .map(|index| rendered.as_bytes(index).map_or(0, <[u8]>::len))
+        .sum();
+    assert!(bytes <= 8 * 1024 * 1024, "animation uses {bytes} bytes");
+}
+
+#[test]
 fn all_built_in_themes_map_to_anthos_and_custom_themes_round_trip() {
     assert_eq!(theme::BUILT_IN.len(), 12);
     let navy = theme::lookup(Some("navy"), &[]);

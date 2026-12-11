@@ -367,7 +367,7 @@ impl Cordn {
                                     }
                                     final_body.push_str(&token);
                                 }
-                                let pic = decode_preview(&bytes).map(Arc::new);
+                                let pic = decode_expression_preview(&bytes).map(Arc::new);
                                 let _ = done_tx.send(Done::EmojiLoaded {
                                     shortcode,
                                     mime: mime.to_owned(),
@@ -420,7 +420,7 @@ impl Cordn {
                                 } else {
                                     "image/png".to_owned()
                                 };
-                                let pic = decode_preview(&bytes).map(Arc::new);
+                                let pic = decode_expression_preview(&bytes).map(Arc::new);
                                 let _ = done_tx.send(Done::EmojiLoaded {
                                     shortcode: sc.clone(),
                                     mime: mime.clone(),

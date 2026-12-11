@@ -8,7 +8,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     path::Path,
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 use gpui::RenderImage;
@@ -16,10 +16,10 @@ use smallvec::smallvec;
 use hushroom_core::chat::Picture;
 
 /// The most decoded pixel data one animation upload may hold. GPUI animates
-/// a [`RenderImage`] from frames held together, so a very long or large one
-/// shows its first frame rather than taking hundreds of megabytes here and in
-/// the sprite atlas.
-const MOST_ANIMATION_BYTES: usize = 24 * 1024 * 1024;
+/// a [`RenderImage`] from frames held together, so a long one keeps every
+/// nth frame and stretches their delays: the motion and duration stay
+/// recognizable without hundreds of megabytes here and in the sprite atlas.
+const MOST_ANIMATION_BYTES: usize = 8 * 1024 * 1024;
 
 fn bgra_frame(
     width: u32,
@@ -55,24 +55,44 @@ pub fn picture_to_render_image(picture: &Picture) -> Option<Arc<RenderImage>> {
     let expected = (picture.width as usize)
         .checked_mul(picture.height as usize)?
         .checked_mul(4)?;
-    let first_delay = picture
-        .animation
+    let animation = picture.animation.as_ref().and_then(|animation| {
+        let count = animation.delays.len();
+        if count <= 1 || expected == 0 || expected > MOST_ANIMATION_BYTES / 2 {
+            return None;
+        }
+        let most_frames = (MOST_ANIMATION_BYTES / expected).min(count).max(2);
+        let stride = count.div_ceil(most_frames);
+        let delays: Vec<u32> = (0..count)
+            .step_by(stride)
+            .map(|start| {
+                let end = (start + stride).min(count);
+                animation.delays[start..end]
+                    .iter()
+                    .fold(0u32, |sum, delay| sum.saturating_add(*delay))
+            })
+            .collect();
+        (stride <= count).then_some((stride, delays))
+    });
+    let first_delay = animation
         .as_ref()
-        .and_then(|animation| animation.delays.first().copied())
+        .and_then(|(_, delays)| delays.first().copied())
+        .or_else(|| {
+            picture
+                .animation
+                .as_ref()
+                .and_then(|animation| animation.delays.first().copied())
+        })
         .unwrap_or(100);
     let first = bgra_frame(picture.width, picture.height, &picture.rgba, first_delay)?;
     let mut frames = smallvec![first];
-    if let Some(animation) = &picture.animation
-        && animation.delays.len() > 1
-        && expected
-            .checked_mul(animation.delays.len())
-            .is_some_and(|total| total <= MOST_ANIMATION_BYTES)
-    {
-        let rest = picture
-            .frames()
-            .skip(1)
-            .zip(animation.delays.iter().copied().skip(1));
-        for (rgba, delay_ms) in rest {
+    if let Some((stride, delays)) = animation {
+        for (index, rgba) in picture.frames().enumerate().skip(1) {
+            if index % stride != 0 {
+                continue;
+            }
+            let Some(delay_ms) = delays.get(index / stride).copied() else {
+                break;
+            };
             let Some(frame) = bgra_frame(picture.width, picture.height, &rgba, delay_ms) else {
                 break;
             };
@@ -106,6 +126,18 @@ pub fn path_to_thumbnail(path: &Path, max_dim: u32) -> Option<Arc<RenderImage>> 
 /// backing store's own horizon (hushroom-core's `KEPT_PICTURES` of 400) plus room
 /// for the hundreds of small pictures the emoji picker shows.
 pub(crate) const CACHED_URL_IMAGES: usize = 512;
+/// The most direct attachment/expression conversions held at once.
+pub(crate) const CACHED_PTR_IMAGES: usize = 256;
+/// Approximate decoded byte ceilings for the two conversion caches. Counts
+/// alone are not a memory bound once one entry can hold an animation's frames.
+pub(crate) const CACHED_URL_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const CACHED_PTR_IMAGE_BYTES: usize = 96 * 1024 * 1024;
+
+fn render_image_bytes(image: &RenderImage) -> usize {
+    (0..image.frame_count())
+        .map(|index| image.as_bytes(index).map_or(0, <[u8]>::len))
+        .sum()
+}
 
 /// A URL-keyed cache entry: the source `Arc<Picture>` address so updates
 /// invalidate automatically, and the last-used tick so the least recently
@@ -113,6 +145,16 @@ pub(crate) const CACHED_URL_IMAGES: usize = 512;
 struct UrlImage {
     ptr: usize,
     tick: u64,
+    bytes: usize,
+    image: Arc<RenderImage>,
+}
+
+/// A direct-picture cache entry. The weak source picture tells a live key
+/// from an address the allocator reused after the source was dropped.
+struct PtrImage {
+    picture: Weak<Picture>,
+    tick: u64,
+    bytes: usize,
     image: Arc<RenderImage>,
 }
 
@@ -120,8 +162,10 @@ struct UrlImage {
 struct ImageCacheInner {
     /// Cached by URL / cache-key, evicting the least recently shown past [`CACHED_URL_IMAGES`].
     by_url: HashMap<String, UrlImage>,
+    url_bytes: usize,
     /// Cached direct-picture uploads (message attachments with decoded `Picture` without a separate URL).
-    by_ptr: HashMap<usize, Arc<RenderImage>>,
+    by_ptr: HashMap<usize, PtrImage>,
+    ptr_bytes: usize,
     /// Cached local staged thumbnails by path string.
     staged_thumbs: HashMap<String, Option<Arc<RenderImage>>>,
     /// Latest live video/camera frame per feed key.
@@ -133,7 +177,7 @@ struct ImageCacheInner {
     /// Pending URLs queued during UI render to fetch asynchronously on the next store tick.
     requested: HashSet<String>,
     pending_fetch: Vec<String>,
-    /// Monotonic clock for least-recently-used ordering of `by_url`.
+    /// Monotonic clock for least-recently-used ordering of `by_url` and `by_ptr`.
     lru_tick: u64,
 }
 
@@ -145,22 +189,55 @@ impl ImageCacheInner {
     }
 
     /// Evicts the least recently shown URL images down to three quarters of
-    /// [`CACHED_URL_IMAGES`], retiring them for GPU atlas eviction. Runs only
-    /// past capacity, so its scan is amortized across many inserts.
+    /// their count and byte budgets, retiring them for GPU atlas eviction.
+    /// Runs only past capacity, so its scan is amortized across many inserts.
     fn evict_stale_urls(&mut self) {
-        if self.by_url.len() <= CACHED_URL_IMAGES {
+        if self.by_url.len() <= CACHED_URL_IMAGES && self.url_bytes <= CACHED_URL_IMAGE_BYTES {
             return;
         }
-        let keep = CACHED_URL_IMAGES * 3 / 4;
-        let evict = self.by_url.len() - keep;
+        let keep_count = CACHED_URL_IMAGES * 3 / 4;
+        let keep_bytes = CACHED_URL_IMAGE_BYTES * 3 / 4;
         let mut oldest: Vec<(u64, String)> = self
             .by_url
             .iter()
             .map(|(url, entry)| (entry.tick, url.clone()))
             .collect();
         oldest.sort_unstable_by_key(|(tick, _)| *tick);
-        for (_, url) in oldest.into_iter().take(evict) {
+        for (_, url) in oldest {
+            if self.by_url.len() <= 1
+                || (self.by_url.len() <= keep_count && self.url_bytes <= keep_bytes)
+            {
+                break;
+            }
             if let Some(entry) = self.by_url.remove(&url) {
+                self.url_bytes = self.url_bytes.saturating_sub(entry.bytes);
+                self.stale_images.push(entry.image);
+            }
+        }
+    }
+
+    /// Evicts the least recently shown direct pictures down to three quarters
+    /// of their count and byte budgets.
+    fn evict_stale_ptrs(&mut self) {
+        if self.by_ptr.len() <= CACHED_PTR_IMAGES && self.ptr_bytes <= CACHED_PTR_IMAGE_BYTES {
+            return;
+        }
+        let keep_count = CACHED_PTR_IMAGES * 3 / 4;
+        let keep_bytes = CACHED_PTR_IMAGE_BYTES * 3 / 4;
+        let mut oldest: Vec<(u64, usize)> = self
+            .by_ptr
+            .iter()
+            .map(|(ptr, entry)| (entry.tick, *ptr))
+            .collect();
+        oldest.sort_unstable_by_key(|(tick, _)| *tick);
+        for (_, ptr) in oldest {
+            if self.by_ptr.len() <= 1
+                || (self.by_ptr.len() <= keep_count && self.ptr_bytes <= keep_bytes)
+            {
+                break;
+            }
+            if let Some(entry) = self.by_ptr.remove(&ptr) {
+                self.ptr_bytes = self.ptr_bytes.saturating_sub(entry.bytes);
                 self.stale_images.push(entry.image);
             }
         }
@@ -196,16 +273,21 @@ impl ImageCache {
                 return Some(entry.image.clone());
             }
             if let Some(render) = picture_to_render_image(pic) {
-                if let Some(old) = inner.by_url.insert(
+                if let Some(old) = inner.by_url.remove(url) {
+                    inner.url_bytes = inner.url_bytes.saturating_sub(old.bytes);
+                    inner.stale_images.push(old.image);
+                }
+                let bytes = render_image_bytes(&render);
+                inner.by_url.insert(
                     url.to_owned(),
                     UrlImage {
                         ptr,
                         tick,
+                        bytes,
                         image: render.clone(),
                     },
-                ) {
-                    inner.stale_images.push(old.image);
-                }
+                );
+                inner.url_bytes = inner.url_bytes.saturating_add(bytes);
                 inner.evict_stale_urls();
                 return Some(render);
             }
@@ -221,15 +303,32 @@ impl ImageCache {
     pub fn get_picture(&self, pic: &Arc<Picture>) -> Option<Arc<RenderImage>> {
         let ptr = Arc::as_ptr(pic) as usize;
         let mut inner = self.inner.borrow_mut();
-        if let Some(cached) = inner.by_ptr.get(&ptr) {
-            return Some(cached.clone());
+        let tick = inner.tick();
+        let stale_key = match inner.by_ptr.get_mut(&ptr) {
+            Some(cached) if cached.picture.upgrade().is_some() => {
+                cached.tick = tick;
+                return Some(cached.image.clone());
+            }
+            Some(_) => true,
+            None => false,
+        };
+        if stale_key && let Some(cached) = inner.by_ptr.remove(&ptr) {
+            inner.ptr_bytes = inner.ptr_bytes.saturating_sub(cached.bytes);
+            inner.stale_images.push(cached.image);
         }
         let render = picture_to_render_image(pic)?;
-        if inner.by_ptr.len() > 256 {
-            let drained: Vec<_> = inner.by_ptr.drain().map(|(_, v)| v).collect();
-            inner.stale_images.extend(drained);
-        }
-        inner.by_ptr.insert(ptr, render.clone());
+        let bytes = render_image_bytes(&render);
+        inner.by_ptr.insert(
+            ptr,
+            PtrImage {
+                picture: Arc::downgrade(pic),
+                tick,
+                bytes,
+                image: render.clone(),
+            },
+        );
+        inner.ptr_bytes = inner.ptr_bytes.saturating_add(bytes);
+        inner.evict_stale_ptrs();
         Some(render)
     }
 

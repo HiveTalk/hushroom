@@ -62,7 +62,7 @@ impl Cordn {
                         "image/png".to_owned()
                     };
                     let b_clone = b.clone();
-                    let pic = tokio::task::spawn_blocking(move || decode_preview(&b_clone))
+                    let pic = tokio::task::spawn_blocking(move || decode_expression_preview(&b_clone))
                         .await
                         .ok()
                         .flatten()
@@ -176,7 +176,7 @@ impl Cordn {
                 let (bytes, picture) = match rt.download_media(&mref, &mk).await {
                     Ok(b) if b.len() <= PREVIEW_MAX_BYTES => {
                         let b_clone = b.clone();
-                        let pic = tokio::task::spawn_blocking(move || decode_preview(&b_clone))
+                        let pic = tokio::task::spawn_blocking(move || decode_expression_preview(&b_clone))
                             .await
                             .ok()
                             .flatten()
