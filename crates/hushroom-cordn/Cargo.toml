@@ -23,7 +23,7 @@ hmac = "0.12"
 k256 = { version = "0.13.4", features = ["schnorr", "ecdh", "sha2"] }
 pbkdf2 = { version = "0.12", features = ["hmac"] }
 rand = "0.9"
-reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider"] }
+reqwest = { version = "0.12", default-features = false, features = ["http2", "rustls-tls-no-provider"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 rustls.workspace = true
 serde.workspace = true

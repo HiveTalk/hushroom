@@ -1152,13 +1152,17 @@ pub fn render_message_row(
             for r in &msg.reactions {
                 let sc = r.key.trim().trim_start_matches(':').trim_end_matches(':');
                 let pic_opt = (!sc.is_empty()).then(|| {
-                    msg.inline_emojis.get(sc).or_else(|| {
-                        s.app
-                            .state
-                            .cordn
-                            .as_ref()
-                            .and_then(|snap| snap.custom_emoji_pictures.get(sc))
-                    })
+                    msg.inline_emojis
+                        .iter()
+                        .find(|(k, _)| k == sc)
+                        .map(|(_, pic)| pic)
+                        .or_else(|| {
+                            s.app
+                                .state
+                                .cordn
+                                .as_ref()
+                                .and_then(|snap| snap.custom_emoji_pictures.get(sc))
+                        })
                 }).flatten();
                 let ri = pic_opt.and_then(|pic| s.images.get_picture(pic));
                 if ri.is_some() {

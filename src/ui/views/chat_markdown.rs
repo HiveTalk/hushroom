@@ -479,7 +479,7 @@ pub fn render_chat_message_content(
     ix: usize,
     item_id: &str,
     body: &str,
-    inline_emojis: &HashMap<String, Arc<Picture>>,
+    inline_emojis: &[(String, Arc<Picture>)],
     revealed_spoilers: &HashSet<(String, usize)>,
     edited: bool,
     p: &HushroomPalette,
@@ -494,13 +494,17 @@ pub fn render_chat_message_content(
     if !shortcodes.is_empty() {
         let s = store.read(cx);
         for sc in &shortcodes {
-            if let Some(pic) = inline_emojis.get(sc).or_else(|| {
-                s.app
-                    .state
-                    .cordn
-                    .as_ref()
-                    .and_then(|snap| snap.custom_emoji_pictures.get(sc))
-            }) && let Some(ri) = s.images.get_picture(pic)
+            if let Some(pic) = inline_emojis
+                .iter()
+                .find(|(k, _)| k == sc)
+                .map(|(_, pic)| pic)
+                .or_else(|| {
+                    s.app
+                        .state
+                        .cordn
+                        .as_ref()
+                        .and_then(|snap| snap.custom_emoji_pictures.get(sc))
+                }) && let Some(ri) = s.images.get_picture(pic)
             {
                 emoji_images.insert(sc.clone(), ri);
             }

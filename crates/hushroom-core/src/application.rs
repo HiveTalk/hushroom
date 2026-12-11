@@ -18,7 +18,6 @@ use crate::{
 mod calls;
 pub(crate) mod compose;
 mod cosmetics;
-mod gifs;
 mod header;
 mod join;
 mod members;
@@ -31,10 +30,8 @@ mod profiles;
 mod reactions;
 mod rooms;
 mod session;
-mod stickers;
 
 pub use cosmetics::Cosmetics;
-pub use gifs::{AskedPicture, GifPicker, GifPicture, GifView};
 pub use join::JoinDialog;
 pub use place_search::Place;
 pub use places::{ChannelAsk, ChannelDialog, LeaveDialog, ListedCategory};
@@ -43,7 +40,6 @@ pub use polls::{
 };
 pub use reactions::{ReactionTip, ReactionsWindow, TIP_PEOPLE};
 pub use rooms::{MenuChoice, network_id, network_link};
-pub use stickers::{FREQUENT_STICKERS, ServerStickers, StickerPicker, StickerPicture, StickerUse};
 
 use calls::call_sounds;
 use compose::has_markdown;
@@ -432,13 +428,6 @@ pub struct AppState {
     pub hovered_reaction: Option<(String, String)>,
     pub reaction_tips: Vec<ReactionTip>,
     pub reactions: Option<ReactionsWindow>,
-    /// The GIF picker, and the account's favourite GIFs once fetched,
-    /// counting each change for the stars on messages' GIFs.
-    pub gifs: GifPicker,
-    pub favorite_gifs: Option<Vec<chat::FavoriteGif>>,
-    pub favorite_gifs_changed: u32,
-    /// The sticker picker, and Discord's default packs once they came.
-    pub stickers: StickerPicker,
     pub add_people: Option<AddPeople>,
     /// The image viewer, open over the selected room.
     pub viewer: Option<Viewer>,
@@ -501,8 +490,6 @@ impl AppState {
             || self.poll_draft.is_some()
             || self.forwarding.is_some()
             || self.mention_query.is_some()
-            || self.gifs.open
-            || self.stickers.open
     }
 
     /// The message being edited, in the selected room.

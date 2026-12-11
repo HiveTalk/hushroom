@@ -600,7 +600,14 @@ impl Cordn {
                 });
             }
 
-            let mut inline_emojis: HashMap<String, Arc<Picture>> = HashMap::new();
+            let mut inline_emojis: Vec<(String, Arc<Picture>)> = Vec::new();
+            let put_inline_emoji = |list: &mut Vec<(String, Arc<Picture>)>, key: String, pic: Arc<Picture>| {
+                if let Some(entry) = list.iter_mut().find(|(k, _)| k == &key) {
+                    entry.1 = pic;
+                } else {
+                    list.push((key, pic));
+                }
+            };
             // 1. Encrypted `emoji-media` tags on this message (custom emojis, stickers, shrunk inline GIFs).
             for (sc_name, em) in emoji_media {
                 let hash_or_url = if !em.media.plaintext_hash_hex.is_empty() {
@@ -610,10 +617,10 @@ impl Cordn {
                 };
                 let cache_key = format!("emoji:{}:{}", sc_name, hash_or_url);
                 if let Some(pic) = self.custom_emoji_pictures.get(&sc_name) {
-                    inline_emojis.insert(sc_name.clone(), pic.clone());
+                    put_inline_emoji(&mut inline_emojis, sc_name.clone(), pic.clone());
                 } else if let Some(Some(pic)) = self.previews.peek(&cache_key).cloned() {
                     row_present_keys.push(cache_key);
-                    inline_emojis.insert(sc_name.clone(), pic.clone());
+                    put_inline_emoji(&mut inline_emojis, sc_name.clone(), pic.clone());
                     self.custom_emoji_pictures
                         .insert(sc_name.clone(), pic);
                 } else if self.previews.peek(&cache_key).is_none()
@@ -646,7 +653,7 @@ impl Cordn {
             // 2. NIP-30 `["emoji", shortcode, url]` tags on this message.
             for pe in Nip30::emoji_in(&m.tags) {
                 if let Some(pic) = self.custom_emoji_pictures.get(&pe.name) {
-                    inline_emojis.insert(pe.name, pic.clone());
+                    put_inline_emoji(&mut inline_emojis, pe.name, pic.clone());
                 } else {
                     self.register_custom_emoji_shortcode(&pe.name, &pe.url);
                     self.queue_emoji_url_fetch(&pe.name, &pe.url);
@@ -654,11 +661,11 @@ impl Cordn {
             }
             // 3. Any `:shortcode:` in message text that matches a built-in sticker or cached custom emoji.
             for sc in Nip30::extract_shortcodes(&body_raw) {
-                if inline_emojis.contains_key(&sc) {
+                if inline_emojis.iter().any(|(k, _)| k == &sc) {
                     continue;
                 }
                 if let Some(pic) = self.custom_emoji_pictures.get(&sc) {
-                    inline_emojis.insert(sc, pic.clone());
+                    put_inline_emoji(&mut inline_emojis, sc, pic.clone());
                 } else {
                     // Fetched as it first shows.
                     self.want_expressions([sc]);
@@ -674,7 +681,7 @@ impl Cordn {
                         .trim_end_matches(':');
                     if !sc.is_empty() {
                         if let Some(pic) = self.custom_emoji_pictures.get(sc) {
-                            inline_emojis.insert(sc.to_owned(), pic.clone());
+                            put_inline_emoji(&mut inline_emojis, sc.to_owned(), pic.clone());
                         } else if entry.custom.is_none() {
                             self.want_expressions([sc.to_owned()]);
                         }
@@ -687,10 +694,10 @@ impl Cordn {
                         };
                         let cache_key = format!("emoji:{}:{}", em.name, hash_or_url);
                         if let Some(pic) = self.custom_emoji_pictures.get(&em.name) {
-                            inline_emojis.insert(em.name.clone(), pic.clone());
+                            put_inline_emoji(&mut inline_emojis, em.name.clone(), pic.clone());
                         } else if let Some(Some(pic)) = self.previews.peek(&cache_key).cloned() {
                             row_present_keys.push(cache_key);
-                            inline_emojis.insert(em.name.clone(), pic.clone());
+                            put_inline_emoji(&mut inline_emojis, em.name.clone(), pic.clone());
                             self.custom_emoji_pictures
                                 .insert(em.name.clone(), pic);
                         } else if self.previews.peek(&cache_key).is_none()
@@ -859,7 +866,6 @@ impl Cordn {
                 can_react: true,
                 can_forward: true,
                 can_pin: true,
-                raw_event: None,
                 ..Default::default()
             });
             rows_missing.push((row_item, row_present_keys, row_missing_jobs));

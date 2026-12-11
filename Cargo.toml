@@ -87,7 +87,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 tempfile = { workspace = true, optional = true }
 tracing.workspace = true
 # The About page's one request, for the list of releases.
-reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["http2", "rustls-tls-no-provider"], optional = true }
 rustls = { workspace = true, optional = true }
 # Checks a downloaded release against the SHA256SUMS.txt it was published with.
 sha2 = { version = "0.10", optional = true }

@@ -1609,7 +1609,7 @@ pub struct ChatMessage {
     /// The Discord custom emoji its body and reactions show.
     pub emoji: Vec<CustomEmoji>,
     /// Decoded Cordn custom emojis, stickers, and shrunk inline GIFs keyed by `shortcode` (without colons).
-    pub inline_emojis: HashMap<String, Arc<Picture>>,
+    pub inline_emojis: Vec<(String, Arc<Picture>)>,
     pub can_reply: bool,
     pub can_edit: bool,
     pub can_delete: bool,
@@ -1635,9 +1635,6 @@ pub struct ChatMessage {
     /// Discord's that someone pinned one; its body says it after its
     /// author's name.
     pub notice: Option<Notice>,
-    /// The stored event envelope as pretty JSON, for the message details
-    /// pane. Only Cordn messages carry one.
-    pub raw_event: Option<Arc<str>>,
 }
 
 /// A notice in place of a message, as Discord's client marks it: with an
