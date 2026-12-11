@@ -2291,7 +2291,7 @@ impl Application {
             // And for a sync with the other devices: a toast says how it went.
             Event::DevicesSynced { .. } => {}
             // And for what a group's details were asked to do.
-            Event::GroupDone(_) => {}
+            Event::GroupDone(_) | Event::MediaCacheCleared(_) => {}
             Event::PersonSaved(result) => {
                 if let Some(dialog) = &mut self.state.person_dialog {
                     match result {

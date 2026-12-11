@@ -646,10 +646,7 @@ impl Cordn {
             let freed = tokio::task::spawn_blocking(move || rt.clear_media_cache())
                 .await
                 .unwrap_or(0);
-            let _ = ev.send(Event::Error(format!(
-                "Cleared {} of cached media. It downloads again when shown.",
-                crate::chat::file_size(freed)
-            )));
+            let _ = ev.send(Event::MediaCacheCleared(freed));
         });
     }
 

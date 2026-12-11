@@ -2294,6 +2294,8 @@ pub enum Event {
     /// Something asked of a group from its details was done: what to say
     /// of it. What could not be done comes as [`Event::Error`].
     GroupDone(String),
+    /// The media kept on disk was cleared: how many bytes that freed.
+    MediaCacheCleared(u64),
     /// Whether this account left a group, by its room id, or why not.
     Left {
         place: String,

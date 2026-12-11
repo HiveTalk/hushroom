@@ -1551,6 +1551,16 @@ impl HushroomStore {
                                 Event::GroupDone(said) => {
                                     toast_success(said.clone(), None::<String>, cx);
                                 }
+                                Event::MediaCacheCleared(0) => {
+                                    toast_info("The media cache is already empty", None::<String>, cx);
+                                }
+                                Event::MediaCacheCleared(freed) => {
+                                    toast_success(
+                                        format!("Cleared {} of cached media", chat::file_size(*freed)),
+                                        Some("Pictures and files download again when shown."),
+                                        cx,
+                                    );
+                                }
                                 Event::DevicesSynced { result } => {
                                     match result {
                                         Ok(()) => toast_success(
