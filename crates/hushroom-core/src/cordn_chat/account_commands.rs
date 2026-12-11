@@ -122,6 +122,7 @@ impl Cordn {
             } => self.on_save_relay_settings(discovery_relays, search_relays, blossom_servers, events),
             CordnCommand::SaveCallServers { servers, active } => self.on_save_call_servers(servers, active, events),
             CordnCommand::ResetRelaySettings => self.on_reset_relay_settings(events),
+            CordnCommand::ClearMediaCache => self.on_clear_media_cache(events),
             CordnCommand::UpdateGroupMetadata {
                 room,
                 name,
@@ -638,6 +639,17 @@ impl Cordn {
         self.publish_snapshot(events);
     }
 
+    fn on_clear_media_cache(&mut self, events: &UnboundedSender<Event>) {
+        let rt = self.runtime.clone();
+        let ev = events.clone();
+        self.tasks.spawn(async move {
+            let freed = tokio::task::spawn_blocking(move || rt.clear_media_cache())
+                .await
+                .unwrap_or(0);
+            let _ = ev.send(Event::MediaCacheCleared(freed));
+        });
+    }
+
     fn on_reset_relay_settings(&mut self, events: &UnboundedSender<Event>) {
         if let Err(e) = self.runtime.reset_relay_settings() {
             let _ = events.send(Event::Error(format!(
@@ -984,14 +996,11 @@ impl Cordn {
             return;
         };
         let sc = sanitize_shortcode(&shortcode);
-        let emoji_bytes_cache = self.custom_emoji_bytes.clone();
+        let source = self.expression_source(&sc);
         let ev = events.clone();
         self.tasks.spawn(async move {
-            let cached = emoji_bytes_cache
-                .lock()
-                .ok()
-                .and_then(|g| g.get(&sc).cloned());
-            let resolved = match cached {
+            // Its file isn't kept: fetched again from where it comes from.
+            let resolved = match expression_file(&rt, &sc, source.as_ref()).await {
                 Some(pair) => Some(pair),
                 None => {
                     if (url.starts_with("http://") || url.starts_with("https://"))

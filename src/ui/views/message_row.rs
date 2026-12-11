@@ -64,6 +64,15 @@ pub fn starts_new_day(prev: Option<&ChatMessage>, cur: &ChatMessage) -> bool {
     prev.and_then(|p| hushroom_core::clock::date(p.timestamp)) != Some(day)
 }
 
+/// An attachment that plays in the viewer: a GIF, judged by its name, as
+/// a chat shows only its first frame.
+pub(crate) fn is_gif_attachment(att: &hushroom_core::chat::Attachment) -> bool {
+    att.gif.is_some() || {
+        let name = att.name.split(['?', '#']).next().unwrap_or("");
+        name.to_ascii_lowercase().ends_with(".gif")
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 /// The look of a chat bubble. Your own messages sit on a light tint of the
 /// accent rather than on the solid accent: the text in a bubble, its code
@@ -680,7 +689,35 @@ pub fn render_message_row(
                     Some(render_img) => box_el
                         .w(px(disp_w))
                         .h(px(disp_h))
-                        .child(img(render_img).size_full().object_fit(gpui::ObjectFit::Cover))
+                        .child(crate::ui::image_view::contained(render_img))
+                        // A chat shows a still; the viewer plays it.
+                        .when(is_gif_attachment(att), |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(6.0))
+                                    .left(px(6.0))
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .rounded_md()
+                                    .bg(gpui::black().opacity(0.6))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(3.0))
+                                    .child(
+                                        Icon::new(Lucide::Play)
+                                            .size(px(11.0))
+                                            .color(gpui::white()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(gpui::white())
+                                            .child("GIF"),
+                                    ),
+                            )
+                        })
                         .into_any_element(),
                     // No preview yet: reserve the full dimensioned box so the
                     // row's height never changes when the preview decodes —
@@ -1189,6 +1226,7 @@ pub fn render_message_row(
                                     })
                                     .child(match ri_opt {
                                         Some(ri) => img(ri)
+                                            .id(SharedString::from(format!("rx-img-{ix}-{rix}")))
                                             .w(px(16.0))
                                             .h(px(16.0))
                                             .object_fit(gpui::ObjectFit::Contain)

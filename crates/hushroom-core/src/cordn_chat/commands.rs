@@ -31,7 +31,7 @@ impl Cordn {
             Command::MarkRead { room } => self.on_mark_read(room, events).await,
             Command::Earlier(room) => self.on_earlier(room, events),
             Command::Later(room) => self.on_later(room, events),
-            Command::Around { room, .. } => self.on_around(room, events),
+            Command::Around { room, item } => self.on_around(room, item, events),
             Command::Present(room) => {
                 if parse_room(&room).is_some() {
                     self.publish_timeline(&room, events);
@@ -132,6 +132,9 @@ impl Cordn {
             Command::Pictures(urls) => {
                 self.fetch_pictures(urls);
             }
+            Command::Expressions(shortcodes) => {
+                self.want_expressions(shortcodes);
+            }
             _ => {}
         }
         true
@@ -164,12 +167,18 @@ impl Cordn {
                 let _ = events.send(Event::Video(None));
             }
             self.visible_items = None;
+            self.open_window = TimelineWindow::opening();
             self.open_missing_previews.clear();
             self.open_unread_hint = None;
             self.preview_queue.clear();
             self.dirty_preview_rooms.clear();
         }
         if let Some(gid) = parse_room(&room).map(str::to_owned) {
+            if self.open_room.as_deref() != Some(room.as_str())
+                && let Ok(Some(info)) = self.runtime.store_group_info(&gid)
+            {
+                self.open_window = self.open_window_for(&gid, info.last_read_cursor);
+            }
             self.open_room = Some(room.clone());
             // Build room & unread hint before marking read so initial preview
             // prioritization knows where unread messages begin.
@@ -186,7 +195,7 @@ impl Cordn {
                 room: room.clone(),
                 direction: Direction::Latest,
                 history: History::Loaded {
-                    start: true,
+                    start: self.open_window_reaches_start(&gid),
                     present: true,
                 },
             });
@@ -220,16 +229,21 @@ impl Cordn {
     }
 
     fn on_earlier(&mut self, room: String, events: &UnboundedSender<Event>) {
-        if parse_room(&room).is_some() {
-            let _ = events.send(Event::HistoryLoaded {
-                room,
-                direction: Direction::Earlier,
-                history: History::Loaded {
-                    start: true,
-                    present: true,
-                },
-            });
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        if self.open_room.as_deref() == Some(room.as_str()) {
+            self.open_window_step_back(&gid);
+            self.publish_timeline(&room, events);
         }
+        let _ = events.send(Event::HistoryLoaded {
+            direction: Direction::Earlier,
+            history: History::Loaded {
+                start: self.open_window_reaches_start(&gid),
+                present: true,
+            },
+            room,
+        });
     }
 
     fn on_later(&mut self, room: String, events: &UnboundedSender<Event>) {
@@ -245,15 +259,20 @@ impl Cordn {
         }
     }
 
-    fn on_around(&mut self, room: String, events: &UnboundedSender<Event>) {
-        if parse_room(&room).is_some() {
+    fn on_around(&mut self, room: String, item: String, events: &UnboundedSender<Event>) {
+        if let Some(gid) = parse_room(&room).map(str::to_owned) {
+            if self.open_room.as_deref() == Some(room.as_str())
+                && let Some(eid) = parse_item(&item)
+            {
+                self.open_window_reach(&gid, eid);
+            }
             // The application drops timelines until it hears that the
             // window is ready, and shows the one that comes after.
             let _ = events.send(Event::HistoryLoaded {
                 room: room.clone(),
                 direction: Direction::Around,
                 history: History::Loaded {
-                    start: true,
+                    start: self.open_window_reaches_start(&gid),
                     present: true,
                 },
             });
@@ -312,7 +331,12 @@ impl Cordn {
         let rt = self.runtime.clone();
         let ev = events.clone();
         let done_tx = self.done_tx.clone();
-        let emoji_bytes_cache = self.custom_emoji_bytes.clone();
+        // Where the custom emoji and GIFs the message names come from: their
+        // files aren't kept, so each is fetched again to send.
+        let known_sources: HashMap<String, ExpressionSource> = Nip30::extract_shortcodes(&body)
+            .into_iter()
+            .filter_map(|sc| Some((sc.clone(), self.expression_source(&sc)?)))
+            .collect();
         let mut known_emoji_urls: HashMap<String, String> = HashMap::new();
         for pack in &self.emoji_packs {
             for e in &pack.emoji {
@@ -367,11 +391,9 @@ impl Cordn {
                                     }
                                     final_body.push_str(&token);
                                 }
-                                let pic = decode_preview(&bytes).map(Arc::new);
+                                let pic = decode_expression_preview(&bytes).map(Arc::new);
                                 let _ = done_tx.send(Done::EmojiLoaded {
                                     shortcode,
-                                    mime: mime.to_owned(),
-                                    bytes,
                                     picture: pic,
                                 });
                             }
@@ -398,41 +420,12 @@ impl Cordn {
                     if !attached_shortcodes.insert(sc.clone()) {
                         continue;
                     }
-                    let cached = emoji_bytes_cache
-                        .lock()
-                        .ok()
-                        .and_then(|g| g.get(&sc).cloned())
-                        .or_else(|| {
-                            BuiltInPack::bytes(&sc)
-                                .map(|b| ("image/webp".to_owned(), b.to_vec()))
-                        });
-                    let resolved = match cached {
-                        Some(pair) => Some(pair),
-                        None => {
-                            if let Some(url) = known_emoji_urls.get(&sc)
-                                && let Ok(bytes) = rt.blossom_client().fetch(url).await
-                                && bytes.len() <= PREVIEW_MAX_BYTES
-                            {
-                                let mime = if url.to_ascii_lowercase().contains(".gif") {
-                                    "image/gif".to_owned()
-                                } else if url.to_ascii_lowercase().contains(".webp") {
-                                    "image/webp".to_owned()
-                                } else {
-                                    "image/png".to_owned()
-                                };
-                                let pic = decode_preview(&bytes).map(Arc::new);
-                                let _ = done_tx.send(Done::EmojiLoaded {
-                                    shortcode: sc.clone(),
-                                    mime: mime.clone(),
-                                    bytes: bytes.clone(),
-                                    picture: pic,
-                                });
-                                Some((mime, bytes))
-                            } else {
-                                None
-                            }
-                        }
-                    };
+                    let source = known_sources.get(&sc).cloned().or_else(|| {
+                        known_emoji_urls
+                            .get(&sc)
+                            .map(|url| ExpressionSource::Url(url.clone()))
+                    });
+                    let resolved = expression_file(&rt, &sc, source.as_ref()).await;
                     if let Some((mime, bytes)) = resolved {
                         let ext = match mime.as_str() {
                             "image/gif" => "gif",
@@ -614,21 +607,18 @@ impl Cordn {
         let gid = gid.to_owned();
         let rt = self.runtime.clone();
         let ev = events.clone();
-        let emoji_bytes_cache = self.custom_emoji_bytes.clone();
+        let source = key
+            .trim()
+            .strip_prefix(':')
+            .and_then(|s| s.strip_suffix(':'))
+            .and_then(|sc| self.expression_source(sc));
         self.tasks.spawn(async move {
             let mut extra_tags = Vec::new();
             let trimmed = key.trim();
             if let Some(sc) = trimmed.strip_prefix(':').and_then(|s| s.strip_suffix(':'))
                 && !sc.is_empty()
             {
-                let cached = emoji_bytes_cache
-                    .lock()
-                    .ok()
-                    .and_then(|g| g.get(sc).cloned())
-                    .or_else(|| {
-                        BuiltInPack::bytes(sc)
-                            .map(|b| ("image/webp".to_owned(), b.to_vec()))
-                    });
+                let cached = expression_file(&rt, sc, source.as_ref()).await;
                 if let Some((mime, bytes)) = cached {
                     let ext = if mime == "image/gif" {
                         "gif"
@@ -736,12 +726,10 @@ impl Cordn {
         let (Some(gid), Some(eid)) = (parse_room(&room), parse_item(&item)) else {
             return;
         };
-        let Ok(stored) = self.runtime.store_messages(gid) else {
+        let Ok(Some(msg)) = self.runtime.store_message(gid, eid) else {
             return;
         };
-        let Some(msg) = stored.iter().find(|m| m.event_id == eid) else {
-            return;
-        };
+        let msg = &msg;
         let Some(def) = polls::parse_definition(msg.kind, &msg.content, &msg.tags) else {
             return;
         };
@@ -804,9 +792,9 @@ impl Cordn {
         };
         let body = self
             .runtime
-            .store_messages(src_gid)
+            .store_message(src_gid, src_eid)
             .ok()
-            .and_then(|msgs| msgs.into_iter().find(|m| m.event_id == src_eid))
+            .flatten()
             .map(|m| m.content)
             .unwrap_or_default();
         let dst_gid = dst_gid.to_owned();

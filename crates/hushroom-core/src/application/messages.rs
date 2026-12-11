@@ -610,7 +610,13 @@ impl Application {
         history: chat::History,
     ) -> Vec<Effect> {
         match direction {
-            chat::Direction::Latest => return self.latest_loaded(history),
+            chat::Direction::Latest => {
+                // Whether there's anything before the newest page.
+                if let chat::History::Loaded { start, .. } = history {
+                    self.state.history_start = start;
+                }
+                return self.latest_loaded(history);
+            }
             chat::Direction::Earlier => self.state.loading_history = false,
             chat::Direction::Later => self.state.loading_later = false,
             // The window comes next, as a timeline.

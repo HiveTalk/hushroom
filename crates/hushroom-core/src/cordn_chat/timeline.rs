@@ -3,6 +3,84 @@
 
 use super::*;
 
+/// How many stored messages a conversation opens with, and how many more
+/// each step back into its history loads. Stored messages include
+/// reactions, edits and votes, so fewer rows than this show.
+pub(super) const TIMELINE_WINDOW: usize = 300;
+pub(super) const TIMELINE_PAGE: usize = 300;
+/// A message jumped to is shown with this many stored messages before it.
+const AROUND_MARGIN: usize = 50;
+/// The most a conversation opens with to reach its first unread message.
+const MOST_OPENING_WINDOW: usize = 3000;
+
+/// Which of the open room's stored messages its timeline is built from.
+/// Only these are opened and rebuilt when a message comes, so a long history
+/// costs nothing until it's scrolled back to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum TimelineWindow {
+    /// The newest this many, as a conversation opens or steps back.
+    Latest(usize),
+    /// This message and every one after it: once a window is loaded, it
+    /// keeps its oldest message while new ones come, so rows are added
+    /// below and none drop off the top.
+    From(String),
+    /// Everything the room keeps.
+    All,
+}
+
+impl TimelineWindow {
+    pub(super) fn opening() -> Self {
+        Self::Latest(TIMELINE_WINDOW)
+    }
+}
+
+fn linked_reference(
+    shown: &hushroom_cordn::nostr::references::LinkedMedia,
+) -> MediaReference {
+    MediaReference {
+        url: shown.url.clone(),
+        mime: shown.mime.clone(),
+        filename: shown.name(),
+        plaintext_hash_hex: String::new(),
+        nonce_hex: String::new(),
+        version: String::new(),
+        dim: shown
+            .dimensions
+            .map(|(width, height)| format!("{width}x{height}")),
+        blurhash: None,
+        thumbhash: None,
+        alt: shown.alt.clone(),
+        duration_ms: None,
+        waveform: None,
+    }
+}
+
+fn linked_attachment(
+    shown: &hushroom_cordn::nostr::references::LinkedMedia,
+    preview: Option<Arc<Picture>>,
+    preview_failed: bool,
+    placement: Placement,
+) -> Attachment {
+    Attachment {
+        name: hushroom_cordn::codec::imeta::shown_file_name(&shown.name()),
+        size: None,
+        image: !shown.is_video(),
+        // Where the address or event does not say, the picture itself does
+        // once it is here.
+        dimensions: shown
+            .dimensions
+            .or_else(|| preview.as_ref().map(|p| (p.width, p.height))),
+        preview,
+        preview_failed,
+        placement,
+        spoiler: false,
+        video: shown.is_video(),
+        gif: None,
+        url: Some(shown.url.as_str().into()),
+        description: shown.alt.clone(),
+    }
+}
+
 impl Cordn {
     pub(super) fn find_message_target(&self, gid: &str, eid: &str) -> Option<MessageTarget> {
         // A message still on its way can already be replied to, edited or
@@ -17,9 +95,101 @@ impl Cordn {
         {
             return Some(message_target(waiting));
         }
-        let msgs = self.runtime.store_messages(gid).ok()?;
-        let msg = msgs.into_iter().find(|m| m.event_id == eid)?;
+        let msg = self.runtime.store_message(gid, eid).ok()??;
         Some(message_target(&msg))
+    }
+
+    /// The open room's window as it opens: its newest messages, and back
+    /// to its first unread one when that is further.
+    pub(super) fn open_window_for(&self, gid: &str, last_read_cursor: i64) -> TimelineWindow {
+        let unread = if last_read_cursor > 0 {
+            self.runtime
+                .store_messages_after_cursor_count(gid, last_read_cursor)
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        TimelineWindow::Latest(
+            TIMELINE_WINDOW.max((unread + AROUND_MARGIN).min(MOST_OPENING_WINDOW)),
+        )
+    }
+
+    /// The stored messages of the open room's window, oldest first. A
+    /// window of the newest settles to the oldest message it loaded.
+    fn open_window_messages(&mut self, gid: &str) -> Vec<MessageRecord> {
+        match self.open_window.clone() {
+            TimelineWindow::Latest(limit) => {
+                let msgs = self
+                    .runtime
+                    .store_latest_messages(gid, limit)
+                    .unwrap_or_default();
+                self.open_window = match msgs.first() {
+                    Some(first) if msgs.len() >= limit => TimelineWindow::From(first.event_id.clone()),
+                    _ => TimelineWindow::All,
+                };
+                msgs
+            }
+            TimelineWindow::From(oldest) => {
+                let msgs = self
+                    .runtime
+                    .store_messages_from(gid, &oldest)
+                    .unwrap_or_default();
+                if msgs.is_empty() {
+                    // Its oldest is gone: open afresh.
+                    self.open_window = TimelineWindow::opening();
+                    return self.open_window_messages(gid);
+                }
+                msgs
+            }
+            TimelineWindow::All => self.runtime.store_messages(gid).unwrap_or_default(),
+        }
+    }
+
+    /// Whether the open room's window reaches back to its first message.
+    pub(super) fn open_window_reaches_start(&self, gid: &str) -> bool {
+        let count = || self.runtime.store_message_count(gid).unwrap_or(0);
+        match &self.open_window {
+            TimelineWindow::All => true,
+            TimelineWindow::Latest(limit) => count() <= *limit,
+            TimelineWindow::From(oldest) => self
+                .runtime
+                .store_messages_since_count(gid, oldest)
+                .ok()
+                .flatten()
+                .is_none_or(|shown| shown >= count()),
+        }
+    }
+
+    /// Widens the open room's window by a page of older messages.
+    pub(super) fn open_window_step_back(&mut self, gid: &str) {
+        if let TimelineWindow::From(oldest) = &self.open_window {
+            let shown = self
+                .runtime
+                .store_messages_since_count(gid, oldest)
+                .ok()
+                .flatten()
+                .unwrap_or(0);
+            self.open_window = TimelineWindow::Latest(shown + TIMELINE_PAGE);
+        }
+    }
+
+    /// Widens the open room's window back to `event_id`, with some before
+    /// it, when it doesn't reach that far.
+    pub(super) fn open_window_reach(&mut self, gid: &str, event_id: &str) {
+        let TimelineWindow::From(oldest) = &self.open_window else {
+            return;
+        };
+        let since = |id: &str| {
+            self.runtime
+                .store_messages_since_count(gid, id)
+                .ok()
+                .flatten()
+        };
+        if let (Some(needed), Some(shown)) = (since(event_id), since(oldest))
+            && needed > shown
+        {
+            self.open_window = TimelineWindow::Latest(needed + AROUND_MARGIN);
+        }
     }
 
     pub(super) fn publish_timeline(&mut self, room: &str, events: &UnboundedSender<Event>) {
@@ -45,7 +215,11 @@ impl Cordn {
         let Ok(Some(group_info)) = self.runtime.store_group_info(&gid) else {
             return vec![];
         };
-        let mut stored = self.runtime.store_messages(&gid).unwrap_or_default();
+        let mut stored = if for_open_room {
+            self.open_window_messages(&gid)
+        } else {
+            self.runtime.store_messages(&gid).unwrap_or_default()
+        };
         // What was sent and isn't answered yet goes last, marked as sending.
         let mut sending: HashSet<String> = HashSet::new();
         for waiting in self.sending.get(&gid).into_iter().flatten() {
@@ -73,8 +247,32 @@ impl Cordn {
                 .iter()
                 .flat_map(|card| card.revision_ids.iter().map(move |id| (id.as_str(), card)))
                 .collect();
-        let msg_by_id: HashMap<&str, &MessageRecord> =
-            stored.iter().map(|m| (m.event_id.as_str(), m)).collect();
+        // Messages replied to from before the window are quoted all the
+        // same: they're looked up one by one.
+        let earlier_replied: Vec<MessageRecord> = {
+            let in_window: HashSet<&str> = stored.iter().map(|m| m.event_id.as_str()).collect();
+            let missing: Vec<String> = stored
+                .iter()
+                .filter_map(|m| references::parse_thread(&m.tags))
+                .map(|thread| thread.parent_id)
+                .filter(|parent| !in_window.contains(parent.as_str()))
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .collect();
+            if missing.is_empty() {
+                Vec::new()
+            } else {
+                let ids: Vec<&str> = missing.iter().map(String::as_str).collect();
+                self.runtime
+                    .store_messages_by_id(&gid, &ids)
+                    .unwrap_or_default()
+            }
+        };
+        let msg_by_id: HashMap<&str, &MessageRecord> = stored
+            .iter()
+            .chain(&earlier_replied)
+            .map(|m| (m.event_id.as_str(), m))
+            .collect();
         let runtime_for_mk = self.runtime.clone();
         let gid_for_mk = gid.clone();
         let mut group_media_key: Option<Option<Vec<u8>>> = None;
@@ -389,7 +587,8 @@ impl Cordn {
                     name,
                     size: None,
                     image: is_img,
-                    dimensions,
+                    dimensions: dimensions
+                        .or_else(|| preview.as_ref().map(|p| (p.width, p.height))),
                     preview,
                     preview_failed: matches!(looked, Some(None)),
                     placement: Placement::Message,
@@ -427,6 +626,14 @@ impl Cordn {
                     {
                         full_ref.url = format!("{base}/{}", full_ref.plaintext_hash_hex);
                     }
+                    // Sending it again fetches it from here.
+                    self.remember_expression(
+                        &sc_name,
+                        ExpressionSource::Encrypted {
+                            mref: full_ref.clone(),
+                            key: key.clone(),
+                        },
+                    );
                     row_missing_jobs.push((
                         cache_key,
                         PreviewJob::Encrypted {
@@ -447,10 +654,14 @@ impl Cordn {
             }
             // 3. Any `:shortcode:` in message text that matches a built-in sticker or cached custom emoji.
             for sc in Nip30::extract_shortcodes(&body_raw) {
-                if !inline_emojis.contains_key(&sc)
-                    && let Some(pic) = self.custom_emoji_pictures.get(&sc)
-                {
+                if inline_emojis.contains_key(&sc) {
+                    continue;
+                }
+                if let Some(pic) = self.custom_emoji_pictures.get(&sc) {
                     inline_emojis.insert(sc, pic.clone());
+                } else {
+                    // Fetched as it first shows.
+                    self.want_expressions([sc]);
                 }
             }
             // 4. Custom emoji / shrunk GIF reactions on this message.
@@ -461,10 +672,12 @@ impl Cordn {
                         .trim()
                         .trim_start_matches(':')
                         .trim_end_matches(':');
-                    if !sc.is_empty()
-                        && let Some(pic) = self.custom_emoji_pictures.get(sc)
-                    {
-                        inline_emojis.insert(sc.to_owned(), pic.clone());
+                    if !sc.is_empty() {
+                        if let Some(pic) = self.custom_emoji_pictures.get(sc) {
+                            inline_emojis.insert(sc.to_owned(), pic.clone());
+                        } else if entry.custom.is_none() {
+                            self.want_expressions([sc.to_owned()]);
+                        }
                     }
                     if let Some(ref em) = entry.custom {
                         let hash_or_url = if !em.media.plaintext_hash_hex.is_empty() {
@@ -521,6 +734,33 @@ impl Cordn {
             let mut embeds = Vec::new();
             let mut linked: Vec<MediaReference> = Vec::new();
             if !has_poll && !has_chess {
+                // Bare public picture and video addresses in the message show
+                // with its own files. They are fetched through the same open,
+                // anonymous client as the media of events a message refers to.
+                for shown in hushroom_cordn::nostr::references::media_in_text(&body_raw) {
+                    let media = linked_reference(&shown);
+                    let cache_key = format!("linked:{}", shown.url);
+                    let looked = self.previews.peek(&cache_key).cloned();
+                    if looked.is_some() {
+                        row_present_keys.push(cache_key.clone());
+                    } else if !shown.is_video() {
+                        row_missing_jobs.push((
+                            cache_key,
+                            PreviewJob::Linked {
+                                media: media.clone(),
+                            },
+                        ));
+                    }
+                    let preview = looked.clone().flatten();
+                    attachments.push(linked_attachment(
+                        &shown,
+                        preview,
+                        matches!(looked, Some(None)),
+                        Placement::Message,
+                    ));
+                    linked.push(media);
+                }
+
                 // Notes, articles and other events the message refers to.
                 // A repository, issue or patch has a card of its own.
                 let mut referred = HashSet::new();
@@ -539,20 +779,10 @@ impl Cordn {
                         // Its pictures and videos are the message's
                         // attachments after its own files, placed in the card.
                         for shown in reference_cards::media(&found) {
-                            let media = MediaReference {
-                                url: shown.url.clone(),
-                                mime: shown.mime.clone(),
-                                filename: shown.name(),
-                                plaintext_hash_hex: String::new(),
-                                nonce_hex: String::new(),
-                                version: String::new(),
-                                dim: None,
-                                blurhash: None,
-                                thumbhash: None,
-                                alt: shown.alt.clone(),
-                                duration_ms: None,
-                                waveform: None,
-                            };
+                            if linked.iter().any(|media| media.url == shown.url) {
+                                continue;
+                            }
+                            let media = linked_reference(&shown);
                             let cache_key = format!("linked:{}", shown.url);
                             let looked = self.previews.peek(&cache_key).cloned();
                             if looked.is_some() {
@@ -566,26 +796,12 @@ impl Cordn {
                                 ));
                             }
                             let preview = looked.clone().flatten();
-                            attachments.push(Attachment {
-                                name: hushroom_cordn::codec::imeta::shown_file_name(
-                                    &shown.name(),
-                                ),
-                                size: None,
-                                image: !shown.is_video(),
-                                // Where the event does not say, the picture
-                                // itself does once it is here.
-                                dimensions: shown.dimensions.or_else(|| {
-                                    preview.as_ref().map(|p| (p.width, p.height))
-                                }),
+                            attachments.push(linked_attachment(
+                                &shown,
                                 preview,
-                                preview_failed: matches!(looked, Some(None)),
-                                placement: Placement::Embed(embeds.len()),
-                                spoiler: false,
-                                video: shown.is_video(),
-                                gif: None,
-                                url: Some(shown.url.as_str().into()),
-                                description: shown.alt.clone(),
-                            });
+                                matches!(looked, Some(None)),
+                                Placement::Embed(embeds.len()),
+                            ));
                             linked.push(media);
                         }
                         embeds.push(reference_cards::card(&reference, &found, &profiles));
@@ -708,8 +924,7 @@ impl Cordn {
     ) -> Option<(String, MediaReference, Option<MediaKey>)> {
         let gid = parse_room(room)?.to_owned();
         let eid = parse_item(item)?;
-        let stored = self.runtime.store_messages(&gid).ok()?;
-        let msg = stored.into_iter().find(|m| m.event_id == eid)?;
+        let msg = self.runtime.store_message(&gid, eid).ok()??;
         let imetas: Vec<MediaReference> = msg.tags.iter().filter_map(|t| Imeta::parse(t)).collect();
         // Past the message's own files are the pictures and videos of the
         // events it refers to.
@@ -738,7 +953,8 @@ impl Cordn {
         let (Some(gid), Some(eid)) = (parse_room(room), parse_item(item)) else {
             return vec![];
         };
-        let stored = self.runtime.store_messages(gid).unwrap_or_default();
+        // Only what came after a message reacts to it.
+        let stored = self.runtime.store_messages_from(gid, eid).unwrap_or_default();
         let msg_refs: Vec<MsgRef<'_>> = stored.iter().map(MsgRef).collect();
         let annotations = AnnotationIndex::build(&msg_refs);
         let profiles = self.profile_map();
@@ -774,7 +990,8 @@ impl Cordn {
         let (Some(gid), Some(eid)) = (parse_room(room), parse_item(item)) else {
             return vec![];
         };
-        let stored = self.runtime.store_messages(gid).unwrap_or_default();
+        // Only what came after a poll votes in it.
+        let stored = self.runtime.store_messages_from(gid, eid).unwrap_or_default();
         let msg_refs: Vec<MsgRef<'_>> = stored.iter().map(MsgRef).collect();
         let own_pk = self.runtime.pubkey_hex();
         let now_secs = (crate::clock::now_ms() / 1000) as i64;

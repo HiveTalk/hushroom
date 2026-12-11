@@ -521,6 +521,7 @@ pub fn render_chat_message_content(
                 .items_center()
                 .child(
                     img(ri.clone())
+                        .id(SharedString::from(format!("sticker-img-{ix}")))
                         .w(px(108.0))
                         .h(px(108.0))
                         .object_fit(gpui::ObjectFit::Contain),
@@ -530,7 +531,7 @@ pub fn render_chat_message_content(
     } else if is_pure_custom_emoji_row(body, &emoji_images) {
         // Special case 2: 1..=4 custom emojis or shrunk inline GIFs with no surrounding prose
         let mut row = div().py_0p5().flex().flex_wrap().items_center().gap_1p5();
-        for tok in body.split_whitespace() {
+        for (tix, tok) in body.split_whitespace().enumerate() {
             if let Some(sc) = tok.strip_prefix(':').and_then(|s| s.strip_suffix(':'))
                 && let Some(ri) = emoji_images.get(sc)
             {
@@ -541,6 +542,7 @@ pub fn render_chat_message_content(
                 };
                 row = row.child(
                     img(ri.clone())
+                        .id(SharedString::from(format!("emoji-row-img-{ix}-{tix}")))
                         .w(px(sz))
                         .h(px(sz))
                         .object_fit(gpui::ObjectFit::Contain),
@@ -959,6 +961,8 @@ fn render_inline_line_with_emojis(
     emoji_images: &HashMap<String, Arc<RenderImage>>,
     theme: &Theme,
     italic: bool,
+    msg_ix: usize,
+    line_ix: usize,
 ) -> Vec<AnyElement> {
     if emoji_images.is_empty() || !line.contains(':') {
         let mut parts = Vec::new();
@@ -970,6 +974,7 @@ fn render_inline_line_with_emojis(
     let bytes = line.as_bytes();
     let mut i = 0usize;
     let mut matched_any = false;
+    let mut emoji_ix = 0usize;
 
     while i < bytes.len() {
         if bytes[i] == b':'
@@ -989,11 +994,15 @@ fn render_inline_line_with_emojis(
                 }
                 parts.push(
                     img(ri.clone())
+                        .id(SharedString::from(format!(
+                            "inline-emoji-img-{msg_ix}-{line_ix}-{emoji_ix}"
+                        )))
                         .w(px(22.0))
                         .h(px(22.0))
                         .object_fit(gpui::ObjectFit::Contain)
                         .into_any_element(),
                 );
+                emoji_ix += 1;
                 i = end + 1;
                 text_start = i;
                 continue;
@@ -1027,6 +1036,7 @@ fn render_blocks_into(
 ) {
     let blocks = parse_chat_blocks_cached(markdown);
     let base_fg = theme.foreground;
+    let mut inline_line_ix = 0usize;
 
     for block in blocks {
         match block {
@@ -1038,6 +1048,8 @@ fn render_blocks_into(
                 // are always preserved visually!
                 let mut para_col = div().w_full().min_w_0().flex().flex_col().gap_0p5();
                 for line in lines {
+                    let line_ix = inline_line_ix;
+                    inline_line_ix += 1;
                     para_col = para_col.child(
                         div()
                             .w_full()
@@ -1053,6 +1065,8 @@ fn render_blocks_into(
                                 emoji_images,
                                 theme,
                                 false,
+                                msg_ix,
+                                line_ix,
                             )),
                     );
                 }
@@ -1064,6 +1078,8 @@ fn render_blocks_into(
             ChatBlock::Blockquote(lines) => {
                 let mut bq_col = div().flex_1().min_w_0().flex().flex_col().gap_0p5();
                 for line in lines {
+                    let line_ix = inline_line_ix;
+                    inline_line_ix += 1;
                     bq_col = bq_col.child(
                         div()
                             .w_full()
@@ -1079,6 +1095,8 @@ fn render_blocks_into(
                                 emoji_images,
                                 theme,
                                 true,
+                                msg_ix,
+                                line_ix,
                             )),
                     );
                 }

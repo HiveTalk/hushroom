@@ -11,7 +11,7 @@ use hushroom_core::{
     application::{Action, Application, Navigation},
     chat::{
         ChatRoom, ChatServer, Event, Picture, Pixels, Reacts, RoomIndex, CordnJoinRequest,
-        CordnSnapshot, CordnWelcome,
+        CordnSnapshot, CordnWelcome, decode_picture,
     },
     network::Network,
     sounds::Sound,
@@ -111,6 +111,89 @@ fn picture_to_render_image_swaps_rgba_to_bgra_and_rejects_invalid() {
     };
     assert!(picture_to_render_image(&truncated).is_none());
     let _ = (RgbaImage::new(1, 1), Frame::new(RgbaImage::new(1, 1)));
+}
+
+fn three_frame_gif(width: u32, height: u32) -> Vec<u8> {
+    let mut data = Vec::new();
+    {
+        let mut encoder = image::codecs::gif::GifEncoder::new(&mut data);
+        for index in 0..3u8 {
+            let frame = Frame::from_parts(
+                RgbaImage::from_pixel(width, height, image::Rgba([index * 20, 0, 0, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(50, 1),
+            );
+            encoder.encode_frame(frame).expect("gif frame encodes");
+        }
+    }
+    data
+}
+
+#[test]
+fn picture_to_render_image_converts_only_an_animations_first_frame() {
+    let picture = decode_picture(&three_frame_gif(4, 3), 20, 20).expect("animated gif decodes");
+    assert!(picture.animation.is_some());
+
+    // Every frame held converted is what took a gigabyte: one is converted
+    // here, and the cache plays the rest a frame at a time.
+    let rendered = picture_to_render_image(&picture).expect("animation converts");
+    assert_eq!(rendered.frame_count(), 1);
+    assert_eq!(rendered.as_bytes(0).expect("first frame").len(), 4 * 3 * 4);
+    assert_eq!(rendered.as_bytes(0).expect("first frame")[2], 0);
+}
+
+#[test]
+fn image_cache_plays_an_animation_a_frame_at_a_time() {
+    use std::{future::Future, task::Poll, time::Duration};
+
+    let picture = std::sync::Arc::new(
+        decode_picture(&three_frame_gif(4, 3), 20, 20).expect("animated gif decodes"),
+    );
+    let cache = ImageCache::default();
+    let clock = cache.clock();
+    let mut due = std::pin::pin!(clock.next_due());
+    let mut poll = || {
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        due.as_mut().poll(&mut context)
+    };
+    let red = |image: &std::sync::Arc<RenderImage>| {
+        assert_eq!(image.frame_count(), 1, "one frame converted at a time");
+        // BGRA: red is the third byte.
+        image.as_bytes(0).expect("frame")[2]
+    };
+
+    cache.mark_frame(true);
+    let first = cache.get_picture(&picture).expect("first frame");
+    assert_eq!(red(&first), 0);
+    assert!(poll().is_ready(), "showing an animation asks for a redraw");
+    assert!(poll().is_pending(), "and only once per frame due");
+
+    // Not yet due: the same frame, and nothing retired.
+    let again = cache.get_picture(&picture).expect("same frame");
+    assert!(std::sync::Arc::ptr_eq(&first, &again));
+    assert_eq!(cache.pending_drop_count(), 0);
+
+    let mut shown = Vec::new();
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(60));
+        let image = cache.get_picture(&picture).expect("next frame");
+        shown.push(red(&image));
+    }
+    // It loops back to the first frame, retiring each frame it replaced.
+    assert_eq!(shown, [20, 40, 0]);
+    assert_eq!(cache.pending_drop_count(), 3);
+    assert!(matches!(poll(), Poll::Ready(_)));
+
+    // A window that isn't active holds the frame on screen.
+    cache.mark_frame(false);
+    let held = cache.get_picture(&picture).expect("held frame");
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(std::sync::Arc::ptr_eq(
+        &held,
+        &cache.get_picture(&picture).expect("still held")
+    ));
+    assert!(poll().is_pending(), "nothing to redraw for");
 }
 
 #[test]
@@ -500,6 +583,9 @@ fn image_cache_evicts_least_recently_shown_urls_past_capacity() {
     }
     let oldest_first = oldest_first.expect("first entry captured");
     assert_eq!(cache.pending_drop_count(), 0);
+
+    // A later frame: what showed before it may go, what shows in it stays.
+    cache.mark_frame(true);
 
     // Touch one middle entry so it outranks its neighbors.
     let survivor = cache

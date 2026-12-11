@@ -1551,6 +1551,16 @@ impl HushroomStore {
                                 Event::GroupDone(said) => {
                                     toast_success(said.clone(), None::<String>, cx);
                                 }
+                                Event::MediaCacheCleared(0) => {
+                                    toast_info("The media cache is already empty", None::<String>, cx);
+                                }
+                                Event::MediaCacheCleared(freed) => {
+                                    toast_success(
+                                        format!("Cleared {} of cached media", chat::file_size(*freed)),
+                                        Some("Pictures and files download again when shown."),
+                                        cx,
+                                    );
+                                }
                                 Event::DevicesSynced { result } => {
                                     match result {
                                         Ok(()) => toast_success(
@@ -1986,6 +1996,17 @@ impl HushroomStore {
         let pending = self.images.take_pending();
         if !pending.is_empty() {
             let effects = self.app.dispatch(Action::LoadPictures(pending));
+            self.run_effects(effects, cx);
+        }
+        self.flush_pending_expressions(cx);
+    }
+
+    /// Asks for the custom emoji and GIFs shown without a picture since the
+    /// last time.
+    pub fn flush_pending_expressions(&mut self, cx: &mut Context<Self>) {
+        let pending = self.images.take_pending_expressions();
+        if !pending.is_empty() {
+            let effects = self.app.dispatch(Action::LoadExpressions(pending));
             self.run_effects(effects, cx);
         }
     }
@@ -3515,6 +3536,7 @@ impl HushroomStore {
         if !pending_pics.is_empty() {
             self.flush_pending_pictures(pending_pics, cx);
         }
+        self.flush_pending_expressions(cx);
         let range = {
             let mut vp = self.timeline_viewport.borrow_mut();
             vp.defer_scheduled = false;
@@ -3548,6 +3570,17 @@ impl HushroomStore {
         };
         let effects = self.app.set_visible_messages(items, at_end);
         self.run_effects(effects, cx);
+        // Scrolled up to the oldest loaded: the page before it loads. One
+        // that failed loads again only when asked.
+        let state = &self.app.state;
+        if min_ix == 0
+            && !at_end
+            && !state.history_start
+            && !state.loading_history
+            && !state.history_failed
+        {
+            self.dispatch(Action::Earlier, cx);
+        }
     }
 
     fn send_outgoing_chess(

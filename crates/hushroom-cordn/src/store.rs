@@ -119,6 +119,13 @@ pub struct GroupInfo {
     pub branch: Option<String>,
 }
 
+/// A message's tags and media key: [`CordnStore::message_tags`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageTags {
+    pub tags: Vec<Vec<String>>,
+    pub media_key: Option<Vec<u8>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KindMessage {
     pub created_at: i64,
@@ -1192,13 +1199,142 @@ impl CordnStore {
     }
 
     pub fn messages(&self, gid: &str) -> Result<Vec<MessageRecord>, StoreError> {
+        self.select_messages(
+            "WHERE gid = ?1 ORDER BY cursor ASC, created_at ASC, rowid ASC",
+            params![gid],
+        )
+    }
+
+    /// A group's newest `limit` messages, oldest first: what a conversation
+    /// opens with, without opening its whole history.
+    pub fn latest_messages(
+        &self,
+        gid: &str,
+        limit: usize,
+    ) -> Result<Vec<MessageRecord>, StoreError> {
+        let mut out = self.select_messages(
+            "WHERE gid = ?1 ORDER BY cursor DESC, created_at DESC, rowid DESC LIMIT ?2",
+            params![gid, i64::try_from(limit).unwrap_or(i64::MAX)],
+        )?;
+        out.reverse();
+        Ok(out)
+    }
+
+    /// One message of a group, by its event id.
+    pub fn message(&self, gid: &str, event_id: &str) -> Result<Option<MessageRecord>, StoreError> {
+        Ok(self
+            .select_messages("WHERE gid = ?1 AND event_id = ?2", params![gid, event_id])?
+            .pop())
+    }
+
+    /// The messages of a group with these event ids, in no set order.
+    pub fn messages_by_id(
+        &self,
+        gid: &str,
+        event_ids: &[&str],
+    ) -> Result<Vec<MessageRecord>, StoreError> {
+        let mut out = Vec::with_capacity(event_ids.len());
+        for event_id in event_ids {
+            out.extend(self.message(gid, event_id)?);
+        }
+        Ok(out)
+    }
+
+    /// A message and every one after it in its group, oldest first: all
+    /// that can react to it, vote in it or change it.
+    pub fn messages_from(
+        &self,
+        gid: &str,
+        event_id: &str,
+    ) -> Result<Vec<MessageRecord>, StoreError> {
+        self.select_messages(
+            "WHERE gid = ?1 AND (cursor, created_at, rowid) >= (
+                 SELECT cursor, created_at, rowid FROM messages
+                 WHERE gid = ?1 AND event_id = ?2)
+             ORDER BY cursor ASC, created_at ASC, rowid ASC",
+            params![gid, event_id],
+        )
+    }
+
+    /// How many of a group's messages are `event_id` or newer: how long a
+    /// window of its newest has to be to hold it. None when it isn't kept.
+    pub fn messages_since_count(
+        &self,
+        gid: &str,
+        event_id: &str,
+    ) -> Result<Option<usize>, StoreError> {
+        let count: Option<i64> = self.conn.query_row(
+            "SELECT CASE WHEN EXISTS (
+                     SELECT 1 FROM messages WHERE gid = ?1 AND event_id = ?2)
+                 THEN (SELECT COUNT(*) FROM messages
+                       WHERE gid = ?1 AND (cursor, created_at, rowid) >= (
+                           SELECT cursor, created_at, rowid FROM messages
+                           WHERE gid = ?1 AND event_id = ?2))
+                 END",
+            params![gid, event_id],
+            |r| r.get(0),
+        )?;
+        Ok(count.map(|n| usize::try_from(n).unwrap_or(0)))
+    }
+
+    /// Every message's tags and media key in a group, oldest first, without
+    /// opening what the messages say: what a scan for the files and emoji
+    /// they carry needs.
+    pub fn message_tags(&self, gid: &str) -> Result<Vec<MessageTags>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT gid, cursor, event_id, sender, kind, created_at, at_ms, direction,
-                    content_enc, tags_enc, media_key_enc
-             FROM messages WHERE gid = ?1
+            "SELECT tags_enc, media_key_enc FROM messages WHERE gid = ?1
              ORDER BY cursor ASC, created_at ASC, rowid ASC",
         )?;
         let rows = stmt.query_map(params![gid], |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Option<Vec<u8>>>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (tags_enc, media_key_enc) = row?;
+            let tags_bytes = self.open_blob(&tags_enc)?;
+            let tags: Vec<Vec<String>> = serde_json::from_slice(&tags_bytes).unwrap_or_default();
+            let media_key = match media_key_enc {
+                Some(enc) => Some(self.open_blob(&enc)?),
+                None => None,
+            };
+            out.push(MessageTags { tags, media_key });
+        }
+        Ok(out)
+    }
+
+    /// How many of a group's messages came after `cursor`.
+    pub fn messages_after_cursor_count(&self, gid: &str, cursor: i64) -> Result<usize, StoreError> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM messages WHERE gid = ?1 AND cursor > ?2",
+            params![gid, cursor],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
+    /// How many messages a group keeps.
+    pub fn message_count(&self, gid: &str) -> Result<usize, StoreError> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM messages WHERE gid = ?1",
+            params![gid],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
+    /// Messages chosen and ordered by `filter`, a `WHERE` clause and what
+    /// follows it, opened.
+    fn select_messages(
+        &self,
+        filter: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<Vec<MessageRecord>, StoreError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT gid, cursor, event_id, sender, kind, created_at, at_ms, direction,
+                    content_enc, tags_enc, media_key_enc
+             FROM messages {filter}"
+        ))?;
+        let rows = stmt.query_map(params, |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, i64>(1)?,
@@ -2508,7 +2644,65 @@ pub struct MediaCache {
     master_key: Zeroizing<[u8; 32]>,
 }
 
+/// The most the media cache keeps on disk. Past it, the files used longest
+/// ago go, down to three quarters of it; they download again when shown.
+pub const MEDIA_CACHE_BYTES: u64 = 500 * 1024 * 1024;
+
 impl MediaCache {
+    fn dir(&self) -> PathBuf {
+        self.root.join("media")
+    }
+
+    /// The cached files, with their sizes and when each was last used.
+    fn entries(&self) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+        let Ok(read) = fs::read_dir(self.dir()) else {
+            return Vec::new();
+        };
+        read.filter_map(Result::ok)
+            .filter_map(|entry| {
+                let meta = entry.metadata().ok()?;
+                meta.is_file().then(|| {
+                    let used = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                    (entry.path(), meta.len(), used)
+                })
+            })
+            .collect()
+    }
+
+    /// How much the cache keeps on disk.
+    pub fn size(&self) -> u64 {
+        self.entries().iter().map(|(_, len, _)| len).sum()
+    }
+
+    /// Removes every cached file; returns how many bytes that freed.
+    pub fn clear(&self) -> u64 {
+        self.entries()
+            .into_iter()
+            .filter(|(path, _, _)| fs::remove_file(path).is_ok())
+            .map(|(_, len, _)| len)
+            .sum()
+    }
+
+    /// Keeps the cache under `most` bytes, removing the files used longest
+    /// ago down to three quarters of it.
+    pub fn trim_to(&self, most: u64) {
+        let mut entries = self.entries();
+        let mut total: u64 = entries.iter().map(|(_, len, _)| len).sum();
+        if total <= most {
+            return;
+        }
+        entries.sort_by_key(|(_, _, used)| *used);
+        let keep = most / 4 * 3;
+        for (path, len, _) in entries {
+            if total <= keep {
+                break;
+            }
+            if fs::remove_file(&path).is_ok() {
+                total = total.saturating_sub(len);
+            }
+        }
+    }
+
     fn path_for(&self, key_hex: &str) -> PathBuf {
         let safe = key_hex
             .chars()
@@ -2521,6 +2715,7 @@ impl MediaCache {
         let path = self.path_for(key_hex);
         let sealed = seal_with_key(&self.master_key, bytes)?;
         fs::write(&path, sealed)?;
+        self.trim_to(MEDIA_CACHE_BYTES);
         Ok(path)
     }
 
@@ -2530,6 +2725,10 @@ impl MediaCache {
             return Ok(None);
         }
         let sealed = fs::read(&path)?;
+        // Marked as used now, so it's among the last to go.
+        if let Ok(file) = fs::File::options().write(true).open(&path) {
+            let _ = file.set_modified(std::time::SystemTime::now());
+        }
         open_with_key(&self.master_key, &sealed).map(Some)
     }
 }
@@ -3068,5 +3267,91 @@ mod tests {
                 tags: vec![vec!["status".into(), "live".into()]],
             }])
         );
+    }
+
+    #[test]
+    fn a_window_of_messages_opens_only_the_newest_and_finds_one_by_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let gid = "0123456789abcdef0123456789abcdef".to_string();
+        let message = |cursor: i64| MessageRecord {
+            gid: gid.clone(),
+            cursor,
+            event_id: format!("e{cursor}"),
+            sender: "22".repeat(32),
+            kind: 9,
+            created_at: cursor * 10,
+            at_ms: cursor * 10_000,
+            direction: "inbound".into(),
+            content: format!("message {cursor}"),
+            tags: vec![],
+            media_key: None,
+        };
+        // Stored out of order: the relay's cursor orders them.
+        store
+            .insert_messages(&[message(3), message(1), message(5), message(2), message(4)])
+            .unwrap();
+        let cursors = |msgs: Vec<MessageRecord>| msgs.iter().map(|m| m.cursor).collect::<Vec<_>>();
+
+        assert_eq!(cursors(store.latest_messages(&gid, 2).unwrap()), vec![4, 5]);
+        assert_eq!(
+            cursors(store.latest_messages(&gid, 50).unwrap()),
+            vec![1, 2, 3, 4, 5]
+        );
+        assert_eq!(
+            store.message(&gid, "e3").unwrap().unwrap().content,
+            "message 3"
+        );
+        assert!(store.message(&gid, "missing").unwrap().is_none());
+        assert_eq!(
+            cursors(store.messages_from(&gid, "e3").unwrap()),
+            vec![3, 4, 5]
+        );
+        assert_eq!(store.messages_since_count(&gid, "e3").unwrap(), Some(3));
+        assert_eq!(store.messages_since_count(&gid, "e5").unwrap(), Some(1));
+        assert_eq!(store.messages_since_count(&gid, "missing").unwrap(), None);
+        assert_eq!(store.message_count(&gid).unwrap(), 5);
+        assert_eq!(store.messages_after_cursor_count(&gid, 3).unwrap(), 2);
+        assert_eq!(store.message_tags(&gid).unwrap().len(), 5);
+        assert_eq!(
+            store
+                .messages_by_id(&gid, &["e2", "missing", "e4"])
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_media_cache_drops_the_files_used_longest_ago_past_its_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let cache = store.media_cache();
+        let file = vec![7u8; 1000];
+        for key in ["aa", "bb", "cc", "dd"] {
+            cache.save(key, &file).unwrap();
+        }
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for (key, age) in [("aa", 4), ("bb", 3), ("cc", 2), ("dd", 1)] {
+            fs::File::options()
+                .write(true)
+                .open(cache.path_for(key))
+                .unwrap()
+                .set_modified(old - std::time::Duration::from_secs(age))
+                .unwrap();
+        }
+        // Reading the oldest makes it the newest.
+        assert_eq!(cache.load("aa").unwrap().unwrap(), file);
+        let each = cache.size() / 4;
+
+        // Over a limit of three files: trimmed to three quarters of it.
+        cache.trim_to(each * 3 - 1);
+        assert!(cache.load("aa").unwrap().is_some(), "used just now");
+        assert!(cache.load("bb").unwrap().is_none(), "used longest ago");
+        assert!(cache.load("cc").unwrap().is_none());
+        assert!(cache.load("dd").unwrap().is_some());
+
+        assert_eq!(cache.clear(), each * 2);
+        assert_eq!(cache.size(), 0);
     }
 }

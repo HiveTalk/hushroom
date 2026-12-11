@@ -7,34 +7,47 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
+    future::Future,
     path::Path,
-    sync::Arc,
+    pin::Pin,
+    rc::Rc,
+    sync::{Arc, Weak},
+    task::{Context, Poll, Waker},
+    time::{Duration, Instant},
 };
 
 use gpui::RenderImage;
 use smallvec::smallvec;
 use hushroom_core::chat::Picture;
 
-/// Converts an RGBA8 [`Picture`] into a GPU-ready BGRA8 [`RenderImage`].
+/// One RGBA8 frame as a single-frame BGRA8 [`RenderImage`].
+fn bgra_render_image(width: u32, height: u32, rgba: &[u8]) -> Option<Arc<RenderImage>> {
+    let expected = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
+    if rgba.len() < expected || width == 0 || height == 0 {
+        return None;
+    }
+    let mut bgra = rgba[..expected].to_vec();
+    for px in bgra.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    let frame_buf = image::RgbaImage::from_raw(width, height, bgra)?;
+    Some(Arc::new(RenderImage::new(smallvec![image::Frame::new(
+        frame_buf
+    )])))
+}
+
+/// Converts an RGBA8 [`Picture`] into a GPU-ready BGRA8 [`RenderImage`]:
+/// the picture, or an animation's first frame. [`ImageCache`] plays an
+/// animation from there a frame at a time, so only the frame on screen is
+/// ever held converted, here and in the sprite atlas.
 ///
 /// GPUI's DirectX / Metal / Vulkan atlases upload `image::RgbaImage` bytes as
 /// raw B-G-R-A pixels, so swapping the red and blue channels here keeps decoded
 /// avatars, attachments, and thumbnails accurate without color inversion.
 pub fn picture_to_render_image(picture: &Picture) -> Option<Arc<RenderImage>> {
-    let expected = (picture.width as usize)
-        .checked_mul(picture.height as usize)?
-        .checked_mul(4)?;
-    if picture.rgba.len() < expected || picture.width == 0 || picture.height == 0 {
-        return None;
-    }
-    let mut bgra = picture.rgba[..expected].to_vec();
-    for px in bgra.chunks_exact_mut(4) {
-        px.swap(0, 2);
-    }
-    let frame_buf = image::RgbaImage::from_raw(picture.width, picture.height, bgra)?;
-    Some(Arc::new(RenderImage::new(smallvec![image::Frame::new(
-        frame_buf
-    )])))
+    bgra_render_image(picture.width, picture.height, &picture.rgba)
 }
 
 /// Converts a raw decoded `image::DynamicImage` (e.g. a local staged image file)
@@ -61,22 +74,211 @@ pub fn path_to_thumbnail(path: &Path, max_dim: u32) -> Option<Arc<RenderImage>> 
 /// backing store's own horizon (hushroom-core's `KEPT_PICTURES` of 400) plus room
 /// for the hundreds of small pictures the emoji picker shows.
 pub(crate) const CACHED_URL_IMAGES: usize = 512;
+/// The most direct attachment/expression conversions held at once.
+pub(crate) const CACHED_PTR_IMAGES: usize = 256;
+/// Approximate byte ceilings for the two conversion caches. Each image is
+/// counted twice: once here, and once in the GPU sprite atlas it's drawn
+/// from, which on Apple silicon is the same memory.
+pub(crate) const CACHED_URL_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const CACHED_PTR_IMAGE_BYTES: usize = 48 * 1024 * 1024;
+/// An animation not shown for this long lets go of its decoder and its
+/// file, and starts again from its first frame when it shows again.
+const IDLE_ANIMATION: Duration = Duration::from_secs(1);
+
+/// What `image` takes in memory, here and in the sprite atlas.
+fn render_image_bytes(image: &RenderImage) -> usize {
+    (0..image.frame_count())
+        .map(|index| image.as_bytes(index).map_or(0, <[u8]>::len))
+        .sum::<usize>()
+        .saturating_mul(2)
+}
+
+/// How long a frame shows. Delays come normalized from hushroom-core; this
+/// only keeps a zero from asking for a redraw every frame.
+fn frame_delay(ms: u32) -> Duration {
+    Duration::from_millis(u64::from(ms.max(20)))
+}
+
+#[derive(Default)]
+struct ClockState {
+    due: Option<Instant>,
+    waker: Option<Waker>,
+}
+
+/// When the next frame of an animation on screen is due: the window's
+/// redraw task waits on it, and showing an animation sets it. Nothing is
+/// redrawn for an animation that isn't on screen, and nothing at all while
+/// none is.
+#[derive(Clone, Default)]
+pub struct AnimationClock(Rc<RefCell<ClockState>>);
+
+impl AnimationClock {
+    fn due_at(&self, at: Instant) {
+        let waker = {
+            let mut state = self.0.borrow_mut();
+            state.due = Some(state.due.map_or(at, |due| due.min(at)));
+            state.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
+    /// Waits until an animation on screen has a frame due, and says when.
+    pub fn next_due(&self) -> NextDue {
+        NextDue(self.clone())
+    }
+}
+
+/// [`AnimationClock::next_due`].
+pub struct NextDue(AnimationClock);
+
+impl Future for NextDue {
+    type Output = Instant;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Instant> {
+        let mut state = self.0.0.borrow_mut();
+        match state.due.take() {
+            Some(due) => Poll::Ready(due),
+            None => {
+                state.waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+}
+
+/// An animation playing a frame at a time: its next frame is decoded from
+/// its file when it's due, and the one before it retired.
+struct Player {
+    /// The frames after the one shown, decoded as they're taken; none
+    /// while the animation is off screen or done.
+    frames: Option<Box<dyn Iterator<Item = Vec<u8>>>>,
+    /// The frame shown.
+    index: usize,
+    /// How many times it played through.
+    plays: u32,
+    /// When the next frame is due.
+    due: Instant,
+    /// When it last showed.
+    shown: Instant,
+    /// It played as many times as its file says, and holds its last frame.
+    done: bool,
+}
+
+/// A converted picture: the frame on screen, and an animation's place.
+struct Shown {
+    tick: u64,
+    bytes: usize,
+    image: Arc<RenderImage>,
+    player: Option<Player>,
+}
+
+impl Shown {
+    fn new(picture: &Picture, tick: u64, now: Instant) -> Option<Self> {
+        let image = picture_to_render_image(picture)?;
+        let player = picture
+            .animation
+            .as_ref()
+            .filter(|animation| animation.delays.len() > 1)
+            .map(|animation| Player {
+                frames: None,
+                index: 0,
+                plays: 0,
+                due: now + frame_delay(animation.delays[0]),
+                shown: now,
+                done: false,
+            });
+        Some(Self {
+            tick,
+            bytes: render_image_bytes(&image),
+            image,
+            player,
+        })
+    }
+
+    /// Shows an animation's next frame when it's due, retiring the one
+    /// before, and tells `clock` when the one after is due.
+    fn play(
+        &mut self,
+        picture: &Picture,
+        now: Instant,
+        animate: bool,
+        stale: &mut Vec<Arc<RenderImage>>,
+        clock: &AnimationClock,
+    ) {
+        let Self { image, player, .. } = self;
+        let (Some(player), Some(animation)) = (player.as_mut(), picture.animation.as_ref()) else {
+            return;
+        };
+        player.shown = now;
+        if player.done || !animate {
+            return;
+        }
+        if now >= player.due {
+            let frames = player.frames.get_or_insert_with(|| {
+                // Off screen it let go of its decoder; it starts over.
+                player.index = 0;
+                Box::new(picture.frames().skip(1))
+            });
+            let next = match frames.next() {
+                Some(rgba) => {
+                    player.index += 1;
+                    Some(rgba)
+                }
+                None => {
+                    player.plays += 1;
+                    if animation.plays != 0 && player.plays >= animation.plays {
+                        player.done = true;
+                        player.frames = None;
+                        return;
+                    }
+                    player.frames = Some(Box::new(picture.frames().skip(1)));
+                    player.index = 0;
+                    None
+                }
+            };
+            let rgba = next.as_deref().unwrap_or(&picture.rgba[..]);
+            let Some(frame) = bgra_render_image(picture.width, picture.height, rgba) else {
+                player.done = true;
+                player.frames = None;
+                return;
+            };
+            stale.push(std::mem::replace(image, frame));
+            let delay = frame_delay(animation.delays.get(player.index).copied().unwrap_or(100));
+            // Keep the animation's own pace, unless it fell a whole frame behind.
+            player.due = if now.saturating_duration_since(player.due) < delay {
+                player.due + delay
+            } else {
+                now + delay
+            };
+        }
+        clock.due_at(player.due);
+    }
+}
 
 /// A URL-keyed cache entry: the source `Arc<Picture>` address so updates
-/// invalidate automatically, and the last-used tick so the least recently
-/// shown are evicted first.
+/// invalidate automatically.
 struct UrlImage {
     ptr: usize,
-    tick: u64,
-    image: Arc<RenderImage>,
+    shown: Shown,
+}
+
+/// A direct-picture cache entry. The weak source picture tells a live key
+/// from an address the allocator reused after the source was dropped.
+struct PtrImage {
+    picture: Weak<Picture>,
+    shown: Shown,
 }
 
 #[derive(Default)]
 struct ImageCacheInner {
     /// Cached by URL / cache-key, evicting the least recently shown past [`CACHED_URL_IMAGES`].
     by_url: HashMap<String, UrlImage>,
+    url_bytes: usize,
     /// Cached direct-picture uploads (message attachments with decoded `Picture` without a separate URL).
-    by_ptr: HashMap<usize, Arc<RenderImage>>,
+    by_ptr: HashMap<usize, PtrImage>,
+    ptr_bytes: usize,
     /// Cached local staged thumbnails by path string.
     staged_thumbs: HashMap<String, Option<Arc<RenderImage>>>,
     /// Latest live video/camera frame per feed key.
@@ -88,8 +290,18 @@ struct ImageCacheInner {
     /// Pending URLs queued during UI render to fetch asynchronously on the next store tick.
     requested: HashSet<String>,
     pending_fetch: Vec<String>,
-    /// Monotonic clock for least-recently-used ordering of `by_url`.
+    /// Custom emoji and GIF shortcodes shown without a picture yet, asked
+    /// for once each on the next store tick: none is fetched before it shows.
+    expressions_requested: HashSet<String>,
+    pending_expressions: Vec<String>,
+    /// Monotonic clock for least-recently-used ordering of `by_url` and `by_ptr`.
     lru_tick: u64,
+    /// `lru_tick` when the frame being drawn began: what was shown since is
+    /// on screen, and never evicted, which would only convert it again.
+    frame_tick: u64,
+    /// Animations advance: the window is active and motion isn't reduced.
+    animate: bool,
+    clock: AnimationClock,
 }
 
 impl ImageCacheInner {
@@ -100,23 +312,58 @@ impl ImageCacheInner {
     }
 
     /// Evicts the least recently shown URL images down to three quarters of
-    /// [`CACHED_URL_IMAGES`], retiring them for GPU atlas eviction. Runs only
-    /// past capacity, so its scan is amortized across many inserts.
+    /// their count and byte budgets, retiring them for GPU atlas eviction.
+    /// Runs only past capacity, so its scan is amortized across many inserts.
     fn evict_stale_urls(&mut self) {
-        if self.by_url.len() <= CACHED_URL_IMAGES {
+        if self.by_url.len() <= CACHED_URL_IMAGES && self.url_bytes <= CACHED_URL_IMAGE_BYTES {
             return;
         }
-        let keep = CACHED_URL_IMAGES * 3 / 4;
-        let evict = self.by_url.len() - keep;
+        let keep_count = CACHED_URL_IMAGES * 3 / 4;
+        let keep_bytes = CACHED_URL_IMAGE_BYTES * 3 / 4;
         let mut oldest: Vec<(u64, String)> = self
             .by_url
             .iter()
-            .map(|(url, entry)| (entry.tick, url.clone()))
+            .map(|(url, entry)| (entry.shown.tick, url.clone()))
             .collect();
         oldest.sort_unstable_by_key(|(tick, _)| *tick);
-        for (_, url) in oldest.into_iter().take(evict) {
+        for (tick, url) in oldest {
+            if tick > self.frame_tick
+                || self.by_url.len() <= 1
+                || (self.by_url.len() <= keep_count && self.url_bytes <= keep_bytes)
+            {
+                break;
+            }
             if let Some(entry) = self.by_url.remove(&url) {
-                self.stale_images.push(entry.image);
+                self.url_bytes = self.url_bytes.saturating_sub(entry.shown.bytes);
+                self.stale_images.push(entry.shown.image);
+            }
+        }
+    }
+
+    /// Evicts the least recently shown direct pictures down to three quarters
+    /// of their count and byte budgets.
+    fn evict_stale_ptrs(&mut self) {
+        if self.by_ptr.len() <= CACHED_PTR_IMAGES && self.ptr_bytes <= CACHED_PTR_IMAGE_BYTES {
+            return;
+        }
+        let keep_count = CACHED_PTR_IMAGES * 3 / 4;
+        let keep_bytes = CACHED_PTR_IMAGE_BYTES * 3 / 4;
+        let mut oldest: Vec<(u64, usize)> = self
+            .by_ptr
+            .iter()
+            .map(|(ptr, entry)| (entry.shown.tick, *ptr))
+            .collect();
+        oldest.sort_unstable_by_key(|(tick, _)| *tick);
+        for (tick, ptr) in oldest {
+            if tick > self.frame_tick
+                || self.by_ptr.len() <= 1
+                || (self.by_ptr.len() <= keep_count && self.ptr_bytes <= keep_bytes)
+            {
+                break;
+            }
+            if let Some(entry) = self.by_ptr.remove(&ptr) {
+                self.ptr_bytes = self.ptr_bytes.saturating_sub(entry.shown.bytes);
+                self.stale_images.push(entry.shown.image);
             }
         }
     }
@@ -140,31 +387,32 @@ impl ImageCache {
         if url.is_empty() {
             return None;
         }
-        let mut inner = self.inner.borrow_mut();
+        let now = Instant::now();
+        let mut guard = self.inner.borrow_mut();
+        let inner = &mut *guard;
         if let Some(pic) = pictures.get(url) {
             let ptr = Arc::as_ptr(pic) as usize;
             let tick = inner.tick();
             if let Some(entry) = inner.by_url.get_mut(url)
                 && entry.ptr == ptr
             {
-                entry.tick = tick;
-                return Some(entry.image.clone());
+                entry.shown.tick = tick;
+                entry
+                    .shown
+                    .play(pic, now, inner.animate, &mut inner.stale_images, &inner.clock);
+                return Some(entry.shown.image.clone());
             }
-            if let Some(render) = picture_to_render_image(pic) {
-                if let Some(old) = inner.by_url.insert(
-                    url.to_owned(),
-                    UrlImage {
-                        ptr,
-                        tick,
-                        image: render.clone(),
-                    },
-                ) {
-                    inner.stale_images.push(old.image);
-                }
-                inner.evict_stale_urls();
-                return Some(render);
+            let mut shown = Shown::new(pic, tick, now)?;
+            if let Some(old) = inner.by_url.remove(url) {
+                inner.url_bytes = inner.url_bytes.saturating_sub(old.shown.bytes);
+                inner.stale_images.push(old.shown.image);
             }
-            return None;
+            shown.play(pic, now, inner.animate, &mut inner.stale_images, &inner.clock);
+            let render = shown.image.clone();
+            inner.url_bytes = inner.url_bytes.saturating_add(shown.bytes);
+            inner.by_url.insert(url.to_owned(), UrlImage { ptr, shown });
+            inner.evict_stale_urls();
+            return Some(render);
         }
         if inner.requested.insert(url.to_owned()) {
             inner.pending_fetch.push(url.to_owned());
@@ -175,17 +423,67 @@ impl ImageCache {
     /// Converts and caches an inline `Arc<Picture>` (such as a decoded attachment preview).
     pub fn get_picture(&self, pic: &Arc<Picture>) -> Option<Arc<RenderImage>> {
         let ptr = Arc::as_ptr(pic) as usize;
-        let mut inner = self.inner.borrow_mut();
-        if let Some(cached) = inner.by_ptr.get(&ptr) {
-            return Some(cached.clone());
+        let now = Instant::now();
+        let mut guard = self.inner.borrow_mut();
+        let inner = &mut *guard;
+        let tick = inner.tick();
+        let stale_key = match inner.by_ptr.get_mut(&ptr) {
+            Some(cached) if cached.picture.upgrade().is_some() => {
+                cached.shown.tick = tick;
+                cached
+                    .shown
+                    .play(pic, now, inner.animate, &mut inner.stale_images, &inner.clock);
+                return Some(cached.shown.image.clone());
+            }
+            Some(_) => true,
+            None => false,
+        };
+        if stale_key && let Some(cached) = inner.by_ptr.remove(&ptr) {
+            inner.ptr_bytes = inner.ptr_bytes.saturating_sub(cached.shown.bytes);
+            inner.stale_images.push(cached.shown.image);
         }
-        let render = picture_to_render_image(pic)?;
-        if inner.by_ptr.len() > 256 {
-            let drained: Vec<_> = inner.by_ptr.drain().map(|(_, v)| v).collect();
-            inner.stale_images.extend(drained);
-        }
-        inner.by_ptr.insert(ptr, render.clone());
+        let mut shown = Shown::new(pic, tick, now)?;
+        shown.play(pic, now, inner.animate, &mut inner.stale_images, &inner.clock);
+        let render = shown.image.clone();
+        inner.ptr_bytes = inner.ptr_bytes.saturating_add(shown.bytes);
+        inner.by_ptr.insert(
+            ptr,
+            PtrImage {
+                picture: Arc::downgrade(pic),
+                shown,
+            },
+        );
+        inner.evict_stale_ptrs();
         Some(render)
+    }
+
+    /// The clock the window's redraw task waits on for animation frames.
+    pub fn clock(&self) -> AnimationClock {
+        self.inner.borrow().clock.clone()
+    }
+
+    /// Starts a frame: what's shown from here on is on screen and kept, and
+    /// animations advance only when `animate`. An animation that wasn't
+    /// shown for a while lets go of its decoder and file.
+    pub(crate) fn mark_frame(&self, animate: bool) {
+        let now = Instant::now();
+        let mut guard = self.inner.borrow_mut();
+        let inner = &mut *guard;
+        inner.animate = animate;
+        inner.frame_tick = inner.lru_tick;
+        let shown = inner
+            .by_url
+            .values_mut()
+            .map(|entry| &mut entry.shown)
+            .chain(inner.by_ptr.values_mut().map(|entry| &mut entry.shown));
+        for shown in shown {
+            if let Some(player) = &mut shown.player
+                && player.frames.is_some()
+                && now.saturating_duration_since(player.shown) > IDLE_ANIMATION
+            {
+                player.frames = None;
+            }
+        }
     }
 
     /// Returns a cached local image thumbnail for a staged file, decoding on demand.
@@ -203,6 +501,19 @@ impl ImageCache {
     /// Drains newly requested picture URLs so the store can dispatch `Action::LoadPictures`.
     pub fn take_pending(&self) -> Vec<String> {
         std::mem::take(&mut self.inner.borrow_mut().pending_fetch)
+    }
+
+    /// Notes a custom emoji or GIF shown without its picture, to ask for it.
+    pub fn want_expression(&self, shortcode: &str) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.expressions_requested.insert(shortcode.to_owned()) {
+            inner.pending_expressions.push(shortcode.to_owned());
+        }
+    }
+
+    /// Drains the shortcodes to dispatch `Action::LoadExpressions` for.
+    pub fn take_pending_expressions(&self) -> Vec<String> {
+        std::mem::take(&mut self.inner.borrow_mut().pending_expressions)
     }
 
     /// Announces the display size `(width, height)` to a live camera/video [`hushroom_core::picture::Feed`],
@@ -310,16 +621,13 @@ impl ImageCache {
         self.inner.borrow().stale_images.len()
     }
 
-    /// Drops retired `RenderImage` handles from the GPUI DirectX/Metal sprite atlas so
-    /// replaced video frames never leak GPU or commit memory.
-    pub fn drain_dropped_images(&self, window: &mut gpui::Window) {
-        let dropped = {
-            let mut inner = self.inner.borrow_mut();
-            if inner.stale_images.is_empty() {
-                return;
-            }
-            std::mem::take(&mut inner.stale_images)
-        };
+    /// Starts drawing a frame ([`Self::mark_frame`]) and drops the
+    /// `RenderImage` handles retired since the last from the GPUI
+    /// DirectX/Metal sprite atlas, so replaced frames never leak GPU or
+    /// commit memory.
+    pub fn begin_frame(&self, window: &mut gpui::Window, animate: bool) {
+        self.mark_frame(animate);
+        let dropped = std::mem::take(&mut self.inner.borrow_mut().stale_images);
         for img in dropped {
             let _ = window.drop_image(img);
         }

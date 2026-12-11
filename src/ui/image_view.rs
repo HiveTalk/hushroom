@@ -276,6 +276,7 @@ pub fn stage(store: &Entity<HushroomStore>, staged: Staged) -> AnyElement {
                     .top(relative(inset))
                     .w(relative(scale))
                     .h(relative(scale))
+                    // The image cache swaps an animation's frames in.
                     .child(contained(image)),
             ),
         )
