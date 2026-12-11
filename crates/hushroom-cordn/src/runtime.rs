@@ -536,6 +536,88 @@ impl AccountRuntime {
         Ok(store.messages(gid)?)
     }
 
+    /// A group's newest `limit` messages, oldest first.
+    pub fn store_latest_messages(
+        &self,
+        gid: &str,
+        limit: usize,
+    ) -> Result<Vec<MessageRecord>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.latest_messages(gid, limit)?)
+    }
+
+    /// One message of a group, by its event id.
+    pub fn store_message(
+        &self,
+        gid: &str,
+        event_id: &str,
+    ) -> Result<Option<MessageRecord>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.message(gid, event_id)?)
+    }
+
+    /// The messages of a group with these event ids.
+    pub fn store_messages_by_id(
+        &self,
+        gid: &str,
+        event_ids: &[&str],
+    ) -> Result<Vec<MessageRecord>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.messages_by_id(gid, event_ids)?)
+    }
+
+    /// A message and every one after it in its group, oldest first.
+    pub fn store_messages_from(
+        &self,
+        gid: &str,
+        event_id: &str,
+    ) -> Result<Vec<MessageRecord>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.messages_from(gid, event_id)?)
+    }
+
+    /// How many of a group's messages are `event_id` or newer.
+    pub fn store_messages_since_count(
+        &self,
+        gid: &str,
+        event_id: &str,
+    ) -> Result<Option<usize>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.messages_since_count(gid, event_id)?)
+    }
+
+    /// Every message's tags and media key in a group, without their text.
+    pub fn store_message_tags(
+        &self,
+        gid: &str,
+    ) -> Result<Vec<crate::store::MessageTags>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.message_tags(gid)?)
+    }
+
+    /// How many of a group's messages came after `cursor`.
+    pub fn store_messages_after_cursor_count(
+        &self,
+        gid: &str,
+        cursor: i64,
+    ) -> Result<usize, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.messages_after_cursor_count(gid, cursor)?)
+    }
+
+    /// Removes every cached media file; returns how many bytes that freed.
+    /// They download again when shown.
+    pub fn clear_media_cache(&self) -> u64 {
+        let cache = self.store.locked().media_cache();
+        cache.clear()
+    }
+
+    /// How many messages a group keeps.
+    pub fn store_message_count(&self, gid: &str) -> Result<usize, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.message_count(gid)?)
+    }
+
     pub fn store_coordinators(&self) -> Result<Vec<CoordinatorRecord>, RuntimeError> {
         let store = self.store.locked();
         Ok(store.coordinators()?)

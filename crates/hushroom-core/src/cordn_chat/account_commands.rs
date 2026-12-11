@@ -122,6 +122,7 @@ impl Cordn {
             } => self.on_save_relay_settings(discovery_relays, search_relays, blossom_servers, events),
             CordnCommand::SaveCallServers { servers, active } => self.on_save_call_servers(servers, active, events),
             CordnCommand::ResetRelaySettings => self.on_reset_relay_settings(events),
+            CordnCommand::ClearMediaCache => self.on_clear_media_cache(events),
             CordnCommand::UpdateGroupMetadata {
                 room,
                 name,
@@ -636,6 +637,20 @@ impl Cordn {
             let _ = events.send(Event::Error(format!("Couldn't save call servers: {e}")));
         }
         self.publish_snapshot(events);
+    }
+
+    fn on_clear_media_cache(&mut self, events: &UnboundedSender<Event>) {
+        let rt = self.runtime.clone();
+        let ev = events.clone();
+        self.tasks.spawn(async move {
+            let freed = tokio::task::spawn_blocking(move || rt.clear_media_cache())
+                .await
+                .unwrap_or(0);
+            let _ = ev.send(Event::Error(format!(
+                "Cleared {} of cached media. It downloads again when shown.",
+                crate::chat::file_size(freed)
+            )));
+        });
     }
 
     fn on_reset_relay_settings(&mut self, events: &UnboundedSender<Event>) {

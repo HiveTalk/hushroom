@@ -272,7 +272,8 @@ fn collect_stored_expressions(
     let mut url_to_fetch: Vec<(String, String)> = Vec::new();
 
     for g in groups {
-        let msgs = runtime.store_messages(&g.gid).unwrap_or_default();
+        // Only the tags carry files and emoji: the messages' text stays sealed.
+        let msgs = runtime.store_message_tags(&g.gid).unwrap_or_default();
         if msgs.is_empty() {
             continue;
         }

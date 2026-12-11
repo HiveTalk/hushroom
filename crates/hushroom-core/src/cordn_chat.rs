@@ -90,6 +90,7 @@ pub use hushroom_cordn::chat::calendar::EventDraft;
 mod commands;
 mod expressions;
 use expressions::{ExpressionSource, expression_file};
+use timeline::TimelineWindow;
 mod reference_cards;
 mod key_package_answers;
 mod reminders;
@@ -345,6 +346,8 @@ pub enum CordnCommand {
         active: String,
     },
     ResetRelaySettings,
+    /// Removes the media kept on disk; it downloads again when shown.
+    ClearMediaCache,
     UpdateGroupMetadata {
         room: String,
         name: Option<String>,
@@ -1037,6 +1040,8 @@ pub(crate) struct Cordn {
     done_tx: UnboundedSender<Done>,
     done_rx: UnboundedReceiver<Done>,
     open_room: Option<String>,
+    /// Which of the open room's stored messages its timeline is built from.
+    open_window: TimelineWindow,
     group_links: HashMap<String, String>,
     previews: PreviewCache,
     visible_items: Option<(String, Vec<String>, bool)>,
@@ -1243,6 +1248,7 @@ impl Cordn {
             done_tx,
             done_rx,
             open_room: None,
+            open_window: TimelineWindow::opening(),
             sending: HashMap::new(),
             group_links: HashMap::new(),
             previews: PreviewCache::default(),

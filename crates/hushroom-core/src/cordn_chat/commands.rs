@@ -31,7 +31,7 @@ impl Cordn {
             Command::MarkRead { room } => self.on_mark_read(room, events).await,
             Command::Earlier(room) => self.on_earlier(room, events),
             Command::Later(room) => self.on_later(room, events),
-            Command::Around { room, .. } => self.on_around(room, events),
+            Command::Around { room, item } => self.on_around(room, item, events),
             Command::Present(room) => {
                 if parse_room(&room).is_some() {
                     self.publish_timeline(&room, events);
@@ -167,12 +167,18 @@ impl Cordn {
                 let _ = events.send(Event::Video(None));
             }
             self.visible_items = None;
+            self.open_window = TimelineWindow::opening();
             self.open_missing_previews.clear();
             self.open_unread_hint = None;
             self.preview_queue.clear();
             self.dirty_preview_rooms.clear();
         }
         if let Some(gid) = parse_room(&room).map(str::to_owned) {
+            if self.open_room.as_deref() != Some(room.as_str())
+                && let Ok(Some(info)) = self.runtime.store_group_info(&gid)
+            {
+                self.open_window = self.open_window_for(&gid, info.last_read_cursor);
+            }
             self.open_room = Some(room.clone());
             // Build room & unread hint before marking read so initial preview
             // prioritization knows where unread messages begin.
@@ -189,7 +195,7 @@ impl Cordn {
                 room: room.clone(),
                 direction: Direction::Latest,
                 history: History::Loaded {
-                    start: true,
+                    start: self.open_window_reaches_start(&gid),
                     present: true,
                 },
             });
@@ -223,16 +229,21 @@ impl Cordn {
     }
 
     fn on_earlier(&mut self, room: String, events: &UnboundedSender<Event>) {
-        if parse_room(&room).is_some() {
-            let _ = events.send(Event::HistoryLoaded {
-                room,
-                direction: Direction::Earlier,
-                history: History::Loaded {
-                    start: true,
-                    present: true,
-                },
-            });
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        if self.open_room.as_deref() == Some(room.as_str()) {
+            self.open_window_step_back(&gid);
+            self.publish_timeline(&room, events);
         }
+        let _ = events.send(Event::HistoryLoaded {
+            direction: Direction::Earlier,
+            history: History::Loaded {
+                start: self.open_window_reaches_start(&gid),
+                present: true,
+            },
+            room,
+        });
     }
 
     fn on_later(&mut self, room: String, events: &UnboundedSender<Event>) {
@@ -248,15 +259,20 @@ impl Cordn {
         }
     }
 
-    fn on_around(&mut self, room: String, events: &UnboundedSender<Event>) {
-        if parse_room(&room).is_some() {
+    fn on_around(&mut self, room: String, item: String, events: &UnboundedSender<Event>) {
+        if let Some(gid) = parse_room(&room).map(str::to_owned) {
+            if self.open_room.as_deref() == Some(room.as_str())
+                && let Some(eid) = parse_item(&item)
+            {
+                self.open_window_reach(&gid, eid);
+            }
             // The application drops timelines until it hears that the
             // window is ready, and shows the one that comes after.
             let _ = events.send(Event::HistoryLoaded {
                 room: room.clone(),
                 direction: Direction::Around,
                 history: History::Loaded {
-                    start: true,
+                    start: self.open_window_reaches_start(&gid),
                     present: true,
                 },
             });
@@ -710,12 +726,10 @@ impl Cordn {
         let (Some(gid), Some(eid)) = (parse_room(&room), parse_item(&item)) else {
             return;
         };
-        let Ok(stored) = self.runtime.store_messages(gid) else {
+        let Ok(Some(msg)) = self.runtime.store_message(gid, eid) else {
             return;
         };
-        let Some(msg) = stored.iter().find(|m| m.event_id == eid) else {
-            return;
-        };
+        let msg = &msg;
         let Some(def) = polls::parse_definition(msg.kind, &msg.content, &msg.tags) else {
             return;
         };
@@ -778,9 +792,9 @@ impl Cordn {
         };
         let body = self
             .runtime
-            .store_messages(src_gid)
+            .store_message(src_gid, src_eid)
             .ok()
-            .and_then(|msgs| msgs.into_iter().find(|m| m.event_id == src_eid))
+            .flatten()
             .map(|m| m.content)
             .unwrap_or_default();
         let dst_gid = dst_gid.to_owned();

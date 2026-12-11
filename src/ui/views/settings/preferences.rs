@@ -495,6 +495,7 @@ pub fn render_advanced(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
     let st3 = store.clone();
     let st4 = store.clone();
     let st5 = store.clone();
+    let st_clear = store.clone();
 
     Card::new()
         .density(CardDensity::Compact)
@@ -564,13 +565,35 @@ pub fn render_advanced(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
                         }),
                 )
                 .child(
-                    Button::new("adv-open-folder", "Open Data Folder")
-                        .size(ButtonSize::Xs)
-                        .variant(ButtonVariant::Secondary)
-                        .icon(Lucide::Folder)
-                        .on_click(move |_, _, _| {
-                            browser::open_folder(&root_path);
-                        }),
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .gap_2()
+                        .child(
+                            // Pictures and files kept from chats, up to 500 MB;
+                            // they download again when shown.
+                            Button::new("adv-clear-media", "Clear Media Cache")
+                                .size(ButtonSize::Xs)
+                                .variant(ButtonVariant::Secondary)
+                                .icon(Lucide::Trash2)
+                                .on_click(move |_, _, cx| {
+                                    st_clear.update(cx, |s, cx| {
+                                        s.cordn_cmd(
+                                            hushroom_core::cordn_chat::CordnCommand::ClearMediaCache,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("adv-open-folder", "Open Data Folder")
+                                .size(ButtonSize::Xs)
+                                .variant(ButtonVariant::Secondary)
+                                .icon(Lucide::Folder)
+                                .on_click(move |_, _, _| {
+                                    browser::open_folder(&root_path);
+                                }),
+                        ),
                 ),
         )
         .into_any_element()

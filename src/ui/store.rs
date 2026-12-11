@@ -3560,6 +3560,17 @@ impl HushroomStore {
         };
         let effects = self.app.set_visible_messages(items, at_end);
         self.run_effects(effects, cx);
+        // Scrolled up to the oldest loaded: the page before it loads. One
+        // that failed loads again only when asked.
+        let state = &self.app.state;
+        if min_ix == 0
+            && !at_end
+            && !state.history_start
+            && !state.loading_history
+            && !state.history_failed
+        {
+            self.dispatch(Action::Earlier, cx);
+        }
     }
 
     fn send_outgoing_chess(
