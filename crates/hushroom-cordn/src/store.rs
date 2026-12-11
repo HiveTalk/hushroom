@@ -98,6 +98,33 @@ pub struct GroupRecord {
     pub branch: Option<String>,
 }
 
+/// A group this device holds, without its MLS state bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupInfo {
+    pub gid: String,
+    pub coordinator_pubkey: String,
+    pub epoch: u64,
+    pub last_cursor: i64,
+    pub fetch_cursor: i64,
+    pub join_epoch: u64,
+    pub status: String,
+    pub metadata: Option<GroupMetadata>,
+    pub created_at: i64,
+    pub unread_count: u32,
+    pub mention_count: u32,
+    pub last_read_cursor: i64,
+    pub member_count: usize,
+    pub other_member: Option<String>,
+    pub behind_cursor: Option<i64>,
+    pub branch: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KindMessage {
+    pub created_at: i64,
+    pub tags: Vec<Vec<String>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageRecord {
     pub gid: String,
@@ -962,6 +989,31 @@ impl CordnStore {
         }
     }
 
+    pub fn group_info(&self, gid: &str) -> Result<Option<GroupInfo>, StoreError> {
+        self.conn
+            .query_row(
+                "SELECT gid, coordinator_pubkey, epoch, last_cursor, fetch_cursor, join_epoch,
+                        status, metadata_json, created_at, unread_count, mention_count,
+                        last_read_cursor, member_count, other_member, behind_cursor, branch
+                 FROM groups WHERE gid = ?1",
+                params![gid],
+                row_to_group_info,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn group_infos(&self) -> Result<Vec<GroupInfo>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT gid, coordinator_pubkey, epoch, last_cursor, fetch_cursor, join_epoch,
+                    status, metadata_json, created_at, unread_count, mention_count,
+                    last_read_cursor, member_count, other_member, behind_cursor, branch
+             FROM groups ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], row_to_group_info)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     pub fn groups(&self) -> Result<Vec<GroupRecord>, StoreError> {
         let mut stmt = self
             .conn
@@ -1197,6 +1249,56 @@ impl CordnStore {
                 tags,
                 media_key,
             });
+        }
+        Ok(out)
+    }
+
+    pub fn message_prefix_counts(
+        &self,
+        prefix: &str,
+    ) -> Result<HashMap<String, usize>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT gid, COUNT(*) FROM messages
+             WHERE substr(event_id, 1, ?2) = ?1
+             GROUP BY gid",
+        )?;
+        let rows = stmt.query_map(params![prefix, prefix.len() as i64], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (gid, count) = row?;
+            if count > 0 {
+                out.insert(gid, count as usize);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn messages_of_kind(
+        &self,
+        kind: i32,
+    ) -> Result<HashMap<String, Vec<KindMessage>>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT gid, created_at, tags_enc
+             FROM messages WHERE kind = ?1
+             ORDER BY cursor ASC, created_at ASC, rowid ASC",
+        )?;
+        let rows = stmt.query_map(params![kind], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, Vec<u8>>(2)?,
+            ))
+        })?;
+        let mut out: HashMap<String, Vec<KindMessage>> = HashMap::new();
+        for row in rows {
+            let (gid, created_at, tags_enc) = row?;
+            let tags_bytes = self.open_blob(&tags_enc)?;
+            let tags: Vec<Vec<String>> = serde_json::from_slice(&tags_bytes).unwrap_or_default();
+            out.entry(gid)
+                .or_default()
+                .push(KindMessage { created_at, tags });
         }
         Ok(out)
     }
@@ -2349,6 +2451,28 @@ fn extract_keys_from_backup(doc: &BackupDocument) -> Result<NostrKeys, StoreErro
     ))
 }
 
+fn row_to_group_info(r: &rusqlite::Row<'_>) -> rusqlite::Result<GroupInfo> {
+    let meta_json: Option<String> = r.get(7)?;
+    Ok(GroupInfo {
+        gid: r.get(0)?,
+        coordinator_pubkey: r.get(1)?,
+        epoch: r.get::<_, i64>(2)?.max(0) as u64,
+        last_cursor: r.get(3)?,
+        fetch_cursor: r.get(4)?,
+        join_epoch: r.get::<_, i64>(5)?.max(0) as u64,
+        status: r.get(6)?,
+        metadata: meta_json.as_deref().and_then(parse_metadata_json),
+        created_at: r.get(8)?,
+        unread_count: r.get::<_, i64>(9)?.max(0) as u32,
+        mention_count: r.get::<_, i64>(10)?.max(0) as u32,
+        last_read_cursor: r.get(11)?,
+        member_count: r.get::<_, i64>(12)?.max(0) as usize,
+        other_member: r.get(13)?,
+        behind_cursor: r.get(14)?,
+        branch: r.get(15)?,
+    })
+}
+
 fn parse_metadata_json(s: &str) -> Option<GroupMetadata> {
     let o: Map<String, Value> = serde_json::from_str(s).ok()?;
     Some(GroupMetadata {
@@ -2843,5 +2967,106 @@ mod tests {
             assert_eq!(store.pending_join_requests().unwrap().len(), 1);
         }
         assert!(can_restore(dir.path()));
+    }
+
+    #[test]
+    fn group_infos_and_filtered_message_queries_skip_unrelated_encrypted_blobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let gid = "0123456789abcdef0123456789abcdef".to_string();
+        let group = CordnGroup::create(&gid, &"22".repeat(32), None).unwrap();
+        store
+            .save_group(&GroupRecord {
+                gid: gid.clone(),
+                coordinator_pubkey: "33".repeat(32),
+                epoch: 4,
+                last_cursor: 12,
+                fetch_cursor: 11,
+                join_epoch: 1,
+                status: "active".into(),
+                metadata: Some(GroupMetadata {
+                    name: "General".into(),
+                    description: Some("Room".into()),
+                    admin_pubkeys: vec!["22".repeat(32)],
+                    icon: None,
+                    image_url: None,
+                    trailing: Vec::new(),
+                }),
+                state_bytes: group.snapshot().unwrap().into(),
+                created_at: 1_700_000_000,
+                unread_count: 2,
+                mention_count: 1,
+                last_read_cursor: 9,
+                member_count: 3,
+                other_member: None,
+                behind_cursor: Some(8),
+                branch: Some("stale".into()),
+            })
+            .unwrap();
+
+        // Corrupt state_enc on disk to prove group_info/group_infos never open it.
+        store
+            .conn
+            .execute(
+                "UPDATE groups SET state_enc = X'000102' WHERE gid = ?1",
+                params![gid],
+            )
+            .unwrap();
+        assert!(store.load_group(&gid).is_err());
+
+        let info = store.group_info(&gid).unwrap().unwrap();
+        assert_eq!(info.gid, gid);
+        assert_eq!(info.epoch, 4);
+        assert_eq!(info.fetch_cursor, 11);
+        assert_eq!(info.unread_count, 2);
+        assert_eq!(info.behind_cursor, Some(8));
+        assert_eq!(
+            info.metadata.as_ref().map(|m| m.name.as_str()),
+            Some("General")
+        );
+        assert_eq!(store.group_infos().unwrap(), vec![info]);
+
+        store
+            .insert_messages(&[
+                MessageRecord {
+                    gid: gid.clone(),
+                    cursor: 1,
+                    event_id: "sys-unreadable-1".into(),
+                    sender: String::new(),
+                    kind: KIND_SYSTEM,
+                    created_at: 10,
+                    at_ms: 10_000,
+                    direction: "inbound".into(),
+                    content: "notice".into(),
+                    tags: vec![],
+                    media_key: None,
+                },
+                MessageRecord {
+                    gid: gid.clone(),
+                    cursor: 2,
+                    event_id: "ev-call".into(),
+                    sender: "22".repeat(32),
+                    kind: 25050,
+                    created_at: 20,
+                    at_ms: 20_000,
+                    direction: "inbound".into(),
+                    content: String::new(),
+                    tags: vec![vec!["status".into(), "live".into()]],
+                    media_key: None,
+                },
+            ])
+            .unwrap();
+
+        let counts = store.message_prefix_counts("sys-unreadable-").unwrap();
+        assert_eq!(counts.get(&gid), Some(&1));
+
+        let calls = store.messages_of_kind(25050).unwrap();
+        assert_eq!(
+            calls.get(&gid),
+            Some(&vec![KindMessage {
+                created_at: 20,
+                tags: vec![vec!["status".into(), "live".into()]],
+            }])
+        );
     }
 }

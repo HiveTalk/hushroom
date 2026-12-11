@@ -22,6 +22,11 @@ impl Cordn {
                     let _ = events.send(Event::Video(None));
                 }
                 self.open_room = None;
+                self.visible_items = None;
+                self.open_missing_previews.clear();
+                self.open_unread_hint = None;
+                self.preview_queue.clear();
+                self.dirty_preview_rooms.clear();
             }
             Command::MarkRead { room } => self.on_mark_read(room, events).await,
             Command::Earlier(room) => self.on_earlier(room, events),
@@ -32,8 +37,17 @@ impl Cordn {
                     self.publish_timeline(&room, events);
                 }
             }
-            Command::VisibleMessages { .. }
-            | Command::Typing { .. }
+            Command::VisibleMessages {
+                room,
+                items,
+                at_end,
+            } => {
+                if self.open_room.as_deref() == Some(room.as_str()) {
+                    self.visible_items = Some((room, items, at_end));
+                    self.schedule_open_previews();
+                }
+            }
+            Command::Typing { .. }
             | Command::SaveDraft { .. } => {}
             Command::FindPeople { query } => self.on_find_people(query, events).await,
             Command::Send {
@@ -145,14 +159,23 @@ impl Cordn {
 /// One method for each command above, carried out as it was in the match.
 impl Cordn {
     async fn on_open(&mut self, room: String, events: &UnboundedSender<Event>) {
-        if self.open_room.as_deref() != Some(room.as_str()) && self.video.take().is_some() {
-            let _ = events.send(Event::Video(None));
+        if self.open_room.as_deref() != Some(room.as_str()) {
+            if self.video.take().is_some() {
+                let _ = events.send(Event::Video(None));
+            }
+            self.visible_items = None;
+            self.open_missing_previews.clear();
+            self.open_unread_hint = None;
+            self.preview_queue.clear();
+            self.dirty_preview_rooms.clear();
         }
         if let Some(gid) = parse_room(&room).map(str::to_owned) {
             self.open_room = Some(room.clone());
+            // Build room & unread hint before marking read so initial preview
+            // prioritization knows where unread messages begin.
+            self.publish_room(&room, events);
             let _ = self.runtime.mark_group_read(&gid);
             self.publish_lists(events);
-            self.publish_room(&room, events);
             if self.runtime.md_config().map(|c| c.enabled).unwrap_or(false) {
                 let rt = self.runtime.clone();
                 self.tasks.spawn(async move {

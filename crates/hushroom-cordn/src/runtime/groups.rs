@@ -116,11 +116,12 @@ impl AccountRuntime {
         }
         // Return existing active 2-member DM if present.
         if let Some(existing) = self
-            .store_snapshot_groups()?
+            .store_group_infos()?
             .into_iter()
             .find(|g| g.status == "active" && g.other_member.as_deref() == Some(target_pk.as_str()))
+            && let Some(record) = self.store_group(&existing.gid)?
         {
-            return Ok(existing);
+            return Ok(record);
         }
 
         let created = self

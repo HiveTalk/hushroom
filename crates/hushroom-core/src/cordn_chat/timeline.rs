@@ -23,7 +23,11 @@ impl Cordn {
     }
 
     pub(super) fn publish_timeline(&mut self, room: &str, events: &UnboundedSender<Event>) {
-        let messages = self.build_timeline(room).into_iter().map(Arc::new).collect();
+        let messages = self
+            .build_timeline_inner(room, true)
+            .into_iter()
+            .map(Arc::new)
+            .collect();
         let _ = events.send(Event::Timeline {
             room: room.to_owned(),
             messages,
@@ -31,10 +35,14 @@ impl Cordn {
     }
 
     pub(super) fn build_timeline(&mut self, room: &str) -> Vec<ChatMessage> {
+        self.build_timeline_inner(room, false)
+    }
+
+    fn build_timeline_inner(&mut self, room: &str, for_open_room: bool) -> Vec<ChatMessage> {
         let Some(gid) = parse_room(room).map(str::to_owned) else {
             return vec![];
         };
-        let Ok(Some(group)) = self.runtime.store_group(&gid) else {
+        let Ok(Some(group_info)) = self.runtime.store_group_info(&gid) else {
             return vec![];
         };
         let mut stored = self.runtime.store_messages(&gid).unwrap_or_default();
@@ -48,7 +56,7 @@ impl Cordn {
         }
         let profiles = self.profile_map();
         let own_pk = self.runtime.pubkey_hex();
-        let is_admin = group
+        let is_admin = group_info
             .metadata
             .as_ref()
             .is_none_or(|m| m.is_admin(&own_pk));
@@ -67,15 +75,27 @@ impl Cordn {
                 .collect();
         let msg_by_id: HashMap<&str, &MessageRecord> =
             stored.iter().map(|m| (m.event_id.as_str(), m)).collect();
-        let group_media_key = CordnGroup::restore_snapshot(&group.state_bytes)
-            .ok()
-            .and_then(|cg| cg.exporter_encrypted_media().ok())
-            .map(|k| k.to_vec());
+        let runtime_for_mk = self.runtime.clone();
+        let gid_for_mk = gid.clone();
+        let mut group_media_key: Option<Option<Vec<u8>>> = None;
+        let mut fallback_media_key = || -> Option<Vec<u8>> {
+            group_media_key
+                .get_or_insert_with(|| {
+                    runtime_for_mk
+                        .store_group(&gid_for_mk)
+                        .ok()
+                        .flatten()
+                        .and_then(|g| CordnGroup::restore_snapshot(&g.state_bytes).ok())
+                        .and_then(|cg| cg.exporter_encrypted_media().ok())
+                        .map(|k| k.to_vec())
+                })
+                .clone()
+        };
         let default_blossom = self.default_blossom_base();
 
         let mut timeline = Vec::new();
-        let mut pending_previews: Vec<(String, MediaReference, Vec<u8>)> = Vec::new();
-        let mut pending_linked: Vec<(String, MediaReference)> = Vec::new();
+        let mut rows_missing: Vec<(String, Vec<String>, Vec<(String, PreviewJob)>)> = Vec::new();
+        let mut unread_hint_item: Option<String> = None;
 
         for m in &stored {
             if m.kind == KIND_CALL {
@@ -108,6 +128,7 @@ impl Cordn {
                         }),
                         ..Default::default()
                     });
+                    rows_missing.push((item_id(&m.event_id), Vec::new(), Vec::new()));
                 }
                 continue;
             }
@@ -133,6 +154,7 @@ impl Cordn {
                     }),
                     ..Default::default()
                 });
+                rows_missing.push((item_id(&m.event_id), Vec::new(), Vec::new()));
                 continue;
             }
             if hushroom_cordn::chat::calendar::is_event_kind(m.kind) {
@@ -176,6 +198,7 @@ impl Cordn {
                     event,
                     ..Default::default()
                 });
+                rows_missing.push((item_id(&m.event_id), Vec::new(), Vec::new()));
                 continue;
             }
             let is_chat_kind = m.kind == kinds::KIND_TEXT
@@ -297,8 +320,20 @@ impl Cordn {
                 None
             };
 
+            let mut row_present_keys: Vec<String> = Vec::new();
+            let mut row_missing_jobs: Vec<(String, PreviewJob)> = Vec::new();
+            let emoji_media = EmojiMedia::find(&m.tags);
+            let has_custom_react = annotations
+                .reactions
+                .get(&m.event_id)
+                .is_some_and(|entries| entries.iter().any(|e| e.custom.is_some() && e.key.is_none()));
             let imetas: Vec<MediaReference> = m.tags.iter().filter_map(|t| Imeta::parse(t)).collect();
-            let mk = m.media_key.clone().or_else(|| group_media_key.clone());
+            let needs_mk = !imetas.is_empty() || !emoji_media.is_empty() || has_custom_react;
+            let mk = if needs_mk {
+                m.media_key.clone().or_else(&mut fallback_media_key)
+            } else {
+                None
+            };
             let mut attachments = Vec::with_capacity(imetas.len());
             for im in imetas {
                 let is_img = im.is_image();
@@ -320,13 +355,15 @@ impl Cordn {
                 } else {
                     im.url.clone()
                 };
+                let looked = is_img.then(|| self.previews.peek(&cache_key).cloned()).flatten();
                 let preview = if is_img {
-                    match self.previews.get(&cache_key) {
-                        Some(pic) => pic.clone(),
+                    match &looked {
+                        Some(pic) => {
+                            row_present_keys.push(cache_key.clone());
+                            pic.clone()
+                        }
                         None => {
-                            if !self.preview_inflight.contains(&cache_key)
-                                && let Some(ref key) = mk
-                            {
+                            if let Some(ref key) = mk {
                                 let mut full_ref = im.clone();
                                 if !full_ref.url.starts_with("http://")
                                     && !full_ref.url.starts_with("https://")
@@ -334,7 +371,13 @@ impl Cordn {
                                 {
                                     full_ref.url = format!("{base}/{}", full_ref.plaintext_hash_hex);
                                 }
-                                pending_previews.push((cache_key.clone(), full_ref, key.clone()));
+                                row_missing_jobs.push((
+                                    cache_key.clone(),
+                                    PreviewJob::Encrypted {
+                                        mref: full_ref,
+                                        key: key.clone(),
+                                    },
+                                ));
                             }
                             None
                         }
@@ -348,7 +391,7 @@ impl Cordn {
                     image: is_img,
                     dimensions,
                     preview,
-                    preview_failed: false,
+                    preview_failed: matches!(looked, Some(None)),
                     placement: Placement::Message,
                     spoiler: false,
                     video: im.is_video(),
@@ -360,7 +403,7 @@ impl Cordn {
 
             let mut inline_emojis: HashMap<String, Arc<Picture>> = HashMap::new();
             // 1. Encrypted `emoji-media` tags on this message (custom emojis, stickers, shrunk inline GIFs).
-            for (sc_name, em) in EmojiMedia::find(&m.tags) {
+            for (sc_name, em) in emoji_media {
                 let hash_or_url = if !em.media.plaintext_hash_hex.is_empty() {
                     em.media.plaintext_hash_hex.clone()
                 } else {
@@ -369,11 +412,12 @@ impl Cordn {
                 let cache_key = format!("emoji:{}:{}", sc_name, hash_or_url);
                 if let Some(pic) = self.custom_emoji_pictures.get(&sc_name) {
                     inline_emojis.insert(sc_name.clone(), pic.clone());
-                } else if let Some(Some(pic)) = self.previews.get(&cache_key) {
+                } else if let Some(Some(pic)) = self.previews.peek(&cache_key).cloned() {
+                    row_present_keys.push(cache_key);
                     inline_emojis.insert(sc_name.clone(), pic.clone());
                     self.custom_emoji_pictures
-                        .insert(sc_name.clone(), pic.clone());
-                } else if !self.preview_inflight.contains(&cache_key)
+                        .insert(sc_name.clone(), pic);
+                } else if self.previews.peek(&cache_key).is_none()
                     && let Some(ref key) = mk
                 {
                     let mut full_ref = em.media.clone();
@@ -383,7 +427,13 @@ impl Cordn {
                     {
                         full_ref.url = format!("{base}/{}", full_ref.plaintext_hash_hex);
                     }
-                    pending_previews.push((cache_key, full_ref, key.clone()));
+                    row_missing_jobs.push((
+                        cache_key,
+                        PreviewJob::Encrypted {
+                            mref: full_ref,
+                            key: key.clone(),
+                        },
+                    ));
                 }
             }
             // 2. NIP-30 `["emoji", shortcode, url]` tags on this message.
@@ -425,11 +475,12 @@ impl Cordn {
                         let cache_key = format!("emoji:{}:{}", em.name, hash_or_url);
                         if let Some(pic) = self.custom_emoji_pictures.get(&em.name) {
                             inline_emojis.insert(em.name.clone(), pic.clone());
-                        } else if let Some(Some(pic)) = self.previews.get(&cache_key) {
+                        } else if let Some(Some(pic)) = self.previews.peek(&cache_key).cloned() {
+                            row_present_keys.push(cache_key);
                             inline_emojis.insert(em.name.clone(), pic.clone());
                             self.custom_emoji_pictures
-                                .insert(em.name.clone(), pic.clone());
-                        } else if !self.preview_inflight.contains(&cache_key)
+                                .insert(em.name.clone(), pic);
+                        } else if self.previews.peek(&cache_key).is_none()
                             && let Some(ref key) = entry.key.as_ref().or(mk.as_ref())
                         {
                             let mut full_ref = em.media.clone();
@@ -439,7 +490,13 @@ impl Cordn {
                             {
                                 full_ref.url = format!("{base}/{}", full_ref.plaintext_hash_hex);
                             }
-                            pending_previews.push((cache_key, full_ref, (*key).clone()));
+                            row_missing_jobs.push((
+                                cache_key,
+                                PreviewJob::Encrypted {
+                                    mref: full_ref,
+                                    key: (*key).clone(),
+                                },
+                            ));
                         }
                     }
                 }
@@ -497,12 +554,16 @@ impl Cordn {
                                 waveform: None,
                             };
                             let cache_key = format!("linked:{}", shown.url);
-                            let looked = self.previews.get(&cache_key).cloned();
-                            if looked.is_none()
-                                && !shown.is_video()
-                                && !self.preview_inflight.contains(&cache_key)
-                            {
-                                pending_linked.push((cache_key, media.clone()));
+                            let looked = self.previews.peek(&cache_key).cloned();
+                            if looked.is_some() {
+                                row_present_keys.push(cache_key.clone());
+                            } else if !shown.is_video() {
+                                row_missing_jobs.push((
+                                    cache_key,
+                                    PreviewJob::Linked {
+                                        media: media.clone(),
+                                    },
+                                ));
                             }
                             let preview = looked.clone().flatten();
                             attachments.push(Attachment {
@@ -553,9 +614,18 @@ impl Cordn {
             .ok()
             .map(Arc::from);
 
+            let row_item = item_id(&m.event_id);
+            if unread_hint_item.is_none()
+                && group_info.last_read_cursor > 0
+                && m.cursor > group_info.last_read_cursor
+                && !own
+            {
+                unread_hint_item = Some(row_item.clone());
+            }
+
             timeline.push(ChatMessage {
-                id: item_id(&m.event_id),
-                item: item_id(&m.event_id),
+                id: row_item.clone(),
+                item: row_item.clone(),
                 sender: m.sender.clone(),
                 author,
                 avatar,
@@ -590,54 +660,34 @@ impl Cordn {
                 raw_event,
                 ..Default::default()
             });
+            rows_missing.push((row_item, row_present_keys, row_missing_jobs));
         }
 
-        for (cache_key, media) in pending_linked {
-            if !self.preview_inflight.insert(cache_key.clone()) {
-                continue;
+        if for_open_room {
+            self.open_missing_previews = rows_missing;
+            self.open_unread_hint = unread_hint_item;
+            self.schedule_open_previews();
+        } else {
+            for (idx, (_, present_keys, jobs)) in rows_missing.into_iter().enumerate() {
+                if timeline.get(idx).is_some_and(|m| m.pinned) {
+                    for key in present_keys {
+                        self.previews.touch(&key);
+                    }
+                    for (cache_key, job) in jobs {
+                        if self.previews.peek(&cache_key).is_none()
+                            && !self.preview_inflight.contains(&cache_key)
+                            && !self
+                                .preview_queue
+                                .iter()
+                                .any(|(_, existing, _)| existing == &cache_key)
+                        {
+                            self.preview_queue
+                                .push_back((room.to_owned(), cache_key, job));
+                        }
+                    }
+                }
             }
-            let rt = self.runtime.clone();
-            let done_tx = self.done_tx.clone();
-            let room = room.to_owned();
-            self.tasks.spawn(async move {
-                let picture = match rt.download_linked_media(&media).await {
-                    Ok(bytes) => tokio::task::spawn_blocking(move || decode_preview(&bytes))
-                        .await
-                        .ok()
-                        .flatten()
-                        .map(Arc::new),
-                    Err(_) => None,
-                };
-                let _ = done_tx.send(Done::PreviewReady {
-                    room,
-                    cache_key,
-                    picture,
-                });
-            });
-        }
-
-        for (cache_key, mref, mk) in pending_previews {
-            if !self.preview_inflight.insert(cache_key.clone()) {
-                continue;
-            }
-            let rt = self.runtime.clone();
-            let done_tx = self.done_tx.clone();
-            let room = room.to_owned();
-            self.tasks.spawn(async move {
-                let picture = match rt.download_media(&mref, &mk).await {
-                    Ok(bytes) => tokio::task::spawn_blocking(move || decode_preview(&bytes))
-                        .await
-                        .ok()
-                        .flatten()
-                        .map(Arc::new),
-                    Err(_) => None,
-                };
-                let _ = done_tx.send(Done::PreviewReady {
-                    room,
-                    cache_key,
-                    picture,
-                });
-            });
+            self.pump_preview_queue();
         }
 
         timeline

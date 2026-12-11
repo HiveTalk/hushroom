@@ -245,7 +245,17 @@ pub fn render_timeline_with_options(
                         .into_any_element()
                 })
         };
+        let list_for_vis = timeline_list.clone();
         let list_el = list(timeline_list.clone(), move |ix, window, cx| {
+            if rows_store.read(cx).record_rendered_timeline_row(ix) {
+                let st_vis = rows_store.clone();
+                let list_vis = list_for_vis.clone();
+                cx.defer(move |app| {
+                    let _ = st_vis.update(app, |s, cx| {
+                        s.flush_timeline_layout(&list_vis, cx);
+                    });
+                });
+            }
             let msg = &rows_messages[ix];
             let prev = ix
                 .checked_sub(1)

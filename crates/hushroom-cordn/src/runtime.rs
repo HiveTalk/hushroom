@@ -54,9 +54,9 @@ use crate::nostr::relay::{
 use crate::nostr::signer::AccountSigner;
 use crate::secret::SecretString;
 use crate::store::{
-    AckRecord, CoordinatorRecord, CordnStore, GroupRecord, JoinRequestRecord, KeyPackageInfo,
-    KeyPackageRecord, MessageRecord, OutboundEchoRecord, ProfileRecord, StoredAccountAuth,
-    StoredMdConfig, WelcomeRecord,
+    AckRecord, CoordinatorRecord, CordnStore, GroupInfo, GroupRecord, JoinRequestRecord,
+    KeyPackageInfo, KeyPackageRecord, KindMessage, MessageRecord, OutboundEchoRecord,
+    ProfileRecord, StoredAccountAuth, StoredMdConfig, WelcomeRecord,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -432,6 +432,36 @@ impl AccountRuntime {
             .into_iter()
             .filter(|g| g.status == "active")
             .collect())
+    }
+
+    pub fn store_group_infos(&self) -> Result<Vec<GroupInfo>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store
+            .group_infos()?
+            .into_iter()
+            .filter(|g| g.status == "active")
+            .collect())
+    }
+
+    pub fn store_group_info(&self, gid: &str) -> Result<Option<GroupInfo>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.group_info(gid)?)
+    }
+
+    pub fn store_message_prefix_counts(
+        &self,
+        prefix: &str,
+    ) -> Result<HashMap<String, usize>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.message_prefix_counts(prefix)?)
+    }
+
+    pub fn store_messages_of_kind(
+        &self,
+        kind: i32,
+    ) -> Result<HashMap<String, Vec<KindMessage>>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.messages_of_kind(kind)?)
     }
 
     pub fn store_discovery_relays(&self) -> Result<Vec<String>, RuntimeError> {

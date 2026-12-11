@@ -5,7 +5,11 @@ use super::*;
 
 impl Cordn {
     pub(super) fn room_index(&self) -> RoomIndex {
-        let groups = self.runtime.store_snapshot_groups().unwrap_or_default();
+        let groups = self.runtime.store_group_infos().unwrap_or_default();
+        let call_msgs = self
+            .runtime
+            .store_messages_of_kind(KIND_CALL)
+            .unwrap_or_default();
         let profiles = self.profile_map();
         let folders = self.runtime.store_folders().unwrap_or_default();
         let now_secs = (crate::clock::now_ms() / 1000) as i64;
@@ -83,13 +87,11 @@ impl Cordn {
                     .and_then(|m| m.icon.as_deref())
                     .is_some_and(super::is_voice_icon);
             let mut voice_started: Option<u64> = None;
-            if let Ok(msgs) = self.runtime.store_messages(&g.gid) {
-                for m in msgs.iter().rev() {
-                    if m.kind == KIND_CALL
-                        && let Some(ann) = CallAnnouncement::decode(m.kind, &m.tags)
-                    {
+            if let Some(calls) = call_msgs.get(&g.gid) {
+                for call in calls.iter().rev() {
+                    if let Some(ann) = CallAnnouncement::decode(KIND_CALL, &call.tags) {
                         if ann.status == CallStatus::Live {
-                            voice_started = Some(m.created_at.max(0) as u64);
+                            voice_started = Some(call.created_at.max(0) as u64);
                         }
                         break;
                     }

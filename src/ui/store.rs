@@ -536,6 +536,7 @@ pub struct HushroomStore {
     /// Sync tracker for splicing message-count changes into the list:
     /// `(count, first item id, last item id)` from the previous render.
     pub timeline_list_sync: (usize, Option<String>, Option<String>),
+    timeline_viewport: std::cell::RefCell<TimelineViewportPass>,
     pub rail_scroll: Entity<SmoothScrollState>,
     pub sidebar_scroll: Entity<SmoothScrollState>,
     pub right_panel_scroll: Entity<SmoothScrollState>,
@@ -687,6 +688,14 @@ fn observed_scroll(sticky: bool, cx: &mut Context<HushroomStore>) -> Entity<Smoo
     });
     cx.observe(&entity, |_, _, cx| cx.notify()).detach();
     entity
+}
+
+#[derive(Default)]
+struct TimelineViewportPass {
+    min_ix: Option<usize>,
+    max_ix: Option<usize>,
+    defer_scheduled: bool,
+    last_sent: Option<(String, String, String, bool)>,
 }
 
 impl HushroomStore {
@@ -1100,6 +1109,7 @@ impl HushroomStore {
 
             timeline_list: new_timeline_list(),
             timeline_list_sync: (0, None, None),
+            timeline_viewport: std::cell::RefCell::new(TimelineViewportPass::default()),
             rail_scroll,
             sidebar_scroll,
             right_panel_scroll,
@@ -3486,6 +3496,58 @@ impl HushroomStore {
             let effects = self.app.dispatch(Action::LoadPictures(pending));
             self.run_effects(effects, cx);
         }
+    }
+
+    pub fn record_rendered_timeline_row(&self, ix: usize) -> bool {
+        let mut vp = self.timeline_viewport.borrow_mut();
+        vp.min_ix = Some(vp.min_ix.map_or(ix, |cur| cur.min(ix)));
+        vp.max_ix = Some(vp.max_ix.map_or(ix, |cur| cur.max(ix)));
+        if vp.defer_scheduled {
+            false
+        } else {
+            vp.defer_scheduled = true;
+            true
+        }
+    }
+
+    pub fn flush_timeline_layout(&mut self, list: &ListState, cx: &mut Context<Self>) {
+        let pending_pics = self.images.take_pending();
+        if !pending_pics.is_empty() {
+            self.flush_pending_pictures(pending_pics, cx);
+        }
+        let range = {
+            let mut vp = self.timeline_viewport.borrow_mut();
+            vp.defer_scheduled = false;
+            vp.min_ix.take().zip(vp.max_ix.take())
+        };
+        let Some((min_ix, max_ix)) = range else {
+            return;
+        };
+        let Some(room) = self.app.state.selected.clone() else {
+            return;
+        };
+        let messages = &self.app.state.messages;
+        let (Some(first_msg), Some(last_msg)) = (messages.get(min_ix), messages.get(max_ix)) else {
+            return;
+        };
+        let first_item = first_msg.item.clone();
+        let last_item = last_msg.item.clone();
+        let at_end = list.is_following_tail();
+        let key = (room, first_item.clone(), last_item.clone(), at_end);
+        {
+            let mut vp = self.timeline_viewport.borrow_mut();
+            if vp.last_sent.as_ref() == Some(&key) {
+                return;
+            }
+            vp.last_sent = Some(key);
+        }
+        let items = if first_item == last_item {
+            vec![first_item]
+        } else {
+            vec![first_item, last_item]
+        };
+        let effects = self.app.set_visible_messages(items, at_end);
+        self.run_effects(effects, cx);
     }
 
     fn send_outgoing_chess(

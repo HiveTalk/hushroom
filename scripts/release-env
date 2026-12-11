@@ -20,6 +20,8 @@ case "$yapfast_release_target" in
     yapfast_rust=(-Ctarget-feature=+crt-static "${yapfast_rust[@]}")
     # cargo-xwin compiles C with clang-cl, which takes Clang's flags this way.
     yapfast_c=("${yapfast_c[@]/#//clang:}") ;;
+  aarch64-apple-darwin|aarch64-unknown-linux-gnu)
+    yapfast_rust=(--cfg aes_armv8 --cfg polyval_armv8 "${yapfast_rust[@]}") ;;
   x86_64-unknown-linux-gnu) ;;
   *) echo "scripts/release-env: no flags known for $yapfast_release_target" >&2; return 2 ;;
 esac

@@ -2,3 +2,11 @@
 # scripts/release-env repeats this for release builds.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# Enable ARMv8 AES and PMULL runtime-detected intrinsics in `aes` and `polyval`
+# (used by `aes-gcm` for SQLite and Blossom media encryption/decryption).
+[target.aarch64-apple-darwin]
+rustflags = ["--cfg", "aes_armv8", "--cfg", "polyval_armv8"]
+
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["--cfg", "aes_armv8", "--cfg", "polyval_armv8"]

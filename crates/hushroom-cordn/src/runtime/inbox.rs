@@ -98,7 +98,7 @@ impl AccountRuntime {
         let admin_gids: Vec<String> = {
             let store = self.store.locked();
             store
-                .groups()?
+                .group_infos()?
                 .into_iter()
                 .filter(|g| {
                     g.coordinator_pubkey == coord_pk

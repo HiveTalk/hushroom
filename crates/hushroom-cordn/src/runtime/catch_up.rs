@@ -124,8 +124,8 @@ impl AccountRuntime {
         coordinator_pubkey: &str,
     ) -> Result<usize, RuntimeError> {
         let coord = coordinator_pubkey.trim().to_ascii_lowercase();
-        let groups: Vec<GroupRecord> = self
-            .store_snapshot_groups()?
+        let groups: Vec<GroupInfo> = self
+            .store_group_infos()?
             .into_iter()
             .filter(|g| g.status == "active" && g.coordinator_pubkey.eq_ignore_ascii_case(&coord))
             .collect();
@@ -199,7 +199,7 @@ impl AccountRuntime {
     }
 
     pub async fn catch_up_all_groups(&self) -> Result<usize, RuntimeError> {
-        let groups = self.store_snapshot_groups()?;
+        let groups = self.store_group_infos()?;
         let mut coords: BTreeSet<String> = BTreeSet::new();
         for g in groups {
             if g.status == "active" {
@@ -240,9 +240,31 @@ impl AccountRuntime {
         let mut sorted = incoming.to_vec();
         sorted.sort_by_key(|m| m.cursor);
 
+        let info = self
+            .store_group_info(gid)?
+            .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
+        if sorted.last().is_none_or(|m| m.cursor <= info.fetch_cursor) {
+            return Ok(0);
+        }
+
         let mut record = self
             .store_group(gid)?
             .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
+        let prev_summary = (
+            record.epoch,
+            record.status.clone(),
+            record.metadata.clone(),
+            record.member_count,
+            record.other_member.clone(),
+            record.behind_cursor,
+            record.branch.clone(),
+        );
+        let prev_cursors = (
+            record.fetch_cursor,
+            record.last_cursor,
+            record.unread_count,
+            record.mention_count,
+        );
         let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let own_pk = self.signer.pubkey_hex();
@@ -470,6 +492,34 @@ impl AccountRuntime {
         record.unread_count = record.unread_count.saturating_add(new_unread);
         record.mention_count = record.mention_count.saturating_add(new_mentions);
 
+        let summary_changed = (
+            record.epoch,
+            &record.status,
+            &record.metadata,
+            record.member_count,
+            &record.other_member,
+            record.behind_cursor,
+            &record.branch,
+        ) != (
+            prev_summary.0,
+            &prev_summary.1,
+            &prev_summary.2,
+            prev_summary.3,
+            &prev_summary.4,
+            prev_summary.5,
+            &prev_summary.6,
+        );
+        let cursors_changed = (
+            record.fetch_cursor,
+            record.last_cursor,
+            record.unread_count,
+            record.mention_count,
+        ) != prev_cursors;
+
+        if !summary_changed && !cursors_changed && new_rows.is_empty() {
+            return Ok(0);
+        }
+
         let inserted = {
             let store = self.store.locked();
             let count = store.insert_messages(&new_rows)?;
@@ -482,9 +532,11 @@ impl AccountRuntime {
                 messages: new_rows,
             });
         }
-        let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
-            gid: gid.to_string(),
-        });
+        if summary_changed {
+            let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
+                gid: gid.to_string(),
+            });
+        }
         Ok(inserted)
     }
 
@@ -510,20 +562,23 @@ impl AccountRuntime {
     async fn stream_loop(self: Arc<Self>, coord_pk: String) {
         let rt = self;
         let mut rt_events = rt.subscribe();
-        let active_gids = |runtime: &AccountRuntime| -> BTreeSet<String> {
-            runtime
-                .store_snapshot_groups()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|g| {
-                    g.coordinator_pubkey.eq_ignore_ascii_case(&coord_pk) && g.status == "active"
-                })
-                .map(|g| g.gid)
-                .collect()
+        let active_groups = |runtime: &AccountRuntime| -> (BTreeSet<String>, Vec<GroupCursor>) {
+            let mut gids = BTreeSet::new();
+            let mut cursors = Vec::new();
+            for g in runtime.store_group_infos().unwrap_or_default() {
+                if g.coordinator_pubkey.eq_ignore_ascii_case(&coord_pk) && g.status == "active" {
+                    gids.insert(g.gid.clone());
+                    cursors.push(GroupCursor {
+                        gid: g.gid,
+                        after: (g.fetch_cursor > 0).then_some(g.fetch_cursor),
+                    });
+                }
+            }
+            (gids, cursors)
         };
 
         loop {
-            let gids = active_gids(&rt);
+            let (gids, _) = active_groups(&rt);
             if gids.is_empty() {
                 let mut deadline =
                     std::pin::pin!(tokio::time::sleep(std::time::Duration::from_secs(10)));
@@ -544,22 +599,10 @@ impl AccountRuntime {
             }
 
             let _ = rt.catch_up_coordinator(&coord_pk).await;
-            let current_gids = active_gids(&rt);
+            let (current_gids, cursors) = active_groups(&rt);
             if current_gids.is_empty() {
                 continue;
             }
-            let cursors: Vec<GroupCursor> = rt
-                .store_snapshot_groups()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|g| {
-                    g.coordinator_pubkey.eq_ignore_ascii_case(&coord_pk) && g.status == "active"
-                })
-                .map(|g| GroupCursor {
-                    gid: g.gid,
-                    after: (g.fetch_cursor > 0).then_some(g.fetch_cursor),
-                })
-                .collect();
 
             let Ok(api) = rt.session(&coord_pk).await else {
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -567,6 +610,8 @@ impl AccountRuntime {
             };
             match api.msg_sub_many(cursors).await {
                 Ok(mut stream) => {
+                    let opened_at = tokio::time::Instant::now();
+                    let mut groups_changed = false;
                     let mut sync_tick = tokio::time::interval(std::time::Duration::from_secs(20));
                     sync_tick.tick().await;
                     loop {
@@ -585,7 +630,8 @@ impl AccountRuntime {
                                     | Ok(RuntimeEvent::WelcomesUpdated)
                                     | Ok(RuntimeEvent::CoordinatorsChanged)
                                     | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                                        if active_gids(&rt) != current_gids {
+                                        if active_groups(&rt).0 != current_gids {
+                                            groups_changed = true;
                                             stream.abort("groups changed");
                                             break;
                                         }
@@ -599,9 +645,31 @@ impl AccountRuntime {
                             }
                             _ = sync_tick.tick() => {
                                 let _ = rt.catch_up_coordinator(&coord_pk).await;
-                                if active_gids(&rt) != current_gids {
+                                if active_groups(&rt).0 != current_gids {
+                                    groups_changed = true;
                                     stream.abort("groups changed");
                                     break;
+                                }
+                            }
+                        }
+                    }
+                    if !groups_changed && opened_at.elapsed() < std::time::Duration::from_secs(2) {
+                        let mut backoff =
+                            std::pin::pin!(tokio::time::sleep(std::time::Duration::from_secs(2)));
+                        loop {
+                            tokio::select! {
+                                _ = &mut backoff => break,
+                                ev = rt_events.recv() => match ev {
+                                    Ok(RuntimeEvent::GroupUpdated { .. })
+                                    | Ok(RuntimeEvent::WelcomesUpdated)
+                                    | Ok(RuntimeEvent::CoordinatorsChanged)
+                                    | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                                        if active_groups(&rt).0 != current_gids {
+                                            break;
+                                        }
+                                    }
+                                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                                    _ => {}
                                 }
                             }
                         }

@@ -2416,6 +2416,30 @@ impl Application {
         vec![Effect::Start(start)]
     }
 
+    /// Reports the timeline items currently in or near the UI's viewport, and
+    /// whether the viewport is following the newest message.
+    pub fn set_visible_messages(&mut self, items: Vec<String>, at_end: bool) -> Vec<Effect> {
+        let items_changed = self.visible_messages != items;
+        if items_changed {
+            self.visible_messages = items.clone();
+            self.pictured_timeline = Arc::new(vec![]);
+        }
+        let mut effects = Vec::new();
+        if !self.state.preview
+            && let Some(room) = self.state.selected.clone()
+        {
+            effects.push(Effect::Backend(Command::VisibleMessages {
+                room,
+                items,
+                at_end,
+            }));
+        }
+        if items_changed {
+            effects.extend(self.request_pictures());
+        }
+        effects
+    }
+
     /// Emoji in the timeline rows reported by the UI's viewport.
     /// Those reports already include their short scroll margins. Animation
     /// pins must not cover the entire loaded history: picker downloads could

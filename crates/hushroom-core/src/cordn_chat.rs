@@ -924,12 +924,14 @@ pub(crate) enum Done {
         packs: Vec<EmojiPack>,
         gifs: Vec<UserGif>,
     },
+    StoredExpressionsHarvested(expressions::HarvestedExpressions),
     EmojiLoaded {
         shortcode: String,
         mime: String,
         bytes: Vec<u8>,
         picture: Option<Arc<Picture>>,
     },
+    FlushPreviews,
     RefreshSnapshot,
     /// What coordinators answered about the account's key packages.
     /// What coordinators hold of the account's key packages, with the
@@ -940,6 +942,75 @@ pub(crate) enum Done {
     OperationNotice(Option<String>),
 }
 
+const KEPT_PREVIEWS: usize = 256;
+const PREVIEW_CONCURRENCY: usize = 6;
+const PREVIEW_MARGIN: usize = 20;
+const INITIAL_PREVIEW_TAIL: usize = 16;
+const EMOJI_CONCURRENCY: usize = 3;
+const PREVIEW_BATCH_DELAY: std::time::Duration = std::time::Duration::from_millis(24);
+
+#[derive(Clone)]
+pub(super) enum PreviewJob {
+    Encrypted {
+        mref: MediaReference,
+        key: Vec<u8>,
+    },
+    Linked {
+        media: MediaReference,
+    },
+}
+
+#[derive(Default)]
+pub(super) struct PreviewCache {
+    entries: HashMap<String, PreviewCacheEntry>,
+    tick: u64,
+}
+
+struct PreviewCacheEntry {
+    tick: u64,
+    picture: Option<Arc<Picture>>,
+}
+
+impl PreviewCache {
+    pub(super) fn peek(&self, key: &str) -> Option<&Option<Arc<Picture>>> {
+        self.entries.get(key).map(|e| &e.picture)
+    }
+
+    pub(super) fn touch(&mut self, key: &str) {
+        if self.entries.contains_key(key) {
+            self.tick += 1;
+            if let Some(entry) = self.entries.get_mut(key) {
+                entry.tick = self.tick;
+            }
+        }
+    }
+
+    pub(super) fn insert(&mut self, key: String, picture: Option<Arc<Picture>>) {
+        self.tick += 1;
+        self.entries.insert(
+            key,
+            PreviewCacheEntry {
+                tick: self.tick,
+                picture,
+            },
+        );
+        if self.entries.len() <= KEPT_PREVIEWS {
+            return;
+        }
+        let keep = KEPT_PREVIEWS * 3 / 4;
+        let evict = self.entries.len() - keep;
+        let mut oldest: Vec<(u64, String)> = self
+            .entries
+            .iter()
+            .map(|(k, e)| (e.tick, k.clone()))
+            .collect();
+        oldest.sort_unstable_by_key(|(t, _)| *t);
+        for (_, k) in oldest.into_iter().take(evict) {
+            self.entries.remove(&k);
+        }
+    }
+}
+
 /// Active Cordn chat backend inside Hushroom's chat actor.
 pub(crate) struct Cordn {
     runtime: Arc<AccountRuntime>,
@@ -948,7 +1019,14 @@ pub(crate) struct Cordn {
     done_rx: UnboundedReceiver<Done>,
     open_room: Option<String>,
     group_links: HashMap<String, String>,
-    previews: HashMap<String, Option<Arc<Picture>>>,
+    previews: PreviewCache,
+    visible_items: Option<(String, Vec<String>, bool)>,
+    open_missing_previews: Vec<(String, Vec<String>, Vec<(String, PreviewJob)>)>,
+    open_unread_hint: Option<String>,
+    preview_queue: std::collections::VecDeque<(String, String, PreviewJob)>,
+    preview_flush_scheduled: bool,
+    dirty_preview_rooms: HashSet<String>,
+    dirty_preview_snapshot: bool,
     /// The pictures and videos shown with a message's reference cards, by
     /// the message's event id: its attachments after its own files, in
     /// order, as the timeline last built them.
@@ -966,6 +1044,7 @@ pub(crate) struct Cordn {
     custom_emoji_pictures: HashMap<String, Arc<Picture>>,
     custom_emoji_bytes: Arc<std::sync::Mutex<HashMap<String, (String, Vec<u8>)>>>,
     emoji_inflight: HashSet<String>,
+    emoji_semaphore: Arc<tokio::sync::Semaphore>,
     /// Messages sent and not yet answered by their coordinator, by group:
     /// the timeline shows them as sending until the answer comes.
     sending: HashMap<String, Vec<MessageRecord>>,
@@ -1012,7 +1091,7 @@ impl Cordn {
                 .into_iter()
                 .map(|gid| {
                     let active = matches!(
-                        rt.store_group(&gid),
+                        rt.store_group_info(&gid),
                         Ok(Some(group)) if group.status == "active"
                     );
                     let cards = if active {
@@ -1144,7 +1223,14 @@ impl Cordn {
             open_room: None,
             sending: HashMap::new(),
             group_links: HashMap::new(),
-            previews: HashMap::new(),
+            previews: PreviewCache::default(),
+            visible_items: None,
+            open_missing_previews: Vec::new(),
+            open_unread_hint: None,
+            preview_queue: std::collections::VecDeque::new(),
+            preview_flush_scheduled: false,
+            dirty_preview_rooms: HashSet::new(),
+            dirty_preview_snapshot: false,
             linked_media: HashMap::new(),
             preview_inflight: HashSet::new(),
             avatar_inflight: HashSet::new(),
@@ -1157,6 +1243,7 @@ impl Cordn {
             custom_emoji_pictures,
             custom_emoji_bytes: Arc::new(std::sync::Mutex::new(initial_bytes)),
             emoji_inflight: HashSet::new(),
+            emoji_semaphore: Arc::new(tokio::sync::Semaphore::new(EMOJI_CONCURRENCY)),
             tasks: JoinSet::new(),
             video: None,
             video_sound: (1.0, false),
@@ -1165,7 +1252,7 @@ impl Cordn {
             reminders_soon: false,
         };
 
-        this.harvest_stored_expressions();
+        this.spawn_stored_expressions_harvest();
         this.fetch_missing_group_profiles();
         this.publish_lists(events);
         this.publish_snapshot(events);
@@ -1202,7 +1289,7 @@ impl Cordn {
 
         // Reminders of calendar events: every group's events are read once
         // now, and from then on a group's when they may have changed.
-        if let Ok(groups) = this.runtime.store_snapshot_groups() {
+        if let Ok(groups) = this.runtime.store_group_infos() {
             for group in groups {
                 this.reminders.touch(&group.gid);
             }
@@ -1276,7 +1363,7 @@ impl Cordn {
                     // Joined or left: its events start or stop counting.
                     self.reminders.touch(&gid);
                     self.ensure_coordinator_watches();
-                    self.fetch_missing_group_profiles();
+                    self.fetch_missing_profiles_for_group(&gid);
                     self.publish_lists(events);
                     self.publish_snapshot(events);
                     let rid = room_id(&gid);
@@ -1306,8 +1393,13 @@ impl Cordn {
                         self.reminders.touch(&gid);
                         self.look_at_reminders_soon();
                     }
-                    self.publish_lists(events);
                     let rid = room_id(&gid);
+                    let is_open = self.open_room.as_deref() == Some(rid.as_str());
+                    if is_open {
+                        let _ = self.runtime.mark_group_read(&gid);
+                    }
+                    self.publish_lists(events);
+                    self.publish_snapshot(events);
                     let chess_msgs: Vec<_> = messages
                         .iter()
                         .filter(|m| m.kind == KIND_CHESS)
@@ -1325,10 +1417,8 @@ impl Cordn {
                             });
                         }
                     }
-                    if self.open_room.as_deref() == Some(rid.as_str()) {
-                        let _ = self.runtime.mark_group_read(&gid);
-                        self.publish_lists(events);
-                        self.publish_room(&rid, events);
+                    if is_open {
+                        self.publish_timeline(&rid, events);
                         if self.runtime.md_config().map(|c| c.enabled).unwrap_or(false) {
                             let rt = self.runtime.clone();
                             self.tasks.spawn(async move {
@@ -1434,11 +1524,29 @@ impl Cordn {
                         self.custom_emoji_pictures
                             .insert(sc.to_owned(), pic.clone());
                         self.register_custom_emoji_shortcode(sc, "");
-                        self.publish_snapshot(events);
+                        self.dirty_preview_snapshot = true;
+                    }
+                    for (_, present, jobs) in &mut self.open_missing_previews {
+                        let before = jobs.len();
+                        jobs.retain(|(k, _)| k != &cache_key);
+                        if jobs.len() < before {
+                            present.push(cache_key.clone());
+                        }
                     }
                     self.previews.insert(cache_key, picture);
+                    self.pump_preview_queue();
                     if self.open_room.as_deref() == Some(room.as_str()) {
-                        self.publish_timeline(&room, events);
+                        self.dirty_preview_rooms.insert(room);
+                    }
+                    if self.dirty_preview_snapshot || !self.dirty_preview_rooms.is_empty() {
+                        if self.preview_inflight.is_empty()
+                            && self.preview_queue.is_empty()
+                            && self.emoji_inflight.is_empty()
+                        {
+                            self.flush_previews_now(events);
+                        } else {
+                            self.schedule_preview_flush();
+                        }
                     }
                 }
                 Done::PollPosted { room, result } => {
@@ -1525,6 +1633,9 @@ impl Cordn {
                     self.merge_expressions(packs, gifs);
                     self.publish_snapshot(events);
                 }
+                Done::StoredExpressionsHarvested(harvested) => {
+                    self.apply_harvested_expressions(harvested);
+                }
                 Done::EmojiLoaded {
                     shortcode,
                     mime,
@@ -1539,11 +1650,22 @@ impl Cordn {
                     }
                     if let Some(pic) = picture {
                         self.custom_emoji_pictures.insert(shortcode, pic);
-                        self.publish_snapshot(events);
+                        self.dirty_preview_snapshot = true;
                         if let Some(open) = self.open_room.clone() {
-                            self.publish_timeline(&open, events);
+                            self.dirty_preview_rooms.insert(open);
+                        }
+                        if self.emoji_inflight.is_empty()
+                            && self.preview_inflight.is_empty()
+                            && self.preview_queue.is_empty()
+                        {
+                            self.flush_previews_now(events);
+                        } else {
+                            self.schedule_preview_flush();
                         }
                     }
+                }
+                Done::FlushPreviews => {
+                    self.flush_previews_now(events);
                 }
                 Done::RefreshSnapshot => {
                     self.publish_lists(events);
@@ -1579,6 +1701,185 @@ impl Cordn {
 
     pub(crate) async fn stop(mut self) {
         self.tasks.abort_all();
+    }
+
+    pub(super) fn schedule_open_previews(&mut self) {
+        let Some(room) = self.open_room.clone() else {
+            self.preview_queue.clear();
+            return;
+        };
+        let n = self.open_missing_previews.len();
+        if n == 0 {
+            self.preview_queue.clear();
+            return;
+        }
+
+        let (vis_start, vis_end, at_end) = if let Some((vis_room, items, at_end)) =
+            &self.visible_items
+            && vis_room == &room
+            && let (Some(first_id), Some(last_id)) = (items.first(), items.last())
+        {
+            let first_pos = self
+                .open_missing_previews
+                .iter()
+                .position(|(item, _, _)| item == first_id);
+            let last_pos = self
+                .open_missing_previews
+                .iter()
+                .position(|(item, _, _)| item == last_id);
+            match (first_pos, last_pos) {
+                (Some(a), Some(b)) => (a.min(b), a.max(b), *at_end),
+                (Some(p), None) | (None, Some(p)) => {
+                    (p.saturating_sub(4), (p + 8).min(n - 1), *at_end)
+                }
+                (None, None) => (n.saturating_sub(INITIAL_PREVIEW_TAIL), n - 1, *at_end),
+            }
+        } else if let Some(ref unread_item) = self.open_unread_hint
+            && let Some(pos) = self
+                .open_missing_previews
+                .iter()
+                .position(|(item, _, _)| item == unread_item)
+        {
+            (
+                pos.saturating_sub(4),
+                (pos + INITIAL_PREVIEW_TAIL).min(n - 1),
+                false,
+            )
+        } else {
+            (n.saturating_sub(INITIAL_PREVIEW_TAIL), n - 1, true)
+        };
+
+        let mut order = Vec::with_capacity((vis_end - vis_start + 1) + 2 * PREVIEW_MARGIN);
+        if at_end {
+            order.extend((vis_start..=vis_end).rev());
+            for d in 1..=PREVIEW_MARGIN {
+                if let Some(above) = vis_start.checked_sub(d) {
+                    order.push(above);
+                }
+                let below = vis_end + d;
+                if below < n {
+                    order.push(below);
+                }
+            }
+        } else {
+            order.extend(vis_start..=vis_end);
+            for d in 1..=PREVIEW_MARGIN {
+                let below = vis_end + d;
+                if below < n {
+                    order.push(below);
+                }
+                if let Some(above) = vis_start.checked_sub(d) {
+                    order.push(above);
+                }
+            }
+        }
+
+        self.preview_queue.clear();
+        let mut seen = HashSet::new();
+        for row_ix in order {
+            let (_, present_keys, jobs) = &self.open_missing_previews[row_ix];
+            for key in present_keys {
+                self.previews.touch(key);
+            }
+            for (cache_key, job) in jobs {
+                if self.previews.peek(cache_key).is_some() {
+                    self.previews.touch(cache_key);
+                    continue;
+                }
+                if !self.preview_inflight.contains(cache_key) && seen.insert(cache_key.clone()) {
+                    self.preview_queue
+                        .push_back((room.clone(), cache_key.clone(), job.clone()));
+                }
+            }
+        }
+        self.pump_preview_queue();
+    }
+
+    pub(super) fn pump_preview_queue(&mut self) {
+        while self.preview_inflight.len() < PREVIEW_CONCURRENCY {
+            let Some((room, cache_key, job)) = self.preview_queue.pop_front() else {
+                break;
+            };
+            if self.previews.peek(&cache_key).is_some()
+                || !self.preview_inflight.insert(cache_key.clone())
+            {
+                continue;
+            }
+            let rt = self.runtime.clone();
+            let done_tx = self.done_tx.clone();
+            self.tasks.spawn(async move {
+                let bytes = match job {
+                    PreviewJob::Encrypted { mref, key } => rt.download_media(&mref, &key).await,
+                    PreviewJob::Linked { media } => rt.download_linked_media(&media).await,
+                };
+                let picture = match bytes {
+                    Ok(bytes) => tokio::task::spawn_blocking(move || decode_preview(&bytes))
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(Arc::new),
+                    Err(_) => None,
+                };
+                let _ = done_tx.send(Done::PreviewReady {
+                    room,
+                    cache_key,
+                    picture,
+                });
+            });
+        }
+    }
+
+    pub(super) fn schedule_preview_flush(&mut self) {
+        if self.preview_flush_scheduled {
+            return;
+        }
+        self.preview_flush_scheduled = true;
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            tokio::time::sleep(PREVIEW_BATCH_DELAY).await;
+            let _ = done_tx.send(Done::FlushPreviews);
+        });
+    }
+
+    fn flush_previews_now(&mut self, events: &UnboundedSender<Event>) {
+        self.preview_flush_scheduled = false;
+        if std::mem::take(&mut self.dirty_preview_snapshot) {
+            self.publish_snapshot(events);
+        }
+        let rooms: Vec<String> = self.dirty_preview_rooms.drain().collect();
+        for room in rooms {
+            if self.open_room.as_deref() == Some(room.as_str()) {
+                self.publish_timeline(&room, events);
+            }
+        }
+    }
+
+    fn fetch_missing_profiles_for_group(&mut self, gid: &str) {
+        let Ok(Some(group)) = self.runtime.store_group(gid) else {
+            return;
+        };
+        if group.status != "active" {
+            return;
+        }
+        let profiles = self.profile_map();
+        let own_pk = self.runtime.pubkey_hex();
+        let mut missing = Vec::new();
+        for pk in group_member_pubkeys(&group) {
+            let low = pk.to_ascii_lowercase();
+            if !low.eq_ignore_ascii_case(&own_pk)
+                && !profiles.contains_key(&low)
+                && !profiles.contains_key(&pk)
+                && self.profile_inflight.insert(low.clone())
+            {
+                missing.push(low);
+            }
+        }
+        if !missing.is_empty() {
+            let rt = self.runtime.clone();
+            self.tasks.spawn(async move {
+                let _ = rt.fetch_profiles(&missing).await;
+            });
+        }
     }
 
     fn fetch_missing_group_profiles(&mut self) {
@@ -2151,5 +2452,23 @@ mod tests {
         let unread = welcome(None, None, None);
         assert_eq!(unread.group_name, "Group Invitation");
         assert_eq!(unread.inviter_name, "Coordinator Invite");
+    }
+
+    #[test]
+    fn preview_cache_bounds_entries_and_keeps_touched_keys() {
+        let mut cache = PreviewCache::default();
+        for i in 0..=KEPT_PREVIEWS {
+            cache.insert(format!("k{i}"), None);
+            if i == KEPT_PREVIEWS - 1 {
+                cache.touch("k0");
+            }
+        }
+        assert!(cache.entries.len() <= KEPT_PREVIEWS);
+        assert!(cache.peek("k0").is_some(), "recently touched entry stays");
+        assert!(cache.peek("k1").is_none(), "oldest untouched entry is evicted");
+        assert!(
+            cache.peek(&format!("k{KEPT_PREVIEWS}")).is_some(),
+            "newest entry stays"
+        );
     }
 }

@@ -57,7 +57,7 @@ fn search_account(
     pass: u64,
     latest: &AtomicU64,
 ) -> Result<Option<(Vec<SearchHit>, u32)>, String> {
-    let groups = runtime.store_snapshot_groups().map_err(|error| {
+    let groups = runtime.store_group_infos().map_err(|error| {
         tracing::warn!(%error, "the conversations could not be listed for a search");
         "Couldn't read the conversations to search them.".to_owned()
     })?;

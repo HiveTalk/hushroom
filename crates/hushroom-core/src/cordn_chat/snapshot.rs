@@ -8,7 +8,7 @@ impl Cordn {
         let profiles = self.profile_map();
         let pk = self.runtime.pubkey_hex();
         let own_profile = profiles.get(&pk);
-        let groups = self.runtime.store_snapshot_groups().unwrap_or_default();
+        let groups = self.runtime.store_group_infos().unwrap_or_default();
         let group_names: HashMap<String, String> = groups
             .iter()
             .map(|g| {
@@ -125,24 +125,27 @@ impl Cordn {
             })
             .collect();
 
+        let notice_counts = self
+            .runtime
+            .store_message_prefix_counts(hushroom_cordn::runtime::UNREADABLE_EVENT_PREFIX)
+            .unwrap_or_default();
+        let call_msgs = self
+            .runtime
+            .store_messages_of_kind(KIND_CALL)
+            .unwrap_or_default();
         let mut active_calls: HashMap<String, CallAnnouncement> = HashMap::new();
         for g in &groups {
-            if let Ok(msgs) = self.runtime.store_messages(&g.gid) {
-                if let Some(details) = room_details.get_mut(&room_id(&g.gid)) {
-                    details.sync_notices = msgs
-                        .iter()
-                        .filter(|m| {
-                            m.event_id
-                                .starts_with(hushroom_cordn::runtime::UNREADABLE_EVENT_PREFIX)
-                        })
-                        .count();
-                }
-                for m in msgs.iter().rev() {
-                    if m.kind == KIND_CALL
-                        && let Some(ann) = CallAnnouncement::decode(m.kind, &m.tags)
-                    {
+            let rid = room_id(&g.gid);
+            if let Some(&count) = notice_counts.get(&g.gid)
+                && let Some(details) = room_details.get_mut(&rid)
+            {
+                details.sync_notices = count;
+            }
+            if let Some(calls) = call_msgs.get(&g.gid) {
+                for call in calls.iter().rev() {
+                    if let Some(ann) = CallAnnouncement::decode(KIND_CALL, &call.tags) {
                         if ann.status == CallStatus::Live {
-                            active_calls.insert(room_id(&g.gid), ann);
+                            active_calls.insert(rid, ann);
                         }
                         break;
                     }
