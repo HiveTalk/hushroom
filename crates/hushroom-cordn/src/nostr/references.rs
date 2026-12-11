@@ -241,6 +241,49 @@ fn mime_of(address: &str) -> Option<&'static str> {
     })
 }
 
+/// The whitespace-separated addresses in `text`, without the punctuation
+/// prose commonly puts around one.
+fn text_addresses(text: &str) -> impl Iterator<Item = &str> + '_ {
+    text.split_whitespace().map(|word| {
+        word.trim_start_matches(['(', '<', '['])
+            .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '>', ']', '"', '\''])
+    })
+}
+
+fn take_linked(media: &mut Vec<LinkedMedia>, one: LinkedMedia) {
+    let shown = one.mime.starts_with("image/") || one.mime.starts_with("video/");
+    if shown
+        && media.len() < KEPT_MEDIA
+        && one.url.len() <= 2_000
+        && public_https(&one.url)
+        && !media.iter().any(|had| had.url == one.url)
+    {
+        media.push(one);
+    }
+}
+
+/// The pictures and videos bare public web addresses in `text` show, in the
+/// order they appear. Their endings say what they are; no other page is asked
+/// first, so an address that only serves a video or picture without naming it
+/// in its path stays text.
+pub fn media_in_text(text: &str) -> Vec<LinkedMedia> {
+    let mut media = Vec::new();
+    for address in text_addresses(text) {
+        if let Some(mime) = mime_of(address) {
+            take_linked(
+                &mut media,
+                LinkedMedia {
+                    url: address.to_owned(),
+                    mime: mime.to_owned(),
+                    dimensions: None,
+                    alt: None,
+                },
+            );
+        }
+    }
+    media
+}
+
 /// The pictures and videos `event` shows: the addresses in its text that are
 /// one, then the ones only its `imeta` tags name, then an article's `image`.
 /// An `imeta` tag says of an address what kind of file it is and how large it
@@ -278,22 +321,9 @@ fn media_of(event: &NostrEvent) -> Vec<LinkedMedia> {
         });
     }
 
-    let in_text = event.content.split_whitespace().map(|word| {
-        word.trim_start_matches(['(', '<', '['])
-            .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '>', ']', '"', '\''])
-    });
+    let in_text = text_addresses(&event.content);
     let mut media: Vec<LinkedMedia> = Vec::new();
-    let mut take = |one: LinkedMedia| {
-        let shown = one.mime.starts_with("image/") || one.mime.starts_with("video/");
-        if shown
-            && media.len() < KEPT_MEDIA
-            && one.url.len() <= 2_000
-            && public_https(&one.url)
-            && !media.iter().any(|had| had.url == one.url)
-        {
-            media.push(one);
-        }
-    };
+    let mut take = |one: LinkedMedia| take_linked(&mut media, one);
     for address in in_text {
         if let Some(one) = described.iter().find(|one| one.url == address) {
             take(one.clone());
@@ -810,6 +840,27 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(count(&lone.told_who), 1);
+    }
+
+    #[test]
+    fn bare_media_addresses_are_public_https_and_keep_their_order() {
+        let media = media_in_text(
+            "watch https://media.example/clip.MP4?x=1, then (https://pics.example/a.webp) \
+             again https://media.example/clip.MP4?x=1 http://plain.example/b.gif \
+             https://nas.lan/c.png https://site.example/page.html",
+        );
+        let seen: Vec<_> = media
+            .iter()
+            .map(|one| (one.url.as_str(), one.mime.as_str(), one.is_video()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("https://media.example/clip.MP4?x=1", "video/mp4", true),
+                ("https://pics.example/a.webp", "image/webp", false),
+            ]
+        );
+        assert_eq!(media[0].name(), "clip.MP4");
     }
 
     #[test]

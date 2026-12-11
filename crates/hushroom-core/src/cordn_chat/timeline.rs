@@ -3,6 +3,53 @@
 
 use super::*;
 
+fn linked_reference(
+    shown: &hushroom_cordn::nostr::references::LinkedMedia,
+) -> MediaReference {
+    MediaReference {
+        url: shown.url.clone(),
+        mime: shown.mime.clone(),
+        filename: shown.name(),
+        plaintext_hash_hex: String::new(),
+        nonce_hex: String::new(),
+        version: String::new(),
+        dim: shown
+            .dimensions
+            .map(|(width, height)| format!("{width}x{height}")),
+        blurhash: None,
+        thumbhash: None,
+        alt: shown.alt.clone(),
+        duration_ms: None,
+        waveform: None,
+    }
+}
+
+fn linked_attachment(
+    shown: &hushroom_cordn::nostr::references::LinkedMedia,
+    preview: Option<Arc<Picture>>,
+    preview_failed: bool,
+    placement: Placement,
+) -> Attachment {
+    Attachment {
+        name: hushroom_cordn::codec::imeta::shown_file_name(&shown.name()),
+        size: None,
+        image: !shown.is_video(),
+        // Where the address or event does not say, the picture itself does
+        // once it is here.
+        dimensions: shown
+            .dimensions
+            .or_else(|| preview.as_ref().map(|p| (p.width, p.height))),
+        preview,
+        preview_failed,
+        placement,
+        spoiler: false,
+        video: shown.is_video(),
+        gif: None,
+        url: Some(shown.url.as_str().into()),
+        description: shown.alt.clone(),
+    }
+}
+
 impl Cordn {
     pub(super) fn find_message_target(&self, gid: &str, eid: &str) -> Option<MessageTarget> {
         // A message still on its way can already be replied to, edited or
@@ -389,7 +436,8 @@ impl Cordn {
                     name,
                     size: None,
                     image: is_img,
-                    dimensions,
+                    dimensions: dimensions
+                        .or_else(|| preview.as_ref().map(|p| (p.width, p.height))),
                     preview,
                     preview_failed: matches!(looked, Some(None)),
                     placement: Placement::Message,
@@ -521,6 +569,33 @@ impl Cordn {
             let mut embeds = Vec::new();
             let mut linked: Vec<MediaReference> = Vec::new();
             if !has_poll && !has_chess {
+                // Bare public picture and video addresses in the message show
+                // with its own files. They are fetched through the same open,
+                // anonymous client as the media of events a message refers to.
+                for shown in hushroom_cordn::nostr::references::media_in_text(&body_raw) {
+                    let media = linked_reference(&shown);
+                    let cache_key = format!("linked:{}", shown.url);
+                    let looked = self.previews.peek(&cache_key).cloned();
+                    if looked.is_some() {
+                        row_present_keys.push(cache_key.clone());
+                    } else if !shown.is_video() {
+                        row_missing_jobs.push((
+                            cache_key,
+                            PreviewJob::Linked {
+                                media: media.clone(),
+                            },
+                        ));
+                    }
+                    let preview = looked.clone().flatten();
+                    attachments.push(linked_attachment(
+                        &shown,
+                        preview,
+                        matches!(looked, Some(None)),
+                        Placement::Message,
+                    ));
+                    linked.push(media);
+                }
+
                 // Notes, articles and other events the message refers to.
                 // A repository, issue or patch has a card of its own.
                 let mut referred = HashSet::new();
@@ -539,20 +614,10 @@ impl Cordn {
                         // Its pictures and videos are the message's
                         // attachments after its own files, placed in the card.
                         for shown in reference_cards::media(&found) {
-                            let media = MediaReference {
-                                url: shown.url.clone(),
-                                mime: shown.mime.clone(),
-                                filename: shown.name(),
-                                plaintext_hash_hex: String::new(),
-                                nonce_hex: String::new(),
-                                version: String::new(),
-                                dim: None,
-                                blurhash: None,
-                                thumbhash: None,
-                                alt: shown.alt.clone(),
-                                duration_ms: None,
-                                waveform: None,
-                            };
+                            if linked.iter().any(|media| media.url == shown.url) {
+                                continue;
+                            }
+                            let media = linked_reference(&shown);
                             let cache_key = format!("linked:{}", shown.url);
                             let looked = self.previews.peek(&cache_key).cloned();
                             if looked.is_some() {
@@ -566,26 +631,12 @@ impl Cordn {
                                 ));
                             }
                             let preview = looked.clone().flatten();
-                            attachments.push(Attachment {
-                                name: hushroom_cordn::codec::imeta::shown_file_name(
-                                    &shown.name(),
-                                ),
-                                size: None,
-                                image: !shown.is_video(),
-                                // Where the event does not say, the picture
-                                // itself does once it is here.
-                                dimensions: shown.dimensions.or_else(|| {
-                                    preview.as_ref().map(|p| (p.width, p.height))
-                                }),
+                            attachments.push(linked_attachment(
+                                &shown,
                                 preview,
-                                preview_failed: matches!(looked, Some(None)),
-                                placement: Placement::Embed(embeds.len()),
-                                spoiler: false,
-                                video: shown.is_video(),
-                                gif: None,
-                                url: Some(shown.url.as_str().into()),
-                                description: shown.alt.clone(),
-                            });
+                                matches!(looked, Some(None)),
+                                Placement::Embed(embeds.len()),
+                            ));
                             linked.push(media);
                         }
                         embeds.push(reference_cards::card(&reference, &found, &profiles));

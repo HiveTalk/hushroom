@@ -15,6 +15,37 @@ use gpui::RenderImage;
 use smallvec::smallvec;
 use hushroom_core::chat::Picture;
 
+/// The most decoded pixel data one animation upload may hold. GPUI animates
+/// a [`RenderImage`] from frames held together, so a very long or large one
+/// shows its first frame rather than taking hundreds of megabytes here and in
+/// the sprite atlas.
+const MOST_ANIMATION_BYTES: usize = 24 * 1024 * 1024;
+
+fn bgra_frame(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    delay_ms: u32,
+) -> Option<image::Frame> {
+    let expected = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
+    if rgba.len() < expected || width == 0 || height == 0 {
+        return None;
+    }
+    let mut bgra = rgba[..expected].to_vec();
+    for px in bgra.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    let frame_buf = image::RgbaImage::from_raw(width, height, bgra)?;
+    Some(image::Frame::from_parts(
+        frame_buf,
+        0,
+        0,
+        image::Delay::from_numer_denom_ms(delay_ms.max(1), 1),
+    ))
+}
+
 /// Converts an RGBA8 [`Picture`] into a GPU-ready BGRA8 [`RenderImage`].
 ///
 /// GPUI's DirectX / Metal / Vulkan atlases upload `image::RgbaImage` bytes as
@@ -24,17 +55,31 @@ pub fn picture_to_render_image(picture: &Picture) -> Option<Arc<RenderImage>> {
     let expected = (picture.width as usize)
         .checked_mul(picture.height as usize)?
         .checked_mul(4)?;
-    if picture.rgba.len() < expected || picture.width == 0 || picture.height == 0 {
-        return None;
+    let first_delay = picture
+        .animation
+        .as_ref()
+        .and_then(|animation| animation.delays.first().copied())
+        .unwrap_or(100);
+    let first = bgra_frame(picture.width, picture.height, &picture.rgba, first_delay)?;
+    let mut frames = smallvec![first];
+    if let Some(animation) = &picture.animation
+        && animation.delays.len() > 1
+        && expected
+            .checked_mul(animation.delays.len())
+            .is_some_and(|total| total <= MOST_ANIMATION_BYTES)
+    {
+        let rest = picture
+            .frames()
+            .skip(1)
+            .zip(animation.delays.iter().copied().skip(1));
+        for (rgba, delay_ms) in rest {
+            let Some(frame) = bgra_frame(picture.width, picture.height, &rgba, delay_ms) else {
+                break;
+            };
+            frames.push(frame);
+        }
     }
-    let mut bgra = picture.rgba[..expected].to_vec();
-    for px in bgra.chunks_exact_mut(4) {
-        px.swap(0, 2);
-    }
-    let frame_buf = image::RgbaImage::from_raw(picture.width, picture.height, bgra)?;
-    Some(Arc::new(RenderImage::new(smallvec![image::Frame::new(
-        frame_buf
-    )])))
+    Some(Arc::new(RenderImage::new(frames)))
 }
 
 /// Converts a raw decoded `image::DynamicImage` (e.g. a local staged image file)

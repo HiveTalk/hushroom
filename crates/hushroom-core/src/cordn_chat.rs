@@ -1027,9 +1027,9 @@ pub(crate) struct Cordn {
     preview_flush_scheduled: bool,
     dirty_preview_rooms: HashSet<String>,
     dirty_preview_snapshot: bool,
-    /// The pictures and videos shown with a message's reference cards, by
-    /// the message's event id: its attachments after its own files, in
-    /// order, as the timeline last built them.
+    /// The public pictures and videos shown with a message, by the message's
+    /// event id: its attachments after its own files, in order, as the
+    /// timeline last built them.
     linked_media: HashMap<String, Vec<MediaReference>>,
     preview_inflight: HashSet<String>,
     avatar_inflight: HashSet<String>,

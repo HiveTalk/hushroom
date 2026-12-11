@@ -2442,7 +2442,18 @@ fn decode_kept_picture(
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(256 * 1024 * 1024);
     reader.limits(limits);
-    let decoded = reader.decode().ok()?;
+    use image::ImageDecoder as _;
+    let mut decoder = reader.into_decoder().ok()?;
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    if decoder.total_bytes() > 256 * 1024 * 1024 {
+        return None;
+    }
+    let mut decoded = image::DynamicImage::from_decoder(decoder).ok()?;
+    // Browsers turn a phone picture the way its EXIF orientation says; the
+    // sender's dimensions are for that picture, not the sideways pixels.
+    decoded.apply_orientation(orientation);
     let picture = if decoded.width() > width || decoded.height() > height {
         decoded.thumbnail(width, height)
     } else {
@@ -3060,6 +3071,44 @@ mod tests {
         ] {
             assert_eq!(command.route(), route);
         }
+    }
+
+    /// A JPEG with one EXIF orientation entry. The decoder is trusted with
+    /// JPEG encoding; the test controls only the metadata browsers honor.
+    fn jpeg_with_exif_orientation(orientation: u16) -> Vec<u8> {
+        let pixels = image::RgbImage::from_fn(2, 1, |x, _| image::Rgb([x as u8 * 80, 20, 40]));
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode_image(&pixels)
+            .unwrap();
+
+        let mut exif = b"Exif\0\0".to_vec();
+        exif.extend_from_slice(b"II");
+        exif.extend_from_slice(&42u16.to_le_bytes());
+        exif.extend_from_slice(&8u32.to_le_bytes());
+        exif.extend_from_slice(&1u16.to_le_bytes());
+        exif.extend_from_slice(&0x0112u16.to_le_bytes());
+        exif.extend_from_slice(&3u16.to_le_bytes());
+        exif.extend_from_slice(&1u32.to_le_bytes());
+        exif.extend_from_slice(&orientation.to_le_bytes());
+        exif.extend_from_slice(&0u16.to_le_bytes());
+        exif.extend_from_slice(&0u32.to_le_bytes());
+        let length = (exif.len() + 2) as u16;
+
+        let mut out = jpeg[..2].to_vec();
+        out.extend_from_slice(&[0xff, 0xe1]);
+        out.extend_from_slice(&length.to_be_bytes());
+        out.extend_from_slice(&exif);
+        out.extend_from_slice(&jpeg[2..]);
+        out
+    }
+
+    #[test]
+    fn decode_picture_applies_exif_orientation_before_sizing() {
+        let picture = decode_picture(&jpeg_with_exif_orientation(6), 20, 20).unwrap();
+        assert_eq!((picture.width, picture.height), (1, 2));
+        let plain = decode_picture(&jpeg_with_exif_orientation(1), 20, 20).unwrap();
+        assert_eq!((plain.width, plain.height), (2, 1));
     }
 
     #[test]

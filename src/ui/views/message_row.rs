@@ -680,7 +680,12 @@ pub fn render_message_row(
                     Some(render_img) => box_el
                         .w(px(disp_w))
                         .h(px(disp_h))
-                        .child(img(render_img).size_full().object_fit(gpui::ObjectFit::Cover))
+                        .child(
+                            img(render_img)
+                                .id(SharedString::from(format!("att-img-el-{ix}-{aix}")))
+                                .size_full()
+                                .object_fit(gpui::ObjectFit::Contain),
+                        )
                         .into_any_element(),
                     // No preview yet: reserve the full dimensioned box so the
                     // row's height never changes when the preview decodes —
@@ -1189,6 +1194,7 @@ pub fn render_message_row(
                                     })
                                     .child(match ri_opt {
                                         Some(ri) => img(ri)
+                                            .id(SharedString::from(format!("rx-img-{ix}-{rix}")))
                                             .w(px(16.0))
                                             .h(px(16.0))
                                             .object_fit(gpui::ObjectFit::Contain)

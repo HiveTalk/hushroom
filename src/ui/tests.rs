@@ -11,7 +11,7 @@ use hushroom_core::{
     application::{Action, Application, Navigation},
     chat::{
         ChatRoom, ChatServer, Event, Picture, Pixels, Reacts, RoomIndex, CordnJoinRequest,
-        CordnSnapshot, CordnWelcome,
+        CordnSnapshot, CordnWelcome, decode_picture,
     },
     network::Network,
     sounds::Sound,
@@ -111,6 +111,31 @@ fn picture_to_render_image_swaps_rgba_to_bgra_and_rejects_invalid() {
     };
     assert!(picture_to_render_image(&truncated).is_none());
     let _ = (RgbaImage::new(1, 1), Frame::new(RgbaImage::new(1, 1)));
+}
+
+#[test]
+fn picture_to_render_image_keeps_animation_frames_and_delays() {
+    let mut data = Vec::new();
+    {
+        let mut encoder = image::codecs::gif::GifEncoder::new(&mut data);
+        for index in 0..3u8 {
+            let frame = Frame::from_parts(
+                RgbaImage::from_pixel(4, 3, image::Rgba([index * 20, 0, 0, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(50, 1),
+            );
+            encoder.encode_frame(frame).expect("gif frame encodes");
+        }
+    }
+    let picture = decode_picture(&data, 20, 20).expect("animated gif decodes");
+    assert!(picture.animation.is_some());
+
+    let rendered = picture_to_render_image(&picture).expect("animation converts");
+    assert_eq!(rendered.frame_count(), 3);
+    assert_eq!(rendered.delay(1).numer_denom_ms(), (50, 1));
+    assert_eq!(rendered.as_bytes(1).expect("second frame")[2], 20);
+    assert_eq!(rendered.as_bytes(2).expect("third frame")[2], 40);
 }
 
 #[test]

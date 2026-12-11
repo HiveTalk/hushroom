@@ -15,8 +15,8 @@ use std::{
 
 use gpui::{
     AnyElement, Bounds, Corners, CursorStyle, DevicePixels, Entity, ObjectFit, Pixels, Point,
-    RenderImage, ScrollDelta, SharedString, Size, canvas, div, point, prelude::*, px, relative,
-    size,
+    RenderImage, ScrollDelta, SharedString, Size, canvas, div, img, point, prelude::*, px,
+    relative, size,
 };
 use kit::primitives::{DragAxis, PointerDrag};
 
@@ -255,6 +255,7 @@ pub fn stage(store: &Entity<HushroomStore>, staged: Staged) -> AnyElement {
         change(store, &item),
     );
 
+    let image_id = SharedString::from(format!("image-view-img-{item}-{index}"));
     let view = div()
         .size_full()
         .relative()
@@ -276,7 +277,12 @@ pub fn stage(store: &Entity<HushroomStore>, staged: Staged) -> AnyElement {
                     .top(relative(inset))
                     .w(relative(scale))
                     .h(relative(scale))
-                    .child(contained(image)),
+                    .child(
+                        img(image)
+                            .id(image_id)
+                            .size_full()
+                            .object_fit(ObjectFit::Contain),
+                    ),
             ),
         )
         .on_scroll(move |event, _, cx| {
