@@ -763,23 +763,29 @@ pub fn render_composer(
             .into_any_element()
     });
 
-    // 3-Mode Expression Picker popover content: [Emoji | Stickers | GIFs]
-    let emoji_pop_content = build_expression_picker_popover(
-        store,
-        &p,
-        emoji_picker.clone(),
-        expression_tab,
-        gif_shrink_inline,
-        add_custom_emoji_open,
-        emoji_cat_idx,
-        &emoji_cat_state,
-        &emoji_list,
-        &emoji_search_input,
-        &custom_emoji_shortcode_input,
-        &custom_emoji_url_input,
-        &emoji_scroll,
-        cx,
-    );
+    // 3-Mode Expression Picker popover content: [Emoji | Stickers | GIFs].
+    // Built only while open: it walks every pack and picture, and a closed
+    // picker would otherwise do that on every frame of a scroll.
+    let emoji_pop_content = if emoji_picker.is_some() {
+        build_expression_picker_popover(
+            store,
+            &p,
+            emoji_picker.clone(),
+            expression_tab,
+            gif_shrink_inline,
+            add_custom_emoji_open,
+            emoji_cat_idx,
+            &emoji_cat_state,
+            &emoji_list,
+            &emoji_search_input,
+            &custom_emoji_shortcode_input,
+            &custom_emoji_url_input,
+            &emoji_scroll,
+            cx,
+        )
+    } else {
+        div().into_any_element()
+    };
 
     // Git & Code Snippet quick-insert popover content
     let snippet_items: &[(&str, &str, Lucide, &str, usize)] = &[
@@ -1628,11 +1634,18 @@ fn build_expression_picker_popover(
         if let Some(ref snap) = s.app.state.cordn {
             for pack in &snap.emoji_packs {
                 let is_sticker = pack.is_sticker_pack();
+                // Only the open tab's pictures are asked for.
+                let shown = if is_sticker {
+                    expression_tab == ExpressionTab::Stickers
+                } else {
+                    expression_tab == ExpressionTab::Emoji
+                };
                 for em in &pack.emoji {
-                    let ri = snap
-                        .custom_emoji_pictures
-                        .get(&em.name)
-                        .and_then(|pic| s.images.get_picture(pic));
+                    let pic = snap.custom_emoji_pictures.get(&em.name);
+                    if pic.is_none() && shown {
+                        s.images.want_expression(&em.name);
+                    }
+                    let ri = pic.and_then(|pic| s.images.get_picture(pic));
                     if is_sticker {
                         stickers.push((em.name.clone(), ri));
                     } else {
@@ -1641,10 +1654,11 @@ fn build_expression_picker_popover(
                 }
             }
             for g in &snap.user_gifs {
-                let ri = snap
-                    .custom_emoji_pictures
-                    .get(&g.shortcode)
-                    .and_then(|pic| s.images.get_picture(pic));
+                let pic = snap.custom_emoji_pictures.get(&g.shortcode);
+                if pic.is_none() && expression_tab == ExpressionTab::Gifs {
+                    s.images.want_expression(&g.shortcode);
+                }
+                let ri = pic.and_then(|pic| s.images.get_picture(pic));
                 gifs.push((g.shortcode.clone(), g.title.clone(), g.url.clone(), ri));
             }
         }
@@ -2643,7 +2657,8 @@ fn build_colon_candidates(
     let mut seen_sc = std::collections::HashSet::new();
 
     // 1. Collect custom emojis, stickers, and user GIFs from CordnSnapshot
-    let mut custom_pool: Vec<(String, Option<Arc<RenderImage>>, &'static str)> = Vec::new();
+    // Pictures are converted for drawing only for the shortcodes shown.
+    let mut custom_pool: Vec<(String, Option<&Arc<chat::Picture>>, &'static str)> = Vec::new();
     if let Some(ref snap) = store.app.state.cordn {
         for pack in &snap.emoji_packs {
             let label = if pack.is_sticker_pack() {
@@ -2652,19 +2667,13 @@ fn build_colon_candidates(
                 "Custom Emoji"
             };
             for em in &pack.emoji {
-                let ri = snap
-                    .custom_emoji_pictures
-                    .get(&em.name)
-                    .and_then(|pic| store.images.get_picture(pic));
-                custom_pool.push((em.name.clone(), ri, label));
+                let pic = snap.custom_emoji_pictures.get(&em.name);
+                custom_pool.push((em.name.clone(), pic, label));
             }
         }
         for g in &snap.user_gifs {
-            let ri = snap
-                .custom_emoji_pictures
-                .get(&g.shortcode)
-                .and_then(|pic| store.images.get_picture(pic));
-            custom_pool.push((g.shortcode.clone(), ri, "Inline GIF"));
+            let pic = snap.custom_emoji_pictures.get(&g.shortcode);
+            custom_pool.push((g.shortcode.clone(), pic, "Inline GIF"));
         }
     }
 
@@ -2689,6 +2698,10 @@ fn build_colon_candidates(
         }
         let sc_low = sc.to_ascii_lowercase();
         if (q.is_empty() || sc_low.contains(&q)) && seen_sc.insert(sc_low) {
+            let picture = picture.and_then(|pic| store.images.get_picture(pic));
+            if picture.is_none() {
+                store.images.want_expression(&sc);
+            }
             out.push(ColonCandidate::Custom {
                 shortcode: sc,
                 picture,

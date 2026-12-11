@@ -75,6 +75,22 @@ impl HushroomRootView {
         // does when its conversation closes.
         cx.on_focus_lost(window, |view, window, cx| window.focus(&view.focus, cx))
             .detach();
+        // Redraw when an animation on screen has its next frame due, and
+        // only then: each draw shows the frames due and sets the next time.
+        let clock = store.read(cx).images.clock();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let due = clock.next_due().await;
+                let wait = due.saturating_duration_since(std::time::Instant::now());
+                if !wait.is_zero() {
+                    cx.background_executor().timer(wait).await;
+                }
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self {
             store,
             focus: cx.focus_handle(),
@@ -162,7 +178,8 @@ impl Render for HushroomRootView {
             window.focus(&self.focus, cx);
         }
         let root_focus = self.focus.clone();
-        self.store.read(cx).images.drain_dropped_images(window);
+        let animate = window.is_window_active() && !cx.reduce_motion();
+        self.store.read(cx).images.begin_frame(window, animate);
         let layout = self.store.read(cx).layout.clone();
         super::theme::apply_layout_globals(&layout, cx);
         window.set_rem_size(gpui::px(16.0 * layout.zoom_pct() / 100.0));

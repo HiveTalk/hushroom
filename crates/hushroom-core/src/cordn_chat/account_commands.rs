@@ -984,14 +984,11 @@ impl Cordn {
             return;
         };
         let sc = sanitize_shortcode(&shortcode);
-        let emoji_bytes_cache = self.custom_emoji_bytes.clone();
+        let source = self.expression_source(&sc);
         let ev = events.clone();
         self.tasks.spawn(async move {
-            let cached = emoji_bytes_cache
-                .lock()
-                .ok()
-                .and_then(|g| g.get(&sc).cloned());
-            let resolved = match cached {
+            // Its file isn't kept: fetched again from where it comes from.
+            let resolved = match expression_file(&rt, &sc, source.as_ref()).await {
                 Some(pair) => Some(pair),
                 None => {
                     if (url.starts_with("http://") || url.starts_with("https://"))

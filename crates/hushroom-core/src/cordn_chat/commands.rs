@@ -132,6 +132,9 @@ impl Cordn {
             Command::Pictures(urls) => {
                 self.fetch_pictures(urls);
             }
+            Command::Expressions(shortcodes) => {
+                self.want_expressions(shortcodes);
+            }
             _ => {}
         }
         true
@@ -312,7 +315,12 @@ impl Cordn {
         let rt = self.runtime.clone();
         let ev = events.clone();
         let done_tx = self.done_tx.clone();
-        let emoji_bytes_cache = self.custom_emoji_bytes.clone();
+        // Where the custom emoji and GIFs the message names come from: their
+        // files aren't kept, so each is fetched again to send.
+        let known_sources: HashMap<String, ExpressionSource> = Nip30::extract_shortcodes(&body)
+            .into_iter()
+            .filter_map(|sc| Some((sc.clone(), self.expression_source(&sc)?)))
+            .collect();
         let mut known_emoji_urls: HashMap<String, String> = HashMap::new();
         for pack in &self.emoji_packs {
             for e in &pack.emoji {
@@ -370,8 +378,6 @@ impl Cordn {
                                 let pic = decode_expression_preview(&bytes).map(Arc::new);
                                 let _ = done_tx.send(Done::EmojiLoaded {
                                     shortcode,
-                                    mime: mime.to_owned(),
-                                    bytes,
                                     picture: pic,
                                 });
                             }
@@ -398,41 +404,12 @@ impl Cordn {
                     if !attached_shortcodes.insert(sc.clone()) {
                         continue;
                     }
-                    let cached = emoji_bytes_cache
-                        .lock()
-                        .ok()
-                        .and_then(|g| g.get(&sc).cloned())
-                        .or_else(|| {
-                            BuiltInPack::bytes(&sc)
-                                .map(|b| ("image/webp".to_owned(), b.to_vec()))
-                        });
-                    let resolved = match cached {
-                        Some(pair) => Some(pair),
-                        None => {
-                            if let Some(url) = known_emoji_urls.get(&sc)
-                                && let Ok(bytes) = rt.blossom_client().fetch(url).await
-                                && bytes.len() <= PREVIEW_MAX_BYTES
-                            {
-                                let mime = if url.to_ascii_lowercase().contains(".gif") {
-                                    "image/gif".to_owned()
-                                } else if url.to_ascii_lowercase().contains(".webp") {
-                                    "image/webp".to_owned()
-                                } else {
-                                    "image/png".to_owned()
-                                };
-                                let pic = decode_expression_preview(&bytes).map(Arc::new);
-                                let _ = done_tx.send(Done::EmojiLoaded {
-                                    shortcode: sc.clone(),
-                                    mime: mime.clone(),
-                                    bytes: bytes.clone(),
-                                    picture: pic,
-                                });
-                                Some((mime, bytes))
-                            } else {
-                                None
-                            }
-                        }
-                    };
+                    let source = known_sources.get(&sc).cloned().or_else(|| {
+                        known_emoji_urls
+                            .get(&sc)
+                            .map(|url| ExpressionSource::Url(url.clone()))
+                    });
+                    let resolved = expression_file(&rt, &sc, source.as_ref()).await;
                     if let Some((mime, bytes)) = resolved {
                         let ext = match mime.as_str() {
                             "image/gif" => "gif",
@@ -614,21 +591,18 @@ impl Cordn {
         let gid = gid.to_owned();
         let rt = self.runtime.clone();
         let ev = events.clone();
-        let emoji_bytes_cache = self.custom_emoji_bytes.clone();
+        let source = key
+            .trim()
+            .strip_prefix(':')
+            .and_then(|s| s.strip_suffix(':'))
+            .and_then(|sc| self.expression_source(sc));
         self.tasks.spawn(async move {
             let mut extra_tags = Vec::new();
             let trimmed = key.trim();
             if let Some(sc) = trimmed.strip_prefix(':').and_then(|s| s.strip_suffix(':'))
                 && !sc.is_empty()
             {
-                let cached = emoji_bytes_cache
-                    .lock()
-                    .ok()
-                    .and_then(|g| g.get(sc).cloned())
-                    .or_else(|| {
-                        BuiltInPack::bytes(sc)
-                            .map(|b| ("image/webp".to_owned(), b.to_vec()))
-                    });
+                let cached = expression_file(&rt, sc, source.as_ref()).await;
                 if let Some((mime, bytes)) = cached {
                     let ext = if mime == "image/gif" {
                         "gif"

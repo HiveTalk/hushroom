@@ -1249,6 +1249,9 @@ pub enum Action {
     /// Download pictures that show outside the state, such as the emoji
     /// picker's; see [`Command::Pictures`].
     LoadPictures(Vec<String>),
+    /// Fetch custom emoji and GIFs as they first show; see
+    /// [`Command::Expressions`].
+    LoadExpressions(Vec<String>),
     Restore,
     RetrySync,
     Logout,
@@ -1948,6 +1951,13 @@ impl Application {
             },
             Action::JumpToPresent => self.jump_to_present(),
             Action::LoadPictures(urls) => self.load_pictures(urls),
+            Action::LoadExpressions(shortcodes) => {
+                if shortcodes.is_empty() || self.state.preview {
+                    vec![]
+                } else {
+                    vec![Effect::Backend(Command::Expressions(shortcodes))]
+                }
+            }
             Action::Earlier => self.earlier(),
             Action::Restore => {
                 if self.state.busy || self.state.account.is_some() || self.state.preview {

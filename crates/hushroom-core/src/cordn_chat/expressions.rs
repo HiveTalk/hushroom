@@ -34,50 +34,81 @@ impl Cordn {
         }
     }
 
-    pub(super) fn queue_emoji_url_fetch(&mut self, shortcode: &str, url: &str) {
+    /// Remembers where `shortcode`'s picture comes from, keeping what was
+    /// known first; nothing is fetched until it shows.
+    pub(super) fn remember_expression(&mut self, shortcode: &str, source: ExpressionSource) {
         let sc = sanitize_shortcode(shortcode);
-        if sc.is_empty()
-            || (!url.starts_with("http://") && !url.starts_with("https://"))
-            || self.custom_emoji_pictures.contains_key(&sc)
-            || !self.emoji_inflight.insert(sc.clone())
+        if sc.is_empty() || BuiltInPack::is_builtin(&sc) {
+            return;
+        }
+        if let ExpressionSource::Url(url) = &source
+            && !url.starts_with("http://")
+            && !url.starts_with("https://")
         {
             return;
         }
-        let rt = self.runtime.clone();
-        let done_tx = self.done_tx.clone();
-        let sem = self.emoji_semaphore.clone();
-        let url_owned = url.to_owned();
-        self.tasks.spawn(async move {
-            let _permit = sem.acquire_owned().await.ok();
-            let (mime, bytes, picture) = match rt.blossom_client().fetch(&url_owned).await {
-                Ok(b) if b.len() <= PREVIEW_MAX_BYTES => {
-                    let low = url_owned.to_ascii_lowercase();
-                    let mime = if low.contains(".gif") {
-                        "image/gif".to_owned()
-                    } else if low.contains(".webp") {
-                        "image/webp".to_owned()
-                    } else if low.contains(".jpg") || low.contains(".jpeg") {
-                        "image/jpeg".to_owned()
-                    } else {
-                        "image/png".to_owned()
-                    };
-                    let b_clone = b.clone();
-                    let pic = tokio::task::spawn_blocking(move || decode_expression_preview(&b_clone))
-                        .await
-                        .ok()
-                        .flatten()
-                        .map(Arc::new);
-                    (mime, b, pic)
-                }
-                _ => (String::new(), Vec::new(), None),
+        self.expression_sources.entry(sc).or_insert(source);
+    }
+
+    /// Where `shortcode`'s picture comes from, when known.
+    pub(super) fn expression_source(&self, shortcode: &str) -> Option<ExpressionSource> {
+        self.expression_sources
+            .get(&sanitize_shortcode(shortcode))
+            .cloned()
+    }
+
+    /// Remembers `url` for `shortcode` and fetches its picture now: it is
+    /// showing, or was just added.
+    pub(super) fn queue_emoji_url_fetch(&mut self, shortcode: &str, url: &str) {
+        let sc = sanitize_shortcode(shortcode);
+        if !self.expression_sources.contains_key(&sc) {
+            self.remember_expression(&sc, ExpressionSource::Url(url.to_owned()));
+        } else if url.starts_with("http://") || url.starts_with("https://") {
+            // Added again with an address: that one, tried afresh.
+            self.expression_sources
+                .insert(sc.clone(), ExpressionSource::Url(url.to_owned()));
+            self.expressions_failed.remove(&sc);
+        }
+        self.want_expressions([sc]);
+    }
+
+    /// Fetches the pictures of the shortcodes showing that aren't here yet,
+    /// from where each was remembered to come from.
+    pub(super) fn want_expressions(&mut self, shortcodes: impl IntoIterator<Item = String>) {
+        for shortcode in shortcodes {
+            let sc = sanitize_shortcode(&shortcode);
+            if sc.is_empty()
+                || self.custom_emoji_pictures.contains_key(&sc)
+                || self.expressions_failed.contains(&sc)
+                || self.emoji_inflight.contains(&sc)
+            {
+                continue;
+            }
+            let Some(source) = self.expression_sources.get(&sc).cloned() else {
+                continue;
             };
-            let _ = done_tx.send(Done::EmojiLoaded {
-                shortcode: sc,
-                mime,
-                bytes,
-                picture,
+            self.emoji_inflight.insert(sc.clone());
+            let rt = self.runtime.clone();
+            let done_tx = self.done_tx.clone();
+            let sem = self.emoji_semaphore.clone();
+            self.tasks.spawn(async move {
+                let _permit = sem.acquire_owned().await.ok();
+                let picture = match source.fetch(&rt).await {
+                    Some((_, bytes)) => {
+                        tokio::task::spawn_blocking(move || decode_expression_preview(&bytes))
+                            .await
+                            .ok()
+                            .flatten()
+                            .map(Arc::new)
+                    }
+                    None => None,
+                };
+                let _ = done_tx.send(Done::EmojiLoaded {
+                    shortcode: sc,
+                    picture,
+                });
             });
-        });
+        }
     }
 
     pub(super) fn merge_expressions(&mut self, packs: Vec<EmojiPack>, gifs: Vec<UserGif>) {
@@ -115,7 +146,7 @@ impl Cordn {
             }
         }
         for (sc, url) in to_fetch {
-            self.queue_emoji_url_fetch(&sc, &url);
+            self.remember_expression(&sc, ExpressionSource::Url(url));
         }
     }
 
@@ -156,48 +187,71 @@ impl Cordn {
             }
         }
         for (sc, url) in harvested.url_to_fetch {
-            self.queue_emoji_url_fetch(&sc, &url);
+            self.remember_expression(&sc, ExpressionSource::Url(url));
         }
-        for (sc, mref, mk) in harvested.encrypted_to_fetch {
-            if self.custom_emoji_pictures.contains_key(&sc) || !self.emoji_inflight.insert(sc.clone())
-            {
-                continue;
-            }
-            let rt = self.runtime.clone();
-            let done_tx = self.done_tx.clone();
-            let sem = self.emoji_semaphore.clone();
-            self.tasks.spawn(async move {
-                let _permit = sem.acquire_owned().await.ok();
-                let mime = if mref.mime.is_empty() {
-                    "image/gif".to_owned()
-                } else {
-                    mref.mime.clone()
-                };
-                let (bytes, picture) = match rt.download_media(&mref, &mk).await {
-                    Ok(b) if b.len() <= PREVIEW_MAX_BYTES => {
-                        let b_clone = b.clone();
-                        let pic = tokio::task::spawn_blocking(move || decode_expression_preview(&b_clone))
-                            .await
-                            .ok()
-                            .flatten()
-                            .map(Arc::new);
-                        (b, pic)
-                    }
-                    _ => (Vec::new(), None),
-                };
-                let _ = done_tx.send(Done::EmojiLoaded {
-                    shortcode: sc,
-                    mime,
-                    bytes,
-                    picture,
-                });
-            });
+        for (sc, mref, key) in harvested.encrypted_to_fetch {
+            self.remember_expression(&sc, ExpressionSource::Encrypted { mref, key });
         }
         if changed {
             self.dirty_preview_snapshot = true;
             self.schedule_preview_flush();
         }
     }
+}
+
+/// Where a custom emoji's or GIF's file comes from.
+#[derive(Clone)]
+pub(crate) enum ExpressionSource {
+    /// A public address.
+    Url(String),
+    /// A group's encrypted media, with its key.
+    Encrypted { mref: MediaReference, key: Vec<u8> },
+}
+
+impl ExpressionSource {
+    /// Fetches the file: its type and bytes.
+    pub(super) async fn fetch(&self, rt: &AccountRuntime) -> Option<(String, Vec<u8>)> {
+        let (mime, bytes) = match self {
+            Self::Url(url) => (mime_of_address(url), rt.blossom_client().fetch(url).await.ok()?),
+            Self::Encrypted { mref, key } => (
+                if mref.mime.is_empty() {
+                    "image/gif".to_owned()
+                } else {
+                    mref.mime.clone()
+                },
+                rt.download_media(mref, key).await.ok()?,
+            ),
+        };
+        (bytes.len() <= PREVIEW_MAX_BYTES).then_some((mime, bytes))
+    }
+}
+
+/// The file to send for `shortcode`: a built-in's, or fetched again from
+/// where it comes from.
+pub(super) async fn expression_file(
+    rt: &AccountRuntime,
+    shortcode: &str,
+    source: Option<&ExpressionSource>,
+) -> Option<(String, Vec<u8>)> {
+    if let Some(bytes) = BuiltInPack::bytes(shortcode) {
+        return Some(("image/webp".to_owned(), bytes.to_vec()));
+    }
+    source?.fetch(rt).await
+}
+
+/// A picture's type, from the ending its address names.
+fn mime_of_address(url: &str) -> String {
+    let low = url.to_ascii_lowercase();
+    if low.contains(".gif") {
+        "image/gif"
+    } else if low.contains(".webp") {
+        "image/webp"
+    } else if low.contains(".jpg") || low.contains(".jpeg") {
+        "image/jpeg"
+    } else {
+        "image/png"
+    }
+    .to_owned()
 }
 
 pub(crate) struct HarvestedExpressions {

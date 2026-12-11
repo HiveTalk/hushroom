@@ -475,6 +475,14 @@ impl Cordn {
                     {
                         full_ref.url = format!("{base}/{}", full_ref.plaintext_hash_hex);
                     }
+                    // Sending it again fetches it from here.
+                    self.remember_expression(
+                        &sc_name,
+                        ExpressionSource::Encrypted {
+                            mref: full_ref.clone(),
+                            key: key.clone(),
+                        },
+                    );
                     row_missing_jobs.push((
                         cache_key,
                         PreviewJob::Encrypted {
@@ -495,10 +503,14 @@ impl Cordn {
             }
             // 3. Any `:shortcode:` in message text that matches a built-in sticker or cached custom emoji.
             for sc in Nip30::extract_shortcodes(&body_raw) {
-                if !inline_emojis.contains_key(&sc)
-                    && let Some(pic) = self.custom_emoji_pictures.get(&sc)
-                {
+                if inline_emojis.contains_key(&sc) {
+                    continue;
+                }
+                if let Some(pic) = self.custom_emoji_pictures.get(&sc) {
                     inline_emojis.insert(sc, pic.clone());
+                } else {
+                    // Fetched as it first shows.
+                    self.want_expressions([sc]);
                 }
             }
             // 4. Custom emoji / shrunk GIF reactions on this message.
@@ -509,10 +521,12 @@ impl Cordn {
                         .trim()
                         .trim_start_matches(':')
                         .trim_end_matches(':');
-                    if !sc.is_empty()
-                        && let Some(pic) = self.custom_emoji_pictures.get(sc)
-                    {
-                        inline_emojis.insert(sc.to_owned(), pic.clone());
+                    if !sc.is_empty() {
+                        if let Some(pic) = self.custom_emoji_pictures.get(sc) {
+                            inline_emojis.insert(sc.to_owned(), pic.clone());
+                        } else if entry.custom.is_none() {
+                            self.want_expressions([sc.to_owned()]);
+                        }
                     }
                     if let Some(ref em) = entry.custom {
                         let hash_or_url = if !em.media.plaintext_hash_hex.is_empty() {

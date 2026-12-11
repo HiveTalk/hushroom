@@ -1180,13 +1180,22 @@ enum AnimationFile {
     Disk(PathBuf),
 }
 
+/// Where an animation's file is kept, other than in a copy of its own.
+#[derive(Clone, Copy)]
+enum Kept<'a> {
+    /// Nowhere: the picture keeps a copy.
+    Nowhere,
+    /// In this file on disk.
+    File(&'a std::path::Path),
+}
+
 impl AnimationFile {
-    /// `data`, or `kept` when that's its file.
-    fn of(data: &[u8], kept: Option<&std::path::Path>) -> Self {
-        kept.map_or_else(
-            || Self::Memory(Arc::from(data)),
-            |file| Self::Disk(file.to_owned()),
-        )
+    /// Where `data` is kept, or a copy of it.
+    fn of(data: &[u8], kept: Kept<'_>) -> Self {
+        match kept {
+            Kept::Nowhere => Self::Memory(Arc::from(data)),
+            Kept::File(file) => Self::Disk(file.to_owned()),
+        }
     }
 
     fn open(&self) -> Option<AnimationReader> {
@@ -1248,6 +1257,19 @@ enum AnimationFormat {
 }
 
 impl Picture {
+    /// About how much memory the picture holds: its pixels, and an
+    /// animation's file when that is in memory rather than on disk.
+    pub fn heap_bytes(&self) -> usize {
+        let file = match &self.animation {
+            Some(Animation {
+                file: AnimationFile::Memory(data),
+                ..
+            }) => data.len(),
+            _ => 0,
+        };
+        self.rgba.len().saturating_add(file)
+    }
+
     /// An animation's frames from the first, as RGBA at the picture's size,
     /// each decoded as it's taken; none for a still.
     pub fn frames(&self) -> Box<dyn Iterator<Item = Vec<u8>>> {
@@ -1780,6 +1802,10 @@ pub enum Command {
     /// Download icons and avatars by address. Each that arrives comes back
     /// as [`Event::Picture`]; one that fails doesn't.
     Pictures(Vec<String>),
+    /// Fetch the pictures of custom emoji and GIFs by shortcode, as they
+    /// first show: none is fetched before. Each that arrives comes with the
+    /// next snapshot.
+    Expressions(Vec<String>),
     #[cfg(feature = "cordn")]
     Cordn(CordnCommand),
     /// Show a room.
@@ -2396,16 +2422,26 @@ pub fn sort_members(members: &mut [ChatMember]) {
     });
 }
 
-/// Decode an image with dimension and allocation limits, then shrink it for the timeline.
+/// Decode an image with dimension and allocation limits, then shrink it for
+/// the timeline. A preview is a still: an animation shows its first frame,
+/// and keeps neither its file nor a decoder, so a room of GIFs costs a
+/// picture each and nothing redraws for them; the viewer plays one.
 #[cfg(any(feature = "cordn", test))]
 pub(crate) fn decode_preview(data: &[u8]) -> Option<Picture> {
-    decode_picture(data, PREVIEW_WIDTH, PREVIEW_HEIGHT)
+    decode_kept_picture(data, PREVIEW_WIDTH, PREVIEW_HEIGHT, Kept::Nowhere, 0)
 }
 
-/// Decode a custom emoji or inline GIF at the size expressions show.
+/// Decode a custom emoji or inline GIF at the size expressions show, as a
+/// still like [`decode_preview`].
 #[cfg(any(feature = "cordn", test))]
 pub(crate) fn decode_expression_preview(data: &[u8]) -> Option<Picture> {
-    decode_picture(data, EXPRESSION_PREVIEW_WIDTH, EXPRESSION_PREVIEW_HEIGHT)
+    decode_kept_picture(
+        data,
+        EXPRESSION_PREVIEW_WIDTH,
+        EXPRESSION_PREVIEW_HEIGHT,
+        Kept::Nowhere,
+        0,
+    )
 }
 
 /// Decode an image for the viewer, shrunk to fit a large window.
@@ -2418,7 +2454,7 @@ pub(crate) fn decode_view(data: &[u8]) -> Option<Picture> {
 /// by `height`. A smaller image keeps its size: enlarging it would blur it
 /// and cost memory, and the viewer sizes images from their own dimensions.
 pub fn decode_picture(data: &[u8], width: u32, height: u32) -> Option<Picture> {
-    decode_kept_picture(data, width, height, None)
+    decode_kept_picture(data, width, height, Kept::Nowhere, usize::MAX)
 }
 
 /// The picture in `file`, as [`decode_picture`] decodes one, read where it
@@ -2428,21 +2464,25 @@ pub fn decode_picture_at(file: &std::path::Path, width: u32, height: u32) -> Opt
     let opened = std::fs::File::open(file).ok()?;
     // SAFETY: Hushroom's own files, which nothing changes while they're read.
     let data = unsafe { memmap2::Mmap::map(&opened) }.ok()?;
-    decode_kept_picture(&data, width, height, Some(file))
+    decode_kept_picture(&data, width, height, Kept::File(file), usize::MAX)
 }
 
 /// [`decode_picture`], with an animation reading its frames from `kept`
-/// when it's `data`'s file, rather than from a copy of `data`.
+/// when it's `data`'s file, rather than from a copy of `data`. Kept
+/// nowhere else, an animation longer than `most_animation_file` bytes shows
+/// its first frame still rather than keeping its copy in memory.
 fn decode_kept_picture(
     data: &[u8],
     width: u32,
     height: u32,
-    kept: Option<&std::path::Path>,
+    kept: Kept<'_>,
+    most_animation_file: usize,
 ) -> Option<Picture> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(data))
         .with_guessed_format()
         .ok()?;
-    if let Some(format) = reader.format()
+    if (!matches!(kept, Kept::Nowhere) || data.len() <= most_animation_file)
+        && let Some(format) = reader.format()
         && let Some(animation) = decode_animation(data, format, width, height, kept)
     {
         return Some(animation);
@@ -2522,7 +2562,7 @@ fn decode_animation(
     format: image::ImageFormat,
     width: u32,
     height: u32,
-    kept: Option<&std::path::Path>,
+    kept: Kept<'_>,
 ) -> Option<Picture> {
     use image::ImageFormat;
     let format = match format {
@@ -3119,6 +3159,31 @@ mod tests {
         assert_eq!((picture.width, picture.height), (1, 2));
         let plain = decode_picture(&jpeg_with_exif_orientation(1), 20, 20).unwrap();
         assert_eq!((plain.width, plain.height), (2, 1));
+    }
+
+    #[test]
+    fn a_preview_keeps_no_long_animation_file_in_memory() {
+        let data = gif(8, 3);
+        let playing = decode_kept_picture(&data, 360, 270, Kept::Nowhere, data.len()).unwrap();
+        assert!(playing.animation.is_some());
+        assert!(playing.heap_bytes() >= data.len(), "its file is in memory");
+
+        // One byte over: its first frame, still, and no copy of the file.
+        let still = decode_kept_picture(&data, 360, 270, Kept::Nowhere, data.len() - 1).unwrap();
+        assert!(still.animation.is_none());
+        assert_eq!((still.width, still.height), (playing.width, playing.height));
+        assert_eq!(still.heap_bytes(), still.rgba.len());
+    }
+
+    #[test]
+    fn previews_and_expressions_of_an_animation_are_stills() {
+        let data = gif(8, 3);
+        for still in [decode_preview(&data), decode_expression_preview(&data)] {
+            let still = still.unwrap();
+            assert!(still.animation.is_none());
+            assert_eq!(still.heap_bytes(), still.rgba.len());
+        }
+        assert!(decode_view(&data).unwrap().animation.is_some(), "the viewer plays it");
     }
 
     #[test]

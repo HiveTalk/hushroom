@@ -89,6 +89,7 @@ pub use calendar::{UNREADABLE_EVENT, event_draft, event_draft_changing, event_li
 pub use hushroom_cordn::chat::calendar::EventDraft;
 mod commands;
 mod expressions;
+use expressions::{ExpressionSource, expression_file};
 mod reference_cards;
 mod key_package_answers;
 mod reminders;
@@ -928,8 +929,6 @@ pub(crate) enum Done {
     StoredExpressionsHarvested(expressions::HarvestedExpressions),
     EmojiLoaded {
         shortcode: String,
-        mime: String,
-        bytes: Vec<u8>,
         picture: Option<Arc<Picture>>,
     },
     FlushPreviews,
@@ -944,6 +943,9 @@ pub(crate) enum Done {
 }
 
 const KEPT_PREVIEWS: usize = 256;
+/// The most memory the kept previews' pictures take together. A count alone
+/// is no bound once a preview can be an animation held with its file.
+const KEPT_PREVIEW_BYTES: usize = 48 * 1024 * 1024;
 const PREVIEW_CONCURRENCY: usize = 6;
 const PREVIEW_MARGIN: usize = 20;
 const INITIAL_PREVIEW_TAIL: usize = 16;
@@ -965,10 +967,12 @@ pub(super) enum PreviewJob {
 pub(super) struct PreviewCache {
     entries: HashMap<String, PreviewCacheEntry>,
     tick: u64,
+    bytes: usize,
 }
 
 struct PreviewCacheEntry {
     tick: u64,
+    bytes: usize,
     picture: Option<Arc<Picture>>,
 }
 
@@ -988,26 +992,40 @@ impl PreviewCache {
 
     pub(super) fn insert(&mut self, key: String, picture: Option<Arc<Picture>>) {
         self.tick += 1;
-        self.entries.insert(
+        let bytes = picture.as_deref().map_or(0, Picture::heap_bytes);
+        if let Some(old) = self.entries.insert(
             key,
             PreviewCacheEntry {
                 tick: self.tick,
+                bytes,
                 picture,
             },
-        );
-        if self.entries.len() <= KEPT_PREVIEWS {
+        ) {
+            self.bytes = self.bytes.saturating_sub(old.bytes);
+        }
+        self.bytes = self.bytes.saturating_add(bytes);
+        if self.entries.len() <= KEPT_PREVIEWS && self.bytes <= KEPT_PREVIEW_BYTES {
             return;
         }
+        // Down to three quarters of both, so the scan runs seldom; the
+        // newest always stays.
         let keep = KEPT_PREVIEWS * 3 / 4;
-        let evict = self.entries.len() - keep;
+        let keep_bytes = KEPT_PREVIEW_BYTES * 3 / 4;
         let mut oldest: Vec<(u64, String)> = self
             .entries
             .iter()
             .map(|(k, e)| (e.tick, k.clone()))
             .collect();
         oldest.sort_unstable_by_key(|(t, _)| *t);
-        for (_, k) in oldest.into_iter().take(evict) {
-            self.entries.remove(&k);
+        for (_, k) in oldest {
+            if self.entries.len() <= 1
+                || (self.entries.len() <= keep && self.bytes <= keep_bytes)
+            {
+                break;
+            }
+            if let Some(entry) = self.entries.remove(&k) {
+                self.bytes = self.bytes.saturating_sub(entry.bytes);
+            }
         }
     }
 }
@@ -1043,7 +1061,12 @@ pub(crate) struct Cordn {
     emoji_packs: Vec<EmojiPack>,
     user_gifs: Vec<UserGif>,
     custom_emoji_pictures: HashMap<String, Arc<Picture>>,
-    custom_emoji_bytes: Arc<std::sync::Mutex<HashMap<String, (String, Vec<u8>)>>>,
+    /// Where each custom emoji and GIF known by shortcode comes from. None
+    /// is fetched until it shows ([`Command::Expressions`]), and its file
+    /// isn't kept: sending one fetches it again from here.
+    expression_sources: HashMap<String, ExpressionSource>,
+    /// Shortcodes whose fetch failed, not asked for again.
+    expressions_failed: HashSet<String>,
     emoji_inflight: HashSet<String>,
     emoji_semaphore: Arc<tokio::sync::Semaphore>,
     /// Messages sent and not yet answered by their coordinator, by group:
@@ -1206,10 +1229,8 @@ impl Cordn {
         let _ = events.send(Event::Sync(true));
 
         let mut custom_emoji_pictures = HashMap::new();
-        let mut initial_bytes = HashMap::new();
         for &sc in &BuiltInPack::NAMES {
             if let Some(bytes) = BuiltInPack::bytes(sc) {
-                initial_bytes.insert(sc.to_owned(), ("image/webp".to_owned(), bytes.to_vec()));
                 if let Some(pic) = decode_expression_preview(bytes) {
                     custom_emoji_pictures.insert(sc.to_owned(), Arc::new(pic));
                 }
@@ -1242,7 +1263,8 @@ impl Cordn {
             emoji_packs: vec![BuiltInPack::pack()],
             user_gifs: Vec::new(),
             custom_emoji_pictures,
-            custom_emoji_bytes: Arc::new(std::sync::Mutex::new(initial_bytes)),
+            expression_sources: HashMap::new(),
+            expressions_failed: HashSet::new(),
             emoji_inflight: HashSet::new(),
             emoji_semaphore: Arc::new(tokio::sync::Semaphore::new(EMOJI_CONCURRENCY)),
             tasks: JoinSet::new(),
@@ -1637,17 +1659,10 @@ impl Cordn {
                 Done::StoredExpressionsHarvested(harvested) => {
                     self.apply_harvested_expressions(harvested);
                 }
-                Done::EmojiLoaded {
-                    shortcode,
-                    mime,
-                    bytes,
-                    picture,
-                } => {
+                Done::EmojiLoaded { shortcode, picture } => {
                     self.emoji_inflight.remove(&shortcode);
-                    if !bytes.is_empty()
-                        && let Ok(mut guard) = self.custom_emoji_bytes.lock()
-                    {
-                        guard.insert(shortcode.clone(), (mime, bytes));
+                    if picture.is_none() {
+                        self.expressions_failed.insert(shortcode.clone());
                     }
                     if let Some(pic) = picture {
                         self.custom_emoji_pictures.insert(shortcode, pic);
@@ -1813,8 +1828,16 @@ impl Cordn {
                     PreviewJob::Encrypted { mref, key } => rt.download_media(&mref, &key).await,
                     PreviewJob::Linked { media } => rt.download_linked_media(&media).await,
                 };
+                // A message's custom emoji shows at expression size.
+                let expression = cache_key.starts_with("emoji:");
                 let picture = match bytes {
-                    Ok(bytes) => tokio::task::spawn_blocking(move || decode_preview(&bytes))
+                    Ok(bytes) => tokio::task::spawn_blocking(move || {
+                        if expression {
+                            decode_expression_preview(&bytes)
+                        } else {
+                            decode_preview(&bytes)
+                        }
+                    })
                         .await
                         .ok()
                         .flatten()
@@ -2453,6 +2476,29 @@ mod tests {
         let unread = welcome(None, None, None);
         assert_eq!(unread.group_name, "Group Invitation");
         assert_eq!(unread.inviter_name, "Coordinator Invite");
+    }
+
+    #[test]
+    fn preview_cache_bounds_the_memory_its_pictures_take() {
+        let mut cache = PreviewCache::default();
+        // Zeroed buffers are only mapped, so these cost the test nothing.
+        let big = || {
+            Some(Arc::new(Picture {
+                width: 2048,
+                height: 1024,
+                rgba: crate::chat::Pixels::new(2048, 1024, vec![0; 8 * 1024 * 1024]),
+                animation: None,
+            }))
+        };
+        for i in 0..32 {
+            cache.insert(format!("k{i}"), big());
+            assert!(cache.bytes <= KEPT_PREVIEW_BYTES, "{} bytes kept", cache.bytes);
+        }
+        assert!(cache.entries.len() < 32);
+        assert!(cache.peek("k31").is_some(), "newest entry stays");
+        assert!(cache.peek("k0").is_none(), "oldest entry is evicted");
+        let counted: usize = cache.entries.values().map(|entry| entry.bytes).sum();
+        assert_eq!(counted, cache.bytes);
     }
 
     #[test]

@@ -1988,6 +1988,17 @@ impl HushroomStore {
             let effects = self.app.dispatch(Action::LoadPictures(pending));
             self.run_effects(effects, cx);
         }
+        self.flush_pending_expressions(cx);
+    }
+
+    /// Asks for the custom emoji and GIFs shown without a picture since the
+    /// last time.
+    pub fn flush_pending_expressions(&mut self, cx: &mut Context<Self>) {
+        let pending = self.images.take_pending_expressions();
+        if !pending.is_empty() {
+            let effects = self.app.dispatch(Action::LoadExpressions(pending));
+            self.run_effects(effects, cx);
+        }
     }
 
     pub fn copy_cordn_invite(
@@ -3515,6 +3526,7 @@ impl HushroomStore {
         if !pending_pics.is_empty() {
             self.flush_pending_pictures(pending_pics, cx);
         }
+        self.flush_pending_expressions(cx);
         let range = {
             let mut vp = self.timeline_viewport.borrow_mut();
             vp.defer_scheduled = false;
