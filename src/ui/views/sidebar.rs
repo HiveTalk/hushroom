@@ -161,6 +161,7 @@ pub fn render_compact_navigation_drawer(
         .into_any_element()
 }
 
+#[allow(dead_code)]
 pub fn render_sidebar(
     store: &Entity<HushroomStore>,
     window: &mut Window,

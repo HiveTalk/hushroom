@@ -17,7 +17,7 @@ use kit::ui::{
     Button, ButtonSize, ButtonVariant, Card, ContextMenu, DropdownMenu, DropdownMenuItem, Marker,
     MarkerVariant, Message, MessageAlign, Slider,
 };
-use kit::ui_ai::{VoiceState, VoiceWaveform};
+use super::voice_waveform::{VoiceState, VoiceWaveform};
 use gpui::{
     App, CursorStyle, Entity, EntityInputHandler, FontWeight, KeyDownEvent, MouseButton, Role,
     SharedString, Window, div, img, prelude::*, px, rgb,
@@ -657,9 +657,6 @@ pub fn render_message_row(
 
                 let st_view = store.clone();
                 let view_item = msg.item.clone();
-                let st_save = store.clone();
-                let save_item = msg.item.clone();
-                let save_name = att.name.clone();
 
                 let box_el = div()
                     .id(SharedString::from(format!("att-img-{ix}-{aix}")))
@@ -1352,7 +1349,7 @@ pub fn render_message_row(
         || msg.can_delete
         || msg.can_edit
         || msg.can_forward
-        || msg.raw_event.is_some();
+        || !msg.id.is_empty();
 
     let mut hover_toolbar = div()
         .id(SharedString::from(format!("msg-actions-{ix}")))
@@ -1514,7 +1511,7 @@ pub fn render_message_row(
                     }),
             );
         }
-        if msg.raw_event.is_some() {
+        if !msg.id.is_empty() {
             more_menu = more_menu.item(
                 DropdownMenuItem::new("Info")
                     .icon(Lucide::Info)

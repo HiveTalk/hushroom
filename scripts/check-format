@@ -19,6 +19,7 @@ own=(
   src/ui/views/group_details.rs
   src/ui/views/profile_card.rs
   src/ui/views/settings/key_packages.rs
+  src/ui/views/voice_waveform.rs
   crates/hushroom-core/src/calendar_event.rs
   crates/hushroom-core/src/cordn_chat/calendar.rs
   crates/hushroom-core/src/cordn_chat/key_package_answers.rs

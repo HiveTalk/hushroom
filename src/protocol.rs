@@ -7,9 +7,11 @@
 use std::path::Path;
 
 /// Whether this platform can claim Discord's protocol links.
+#[allow(dead_code)]
 pub const SUPPORTED: bool = cfg!(any(windows, target_os = "linux"));
 
 /// Whether Discord protocol links open in this Hushroom.
+#[allow(dead_code)]
 pub fn discord_enabled(root: &Path) -> bool {
     platform::enabled(root)
 }
@@ -21,6 +23,7 @@ pub fn set_discord_enabled(root: &Path, enabled: bool) -> std::io::Result<()> {
 
 /// Points a claimed registration at this Hushroom after its folder moved
 /// or an update replaced it. A handler someone else chose since is left.
+#[allow(dead_code)]
 pub fn refresh(root: &Path) {
     if let Err(error) = platform::refresh(root) {
         tracing::warn!(%error, "could not update Discord link handling");
@@ -54,6 +57,7 @@ use windows as platform;
 pub(crate) use windows::set_string;
 
 #[cfg(not(any(windows, target_os = "linux")))]
+#[allow(dead_code)]
 mod none {
     use std::path::Path;
 

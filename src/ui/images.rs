@@ -73,14 +73,14 @@ pub fn path_to_thumbnail(path: &Path, max_dim: u32) -> Option<Arc<RenderImage>> 
 /// recently shown go to `stale_images` for GPU atlas eviction. Sized with the
 /// backing store's own horizon (hushroom-core's `KEPT_PICTURES` of 400) plus room
 /// for the hundreds of small pictures the emoji picker shows.
-pub(crate) const CACHED_URL_IMAGES: usize = 512;
+pub(crate) const CACHED_URL_IMAGES: usize = 128;
 /// The most direct attachment/expression conversions held at once.
-pub(crate) const CACHED_PTR_IMAGES: usize = 256;
+pub(crate) const CACHED_PTR_IMAGES: usize = 64;
 /// Approximate byte ceilings for the two conversion caches. Each image is
 /// counted twice: once here, and once in the GPU sprite atlas it's drawn
 /// from, which on Apple silicon is the same memory.
-pub(crate) const CACHED_URL_IMAGE_BYTES: usize = 32 * 1024 * 1024;
-pub(crate) const CACHED_PTR_IMAGE_BYTES: usize = 48 * 1024 * 1024;
+pub(crate) const CACHED_URL_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const CACHED_PTR_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 /// An animation not shown for this long lets go of its decoder and its
 /// file, and starts again from its first frame when it shows again.
 const IDLE_ANIMATION: Duration = Duration::from_secs(1);

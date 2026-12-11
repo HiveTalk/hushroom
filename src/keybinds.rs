@@ -78,6 +78,7 @@ impl Key {
 
     /// Expands a GPUI `Keystroke` (its held modifiers plus primary key) into
     /// recorded [`Key`] entries so combinations like `Ctrl + Shift + M` record cleanly.
+    #[allow(dead_code)]
     pub fn shortcut_from_gpui(keystroke: &gpui::Keystroke) -> Option<Shortcut> {
         let mut keys = Vec::new();
         if keystroke.modifiers.control {
@@ -485,6 +486,7 @@ impl Recorder {
     }
 
     /// The keys so far, as settings show them while recording.
+    #[allow(dead_code)]
     pub fn shown(&self) -> String {
         let mut keys = self.keys.clone();
         keys.sort_by_key(|key| modifier(key.scancode).is_none());
@@ -529,6 +531,7 @@ static PAUSED: AtomicBool = AtomicBool::new(false);
 
 /// Keybinds stop and start doing things, as recording starts and stops.
 /// Keybinds held already keep on until their keys come up.
+#[allow(dead_code)]
 pub fn pause(paused: bool) {
     PAUSED.store(paused, Ordering::Relaxed);
 }
@@ -747,6 +750,7 @@ impl Matcher {
 }
 
 /// Where keybinds work.
+#[allow(dead_code)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Reach {
     /// Asking the desktop for them.
@@ -773,6 +777,7 @@ pub struct Status {
 
 impl Status {
     /// What the Voice page says under the push-to-talk key.
+    #[allow(dead_code)]
     pub fn talk_note(&self) -> String {
         match &self.reach {
             Reach::Asking => {
@@ -806,6 +811,7 @@ impl Status {
     }
 
     /// What the desktop did with keybind `id`, while it runs them.
+    #[allow(dead_code)]
     pub fn given_note(&self, id: &str) -> Option<String> {
         if self.reach != Reach::Desktop {
             return None;
@@ -837,6 +843,7 @@ static PRESSED_TALK_KEY: AtomicBool = AtomicBool::new(false);
 
 /// Whether the key press being handled is a push-to-talk key, which
 /// shouldn't also type into the composer.
+#[allow(dead_code)]
 pub fn pressed_talk_key() -> bool {
     PRESSED_TALK_KEY.load(Ordering::Relaxed)
 }
@@ -963,6 +970,7 @@ pub fn handle_window_blur() {
 }
 
 /// Watches keybinds in every app it can, until dropped.
+#[allow(dead_code)]
 pub struct Watcher {
     watched: Vec<Watched>,
     status: Arc<Mutex<Status>>,
@@ -1033,10 +1041,12 @@ impl Watcher {
         }
     }
 
+    #[allow(dead_code)]
     pub fn watched(&self) -> &[Watched] {
         &self.watched
     }
 
+    #[allow(dead_code)]
     pub fn status(&self) -> Status {
         self.status
             .lock()

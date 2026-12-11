@@ -456,6 +456,7 @@ fn clear_link_queue(root: &Path) {
 static TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// The window made next takes the focus with `token`.
+#[allow(dead_code)]
 pub fn give_next_window(token: Option<String>) {
     #[cfg(target_os = "linux")]
     {

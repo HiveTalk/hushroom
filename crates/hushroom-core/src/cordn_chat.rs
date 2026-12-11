@@ -945,10 +945,10 @@ pub(crate) enum Done {
     OperationNotice(Option<String>),
 }
 
-const KEPT_PREVIEWS: usize = 256;
+const KEPT_PREVIEWS: usize = 96;
 /// The most memory the kept previews' pictures take together. A count alone
 /// is no bound once a preview can be an animation held with its file.
-const KEPT_PREVIEW_BYTES: usize = 48 * 1024 * 1024;
+const KEPT_PREVIEW_BYTES: usize = 16 * 1024 * 1024;
 const PREVIEW_CONCURRENCY: usize = 6;
 const PREVIEW_MARGIN: usize = 20;
 const INITIAL_PREVIEW_TAIL: usize = 16;

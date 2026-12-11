@@ -27,6 +27,7 @@ pub fn set(on: bool) -> std::io::Result<()> {
 }
 
 /// Points an entry at this Hushroom, after its folder moved or an update.
+#[allow(dead_code)]
 pub fn refresh() {
     if enabled()
         && let Err(error) = set(true)

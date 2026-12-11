@@ -14,6 +14,7 @@ pub type ChosenCallback = Arc<dyn Fn(Choice) + Send + Sync>;
 static TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// The token of the tray click that asked for the window, once.
+#[allow(dead_code)]
 pub fn take_activation_token() -> Option<String> {
     #[cfg(target_os = "linux")]
     {
@@ -29,6 +30,7 @@ pub fn take_activation_token() -> Option<String> {
 }
 
 /// What the tray asks for, or says.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Open,
@@ -65,6 +67,7 @@ impl Tray {
     }
 
     /// Whether a tray shows the icon now, so the window can close into it.
+    #[allow(dead_code)]
     pub fn available(&self) -> bool {
         self.platform.available()
     }
@@ -78,6 +81,7 @@ impl Tray {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RgbaPixel {
     r: u8,
@@ -86,12 +90,14 @@ struct RgbaPixel {
     a: u8,
 }
 
+#[allow(dead_code)]
 struct LogoPixels {
     width: u32,
     height: u32,
     pixels: Vec<RgbaPixel>,
 }
 
+#[allow(dead_code)]
 impl LogoPixels {
     fn width(&self) -> u32 {
         self.width
@@ -106,6 +112,7 @@ impl LogoPixels {
     }
 }
 
+#[allow(dead_code)]
 fn in_circle(vx: f32, vy: f32, cx: f32, cy: f32, r: f32) -> bool {
     let dx = vx - cx;
     let dy = vy - cy;
@@ -114,10 +121,13 @@ fn in_circle(vx: f32, vy: f32, cx: f32, cy: f32, r: f32) -> bool {
 
 /// Hushroom's mushroom, `ui/icons/logo.svg` drawn white on clear at
 /// `MARK_SIDE` pixels square. Only its alpha is read.
+#[allow(dead_code)]
 const MARK_PNG: &[u8] = include_bytes!("../ui/icons/logo-256.png");
+#[allow(dead_code)]
 const MARK_SIDE: usize = 256;
 
 /// How much of each of the mark's pixels the mushroom covers, row by row.
+#[allow(dead_code)]
 fn mark() -> Option<&'static [u8]> {
     static MARK: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     MARK.get_or_init(|| {
@@ -132,6 +142,7 @@ fn mark() -> Option<&'static [u8]> {
 
 /// The mushroom's share, from 0 to 1, of the box from `(x0, y0)` to
 /// `(x1, y1)`, where 0 and 1 are the mark's edges.
+#[allow(dead_code)]
 fn mark_coverage(mark: &[u8], x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
     let span = |from: f32, to: f32| {
         let first = ((from * MARK_SIDE as f32) as usize).min(MARK_SIDE - 1);
@@ -149,6 +160,7 @@ fn mark_coverage(mark: &[u8], x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
 
 /// Hushroom's mushroom in violet (`#8b5cf6`), `size` pixels square, with a
 /// red dot (`#f0545e`) for unread messages cut into its corner.
+#[allow(dead_code)]
 fn logo(size: u32, unread: bool) -> Option<LogoPixels> {
     if size == 0 {
         return None;
@@ -643,7 +655,7 @@ mod windows {
 
 #[cfg(not(any(target_os = "linux", windows)))]
 mod none {
-    use super::{Choice, ChosenCallback, Shown};
+    use super::{ChosenCallback, Shown};
 
     pub struct Tray;
 

@@ -1006,6 +1006,7 @@ pub fn next_custom_id(custom: &[CustomTheme]) -> String {
 
 /// Converts a [`HushroomPalette`] into an [`kit::core::Theme`] so every Anthos
 /// Handbook component automatically renders inside Hushroom's chosen color palette.
+#[allow(dead_code)]
 pub fn to_anthos_theme(
     p: &HushroomPalette,
     base: BaseColor,
@@ -1118,26 +1119,3 @@ pub fn apply_layout_globals(layout: &Layout, cx: &mut App) {
     cx.set_global(anthos_theme);
 }
 
-/// Applies the active Hushroom palette + Anthos theme globals.
-pub fn apply_globals(
-    theme_id: Option<&str>,
-    custom: &[CustomTheme],
-    anthos_base: BaseColor,
-    radius: RadiusPreset,
-    _zoom_percent: f32,
-    cx: &mut App,
-) {
-    let (_, palette, _) = lookup(theme_id, custom);
-    let anthos_theme = to_anthos_theme(&palette, anthos_base, radius);
-    let mut global_cfg = GlobalAppSettings::default();
-    global_cfg.palette = anthos_base;
-    global_cfg.radius = radius;
-    global_cfg.theme_mode = if anthos_theme.is_dark {
-        ThemeMode::Dark
-    } else {
-        ThemeMode::Light
-    };
-    cx.set_global(global_cfg);
-    cx.set_global(palette);
-    cx.set_global(anthos_theme);
-}

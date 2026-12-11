@@ -400,6 +400,7 @@ pub fn segmented_tabs(
 }
 
 /// Section eyebrow label matching Anthos Handbook typography hierarchy.
+#[allow(dead_code)]
 pub fn section_eyebrow(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
     let theme = cx.theme();
     div()

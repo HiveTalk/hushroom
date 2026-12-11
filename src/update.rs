@@ -389,6 +389,7 @@ pub enum Source {
 
 impl Source {
     /// The package manager that updates this copy, if one does.
+    #[allow(dead_code)]
     pub fn manager(self) -> Option<&'static str> {
         match self {
             Source::Manager(name) => Some(name),

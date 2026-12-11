@@ -398,6 +398,8 @@ impl CordnStore {
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
+             PRAGMA cache_size = -500;
+             PRAGMA mmap_size = 0;
              CREATE TABLE IF NOT EXISTS accounts (
                  id TEXT PRIMARY KEY,
                  pubkey TEXT NOT NULL,

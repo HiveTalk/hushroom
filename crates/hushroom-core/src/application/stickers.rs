@@ -41,6 +41,7 @@ pub struct ServerStickers {
     pub stickers: Vec<Sticker>,
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug, Default)]
 pub struct StickerPicker {
     pub open: bool,

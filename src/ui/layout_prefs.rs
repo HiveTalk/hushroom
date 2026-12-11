@@ -91,6 +91,7 @@ impl AnthosBaseChoice {
         Self::Dracula,
     ];
 
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         self.into_base_color().name()
     }
@@ -116,6 +117,7 @@ impl AnthosBaseChoice {
         }
     }
 
+    #[allow(dead_code)]
     pub fn from_base_color(base: BaseColor) -> Self {
         match base {
             BaseColor::Neutral => Self::Neutral,
@@ -154,6 +156,7 @@ impl RadiusChoice {
         Self::Rounded,
     ];
 
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         self.into_preset().label()
     }
@@ -172,6 +175,7 @@ impl RadiusChoice {
         }
     }
 
+    #[allow(dead_code)]
     pub fn from_preset(preset: RadiusPreset) -> Self {
         match preset {
             RadiusPreset::Sharp => Self::Sharp,
@@ -449,6 +453,7 @@ impl Layout {
         self.sound_volume.unwrap_or(100).min(200)
     }
 
+    #[allow(dead_code)]
     pub fn cosmetics(&self) -> Cosmetics {
         let d = Cosmetics::default();
         Cosmetics {

@@ -178,8 +178,23 @@ pub fn render_right_panels(
         let avatar =
             avatar_url.and_then(|u| store.read(cx).images.get_or_queue(&u, &pictures));
         let st_close = store.clone();
-        let raw = msg.raw_event.clone().unwrap_or_else(|| "".into());
-        let raw_copy = raw.to_string();
+        let raw = msg.raw_event.as_deref().map(ToString::to_string).unwrap_or_else(|| {
+            serde_json::to_string_pretty(&serde_json::json!({
+                "id": msg.id,
+                "sender": msg.sender,
+                "author": msg.author,
+                "timestamp": msg.timestamp,
+                "time": msg.time,
+                "body": msg.body,
+                "edited": msg.edited,
+                "own": msg.own,
+                "has_reply": msg.reply.is_some(),
+                "reactions": msg.reactions.len(),
+                "attachments": msg.attachments.len(),
+            }))
+            .unwrap_or_default()
+        });
+        let raw_copy = raw.clone();
         let ts = msg.timestamp;
         let when = format!("{}, {}", hushroom_core::clock::day(ts), hushroom_core::clock::time(ts));
         let label = |text: &'static str| {

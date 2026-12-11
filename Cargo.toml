@@ -67,7 +67,7 @@ serde.workspace = true
 serde_json.workspace = true
 gpui = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec", optional = true }
 gpui_platform = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec", optional = true }
-kit = { path = "vendor/anthos/anthos-kit", package = "anthos-kit", features = ["ui-ai"], optional = true }
+kit = { path = "vendor/anthos/anthos-kit", package = "anthos-kit", optional = true }
 chess-core = { path = "crates/chess-core" }
 anthos-chess = { path = "crates/anthos-chess", optional = true }
 smallvec = { version = "1.6", features = ["union", "const_new"], optional = true }

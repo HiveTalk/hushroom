@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::update::{self, Outcome, Release, Version, install};
 
+#[allow(dead_code)]
 pub const WEBSITE: &str = "https://github.com/HiveTalk/hushroom";
 pub const GITHUB: &str = "https://github.com/HiveTalk/hushroom";
 

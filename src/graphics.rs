@@ -17,6 +17,7 @@ pub enum Renderer {
 }
 
 /// The renderer for this process, with the reason for a fallback from the GPU.
+#[allow(dead_code)]
 pub struct Plan {
     pub renderer: Renderer,
     pub notice: Option<String>,
@@ -26,6 +27,7 @@ pub struct Plan {
 
 /// `requested` comes from `--renderer`, `saved_gpu` from the settings, and
 /// `relaunch_reason` is set when this process replaced a failed GPU process.
+#[allow(dead_code)]
 pub fn plan(requested: Option<Renderer>, saved_gpu: bool, relaunch_reason: Option<String>) -> Plan {
     let renderer = requested.unwrap_or(if saved_gpu {
         Renderer::Gpu
@@ -41,6 +43,7 @@ pub fn plan(requested: Option<Renderer>, saved_gpu: bool, relaunch_reason: Optio
 }
 
 /// The technical reason stays in the log; the notice is for people.
+#[allow(dead_code)]
 const NOTICE: &str = "GPU rendering failed to start, so Hushroom is using software rendering.";
 
 #[cfg(test)]

@@ -336,7 +336,6 @@ dependencies = [
  "anthos-syntax",
  "anthos-text",
  "anthos-ui",
- "anthos-ui-ai",
  "gpui",
  "gpui_platform",
 ]
@@ -395,20 +394,6 @@ dependencies = [
  "anthos-text",
  "gpui",
  "refineable",
-]
-
-[[package]]
-name = "anthos-ui-ai"
-version = "0.0.1"
-dependencies = [
- "anthos-core",
- "anthos-icons",
- "anthos-primitives",
- "anthos-scroll",
- "anthos-syntax",
- "anthos-text",
- "anthos-ui",
- "gpui",
 ]
 
 [[package]]

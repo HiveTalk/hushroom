@@ -12,6 +12,7 @@ pub struct EmojiEntry {
 }
 
 /// Ordered category tabs shown in the Emoji Picker.
+#[allow(dead_code)]
 pub const CATEGORIES: [&str; 8] = [
     "Smileys & People",
     "Animals & Nature",

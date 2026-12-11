@@ -29,6 +29,7 @@ pub enum GifPicture {
 }
 
 /// A picture the picker shows, and the size it was last asked for at.
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct AskedPicture {
     pub picture: GifPicture,
@@ -38,6 +39,7 @@ pub struct AskedPicture {
 impl AskedPicture {
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug, Default)]
 pub struct GifPicker {
     pub open: bool,

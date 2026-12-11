@@ -816,20 +816,6 @@ impl Cordn {
             let formatted = crate::application::compose::has_markdown(&body)
                 || !inline_emojis.is_empty();
 
-            let raw_event = serde_json::to_string_pretty(&serde_json::json!({
-                "cursor": m.cursor,
-                "createdAt": m.at_ms,
-                "eventCreatedAt": m.created_at,
-                "direction": m.direction,
-                "sender": m.sender,
-                "id": m.event_id,
-                "kind": m.kind,
-                "tags": m.tags,
-                "content": m.content,
-            }))
-            .ok()
-            .map(Arc::from);
-
             let row_item = item_id(&m.event_id);
             if unread_hint_item.is_none()
                 && group_info.last_read_cursor > 0
@@ -873,7 +859,7 @@ impl Cordn {
                 can_react: true,
                 can_forward: true,
                 can_pin: true,
-                raw_event,
+                raw_event: None,
                 ..Default::default()
             });
             rows_missing.push((row_item, row_present_keys, row_missing_jobs));

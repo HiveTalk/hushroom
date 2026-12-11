@@ -3,7 +3,7 @@
 //! keybinds watcher, tray icon, notifications, and Anthos text `InputState` handles.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::Cell,
     collections::HashSet,
     path::PathBuf,
     rc::Rc,
@@ -128,6 +128,7 @@ pub enum SwitcherFilter {
     Coordinators,
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum RightInspectorTab {
     #[default]
@@ -376,6 +377,7 @@ pub struct HushroomStore {
     pub backend: Option<Backend>,
     pub runtime: Arc<BackgroundRuntime>,
     pub root: PathBuf,
+    #[allow(dead_code)]
     pub preview: bool,
     pub layout: Layout,
     pub images: ImageCache,
@@ -387,9 +389,11 @@ pub struct HushroomStore {
     pub emoji_list: Arc<Vec<EmojiEntry>>,
     pub devices: VoiceDeviceCatalog,
     pub exit_reason: Rc<Cell<Option<super::Exit>>>,
+    #[allow(dead_code)]
     pub restart_requested: bool,
 
     // Platform & background bridges
+    #[allow(dead_code)]
     pub notifier: Notifier,
     pub tray: Option<Tray>,
     pub _instance: Option<Instance>,
@@ -408,6 +412,7 @@ pub struct HushroomStore {
     pub meter_level: f32,
     pub meter_speaking: bool,
     pub testing_camera: bool,
+    #[allow(dead_code)]
     pub camera_frame: Option<Arc<RenderImage>>,
     pub camera_preview_feed: Option<Feed>,
     pub camera_preview_handle: Option<Camera>,
@@ -465,6 +470,7 @@ pub struct HushroomStore {
     pub security_modal_open: bool,
     pub switcher_filter: SwitcherFilter,
     pub switcher_selected_idx: usize,
+    #[allow(dead_code)]
     pub right_inspector_tab: RightInspectorTab,
     pub settings_open: bool,
     pub active_settings: SettingsSection,
@@ -522,6 +528,7 @@ pub struct HushroomStore {
     /// How the account's key is kept, as Settings says it. Read from the data
     /// folder when Settings opens or changes section, never while drawing.
     pub key_storage_line: Option<&'static str>,
+    #[allow(dead_code)]
     pub sign_in_busy: bool,
     pub author_display_name: Option<String>,
     pub author_about: Option<String>,
@@ -559,6 +566,7 @@ pub struct HushroomStore {
     pub forward_scroll: Entity<SmoothScrollState>,
     pub share_sources_scroll: Entity<SmoothScrollState>,
 
+    #[allow(dead_code)]
     pub active_timeline_len: usize,
     pub synced_room_id: Option<String>,
     pub synced_reset_version: u64,
@@ -1202,7 +1210,9 @@ impl HushroomStore {
         };
 
         store.restart_keybinds_watcher();
-        store.refresh_devices(cx);
+        // Audio & video hardware devices are enumerated lazily on demand
+        // (Voice settings, quick device popover, or active voice calls)
+        // to keep startup lean and avoid eager AV subsystem allocation.
 
         if preview {
             store.dispatch(Action::Preview, cx);
@@ -2622,6 +2632,9 @@ impl HushroomStore {
         self.last_voice_phase = phase;
 
         if phase == voice::Phase::Connected && prev_phase != voice::Phase::Connected {
+            if self.devices.microphones.is_empty() && self.devices.speakers.is_empty() && !self.devices.loading {
+                self.refresh_devices(cx);
+            }
             self.call_connected_at = Some(Instant::now());
             self.call_stage_collapsed = false;
             self.call_stage_members_expanded = false;
@@ -3298,6 +3311,7 @@ impl HushroomStore {
         cx.notify();
     }
 
+    #[allow(dead_code)]
     pub fn set_anthos_base(&mut self, choice: AnthosBaseChoice, window: &mut Window, cx: &mut Context<Self>) {
         self.layout.anthos_base = choice;
         self.apply_theme_globals(window, cx);

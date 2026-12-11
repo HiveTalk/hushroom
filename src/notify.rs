@@ -8,6 +8,7 @@ use std::{path::Path, sync::Arc};
 use hushroom_core::chat::Alert;
 
 /// Callback invoked when the user activates/clicks a desktop notification for a room.
+#[allow(dead_code)]
 pub type OpenedCallback = Arc<dyn Fn(String) + Send + Sync>;
 
 #[cfg(target_os = "macos")]

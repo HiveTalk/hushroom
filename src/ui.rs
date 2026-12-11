@@ -30,6 +30,7 @@ pub mod views;
 mod tests;
 
 /// How the desktop window ended.
+#[allow(dead_code)]
 pub enum Exit {
     Closed,
     UseSoftware(String),

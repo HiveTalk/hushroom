@@ -1387,9 +1387,6 @@ pub enum Effect {
     PreviewCamera(Option<(Option<String>, crate::picture::Feed)>),
 }
 
-/// A timeline as the app state holds it, sharing its messages.
-type TimelineArc = Arc<Vec<Arc<ChatMessage>>>;
-
 #[derive(Default)]
 pub struct Application {
     pub state: AppState,

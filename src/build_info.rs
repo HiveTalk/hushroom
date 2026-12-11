@@ -46,6 +46,7 @@ impl Channel {
 
     /// How loud the window draws the label: 0 for a release, 1 for a
     /// prerelease, 2 for a development build.
+    #[allow(dead_code)]
     pub fn tone(self) -> i32 {
         match self {
             Channel::Stable => 0,
