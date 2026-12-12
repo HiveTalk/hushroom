@@ -95,6 +95,81 @@ impl AccountRuntime {
         Ok(updated_pks)
     }
 
+    /// Fetches the account's own NIP-65 relay list (`kind: 10002`) from discovery relays,
+    /// merges any new relays into local discovery settings, and returns the updated list.
+    pub async fn fetch_nip65_relays(&self) -> Result<Vec<String>, RuntimeError> {
+        let own_pk = self.signer.pubkey_hex().to_string();
+        let relay_urls = self.store_discovery_relays()?;
+        let filter = Filter {
+            kinds: Some(vec![10002]),
+            authors: Some(vec![own_pk]),
+            limit: Some(1),
+            ..Default::default()
+        };
+        let res = crate::nostr::relay::query_relays(
+            &self.lookups,
+            &relay_urls,
+            filter,
+            std::time::Duration::from_secs(5),
+            Some(std::time::Duration::from_millis(500)),
+        )
+        .await;
+
+        if let Some(latest) = res.events.into_iter().max_by_key(|e| e.created_at) {
+            let row = profiles::parse_relay_list(
+                &latest.pubkey,
+                &latest.tags,
+                latest.created_at,
+                now_unix_millis(),
+            );
+            let mut combined = row.write;
+            for r in row.read {
+                if !combined.contains(&r) {
+                    combined.push(r);
+                }
+            }
+            if !combined.is_empty() {
+                let mut current = self.store_discovery_relays()?;
+                let mut changed = false;
+                for r in combined {
+                    if !current.contains(&r) {
+                        current.push(r);
+                        changed = true;
+                    }
+                }
+                if changed {
+                    let store = self.store.locked();
+                    store.set_discovery_relays(&current)?;
+                    let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
+                    return Ok(current);
+                }
+            }
+        }
+        Ok(relay_urls)
+    }
+
+    /// Publishes the account's current discovery relays to Nostr as a NIP-65 (`kind: 10002`) relay list.
+    pub async fn publish_nip65_relays(&self) -> Result<(), RuntimeError> {
+        let relays = self.store_discovery_relays()?;
+        if relays.is_empty() {
+            return Ok(());
+        }
+        let tags: Vec<Vec<String>> = relays
+            .iter()
+            .map(|r| vec!["r".to_string(), r.clone()])
+            .collect();
+        let ev = self
+            .signer
+            .sign_event_now(10002, tags, "")
+            .await
+            .map_err(|e| RuntimeError::Key(e.to_string()))?;
+        let _ = self
+            .relays
+            .publish(&relays, ev, std::time::Duration::from_secs(5))
+            .await;
+        Ok(())
+    }
+
     pub async fn search_people(&self, query: &str) -> Result<Vec<ProfileRecord>, RuntimeError> {
         let q = query.trim();
         if q.is_empty() {

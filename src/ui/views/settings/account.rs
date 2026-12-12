@@ -728,6 +728,11 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                 .density(CardDensity::Compact)
                 .title("Import Cordn Backup")
                 .description("Merge groups and messages from a Cordn JSON backup into this account. The backup must belong to this identity; already-present messages are skipped.")
+                .child(
+                    Alert::default_variant()
+                        .title("Multi-Device Notice")
+                        .description("Importing a backup from another device merges its past messages and groups as a one-time copy. It does not live-link the devices: active MLS groups do not synchronize automatically between devices yet."),
+                )
                 .child(labeled_field(
                     "Backup File (.json)",
                     div()

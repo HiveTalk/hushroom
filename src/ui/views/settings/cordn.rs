@@ -570,11 +570,46 @@ pub fn render_relays(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElemen
         let bl_c = blossom.clone();
         let st_add = store.clone();
 
-        Card::new()
+        let card = Card::new()
             .density(CardDensity::Compact)
             .title(title.to_owned())
-            .description(desc.to_owned())
-            .child(
+            .description(desc.to_owned());
+        let card = if kind == 0 {
+            let st_sync = store.clone();
+            let st_pub = store.clone();
+            card.header_action(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        Button::new("sync-nip65-btn", "Sync NIP-65")
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::Secondary)
+                            .icon(Lucide::Download)
+                            .on_click(move |_, _, cx| {
+                                st_sync.update(cx, |st, cx| {
+                                    st.cordn_cmd(CordnCommand::SyncNip65Relays, cx);
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("publish-nip65-btn", "Publish NIP-65")
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::Secondary)
+                            .icon(Lucide::Upload)
+                            .on_click(move |_, _, cx| {
+                                st_pub.update(cx, |st, cx| {
+                                    st.cordn_cmd(CordnCommand::PublishNip65Relays, cx);
+                                });
+                            }),
+                    ),
+            )
+        } else {
+            card
+        };
+
+        card.child(
                 div()
                     .w_full()
                     .flex()

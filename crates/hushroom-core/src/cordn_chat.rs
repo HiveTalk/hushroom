@@ -351,6 +351,10 @@ pub enum CordnCommand {
         active: String,
     },
     ResetRelaySettings,
+    /// Fetch the user's NIP-65 relay list (kind: 10002) from Nostr discovery relays and merge into local discovery settings.
+    SyncNip65Relays,
+    /// Publish the current local discovery relays to Nostr as NIP-65 (kind: 10002).
+    PublishNip65Relays,
     /// Removes the media kept on disk; it downloads again when shown.
     ClearMediaCache,
     UpdateGroupMetadata {

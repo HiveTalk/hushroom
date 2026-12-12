@@ -170,6 +170,43 @@ impl Cordn {
                 self.on_save_call_servers(servers, active, events)
             }
             CordnCommand::ResetRelaySettings => self.on_reset_relay_settings(events),
+            CordnCommand::SyncNip65Relays => {
+                let rt = self.runtime.clone();
+                let ev = events.clone();
+                self.tasks.spawn(async move {
+                    match rt.fetch_nip65_relays().await {
+                        Ok(relays) => {
+                            let _ = ev.send(Event::GroupDone(format!(
+                                "Synced {} discovery relays from Nostr",
+                                relays.len()
+                            )));
+                        }
+                        Err(e) => {
+                            let _ = ev.send(Event::Error(format!(
+                                "Couldn't sync NIP-65 relays: {e}"
+                            )));
+                        }
+                    }
+                });
+            }
+            CordnCommand::PublishNip65Relays => {
+                let rt = self.runtime.clone();
+                let ev = events.clone();
+                self.tasks.spawn(async move {
+                    match rt.publish_nip65_relays().await {
+                        Ok(()) => {
+                            let _ = ev.send(Event::GroupDone(
+                                "Published discovery relays to Nostr (NIP-65)".to_string(),
+                            ));
+                        }
+                        Err(e) => {
+                            let _ = ev.send(Event::Error(format!(
+                                "Couldn't publish NIP-65 relays: {e}"
+                            )));
+                        }
+                    }
+                });
+            }
             CordnCommand::ClearMediaCache => self.on_clear_media_cache(events),
             CordnCommand::UpdateGroupMetadata {
                 room,

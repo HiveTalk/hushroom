@@ -229,6 +229,11 @@ pub fn render_sign_in(
                     .child("Import a Cordn JSON backup containing your keypair, coordinator list, and encrypted MLS group ratchets."),
             )
             .child(
+                Alert::default_variant()
+                    .title("Multi-Device Notice")
+                    .description("Restoring a backup on a second device creates an independent copy, not a live-linked device. Active MLS groups are not synchronized across devices yet."),
+            )
+            .child(
                 div()
                     .w_full()
                     .min_w_0()
