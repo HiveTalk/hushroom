@@ -434,6 +434,7 @@ impl Render for HushroomRootView {
                             true
                         } else if s.channel_overview_room.is_some() {
                             s.channel_overview_room = None;
+                            s.channel_category_selected = None;
                             cx.notify();
                             true
                         } else if s.pins_open {

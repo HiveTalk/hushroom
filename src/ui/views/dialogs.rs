@@ -1025,6 +1025,22 @@ pub fn render_dialogs(
             (ChannelAsk::Delete(_), true) => ("Delete Category", "Delete"),
             (ChannelAsk::Delete(_), false) => ("Delete Channel", "Delete"),
         };
+        let live_cats: Vec<(String, String)> = if !is_cat {
+            s.app
+                .state
+                .cordn
+                .as_ref()
+                .map(|sc| {
+                    sc.folders
+                        .live_folders()
+                        .into_iter()
+                        .map(|f| (f.id.clone(), f.name.value.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let st_ok = store.clone();
         let st_cancel = store.clone();
         let st_open = store.clone();
@@ -1046,7 +1062,7 @@ pub fn render_dialogs(
                                 st.channel_picture_input.read(cx).content.trim().to_owned();
                             st.cordn_cmd(
                                 CordnCommand::UpdateGroupMetadata {
-                                    room,
+                                    room: room.clone(),
                                     name: (!name.is_empty()).then_some(name),
                                     description: Some(description),
                                     icon: (group_edit == Some(false)).then_some(icon),
@@ -1054,6 +1070,20 @@ pub fn render_dialogs(
                                 },
                                 cx,
                             );
+                            if let Some(gid) = room.strip_prefix("staircase:") {
+                                if let Some(snap) = st.app.state.cordn.as_ref() {
+                                    let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
+                                    let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
+                                    let cur_cat = st.app.state.rooms.iter().find(|r| r.id == room).and_then(|r| {
+                                        r.category_id.as_ref().map(|c| c.strip_prefix("staircase:folder:").unwrap_or(c).to_owned())
+                                    });
+                                    if cur_cat != st.channel_category_selected {
+                                        let next = snap.folders.move_chat(gid, st.channel_category_selected.as_deref(), stamp, by);
+                                        st.cordn_cmd(CordnCommand::SaveFolders { folders: next }, cx);
+                                    }
+                                }
+                            }
+                            st.channel_category_selected = None;
                         } else {
                             let settings = ChannelSettings {
                                 name,
@@ -1066,11 +1096,17 @@ pub fn render_dialogs(
                     });
                 })
                 .on_cancel(move |_, _, cx| {
-                    st_cancel.update(cx, |s, cx| s.dispatch(Action::CloseChannelDialog, cx));
+                    st_cancel.update(cx, |s, cx| {
+                        s.channel_category_selected = None;
+                        s.dispatch(Action::CloseChannelDialog, cx);
+                    });
                 })
                 .on_open_change(move |open, _, cx| {
                     if !open {
-                        st_open.update(cx, |s, cx| s.dispatch(Action::CloseChannelDialog, cx));
+                        st_open.update(cx, |s, cx| {
+                            s.channel_category_selected = None;
+                            s.dispatch(Action::CloseChannelDialog, cx);
+                        });
                     }
                 })
                 .child(
@@ -1113,6 +1149,14 @@ pub fn render_dialogs(
                                     .state(&ch_picture_in)
                                     .placeholder("https://…"),
                             )
+                        })
+                        .when(!is_cat && !live_cats.is_empty(), |d| {
+                            d.child(render_category_picker(
+                                &live_cats,
+                                s.channel_category_selected.as_deref(),
+                                store,
+                                &p,
+                            ))
                         }),
                 )
                 .into_any_element(),
@@ -1558,6 +1602,24 @@ pub fn render_dialogs(
                     .cloned()
             })
             .unwrap_or_default();
+        let is_cordn_group = room.id.starts_with("staircase:") && !room.id.starts_with("staircase:folder:");
+        let live_cats_ov: Vec<(String, String)> = if is_cordn_group {
+            s.app
+                .state
+                .cordn
+                .as_ref()
+                .map(|sc| {
+                    sc.folders
+                        .live_folders()
+                        .into_iter()
+                        .map(|f| (f.id.clone(), f.name.value.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let selected_cat = s.channel_category_selected.clone();
         Some((
             room.id.clone(),
             room.name.clone(),
@@ -1565,6 +1627,9 @@ pub fn render_dialogs(
             room.encrypted,
             room.members,
             topic,
+            is_cordn_group,
+            live_cats_ov,
+            selected_cat,
         ))
     });
 
@@ -2414,7 +2479,17 @@ pub fn render_dialogs(
     }
 
     // 10. Channel Overview / Info Dialog (when clicking Edit Channel on non-admin or read-only channels)
-    if let Some((ov_rid, ov_name, ov_voice, ov_encrypted, ov_members, ov_topic)) = overview_dlg_snap
+    if let Some((
+        ov_rid,
+        ov_name,
+        ov_voice,
+        ov_encrypted,
+        ov_members,
+        ov_topic,
+        is_cordn_group,
+        live_cats_ov,
+        selected_cat,
+    )) = overview_dlg_snap
     {
         let st_done = store.clone();
         let st_cancel = store.clone();
@@ -2422,6 +2497,7 @@ pub fn render_dialogs(
         let st_sec = store.clone();
         let st_leave = store.clone();
         let rid_copy = ov_rid.clone();
+        let rid_done = ov_rid.clone();
         let rid_sec = ov_rid.clone();
         let rid_leave = ov_rid.clone();
 
@@ -2436,12 +2512,27 @@ pub fn render_dialogs(
                 .confirm_label("Done")
                 .on_confirm(move |_, _, cx| {
                     st_done.update(cx, |s, cx| {
+                        if let Some(gid) = rid_done.strip_prefix("staircase:") {
+                            if let Some(snap) = s.app.state.cordn.as_ref() {
+                                let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
+                                let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
+                                let cur_cat = s.app.state.rooms.iter().find(|r| r.id == rid_done).and_then(|r| {
+                                    r.category_id.as_ref().map(|c| c.strip_prefix("staircase:folder:").unwrap_or(c).to_owned())
+                                });
+                                if cur_cat != s.channel_category_selected {
+                                    let next = snap.folders.move_chat(gid, s.channel_category_selected.as_deref(), stamp, by);
+                                    s.cordn_cmd(CordnCommand::SaveFolders { folders: next }, cx);
+                                }
+                            }
+                        }
+                        s.channel_category_selected = None;
                         s.channel_overview_room = None;
                         cx.notify();
                     });
                 })
                 .on_cancel(move |_, _, cx| {
                     st_cancel.update(cx, |s, cx| {
+                        s.channel_category_selected = None;
                         s.channel_overview_room = None;
                         cx.notify();
                     });
@@ -2449,6 +2540,7 @@ pub fn render_dialogs(
                 .on_open_change(move |open, _, cx| {
                     if !open {
                         st_open.update(cx, |s, cx| {
+                            s.channel_category_selected = None;
                             s.channel_overview_room = None;
                             cx.notify();
                         });
@@ -2491,6 +2583,14 @@ pub fn render_dialogs(
                                 .child(dialog_kv_row("Members", format!("{ov_members}"), &p))
                                 .child(dialog_kv_row("Room ID", short_id(&ov_rid), &p)),
                         )
+                        .when(is_cordn_group && !live_cats_ov.is_empty(), |d| {
+                            d.child(render_category_picker(
+                                &live_cats_ov,
+                                selected_cat.as_deref(),
+                                store,
+                                &p,
+                            ))
+                        })
                         .child(
                             div()
                                 .w_full()
@@ -2513,6 +2613,7 @@ pub fn render_dialogs(
                                         .icon(Lucide::Shield)
                                         .on_click(move |_, _, cx| {
                                             st_sec.update(cx, |st, cx| {
+                                                st.channel_category_selected = None;
                                                 st.channel_overview_room = None;
                                                 if st.app.state.selected.as_deref()
                                                     != Some(rid_sec.as_str())
@@ -2534,6 +2635,7 @@ pub fn render_dialogs(
                                         .icon(Lucide::LogOut)
                                         .on_click(move |_, _, cx| {
                                             st_leave.update(cx, |st, cx| {
+                                                st.channel_category_selected = None;
                                                 st.channel_overview_room = None;
                                                 st.dispatch(
                                                     Action::AskLeaveGroup(rid_leave.clone()),
@@ -2549,6 +2651,113 @@ pub fn render_dialogs(
     }
 
     div().children(nodes).into_any_element()
+}
+
+fn render_category_picker(
+    cats: &[(String, String)],
+    selected_cat: Option<&str>,
+    store: &Entity<HushroomStore>,
+    p: &HushroomPalette,
+) -> gpui::AnyElement {
+    let is_none_selected = selected_cat.is_none();
+    let st_none = store.clone();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.muted)
+                .child("Category / Folder"),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    Pressable::new("cat-opt-none")
+                        .px_2p5()
+                        .py_1p5()
+                        .rounded_md()
+                        .bg(if is_none_selected { p.accent_soft } else { p.sunken })
+                        .border_1()
+                        .border_color(if is_none_selected { p.accent } else { p.line })
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .on_click(move |_, _, cx| {
+                            st_none.update(cx, |st, cx| {
+                                st.channel_category_selected = None;
+                                cx.notify();
+                            });
+                        })
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(if is_none_selected {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(if is_none_selected { p.accent } else { p.text })
+                                .child("None (Uncategorized)"),
+                        )
+                        .when(is_none_selected, |d| {
+                            d.child(Icon::new(Lucide::Check).size(px(14.0)).color(p.accent))
+                        }),
+                )
+                .children(cats.iter().map(|(fid, fname)| {
+                    let is_selected = selected_cat == Some(fid.as_str());
+                    let st_cat = store.clone();
+                    let fid_str = fid.clone();
+                    Pressable::new(format!("cat-opt-{fid}"))
+                        .px_2p5()
+                        .py_1p5()
+                        .rounded_md()
+                        .bg(if is_selected { p.accent_soft } else { p.sunken })
+                        .border_1()
+                        .border_color(if is_selected { p.accent } else { p.line })
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .on_click(move |_, _, cx| {
+                            let fid_val = fid_str.clone();
+                            st_cat.update(cx, |st, cx| {
+                                st.channel_category_selected = Some(fid_val);
+                                cx.notify();
+                            });
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(Icon::new(Lucide::Folder).size(px(14.0)).color(
+                                    if is_selected { p.accent } else { p.muted },
+                                ))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(if is_selected {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
+                                        .text_color(if is_selected { p.accent } else { p.text })
+                                        .child(fname.clone()),
+                                ),
+                        )
+                        .when(is_selected, |d| {
+                            d.child(Icon::new(Lucide::Check).size(px(14.0)).color(p.accent))
+                        })
+                })),
+        )
+        .into_any_element()
 }
 
 /// Advanced coordinator picker shared by the New Group and New DM tabs of the

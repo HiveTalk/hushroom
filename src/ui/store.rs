@@ -443,6 +443,7 @@ pub struct HushroomStore {
     pub popout_target_tile: Option<String>,
     pub invite_dialog_room: Option<String>,
     pub channel_overview_room: Option<String>,
+    pub channel_category_selected: Option<String>,
     pub synced_channel_dialog_room: Option<String>,
     last_voice_phase: voice::Phase,
 
@@ -1040,6 +1041,7 @@ impl HushroomStore {
             popout_target_tile: None,
             invite_dialog_room: None,
             channel_overview_room: None,
+            channel_category_selected: None,
             synced_channel_dialog_room: None,
             last_voice_phase: voice::Phase::Disconnected,
 
@@ -1999,9 +2001,17 @@ impl HushroomStore {
                     .update(cx, |s, cx| s.set_content(icon, cx));
                 self.channel_picture_input
                     .update(cx, |s, cx| s.set_content(picture, cx));
+                if let hushroom_core::application::ChannelAsk::Edit(ref room) = ch.ask {
+                    self.channel_category_selected = self.app.state.rooms.iter().find(|r| r.id == *room).and_then(|r| {
+                        r.category_id.as_ref().map(|c| c.strip_prefix("staircase:folder:").unwrap_or(c).to_owned())
+                    });
+                }
             }
         } else {
             self.synced_channel_dialog_room = None;
+            if self.channel_overview_room.is_none() {
+                self.channel_category_selected = None;
+            }
         }
 
         // Sync incoming NIP-64 / Chess moves from the open room's timeline
@@ -2501,6 +2511,9 @@ impl HushroomStore {
 
     pub fn open_edit_or_overview_for_room(&mut self, room_id: &str, cx: &mut Context<Self>) {
         self.synced_channel_dialog_room = None;
+        self.channel_category_selected = self.app.state.rooms.iter().find(|r| r.id == room_id).and_then(|r| {
+            r.category_id.as_ref().map(|c| c.strip_prefix("staircase:folder:").unwrap_or(c).to_owned())
+        });
         self.dispatch(
             Action::AskChannel(hushroom_core::application::ChannelAsk::Edit(
                 room_id.to_owned(),
