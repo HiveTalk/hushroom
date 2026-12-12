@@ -40,6 +40,13 @@ pub(super) fn kind_name(kind: u32) -> String {
         1063 => "File",
         1111 => "Comment",
         1311 => "Live chat message",
+        1617 | 1618 => "Git Pull Request",
+        1619 => "Git PR Update",
+        1621 => "Git Issue",
+        1630 => "Git Open Status",
+        1631 => "Git Resolved Status",
+        1632 => "Git Closed Status",
+        1633 => "Git Draft Status",
         1984 => "Report",
         9735 => "Zap",
         9802 => "Highlight",
@@ -48,6 +55,7 @@ pub(super) fn kind_name(kind: u32) -> String {
         30024 => "Draft article",
         30311 => "Live event",
         30402 | 30403 => "Listing",
+        30617 => "Git Repository",
         30818 => "Wiki page",
         31922 | 31923 => "Calendar event",
         31989 | 31990 => "App",
@@ -61,7 +69,23 @@ pub(super) fn kind_name(kind: u32) -> String {
 fn says_prose(kind: u32) -> bool {
     matches!(
         kind,
-        1 | 11 | 20 | 21 | 22 | 42 | 1063 | 1111 | 1311 | 9802 | 31922 | 31923 | 34235 | 34236
+        1 | 11
+            | 20
+            | 21
+            | 22
+            | 42
+            | 1063
+            | 1111
+            | 1311
+            | 1617
+            | 1618
+            | 1619
+            | 1621
+            | 9802
+            | 31922
+            | 31923
+            | 34235
+            | 34236
     ) || is_long(kind)
 }
 

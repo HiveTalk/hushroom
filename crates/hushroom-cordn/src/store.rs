@@ -2073,6 +2073,18 @@ impl CordnStore {
         self.set_kv("folders_doc", doc.encode().as_bytes())
     }
 
+    pub fn load_petnames(&self) -> Result<HashMap<String, String>, StoreError> {
+        match self.get_kv("local_petnames")? {
+            Some(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+            None => Ok(HashMap::new()),
+        }
+    }
+
+    pub fn save_petnames(&self, petnames: &HashMap<String, String>) -> Result<(), StoreError> {
+        let bytes = serde_json::to_vec(petnames).unwrap_or_default();
+        self.set_kv("local_petnames", &bytes)
+    }
+
     pub fn load_md_config(&self) -> Result<StoredMdConfig, StoreError> {
         match self.get_kv("md.config")? {
             Some(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),

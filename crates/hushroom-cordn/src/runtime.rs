@@ -638,6 +638,26 @@ impl AccountRuntime {
         Ok(store.pending_join_requests()?)
     }
 
+    pub fn store_petnames(&self) -> Result<HashMap<String, String>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.load_petnames()?)
+    }
+
+    pub fn set_petname(&self, pubkey: &str, petname: Option<&str>) -> Result<(), RuntimeError> {
+        let store = self.store.locked();
+        let mut petnames = store.load_petnames()?;
+        match petname.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(name) => {
+                petnames.insert(pubkey.to_string(), name.to_string());
+            }
+            None => {
+                petnames.remove(pubkey);
+            }
+        }
+        store.save_petnames(&petnames)?;
+        Ok(())
+    }
+
     async fn group_lock(&self, gid: &str) -> Arc<AsyncMutex<()>> {
         let mut locks = self.group_locks.lock().await;
         locks

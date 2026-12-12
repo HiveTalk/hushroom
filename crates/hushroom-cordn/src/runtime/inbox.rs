@@ -144,14 +144,14 @@ impl AccountRuntime {
                             };
                             store.upsert_join_request(&rec)?;
                             new_joins += 1;
-                            if let Some(fid) = folders.folder_of(&rec.gid)
-                                && folders.auto_admit_of(fid)
-                            {
-                                let greeting = folders
-                                    .greet_of(fid)
-                                    .then(|| folders.greet_text_of(fid).trim())
-                                    .filter(|s| !s.is_empty())
-                                    .map(ToString::to_string);
+                            if folders.auto_admit_of(&rec.gid) {
+                                let greeting = folders.folder_of(&rec.gid).and_then(|fid| {
+                                    folders
+                                        .greet_of(fid)
+                                        .then(|| folders.greet_text_of(fid).trim())
+                                        .filter(|s| !s.is_empty())
+                                        .map(ToString::to_string)
+                                });
                                 to_auto_admit.push((rec, greeting));
                             }
                         }

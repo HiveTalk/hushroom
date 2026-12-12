@@ -11,13 +11,6 @@ use std::{
     sync::Arc,
 };
 
-use tokio::{
-    sync::{
-        broadcast::{self, error::RecvError},
-        mpsc::{UnboundedReceiver, UnboundedSender},
-    },
-    task::JoinSet,
-};
 use hushroom_cordn::{
     calls::{CallAnnouncement, CallStatus},
     chat::{
@@ -32,8 +25,7 @@ use hushroom_cordn::{
         imeta::{EmojiMedia, Imeta, MediaReference},
         nip30::{BuiltInPack, EmojiPack, Nip30, PackEmoji, UserGif, sanitize_shortcode},
     },
-    instance,
-    links,
+    instance, links,
     mls::codecs::CordnGroup,
     nostr::{
         bech32::encode_npub,
@@ -47,6 +39,13 @@ use hushroom_cordn::{
         WelcomeRecord,
     },
 };
+use tokio::{
+    sync::{
+        broadcast::{self, error::RecvError},
+        mpsc::{UnboundedReceiver, UnboundedSender},
+    },
+    task::JoinSet,
+};
 
 use crate::{
     chat::{
@@ -58,7 +57,7 @@ use crate::{
         sort_members,
     },
     mention::{Mentioned, Target as MentionTarget},
-    network::{Network, CORDN_PREFIX},
+    network::{CORDN_PREFIX, Network},
 };
 
 /// How an attachment's bytes are had.
@@ -91,8 +90,8 @@ mod commands;
 mod expressions;
 use expressions::{ExpressionSource, expression_file};
 use timeline::TimelineWindow;
-mod reference_cards;
 mod key_package_answers;
+mod reference_cards;
 mod reminders;
 mod rooms;
 mod search;
@@ -124,7 +123,8 @@ pub const CORDN_REPOSITORY_URL: &str = "https://github.com/Cordn-msg/cordn";
 
 /// Queries Nostr discovery/profile relays for the Hushroom author's (`HUSHROOM_AUTHOR_NPUB`)
 /// `kind 0` metadata and downloads their avatar picture if available.
-pub async fn fetch_hushroom_author_profile() -> Option<(String, Option<String>, Option<Arc<Picture>>)> {
+pub async fn fetch_hushroom_author_profile()
+-> Option<(String, Option<String>, Option<Arc<Picture>>)> {
     let (author_pk, _) = parse_user_target(HUSHROOM_AUTHOR_NPUB)?;
     let pool = hushroom_cordn::nostr::relay::RelayPool::new(None);
     let relays = vec![
@@ -133,7 +133,8 @@ pub async fn fetch_hushroom_author_profile() -> Option<(String, Option<String>, 
         "wss://nos.lol".to_owned(),
         "wss://relay.primal.net".to_owned(),
     ];
-    let (rows, _) = profiles::fetch_profiles(&pool, std::slice::from_ref(&author_pk), &relays, true).await;
+    let (rows, _) =
+        profiles::fetch_profiles(&pool, std::slice::from_ref(&author_pk), &relays, true).await;
     let row = rows.into_iter().next()?;
     let details = row.details();
     let display_name = details
@@ -242,6 +243,10 @@ pub enum CordnCommand {
     DeclineJoinRequest {
         gid: String,
         requester_pk: String,
+    },
+    SetAutoApprove {
+        room: String,
+        enabled: bool,
     },
     PollInbox,
     DismissAnsweredJoinRequests,
@@ -383,6 +388,10 @@ pub enum CordnCommand {
         room: String,
         muted: bool,
     },
+    MuteChannelUntil {
+        room: String,
+        until_seconds: i64,
+    },
     SaveFolders {
         folders: FolderDoc,
     },
@@ -398,6 +407,10 @@ pub enum CordnCommand {
         reveal: bool,
     },
     SyncFoldersNow,
+    SetPetname {
+        pubkey: String,
+        petname: Option<String>,
+    },
     SaveProfile {
         display_name: String,
         name: String,
@@ -675,7 +688,9 @@ pub fn server_id(coord_pubkey_hex: &str) -> String {
 }
 
 pub fn parse_server(server: &str) -> Option<&str> {
-    server.strip_prefix(SERVER_PREFIX).filter(|rest| !rest.is_empty())
+    server
+        .strip_prefix(SERVER_PREFIX)
+        .filter(|rest| !rest.is_empty())
 }
 
 pub fn folder_room_id(folder_id: &str) -> String {
@@ -683,7 +698,8 @@ pub fn folder_room_id(folder_id: &str) -> String {
 }
 
 pub fn parse_folder(room: &str) -> Option<&str> {
-    room.strip_prefix(FOLDER_PREFIX).filter(|rest| !rest.is_empty())
+    room.strip_prefix(FOLDER_PREFIX)
+        .filter(|rest| !rest.is_empty())
 }
 
 pub fn parse_user_target(input: &str) -> Option<(String, Vec<String>)> {
@@ -716,7 +732,8 @@ pub fn item_id(event_id: &str) -> String {
 }
 
 pub fn parse_item(item: &str) -> Option<&str> {
-    item.strip_prefix(ITEM_PREFIX).filter(|rest| !rest.is_empty())
+    item.strip_prefix(ITEM_PREFIX)
+        .filter(|rest| !rest.is_empty())
 }
 
 /// The folder under the data folder that holds the account: its key, its
@@ -851,7 +868,11 @@ pub(crate) async fn open(
         }
         Start::Cordn(CordnStart::CreateIdentity { display_name }) => {
             let trimmed = display_name.trim();
-            AccountRuntime::create_identity(dir, (!trimmed.is_empty()).then_some(trimmed), transport)
+            AccountRuntime::create_identity(
+                dir,
+                (!trimmed.is_empty()).then_some(trimmed),
+                transport,
+            )
         }
         Start::Cordn(CordnStart::RestoreBackup {
             backup_json,
@@ -957,13 +978,8 @@ const PREVIEW_BATCH_DELAY: std::time::Duration = std::time::Duration::from_milli
 
 #[derive(Clone)]
 pub(super) enum PreviewJob {
-    Encrypted {
-        mref: MediaReference,
-        key: Vec<u8>,
-    },
-    Linked {
-        media: MediaReference,
-    },
+    Encrypted { mref: MediaReference, key: Vec<u8> },
+    Linked { media: MediaReference },
 }
 
 #[derive(Default)]
@@ -1021,9 +1037,7 @@ impl PreviewCache {
             .collect();
         oldest.sort_unstable_by_key(|(t, _)| *t);
         for (_, k) in oldest {
-            if self.entries.len() <= 1
-                || (self.entries.len() <= keep && self.bytes <= keep_bytes)
-            {
+            if self.entries.len() <= 1 || (self.entries.len() <= keep && self.bytes <= keep_bytes) {
                 break;
             }
             if let Some(entry) = self.entries.remove(&k) {
@@ -1429,10 +1443,8 @@ impl Cordn {
                     }
                     self.publish_lists(events);
                     self.publish_snapshot(events);
-                    let chess_msgs: Vec<_> = messages
-                        .iter()
-                        .filter(|m| m.kind == KIND_CHESS)
-                        .collect();
+                    let chess_msgs: Vec<_> =
+                        messages.iter().filter(|m| m.kind == KIND_CHESS).collect();
                     if !chess_msgs.is_empty() {
                         let profiles = self.profile_map();
                         let own_pk = self.runtime.pubkey_hex();
@@ -1844,10 +1856,10 @@ impl Cordn {
                             decode_preview(&bytes)
                         }
                     })
-                        .await
-                        .ok()
-                        .flatten()
-                        .map(Arc::new),
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(Arc::new),
                     Err(_) => None,
                 };
                 let _ = done_tx.send(Done::PreviewReady {
@@ -1976,7 +1988,20 @@ impl Cordn {
     }
 
     fn profile_map(&self) -> HashMap<String, ProfileRecord> {
-        self.runtime.store_profiles().unwrap_or_default()
+        let mut profiles = self.runtime.store_profiles().unwrap_or_default();
+        if let Ok(petnames) = self.runtime.store_petnames() {
+            for (pk, petname) in petnames {
+                if !petname.is_empty() {
+                    let entry = profiles.entry(pk.clone()).or_insert_with(|| ProfileRecord {
+                        pubkey: pk,
+                        details: Default::default(),
+                        updated_at: 0,
+                    });
+                    entry.details.display_name = Some(petname);
+                }
+            }
+        }
+        profiles
     }
 
     fn default_blossom_base(&self) -> Option<String> {
@@ -2081,12 +2106,20 @@ pub(crate) fn render_nostr_mentions(
                 .next_back()
                 .is_some_and(|c| c.is_ascii_alphanumeric());
         if boundary_ok
-            && rem.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("nostr:"))
+            && rem
+                .get(..6)
+                .is_some_and(|p| p.eq_ignore_ascii_case("nostr:"))
         {
             let after = &rem[6..];
-            let hrp_len = if after.get(..9).is_some_and(|p| p.eq_ignore_ascii_case("nprofile1")) {
+            let hrp_len = if after
+                .get(..9)
+                .is_some_and(|p| p.eq_ignore_ascii_case("nprofile1"))
+            {
                 Some(9)
-            } else if after.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("npub1")) {
+            } else if after
+                .get(..5)
+                .is_some_and(|p| p.eq_ignore_ascii_case("npub1"))
+            {
                 Some(5)
             } else {
                 None
@@ -2132,7 +2165,12 @@ pub(crate) fn render_nostr_mentions(
 fn group_member_pubkeys(g: &GroupRecord) -> Vec<String> {
     let mut pks = CordnGroup::restore_snapshot(&g.state_bytes)
         .ok()
-        .map(|cg| cg.members().into_iter().map(|(_, pk)| pk).collect::<Vec<_>>())
+        .map(|cg| {
+            cg.members()
+                .into_iter()
+                .map(|(_, pk)| pk)
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
     if let Some(other) = g.other_member.as_ref()
         && !pks.iter().any(|pk| pk.eq_ignore_ascii_case(other))
@@ -2171,10 +2209,7 @@ fn coordinator_summary(c: &CoordinatorRecord) -> CordnCoordinator {
     }
 }
 
-fn welcome_summary(
-    w: &WelcomeRecord,
-    profiles: &HashMap<String, ProfileRecord>,
-) -> CordnWelcome {
+fn welcome_summary(w: &WelcomeRecord, profiles: &HashMap<String, ProfileRecord>) -> CordnWelcome {
     let inviter_pk = w.sender_pk.clone().unwrap_or_default();
     let name = w.group_name.clone().filter(|s| !s.trim().is_empty());
     CordnWelcome {
@@ -2279,8 +2314,7 @@ fn attachment_failure_message(filename: &str, bytes: u64, detail: &str) -> Strin
     let size = crate::chat::file_size(bytes);
     if detail.contains("will not take a file this big") {
         let hint = "Settings can point Hushroom at a server that takes bigger files.";
-        if let Some(limit) = hushroom_cordn::blossom::BlossomClient::advertised_size_limit(detail)
-        {
+        if let Some(limit) = hushroom_cordn::blossom::BlossomClient::advertised_size_limit(detail) {
             return format!(
                 "{filename} is {size}, over the {} the media servers here take. {hint}",
                 crate::chat::file_size(limit)
@@ -2373,13 +2407,20 @@ mod attachment_failure_tests {
         assert!(message.contains("clip.mp4"), "{message}");
         assert!(message.contains("51.5 MB"), "{message}");
         assert!(message.contains("8 MB"), "{message}");
-        assert!(!message.contains("Check Blossom/relay connection"), "{message}");
+        assert!(
+            !message.contains("Check Blossom/relay connection"),
+            "{message}"
+        );
     }
 
     #[test]
     fn network_failures_keep_the_connection_hint() {
-        let message = super::attachment_failure_message("clip.mp4", 54_000_000, "Could not reach server");
-        assert!(message.contains("Check Blossom/relay connection"), "{message}");
+        let message =
+            super::attachment_failure_message("clip.mp4", 54_000_000, "Could not reach server");
+        assert!(
+            message.contains("Check Blossom/relay connection"),
+            "{message}"
+        );
     }
 }
 
@@ -2411,7 +2452,11 @@ mod tests {
             with("", "https://pics.example/a.png").picture_url(),
             Some("https://pics.example/a.png")
         );
-        for other in ["data:image/png;base64,AAAA", "file:///a.png", "pics.example/a.png"] {
+        for other in [
+            "data:image/png;base64,AAAA",
+            "file:///a.png",
+            "pics.example/a.png",
+        ] {
             assert_eq!(with("", other).picture_url(), None, "{other}");
         }
     }
@@ -2445,7 +2490,12 @@ mod tests {
         assert_eq!(parsed.pgn, pgn);
         assert_eq!(parsed.alt.as_deref(), Some("Chess · 1... e5 (*)"));
         assert_eq!(parsed.game_id.as_deref(), Some("chess-room-1"));
-        assert!(parsed.wire_json.as_deref().is_some_and(|w| w.contains("e7e5")));
+        assert!(
+            parsed
+                .wire_json
+                .as_deref()
+                .is_some_and(|w| w.contains("e7e5"))
+        );
     }
 
     #[test]
@@ -2474,9 +2524,18 @@ mod tests {
 
         // A named group of two keeps its name; one without is how Hushroom
         // starts a direct message.
-        assert_eq!(welcome(Some("g1"), Some("Pair"), Some(2)).group_name, "Pair");
-        assert_eq!(welcome(Some("g1"), None, Some(2)).group_name, "Direct Message");
-        assert_eq!(welcome(Some("g1"), Some("  "), Some(4)).group_name, "Unnamed Group");
+        assert_eq!(
+            welcome(Some("g1"), Some("Pair"), Some(2)).group_name,
+            "Pair"
+        );
+        assert_eq!(
+            welcome(Some("g1"), None, Some(2)).group_name,
+            "Direct Message"
+        );
+        assert_eq!(
+            welcome(Some("g1"), Some("  "), Some(4)).group_name,
+            "Unnamed Group"
+        );
 
         // One that could not be read says only that it is an invitation.
         let unread = welcome(None, None, None);
@@ -2498,7 +2557,11 @@ mod tests {
         };
         for i in 0..32 {
             cache.insert(format!("k{i}"), big());
-            assert!(cache.bytes <= KEPT_PREVIEW_BYTES, "{} bytes kept", cache.bytes);
+            assert!(
+                cache.bytes <= KEPT_PREVIEW_BYTES,
+                "{} bytes kept",
+                cache.bytes
+            );
         }
         assert!(cache.entries.len() < 32);
         assert!(cache.peek("k31").is_some(), "newest entry stays");
@@ -2518,7 +2581,10 @@ mod tests {
         }
         assert!(cache.entries.len() <= KEPT_PREVIEWS);
         assert!(cache.peek("k0").is_some(), "recently touched entry stays");
-        assert!(cache.peek("k1").is_none(), "oldest untouched entry is evicted");
+        assert!(
+            cache.peek("k1").is_none(),
+            "oldest untouched entry is evicted"
+        );
         assert!(
             cache.peek(&format!("k{KEPT_PREVIEWS}")).is_some(),
             "newest entry stays"

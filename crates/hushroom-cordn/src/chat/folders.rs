@@ -123,11 +123,20 @@ impl FolderDoc {
     }
 
     pub fn auto_admit_of(&self, id: &str) -> bool {
-        self.folders
-            .iter()
-            .find(|f| f.id == id && !f.deleted.value)
-            .map(|f| f.auto_admit.value)
-            .unwrap_or(false)
+        if let Some(f) = self.folders.iter().find(|f| f.id == id && !f.deleted.value) {
+            return f.auto_admit.value;
+        }
+        // Also check if id refers directly to a chat gid with auto_admit flag in its extra map
+        if let Some(c) = self.chats.iter().find(|c| c.gid == id)
+            && let Some(Value::Bool(b)) = c.extra.get("admit")
+        {
+            return *b;
+        }
+        // Or if the chat belongs to a folder with auto_admit enabled
+        if let Some(fid) = self.folder_of(id) {
+            return self.auto_admit_of(fid);
+        }
+        false
     }
 
     pub fn greet_of(&self, id: &str) -> bool {
@@ -320,6 +329,31 @@ impl FolderDoc {
                     stamp: s.clone(),
                 };
             }
+        }
+        next
+    }
+
+    pub fn set_auto_admit_chat(&self, gid: &str, admit: bool) -> Self {
+        let mut next = self.clone();
+        if let Some(existing) = next.chats.iter_mut().find(|c| c.gid == gid) {
+            existing
+                .extra
+                .insert("admit".to_string(), Value::Bool(admit));
+        } else {
+            let mut extra = BTreeMap::new();
+            extra.insert("admit".to_string(), Value::Bool(admit));
+            next.chats.push(ChatEntry {
+                gid: gid.to_string(),
+                folder_id: Lww {
+                    value: None,
+                    stamp: Stamp::zero(),
+                },
+                mute_until: Lww {
+                    value: MUTE_NONE,
+                    stamp: Stamp::zero(),
+                },
+                extra,
+            });
         }
         next
     }

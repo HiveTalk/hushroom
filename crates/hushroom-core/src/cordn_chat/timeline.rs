@@ -34,9 +34,7 @@ impl TimelineWindow {
     }
 }
 
-fn linked_reference(
-    shown: &hushroom_cordn::nostr::references::LinkedMedia,
-) -> MediaReference {
+fn linked_reference(shown: &hushroom_cordn::nostr::references::LinkedMedia) -> MediaReference {
     MediaReference {
         url: shown.url.clone(),
         mime: shown.mime.clone(),
@@ -124,7 +122,9 @@ impl Cordn {
                     .store_latest_messages(gid, limit)
                     .unwrap_or_default();
                 self.open_window = match msgs.first() {
-                    Some(first) if msgs.len() >= limit => TimelineWindow::From(first.event_id.clone()),
+                    Some(first) if msgs.len() >= limit => {
+                        TimelineWindow::From(first.event_id.clone())
+                    }
                     _ => TimelineWindow::All,
                 };
                 msgs
@@ -363,8 +363,8 @@ impl Cordn {
                 }
                 let own = m.sender.eq_ignore_ascii_case(&own_pk);
                 let timestamp = m.created_at.max(0) as u64;
-                let event =
-                    card.map(|card| Arc::new(super::calendar::event_view(card, &own_pk, &profiles)));
+                let event = card
+                    .map(|card| Arc::new(super::calendar::event_view(card, &own_pk, &profiles)));
                 timeline.push(ChatMessage {
                     id: item_id(&m.event_id),
                     item: item_id(&m.event_id),
@@ -483,7 +483,10 @@ impl Cordn {
                 .flatten()
                 .filter(|entry| !entry.authors.is_empty())
                 .map(|entry| {
-                    let mine = entry.authors.iter().any(|s| s.eq_ignore_ascii_case(&own_pk));
+                    let mine = entry
+                        .authors
+                        .iter()
+                        .any(|s| s.eq_ignore_ascii_case(&own_pk));
                     let mut authors = Vec::with_capacity(entry.authors.len());
                     if mine {
                         authors.push("You".to_owned());
@@ -537,16 +540,36 @@ impl Cordn {
             let has_custom_react = annotations
                 .reactions
                 .get(&m.event_id)
-                .is_some_and(|entries| entries.iter().any(|e| e.custom.is_some() && e.key.is_none()));
-            let imetas: Vec<MediaReference> = m.tags.iter().filter_map(|t| Imeta::parse(t)).collect();
+                .is_some_and(|entries| {
+                    entries
+                        .iter()
+                        .any(|e| e.custom.is_some() && e.key.is_none())
+                });
+            let imetas: Vec<MediaReference> =
+                m.tags.iter().filter_map(|t| Imeta::parse(t)).collect();
             let needs_mk = !imetas.is_empty() || !emoji_media.is_empty() || has_custom_react;
             let mk = if needs_mk {
                 m.media_key.clone().or_else(&mut fallback_media_key)
             } else {
                 None
             };
+            let mut voice_message = None;
             let mut attachments = Vec::with_capacity(imetas.len());
             for im in imetas {
+                if voice_message.is_none() && im.is_voice_note() {
+                    let duration_ms = im.duration_ms.unwrap_or(0);
+                    let waveform_bytes: Vec<u8> = if let Some(ref wf) = im.waveform {
+                        wf.iter()
+                            .map(|val| (val.clamp(0.0, 1.0) * 255.0) as u8)
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    voice_message = Some(crate::chat::VoiceMessage {
+                        duration_ms,
+                        waveform: Arc::from(waveform_bytes),
+                    });
+                }
                 let is_img = im.is_image();
                 let name = if !im.filename.is_empty() {
                     im.filename.clone()
@@ -566,7 +589,9 @@ impl Cordn {
                 } else {
                     im.url.clone()
                 };
-                let looked = is_img.then(|| self.previews.peek(&cache_key).cloned()).flatten();
+                let looked = is_img
+                    .then(|| self.previews.peek(&cache_key).cloned())
+                    .flatten();
                 let preview = if is_img {
                     match &looked {
                         Some(pic) => {
@@ -580,7 +605,8 @@ impl Cordn {
                                     && !full_ref.url.starts_with("https://")
                                     && let Some(base) = default_blossom.as_deref()
                                 {
-                                    full_ref.url = format!("{base}/{}", full_ref.plaintext_hash_hex);
+                                    full_ref.url =
+                                        format!("{base}/{}", full_ref.plaintext_hash_hex);
                                 }
                                 row_missing_jobs.push((
                                     cache_key.clone(),
@@ -614,13 +640,14 @@ impl Cordn {
             }
 
             let mut inline_emojis: Vec<(String, Arc<Picture>)> = Vec::new();
-            let put_inline_emoji = |list: &mut Vec<(String, Arc<Picture>)>, key: String, pic: Arc<Picture>| {
-                if let Some(entry) = list.iter_mut().find(|(k, _)| k == &key) {
-                    entry.1 = pic;
-                } else {
-                    list.push((key, pic));
-                }
-            };
+            let put_inline_emoji =
+                |list: &mut Vec<(String, Arc<Picture>)>, key: String, pic: Arc<Picture>| {
+                    if let Some(entry) = list.iter_mut().find(|(k, _)| k == &key) {
+                        entry.1 = pic;
+                    } else {
+                        list.push((key, pic));
+                    }
+                };
             // 1. Encrypted `emoji-media` tags on this message (custom emojis, stickers, shrunk inline GIFs).
             for (sc_name, em) in emoji_media {
                 let hash_or_url = if !em.media.plaintext_hash_hex.is_empty() {
@@ -634,8 +661,7 @@ impl Cordn {
                 } else if let Some(Some(pic)) = self.previews.peek(&cache_key).cloned() {
                     row_present_keys.push(cache_key);
                     put_inline_emoji(&mut inline_emojis, sc_name.clone(), pic.clone());
-                    self.custom_emoji_pictures
-                        .insert(sc_name.clone(), pic);
+                    self.custom_emoji_pictures.insert(sc_name.clone(), pic);
                 } else if self.previews.peek(&cache_key).is_none()
                     && let Some(ref key) = mk
                 {
@@ -711,8 +737,7 @@ impl Cordn {
                         } else if let Some(Some(pic)) = self.previews.peek(&cache_key).cloned() {
                             row_present_keys.push(cache_key);
                             put_inline_emoji(&mut inline_emojis, em.name.clone(), pic.clone());
-                            self.custom_emoji_pictures
-                                .insert(em.name.clone(), pic);
+                            self.custom_emoji_pictures.insert(em.name.clone(), pic);
                         } else if self.previews.peek(&cache_key).is_none()
                             && let Some(ref key) = entry.key.as_ref().or(mk.as_ref())
                         {
@@ -793,9 +818,7 @@ impl Cordn {
                     {
                         continue;
                     }
-                    if let Some(found) =
-                        self.runtime.referenced_or_fetch(&gid, &reference.target)
-                    {
+                    if let Some(found) = self.runtime.referenced_or_fetch(&gid, &reference.target) {
                         // Its pictures and videos are the message's
                         // attachments after its own files, placed in the card.
                         for shown in reference_cards::media(&found) {
@@ -833,8 +856,8 @@ impl Cordn {
             } else {
                 self.linked_media.insert(m.event_id.clone(), linked);
             }
-            let formatted = crate::application::compose::has_markdown(&body)
-                || !inline_emojis.is_empty();
+            let formatted =
+                crate::application::compose::has_markdown(&body) || !inline_emojis.is_empty();
 
             let row_item = item_id(&m.event_id);
             if unread_hint_item.is_none()
@@ -871,6 +894,7 @@ impl Cordn {
                 pinned,
                 poll,
                 chess,
+                voice: voice_message,
                 mentions_me,
                 replies_to_me,
                 can_reply: true,
@@ -954,12 +978,20 @@ impl Cordn {
         Some((gid, im, mk.map(MediaKey::Sealed)))
     }
 
-    pub(super) fn list_reactors(&self, room: &str, item: &str, key: &str) -> Vec<crate::chat::Reactor> {
+    pub(super) fn list_reactors(
+        &self,
+        room: &str,
+        item: &str,
+        key: &str,
+    ) -> Vec<crate::chat::Reactor> {
         let (Some(gid), Some(eid)) = (parse_room(room), parse_item(item)) else {
             return vec![];
         };
         // Only what came after a message reacts to it.
-        let stored = self.runtime.store_messages_from(gid, eid).unwrap_or_default();
+        let stored = self
+            .runtime
+            .store_messages_from(gid, eid)
+            .unwrap_or_default();
         let msg_refs: Vec<MsgRef<'_>> = stored.iter().map(MsgRef).collect();
         let annotations = AnnotationIndex::build(&msg_refs);
         let profiles = self.profile_map();
@@ -991,12 +1023,20 @@ impl Cordn {
             .collect()
     }
 
-    pub(super) fn list_poll_voters(&self, room: &str, item: &str, answer_idx: u64) -> Vec<crate::chat::Reactor> {
+    pub(super) fn list_poll_voters(
+        &self,
+        room: &str,
+        item: &str,
+        answer_idx: u64,
+    ) -> Vec<crate::chat::Reactor> {
         let (Some(gid), Some(eid)) = (parse_room(room), parse_item(item)) else {
             return vec![];
         };
         // Only what came after a poll votes in it.
-        let stored = self.runtime.store_messages_from(gid, eid).unwrap_or_default();
+        let stored = self
+            .runtime
+            .store_messages_from(gid, eid)
+            .unwrap_or_default();
         let msg_refs: Vec<MsgRef<'_>> = stored.iter().map(MsgRef).collect();
         let own_pk = self.runtime.pubkey_hex();
         let now_secs = (crate::clock::now_ms() / 1000) as i64;

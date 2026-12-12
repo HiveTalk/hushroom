@@ -17,20 +17,36 @@ impl Cordn {
                 description,
                 coordinator,
                 voice,
-            } => self.on_create_group(name, description, coordinator, voice, events).await,
+            } => {
+                self.on_create_group(name, description, coordinator, voice, events)
+                    .await
+            }
             CordnCommand::StartDm {
                 target,
                 coordinator,
             } => self.on_start_dm(target, coordinator, events).await,
-            CordnCommand::InviteMembers { room, targets } => self.on_invite_members(room, targets, events).await,
-            CordnCommand::ShareInviteLink { room, web_link } => self.on_share_invite_link(room, web_link),
+            CordnCommand::InviteMembers { room, targets } => {
+                self.on_invite_members(room, targets, events).await
+            }
+            CordnCommand::ShareInviteLink { room, web_link } => {
+                self.on_share_invite_link(room, web_link)
+            }
             CordnCommand::JoinByLink { link } => self.on_join_by_link(link).await,
             CordnCommand::AcceptWelcome { kp_ref } => self.on_accept_welcome(kp_ref, events).await,
             CordnCommand::DeclineWelcome { kp_ref } => self.on_decline_welcome(kp_ref, events),
-            CordnCommand::ApproveJoinRequest { gid, requester_pk } => self.on_approve_join_request(gid, requester_pk).await,
-            CordnCommand::DeclineJoinRequest { gid, requester_pk } => self.on_decline_join_request(gid, requester_pk, events),
+            CordnCommand::ApproveJoinRequest { gid, requester_pk } => {
+                self.on_approve_join_request(gid, requester_pk).await
+            }
+            CordnCommand::DeclineJoinRequest { gid, requester_pk } => {
+                self.on_decline_join_request(gid, requester_pk, events)
+            }
+            CordnCommand::SetAutoApprove { room, enabled } => {
+                self.on_set_auto_approve(room, enabled, events)
+            }
             CordnCommand::PollInbox => self.on_poll_inbox().await,
-            CordnCommand::DismissAnsweredJoinRequests => self.on_dismiss_answered_join_requests(events),
+            CordnCommand::DismissAnsweredJoinRequests => {
+                self.on_dismiss_answered_join_requests(events)
+            }
             CordnCommand::Pins { room } => self.on_pins(room),
             CordnCommand::Search { query, limit } => self.on_search(query, limit),
             CordnCommand::AddCoordinator {
@@ -38,20 +54,35 @@ impl Cordn {
                 label,
                 relays,
                 is_default,
-            } => self.on_add_coordinator(pubkey, label, relays, is_default).await,
-            CordnCommand::RemoveCoordinator { pubkey } => self.on_remove_coordinator(pubkey, events).await,
-            CordnCommand::SetDefaultCoordinator { pubkey } => self.on_set_default_coordinator(pubkey).await,
+            } => {
+                self.on_add_coordinator(pubkey, label, relays, is_default)
+                    .await
+            }
+            CordnCommand::RemoveCoordinator { pubkey } => {
+                self.on_remove_coordinator(pubkey, events).await
+            }
+            CordnCommand::SetDefaultCoordinator { pubkey } => {
+                self.on_set_default_coordinator(pubkey).await
+            }
             CordnCommand::UpdateCoordinatorRelays {
                 pubkey,
                 relays,
                 pinned,
-            } => self.on_update_coordinator_relays(pubkey, relays, pinned).await,
-            CordnCommand::RediscoverCoordinatorRelays { pubkey } => self.on_rediscover_coordinator_relays(pubkey).await,
+            } => {
+                self.on_update_coordinator_relays(pubkey, relays, pinned)
+                    .await
+            }
+            CordnCommand::RediscoverCoordinatorRelays { pubkey } => {
+                self.on_rediscover_coordinator_relays(pubkey).await
+            }
             CordnCommand::ReconnectRelay { url } => {
                 let rt = self.runtime.clone();
-                self.tasks.spawn(async move { rt.reconnect_relay(&url).await });
+                self.tasks
+                    .spawn(async move { rt.reconnect_relay(&url).await });
             }
-            CordnCommand::ReconcileCoordinator { pubkey } => self.on_reconcile_coordinator(pubkey).await,
+            CordnCommand::ReconcileCoordinator { pubkey } => {
+                self.on_reconcile_coordinator(pubkey).await
+            }
             CordnCommand::PostEvent { room, draft } => self.on_post_event(room, draft),
             CordnCommand::ReviseEvent {
                 room,
@@ -63,7 +94,9 @@ impl Cordn {
                 coordinate,
                 answer,
             } => self.on_answer_event(room, coordinate, answer),
-            CordnCommand::CancelEvent { room, coordinate } => self.on_cancel_event(room, coordinate),
+            CordnCommand::CancelEvent { room, coordinate } => {
+                self.on_cancel_event(room, coordinate)
+            }
             CordnCommand::RefreshKeyPackages => self.key_package_task(None, |_| async { Ok(()) }),
             CordnCommand::MakeKeyPackage { coordinator } => {
                 let pk = coordinator.clone();
@@ -74,7 +107,10 @@ impl Cordn {
                         .map_err(|e| format!("Couldn't make a key package: {e}"))
                 });
             }
-            CordnCommand::RemoveKeyPackage { coordinator, kp_ref } => {
+            CordnCommand::RemoveKeyPackage {
+                coordinator,
+                kp_ref,
+            } => {
                 let pk = coordinator.clone();
                 self.key_package_task(Some(coordinator), move |rt| async move {
                     rt.remove_key_package(&pk, &kp_ref)
@@ -97,10 +133,15 @@ impl Cordn {
                     rt.take_over_last_resort(&pk)
                         .await
                         .map(|_| ())
-                        .map_err(|e| format!("Couldn't publish a key package from this device: {e}"))
+                        .map_err(|e| {
+                            format!("Couldn't publish a key package from this device: {e}")
+                        })
                 });
             }
-            CordnCommand::LeaveKeyPackageElsewhere { coordinator, kp_ref } => {
+            CordnCommand::LeaveKeyPackageElsewhere {
+                coordinator,
+                kp_ref,
+            } => {
                 let pk = coordinator.clone();
                 self.key_package_task(Some(coordinator), move |rt| async move {
                     rt.leave_key_package_elsewhere(&pk, &kp_ref)
@@ -119,8 +160,15 @@ impl Cordn {
                 discovery_relays,
                 search_relays,
                 blossom_servers,
-            } => self.on_save_relay_settings(discovery_relays, search_relays, blossom_servers, events),
-            CordnCommand::SaveCallServers { servers, active } => self.on_save_call_servers(servers, active, events),
+            } => self.on_save_relay_settings(
+                discovery_relays,
+                search_relays,
+                blossom_servers,
+                events,
+            ),
+            CordnCommand::SaveCallServers { servers, active } => {
+                self.on_save_call_servers(servers, active, events)
+            }
             CordnCommand::ResetRelaySettings => self.on_reset_relay_settings(events),
             CordnCommand::ClearMediaCache => self.on_clear_media_cache(events),
             CordnCommand::UpdateGroupMetadata {
@@ -138,7 +186,9 @@ impl Cordn {
                 };
                 self.on_update_group_metadata(room, edit, events).await
             }
-            CordnCommand::RemoveMember { room, member } => self.on_remove_member(room, member, events).await,
+            CordnCommand::RemoveMember { room, member } => {
+                self.on_remove_member(room, member, events).await
+            }
             CordnCommand::SetMemberAdmin {
                 room,
                 member,
@@ -148,11 +198,17 @@ impl Cordn {
             CordnCommand::ClearSyncNotices { room } => self.on_clear_sync_notices(room, events),
             CordnCommand::LeaveGroup { room } => self.on_leave_group(room, events).await,
             CordnCommand::MuteChannel { room, muted } => self.on_mute_channel(room, muted, events),
+            CordnCommand::MuteChannelUntil {
+                room,
+                until_seconds,
+            } => self.on_mute_channel_until(room, until_seconds, events),
             CordnCommand::SaveFolders { folders } => {
                 self.persist_folders(folders, events);
             }
             CordnCommand::EnableMultiDevice => self.on_enable_multi_device().await,
-            CordnCommand::PairMultiDevice { connection_string } => self.on_pair_multi_device(connection_string).await,
+            CordnCommand::PairMultiDevice { connection_string } => {
+                self.on_pair_multi_device(connection_string).await
+            }
             CordnCommand::DisableMultiDevice => self.on_disable_multi_device(events),
             CordnCommand::RevealPairingUri { reveal } => self.on_reveal_pairing_uri(reveal, events),
             CordnCommand::SyncFoldersNow => {
@@ -162,10 +218,17 @@ impl Cordn {
                     // the one reported.
                     let folders = rt.sync_folders().await;
                     let read = rt.sync_read_marks().await;
-                    let result = folders.and(read).map(drop).map_err(|error| error.to_string());
+                    let result = folders
+                        .and(read)
+                        .map(drop)
+                        .map_err(|error| error.to_string());
                     let _ = events.send(Event::DevicesSynced { result });
                     let _ = done_tx.send(Done::RefreshSnapshot);
                 });
+            }
+            CordnCommand::SetPetname { pubkey, petname } => {
+                let _ = self.runtime.set_petname(&pubkey, petname.as_deref());
+                self.publish_snapshot(events);
             }
             CordnCommand::SaveProfile {
                 display_name,
@@ -173,7 +236,10 @@ impl Cordn {
                 about,
                 picture,
                 nip05,
-            } => self.on_save_profile(display_name, name, about, picture, nip05, events).await,
+            } => {
+                self.on_save_profile(display_name, name, about, picture, nip05, events)
+                    .await
+            }
             CordnCommand::RevealSecretKey { reveal } => {
                 let key = if reveal { self.runtime.nsec() } else { None };
                 let _ = events.send(Event::SecretKey(key));
@@ -191,7 +257,9 @@ impl Cordn {
                 self.fetch_pictures(urls);
             }
             CordnCommand::LookUpPerson { pubkey } => self.on_look_up_person(pubkey, events),
-            CordnCommand::AddCustomEmoji { shortcode, url } => self.on_add_custom_emoji(shortcode, url, events),
+            CordnCommand::AddCustomEmoji { shortcode, url } => {
+                self.on_add_custom_emoji(shortcode, url, events)
+            }
             CordnCommand::AddUserGif {
                 shortcode,
                 title,
@@ -202,14 +270,20 @@ impl Cordn {
                 shortcode,
                 url,
                 shrink_inline,
-            } => self.on_send_inline_gif(room, shortcode, url, shrink_inline, events).await,
+            } => {
+                self.on_send_inline_gif(room, shortcode, url, shrink_inline, events)
+                    .await
+            }
             CordnCommand::SendChessNip64 {
                 room,
                 pgn,
                 alt,
                 game_id,
                 wire_json,
-            } => self.on_send_chess_nip64(room, pgn, alt, game_id, wire_json, events).await,
+            } => {
+                self.on_send_chess_nip64(room, pgn, alt, game_id, wire_json, events)
+                    .await
+            }
         }
     }
 }
@@ -255,13 +329,7 @@ impl Cordn {
             let lbl_opt = (!lbl.is_empty()).then_some(lbl.as_str());
             let pinned = !relays.is_empty();
             match rt
-                .add_coordinator_with_discovery(
-                    &pubkey,
-                    lbl_opt,
-                    relays,
-                    pinned,
-                    is_default,
-                )
+                .add_coordinator_with_discovery(&pubkey, lbl_opt, relays, pinned, is_default)
                 .await
             {
                 Ok(rec) => {
@@ -542,9 +610,7 @@ impl Cordn {
             return;
         };
         if let Err(e) = self.runtime.decline_join_request(&req) {
-            let _ = events.send(Event::Error(format!(
-                "Couldn't decline join request: {e}"
-            )));
+            let _ = events.send(Event::Error(format!("Couldn't decline join request: {e}")));
         } else {
             self.publish_snapshot(events);
         }
@@ -561,6 +627,28 @@ impl Cordn {
             }
             let _ = rt.catch_up_all_groups().await;
         });
+    }
+
+    fn on_set_auto_approve(
+        &mut self,
+        room: String,
+        enabled: bool,
+        events: &UnboundedSender<Event>,
+    ) {
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        match self.runtime.store_folders() {
+            Ok(folders) => {
+                let updated = folders.set_auto_admit_chat(&gid, enabled);
+                self.persist_folders(updated, events);
+            }
+            Err(e) => {
+                let _ = events.send(Event::Error(format!(
+                    "Couldn't update auto-approve setting: {e}"
+                )));
+            }
+        }
     }
 
     fn on_dismiss_answered_join_requests(&mut self, events: &UnboundedSender<Event>) {
@@ -613,11 +701,10 @@ impl Cordn {
         blossom_servers: Vec<String>,
         events: &UnboundedSender<Event>,
     ) {
-        if let Err(e) = self.runtime.set_relay_settings(
-            &discovery_relays,
-            &search_relays,
-            &blossom_servers,
-        ) {
+        if let Err(e) =
+            self.runtime
+                .set_relay_settings(&discovery_relays, &search_relays, &blossom_servers)
+        {
             let _ = events.send(Event::Error(format!(
                 "Couldn't save relay & media settings: {e}"
             )));
@@ -736,7 +823,9 @@ impl Cordn {
         let ev = events.clone();
         self.tasks.spawn(async move {
             let said = match rt.catch_up_group(&gid).await {
-                Ok(0) => Event::GroupDone("Nothing new: this device has read the group to its end".into()),
+                Ok(0) => Event::GroupDone(
+                    "Nothing new: this device has read the group to its end".into(),
+                ),
                 Ok(1) => Event::GroupDone("Read 1 new message".into()),
                 Ok(n) => Event::GroupDone(format!("Read {n} new messages")),
                 Err(e) => Event::Error(format!("Couldn't read the group's messages: {e}")),
@@ -781,6 +870,11 @@ impl Cordn {
     }
 
     fn on_mute_channel(&mut self, room: String, muted: bool, events: &UnboundedSender<Event>) {
+        let until = if muted { MUTE_FOREVER } else { MUTE_NONE };
+        self.on_mute_channel_until(room, until, events);
+    }
+
+    fn on_mute_channel_until(&mut self, room: String, until: i64, events: &UnboundedSender<Event>) {
         let Some(gid) = parse_room(&room).map(str::to_owned) else {
             return;
         };
@@ -789,13 +883,10 @@ impl Cordn {
                 let stamp = (crate::clock::now_ms() / 1000) as i64;
                 let pubkey = self.runtime.pubkey_hex();
                 let by = pubkey.get(..8).unwrap_or(&pubkey);
-                let until = if muted { MUTE_FOREVER } else { MUTE_NONE };
                 self.persist_folders(folders.mute_chat(&gid, until, stamp, by), events);
             }
             Err(e) => {
-                let _ = events.send(Event::Error(format!(
-                    "Couldn't load folder settings: {e}"
-                )));
+                let _ = events.send(Event::Error(format!("Couldn't load folder settings: {e}")));
             }
         }
     }
@@ -902,11 +993,7 @@ impl Cordn {
         let pass = passphrase.filter(|p| !p.trim().is_empty());
         let res = self
             .runtime
-            .export_backup_json(
-                pass.as_deref(),
-                include_messages,
-                env!("CARGO_PKG_VERSION"),
-            )
+            .export_backup_json(pass.as_deref(), include_messages, env!("CARGO_PKG_VERSION"))
             .map(SecretString::new)
             .map_err(|e| format!("Couldn't export backup: {e}"));
         let _ = self.done_tx.send(Done::BackupExported {
@@ -1032,14 +1119,9 @@ impl Cordn {
                         if url.starts_with("http://") || url.starts_with("https://") {
                             extra.push(Nip30::build_tag(&sc, &url));
                         }
-                        rt.send_text_with_extra_tags(
-                            &gid,
-                            &format!(":{sc}:"),
-                            None,
-                            extra,
-                        )
-                        .await
-                        .map(|_| ())
+                        rt.send_text_with_extra_tags(&gid, &format!(":{sc}:"), None, extra)
+                            .await
+                            .map(|_| ())
                     }
                     Err(e) => Err(e),
                 }
