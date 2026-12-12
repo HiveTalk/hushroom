@@ -695,9 +695,10 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                         .icon(Lucide::Download)
                         .variant(ButtonVariant::Secondary)
                         .on_click(move |_, _, cx| {
+                            let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
                             save_file_async(
                                 "Export Cordn Backup",
-                                "cordn-backup.json".to_owned(),
+                                format!("hushroom-cordn-backup-{ts}.json"),
                                 &st_export,
                                 cx,
                                 |path, st, cx| {

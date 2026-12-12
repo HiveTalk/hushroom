@@ -93,6 +93,7 @@ impl Cordn {
             .map(|r| join_request_summary(&r, &group_names, &profiles))
             .collect();
 
+        let folders = self.runtime.store_folders().unwrap_or_default();
         let mut room_details: HashMap<String, CordnRoomDetails> = groups
             .iter()
             .map(|g| {
@@ -120,6 +121,7 @@ impl Cordn {
                     sync_notices: 0,
                     icon: g.metadata.as_ref().and_then(|m| m.icon.clone()),
                     picture: g.metadata.as_ref().and_then(|m| m.image_url.clone()),
+                    auto_approve: folders.auto_admit_of(&g.gid),
                 };
                 (room_id(&g.gid), details)
             })

@@ -468,6 +468,7 @@ pub struct HushroomStore {
     pub theme_popover_open: bool,
     pub invite_qr_open: bool,
     pub security_modal_open: bool,
+    pub mute_dialog_room: Option<String>,
     pub switcher_filter: SwitcherFilter,
     pub switcher_selected_idx: usize,
     #[allow(dead_code)]
@@ -638,6 +639,7 @@ pub struct HushroomStore {
     pub custom_theme_name_input: Entity<InputState>,
     pub custom_emoji_shortcode_input: Entity<InputState>,
     pub custom_emoji_url_input: Entity<InputState>,
+    pub petname_input: Entity<InputState>,
 
     // Background task handles
     _backend_task: Option<Task<()>>,
@@ -934,6 +936,7 @@ impl HushroomStore {
         let custom_theme_name_input = single_input("Custom theme name", cx);
         let custom_emoji_shortcode_input = single_input("Shortcode (e.g. pepejam)", cx);
         let custom_emoji_url_input = single_input("Image or GIF URL (https://...)", cx);
+        let petname_input = single_input("Private nickname...", cx);
 
 
         let rail_scroll = observed_scroll(false, cx);
@@ -1059,6 +1062,7 @@ impl HushroomStore {
             theme_popover_open: false,
             invite_qr_open: false,
             security_modal_open: false,
+            mute_dialog_room: None,
             switcher_filter: SwitcherFilter::All,
             switcher_selected_idx: 0,
             right_inspector_tab: RightInspectorTab::Members,
@@ -1197,6 +1201,7 @@ impl HushroomStore {
             custom_theme_name_input,
             custom_emoji_shortcode_input,
             custom_emoji_url_input,
+            petname_input,
 
             _backend_task: None,
             _wake_task: wake_task,

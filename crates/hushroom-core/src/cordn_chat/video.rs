@@ -68,6 +68,103 @@ impl Cordn {
         let _ = events.send(Event::Video(Some(playback.video.clone())));
         self.video = Some(playback);
     }
+
+    /// Plays a voice message from an attachment.
+    pub(super) fn play_voice_message(
+        &mut self,
+        room: String,
+        item: String,
+        speakers: Option<String>,
+        tuning: crate::chat::VoiceTuning,
+        events: &UnboundedSender<Event>,
+    ) {
+        if let Some(playback) = &mut self.voice_audio
+            && let Some(vp) = &mut self.voice_playback
+            && vp.item == item
+        {
+            playback.command(VideoCommand::Play);
+            playback.command(VideoCommand::Volume(if tuning.muted { 0.0 } else { tuning.volume }));
+            vp.playing = true;
+            let _ = events.send(Event::VoiceMessage(self.voice_playback.clone()));
+            return;
+        }
+
+        self.voice_audio = None;
+        let vp = VoicePlayback {
+            room: room.clone(),
+            item: item.clone(),
+            loading: true,
+            playing: true,
+            position_ms: 0,
+            error: None,
+        };
+        self.voice_playback = Some(vp.clone());
+        let _ = events.send(Event::VoiceMessage(Some(vp.clone())));
+
+        let found = self.attachment_ref(&room, &item, 0);
+        let Some((_, mref, Some(media_key))) = found else {
+            if let Some(vp) = &mut self.voice_playback {
+                vp.loading = false;
+                vp.playing = false;
+                vp.error = Some("This voice message is no longer available.".into());
+                let _ = events.send(Event::VoiceMessage(self.voice_playback.clone()));
+            }
+            return;
+        };
+
+        let frames = match crate::frames::Frames::create(2, 2) {
+            Ok(frames) => Arc::new(frames),
+            Err(error) => {
+                tracing::warn!(error = format!("{error:#}"), "could not map voice frames");
+                if let Some(vp) = &mut self.voice_playback {
+                    vp.loading = false;
+                    vp.playing = false;
+                    vp.error = Some("Hushroom couldn't play this audio.".into());
+                    let _ = events.send(Event::VoiceMessage(self.voice_playback.clone()));
+                }
+                return;
+            }
+        };
+
+        let video = Video {
+            room: room.clone(),
+            item: item.clone(),
+            index: 0,
+            frames: Some(frames.clone()),
+            duration_ms: None,
+            size: None,
+            loading: true,
+            playing: true,
+            ended: false,
+            sound: true,
+            muted: tuning.muted,
+            volume: tuning.volume,
+            error: None,
+        };
+
+        let playback = CordnVideo::start(
+            video,
+            frames,
+            2,
+            2,
+            self.runtime.clone(),
+            mref,
+            media_key,
+            speakers,
+        );
+        self.voice_audio = Some(playback);
+    }
+
+    /// Pauses any playing voice message.
+    pub(super) fn pause_voice_message(&mut self, events: &UnboundedSender<Event>) {
+        if let Some(playback) = &mut self.voice_audio {
+            playback.command(VideoCommand::Pause);
+        }
+        if let Some(vp) = &mut self.voice_playback {
+            vp.playing = false;
+            let _ = events.send(Event::VoiceMessage(self.voice_playback.clone()));
+        }
+    }
 }
 
 /// What a playing video tells the actor: the player's reports, and the end
@@ -126,13 +223,30 @@ impl CordnVideo {
                 if worker_stop.load(std::sync::atomic::Ordering::Relaxed) {
                     return;
                 }
-                let suffix = if mref.filename.to_ascii_lowercase().ends_with(".mov") {
+                let lower_name = mref.filename.to_ascii_lowercase();
+                let lower_mime = mref.mime.to_ascii_lowercase();
+                let suffix = if lower_name.ends_with(".mov") {
                     ".mov"
+                } else if lower_name.ends_with(".ogg") || lower_mime.contains("ogg") {
+                    ".ogg"
+                } else if lower_name.ends_with(".opus") || lower_mime.contains("opus") {
+                    ".opus"
+                } else if lower_name.ends_with(".mp3")
+                    || lower_mime.contains("mpeg")
+                    || lower_mime.contains("mp3")
+                {
+                    ".mp3"
+                } else if lower_name.ends_with(".wav") || lower_mime.contains("wav") {
+                    ".wav"
+                } else if lower_name.ends_with(".m4a") || lower_name.ends_with(".aac") {
+                    ".m4a"
+                } else if lower_name.ends_with(".webm") || lower_mime.contains("webm") {
+                    ".webm"
                 } else {
                     ".mp4"
                 };
                 let mut file = match tempfile::Builder::new()
-                    .prefix("hushroom-video-")
+                    .prefix("hushroom-media-")
                     .suffix(suffix)
                     .tempfile()
                 {

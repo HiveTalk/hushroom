@@ -25,7 +25,7 @@ use crate::ui::{
     views::{
         calendar, call_stage, group_details,
         common::{
-            SegmentedTab, copy_with_toast, icon_btn, render_avatar, segmented_tabs, short_id,
+            SegmentedTab, copy_with_toast, icon_btn, render_avatar, save_file_async, segmented_tabs, short_id,
         },
     },
 };
@@ -588,7 +588,8 @@ pub fn render_right_panels(
                                                 });
                                             }),
                                     )
-                                }),
+                                })
+
                         ),
                     ),
             )
@@ -914,9 +915,137 @@ pub fn render_right_panels(
                                                                 st.open_security_modal(cx);
                                                             });
                                                         }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .w_full()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child({
+                                                            let store_exp = store.clone();
+                                                            let rid_exp = dm_room.id.clone();
+                                                            let dm_name = title.clone();
+                                                            Button::new("dm-prof-exp-md", "Export Chat (.md)")
+                                                                .size(ButtonSize::Xs)
+                                                                .variant(ButtonVariant::Secondary)
+                                                                .icon(Lucide::Download)
+                                                                .full_width(true)
+                                                                .on_click(move |_, _, cx| {
+                                                                    let safe_name: String = dm_name
+                                                                        .chars()
+                                                                        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                                                                        .collect();
+                                                                    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
+                                                                    let rid = rid_exp.clone();
+                                                                    save_file_async(
+                                                                        "Export Chat to Markdown",
+                                                                        format!("hushroom-{safe_name}-{ts}.md"),
+                                                                        &store_exp,
+                                                                        cx,
+                                                                        move |path, s, cx| {
+                                                                            s.cordn_cmd(
+                                                                                CordnCommand::ExportChannelHistory {
+                                                                                    room: rid,
+                                                                                    path,
+                                                                                    as_markdown: true,
+                                                                                },
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    );
+                                                                })
+                                                        })
+                                                        .child({
+                                                            let store_exp = store.clone();
+                                                            let rid_exp = dm_room.id.clone();
+                                                            let dm_name = title.clone();
+                                                            Button::new("dm-prof-exp-txt", "Export Chat (.txt)")
+                                                                .size(ButtonSize::Xs)
+                                                                .variant(ButtonVariant::Secondary)
+                                                                .icon(Lucide::Download)
+                                                                .full_width(true)
+                                                                .on_click(move |_, _, cx| {
+                                                                    let safe_name: String = dm_name
+                                                                        .chars()
+                                                                        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                                                                        .collect();
+                                                                    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
+                                                                    let rid = rid_exp.clone();
+                                                                    save_file_async(
+                                                                        "Export Chat to Text",
+                                                                        format!("hushroom-{safe_name}-{ts}.txt"),
+                                                                        &store_exp,
+                                                                        cx,
+                                                                        move |path, s, cx| {
+                                                                            s.cordn_cmd(
+                                                                                CordnCommand::ExportChannelHistory {
+                                                                                    room: rid,
+                                                                                    path,
+                                                                                    as_markdown: false,
+                                                                                },
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    );
+                                                                })
+                                                        }),
                                                 ),
                                         ),
                                 )
+                                .when(!is_self_dm && !target_id.is_empty(), |d| {
+                                    let target_pk = target_id.clone();
+                                    let st_pet = store.clone();
+                                    let pet_in = store.read(cx).petname_input.clone();
+                                    d.child(
+                                        div()
+                                            .w_full()
+                                            .p_2p5()
+                                            .rounded_lg()
+                                            .bg(p.sunken)
+                                            .border_1()
+                                            .border_color(p.line)
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(p.muted)
+                                                    .child("Contact Nickname"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        kit::text::Input::new("dm-petname-in")
+                                                            .state(&pet_in)
+                                                            .placeholder("Set private nickname..."),
+                                                    )
+                                                    .child(
+                                                        Button::new("dm-set-petname-btn", "Save")
+                                                            .size(ButtonSize::Xs)
+                                                            .variant(ButtonVariant::Secondary)
+                                                            .on_click(move |_, _, cx| {
+                                                                let val = pet_in.read(cx).content.trim().to_owned();
+                                                                st_pet.update(cx, |st, cx| {
+                                                                    st.cordn_cmd(
+                                                                        CordnCommand::SetPetname {
+                                                                            pubkey: target_pk.clone(),
+                                                                            petname: (!val.is_empty()).then_some(val),
+                                                                        },
+                                                                        cx,
+                                                                    );
+                                                                });
+                                                            }),
+                                                    ),
+                                            ),
+                                    )
+                                })
                                 .when(!is_self_dm, |d| {
                                     d.child(
                                         div()

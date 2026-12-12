@@ -39,6 +39,8 @@ pub fn render_dialogs(
     cx: &mut App,
 ) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
+    let duration_state = window.use_keyed_state("mute-duration-sel", cx, |_, _| 3600i64);
+    let prof_qr_open_state = window.use_keyed_state("prof-qr-open", cx, |_, _| false);
     let s = store.read(cx);
 
     let mut nodes: Vec<gpui::AnyElement> = Vec::new();
@@ -1117,6 +1119,99 @@ pub fn render_dialogs(
         );
     }
 
+    // Mute Duration Dialog
+    if let Some(ref mute_rid) = s.mute_dialog_room {
+        let rid = mute_rid.clone();
+        let room_name = s.app.state.rooms.iter().find(|r| r.id == rid).map(|r| r.name.clone()).unwrap_or_else(|| "Channel".to_owned());
+        let dlg_title = format!("Mute {room_name}");
+        let cur_dur = *duration_state.read(cx);
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        let st_open = store.clone();
+        let rid_confirm = rid.clone();
+
+        let durations = [
+            (900i64, "For 15 Minutes"),
+            (3600i64, "For 1 Hour"),
+            (28800i64, "For 8 Hours"),
+            (86400i64, "For 24 Hours (1 Day)"),
+            (604800i64, "For 7 Days"),
+            (i64::MAX, "Until I turn it back on"),
+        ];
+
+        nodes.push(
+            Dialog::new("mute-channel-dialog", dlg_title)
+                .open(true)
+                .confirm_label("Mute")
+                .description("Choose how long to mute notification badges and sounds for this conversation:")
+                .on_confirm(move |_, _, cx| {
+                    let dur = cur_dur;
+                    let rid = rid_confirm.clone();
+                    let until = if dur == i64::MAX {
+                        i64::MAX
+                    } else {
+                        (hushroom_core::clock::now_ms() / 1000) as i64 + dur
+                    };
+                    st_ok.update(cx, |st, cx| {
+                        st.cordn_cmd(
+                            CordnCommand::MuteChannelUntil {
+                                room: rid,
+                                until_seconds: until,
+                            },
+                            cx,
+                        );
+                        st.mute_dialog_room = None;
+                    });
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |st, _| {
+                        st.mute_dialog_room = None;
+                    });
+                })
+                .on_open_change(move |open, _, cx| {
+                    if !open {
+                        st_open.update(cx, |st, _| {
+                            st.mute_dialog_room = None;
+                        });
+                    }
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .children(durations.into_iter().map(|(secs, label)| {
+                            let is_selected = cur_dur == secs;
+                            let dur_st = duration_state.clone();
+                            Pressable::new(format!("mute-opt-{secs}"))
+                                .p_2()
+                                .rounded_md()
+                                .bg(if is_selected { p.accent_soft } else { p.sunken })
+                                .border_1()
+                                .border_color(if is_selected { p.accent } else { p.line })
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .on_click(move |_, _, cx| {
+                                    dur_st.update(cx, |v, _| *v = secs);
+                                })
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(if is_selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                                        .text_color(if is_selected { p.accent } else { p.text })
+                                        .child(label),
+                                )
+                                .when(is_selected, |d| {
+                                    d.child(Icon::new(Lucide::Check).size(px(14.0)).color(p.accent))
+                                })
+                        }))
+                )
+                .into_any_element(),
+        );
+    }
+
     // 4. Create Poll Dialog
     if let Some(ref draft) = s.app.state.poll_draft {
         let q_in = s.poll_question_input.clone();
@@ -1498,7 +1593,6 @@ pub fn render_dialogs(
         let uid = prof.id.clone();
         let uid_call = prof.id.clone();
         let uid_copy = prof.id.clone();
-        let prof_qr_open_state = window.use_keyed_state("prof-qr-open", cx, |_, _| false);
         let prof_qr_open = *prof_qr_open_state.read(cx);
         let qr_toggle = prof_qr_open_state.clone();
         let dm_rid_call = prof_dm_room;
@@ -1652,6 +1746,59 @@ pub fn render_dialogs(
                                             &p,
                                         ))
                                         .child(profile_card::about(&prof.bio, &p))
+                                        .when(!prof_is_self, |d| {
+                                            let target_pk = prof.id.clone();
+                                            let st_petname = store.clone();
+                                            let petname_in = s.petname_input.clone();
+                                            d.child(
+                                                div()
+                                                    .w_full()
+                                                    .p_2p5()
+                                                    .rounded_lg()
+                                                    .bg(p.sunken)
+                                                    .border_1()
+                                                    .border_color(p.line)
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(p.muted)
+                                                            .child("Contact Nickname (Private Petname)"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .w_full()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .child(
+                                                                Input::new("prof-petname-in")
+                                                                    .state(&petname_in)
+                                                                    .placeholder("Set private nickname..."),
+                                                            )
+                                                            .child(
+                                                                Button::new("prof-set-petname-btn", "Save")
+                                                                    .size(ButtonSize::Xs)
+                                                                    .variant(ButtonVariant::Secondary)
+                                                                    .on_click(move |_, _, cx| {
+                                                                        let val = petname_in.read(cx).content.trim().to_owned();
+                                                                        st_petname.update(cx, |s, cx| {
+                                                                            s.cordn_cmd(
+                                                                                CordnCommand::SetPetname {
+                                                                                    pubkey: target_pk.clone(),
+                                                                                    petname: (!val.is_empty()).then_some(val),
+                                                                                },
+                                                                                cx,
+                                                                            );
+                                                                        });
+                                                                    }),
+                                                            ),
+                                                    ),
+                                            )
+                                        })
                                         .when(!prof_is_self, |d| {
                                             d.child(
                                                 div()

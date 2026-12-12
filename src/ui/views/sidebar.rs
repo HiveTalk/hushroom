@@ -27,7 +27,7 @@ use crate::ui::{
         call_stage,
         common::{
             invite_copy_label,
-            attach_tooltip, copy_with_toast, icon_btn, render_avatar, short_id, unread_pill,
+            attach_tooltip, copy_with_toast, icon_btn, render_avatar, save_file_async, short_id, unread_pill,
         },
     },
 };
@@ -2338,17 +2338,84 @@ fn render_dm_row(
             .icon(if muted { Lucide::Bell } else { Lucide::BellOff })
             .on_click(move |_, cx| {
                 store_mute.update(cx, |st, cx| {
-                    st.cordn_cmd(
-                        CordnCommand::MuteChannel {
-                            room: rid_mute.clone(),
-                            muted: !muted,
-                        },
-                        cx,
-                    );
+                    if muted {
+                        st.cordn_cmd(
+                            CordnCommand::MuteChannel {
+                                room: rid_mute.clone(),
+                                muted: false,
+                            },
+                            cx,
+                        );
+                    } else {
+                        st.mute_dialog_room = Some(rid_mute.clone());
+                    }
                 });
             }),
         );
     }
+    ctx = ctx
+        .item({
+            let store_exp = store.clone();
+            let rid_exp = rid.clone();
+            let dm_name = room.name.clone();
+            DropdownMenuItem::new("Export Chat (.md)...")
+                .icon(Lucide::Download)
+                .on_click(move |_, cx| {
+                    let safe_name: String = dm_name
+                        .chars()
+                        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                        .collect();
+                    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
+                    let rid = rid_exp.clone();
+                    save_file_async(
+                        "Export Chat to Markdown",
+                        format!("hushroom-{safe_name}-{ts}.md"),
+                        &store_exp,
+                        cx,
+                        move |path, s, cx| {
+                            s.cordn_cmd(
+                                CordnCommand::ExportChannelHistory {
+                                    room: rid,
+                                    path,
+                                    as_markdown: true,
+                                },
+                                cx,
+                            );
+                        },
+                    );
+                })
+        })
+        .item({
+            let store_exp = store.clone();
+            let rid_exp = rid.clone();
+            let dm_name = room.name.clone();
+            DropdownMenuItem::new("Export Chat (.txt)...")
+                .icon(Lucide::Download)
+                .on_click(move |_, cx| {
+                    let safe_name: String = dm_name
+                        .chars()
+                        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                        .collect();
+                    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
+                    let rid = rid_exp.clone();
+                    save_file_async(
+                        "Export Chat to Text",
+                        format!("hushroom-{safe_name}-{ts}.txt"),
+                        &store_exp,
+                        cx,
+                        move |path, s, cx| {
+                            s.cordn_cmd(
+                                CordnCommand::ExportChannelHistory {
+                                    room: rid,
+                                    path,
+                                    as_markdown: false,
+                                },
+                                cx,
+                            );
+                        },
+                    );
+                })
+        });
     ctx.item(
         DropdownMenuItem::new("Invite Members")
             .icon(Lucide::UserPlus)
@@ -2365,6 +2432,68 @@ fn render_dm_row(
                     });
                 }),
         )
+        .item({
+            let store_exp = store.clone();
+            let rid_exp = rid.clone();
+            let ch_name = room.name.clone();
+            DropdownMenuItem::new("Export Chat (.md)...")
+                .icon(Lucide::Download)
+                .on_click(move |_, cx| {
+                    let safe_name: String = ch_name
+                        .chars()
+                        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                        .collect();
+                    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
+                    let rid = rid_exp.clone();
+                    save_file_async(
+                        "Export Chat to Markdown",
+                        format!("hushroom-{safe_name}-{ts}.md"),
+                        &store_exp,
+                        cx,
+                        move |path, s, cx| {
+                            s.cordn_cmd(
+                                CordnCommand::ExportChannelHistory {
+                                    room: rid,
+                                    path,
+                                    as_markdown: true,
+                                },
+                                cx,
+                            );
+                        },
+                    );
+                })
+        })
+        .item({
+            let store_exp = store.clone();
+            let rid_exp = rid.clone();
+            let ch_name = room.name.clone();
+            DropdownMenuItem::new("Export Chat (.txt)...")
+                .icon(Lucide::Download)
+                .on_click(move |_, cx| {
+                    let safe_name: String = ch_name
+                        .chars()
+                        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                        .collect();
+                    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
+                    let rid = rid_exp.clone();
+                    save_file_async(
+                        "Export Chat to Text",
+                        format!("hushroom-{safe_name}-{ts}.txt"),
+                        &store_exp,
+                        cx,
+                        move |path, s, cx| {
+                            s.cordn_cmd(
+                                CordnCommand::ExportChannelHistory {
+                                    room: rid,
+                                    path,
+                                    as_markdown: false,
+                                },
+                                cx,
+                            );
+                        },
+                    );
+                })
+        })
         .item({
             let store_sec = store.clone();
             let rid_sec = rid.clone();
@@ -2761,13 +2890,17 @@ fn render_channel_row(
                 .icon(if muted { Lucide::Bell } else { Lucide::BellOff })
                 .on_click(move |_, cx| {
                     store_mute.update(cx, |st, cx| {
-                        st.cordn_cmd(
-                            CordnCommand::MuteChannel {
-                                room: rid_mute.clone(),
-                                muted: !muted,
-                            },
-                            cx,
-                        );
+                        if muted {
+                            st.cordn_cmd(
+                                CordnCommand::MuteChannel {
+                                    room: rid_mute.clone(),
+                                    muted: false,
+                                },
+                                cx,
+                            );
+                        } else {
+                            st.mute_dialog_room = Some(rid_mute.clone());
+                        }
                     });
                 }),
         );
@@ -2867,6 +3000,68 @@ fn render_channel_row(
                     });
                 }),
         )
+        .item({
+            let store_exp = store.clone();
+            let rid_exp = rid.clone();
+            let ch_name = room.name.clone();
+            DropdownMenuItem::new("Export Chat (.md)...")
+                .icon(Lucide::Download)
+                .on_click(move |_, cx| {
+                    let safe_name: String = ch_name
+                        .chars()
+                        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                        .collect();
+                    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
+                    let rid = rid_exp.clone();
+                    save_file_async(
+                        "Export Chat to Markdown",
+                        format!("hushroom-{safe_name}-{ts}.md"),
+                        &store_exp,
+                        cx,
+                        move |path, s, cx| {
+                            s.cordn_cmd(
+                                CordnCommand::ExportChannelHistory {
+                                    room: rid,
+                                    path,
+                                    as_markdown: true,
+                                },
+                                cx,
+                            );
+                        },
+                    );
+                })
+        })
+        .item({
+            let store_exp = store.clone();
+            let rid_exp = rid.clone();
+            let ch_name = room.name.clone();
+            DropdownMenuItem::new("Export Chat (.txt)...")
+                .icon(Lucide::Download)
+                .on_click(move |_, cx| {
+                    let safe_name: String = ch_name
+                        .chars()
+                        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                        .collect();
+                    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
+                    let rid = rid_exp.clone();
+                    save_file_async(
+                        "Export Chat to Text",
+                        format!("hushroom-{safe_name}-{ts}.txt"),
+                        &store_exp,
+                        cx,
+                        move |path, s, cx| {
+                            s.cordn_cmd(
+                                CordnCommand::ExportChannelHistory {
+                                    room: rid,
+                                    path,
+                                    as_markdown: false,
+                                },
+                                cx,
+                            );
+                        },
+                    );
+                })
+        })
         .item({
             let store_sec = store.clone();
             let rid_sec = rid.clone();

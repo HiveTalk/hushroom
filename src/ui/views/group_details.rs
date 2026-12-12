@@ -9,7 +9,7 @@
 use gpui::{AnyElement, Entity, FontWeight, div, prelude::*, px};
 use hushroom_core::chat::{CordnCommand, CordnRoomDetails};
 use kit::icons::Lucide;
-use kit::ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
+use kit::ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Switch};
 
 use crate::ui::{
     store::HushroomStore,
@@ -337,6 +337,55 @@ pub fn render(
             "group ID",
             details.gid.clone(),
         ))
+        .when(is_admin, |d| {
+            let st_auto = store.clone();
+            let rid_auto = room_id.to_owned();
+            let auto_approve_val = details.auto_approve;
+            d.child(
+                div()
+                    .w_full()
+                    .pt_1()
+                    .pb_0p5()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text)
+                                    .child("Auto-approve join requests"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(p.muted)
+                                    .child("Automatically admit new members who request to join with a valid key package."),
+                            ),
+                    )
+                    .child(
+                        Switch::new("group-details-auto-approve")
+                            .checked(details.auto_approve)
+                            .on_click(move |_, _, cx| {
+                                st_auto.update(cx, |s, cx| {
+                                    s.cordn_cmd(
+                                        CordnCommand::SetAutoApprove {
+                                            room: rid_auto.clone(),
+                                            enabled: !auto_approve_val,
+                                        },
+                                        cx,
+                                    );
+                                });
+                            }),
+                    ),
+            )
+        })
         .child(div().pt_2().child(heading("SYNC")))
         .map(|d| {
             d.child(
@@ -424,9 +473,14 @@ pub fn render(
                             .icon(Lucide::Download)
                             .on_click(move |_, _, cx| {
                                 let rid = rid_export_md.clone();
+                                let safe_name: String = name_export_md
+                                    .chars()
+                                    .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                                    .collect();
+                                let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
                                 save_file_async(
                                     "Export Chat to Markdown",
-                                    format!("{name_export_md}.md"),
+                                    format!("hushroom-{safe_name}-{ts}.md"),
                                     &st_export_md,
                                     cx,
                                     move |path, s, cx| {
@@ -449,9 +503,14 @@ pub fn render(
                             .icon(Lucide::Download)
                             .on_click(move |_, _, cx| {
                                 let rid = rid_export_txt.clone();
+                                let safe_name: String = name_export_txt
+                                    .chars()
+                                    .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                                    .collect();
+                                let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
                                 save_file_async(
                                     "Export Chat to Text",
-                                    format!("{name_export_txt}.txt"),
+                                    format!("hushroom-{safe_name}-{ts}.txt"),
                                     &st_export_txt,
                                     cx,
                                     move |path, s, cx| {

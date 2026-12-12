@@ -802,7 +802,9 @@ pub fn render_message_row(
             .as_ref()
             .is_some_and(|vp| vp.item == msg.item && vp.playing);
         let st_play = store.clone();
+        let st_wave = store.clone();
         let vm_item = msg.item.clone();
+        let vm_item_wave = msg.item.clone();
         let secs = vm.duration_ms / 1000;
         let duration_label = format!("{}:{:02}", secs / 60, secs % 60);
         let samples: Vec<f32> = if vm.waveform.is_empty() {
@@ -846,8 +848,16 @@ pub fn render_message_row(
                 },
             ))
             .child(
-                div().flex_1().min_w(px(140.0)).child(
-                    VoiceWaveform::new(
+                div()
+                    .flex_1()
+                    .min_w(px(140.0))
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        st_wave.update(cx, |s, cx| {
+                            s.dispatch(Action::ToggleVoiceMessage(vm_item_wave.clone()), cx);
+                        });
+                    })
+                    .child(
+                        VoiceWaveform::new(
                         SharedString::from(format!("vm-wave-{ix}")),
                         if playing {
                             VoiceState::Speaking

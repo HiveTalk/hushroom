@@ -90,6 +90,7 @@ mod commands;
 mod expressions;
 use expressions::{ExpressionSource, expression_file};
 use timeline::TimelineWindow;
+use crate::chat::VoicePlayback;
 mod key_package_answers;
 mod reference_cards;
 mod reminders;
@@ -640,6 +641,8 @@ pub struct CordnRoomDetails {
     /// hold them (Cordn spec/01 sections 5.4 and 5.5).
     pub icon: Option<String>,
     pub picture: Option<String>,
+    /// Whether join requests with a valid key package are automatically admitted.
+    pub auto_approve: bool,
 }
 
 /// Whether an icon is the word that marks a group as a voice channel and
@@ -902,6 +905,7 @@ pub(crate) enum Wake {
     Runtime(Result<RuntimeEvent, RecvError>),
     Done(Done),
     Video(VideoNote),
+    VoiceAudio(VideoNote),
 }
 
 pub(crate) enum Done {
@@ -1106,6 +1110,9 @@ pub(crate) struct Cordn {
     video: Option<CordnVideo>,
     /// How loud videos play, and whether muted, kept from one video to the next.
     video_sound: (f32, bool),
+    /// The voice note playing in the open room, if any.
+    voice_audio: Option<CordnVideo>,
+    voice_playback: Option<VoicePlayback>,
     /// The number of the latest search of every conversation. A pass that
     /// finds another number here was overtaken, and stops.
     search_pass: Arc<std::sync::atomic::AtomicU64>,
@@ -1300,6 +1307,8 @@ impl Cordn {
             tasks: JoinSet::new(),
             video: None,
             video_sound: (1.0, false),
+            voice_audio: None,
+            voice_playback: None,
             search_pass: Arc::default(),
             reminders: reminders::Reminders::default(),
             reminders_soon: false,
@@ -1405,6 +1414,7 @@ impl Cordn {
                 }
             }
             wake = next_video(&mut self.video) => Wake::Video(wake),
+            wake = next_video(&mut self.voice_audio) => Wake::VoiceAudio(wake),
         }
     }
 
@@ -1559,6 +1569,23 @@ impl Cordn {
                 if let Some(playback) = &mut self.video {
                     playback.handle(note);
                     let _ = events.send(Event::Video(Some(playback.video.clone())));
+                }
+            }
+            Wake::VoiceAudio(note) => {
+                if let Some(playback) = &mut self.voice_audio {
+                    playback.handle(note);
+                    if let Some(vp) = &mut self.voice_playback {
+                        vp.loading = playback.video.loading;
+                        vp.playing = playback.video.playing;
+                        vp.error = playback.video.error.clone();
+                    }
+                    if playback.video.ended {
+                        self.voice_audio = None;
+                        if let Some(vp) = &mut self.voice_playback {
+                            vp.playing = false;
+                        }
+                    }
+                    let _ = events.send(Event::VoiceMessage(self.voice_playback.clone()));
                 }
             }
             Wake::Done(done) => match done {

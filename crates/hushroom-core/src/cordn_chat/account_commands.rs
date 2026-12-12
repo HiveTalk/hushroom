@@ -173,12 +173,31 @@ impl Cordn {
             CordnCommand::SyncNip65Relays => {
                 let rt = self.runtime.clone();
                 let ev = events.clone();
+                let done_tx = self.done_tx.clone();
                 self.tasks.spawn(async move {
                     match rt.fetch_nip65_relays().await {
                         Ok(relays) => {
+                            let mut current = rt.store_discovery_relays().unwrap_or_default();
+                            let mut added = 0;
+                            for r in &relays {
+                                let norm = r.trim().trim_end_matches('/');
+                                if !norm.is_empty()
+                                    && !current.iter().any(|c| c.trim().trim_end_matches('/') == norm)
+                                {
+                                    current.push(r.clone());
+                                    added += 1;
+                                }
+                            }
+                            let search = rt.store_search_relays().unwrap_or_default();
+                            let blossom = rt.store_blossom_servers().unwrap_or_default();
+                            if let Err(e) = rt.set_relay_settings(&current, &search, &blossom) {
+                                tracing::warn!("could not persist synced relays: {e}");
+                            }
+                            let _ = done_tx.send(Done::RefreshSnapshot);
                             let _ = ev.send(Event::GroupDone(format!(
-                                "Synced {} discovery relays from Nostr",
-                                relays.len()
+                                "Synced {} discovery relays from Nostr ({} new)",
+                                relays.len(),
+                                added
                             )));
                         }
                         Err(e) => {

@@ -21,6 +21,10 @@ impl Cordn {
                 if self.video.take().is_some() {
                     let _ = events.send(Event::Video(None));
                 }
+                if self.voice_audio.take().is_some() {
+                    self.voice_playback = None;
+                    let _ = events.send(Event::VoiceMessage(None));
+                }
                 self.open_room = None;
                 self.visible_items = None;
                 self.open_missing_previews.clear();
@@ -104,7 +108,25 @@ impl Cordn {
                 height,
                 speakers,
             } => {
+                if self.voice_audio.take().is_some() {
+                    self.voice_playback = None;
+                    let _ = events.send(Event::VoiceMessage(None));
+                }
                 self.play_video(room, item, index, (width, height), speakers, events);
+            }
+            Command::PlayVoiceMessage {
+                room,
+                item,
+                speakers,
+                tuning,
+            } => {
+                if self.video.take().is_some() {
+                    let _ = events.send(Event::Video(None));
+                }
+                self.play_voice_message(room, item, speakers, tuning, events);
+            }
+            Command::PauseVoiceMessage => {
+                self.pause_voice_message(events);
             }
             Command::Video(VideoCommand::Stop) => {
                 if self.video.take().is_some() {
@@ -165,6 +187,10 @@ impl Cordn {
         if self.open_room.as_deref() != Some(room.as_str()) {
             if self.video.take().is_some() {
                 let _ = events.send(Event::Video(None));
+            }
+            if self.voice_audio.take().is_some() {
+                self.voice_playback = None;
+                let _ = events.send(Event::VoiceMessage(None));
             }
             self.visible_items = None;
             self.open_window = TimelineWindow::opening();

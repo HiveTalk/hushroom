@@ -101,6 +101,17 @@ struct Download {
     interrupt: Arc<AtomicBool>,
 }
 
+impl Download {
+    fn try_clone(&self) -> std::io::Result<Self> {
+        Ok(Self {
+            file: self.file.try_clone()?,
+            at: self.at,
+            progress: self.progress.clone(),
+            interrupt: self.interrupt.clone(),
+        })
+    }
+}
+
 /// Which bytes of a file are there: sorted, separate, half-open ranges.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Ranges(Vec<(u64, u64)>);
@@ -624,9 +635,11 @@ fn decode_with_path(
     sound: bool,
     shared: &Shared,
 ) {
+    let download_sound = sound.then(|| download.try_clone().ok()).flatten();
     let opened = Video::open(download, sound);
     #[cfg(target_os = "macos")]
     let opened = opened.or_else(|| path.and_then(|p| Video::open_path(p, sound)));
+    let opened = opened.or_else(|| download_sound.and_then(Video::open_sound));
     let Some(mut video) = opened else {
         let mut state = shared.lock();
         if !state.stop {

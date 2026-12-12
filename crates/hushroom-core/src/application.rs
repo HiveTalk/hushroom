@@ -2159,6 +2159,9 @@ impl Application {
             Event::Video(video) => {
                 self.state.video = video.filter(|video| self.state.shows_room(&video.room));
             }
+            Event::VoiceMessage(playback) => {
+                self.state.voice_message = playback;
+            }
             // A muted room holds back message notifications: a channel mention
             // still comes through, but a muted DM or thread stays quiet even
             // then.

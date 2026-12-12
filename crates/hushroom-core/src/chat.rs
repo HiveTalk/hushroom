@@ -2219,6 +2219,8 @@ pub enum Event {
     Voice(voice::State),
     /// The video [`Command::PlayVideo`] plays, as it changes; none once it stops.
     Video(Option<Video>),
+    /// A voice message's playback state, or None when stopped.
+    VoiceMessage(Option<VoicePlayback>),
     /// An image [`Command::ViewImage`] asked for, or why it can't show.
     Image {
         room: String,
