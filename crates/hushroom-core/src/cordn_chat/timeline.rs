@@ -482,10 +482,23 @@ impl Cordn {
                 .into_iter()
                 .flatten()
                 .filter(|entry| !entry.authors.is_empty())
-                .map(|entry| Reaction {
-                    mine: entry.authors.iter().any(|s| s.eq_ignore_ascii_case(&own_pk)),
-                    count: entry.authors.len(),
-                    key: entry.emoji.clone(),
+                .map(|entry| {
+                    let mine = entry.authors.iter().any(|s| s.eq_ignore_ascii_case(&own_pk));
+                    let mut authors = Vec::with_capacity(entry.authors.len());
+                    if mine {
+                        authors.push("You".to_owned());
+                    }
+                    for pk in &entry.authors {
+                        if !pk.eq_ignore_ascii_case(&own_pk) {
+                            authors.push(display_author(pk, &profiles));
+                        }
+                    }
+                    Reaction {
+                        mine,
+                        count: entry.authors.len(),
+                        key: entry.emoji.clone(),
+                        authors,
+                    }
                 })
                 .collect();
 

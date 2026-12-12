@@ -598,15 +598,52 @@ impl Cordn {
         key: String,
         events: &UnboundedSender<Event>,
     ) {
-        let (Some(gid), Some(target)) = (
-            parse_room(&room),
-            parse_item(&item).and_then(|eid| self.find_message_target(parse_room(&room)?, eid)),
-        ) else {
+        let (Some(gid), Some(eid)) = (parse_room(&room), parse_item(&item)) else {
+            return;
+        };
+        let Some(target) = self.find_message_target(gid, eid) else {
             return;
         };
         let gid = gid.to_owned();
+        let eid = eid.to_owned();
         let rt = self.runtime.clone();
         let ev = events.clone();
+
+        // Check if the current account has already reacted with this emoji (toggle undo/withdrawal)
+        let stored = self.runtime.store_messages_from(&gid, &eid).unwrap_or_default();
+        let msg_refs: Vec<super::MsgRef<'_>> = stored.iter().map(super::MsgRef).collect();
+        let annotations = AnnotationIndex::build(&msg_refs);
+        let own_pk = self.runtime.pubkey_hex();
+        let existing_reaction_event_id = annotations
+            .reactions
+            .get(&eid)
+            .and_then(|entries| entries.iter().find(|e| e.emoji == key))
+            .and_then(|entry| {
+                entry
+                    .event_ids
+                    .iter()
+                    .find(|(author, _)| author.eq_ignore_ascii_case(&own_pk))
+                    .map(|(_, ev_id)| ev_id.clone())
+            });
+
+        if let Some(existing_ev_id) = existing_reaction_event_id {
+            self.tasks.spawn(async move {
+                let delete_target = hushroom_cordn::chat::references::MessageTarget {
+                    id: existing_ev_id,
+                    pubkey: own_pk,
+                    kind: hushroom_cordn::chat::kinds::KIND_REACTION,
+                    tags: vec![],
+                };
+                if let Err(e) = rt.send_delete(&gid, &delete_target).await {
+                    let _ = ev.send(Event::RoomError {
+                        room,
+                        message: format!("Couldn't remove reaction: {e}"),
+                    });
+                }
+            });
+            return;
+        }
+
         let source = key
             .trim()
             .strip_prefix(':')

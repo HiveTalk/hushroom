@@ -41,11 +41,15 @@ impl Application {
                 {
                     let reaction = &mut message.reactions[index];
                     reaction.mine = !reaction.mine;
-                    reaction.count = if reaction.mine {
-                        reaction.count + 1
+                    if reaction.mine {
+                        reaction.count += 1;
+                        if !reaction.authors.iter().any(|a| a == "You") {
+                            reaction.authors.insert(0, "You".to_owned());
+                        }
                     } else {
-                        reaction.count.saturating_sub(1)
-                    };
+                        reaction.count = reaction.count.saturating_sub(1);
+                        reaction.authors.retain(|a| a != "You");
+                    }
                     if reaction.count == 0 {
                         message.reactions.remove(index);
                     }
@@ -54,6 +58,7 @@ impl Application {
                         key,
                         count: 1,
                         mine: true,
+                        authors: vec!["You".to_owned()],
                     });
                 }
             });

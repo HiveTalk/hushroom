@@ -13,7 +13,7 @@ use anthos_chess::{ChessPieceIcon, PieceStyle};
 use kit::icons::{Icon, Lucide};
 use kit::primitives::{Align, Side};
 use kit::ui::{
-    Attachment, Badge, BadgeVariant, Bubble, BubbleReaction, BubbleReactions, BubbleVariant,
+    Attachment, Badge, BadgeVariant, Bubble, BubbleVariant,
     Button, ButtonSize, ButtonVariant, Card, ContextMenu, DropdownMenu, DropdownMenuItem, Marker,
     MarkerVariant, Message, MessageAlign, Slider,
 };
@@ -1141,12 +1141,12 @@ pub fn render_message_row(
             .into_any_element()
     });
 
-    // Reactions strip (renders custom emoji & shrunk GIF images inside reaction pills when present,
-    // or standard Unicode reaction pills)
+    // Reactions strip: renders custom emoji & shrunk GIF images inside reaction pills when present,
+    // or standard Unicode reaction pills. All reaction pills display who reacted via tooltip and
+    // toggle/undo the reaction on click.
     let reactions_el: Option<gpui::AnyElement> = (!msg.reactions.is_empty()).then(|| {
         let mut resolved_reaction_imgs: Vec<Option<Arc<gpui::RenderImage>>> =
             Vec::with_capacity(msg.reactions.len());
-        let mut any_custom_img = false;
         {
             let s = store.read(cx);
             for r in &msg.reactions {
@@ -1165,121 +1165,85 @@ pub fn render_message_row(
                         })
                 }).flatten();
                 let ri = pic_opt.and_then(|pic| s.images.get_picture(pic));
-                if ri.is_some() {
-                    any_custom_img = true;
-                }
                 resolved_reaction_imgs.push(ri);
             }
         }
 
-        if any_custom_img {
-            let rx_item = msg.item.clone();
-            div()
-                .mt_1()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_1()
-                .children(
-                    msg.reactions
-                        .iter()
-                        .zip(resolved_reaction_imgs)
-                        .enumerate()
-                        .map(|(rix, (r, ri_opt))| {
-                            let st_rx = store.clone();
-                            let it = rx_item.clone();
-                            let key = r.key.clone();
-                            let mine = r.mine;
-                            let tip_rx = if r.key.starts_with(':') {
-                                format!("{} ({})", r.key, r.count)
-                            } else {
-                                format!(":{}: ({})", r.key, r.count)
-                            };
-                            attach_tooltip(
-                                div()
-                                    .id(SharedString::from(format!("msg-custom-rx-{ix}-{rix}")))
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded_full()
-                                    .bg(if mine {
-                                        p.accent.opacity(0.18)
-                                    } else {
-                                        p.sunken
-                                    })
-                                    .border_1()
-                                    .border_color(if mine { p.accent } else { p.line })
-                                    .hover(move |st| st.bg(p.hover))
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                        window.prevent_default();
-                                        cx.stop_propagation();
-                                        st_rx.update(cx, |s, cx| {
-                                            s.dispatch(
-                                                Action::React {
-                                                    item: it.clone(),
-                                                    key: key.clone(),
-                                                },
-                                                cx,
-                                            );
-                                        });
-                                    })
-                                    .child(match ri_opt {
-                                        Some(ri) => img(ri)
-                                            .id(SharedString::from(format!("rx-img-{ix}-{rix}")))
-                                            .w(px(16.0))
-                                            .h(px(16.0))
-                                            .object_fit(gpui::ObjectFit::Contain)
-                                            .into_any_element(),
-                                        None => div()
-                                            .text_xs()
-                                            .text_color(p.text)
-                                            .child(r.key.clone())
-                                            .into_any_element(),
-                                    })
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(if mine { p.accent } else { p.secondary })
-                                            .child(r.count.to_string()),
-                                    ),
-                                SharedString::from(format!("tip-custom-rx-{ix}-{rix}")),
-                                tip_rx,
-                            )
-                        }),
-                )
-                .into_any_element()
-        } else {
-            let items: Vec<BubbleReaction> = msg
-                .reactions
-                .iter()
-                .map(|r| BubbleReaction::new(r.key.clone(), r.count, r.mine))
-                .collect();
-            let keys: Vec<String> = msg.reactions.iter().map(|r| r.key.clone()).collect();
-            let st_rx = store.clone();
-            let rx_item = msg.item.clone();
-            div()
-                .mt_1()
-                .child(
-                    BubbleReactions::new(SharedString::from(format!("msg-rx-{ix}")), items)
-                        .on_toggle(move |idx, _, cx| {
-                            if let Some(key) = keys.get(idx).cloned() {
-                                st_rx.update(cx, |s, cx| {
-                                    s.dispatch(
-                                        Action::React {
-                                            item: rx_item.clone(),
-                                            key,
-                                        },
-                                        cx,
-                                    );
-                                });
-                            }
-                        }),
-                )
-                .into_any_element()
-        }
+        let rx_item = msg.item.clone();
+        div()
+            .mt_1()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .children(
+                msg.reactions
+                    .iter()
+                    .zip(resolved_reaction_imgs)
+                    .enumerate()
+                    .map(|(rix, (r, ri_opt))| {
+                        let st_rx = store.clone();
+                        let it = rx_item.clone();
+                        let key = r.key.clone();
+                        let mine = r.mine;
+                        let tip_rx = format_reaction_tooltip(&r.key, r.count, &r.authors);
+                        attach_tooltip(
+                            div()
+                                .id(SharedString::from(format!("msg-rx-{ix}-{rix}")))
+                                .px_2()
+                                .py_0p5()
+                                .rounded_full()
+                                .bg(if mine {
+                                    p.accent.opacity(0.18)
+                                } else {
+                                    p.sunken
+                                })
+                                .border_1()
+                                .border_color(if mine { p.accent } else { p.line })
+                                .hover(move |st| st.bg(p.hover))
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .cursor(CursorStyle::PointingHand)
+                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    st_rx.update(cx, |s, cx| {
+                                        s.dispatch(
+                                            Action::React {
+                                                item: it.clone(),
+                                                key: key.clone(),
+                                            },
+                                            cx,
+                                        );
+                                    });
+                                })
+                                .child(match ri_opt {
+                                    Some(ri) => img(ri)
+                                        .id(SharedString::from(format!("rx-img-{ix}-{rix}")))
+                                        .w(px(16.0))
+                                        .h(px(16.0))
+                                        .object_fit(gpui::ObjectFit::Contain)
+                                        .into_any_element(),
+                                    None => div()
+                                        .text_xs()
+                                        .text_color(p.text)
+                                        .child(r.key.clone())
+                                        .into_any_element(),
+                                })
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(if mine { p.accent } else { p.secondary })
+                                        .child(r.count.to_string()),
+                                ),
+                            SharedString::from(format!("tip-rx-{ix}-{rix}")),
+                            tip_rx,
+                        )
+                    }),
+            )
+            .into_any_element()
     });
 
     // Delivery pill
@@ -2088,4 +2052,89 @@ pub(crate) fn render_video_controls_bar(
                 ),
         )
         .into_any_element()
+}
+
+/// Formats a readable reaction tooltip showing who reacted (e.g. "You and Alice reacted with 👍").
+pub(crate) fn format_reaction_tooltip(emoji: &str, count: usize, authors: &[String]) -> String {
+    let clean_emoji = emoji.trim();
+    let display_emoji = if clean_emoji.starts_with(':') && clean_emoji.ends_with(':') {
+        clean_emoji.to_owned()
+    } else if clean_emoji.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        format!(":{clean_emoji}:")
+    } else {
+        clean_emoji.to_owned()
+    };
+
+    if authors.is_empty() {
+        if count <= 1 {
+            format!("{display_emoji} (1)")
+        } else {
+            format!("{display_emoji} ({count})")
+        }
+    } else if authors.len() == 1 && count <= 1 {
+        format!("{} reacted with {display_emoji}", authors[0])
+    } else if authors.len() == 2 && count <= 2 {
+        format!("{} and {} reacted with {display_emoji}", authors[0], authors[1])
+    } else if authors.len() == 3 && count <= 3 {
+        format!("{}, {}, and {} reacted with {display_emoji}", authors[0], authors[1], authors[2])
+    } else {
+        let remaining = count.saturating_sub(3).max(authors.len().saturating_sub(3));
+        let others = if remaining == 1 {
+            "1 other".to_owned()
+        } else {
+            format!("{remaining} others")
+        };
+        format!(
+            "{}, {}, {}, and {others} reacted with {display_emoji}",
+            authors[0], authors[1], authors[2]
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_format_reaction_tooltip() {
+        // Empty authors
+        assert_eq!(format_reaction_tooltip("👍", 1, &[]), "👍 (1)");
+        assert_eq!(format_reaction_tooltip("👍", 5, &[]), "👍 (5)");
+
+        // 1 author
+        assert_eq!(
+            format_reaction_tooltip("👍", 1, &["Alice".into()]),
+            "Alice reacted with 👍"
+        );
+        assert_eq!(
+            format_reaction_tooltip(":pepe:", 1, &["You".into()]),
+            "You reacted with :pepe:"
+        );
+        assert_eq!(
+            format_reaction_tooltip("pepe", 1, &["You".into()]),
+            "You reacted with :pepe:"
+        );
+
+        // 2 authors
+        assert_eq!(
+            format_reaction_tooltip("🔥", 2, &["You".into(), "Bob".into()]),
+            "You and Bob reacted with 🔥"
+        );
+
+        // 3 authors
+        assert_eq!(
+            format_reaction_tooltip("🎉", 3, &["You".into(), "Alice".into(), "Bob".into()]),
+            "You, Alice, and Bob reacted with 🎉"
+        );
+
+        // 4+ authors
+        assert_eq!(
+            format_reaction_tooltip("❤️", 4, &["You".into(), "Alice".into(), "Bob".into(), "Charlie".into()]),
+            "You, Alice, Bob, and 1 other reacted with ❤️"
+        );
+        assert_eq!(
+            format_reaction_tooltip("❤️", 6, &["You".into(), "Alice".into(), "Bob".into()]),
+            "You, Alice, Bob, and 3 others reacted with ❤️"
+        );
+    }
 }

@@ -1058,11 +1058,12 @@ pub struct SearchHit {
 /// a doubled display, and for a message of nothing but emoji.
 pub const EMOJI_PICTURE_SIZE: u32 = 64;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reaction {
     pub key: String,
     pub count: usize,
     pub mine: bool,
+    pub authors: Vec<String>,
 }
 
 /// Someone who reacted to a message, as a list of them shows them.
