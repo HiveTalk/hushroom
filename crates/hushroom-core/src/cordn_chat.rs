@@ -572,6 +572,9 @@ pub struct CordnSnapshot {
     pub answered_join_requests: usize,
     pub group_links: HashMap<String, String>,
     pub folders: FolderDoc,
+    /// The private nicknames this account gave people, by hex public key.
+    /// They stay on this device and are never published.
+    pub petnames: Arc<std::collections::BTreeMap<String, String>>,
     pub multi_device_enabled: bool,
     pub multi_device_last_synced: Option<i64>,
     pub own_name: String,
@@ -911,6 +914,8 @@ pub(crate) enum Wake {
 pub(crate) enum Done {
     /// It is time to look at the calendar events coming up.
     Reminders,
+    /// A timed mute may have ended: the rooms show unmuted again.
+    MuteEnded,
     /// Groups' events, read again for the reminders: each group with all
     /// of its events, or none for a group this account is no longer in.
     Calendars(Vec<(String, Vec<hushroom_cordn::chat::calendar::EventCard>)>),
@@ -1121,6 +1126,9 @@ pub(crate) struct Cordn {
     /// A look at the reminders is on its way sooner than the next regular
     /// one, since an event or an answer to one arrived.
     reminders_soon: bool,
+    /// When the timed mute ending soonest ends, as a wait for it was last
+    /// started; the room list is published again then.
+    mute_ends_at: Option<i64>,
 }
 
 /// Whether a message of this kind can change what a group's events are or
@@ -1312,12 +1320,14 @@ impl Cordn {
             search_pass: Arc::default(),
             reminders: reminders::Reminders::default(),
             reminders_soon: false,
+            mute_ends_at: None,
         };
 
         this.spawn_stored_expressions_harvest();
         this.fetch_missing_group_profiles();
         this.publish_lists(events);
         this.publish_snapshot(events);
+        this.watch_mute_ends();
         this.ensure_coordinator_watches();
 
         // Preload the user's NIP-30 custom emoji packs and NIP-94 GIFs from Nostr relays.
@@ -1541,6 +1551,8 @@ impl Cordn {
                     self.ensure_coordinator_watches();
                     self.publish_lists(events);
                     self.publish_snapshot(events);
+                    // Another device may have muted something for a while.
+                    self.watch_mute_ends();
                 }
                 RuntimeEvent::WelcomesUpdated
                 | RuntimeEvent::JoinRequestsUpdated
@@ -1743,6 +1755,12 @@ impl Cordn {
                     self.publish_snapshot(events);
                 }
                 Done::Reminders => self.look_at_reminders(events),
+                Done::MuteEnded => {
+                    self.mute_ends_at = None;
+                    self.publish_lists(events);
+                    self.publish_snapshot(events);
+                    self.watch_mute_ends();
+                }
                 Done::Calendars(read) => {
                     let now = crate::clock::now_ms() / 1000;
                     let own_pk = self.runtime.pubkey_hex();

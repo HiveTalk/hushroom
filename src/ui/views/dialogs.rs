@@ -1238,7 +1238,10 @@ pub fn render_dialogs(
                                 .items_center()
                                 .justify_between()
                                 .on_click(move |_, _, cx| {
-                                    dur_st.update(cx, |v, _| *v = secs);
+                                    dur_st.update(cx, |v, cx| {
+                                        *v = secs;
+                                        cx.notify();
+                                    });
                                 })
                                 .child(
                                     div()

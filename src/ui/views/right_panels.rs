@@ -993,10 +993,10 @@ pub fn render_right_panels(
                                                 ),
                                         ),
                                 )
-                                .when(!is_self_dm && !target_id.is_empty(), |d| {
+                                .when(!is_self_dm && dm_room.person.is_some(), |d| {
                                     let target_pk = target_id.clone();
                                     let st_pet = store.clone();
-                                    let pet_in = store.read(cx).petname_input.clone();
+                                    let pet_in = store.read(cx).dm_petname_input.clone();
                                     d.child(
                                         div()
                                             .w_full()

@@ -2,6 +2,7 @@
 //! previews of the notes messages link to.
 
 use super::*;
+use crate::nostr::event::NostrEvent;
 
 impl AccountRuntime {
     pub async fn publish_profile(&self, details: &ProfileDetails) -> Result<(), RuntimeError> {
@@ -95,9 +96,9 @@ impl AccountRuntime {
         Ok(updated_pks)
     }
 
-    /// Fetches the account's own NIP-65 relay list (`kind: 10002`) from discovery relays,
-    /// merges any new relays into local discovery settings, and returns the updated list.
-    pub async fn fetch_nip65_relays(&self) -> Result<Vec<String>, RuntimeError> {
+    /// The account's own newest NIP-65 relay list (`kind: 10002`) on the
+    /// discovery relays, and how many of them answered.
+    async fn own_relay_list(&self) -> Result<(Option<NostrEvent>, usize), RuntimeError> {
         let own_pk = self.signer.pubkey_hex().to_string();
         let relay_urls = self.store_discovery_relays()?;
         let filter = Filter {
@@ -114,60 +115,100 @@ impl AccountRuntime {
             Some(std::time::Duration::from_millis(500)),
         )
         .await;
+        let latest = res.events.into_iter().max_by_key(|e| e.created_at);
+        Ok((latest, res.answered))
+    }
 
-        if let Some(latest) = res.events.into_iter().max_by_key(|e| e.created_at) {
+    /// Adds the relays of the account's own NIP-65 relay list (`kind: 10002`)
+    /// to the discovery relays. Nothing is removed, and the search relays and
+    /// Blossom servers are left as they are.
+    pub async fn fetch_nip65_relays(&self) -> Result<Nip65Sync, RuntimeError> {
+        let (latest, answered) = self.own_relay_list().await?;
+        if answered == 0 {
+            return Err(RuntimeError::Invalid("no discovery relay answered".into()));
+        }
+        let Some(latest) = latest else {
+            return Ok(Nip65Sync::default());
+        };
+        let row = profiles::parse_relay_list(
+            &latest.pubkey,
+            &latest.tags,
+            latest.created_at,
+            now_unix_millis(),
+        );
+        let mut listed = row.write;
+        for r in row.read {
+            if !listed.contains(&r) {
+                listed.push(r);
+            }
+        }
+        let current = self.store_discovery_relays()?;
+        let (merged, added) = merge_relay_urls(&current, &listed);
+        if added > 0 {
+            self.store.locked().set_discovery_relays(&merged)?;
+            let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
+        }
+        Ok(Nip65Sync {
+            found: true,
+            listed: listed.len(),
+            added,
+        })
+    }
+
+    /// Adds the discovery relays to the account's NIP-65 relay list
+    /// (`kind: 10002`) and publishes it. A relay list is replaceable, so the
+    /// list already published is read first and kept whole, markers and all;
+    /// when no relay answers that read, nothing is published, so a list
+    /// that couldn't be seen is never replaced.
+    pub async fn publish_nip65_relays(&self) -> Result<Nip65Publish, RuntimeError> {
+        let relays = self.store_discovery_relays()?;
+        if relays.is_empty() {
+            return Err(RuntimeError::Invalid(
+                "there are no discovery relays".into(),
+            ));
+        }
+        let (latest, answered) = self.own_relay_list().await?;
+        if answered == 0 {
+            return Err(RuntimeError::Invalid(
+                "no discovery relay answered, so the relay list already published couldn't be \
+                 read and wasn't replaced"
+                    .into(),
+            ));
+        }
+        let existing = latest.as_ref().map(|e| e.tags.as_slice()).unwrap_or(&[]);
+        let (tags, added) = merge_relay_list_tags(existing, &relays);
+        if added == 0 {
+            return Ok(Nip65Publish { added: 0 });
+        }
+        // Where the list goes: the discovery relays, and the relays the list
+        // itself says the account writes to.
+        let mut targets = relays.clone();
+        if let Some(latest) = &latest {
             let row = profiles::parse_relay_list(
                 &latest.pubkey,
                 &latest.tags,
                 latest.created_at,
                 now_unix_millis(),
             );
-            let mut combined = row.write;
-            for r in row.read {
-                if !combined.contains(&r) {
-                    combined.push(r);
-                }
-            }
-            if !combined.is_empty() {
-                let mut current = self.store_discovery_relays()?;
-                let mut changed = false;
-                for r in combined {
-                    if !current.contains(&r) {
-                        current.push(r);
-                        changed = true;
-                    }
-                }
-                if changed {
-                    let store = self.store.locked();
-                    store.set_discovery_relays(&current)?;
-                    let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
-                    return Ok(current);
-                }
-            }
+            targets = merge_relay_urls(&targets, &row.write).0;
         }
-        Ok(relay_urls)
-    }
-
-    /// Publishes the account's current discovery relays to Nostr as a NIP-65 (`kind: 10002`) relay list.
-    pub async fn publish_nip65_relays(&self) -> Result<(), RuntimeError> {
-        let relays = self.store_discovery_relays()?;
-        if relays.is_empty() {
-            return Ok(());
-        }
-        let tags: Vec<Vec<String>> = relays
-            .iter()
-            .map(|r| vec!["r".to_string(), r.clone()])
-            .collect();
         let ev = self
             .signer
             .sign_event_now(10002, tags, "")
             .await
             .map_err(|e| RuntimeError::Key(e.to_string()))?;
-        let _ = self
+        let ok = self
             .relays
-            .publish(&relays, ev, std::time::Duration::from_secs(5))
-            .await;
-        Ok(())
+            .publish(&targets, ev, std::time::Duration::from_secs(5))
+            .await
+            .map_err(RuntimeError::Invalid)?;
+        if !ok.accepted {
+            return Err(RuntimeError::Invalid(format!(
+                "no relay accepted the relay list: {}",
+                ok.message
+            )));
+        }
+        Ok(Nip65Publish { added })
     }
 
     pub async fn search_people(&self, query: &str) -> Result<Vec<ProfileRecord>, RuntimeError> {
@@ -264,5 +305,118 @@ impl AccountRuntime {
                 },
             },
         );
+    }
+}
+
+/// What [`AccountRuntime::fetch_nip65_relays`] found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Nip65Sync {
+    /// Whether the account has a relay list published.
+    pub found: bool,
+    /// How many relays it lists.
+    pub listed: usize,
+    /// How many of them were new to the discovery relays.
+    pub added: usize,
+}
+
+/// What [`AccountRuntime::publish_nip65_relays`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Nip65Publish {
+    /// How many discovery relays the published list gained; none means the
+    /// list already had them all and nothing was published.
+    pub added: usize,
+}
+
+/// `current` with the relays of `found` it lacks after it, compared as
+/// normalized addresses; and how many were added.
+pub(crate) fn merge_relay_urls(current: &[String], found: &[String]) -> (Vec<String>, usize) {
+    let mut merged = normalize_relays(current);
+    let mut added = 0;
+    for url in found
+        .iter()
+        .filter_map(|r| crate::nostr::relay::normalize_relay_url(r))
+    {
+        if !merged.contains(&url) {
+            merged.push(url);
+            added += 1;
+        }
+    }
+    (merged, added)
+}
+
+/// A relay list's tags with an `r` tag, for reading and writing, for each of
+/// `relays` it doesn't name yet; every tag it had stays as it was. Also how
+/// many were added.
+pub(crate) fn merge_relay_list_tags(
+    existing: &[Vec<String>],
+    relays: &[String],
+) -> (Vec<Vec<String>>, usize) {
+    let mut tags = existing.to_vec();
+    let mut named: HashSet<String> = existing
+        .iter()
+        .filter(|t| t.len() >= 2 && t[0] == "r")
+        .filter_map(|t| crate::nostr::relay::normalize_relay_url(&t[1]))
+        .collect();
+    let mut added = 0;
+    for url in relays
+        .iter()
+        .filter_map(|r| crate::nostr::relay::normalize_relay_url(r))
+    {
+        if named.insert(url.clone()) {
+            tags.push(vec!["r".to_string(), url]);
+            added += 1;
+        }
+    }
+    (tags, added)
+}
+
+#[cfg(test)]
+mod nip65_tests {
+    use super::*;
+
+    fn v(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn merging_relays_adds_only_new_addresses() {
+        let (merged, added) = merge_relay_urls(
+            &v(&["wss://a.example", "wss://b.example/"]),
+            &v(&[
+                "wss://b.example",
+                "wss://c.example/",
+                "https://not-a-relay",
+                "wss://a.example",
+            ]),
+        );
+        assert_eq!(
+            merged,
+            v(&["wss://a.example", "wss://b.example", "wss://c.example"])
+        );
+        assert_eq!(added, 1);
+    }
+
+    #[test]
+    fn publishing_keeps_the_published_list_and_its_markers() {
+        let existing = vec![
+            v(&["r", "wss://inbox.example", "read"]),
+            v(&["r", "wss://outbox.example/", "write"]),
+            v(&["r", "wss://both.example"]),
+        ];
+        let (tags, added) = merge_relay_list_tags(
+            &existing,
+            &v(&["wss://outbox.example", "wss://index.example"]),
+        );
+        assert_eq!(added, 1);
+        assert_eq!(&tags[..3], &existing[..]);
+        assert_eq!(tags[3], v(&["r", "wss://index.example"]));
+    }
+
+    #[test]
+    fn publishing_a_list_that_has_every_relay_adds_nothing() {
+        let existing = vec![v(&["r", "wss://a.example", "write"])];
+        let (tags, added) = merge_relay_list_tags(&existing, &v(&["wss://a.example/"]));
+        assert_eq!(added, 0);
+        assert_eq!(tags, existing);
     }
 }

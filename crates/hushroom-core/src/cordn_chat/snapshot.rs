@@ -186,6 +186,13 @@ impl Cordn {
                 .unwrap_or(0),
             group_links: self.group_links.clone(),
             folders: self.runtime.store_folders().unwrap_or_default(),
+            petnames: Arc::new(
+                self.runtime
+                    .store_petnames()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
+            ),
             multi_device_enabled: md_cfg.enabled,
             multi_device_last_synced: md_cfg.last_synced_at,
             own_name: own_profile

@@ -637,6 +637,8 @@ static int feed_sound(struct hushroom_video *video) {
  * or a negative number when the video can't play. Without `pictures`, only
  * sound comes, the pictures' packets held back for later calls, or HELD. */
 int hushroom_video_next(struct hushroom_video *video, int64_t *time_ms, int pictures) {
+  /* A file opened for its sound alone has no pictures to decode. */
+  if (video->stream < 0) pictures = 0;
   for (;;) {
     if (pictures) {
       int got = receive_picture(video, time_ms);

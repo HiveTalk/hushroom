@@ -787,6 +787,8 @@ pub fn render_message_row(
                 embed_media.push((card, drawn));
                 None
             }
+            // Drawn as the voice message below.
+            chat::Placement::Voice if msg.voice.is_some() => None,
             _ => Some(drawn),
         })
         .collect();

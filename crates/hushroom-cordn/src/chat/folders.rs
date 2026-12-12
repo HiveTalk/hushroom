@@ -73,6 +73,9 @@ pub struct Folder {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// The key of a chat's own auto-admit setting in its entry's extra fields.
+const ADMIT_KEY: &str = "admit";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatEntry {
     pub gid: String,
@@ -126,11 +129,15 @@ impl FolderDoc {
         if let Some(f) = self.folders.iter().find(|f| f.id == id && !f.deleted.value) {
             return f.auto_admit.value;
         }
-        // Also check if id refers directly to a chat gid with auto_admit flag in its extra map
-        if let Some(c) = self.chats.iter().find(|c| c.gid == id)
-            && let Some(Value::Bool(b)) = c.extra.get("admit")
+        // A chat's own setting, which Hushroom keeps beside Cordn's per-folder
+        // one, goes before its folder's.
+        if let Some(admit) = self
+            .chats
+            .iter()
+            .find(|c| c.gid == id)
+            .and_then(ChatEntry::own_admit)
         {
-            return *b;
+            return admit;
         }
         // Or if the chat belongs to a folder with auto_admit enabled
         if let Some(fid) = self.folder_of(id) {
@@ -171,6 +178,21 @@ impl FolderDoc {
         if best > now_seconds { best } else { MUTE_NONE }
     }
 
+    /// When the soonest of the mutes that end, and haven't yet, ends.
+    pub fn next_mute_end(&self, now_seconds: i64) -> Option<i64> {
+        self.chats
+            .iter()
+            .map(|c| c.mute_until.value)
+            .chain(
+                self.folders
+                    .iter()
+                    .filter(|f| !f.deleted.value)
+                    .map(|f| f.mute_until.value),
+            )
+            .filter(|&until| until > now_seconds && until != MUTE_FOREVER)
+            .min()
+    }
+
     pub fn next_stamp(&self, now_seconds: i64, by: &str) -> Stamp {
         let hi_folder = self
             .folders
@@ -191,7 +213,13 @@ impl FolderDoc {
         let hi_chat = self
             .chats
             .iter()
-            .map(|c| c.folder_id.stamp.at.max(c.mute_until.stamp.at))
+            .map(|c| {
+                c.folder_id
+                    .stamp
+                    .at
+                    .max(c.mute_until.stamp.at)
+                    .max(c.own_admit_stamp().map_or(0, |s| s.at))
+            })
             .max()
             .unwrap_or(0);
         Stamp {
@@ -333,15 +361,20 @@ impl FolderDoc {
         next
     }
 
-    pub fn set_auto_admit_chat(&self, gid: &str, admit: bool) -> Self {
+    /// Sets whether one chat admits join requests by itself, apart from its
+    /// folder. It goes in the chat's entry as `"admit": [value, at, by]`, a
+    /// stamped value as Cordn's own are, so that merging two devices' copies
+    /// keeps the newer choice; Cordn clients that don't know the key keep it
+    /// as it is.
+    pub fn set_auto_admit_chat(&self, gid: &str, admit: bool, now_seconds: i64, by: &str) -> Self {
+        let s = self.next_stamp(now_seconds, by);
+        let value = json!([admit, s.at, s.by]);
         let mut next = self.clone();
         if let Some(existing) = next.chats.iter_mut().find(|c| c.gid == gid) {
-            existing
-                .extra
-                .insert("admit".to_string(), Value::Bool(admit));
+            existing.extra.insert(ADMIT_KEY.to_string(), value);
         } else {
             let mut extra = BTreeMap::new();
-            extra.insert("admit".to_string(), Value::Bool(admit));
+            extra.insert(ADMIT_KEY.to_string(), value);
             next.chats.push(ChatEntry {
                 gid: gid.to_string(),
                 folder_id: Lww {
@@ -853,9 +886,73 @@ fn lww_bool(v: Option<&Value>) -> Option<Lww<bool>> {
     })
 }
 
+impl ChatEntry {
+    /// The chat's own auto-admit setting, if it has one: a stamped
+    /// `[value, at, by]`, or a bare value as the first builds wrote it.
+    fn own_admit(&self) -> Option<bool> {
+        match self.extra.get(ADMIT_KEY)? {
+            Value::Bool(b) => Some(*b),
+            Value::Array(arr) => arr.first()?.as_bool(),
+            _ => None,
+        }
+    }
+
+    fn own_admit_stamp(&self) -> Option<Stamp> {
+        stamp_at(self.extra.get(ADMIT_KEY)?.as_array()?, 1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chats_own_auto_admit_goes_before_its_folders_and_survives_encoding() {
+        let (doc, fid) = FolderDoc::default().create("Work", 100, "d1").unwrap();
+        let doc = doc
+            .move_chat("g1", Some(&fid), 101, "d1")
+            .set_auto_admit(&fid, true, 102, "d1");
+        assert!(doc.auto_admit_of("g1"), "from its folder");
+        let doc = doc.set_auto_admit_chat("g1", false, 103, "d1");
+        assert!(!doc.auto_admit_of("g1"), "its own setting goes first");
+        let doc = FolderDoc::decode(&doc.encode());
+        assert!(!doc.auto_admit_of("g1"));
+        assert!(doc.auto_admit_of(&fid));
+        assert!(
+            FolderDoc::default()
+                .set_auto_admit_chat("g2", true, 1, "d")
+                .auto_admit_of("g2")
+        );
+    }
+
+    #[test]
+    fn the_next_mute_end_is_the_soonest_that_ends() {
+        let doc = FolderDoc::default()
+            .mute_chat("forever", MUTE_FOREVER, 100, "d")
+            .mute_chat("ended", 150, 100, "d")
+            .mute_chat("later", 900, 100, "d")
+            .mute_chat("soon", 400, 100, "d");
+        assert_eq!(doc.next_mute_end(200), Some(400));
+        assert_eq!(doc.next_mute_end(400), Some(900));
+        assert_eq!(doc.next_mute_end(900), None);
+    }
+
+    #[test]
+    fn the_newer_auto_admit_choice_wins_on_both_devices() {
+        let base = FolderDoc::default().set_auto_admit_chat("g1", true, 100, "phone");
+        let phone = base.clone();
+        // The laptop turns it off afterwards.
+        let laptop = base.set_auto_admit_chat("g1", false, 200, "laptop");
+        assert!(!FolderDoc::merge(&phone, &laptop).auto_admit_of("g1"));
+        assert!(!FolderDoc::merge(&laptop, &phone).auto_admit_of("g1"));
+    }
+
+    #[test]
+    fn a_bare_auto_admit_value_from_earlier_builds_still_reads() {
+        let mut doc = FolderDoc::default().set_auto_admit_chat("g1", false, 1, "d");
+        doc.chats[0].extra.insert("admit".into(), Value::Bool(true));
+        assert!(doc.auto_admit_of("g1"));
+    }
 
     #[test]
     fn live_folders_sorts_by_position_name_id_and_preserves_admit_greet_and_extra() {

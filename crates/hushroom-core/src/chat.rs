@@ -1428,6 +1428,9 @@ pub enum Placement {
     /// In the Discord component row with this slot: [`CardRow::Media`], or
     /// beside a section's text, [`Beside::Thumbnail`].
     Component(usize),
+    /// The recording of the message's [`VoiceMessage`], which plays from its
+    /// waveform rather than showing as a file.
+    Voice,
 }
 
 /// A Discord link preview or bot card. Empty texts are left out.
