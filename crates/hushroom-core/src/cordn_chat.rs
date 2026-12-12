@@ -434,6 +434,12 @@ pub enum CordnCommand {
         include_messages: bool,
         path: PathBuf,
     },
+    /// Export the conversation history of a room to a file on disk (Markdown or plain text).
+    ExportChannelHistory {
+        room: String,
+        path: PathBuf,
+        as_markdown: bool,
+    },
     ImportBackup {
         backup_json: String,
         passphrase: Option<String>,

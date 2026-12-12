@@ -286,6 +286,11 @@ impl Cordn {
                 include_messages,
                 path,
             } => self.on_export_backup(passphrase, include_messages, path),
+            CordnCommand::ExportChannelHistory {
+                room,
+                path,
+                as_markdown,
+            } => self.on_export_channel_history(room, path, as_markdown, events),
             CordnCommand::ImportBackup {
                 backup_json,
                 passphrase,
@@ -1059,6 +1064,118 @@ impl Cordn {
                 .await
                 .map_err(|e| format!("Couldn't import backup: {e}"));
             let _ = done_tx.send(Done::BackupImported { result });
+        });
+    }
+
+    fn on_export_channel_history(
+        &mut self,
+        room: String,
+        path: PathBuf,
+        as_markdown: bool,
+        events: &UnboundedSender<Event>,
+    ) {
+        let msgs = self.build_timeline(&room);
+        let count = msgs.len();
+        let ev = events.clone();
+        let file_name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let group_title = parse_room(&room)
+            .and_then(|gid| self.runtime.store_group_info(gid).ok().flatten())
+            .and_then(|g| g.metadata.map(|m| m.name))
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| room.clone());
+
+        self.tasks.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let mut out = String::new();
+                if as_markdown {
+                    out.push_str(&format!("# {}\n\n", group_title));
+                    out.push_str(&format!(
+                        "*Exported: {} · Total messages: {}*\n\n---\n\n",
+                        chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC"),
+                        count
+                    ));
+                    for m in &msgs {
+                        let author = if m.author.is_empty() {
+                            &m.sender
+                        } else {
+                            &m.author
+                        };
+                        let time = if !m.time.is_empty() { &m.time } else { "" };
+                        out.push_str(&format!("### **{}** {}\n", author, time));
+                        if let Some(r) = &m.reply {
+                            out.push_str(&format!("> In reply to **{}**: {}\n\n", r.author, r.body));
+                        }
+                        if !m.body.is_empty() {
+                            out.push_str(&m.body);
+                            out.push('\n');
+                        }
+                        for att in &m.attachments {
+                            if let Some(url) = att.url.as_deref() {
+                                out.push_str(&format!("\n- Attachment: [{}]({})\n", att.name, url));
+                            } else {
+                                out.push_str(&format!("\n- Attachment: {}\n", att.name));
+                            }
+                        }
+                        if !m.reactions.is_empty() {
+                            let r_str = m
+                                .reactions
+                                .iter()
+                                .map(|r| format!("{} {}", r.key, r.count))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            out.push_str(&format!("\n*Reactions: [{}]*\n", r_str));
+                        }
+                        out.push_str("\n---\n\n");
+                    }
+                } else {
+                    out.push_str(&format!("{} - Chat History Export\n", group_title));
+                    out.push_str(&format!(
+                        "Exported: {} · Total messages: {}\n\n",
+                        chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC"),
+                        count
+                    ));
+                    for m in &msgs {
+                        let author = if m.author.is_empty() {
+                            &m.sender
+                        } else {
+                            &m.author
+                        };
+                        let time = if !m.time.is_empty() { &m.time } else { "" };
+                        out.push_str(&format!("[{}] {}: {}\n", time, author, m.body));
+                        for att in &m.attachments {
+                            if let Some(url) = att.url.as_deref() {
+                                out.push_str(&format!("    [Attachment: {} ({})]\n", att.name, url));
+                            } else {
+                                out.push_str(&format!("    [Attachment: {}]\n", att.name));
+                            }
+                        }
+                    }
+                }
+                std::fs::write(&path, out)
+            })
+            .await;
+
+            match result {
+                Ok(Ok(())) => {
+                    let _ = ev.send(Event::GroupDone(format!(
+                        "Exported {} messages to {}",
+                        count,
+                        file_name
+                    )));
+                }
+                Ok(Err(e)) => {
+                    let _ = ev.send(Event::Error(format!(
+                        "Couldn't export chat history: {e}"
+                    )));
+                }
+                Err(e) => {
+                    let _ = ev.send(Event::Error(format!("Export task failed: {e}")));
+                }
+            }
         });
     }
 

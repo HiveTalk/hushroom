@@ -14,7 +14,7 @@ use kit::ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
 use crate::ui::{
     store::HushroomStore,
     theme::HushroomPalette,
-    views::common::{copy_with_toast, render_avatar, short_id},
+    views::common::{copy_with_toast, render_avatar, save_file_async, short_id},
 };
 
 /// A group's own mark at `size`: its picture once that is fetched, or its
@@ -304,8 +304,14 @@ pub fn render(
 
     let st_sync = store.clone();
     let st_clear = store.clone();
+    let st_export_md = store.clone();
+    let st_export_txt = store.clone();
     let rid_sync = room_id.to_owned();
     let rid_clear = room_id.to_owned();
+    let rid_export_md = room_id.to_owned();
+    let rid_export_txt = room_id.to_owned();
+    let name_export_md = name.to_owned();
+    let name_export_txt = name.to_owned();
     let active = details.status == "active";
     let notices = details.sync_notices;
 
@@ -397,6 +403,71 @@ pub fn render(
                     "Clearing takes the notices out of this device's copy of the conversation. It reads nothing that was unreadable.",
                 ))
             })
+            .child(div().pt_2().child(heading("EXPORT")))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child("Export this channel's message history to a file."),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .pt_1()
+                    .child(
+                        Button::new("group-details-export-md", "Export Chat (.md)")
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::Secondary)
+                            .icon(Lucide::Download)
+                            .on_click(move |_, _, cx| {
+                                let rid = rid_export_md.clone();
+                                save_file_async(
+                                    "Export Chat to Markdown",
+                                    format!("{name_export_md}.md"),
+                                    &st_export_md,
+                                    cx,
+                                    move |path, s, cx| {
+                                        s.cordn_cmd(
+                                            CordnCommand::ExportChannelHistory {
+                                                room: rid,
+                                                path,
+                                                as_markdown: true,
+                                            },
+                                            cx,
+                                        );
+                                    },
+                                );
+                            }),
+                    )
+                    .child(
+                        Button::new("group-details-export-txt", "Export Chat (.txt)")
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::Secondary)
+                            .icon(Lucide::Download)
+                            .on_click(move |_, _, cx| {
+                                let rid = rid_export_txt.clone();
+                                save_file_async(
+                                    "Export Chat to Text",
+                                    format!("{name_export_txt}.txt"),
+                                    &st_export_txt,
+                                    cx,
+                                    move |path, s, cx| {
+                                        s.cordn_cmd(
+                                            CordnCommand::ExportChannelHistory {
+                                                room: rid,
+                                                path,
+                                                as_markdown: false,
+                                            },
+                                            cx,
+                                        );
+                                    },
+                                );
+                            }),
+                    ),
+            )
         })
         .into_any_element()
 }
