@@ -11,9 +11,11 @@
 
 import { createInterface } from "node:readline";
 
-import { PrivateKeySigner } from "@contextvm/sdk";
+import { ApplesauceRelayPool, PrivateKeySigner } from "@contextvm/sdk";
 import { connectServer } from "@cordn/server";
 
+import { publishGroupDocument, publishMetaDocument } from "./multiDevice.ts";
+import { NostrTipStore } from "./nostrTipStore.ts";
 import { CliSession } from "./session.ts";
 
 const MARK = "@@hushroom-interop ";
@@ -37,6 +39,8 @@ let server;
 let serverPubkey;
 let media;
 const sessions = new Map();
+// Each session's multi-device tip, kept so a republish replaces it.
+const tips = new Map();
 
 // The reference client keeps media wherever it is told to. Here that is the
 // Blossom server the test runs, so both sides fetch a blob by its address.
@@ -223,6 +227,41 @@ const commands = {
       messages: client.listMessages(alias).map(shownMessage),
       issues: client.listSyncIssues(alias),
       group: shownGroup(client, alias),
+    };
+  },
+
+  // Publishes the client's group documents and the tip that lists them
+  // (Cordn multi-device 4, 6), on the relay given, with the documents on the
+  // media server; a meta document too when `removed` is given. Gives the
+  // pairing code another device of the account reads it with, and the
+  // account's key, which that device signs in with.
+  async mdPublish({ name, aliases, removed, tipRelay }) {
+    const client = session(name);
+    const groups = [];
+    for (const alias of aliases ?? []) {
+      const gid = client.deriveGroupId(client.getGroup(alias).state);
+      const published = await publishGroupDocument({ session: client, mediaStore, gid });
+      groups.push({ gid, address: published.address });
+    }
+    let metaAddress;
+    if (removed) {
+      metaAddress = (await publishMetaDocument({ session: client, mediaStore, removed }))
+        .address;
+    }
+    let tip = tips.get(name);
+    if (!tip) {
+      tip = new NostrTipStore({
+        relayHandler: new ApplesauceRelayPool([tipRelay]),
+        ownerPrivateKey: Uint8Array.from(Buffer.from(client.privateKey, "hex")),
+        ownerPubkey: client.stablePubkey,
+      });
+      tips.set(name, tip);
+    }
+    await tip.publishTip({ groups, metaAddress, servers: [media] });
+    return {
+      connection: tip.toConnectionString([tipRelay]),
+      privateKey: client.privateKey,
+      groups,
     };
   },
 

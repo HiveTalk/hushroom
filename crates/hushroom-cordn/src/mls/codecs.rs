@@ -845,6 +845,24 @@ impl CordnGroup {
         self.inner.my_leaf_index
     }
 
+    /// Whose leaf this state holds: the identity at its own leaf.
+    pub fn own_identity_hex(&self) -> Option<String> {
+        self.inner.member_identity_hex(self.inner.my_leaf_index)
+    }
+
+    /// The exporter secrets of this epoch and of those kept before it: what
+    /// a state that takes this one's place keeps, so a message a late
+    /// sender sealed under the epoch left still opens (Cordn multi-device
+    /// 14, envelope retention parity).
+    pub fn exporter_secrets_to_hand_on(&self) -> BTreeMap<u64, Vec<u8>> {
+        let mut out = self.inner.former_exporter_secrets();
+        out.insert(
+            self.inner.epoch(),
+            self.inner.epoch_secrets.exporter_secret.clone(),
+        );
+        out
+    }
+
     pub fn members(&self) -> Vec<(u32, String)> {
         self.inner
             .members()
