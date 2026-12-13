@@ -11,6 +11,12 @@ pub const UNREADABLE_NOTICE: &str = "A message here could not be decrypted on th
 /// its event id starts with this.
 pub const UNREADABLE_EVENT_PREFIX: &str = "sys-unreadable-";
 
+/// What the timeline says where another device of this account sent a
+/// message with a key this device had used too, so it could not be read
+/// here (Cordn multi-device 10.1). The group is not behind for it.
+pub const SIBLING_SEND_NOTICE: &str =
+    "A message sent from this account on another device could not be read on this one.";
+
 /// Records that `msg` could not be read. A device with nowhere else to fetch
 /// the group's state from must say so in sight rather than pass over it
 /// (Cordn multi-device section 10.6), so the timeline gets one line for each
@@ -39,6 +45,12 @@ fn note_unreadable(
         tags: Vec::new(),
         media_key: None,
     });
+}
+
+/// Whether `row` is the line saying another device's message could not be
+/// read here.
+fn is_sibling_notice(row: &MessageRecord) -> bool {
+    row.kind == KIND_SYSTEM && row.content == SIBLING_SEND_NOTICE
 }
 
 impl AccountRuntime {
@@ -458,6 +470,37 @@ impl AccountRuntime {
                     }
                 }
                 ProcessOutcome::ProposalStored { .. } => {}
+                // Another device of this account sent it, with a key this
+                // one had used too. It is lost here, but this device is not
+                // behind: the group is not marked stale, and the timeline
+                // says so once for a run of them.
+                ProcessOutcome::SiblingSend { .. } => {
+                    let said_already = match new_rows.last() {
+                        Some(row) => is_sibling_notice(row),
+                        None => {
+                            let store = self.store.locked();
+                            store
+                                .latest_messages(gid, 1)?
+                                .last()
+                                .is_some_and(is_sibling_notice)
+                        }
+                    };
+                    if !said_already {
+                        new_rows.push(MessageRecord {
+                            gid: gid.to_string(),
+                            cursor: msg.cursor,
+                            event_id: format!("{UNREADABLE_EVENT_PREFIX}{}", msg.cursor),
+                            sender: String::new(),
+                            kind: KIND_SYSTEM,
+                            created_at: msg.at / 1000,
+                            at_ms: msg.at,
+                            direction: "inbound".into(),
+                            content: SIBLING_SEND_NOTICE.into(),
+                            tags: Vec::new(),
+                            media_key: None,
+                        });
+                    }
+                }
                 // A commit the group's rules refuse is left out by every
                 // member; what follows it, if others took it, shows below.
                 ProcessOutcome::Rejected { .. } => {}

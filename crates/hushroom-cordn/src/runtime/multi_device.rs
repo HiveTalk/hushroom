@@ -2,6 +2,7 @@
 //! it carries between an account's devices.
 
 use super::*;
+use crate::md::TipWrite;
 
 impl AccountRuntime {
     pub fn store_folders(&self) -> Result<FolderDoc, RuntimeError> {
@@ -82,16 +83,6 @@ impl AccountRuntime {
         cfg.relays = relays.clone();
         cfg.servers = servers.clone();
 
-        let outer = Tip::build_outer_dek_tip_with_signer(
-            &self.signer,
-            &eph_keys,
-            &cfg.d_tag,
-            &cfg.dek_hex,
-            &servers,
-            now_unix_secs(),
-        )
-        .await
-        .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
         let naddr = Naddr {
             kind: u32::from(TIP_OUTER_KIND),
             pubkey_hex: eph_keys.public_key_hex().to_string(),
@@ -102,19 +93,70 @@ impl AccountRuntime {
             .ok_or_else(|| RuntimeError::Invalid("Failed to encode connection string".into()))?;
         cfg.connection_string = Some(conn.clone());
         cfg.last_synced_at = Some(now_unix_secs());
-        // The tip has to be on a relay before sync is on: another device
-        // pairs by fetching it, and with none holding it the pairing code
-        // would open nothing.
+        // The tip is read before it is written: after sync was turned off
+        // this device still has the address, and another app of the account
+        // may have listed its groups there since, which a fresh tip would
+        // wipe. What is there is taken; a fresh one goes out only where the
+        // relays say there is none. And the tip has to be on a relay before
+        // sync is on: another device pairs by fetching it, and with none
+        // holding it the pairing code would open nothing.
         let real = matches!(self.transport_override, TransportOverride::RealRelays);
         if real {
-            self.relays
-                .publish(&relays, outer, std::time::Duration::from_secs(6))
+            let (found, answered) = self
+                .relays
+                .query_replaceable_with_answered(
+                    &relays,
+                    eph_keys.public_key_hex(),
+                    TIP_OUTER_KIND,
+                    &cfg.d_tag,
+                    std::time::Duration::from_secs(6),
+                )
                 .await
-                .map_err(|e| {
-                    RuntimeError::Invalid(format!(
-                        "no relay took the sync key, so sync stays off ({e})"
-                    ))
-                })?;
+                .map_err(RuntimeError::Coordinator)?;
+            let opened = match &found {
+                Some(outer) => {
+                    Some(Tip::parse_dek_from_outer_with_signer(outer, &self.signer).await)
+                }
+                None => None,
+            };
+            match TipWrite::decide(answered, opened) {
+                TipWrite::Adopt(parsed) => {
+                    cfg.dek_hex = parsed.dek_private_key_hex;
+                    if !parsed.servers.is_empty() {
+                        cfg.servers = parsed.servers;
+                    }
+                }
+                TipWrite::PublishFresh => {
+                    let outer = Tip::build_outer_dek_tip_with_signer(
+                        &self.signer,
+                        &eph_keys,
+                        &cfg.d_tag,
+                        &cfg.dek_hex,
+                        &servers,
+                        now_unix_secs(),
+                    )
+                    .await
+                    .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+                    self.relays
+                        .publish(&relays, outer, std::time::Duration::from_secs(6))
+                        .await
+                        .map_err(|e| {
+                            RuntimeError::Invalid(format!(
+                                "no relay took the sync key, so sync stays off ({e})"
+                            ))
+                        })?;
+                }
+                TipWrite::RefuseUnreadable => {
+                    return Err(RuntimeError::Invalid(
+                        "this device's sync key cannot be opened with this account, so sync stays off: pair with another device's code instead".into(),
+                    ));
+                }
+                TipWrite::RefuseUnreached => {
+                    return Err(RuntimeError::Invalid(
+                        "no relay answered, so sync stays off: it is turned on only once this device can see what is already there".into(),
+                    ));
+                }
+            }
         }
         {
             self.store.locked().save_md_config(&cfg)?;

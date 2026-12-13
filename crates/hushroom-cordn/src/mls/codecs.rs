@@ -609,6 +609,13 @@ pub enum ProcessOutcome {
         reason: String,
         sender_leaf_index: u32,
     },
+    /// A message from this device's own leaf at a key number it had used
+    /// already: another device of the account sent it, at the same place in
+    /// the leaf's ratchet as this one did (Cordn multi-device 10.1). It
+    /// cannot be opened here, and it is no sign this device is behind.
+    SiblingSend {
+        generation: u32,
+    },
     Failed(String),
 }
 
@@ -1079,6 +1086,10 @@ impl CordnGroup {
                 },
                 sender_leaf_index: sender_leaf,
             },
+            Err(GroupError::StaleGeneration {
+                leaf_index,
+                generation,
+            }) if leaf_index == own_leaf => ProcessOutcome::SiblingSend { generation },
             Err(e) => ProcessOutcome::Failed(e.to_string()),
         }
     }
