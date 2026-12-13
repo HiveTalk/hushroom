@@ -236,6 +236,16 @@ pub struct Staged {
     /// Sent as an inline/shrunk custom emoji or small GIF (`emoji-media` + `:shortcode:`)
     /// rather than a full-size attachment (`imeta`).
     pub shrink_inline: bool,
+    /// The file's own caption, as typed. The file [`draft_caption_index`]
+    /// names doesn't use it: the draft is its caption.
+    pub caption: String,
+}
+
+/// Which staged file the composer's draft captions: the first sent as a file
+/// of its own, as cordn.net has it. A file shrunk inline is part of the text,
+/// not a message of its own, so it has no caption.
+pub fn draft_caption_index(staged: &[Staged]) -> Option<usize> {
+    staged.iter().position(|file| !file.shrink_inline)
 }
 
 impl Staged {
@@ -270,6 +280,7 @@ impl Staged {
             image,
             spoiler: false,
             shrink_inline: false,
+            caption: String::new(),
         })
     }
 }
@@ -332,6 +343,9 @@ pub struct OutgoingFile {
     /// Sent as an inline/shrunk custom emoji or small GIF (`emoji-media` + `:shortcode:`)
     /// rather than a full-size attachment (`imeta`).
     pub shrink_inline: bool,
+    /// The file's own caption, as the network writes it, sent with it. Empty
+    /// for the first full-size file, which the message's text captions.
+    pub caption: String,
 }
 
 impl From<PathBuf> for OutgoingFile {
@@ -340,8 +354,36 @@ impl From<PathBuf> for OutgoingFile {
             path,
             spoiler: false,
             shrink_inline: false,
+            caption: String::new(),
         }
     }
+}
+
+/// The caption each full-size file of a message goes with, in order, where
+/// each file is a message of its own (one `imeta` each), as cordn.net sends
+/// them. The first carries the message's text, unless that text goes in a
+/// message of its own (`text_apart`: the custom emoji it names need tags the
+/// file's message can't carry), or the file has a caption of its own; every
+/// other file carries its own caption.
+pub fn file_captions(body: &str, files: &[OutgoingFile], text_apart: bool) -> Vec<String> {
+    files
+        .iter()
+        .enumerate()
+        .map(|(index, file)| {
+            if index == 0 && file.caption.is_empty() && !text_apart {
+                body.to_owned()
+            } else {
+                file.caption.clone()
+            }
+        })
+        .collect()
+}
+
+/// Whether a message's text needs a message of its own, besides its files':
+/// when no full-size file carries it.
+pub fn text_goes_apart(body: &str, files: &[OutgoingFile], text_apart: bool) -> bool {
+    let carried = !text_apart && files.first().is_some_and(|file| file.caption.is_empty());
+    !carried && (!body.trim().is_empty() || text_apart)
 }
 
 /// A file size as people read it: bytes, KB, then MB.
@@ -3118,6 +3160,83 @@ async fn run_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn outgoing(name: &str, caption: &str) -> OutgoingFile {
+        OutgoingFile {
+            caption: caption.into(),
+            ..PathBuf::from(name).into()
+        }
+    }
+
+    #[test]
+    fn the_text_captions_the_first_file_and_the_rest_carry_their_own() {
+        let one = [outgoing("a.png", "")];
+        assert_eq!(file_captions("hi", &one, false), ["hi"]);
+        assert!(!text_goes_apart("hi", &one, false), "the file carries it");
+
+        let several = [
+            outgoing("a.png", ""),
+            outgoing("b.png", "second"),
+            outgoing("c.png", ""),
+        ];
+        assert_eq!(
+            file_captions("hi", &several, false),
+            ["hi", "second", ""],
+            "cordn.net puts the text on the first file, not the last"
+        );
+        assert!(!text_goes_apart("hi", &several, false));
+
+        assert_eq!(
+            file_captions("", &several, false),
+            ["", "second", ""],
+            "no text leaves the first file bare"
+        );
+        assert!(!text_goes_apart("", &several, false));
+        assert!(!text_goes_apart("  ", &[], false), "nothing to send apart");
+        assert!(text_goes_apart("hi", &[], false), "text alone is a message");
+    }
+
+    #[test]
+    fn text_with_custom_emoji_goes_apart_from_the_files() {
+        let several = [outgoing("a.png", ""), outgoing("b.png", "second")];
+        assert_eq!(
+            file_captions("hi :cat:", &several, true),
+            ["", "second"],
+            "the text isn't sent twice"
+        );
+        assert!(text_goes_apart("hi :cat:", &several, true));
+        assert!(text_goes_apart("", &several, true), "the emoji tags still go");
+    }
+
+    #[test]
+    fn a_first_file_with_its_own_caption_sends_the_text_apart() {
+        let files = [outgoing("a.png", "own"), outgoing("b.png", "")];
+        assert_eq!(file_captions("hi", &files, false), ["own", ""]);
+        assert!(text_goes_apart("hi", &files, false));
+        assert!(!text_goes_apart("", &files, false));
+    }
+
+    #[test]
+    fn the_draft_captions_the_first_file_not_sent_inline() {
+        let staged = |shrunk: &[bool]| -> Vec<Staged> {
+            shrunk
+                .iter()
+                .map(|&shrink_inline| Staged {
+                    path: PathBuf::from("a.png"),
+                    name: "a.png".into(),
+                    size: 1,
+                    image: true,
+                    spoiler: false,
+                    shrink_inline,
+                    caption: String::new(),
+                })
+                .collect()
+        };
+        assert_eq!(draft_caption_index(&staged(&[])), None);
+        assert_eq!(draft_caption_index(&staged(&[false, false])), Some(0));
+        assert_eq!(draft_caption_index(&staged(&[true, false])), Some(1));
+        assert_eq!(draft_caption_index(&staged(&[true, true])), None);
+    }
 
     /// An animated GIF of `count` frames of one colour each, 50 ms apiece.
     fn gif(side: u32, count: u8) -> Vec<u8> {

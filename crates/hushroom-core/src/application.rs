@@ -1198,6 +1198,9 @@ pub enum Action {
     /// Toggle whether an image/GIF at this index is sent shrunk inline (`emoji-media` + `:shortcode:`)
     /// or full-size (`imeta`).
     ToggleShrinkInline(usize),
+    /// Set the caption of the file at this index of the next message. The
+    /// first file sent as a file of its own has the draft for its caption.
+    SetStagedCaption(usize, String),
     /// Save the attachment at `index` of an item.
     SaveAttachment {
         item: String,
@@ -1917,6 +1920,7 @@ impl Application {
             Action::Unstage(index) => self.unstage(index),
             Action::ToggleSpoiler(index) => self.toggle_spoiler(index),
             Action::ToggleShrinkInline(index) => self.toggle_shrink_inline(index),
+            Action::SetStagedCaption(index, caption) => self.set_staged_caption(index, caption),
             Action::SaveAttachment { item, index, path } => self.save_attachment(item, index, path),
             Action::ViewImage { item, index } => self.view_image(item, index),
             Action::PlayVideo {

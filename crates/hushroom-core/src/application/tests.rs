@@ -1057,6 +1057,65 @@ fn files_wait_in_the_composer_until_sent() {
 }
 
 #[test]
+fn each_file_after_the_first_carries_its_own_caption() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str| {
+        let path = folder.path().join(name);
+        std::fs::File::create(&path).unwrap().set_len(3).unwrap();
+        path
+    };
+    let (sticker, cat, dog, notes) = (
+        file("sticker.png"),
+        file("cat.png"),
+        file("dog.png"),
+        file("notes.txt"),
+    );
+    let mut app = connected();
+    app.state.strip_tracking = true;
+    app.dispatch(Action::Stage(vec![
+        sticker.clone(),
+        cat.clone(),
+        dog.clone(),
+        notes.clone(),
+    ]));
+    app.dispatch(Action::ToggleShrinkInline(0));
+    assert_eq!(
+        chat::draft_caption_index(app.state.staged()),
+        Some(1),
+        "a file sent inline is text, so the next file takes the draft"
+    );
+    app.dispatch(Action::SetStagedCaption(0, "ignored: sent inline".into()));
+    app.dispatch(Action::SetStagedCaption(1, "ignored: the draft captions it".into()));
+    app.dispatch(Action::SetStagedCaption(
+        2,
+        "  a dog https://example.com/d?utm_source=x \n".into(),
+    ));
+    app.dispatch(Action::SetStagedCaption(3, "   ".into()));
+    app.dispatch(Action::SetStagedCaption(9, "no such file".into()));
+    app.dispatch(Action::SetDraft("both of them".into()));
+    let Command::Send { body, files, .. } = send_command(app.dispatch(Action::Send)) else {
+        unreachable!()
+    };
+    assert_eq!(body, "both of them");
+    let captions: Vec<_> = files.iter().map(|file| file.caption.as_str()).collect();
+    assert_eq!(
+        captions,
+        ["", "", "a dog https://example.com/d", ""],
+        "captions go trimmed and in wire form; a blank one is none"
+    );
+    app.apply(Event::SendResult {
+        room: "dm".into(),
+        body,
+        result: Err("offline".into()),
+    });
+    assert_eq!(
+        app.state.staged()[2].caption,
+        "  a dog https://example.com/d?utm_source=x \n",
+        "a failed send keeps each caption as typed"
+    );
+}
+
+#[test]
 fn a_drop_is_refused_whole_as_discords_client_refuses_it() {
     let folder = tempfile::tempdir().unwrap();
     let file = |name: &str, size: u64| {
