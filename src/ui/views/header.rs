@@ -710,11 +710,15 @@ pub fn render_header(
                         ),
                 )
             })
-            .when(is_admin && !is_direct, |d| {
+            .when(is_admin, |d| {
                 d.child(icon_btn(
                     "hdr-edit-group-btn",
                     Lucide::Pencil,
-                    "Edit Group Name & Description",
+                    if is_direct {
+                        "Rename Conversation"
+                    } else {
+                        "Edit Group Name & Description"
+                    },
                     false,
                     Side::Bottom,
                     &p,

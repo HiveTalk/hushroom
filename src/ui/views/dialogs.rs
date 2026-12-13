@@ -1063,10 +1063,15 @@ pub fn render_dialogs(
         };
         let is_cat = kind == hushroom_core::chat::ChannelKind::Category
             || matches!(&ask, ChannelAsk::Edit(r) | ChannelAsk::Delete(r) if r.starts_with("staircase:folder:"));
+        // A DM is renamed here too; with its name cleared it is named after
+        // the other person again.
+        let is_dm = matches!(&ask, ChannelAsk::Edit(r)
+            if s.app.state.rooms.iter().any(|room| room.id == *r && room.direct));
         let (dlg_title, confirm_lbl) = match (&ask, is_cat) {
             (ChannelAsk::Create { .. }, true) => ("Create Category", "Create"),
             (ChannelAsk::Create { .. }, false) => ("Create Channel", "Create"),
             (ChannelAsk::Edit(_), true) => ("Rename Category", "Save"),
+            (ChannelAsk::Edit(_), false) if is_dm => ("Rename Conversation", "Save"),
             (ChannelAsk::Edit(_), false) => ("Edit Group Channel", "Save Changes"),
             (ChannelAsk::Duplicate(_), _) => ("Duplicate Channel", "Duplicate"),
             (ChannelAsk::Delete(_), true) => ("Delete Category", "Delete"),
@@ -1110,7 +1115,7 @@ pub fn render_dialogs(
                             st.cordn_cmd(
                                 CordnCommand::UpdateGroupMetadata {
                                     room: room.clone(),
-                                    name: (!name.is_empty()).then_some(name),
+                                    name: (!name.is_empty() || is_dm).then_some(name),
                                     description: Some(description),
                                     icon: (group_edit == Some(false)).then_some(icon),
                                     picture: Some(picture),
@@ -1166,6 +1171,8 @@ pub fn render_dialogs(
                         .child(
                             Input::new("ch-dlg-name").state(&ch_name_in).placeholder(if is_cat {
                                 "Category name"
+                            } else if is_dm {
+                                "Empty: named after them"
                             } else {
                                 "Channel name"
                             }),
@@ -1197,7 +1204,7 @@ pub fn render_dialogs(
                                     .placeholder("https://…"),
                             )
                         })
-                        .when(!is_cat && !live_cats.is_empty(), |d| {
+                        .when(!is_cat && !is_dm && !live_cats.is_empty(), |d| {
                             d.child(render_category_picker(
                                 &live_cats,
                                 s.channel_category_selected.as_deref(),
