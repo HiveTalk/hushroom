@@ -370,7 +370,7 @@ pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::Any
                         .child(
                             Button::new(
                                 SharedString::from(format!("coord-rec-{ix}")),
-                                "Reconcile Groups",
+                                "Republish Key Package",
                             )
                             .size(ButtonSize::Xs)
                             .variant(ButtonVariant::Secondary)

@@ -379,16 +379,9 @@ fn render_sidebar_and_dock(
             let coord_pk = sid.strip_prefix("staircase:coord:").map(str::to_owned);
 
             let store_new_grp = store.clone();
-            let store_sec = store.clone();
-            let store_share_link = store.clone();
-            let store_inv_hdr = store.clone();
             let store_cfg = store.clone();
-            let store_reconcile = store.clone();
             let store_rediscover = store.clone();
-            let coord_pk_rec = coord_pk.clone();
             let coord_pk_red = coord_pk.clone();
-            let selected_for_share = selected_room.clone();
-            let selected_for_inv = selected_room.clone();
 
             let menu_open = *coord_hdr_menu_open.read(cx);
             let menu_toggle_btn = coord_hdr_menu_open.clone();
@@ -428,54 +421,11 @@ fn render_sidebar_and_dock(
                     .into_any_element()
             };
 
-            let mut menu_rows: Vec<gpui::AnyElement> = vec![make_menu_item(
-                "coord-hdr-sec",
-                "Security & Invite QR".into(),
-                Lucide::Shield,
-                true,
-                std::rc::Rc::new(move |cx| {
-                    store_sec.update(cx, |st, cx| {
-                        st.open_security_modal(cx);
-                    });
-                }),
-            )];
-
-            if let Some(sel_rid) = selected_for_inv {
-                menu_rows.push(make_menu_item(
-                    "coord-hdr-invite",
-                    "Invite Members".into(),
-                    Lucide::UserPlus,
-                    false,
-                    std::rc::Rc::new(move |cx| {
-                        open_room_invite_popover(&store_inv_hdr, &sel_rid, cx);
-                    }),
-                ));
-            }
-            if let Some(sel_rid) = selected_for_share {
-                menu_rows.push(make_menu_item(
-                    "coord-hdr-share",
-                    invite_copy_label(store.read(cx).layout.invite_link_style, &store.read(cx).layout.invite_link_custom).into(),
-                    Lucide::Link,
-                    false,
-                    std::rc::Rc::new(move |cx| {
-                        store_share_link.update(cx, |st, cx| {
-                            st.copy_cordn_invite(sel_rid.clone(), true, cx);
-                        });
-                    }),
-                ));
-            }
-
+            // What a coordinator holds: its channels, and the upkeep of the
+            // coordinator itself. Inviting is per channel and categories are
+            // the account's, so neither is offered here.
             let store_new_voice_grp = store.clone();
-            let store_new_cat_menu = store.clone();
-            let sid_new_cat_menu = sid.clone();
-            menu_rows.push(
-                div()
-                    .my_1()
-                    .h(px(1.0))
-                    .w_full()
-                    .bg(theme_pop.border)
-                    .into_any_element(),
-            );
+            let mut menu_rows: Vec<gpui::AnyElement> = Vec::new();
             menu_rows.push(make_menu_item(
                 "coord-hdr-new-text",
                 "Create Text Channel".into(),
@@ -502,43 +452,16 @@ fn render_sidebar_and_dock(
                     });
                 }),
             ));
-            menu_rows.push(make_menu_item(
-                "coord-hdr-new-cat",
-                "Create Category".into(),
-                Lucide::FolderPlus,
-                false,
-                std::rc::Rc::new(move |cx| {
-                    store_new_cat_menu.update(cx, |st, cx| {
-                        st.dispatch(
-                            Action::NewChannel {
-                                place: sid_new_cat_menu.clone(),
-                                kind: chat::ChannelKind::Category,
-                            },
-                            cx,
-                        );
-                    });
-                }),
-            ));
-
             if let Some(pk) = coord_pk {
-                let pk_reconcile = coord_pk_rec.unwrap_or_else(|| pk.clone());
                 let pk_rediscover = coord_pk_red.unwrap_or_else(|| pk.clone());
-                menu_rows.push(make_menu_item(
-                    "coord-hdr-reconcile",
-                    "Reconcile Groups".into(),
-                    Lucide::RefreshCw,
-                    false,
-                    std::rc::Rc::new(move |cx| {
-                        store_reconcile.update(cx, |st, cx| {
-                            st.cordn_cmd(
-                                CordnCommand::ReconcileCoordinator {
-                                    pubkey: pk_reconcile.clone(),
-                                },
-                                cx,
-                            );
-                        });
-                    }),
-                ));
+                menu_rows.push(
+                    div()
+                        .my_1()
+                        .h(px(1.0))
+                        .w_full()
+                        .bg(theme_pop.border)
+                        .into_any_element(),
+                );
                 menu_rows.push(make_menu_item(
                     "coord-hdr-rediscover",
                     "Rediscover Relays".into(),
