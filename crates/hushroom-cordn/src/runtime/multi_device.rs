@@ -506,8 +506,116 @@ impl AccountRuntime {
         });
     }
 
+    /// Follows the tip, so that what another device publishes is taken in
+    /// as it comes rather than at the next periodic sync: a group made,
+    /// moved on or left elsewhere shows here within seconds. The periodic
+    /// sync stays, for a tip published while no relay was connected.
+    fn start_md_tip_watch(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let mut events = self.subscribe();
+        tokio::spawn(async move {
+            loop {
+                let Some(rt) = weak.upgrade() else { return };
+                let cfg = rt.md_config().unwrap_or_default();
+                let author = NostrKeys::parse_secret(&cfg.eph_hex)
+                    .ok()
+                    .map(|k| k.public_key_hex().to_string());
+                let peers = match &author {
+                    Some(_) if cfg.enabled && !cfg.d_tag.is_empty() => {
+                        let relays = rt.effective_tip_relays(&cfg.relays);
+                        rt.relays.peers_for(&relays).await
+                    }
+                    _ => Vec::new(),
+                };
+                drop(rt);
+                let watched = (
+                    cfg.enabled,
+                    cfg.eph_hex.clone(),
+                    cfg.d_tag.clone(),
+                    cfg.relays.clone(),
+                );
+                let (tx, mut rx) =
+                    tokio::sync::mpsc::unbounded_channel::<crate::nostr::event::NostrEvent>();
+                let mut subs = Vec::with_capacity(peers.len());
+                if let Some(author) = author.filter(|_| !peers.is_empty()) {
+                    let mut filter = Filter {
+                        kinds: Some(vec![TIP_OUTER_KIND]),
+                        authors: Some(vec![author]),
+                        since: Some(now_unix_secs().saturating_sub(30)),
+                        ..Default::default()
+                    };
+                    filter.tags.insert('d', vec![cfg.d_tag.clone()]);
+                    for peer in peers {
+                        let mut sub = peer.subscribe(vec![filter.clone()]);
+                        let tx = tx.clone();
+                        subs.push(tokio::spawn(async move {
+                            while let Some(item) = sub.recv().await {
+                                if let SubscriptionItem::Event(ev) = item
+                                    && ev.verify().is_ok()
+                                    && tx.send(ev).is_err()
+                                {
+                                    break;
+                                }
+                            }
+                        }));
+                    }
+                }
+                drop(tx);
+                let mut seen = HashSet::new();
+                // Without a subscription, settings changing (sync turned on,
+                // a pairing) is what starts one; so is a minute passing.
+                let retry = tokio::time::sleep(std::time::Duration::from_secs(60));
+                tokio::pin!(retry);
+                let ended = loop {
+                    tokio::select! {
+                        got = rx.recv(), if !subs.is_empty() => match got {
+                            Some(ev) => {
+                                if !seen.insert(ev.id.clone()) {
+                                    continue;
+                                }
+                                let Some(rt) = weak.upgrade() else { break true };
+                                match rt.reconcile_tip().await {
+                                    Ok(r) if !r.unresolved.is_empty() => {
+                                        tracing::debug!(groups = r.unresolved.len(), "multi-device tip read in part")
+                                    }
+                                    Ok(_) => {}
+                                    Err(e) => tracing::warn!(%e, "multi-device tip not taken in"),
+                                }
+                            }
+                            None => {
+                                // Every relay closed the subscription.
+                                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                                break false;
+                            }
+                        },
+                        _ = &mut retry, if subs.is_empty() => break false,
+                        ev = events.recv() => match ev {
+                            Ok(RuntimeEvent::SettingsChanged)
+                            | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                                let Some(rt) = weak.upgrade() else { break true };
+                                let now = rt.md_config().unwrap_or_default();
+                                if (now.enabled, now.eph_hex, now.d_tag, now.relays) != watched {
+                                    break false;
+                                }
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break true,
+                            _ => {}
+                        },
+                    }
+                };
+                for h in subs {
+                    h.abort();
+                }
+                if ended {
+                    return;
+                }
+            }
+        });
+    }
+
     pub fn start_multi_device_follow(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
         self.start_md_publisher();
+        self.start_md_tip_watch();
         let rt = self.clone();
         tokio::spawn(async move {
             let mut rt_events = rt.subscribe();

@@ -355,6 +355,11 @@ Built on 2026-12-13:
   could not go out. Turning sync on or pairing publishes the groups the tip
   does not list, so pairing two devices that each have groups gives both
   all of them.
+- Each device follows the tip on its relays (`start_md_tip_watch`) and takes
+  in a new one as it comes, so what another device publishes shows within
+  seconds instead of at the next 45-second sync, which stays for a tip
+  published while no relay was connected. Added after the first test
+  against cordn.net, where a group deleted there could stay up to a minute.
 - Tests: in `crates/hushroom-cordn/tests/multi_device.rs`, both devices
   publish: a group reaches a newly paired device; a commit on either reaches
   the other, chained by `prev`; the commit point goes out under the live

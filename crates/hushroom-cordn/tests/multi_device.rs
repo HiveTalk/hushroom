@@ -1076,3 +1076,46 @@ async fn two_devices_publishing_at_once_both_end_up_listed() {
         }
     }
 }
+
+/// Waits up to ten seconds for `check` to hold.
+async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
+    for _ in 0..100 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{what} did not happen within ten seconds");
+}
+
+#[tokio::test]
+async fn a_following_device_takes_in_the_tip_as_it_changes() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+    let _follow = laptop.start_multi_device_follow();
+
+    // A group made on the desktop shows on the laptop, with no sync asked for.
+    let coordinator = fleet.coordinator_pk.clone();
+    let made = fleet
+        .desktop
+        .create_group(Some(&coordinator), "Made", "", vec![], None)
+        .await
+        .unwrap()
+        .gid;
+    fleet.desktop.publish_multi_device().await.unwrap();
+    eventually("the new group reaching the laptop", || {
+        laptop.store_group(&made).unwrap().is_some()
+    })
+    .await;
+
+    // And one left on the desktop is left on the laptop.
+    fleet.desktop.leave_group(&gid).await.unwrap();
+    fleet.desktop.publish_multi_device().await.unwrap();
+    eventually("the leave reaching the laptop", || {
+        laptop.store_group(&gid).unwrap().unwrap().status == "left"
+    })
+    .await;
+}
