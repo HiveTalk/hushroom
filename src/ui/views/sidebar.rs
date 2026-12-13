@@ -2220,7 +2220,7 @@ fn render_dm_row(
                     window.prevent_default();
                     cx.stop_propagation();
                     store_close.update(cx, |st, cx| {
-                        st.dispatch(Action::CloseDm(rid_close.clone()), cx);
+                        st.dispatch(Action::AskLeaveGroup(rid_close.clone()), cx);
                     });
                 })
                 .child(Icon::new(Lucide::X).size(px(12.0)).color(p.muted)),
