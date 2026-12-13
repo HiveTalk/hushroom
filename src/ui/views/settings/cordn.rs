@@ -418,13 +418,11 @@ pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::Any
                                 .size(ButtonSize::Xs)
                                 .variant(ButtonVariant::Destructive)
                                 .on_click(move |_, _, cx| {
+                                    // Removing takes its groups from this
+                                    // device, so it is confirmed first.
                                     st_rm.update(cx, |s, cx| {
-                                        s.cordn_cmd(
-                                            CordnCommand::RemoveCoordinator {
-                                                pubkey: pk_rm.clone(),
-                                            },
-                                            cx,
-                                        );
+                                        s.confirm_remove_coordinator = Some(pk_rm.clone());
+                                        cx.notify();
                                     });
                                 }),
                         ),

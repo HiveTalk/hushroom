@@ -1574,6 +1574,23 @@ pub fn render_dialogs(
             )
         });
     let confirm_set_aside = s.confirm_set_aside;
+    // The coordinator being removed, with what goes with it.
+    let removing_coordinator = s.confirm_remove_coordinator.as_ref().and_then(|pk| {
+        s.app
+            .state
+            .cordn
+            .as_ref()?
+            .coordinators
+            .iter()
+            .find(|c| c.pubkey.eq_ignore_ascii_case(pk))
+            .cloned()
+    });
+    let only_coordinator = s
+        .app
+        .state
+        .cordn
+        .as_ref()
+        .is_some_and(|snap| snap.coordinators.len() < 2);
     let switch_voice = s.app.state.switch_voice.clone();
     let prof_is_self = prof_snap
         .as_ref()
@@ -2160,6 +2177,69 @@ pub fn render_dialogs(
     }
     #[cfg(not(feature = "cordn"))]
     let _ = confirm_set_aside;
+
+    if let Some(coordinator) = removing_coordinator {
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        let pk = coordinator.pubkey.clone();
+        let label = if coordinator.label.trim().is_empty() {
+            short_id(&coordinator.npub)
+        } else {
+            coordinator.label.clone()
+        };
+        let plural = |n: usize, one: &str, many: &str| {
+            format!("{n} {}", if n == 1 { one } else { many })
+        };
+        let removal = coordinator.removal;
+        let description = if only_coordinator {
+            format!(
+                "{label} is the only coordinator. Hushroom needs one to create groups and be \
+                 invited, so add another before removing it."
+            )
+        } else {
+            format!(
+                "This removes {label} and deletes everything this device keeps for it: {}, \
+                 {} kept for it and {}. The key packages this device published there are \
+                 taken back, so nobody can invite you through it. The groups' messages stay \
+                 on the coordinator for the other members, who are not affected. This can't \
+                 be undone: to read those groups again, someone has to invite you.",
+                plural(removal.groups, "group", "groups"),
+                plural(removal.key_packages, "key package", "key packages"),
+                plural(removal.invitations, "invitation", "invitations"),
+            )
+        };
+        let dialog = AlertDialog::new("confirm-remove-coordinator", "Remove Coordinator?")
+            .open(true)
+            .description(description)
+            .on_cancel(move |_, _, cx| {
+                st_cancel.update(cx, |s, cx| {
+                    s.confirm_remove_coordinator = None;
+                    cx.notify();
+                });
+            });
+        let dialog = if only_coordinator {
+            dialog.confirm_label("OK").on_confirm({
+                let st = st_ok.clone();
+                move |_, _, cx| {
+                    st.update(cx, |s, cx| {
+                        s.confirm_remove_coordinator = None;
+                        cx.notify();
+                    });
+                }
+            })
+        } else {
+            dialog
+                .confirm_label("Remove Coordinator")
+                .destructive(true)
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |s, cx| {
+                        s.confirm_remove_coordinator = None;
+                        s.cordn_cmd(CordnCommand::RemoveCoordinator { pubkey: pk.clone() }, cx);
+                    });
+                })
+        };
+        nodes.push(dialog.into_any_element());
+    }
 
     #[cfg(feature = "cordn")]
     if let Some(question) = key_package_question {

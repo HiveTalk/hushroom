@@ -412,12 +412,28 @@ impl Cordn {
         });
     }
 
+    /// Removes a coordinator with everything this device keeps for it,
+    /// once the person has confirmed; see `AccountRuntime::purge_coordinator`.
     async fn on_remove_coordinator(&mut self, pubkey: String, events: &UnboundedSender<Event>) {
-        if let Err(e) = self.runtime.remove_coordinator(&pubkey).await {
-            let _ = events.send(Event::Error(format!("Couldn't remove coordinator: {e}")));
-        } else {
-            self.publish_lists(events);
-            self.publish_snapshot(events);
+        match self.runtime.purge_coordinator(&pubkey).await {
+            Err(e) => {
+                let _ = events.send(Event::Error(format!("Couldn't remove coordinator: {e}")));
+            }
+            Ok(done) => {
+                self.publish_lists(events);
+                self.publish_snapshot(events);
+                let groups = done.removed.groups;
+                let mut notice = format!(
+                    "Coordinator removed, with {groups} group{} on this device.",
+                    if groups == 1 { "" } else { "s" }
+                );
+                if done.withdrawn.is_none() {
+                    notice.push_str(
+                        " It couldn't be reached, so it still lists this device's key packages.",
+                    );
+                }
+                let _ = self.done_tx.send(Done::OperationNotice(Some(notice)));
+            }
         }
     }
 

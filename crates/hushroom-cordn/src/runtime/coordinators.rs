@@ -193,6 +193,75 @@ impl AccountRuntime {
         Ok(discovered)
     }
 
+    /// What [`Self::purge_coordinator`] would take from this device.
+    pub fn coordinator_purge_impact(&self, pubkey: &str) -> Result<CoordinatorPurge, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.coordinator_purge_impact(pubkey)?)
+    }
+
+    /// Removes a coordinator and everything this device keeps for it, as
+    /// cordn-web's "Remove coordinator" does. First the key packages this
+    /// device published there are taken back, so nobody invites the account
+    /// through a coordinator it no longer reads; a package another device
+    /// published is left alone, as are the group messages the coordinator
+    /// stores and the other members. A coordinator that can't be reached in
+    /// [`PURGE_WITHDRAW_TIMEOUT`] keeps its packages, and the removal here
+    /// goes on: [`PurgedCoordinator::withdrawn`] is then `None`.
+    ///
+    /// The last coordinator is not removed: with none, the defaults would
+    /// come back at the next start.
+    pub async fn purge_coordinator(&self, pubkey: &str) -> Result<PurgedCoordinator, RuntimeError> {
+        let pk = pubkey.to_ascii_lowercase();
+        let coordinators = self.store_coordinators()?;
+        if !coordinators
+            .iter()
+            .any(|c| c.pubkey.eq_ignore_ascii_case(&pk))
+        {
+            return Err(RuntimeError::Invalid("That coordinator isn't added".into()));
+        }
+        if coordinators.len() < 2 {
+            return Err(RuntimeError::Invalid(
+                "Hushroom needs at least one coordinator: add another before removing this one"
+                    .into(),
+            ));
+        }
+        let held: HashSet<String> = {
+            let store = self.store.locked();
+            store.key_package_infos()?
+        }
+        .into_iter()
+        .filter(|k| k.coordinator_pubkey.eq_ignore_ascii_case(&pk))
+        .map(|k| k.kp_ref)
+        .collect();
+        let withdraw = async {
+            let api = self.session(&pk).await.ok()?;
+            let served = api.kp_list_own(self.signer.pubkey_hex()).await.ok()?;
+            let ours: Vec<String> = served
+                .into_iter()
+                .map(|k| k.kp_ref)
+                .filter(|kp_ref| held.contains(kp_ref))
+                .collect();
+            if ours.is_empty() {
+                return Some(0);
+            }
+            let removed = api.kp_remove(ours).await.ok()?;
+            Some(removed.kp_refs.len())
+        };
+        let withdrawn = tokio::time::timeout(PURGE_WITHDRAW_TIMEOUT, withdraw)
+            .await
+            .ok()
+            .flatten();
+        let removed = {
+            let store = self.store.locked();
+            store.purge_coordinator(&pk)?
+        };
+        self.sessions.lock().await.remove(&pk);
+        let _ = self.events_tx.send(RuntimeEvent::CoordinatorsChanged);
+        let _ = self.events_tx.send(RuntimeEvent::WelcomesUpdated);
+        let _ = self.events_tx.send(RuntimeEvent::JoinRequestsUpdated);
+        Ok(PurgedCoordinator { removed, withdrawn })
+    }
+
     pub async fn remove_coordinator(&self, pubkey: &str) -> Result<(), RuntimeError> {
         let pk = pubkey.to_ascii_lowercase();
         {
@@ -431,4 +500,17 @@ impl AccountRuntime {
     }
 
     // ---- Groups, DMs & Invites
+}
+
+/// How long removing a coordinator waits to take its key packages back.
+pub const PURGE_WITHDRAW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What [`AccountRuntime::purge_coordinator`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PurgedCoordinator {
+    /// What was removed from this device.
+    pub removed: CoordinatorPurge,
+    /// How many key packages the coordinator gave back, or `None` when it
+    /// couldn't be reached and still holds them.
+    pub withdrawn: Option<usize>,
 }

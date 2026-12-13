@@ -32,7 +32,7 @@ use hushroom_cordn::{
         nip46::{AuthUrlCallback, Nip46Client, Nip46SessionConfig, NostrConnectPending},
         profiles::{self, ProfileDetails},
     },
-    runtime::{AccountRuntime, RuntimeError, RuntimeEvent, TransportOverride},
+    runtime::{AccountRuntime, CoordinatorPurge, RuntimeError, RuntimeEvent, TransportOverride},
     secret::SecretString,
     store::{
         CoordinatorRecord, GroupRecord, JoinRequestRecord, MessageRecord, ProfileRecord,
@@ -511,6 +511,9 @@ pub struct CordnCoordinator {
     /// The account's key packages for this coordinator, on this device and
     /// as the coordinator lists them. `None` until it has been asked.
     pub key_packages: Option<CoordinatorKeyPackages>,
+    /// What removing it would take from this device, as its confirmation
+    /// says.
+    pub removal: CoordinatorPurge,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -2261,6 +2264,7 @@ fn coordinator_summary(c: &CoordinatorRecord) -> CordnCoordinator {
             (!lbl.is_empty()).then_some(lbl),
         ),
         key_packages: None,
+        removal: CoordinatorPurge::default(),
     }
 }
 

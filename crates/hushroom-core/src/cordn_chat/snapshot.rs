@@ -73,6 +73,10 @@ impl Cordn {
             .into_iter()
             .map(|c| CordnCoordinator {
                 key_packages: self.key_packages.get(&c.pubkey).cloned(),
+                removal: self
+                    .runtime
+                    .coordinator_purge_impact(&c.pubkey)
+                    .unwrap_or_default(),
                 ..coordinator_summary(&c)
             })
             .collect();

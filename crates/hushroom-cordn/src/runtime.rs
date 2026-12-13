@@ -81,6 +81,8 @@ pub use catch_up::{UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE};
 mod commits;
 pub use commits::{CHANGE_NOTICE_EVENT_PREFIX, LOST_CHANGE_NOTICE, UNDONE_CHANGE_NOTICE};
 mod people;
+pub use crate::store::CoordinatorPurge;
+pub use coordinators::PurgedCoordinator;
 pub use people::{Nip65Publish, Nip65Sync};
 
 /// The longest private nickname kept, in characters.
