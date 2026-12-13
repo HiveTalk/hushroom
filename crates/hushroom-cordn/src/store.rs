@@ -690,6 +690,30 @@ impl CordnStore {
              );",
         )?;
 
+        // Which coordinators each last-resort key package is published on:
+        // one package serves the account on all of them (Cordn multi-device
+        // 11.5). Made once from what each package's row names.
+        let claims_new: bool = conn.query_row(
+            "SELECT COUNT(*) = 0 FROM sqlite_master WHERE type = 'table' AND name = 'key_package_claims'",
+            [],
+            |r| r.get(0),
+        )?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS key_package_claims (
+                 kp_ref TEXT NOT NULL,
+                 coordinator_pubkey TEXT NOT NULL,
+                 PRIMARY KEY (kp_ref, coordinator_pubkey)
+             );",
+        )?;
+        if claims_new {
+            conn.execute(
+                "INSERT OR IGNORE INTO key_package_claims (kp_ref, coordinator_pubkey)
+                 SELECT kp_ref, coordinator_pubkey FROM key_packages
+                 WHERE is_last_resort = 1 AND consumed = 0",
+                [],
+            )?;
+        }
+
         // Migrate existing Phase 1 databases seamlessly.
         for ddl in [
             "ALTER TABLE coordinators ADD COLUMN relays_pinned INTEGER NOT NULL DEFAULT 0",
@@ -926,7 +950,11 @@ impl CordnStore {
         };
         Ok(CoordinatorPurge {
             groups: count("SELECT COUNT(*) FROM groups WHERE coordinator_pubkey = ?1")?,
-            key_packages: count("SELECT COUNT(*) FROM key_packages WHERE coordinator_pubkey = ?1")?,
+            key_packages: count(
+                "SELECT COUNT(*) FROM key_packages WHERE coordinator_pubkey = ?1
+                 AND (is_last_resort = 0 OR kp_ref NOT IN
+                      (SELECT kp_ref FROM key_package_claims WHERE coordinator_pubkey != ?1))",
+            )?,
             invitations: count("SELECT COUNT(*) FROM welcomes WHERE coordinator_pubkey = ?1")?,
         })
     }
@@ -951,13 +979,18 @@ impl CordnStore {
                 params![pk],
             )?;
         }
-        for table in [
-            "acks",
-            "join_requests",
-            "welcomes",
-            "key_packages",
-            "groups",
-        ] {
+        // A last-resort package published on other coordinators too is
+        // theirs still: only this coordinator's claim on it goes.
+        writes.execute(
+            "DELETE FROM key_package_claims WHERE coordinator_pubkey = ?1",
+            params![pk],
+        )?;
+        writes.execute(
+            "DELETE FROM key_packages WHERE coordinator_pubkey = ?1
+             AND (is_last_resort = 0 OR kp_ref NOT IN (SELECT kp_ref FROM key_package_claims))",
+            params![pk],
+        )?;
+        for table in ["acks", "join_requests", "welcomes", "groups"] {
             writes.execute(
                 &format!("DELETE FROM {table} WHERE coordinator_pubkey = ?1"),
                 params![pk],
@@ -1918,9 +1951,10 @@ impl CordnStore {
         let row: Option<String> = self
             .conn
             .query_row(
-                "SELECT kp_ref FROM key_packages
-                 WHERE coordinator_pubkey = ?1 AND is_last_resort = 1 AND consumed = 0
-                 ORDER BY created_at DESC LIMIT 1",
+                "SELECT k.kp_ref FROM key_packages k
+                 JOIN key_package_claims c ON c.kp_ref = k.kp_ref
+                 WHERE c.coordinator_pubkey = ?1 AND k.is_last_resort = 1 AND k.consumed = 0
+                 ORDER BY k.created_at DESC LIMIT 1",
                 params![coordinator_pubkey.to_ascii_lowercase()],
                 |r| r.get(0),
             )
@@ -1955,6 +1989,10 @@ impl CordnStore {
     pub fn delete_key_package(&self, kp_ref: &str) -> Result<bool, StoreError> {
         let gone = self.conn.execute(
             "DELETE FROM key_packages WHERE kp_ref = ?1",
+            params![kp_ref],
+        )?;
+        self.conn.execute(
+            "DELETE FROM key_package_claims WHERE kp_ref = ?1",
             params![kp_ref],
         )?;
         Ok(gone > 0)
@@ -1996,6 +2034,126 @@ impl CordnStore {
             coordinator_pubkey.to_ascii_lowercase()
         );
         self.set_kv(&key, kp_ref.as_bytes())
+    }
+
+    /// The coordinators a last-resort key package is published on, as this
+    /// device knows it.
+    pub fn key_package_claims(&self, kp_ref: &str) -> Result<Vec<String>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT coordinator_pubkey FROM key_package_claims WHERE kp_ref = ?1
+             ORDER BY coordinator_pubkey",
+        )?;
+        let rows = stmt.query_map(params![kp_ref], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Notes that a coordinator serves this last-resort key package, in
+    /// place of any other of the account's: it keeps one. Returns whether
+    /// that changed anything.
+    pub fn claim_last_resort(
+        &self,
+        kp_ref: &str,
+        coordinator_pubkey: &str,
+    ) -> Result<bool, StoreError> {
+        let pk = coordinator_pubkey.to_ascii_lowercase();
+        let others = self.conn.execute(
+            "DELETE FROM key_package_claims WHERE coordinator_pubkey = ?1 AND kp_ref != ?2",
+            params![pk, kp_ref],
+        )?;
+        let added = self.conn.execute(
+            "INSERT OR IGNORE INTO key_package_claims (kp_ref, coordinator_pubkey) VALUES (?1, ?2)",
+            params![kp_ref, pk],
+        )?;
+        Ok(others + added > 0)
+    }
+
+    /// Notes that a coordinator no longer serves this key package.
+    pub fn drop_key_package_claim(
+        &self,
+        kp_ref: &str,
+        coordinator_pubkey: &str,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "DELETE FROM key_package_claims WHERE kp_ref = ?1 AND coordinator_pubkey = ?2",
+            params![kp_ref, coordinator_pubkey.to_ascii_lowercase()],
+        )?;
+        Ok(())
+    }
+
+    /// Takes another device's word for where a last-resort key package is
+    /// published (11.5): exactly those coordinators, each in place of any
+    /// other package of the account's. Returns whether that changed
+    /// anything.
+    pub fn set_last_resort_claims(
+        &self,
+        kp_ref: &str,
+        coordinators: &[String],
+    ) -> Result<bool, StoreError> {
+        let before = self.key_package_claims(kp_ref)?;
+        let mut changed = false;
+        for pk in &before {
+            if !coordinators.iter().any(|c| c.eq_ignore_ascii_case(pk)) {
+                self.drop_key_package_claim(kp_ref, pk)?;
+                changed = true;
+            }
+        }
+        for pk in coordinators {
+            changed |= self.claim_last_resort(kp_ref, pk)?;
+        }
+        Ok(changed)
+    }
+
+    /// The account's last-resort key package, the one every coordinator
+    /// should serve and the meta document carries (11.5): `preferred` when
+    /// it is held and published somewhere, else the newest one published
+    /// somewhere. One published nowhere never displaces one that is.
+    pub fn account_last_resort(
+        &self,
+        preferred: Option<&str>,
+    ) -> Result<Option<KeyPackageRecord>, StoreError> {
+        let claimed = |kp_ref: &str| -> Result<bool, StoreError> {
+            Ok(!self.key_package_claims(kp_ref)?.is_empty())
+        };
+        if let Some(kp_ref) = preferred
+            && claimed(kp_ref)?
+            && let Some(rec) = self.load_key_package(kp_ref)?
+            && rec.is_last_resort
+            && !rec.consumed
+        {
+            return Ok(Some(rec));
+        }
+        let row: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT k.kp_ref FROM key_packages k
+                 WHERE k.is_last_resort = 1 AND k.consumed = 0
+                   AND k.kp_ref IN (SELECT kp_ref FROM key_package_claims)
+                 ORDER BY k.created_at DESC, k.kp_ref LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match row {
+            Some(kp_ref) => self.load_key_package(&kp_ref),
+            None => Ok(None),
+        }
+    }
+
+    /// Whether this device changed where its last-resort key package is
+    /// published since its meta document last went out: another device's
+    /// older word is not taken over it until it has (11.5).
+    pub fn md_claims_unsent(&self) -> Result<bool, StoreError> {
+        Ok(self.get_kv("md.kp_claims_unsent")?.is_some())
+    }
+
+    pub fn set_md_claims_unsent(&self, unsent: bool) -> Result<(), StoreError> {
+        if unsent {
+            self.set_kv("md.kp_claims_unsent", b"1")
+        } else {
+            self.conn
+                .execute("DELETE FROM kv WHERE key = 'md.kp_claims_unsent'", [])?;
+            Ok(())
+        }
     }
 
     pub fn mark_key_package_consumed(&self, kp_ref: &str) -> Result<(), StoreError> {
@@ -3176,6 +3334,67 @@ mod tests {
         assert_eq!(store.note_md_divergence("g", 3, 7).unwrap(), 1);
         assert_eq!(store.note_md_divergence("g", 3, 12).unwrap(), 2);
         assert_eq!(store.note_md_divergence("g", 4, 2).unwrap(), 1);
+    }
+
+    /// A store from before key packages were shared: each last-resort
+    /// package it still has is claimed on the coordinator its row names, and
+    /// nothing else is.
+    #[test]
+    fn a_store_from_before_claims_claims_its_last_resort_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = |kp_ref: &str, pk: &str, last_resort: bool| KeyPackageRecord {
+            kp_ref: kp_ref.into(),
+            coordinator_pubkey: pk.into(),
+            kp_bytes: vec![1],
+            priv_bytes: vec![2],
+            is_last_resort: last_resort,
+            consumed: false,
+            created_at: 1,
+        };
+        {
+            let store = CordnStore::open(dir.path()).unwrap();
+            store
+                .save_key_package(&package("lr-a", "aa", true))
+                .unwrap();
+            store
+                .save_key_package(&package("lr-b", "bb", true))
+                .unwrap();
+            store
+                .save_key_package(&package("one-use", "aa", false))
+                .unwrap();
+            store
+                .save_key_package(&package("used-up", "aa", true))
+                .unwrap();
+            store
+                .conn
+                .execute(
+                    "UPDATE key_packages SET consumed = 1 WHERE kp_ref = 'used-up'",
+                    [],
+                )
+                .unwrap();
+            store
+                .conn
+                .execute_batch("DROP TABLE key_package_claims")
+                .unwrap();
+        }
+        let store = CordnStore::open(dir.path()).unwrap();
+        assert_eq!(store.key_package_claims("lr-a").unwrap(), ["aa"]);
+        assert_eq!(store.key_package_claims("lr-b").unwrap(), ["bb"]);
+        assert!(store.key_package_claims("one-use").unwrap().is_empty());
+        assert!(store.key_package_claims("used-up").unwrap().is_empty());
+        assert_eq!(
+            store.last_resort_key_package("aa").unwrap().unwrap().kp_ref,
+            "lr-a"
+        );
+        assert_eq!(
+            store.last_resort_key_package("bb").unwrap().unwrap().kp_ref,
+            "lr-b"
+        );
+        // Made once: a claim dropped later is not made again on opening.
+        store.drop_key_package_claim("lr-b", "bb").unwrap();
+        drop(store);
+        let store = CordnStore::open(dir.path()).unwrap();
+        assert!(store.key_package_claims("lr-b").unwrap().is_empty());
     }
 
     #[test]

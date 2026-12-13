@@ -364,7 +364,7 @@ impl AccountRuntime {
         self.record_coordinator_result(&pk, Ok(()));
         let rec = KeyPackageRecord {
             kp_ref: std::mem::take(&mut gen_kp.kp_ref_hex),
-            coordinator_pubkey: pk,
+            coordinator_pubkey: pk.clone(),
             kp_bytes: std::mem::take(&mut gen_kp.kp_bytes),
             priv_bytes: std::mem::take(&mut gen_kp.bundle_bytes),
             is_last_resort: gen_kp.is_last_resort,
@@ -374,6 +374,9 @@ impl AccountRuntime {
         {
             let store = self.store.locked();
             store.save_key_package(&rec)?;
+        }
+        if rec.is_last_resort {
+            self.note_last_resort_claim(&rec.kp_ref, &pk)?;
         }
         Ok(rec)
     }
@@ -401,7 +404,7 @@ impl AccountRuntime {
         let _held = lock.lock().await;
         let api = self.session(&pk).await?;
         let served = self.own_key_packages_on(&api, &pk).await?;
-        let local = {
+        let held = {
             let store = self.store.locked();
             let mut held = None;
             for k in served.iter().filter(|k| k.last_resort) {
@@ -410,10 +413,21 @@ impl AccountRuntime {
                     break;
                 }
             }
-            match held {
-                Some(rec) => return Ok(Reachable::Here(rec)),
-                None => store.last_resort_key_package(&pk)?,
-            }
+            held
+        };
+        if let Some(rec) = held {
+            // Served and held, from this device or another of the
+            // account's: the coordinator's is the one (11.5, step 2).
+            self.note_last_resort_claim(&rec.kp_ref, &pk)?;
+            return Ok(Reachable::Here(rec));
+        }
+        // The account's one package rather than a new one for each
+        // coordinator, so the meta document's covers them all (11.5).
+        // Bound first: a lock taken in a `match` head is held to its end.
+        let this_coordinators = self.store.locked().last_resort_key_package(&pk)?;
+        let local = match this_coordinators {
+            Some(rec) => Some(rec),
+            None => self.account_last_resort()?,
         };
         if let Some(theirs) = served.into_iter().find(|k| k.last_resort) {
             tracing::info!(
@@ -441,6 +455,7 @@ impl AccountRuntime {
             let kp_64 = B64.encode(&rec.kp_bytes);
             if api.kp_publish(&rec.kp_ref, &kp_64).await.is_ok() {
                 self.record_coordinator_result(pk, Ok(()));
+                self.note_last_resort_claim(&rec.kp_ref, pk)?;
                 tracing::info!(
                     coord = &pk[..pk.len().min(8)],
                     uploaded = false,

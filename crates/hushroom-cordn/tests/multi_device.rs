@@ -864,7 +864,7 @@ async fn a_group_left_on_one_device_is_left_on_the_other() {
 }
 
 #[tokio::test]
-async fn another_apps_last_resort_key_package_is_carried_forward() {
+async fn another_apps_last_resort_key_package_is_taken_in_and_carried_forward() {
     let fleet = fleet().await;
     let gid = fleet.gid.clone();
     fleet.turn_on_sync(&fleet.desktop).await;
@@ -874,9 +874,14 @@ async fn another_apps_last_resort_key_package_is_carried_forward() {
 
     // Another app of the account puts its last-resort key package in the
     // meta document.
+    let b64 =
+        |bytes: &[u8]| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
+    let made =
+        hushroom_cordn::mls::codecs::generate_cordn_key_package(fleet.owner.public_key_hex(), true)
+            .unwrap();
     let entry = LastResortKeyPackageEntry {
-        key_package: "S1A=".into(),
-        private_key_package: "UEtQ".into(),
+        key_package: b64(&made.kp_bytes),
+        private_key_package: b64(&made.bundle_bytes),
         coordinators: Some(vec![fleet.coordinator_pk.clone()]),
     };
     let meta = MetaDocument {
@@ -915,8 +920,13 @@ async fn another_apps_last_resort_key_package_is_carried_forward() {
         .await
         .unwrap();
 
-    // The desktop leaves the group: its meta document carries the
-    // tombstone and the other app's key package.
+    // The desktop takes the package in, and leaves the group: its meta
+    // document carries the tombstone and the other app's key package.
+    fleet.desktop.reconcile_tip().await.unwrap();
+    assert!(
+        last_resorts(&fleet.desktop).contains(&made.kp_ref_hex),
+        "the other app's package was not taken in"
+    );
     fleet.desktop.leave_group(&gid).await.unwrap();
     let sent = fleet.desktop.publish_multi_device().await.unwrap();
     let meta = match fleet
@@ -2092,4 +2102,432 @@ async fn one_run_of_lost_messages_heals_by_itself_and_is_not_mended() {
         ));
         assert_eq!(epoch(device, &gid), before);
     }
+}
+
+impl Fleet {
+    /// Bob makes a group of his own and invites Alice: the welcome is made
+    /// with the last-resort key package the coordinator serves for her.
+    async fn bob_invites_alice(&self) -> String {
+        let gid = self
+            .bob
+            .create_group(Some(&self.coordinator_pk), "Bob's own", "", vec![], None)
+            .await
+            .unwrap()
+            .gid;
+        self.bob
+            .invite_members(&gid, &[self.owner.public_key_hex().to_string()])
+            .await
+            .unwrap();
+        gid
+    }
+
+    /// The meta document `device` published last.
+    async fn meta_of(&self, device: &AccountRuntime, address: &str) -> MetaDocument {
+        match self.document(device, address).await {
+            Document::Meta(meta) => meta,
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// The last-resort key packages `device` holds.
+fn last_resorts(device: &AccountRuntime) -> Vec<String> {
+    device
+        .store_key_package_infos()
+        .unwrap()
+        .into_iter()
+        .filter(|k| k.is_last_resort)
+        .map(|k| k.kp_ref)
+        .collect()
+}
+
+#[tokio::test]
+async fn an_invitation_made_with_another_devices_key_package_opens_here() {
+    let mut fleet = fleet().await;
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let theirs = last_resorts(&fleet.desktop);
+    assert_eq!(theirs.len(), 1);
+
+    // A new laptop finds the desktop's package served, and does not hold
+    // it. Bob invites Alice with it before the laptop is linked.
+    let laptop = fleet.laptop().await;
+    laptop
+        .add_coordinator(&fleet.coordinator_pk, Some("Fake"), vec![], true)
+        .unwrap();
+    let found = laptop
+        .reconcile_key_packages(&fleet.coordinator_pk)
+        .await
+        .unwrap();
+    assert!(!found.is_here());
+    let bobs = fleet.bob_invites_alice().await;
+    laptop.poll_inbox().await.unwrap();
+    let waiting = laptop.store_pending_welcomes().unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert!(
+        laptop.accept_welcome(&waiting[0]).await.is_err(),
+        "the invitation opened without the package"
+    );
+
+    // Linked, it takes the package in from the meta document: the
+    // invitation opens, and nothing is asked.
+    laptop.pair_multi_device(&code).await.unwrap();
+    assert_eq!(last_resorts(&laptop), theirs);
+    let found = laptop
+        .reconcile_key_packages(&fleet.coordinator_pk)
+        .await
+        .unwrap();
+    assert!(found.is_here());
+    let view = laptop.key_packages(&fleet.coordinator_pk).await.unwrap();
+    assert!(!view.elsewhere, "{view:?}");
+    // The invitation is read as soon as the package is in: it shows the
+    // group's name before anyone answers it.
+    let welcomes = laptop.store_pending_welcomes().unwrap();
+    assert_eq!(welcomes.len(), 1);
+    assert_eq!(welcomes[0].group_name.as_deref(), Some("Bob's own"));
+    laptop.accept_welcome(&welcomes[0]).await.unwrap();
+    fleet
+        .bob
+        .send_text(&bobs, "hello, laptop", None)
+        .await
+        .unwrap();
+    laptop.catch_up_group(&bobs).await.unwrap();
+    assert!(texts(&laptop, &bobs).contains(&"hello, laptop".to_string()));
+}
+
+#[tokio::test]
+async fn one_key_package_serves_every_coordinator() {
+    let mut fleet = fleet().await;
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let ours = last_resorts(&fleet.desktop);
+    let second = FakeCordnServer::start(fleet.relay.clone());
+    let second_pk = second.keys.public_key_hex().to_string();
+
+    // A second coordinator gets the same package, and the meta document
+    // says it is published on both.
+    fleet
+        .desktop
+        .add_coordinator(&second_pk, Some("Second"), vec![], false)
+        .unwrap();
+    let there = fleet
+        .desktop
+        .reconcile_key_packages(&second_pk)
+        .await
+        .unwrap();
+    assert!(there.is_here());
+    assert_eq!(last_resorts(&fleet.desktop), ours);
+    let sent = fleet.desktop.publish_multi_device().await.unwrap();
+    let meta = fleet
+        .meta_of(&fleet.desktop, sent.meta.as_deref().unwrap())
+        .await;
+    let mut both = vec![fleet.coordinator_pk.clone(), second_pk.clone()];
+    both.sort();
+    assert_eq!(
+        meta.last_resort_key_package.unwrap().coordinators,
+        Some(both)
+    );
+
+    // Another device of the account takes it for both.
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+    laptop
+        .add_coordinator(&second_pk, Some("Second"), vec![], false)
+        .unwrap();
+    assert!(
+        laptop
+            .reconcile_key_packages(&second_pk)
+            .await
+            .unwrap()
+            .is_here()
+    );
+    assert_eq!(last_resorts(&laptop), ours);
+
+    // Removing the second coordinator keeps the package for the first.
+    fleet.desktop.remove_coordinator(&second_pk).await.unwrap();
+    assert_eq!(last_resorts(&fleet.desktop), ours);
+    assert!(
+        fleet
+            .desktop
+            .reconcile_key_packages(&fleet.coordinator_pk)
+            .await
+            .unwrap()
+            .is_here()
+    );
+}
+
+#[tokio::test]
+async fn a_claim_not_yet_sent_outlasts_another_devices_older_word() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+    let second = FakeCordnServer::start(fleet.relay.clone());
+    let second_pk = second.keys.public_key_hex().to_string();
+
+    // The desktop publishes its package on a second coordinator; before
+    // that goes out, the laptop sends a meta document of its own, which
+    // knows only the first.
+    fleet
+        .desktop
+        .add_coordinator(&second_pk, Some("Second"), vec![], false)
+        .unwrap();
+    fleet
+        .desktop
+        .reconcile_key_packages(&second_pk)
+        .await
+        .unwrap();
+    laptop.leave_group(&gid).await.unwrap();
+    let laptops = laptop.publish_multi_device().await.unwrap();
+    let older = fleet
+        .meta_of(&laptop, laptops.meta.as_deref().unwrap())
+        .await;
+    assert_eq!(
+        older.last_resort_key_package.unwrap().coordinators,
+        Some(vec![fleet.coordinator_pk.clone()])
+    );
+
+    // The desktop reads it, keeps its own word, and sends it.
+    fleet.desktop.reconcile_tip().await.unwrap();
+    let sent = fleet.desktop.publish_multi_device().await.unwrap();
+    let meta = fleet
+        .meta_of(&fleet.desktop, sent.meta.as_deref().unwrap())
+        .await;
+    let mut both = vec![fleet.coordinator_pk.clone(), second_pk.clone()];
+    both.sort();
+    assert_eq!(
+        meta.last_resort_key_package.unwrap().coordinators,
+        Some(both)
+    );
+}
+
+#[tokio::test]
+async fn a_key_package_that_is_not_the_accounts_is_not_taken_in() {
+    let fleet = fleet().await;
+    fleet.turn_on_sync(&fleet.desktop).await;
+    let before = last_resorts(&fleet.desktop);
+    let b64 =
+        |bytes: &[u8]| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
+    let bobs =
+        hushroom_cordn::mls::codecs::generate_cordn_key_package(&fleet.bob.pubkey_hex(), true)
+            .unwrap();
+    let one_use = hushroom_cordn::mls::codecs::generate_cordn_key_package(
+        fleet.owner.public_key_hex(),
+        false,
+    )
+    .unwrap();
+    let other =
+        hushroom_cordn::mls::codecs::generate_cordn_key_package(fleet.owner.public_key_hex(), true)
+            .unwrap();
+    let another =
+        hushroom_cordn::mls::codecs::generate_cordn_key_package(fleet.owner.public_key_hex(), true)
+            .unwrap();
+    for entry in [
+        // Bob's.
+        LastResortKeyPackageEntry {
+            key_package: b64(&bobs.kp_bytes),
+            private_key_package: b64(&bobs.bundle_bytes),
+            coordinators: Some(vec![fleet.coordinator_pk.clone()]),
+        },
+        // Not a last-resort one.
+        LastResortKeyPackageEntry {
+            key_package: b64(&one_use.kp_bytes),
+            private_key_package: b64(&one_use.bundle_bytes),
+            coordinators: Some(vec![fleet.coordinator_pk.clone()]),
+        },
+        // With another package's private half.
+        LastResortKeyPackageEntry {
+            key_package: b64(&other.kp_bytes),
+            private_key_package: b64(&another.bundle_bytes),
+            coordinators: Some(vec![fleet.coordinator_pk.clone()]),
+        },
+    ] {
+        fleet.put_meta(&fleet.desktop, entry).await;
+        fleet.desktop.reconcile_tip().await.unwrap();
+        assert_eq!(last_resorts(&fleet.desktop), before);
+    }
+}
+
+impl Fleet {
+    /// A meta document carrying `entry` put in the tip `device` follows, as
+    /// another app of the account would.
+    async fn put_meta(&self, device: &AccountRuntime, entry: LastResortKeyPackageEntry) {
+        let mut contents = self.tip_now(device).await;
+        let cfg = device.md_config().unwrap();
+        let dek = DekSeal::from_secret_hex(&cfg.dek_hex).unwrap();
+        let meta = MetaDocument {
+            last_resort_key_package: Some(entry),
+            ..MetaDocument::new(Vec::new(), now_ms())
+        };
+        let sealed = dek.seal(&Document::Meta(meta).to_json()).unwrap();
+        BlossomClient::new()
+            .unwrap()
+            .upload(&self.media, sealed.as_bytes(), None)
+            .await
+            .unwrap();
+        contents.meta = Some(document_address(&sealed));
+        let eph = NostrKeys::parse_secret(&cfg.eph_hex).unwrap();
+        let (found, _) = RelayPool::new(None)
+            .query_replaceable_with_answered(
+                std::slice::from_ref(&self.tip_relay),
+                eph.public_key_hex(),
+                TIP_OUTER_KIND,
+                &cfg.d_tag,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+        let at = found.expect("a tip").created_at + 1;
+        let tip = Tip::build(&self.owner, &eph, &cfg.d_tag, &contents, at).unwrap();
+        RelayPool::new(None)
+            .publish(
+                std::slice::from_ref(&self.tip_relay),
+                tip,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+/// Two devices that each published a package of their own on one
+/// coordinator before they were linked, as before packages were shared:
+/// the coordinator serves the laptop's, and the desktop still has its own
+/// noted there. Linked, both settle on the one served, with nothing asked.
+#[tokio::test]
+async fn two_devices_that_each_made_a_package_settle_on_the_one_served() {
+    let mut fleet = fleet().await;
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let desktops = last_resorts(&fleet.desktop);
+    let dir = tempfile::tempdir().unwrap();
+    CordnStore::open(dir.path())
+        .unwrap()
+        .set_blossom_servers(std::slice::from_ref(&fleet.media))
+        .unwrap();
+    let laptop = AccountRuntime::login_secret(
+        dir.path(),
+        &fleet.owner.secret_hex(),
+        TransportOverride::Fixed(fleet.relay.clone()),
+    )
+    .unwrap();
+    laptop
+        .add_coordinator(&fleet.coordinator_pk, Some("Fake"), vec![], true)
+        .unwrap();
+    let laptops = laptop
+        .take_over_last_resort(&fleet.coordinator_pk)
+        .await
+        .unwrap()
+        .kp_ref
+        .clone();
+    assert!(!desktops.contains(&laptops));
+    // As a store from before claims has it: the claim is not waiting to go
+    // out, it was made when the store was opened.
+    CordnStore::open(dir.path())
+        .unwrap()
+        .set_md_claims_unsent(false)
+        .unwrap();
+    fleet.dirs.push(dir);
+
+    // The desktop, first, finds a package served it does not hold, as it
+    // did before; once the laptop has said the package is its, it holds it.
+    laptop.pair_multi_device(&code).await.unwrap();
+    for _ in 0..2 {
+        for device in [&fleet.desktop, &laptop] {
+            device.reconcile_tip().await.unwrap();
+            device
+                .reconcile_key_packages(&fleet.coordinator_pk)
+                .await
+                .unwrap();
+            device.publish_multi_device().await.unwrap();
+        }
+    }
+    for device in [&fleet.desktop, &laptop] {
+        assert!(
+            device
+                .reconcile_key_packages(&fleet.coordinator_pk)
+                .await
+                .unwrap()
+                .is_here()
+        );
+        assert!(last_resorts(device).contains(&laptops));
+        let view = device.key_packages(&fleet.coordinator_pk).await.unwrap();
+        assert!(!view.elsewhere, "{view:?}");
+    }
+    let tip = fleet.tip_now(&laptop).await;
+    let meta = fleet.meta_of(&laptop, tip.meta.as_deref().unwrap()).await;
+    let entry = meta.last_resort_key_package.unwrap();
+    let made = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        &entry.key_package,
+    )
+    .unwrap();
+    assert_eq!(
+        hushroom_cordn::mls::codecs::inspect_key_package(&made)
+            .unwrap()
+            .kp_ref_hex,
+        laptops
+    );
+    assert_eq!(entry.coordinators, Some(vec![fleet.coordinator_pk.clone()]));
+    // Settled: another round changes nothing.
+    let before = fleet.tip_now(&laptop).await.meta;
+    for device in [&fleet.desktop, &laptop] {
+        device.reconcile_tip().await.unwrap();
+        device
+            .reconcile_key_packages(&fleet.coordinator_pk)
+            .await
+            .unwrap();
+        device.publish_multi_device().await.unwrap();
+    }
+    assert_eq!(fleet.tip_now(&laptop).await.meta, before);
+}
+
+#[tokio::test]
+async fn taking_the_package_off_one_coordinator_reaches_the_other_device() {
+    let mut fleet = fleet().await;
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let ours = last_resorts(&fleet.desktop).remove(0);
+    let second = FakeCordnServer::start(fleet.relay.clone());
+    let second_pk = second.keys.public_key_hex().to_string();
+    fleet
+        .desktop
+        .add_coordinator(&second_pk, Some("Second"), vec![], false)
+        .unwrap();
+    fleet
+        .desktop
+        .reconcile_key_packages(&second_pk)
+        .await
+        .unwrap();
+    fleet.desktop.publish_multi_device().await.unwrap();
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+    let mut both = vec![fleet.coordinator_pk.clone(), second_pk.clone()];
+    both.sort();
+    assert_eq!(laptop.store_key_package_claims(&ours).unwrap(), both);
+
+    // Taken off the second, it stays on the first, and the laptop hears so.
+    fleet
+        .desktop
+        .remove_key_package(&second_pk, &ours)
+        .await
+        .unwrap();
+    assert_eq!(last_resorts(&fleet.desktop), std::slice::from_ref(&ours));
+    let sent = fleet.desktop.publish_multi_device().await.unwrap();
+    let meta = fleet
+        .meta_of(&fleet.desktop, sent.meta.as_deref().unwrap())
+        .await;
+    assert_eq!(
+        meta.last_resort_key_package.unwrap().coordinators,
+        Some(vec![fleet.coordinator_pk.clone()])
+    );
+    laptop.reconcile_tip().await.unwrap();
+    assert_eq!(
+        laptop.store_key_package_claims(&ours).unwrap(),
+        [fleet.coordinator_pk.clone()]
+    );
 }

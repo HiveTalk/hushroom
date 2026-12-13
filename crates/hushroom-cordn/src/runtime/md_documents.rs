@@ -261,12 +261,20 @@ impl AccountRuntime {
 
         // The meta document after the groups: where a group's document and
         // a tombstone stand at one epoch, the tombstone wins (8).
+        let mut adopted_key_package = false;
         if let Some(address) = &contents.meta
             && state.meta.as_ref() != Some(address)
         {
             match self.fetch_document(&servers, address, &opener).await {
                 Ok(Document::Meta(meta)) => {
                     out.dropped = self.apply_meta_document(&meta, &mut state).await?;
+                    if let Some(entry) = &meta.last_resort_key_package {
+                        match self.adopt_last_resort(entry) {
+                            Ok(true) => adopted_key_package = true,
+                            Ok(false) => {}
+                            Err(e) => tracing::warn!(%e, "key package not taken in"),
+                        }
+                    }
                     state.meta = Some(address.clone());
                     state.last_meta = Some(meta);
                 }
@@ -281,6 +289,9 @@ impl AccountRuntime {
             }
         }
         self.store.locked().save_md_state(&state)?;
+        if adopted_key_package {
+            self.after_last_resort_adopted();
+        }
         // What came after each document's cursor is read with its state.
         for gid in out.seeded.iter().chain(&out.advanced) {
             if let Err(e) = Box::pin(self.catch_up_group(gid)).await {
@@ -805,6 +816,13 @@ impl AccountRuntime {
                 .as_ref()
                 .map(|m| m.removed.iter().map(|t| (t.gid.clone(), t.epoch)).collect())
                 .unwrap_or_default();
+            // The account's last-resort key package and where it is
+            // published, a trigger of its own (11.5).
+            let published_last_resort = state
+                .last_meta
+                .as_ref()
+                .and_then(|m| m.last_resort_key_package.clone());
+            let last_resort = self.md_last_resort_entry(published_last_resort.as_ref())?;
 
             // What goes out: the documents first, then the tip that lists
             // them. Documents are immutable, so one sent for a publish that
@@ -859,7 +877,7 @@ impl AccountRuntime {
             }
             let removed = desired_removed(&state, &next.groups);
             let mut meta_doc = None;
-            if removed != published_removed {
+            if removed != published_removed || last_resort != published_last_resort {
                 let meta = MetaDocument {
                     removed: removed
                         .iter()
@@ -868,10 +886,7 @@ impl AccountRuntime {
                             epoch,
                         })
                         .collect(),
-                    last_resort_key_package: state
-                        .last_meta
-                        .as_ref()
-                        .and_then(|m| m.last_resort_key_package.clone()),
+                    last_resort_key_package: last_resort.clone(),
                     ..MetaDocument::new(Vec::new(), now_unix_millis())
                 };
                 let address = self
@@ -933,6 +948,9 @@ impl AccountRuntime {
             if let Some(meta) = meta_doc {
                 state.meta = out.meta.clone();
                 state.last_meta = Some(meta);
+                // This device's word on its key package is out; another
+                // device's later word is taken again.
+                self.store.locked().set_md_claims_unsent(false)?;
             }
             {
                 let store = self.store.locked();

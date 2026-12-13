@@ -71,11 +71,17 @@ impl AccountRuntime {
         let pk = coordinator_pubkey.to_ascii_lowercase();
         let local: Vec<KeyPackageInfo> = {
             let store = self.store.locked();
-            store.key_package_infos()?
-        }
-        .into_iter()
-        .filter(|k| k.coordinator_pubkey == pk)
-        .collect();
+            let mut local = Vec::new();
+            for k in store.key_package_infos()? {
+                // One last-resort package serves several coordinators.
+                if k.coordinator_pubkey == pk
+                    || (k.is_last_resort && store.key_package_claims(&k.kp_ref)?.contains(&pk))
+                {
+                    local.push(k);
+                }
+            }
+            local
+        };
         let served = match self.session(&pk).await {
             Ok(api) => self.own_key_packages_on(&api, &pk).await,
             Err(e) => Err(e),
@@ -181,9 +187,11 @@ impl AccountRuntime {
         let lock = self.key_package_lock(&pk).await;
         let _held = lock.lock().await;
         let api = self.session(&pk).await?;
-        let local = {
-            let store = self.store.locked();
-            store.last_resort_key_package(&pk)?
+        // Bound first: a lock taken in a `match` head is held to its end.
+        let this_coordinators = self.store.locked().last_resort_key_package(&pk)?;
+        let local = match this_coordinators {
+            Some(rec) => Some(rec),
+            None => self.account_last_resort()?,
         };
         self.publish_last_resort(&api, &pk, local).await
     }
@@ -236,8 +244,12 @@ impl AccountRuntime {
                 .await
                 .map_err(|e| RuntimeError::Coordinator(e.to_string()))?;
         }
+        // A last-resort package other coordinators serve stays for them.
+        self.note_claim_dropped(kp_ref, &pk)?;
         let store = self.store.locked();
-        store.delete_key_package(kp_ref)?;
+        if store.key_package_claims(kp_ref)?.is_empty() {
+            store.delete_key_package(kp_ref)?;
+        }
         Ok(())
     }
 

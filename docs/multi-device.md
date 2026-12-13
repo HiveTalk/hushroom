@@ -1,7 +1,8 @@
 # Multi-device: a proposal
 
 Status: decided on 2026-12-13 and being built; written 2026-12-06. Nothing here is built,
-apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published), [stage 2](#stage-2-publish), [stage 3](#stage-3-read-in-the-right-order), [stage 4](#stage-4-forks-and-repair) and the question about
+apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published), [stage 2](#stage-2-publish), [stage 3](#stage-3-read-in-the-right-order), [stage 4](#stage-4-forks-and-repair), the account's key package in
+[stage 5](#stage-5-the-rest) and the question about
 another device's key package
 ([what goes wrong today](#what-goes-wrong-today), point 3). The decisions
 it needs are [at the end](#decisions-this-needs). On 2026-12-07 the work
@@ -147,7 +148,7 @@ Found by reading the code on 2026-12-06; none of it was run for this.
 | Holding the cursor on a message that will not open | No: it is passed over, with one notice in the timeline | `runtime/catch_up.rs` |
 | A sibling's send at a key number this device used | Not counted as damage: the group is not marked stale, and the timeline says once that a message from another device could not be read (since 2026-12-12) | `mls/codecs.rs`, `runtime/catch_up.rs` |
 | Fork detection and resolution, self-update repair | No | |
-| Last-resort key package shared between devices | No: each device makes its own, and since 2026-12-07 asks before it takes the place of another device's | `runtime/coordinators.rs`, `runtime/key_packages.rs` |
+| Last-resort key package shared between devices | No: each device makes its own, and since 2026-12-07 asks before it takes the place of another device's; shared since [stage 5](#stage-5-the-rest) | `runtime/coordinators.rs`, `runtime/key_packages.rs` |
 | Reading and writing ts-mls `ClientState` bytes | Yes, tested against states ts-mls rc.13 wrote, the version cordn.net uses; Hushroom's own output has never been read by ts-mls | `mls/codecs.rs`, `tests/mls_vectors.rs` |
 
 Hushroom also syncs two things the spec does not define, as Staircase does:
@@ -176,7 +177,8 @@ leaf with none of the rules above. Then:
    Since then a device that finds another's package served leaves it and
    asks whether to take its place (`reconcile_key_packages`,
    `take_over_last_resort`), so invitations stay with one device until
-   the person moves them.
+   the person moves them. Since [stage 5](#stage-5-the-rest) linked
+   devices share one package and are not asked.
 4. **"Generate New Sync Key" after turning sync off** made no new key: it
    published the tip again at the address the device kept, without reading
    it first, and with none of the `x` tags. Once cordn.net wrote tips that
@@ -391,8 +393,8 @@ Left for later stages:
 - Two devices committing in one group from the same epoch each published,
   and the later tip won. Since [stage 4](#stage-4-forks-and-repair) every
   device ends on the commit the coordinator took first.
-- This device's own last-resort key package is not published in the meta
-  document yet, only carried forward ([stage 5](#stage-5-the-rest)).
+- This device's own last-resort key package was not published in the meta
+  document, only carried forward; since [stage 5](#stage-5-the-rest) it is.
 - Old documents are not deleted from the servers (spec 12).
 - A document the tip lists that cannot be fetched holds every publish back,
   on every Hushroom device, until it can be: the spec's rule (never push
@@ -587,10 +589,72 @@ Left for later:
   put in the meta document, and that the coordinator serves, is taken in
   with no question asked ("Key Package Found on Another Device" is for an
   app that is not linked), and this device's own goes in the meta document
-  coordinator by coordinator. Today Hushroom carries another app's package
-  forward and never takes it in.
+  coordinator by coordinator. Until then Hushroom carried another app's
+  package forward and never took it in.
 - With sync off, that question gets a third answer, "Link This Device",
   which opens the sync section of Settings, as cordn.net's does.
+
+The account's key package, built on 2026-12-14 (`runtime/md_key_package.rs`,
+`store.rs`, `runtime/coordinators.rs`, `runtime/key_packages.rs`):
+
+- **One package for the account.** A device keeps one last-resort key
+  package for every coordinator it uses, and notes which coordinators serve
+  it (`key_package_claims`), where it used to make one for each. A device
+  that finds a coordinator with none publishes the account's package there,
+  not a new one. Removing a coordinator, or a package from one coordinator,
+  keeps the package for the others.
+- **In the meta document.** The meta document carries the package, its
+  private half and the coordinators that serve it (`coordinators`, never an
+  empty list a device did not mean). A change to that list is a reason to
+  publish, like a tombstone.
+- **Taken in.** A device reading a meta document takes the package in once
+  it has checked it is the account's, a last-resort one, and that the
+  private half belongs to it; one that is not is left out with a warning.
+  Invitations that came before it are then read, and the key package views
+  are asked again, so "Key Package Found on Another Device" goes away for
+  a linked device's package. The meta document's list of coordinators
+  replaces this device's, unless this device's own word on them has not
+  gone out yet (`md.kp_claims_unsent`).
+- **The tip first.** With sync on, the app reads the tip before it asks
+  the coordinators at start, for ten seconds at most, so a linked device's
+  package is in before it could be taken for a stranger's.
+- **Link This Device.** With sync off, the question has a button that opens
+  Settings at the account page, where the sync section is. The question is
+  not shown over Settings; it is asked again on leaving it only if the
+  package is still another device's.
+- Tests: `tests/multi_device.rs` (an invitation made with the desktop's
+  package before the laptop is linked opens on the laptop once it is, with
+  nothing asked; one package serves two coordinators, on both devices, and
+  outlasts removing one; a list not yet sent is not taken back by another
+  device's older one; another app's package is taken in and carried
+  forward; a package that is another account's, not last-resort, or with
+  another's private half, is refused; taking it off one of two
+  coordinators reaches the other device). Each fails with its part switched
+  off. In `tests/interop_reference.rs`,
+  `an_invitation_opens_on_whichever_device_of_the_account_holds_its_key_package`:
+  a reference phone takes Hushroom's package from its meta document and
+  opens Bob's invitation made with it; Hushroom takes a reference device's
+  newer package and opens the next. In `tests/key_package_directory.rs`, an
+  account's package on two coordinators counts once.
+
+Left for later:
+
+- A coordinator serving a last-resort package of the account's that no
+  device holds (spec 11.5, step 3) is still asked about rather than
+  replaced: it may be an app of the account's that is not linked.
+- Hushroom keeps a last-resort package published on every coordinator it
+  uses, and makes a new one where a coordinator has none, so it never
+  unpublishes the package everywhere and never sends the empty list that
+  says so (spec 11.5). Removing it by hand from the last coordinator leaves
+  the meta document's list as it was until the next one is published.
+- Two devices that each published a package of their own before they were
+  linked (any two from before this stage) settle on the one the
+  coordinator serves: the device holding it notes it as the account's and
+  publishes it, and the other takes it in. Until then the other device
+  asks about it, as it did before; the question goes once the package is
+  in. Tested in `two_devices_that_each_made_a_package_settle_on_the_one_served`,
+  with the claims a store from before this stage is given when it is first
+  opened (`a_store_from_before_claims_claims_its_last_resort_packages`).
 
 ## What is not known
 

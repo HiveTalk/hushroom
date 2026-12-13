@@ -81,6 +81,7 @@ pub use directory::{
 };
 mod forks;
 mod md_documents;
+mod md_key_package;
 mod repair;
 pub use forks::{FORK_ADOPTED_NOTICE, FORK_KEPT_NOTICE, FORK_NOTICE_EVENT_PREFIX};
 pub use repair::{REPAIR_AFTER, Repair};
@@ -143,6 +144,9 @@ pub enum RuntimeEvent {
         gid: String,
     },
     WelcomesUpdated,
+    /// The key packages this device holds, or where they are published,
+    /// changed without anyone here asking: another device's came in.
+    KeyPackagesChanged,
     JoinRequestsUpdated,
     CoordinatorsChanged,
     SettingsChanged,
@@ -668,6 +672,21 @@ impl AccountRuntime {
     pub fn store_pending_welcomes(&self) -> Result<Vec<WelcomeRecord>, RuntimeError> {
         let store = self.store.locked();
         Ok(store.pending_welcomes()?)
+    }
+
+    /// The key packages this device holds, without their private halves.
+    pub fn store_key_package_infos(
+        &self,
+    ) -> Result<Vec<crate::store::KeyPackageInfo>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.key_package_infos()?)
+    }
+
+    /// The coordinators this device notes as serving a last-resort key
+    /// package.
+    pub fn store_key_package_claims(&self, kp_ref: &str) -> Result<Vec<String>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.key_package_claims(kp_ref)?)
     }
 
     pub fn store_pending_join_requests(&self) -> Result<Vec<JoinRequestRecord>, RuntimeError> {
