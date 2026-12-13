@@ -20,8 +20,11 @@ pub enum Reach {
     Listed,
     /// Not asked about yet.
     Unchecked,
-    /// Asked about, and no coordinator that answered lists one.
+    /// Asked about, and no coordinator lists one.
     Unlisted,
+    /// Asked about, and no coordinator that answered lists one, but one did
+    /// not answer.
+    Unanswered,
 }
 
 /// Someone in the directory.
@@ -48,6 +51,8 @@ pub struct DirectoryPerson {
     /// The account knows them: they have a conversation with it, or a
     /// nickname from it.
     pub known: bool,
+    /// Typed in by key: shown while the search is that key.
+    pub pasted: bool,
     pub reach: Reach,
 }
 
@@ -59,6 +64,8 @@ pub enum RowState {
     Ready(String),
     /// Being asked about.
     Checking,
+    /// Not listed by the coordinators that answered, but one did not.
+    Unanswered,
     /// No key package where it is needed.
     Unreachable,
 }
@@ -90,11 +97,35 @@ impl DirectoryPerson {
         if self.listed_on(coordinator) {
             let on = coordinator.map_or_else(|| self.coordinator.clone(), str::to_ascii_lowercase);
             RowState::Ready(on)
-        } else if self.reach == Reach::Unchecked {
-            RowState::Checking
         } else {
-            RowState::Unreachable
+            match self.reach {
+                Reach::Unchecked => RowState::Checking,
+                Reach::Unanswered => RowState::Unanswered,
+                Reach::Listed | Reach::Unlisted => RowState::Unreachable,
+            }
         }
+    }
+
+    /// Whether a search picks them out by more than where they show: their
+    /// key typed in, or, for someone known, two or more letters of the name
+    /// their profile gives them. Only someone picked out is asked about,
+    /// since asking names them to the coordinators: a letter that happens to
+    /// be in many keys picks out nobody.
+    fn searched_for(&self, query: &str) -> bool {
+        let query = query.trim();
+        if query.is_empty() {
+            return false;
+        }
+        if self.pasted {
+            return true;
+        }
+        if !self.known || !self.named || query.chars().filter(|c| !c.is_whitespace()).count() < 2 {
+            return false;
+        }
+        let name = self.contact.name.to_lowercase();
+        query
+            .split_whitespace()
+            .all(|word| name.contains(&word.to_lowercase()))
     }
 }
 
@@ -115,15 +146,14 @@ pub struct ViewOptions<'a> {
 /// cannot, by name. People in `leave_out` (lowercase hex) are not shown.
 ///
 /// Without the Known filter, only the people a coordinator lists show,
-/// and with a search, the known people it finds too, so that someone
-/// searched for is shown as being asked about or out of reach rather than
-/// missing.
+/// and with a search, the known people it picks out by name and anyone
+/// typed in by key, so that someone searched for is shown as being asked
+/// about or out of reach rather than missing.
 pub fn view<'a>(
     people: &'a [DirectoryPerson],
     options: ViewOptions<'_>,
     leave_out: &HashSet<String>,
 ) -> Vec<&'a DirectoryPerson> {
-    let searching = !options.query.trim().is_empty();
     let mut shown: Vec<&DirectoryPerson> = people
         .iter()
         .filter(|p| !leave_out.contains(&p.contact.id))
@@ -132,14 +162,15 @@ pub fn view<'a>(
             if options.known_only {
                 p.known
             } else {
-                p.listed_on(options.coordinator) || (searching && p.known)
+                p.listed_on(options.coordinator) || p.searched_for(options.query)
             }
         })
         .collect();
     let rank = |p: &DirectoryPerson| match p.state(options.coordinator) {
         RowState::Ready(_) => 0,
         RowState::Checking => 1,
-        RowState::Unreachable => 2,
+        RowState::Unanswered => 2,
+        RowState::Unreachable => 3,
     };
     shown.sort_by(|a, b| {
         rank(a).cmp(&rank(b)).then_with(|| {
@@ -194,7 +225,8 @@ pub enum DirectoryUpdate {
     /// account knows. Starts the directory for `request` over.
     Listed(Directory),
     /// The people in `asked`, as the coordinators list them: `found` are
-    /// the ones they list, and the rest have no key package there.
+    /// the ones they list. The rest have no key package there, as far as
+    /// the coordinators that answered say: `failed` did not.
     Checked {
         request: u64,
         asked: Vec<String>,
@@ -248,12 +280,20 @@ impl Directory {
                                 contact,
                                 named,
                                 known: known || person.known,
+                                pasted: row.pasted,
                                 ..person
                             };
                         }
                         None => self.people.push(person),
                     }
                 }
+                // Someone a coordinator that failed might list is not out of
+                // reach: they are asked about again on the next look.
+                let reach = if failed.is_empty() {
+                    Reach::Unlisted
+                } else {
+                    Reach::Unanswered
+                };
                 for pk in asked {
                     self.asked.insert(pk.clone());
                     if let Some(row) = self
@@ -261,7 +301,7 @@ impl Directory {
                         .iter_mut()
                         .find(|p| p.contact.id == pk && p.reach == Reach::Unchecked)
                     {
-                        row.reach = Reach::Unlisted;
+                        row.reach = reach;
                     }
                 }
                 for label in failed {
@@ -289,7 +329,8 @@ impl Directory {
     /// Adds someone typed in by key who is not in the directory, to be
     /// asked about. `contact.id` is their lowercase hex key.
     pub fn add_unchecked(&mut self, contact: Contact, named: bool, known: bool) {
-        if self.people.iter().any(|p| p.contact.id == contact.id) {
+        if let Some(row) = self.people.iter_mut().find(|p| p.contact.id == contact.id) {
+            row.pasted = true;
             return;
         }
         self.people.push(DirectoryPerson {
@@ -302,6 +343,7 @@ impl Directory {
             last_resort_only: false,
             at: 0,
             known,
+            pasted: true,
             reach: Reach::Unchecked,
         });
     }
@@ -343,6 +385,7 @@ mod tests {
             last_resort_only: true,
             at,
             known,
+            pasted: false,
             reach: if coordinators.is_empty() {
                 Reach::Unchecked
             } else {
@@ -381,29 +424,62 @@ mod tests {
     fn everyone_listed_newest_first_and_known_only_when_searched() {
         let all = people();
         let none = HashSet::new();
+        let search = |query| ViewOptions {
+            query,
+            ..Default::default()
+        };
         let shown = view(&all, ViewOptions::default(), &none);
         assert_eq!(names(shown), ["Bob", "Carol", "Alice Liddell"]);
-        // A search finds Dave, known but not asked about, after those who
-        // can be messaged.
-        let shown = view(
-            &all,
-            ViewOptions {
-                query: "d",
-                ..Default::default()
-            },
-            &none,
-        );
-        assert_eq!(names(shown), ["Alice Liddell", "Dave"]);
-        assert_eq!(
-            to_check(
-                &all,
-                ViewOptions {
-                    query: "d",
-                    ..Default::default()
-                },
-                &none
-            ),
-            ["dd0001"]
+        // Two letters of Dave's name find him, known but not asked about,
+        // after those who can be messaged; he is the one to ask about.
+        assert_eq!(names(view(&all, search("da"), &none)), ["Dave"]);
+        assert_eq!(names(view(&all, search("l da"), &none)), Vec::<&str>::new());
+        assert_eq!(to_check(&all, search("DA"), &none), ["dd0001"]);
+    }
+
+    #[test]
+    fn a_search_names_no_one_it_matches_only_by_key() {
+        let all = people();
+        let none = HashSet::new();
+        let search = |query| ViewOptions {
+            query,
+            ..Default::default()
+        };
+        // One letter, in Dave's name and in many keys: nobody is asked about.
+        assert_eq!(names(view(&all, search("d"), &none)), ["Alice Liddell"]);
+        assert!(to_check(&all, search("d"), &none).is_empty());
+        // Part of Dave's key is not his name.
+        assert!(to_check(&all, search("dd00"), &none).is_empty());
+        // Someone known without a profile name is found only by key.
+        let mut unnamed = all.clone();
+        unnamed[3].named = false;
+        unnamed[3].contact.name = "npub1dave…".into();
+        assert!(to_check(&unnamed, search("npub1da"), &none).is_empty());
+        // Under the Known filter, everyone known is asked about.
+        let known = ViewOptions {
+            known_only: true,
+            query: "",
+            coordinator: None,
+        };
+        assert_eq!(to_check(&unnamed, known, &none), ["dd0001"]);
+        // Someone typed in by key is asked about while the search is them.
+        let mut dir = Directory {
+            people: all,
+            ..Directory::default()
+        };
+        let typed = Contact {
+            id: "ee0001".into(),
+            name: "npub1ee…".into(),
+            avatar: None,
+            detail: "npub1ee".into(),
+            discord: false,
+        };
+        dir.add_unchecked(typed, false, false);
+        assert_eq!(to_check(&dir.people, search("npub1ee"), &none), ["ee0001"]);
+        assert!(
+            view(&dir.people, ViewOptions::default(), &none)
+                .iter()
+                .all(|p| p.contact.id != "ee0001")
         );
     }
 
@@ -487,8 +563,20 @@ mod tests {
             .iter()
             .find(|p| p.contact.id == "ee0001")
             .unwrap();
-        assert_eq!(typed.reach, Reach::Unlisted);
-        assert_eq!(typed.state(None), RowState::Unreachable);
+        // Coordinator "Two" didn't answer: they may be on it.
+        assert_eq!(typed.reach, Reach::Unanswered);
+        assert_eq!(typed.state(None), RowState::Unanswered);
+        // With every coordinator answering, someone none lists is out of
+        // reach.
+        let mut answered = Directory::default();
+        answered.add_unchecked(typed.contact.clone(), false, false);
+        answered.apply(DirectoryUpdate::Checked {
+            request: 0,
+            asked: vec!["ee0001".into()],
+            found: Vec::new(),
+            failed: Vec::new(),
+        });
+        assert_eq!(answered.people[0].state(None), RowState::Unreachable);
         assert_eq!(dir.failed, ["Two"]);
 
         dir.naming = true;

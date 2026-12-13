@@ -46,6 +46,7 @@ impl Cordn {
                     last_resort_only: false,
                     at: 0,
                     known: true,
+                    pasted: false,
                     reach: Reach::Unchecked,
                 }
             }));
@@ -197,6 +198,7 @@ fn listed_person(
         last_resort_only: p.last_resort_only,
         at: p.at,
         known,
+        pasted: false,
         reach: Reach::Listed,
     }
 }

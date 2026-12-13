@@ -477,6 +477,7 @@ fn person_row(
             }
         }
         RowState::Checking => detail.push("Checking your coordinators…".into()),
+        RowState::Unanswered => detail.push("Not listed by the coordinators that answered".into()),
         RowState::Unreachable => detail.push(
             if matches!(place, DirectoryPlace::Invite(_)) {
                 "No key package on this group's coordinator"
