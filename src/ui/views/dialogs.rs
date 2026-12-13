@@ -631,7 +631,7 @@ pub fn render_dialogs(
                         div()
                             .text_xs()
                             .text_color(p.muted)
-                            .child("A new MLS encrypted group, made on the coordinator below."),
+                            .child("A new MLS encrypted group, hosted on one coordinator."),
                     )
                     .child(segmented_tabs(
                         "create-group-type-tabs",
@@ -712,7 +712,7 @@ pub fn render_dialogs(
                         div()
                             .text_size(px(11.0))
                             .text_color(p.muted)
-                            .child("Only people with a key package on the hosting coordinator are listed. They are added as soon as the group is made."),
+                            .child("Pick anyone with a key package on one of your coordinators. They are added as soon as the group is made, by the coordinator it is hosted on, so pick one that has them all."),
                     );
                 div()
                     .w_full()
@@ -863,7 +863,7 @@ pub fn render_dialogs(
                                     CordnCommand::CreateGroup {
                                         name,
                                         description,
-                                        coordinator: st.create_group_coordinator.clone(),
+                                        coordinator: st.create_group_hosting(),
                                         voice: st.create_group_is_voice,
                                         icon: (!icon.is_empty()).then_some(icon),
                                         picture: (!picture.is_empty()).then_some(picture),

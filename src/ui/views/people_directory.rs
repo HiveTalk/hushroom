@@ -221,26 +221,53 @@ impl HushroomStore {
                     .content
                     .trim()
                     .to_owned(),
-                coordinator: Some(self.create_group_hosting().unwrap_or_default()),
+                // Anyone on any coordinator can be picked; the group goes
+                // on the one that can add the most of them.
+                coordinator: None,
                 leave_out: HashSet::new(),
             },
         }
     }
 
     /// The coordinator the group being made will be on, as lowercase hex:
-    /// the one picked, or the account's default.
+    /// the one picked, or else the one with key packages for the most of
+    /// the people picked, the default among those that tie.
     pub fn create_group_hosting(&self) -> Option<String> {
-        self.create_group_coordinator
-            .clone()
-            .or_else(|| {
-                let coordinators = &self.app.state.cordn.as_ref()?.coordinators;
-                coordinators
-                    .iter()
-                    .find(|c| c.is_default)
-                    .or_else(|| coordinators.first())
-                    .map(|c| c.pubkey.clone())
+        if let Some(chosen) = &self.create_group_coordinator {
+            return Some(chosen.to_ascii_lowercase());
+        }
+        let coordinators = &self.app.state.cordn.as_ref()?.coordinators;
+        coordinators
+            .iter()
+            .enumerate()
+            .max_by_key(|(ix, c)| {
+                (
+                    self.create_group_coverage(&c.pubkey),
+                    c.is_default,
+                    std::cmp::Reverse(*ix),
+                )
             })
-            .map(|pk| pk.to_ascii_lowercase())
+            .map(|(_, c)| c.pubkey.to_ascii_lowercase())
+    }
+
+    /// How many of the people picked for the group being made have a key
+    /// package on `coordinator`, as far as the directory knows.
+    pub fn create_group_coverage(&self, coordinator: &str) -> usize {
+        self.create_group_missing_on(coordinator)
+            .map_or(0, |missing| self.create_group_members.len() - missing.len())
+    }
+
+    /// The people picked for the group being made that `coordinator` has
+    /// no key package for, as far as the directory knows.
+    pub fn create_group_missing_on(&self, coordinator: &str) -> Option<Vec<&DirectoryPerson>> {
+        let dir = self.people_directory.as_ref()?;
+        Some(
+            self.create_group_members
+                .iter()
+                .filter_map(|pk| dir.people.iter().find(|p| p.contact.id == *pk))
+                .filter(|p| !p.listed_on(Some(coordinator)))
+                .collect(),
+        )
     }
 
     /// Picks someone to be in the group being made, or leaves them out
@@ -444,7 +471,7 @@ pub fn render_people_directory(
         } else if options.known_only {
             "No known contacts yet: they are the people you have a conversation with."
         } else if place == DirectoryPlace::CreateGroup {
-            "No one else has a key package on this coordinator yet. You can make the group and invite people later."
+            "No one else has a key package on your coordinators yet. You can make the group and invite people later."
         } else if invite {
             "No one else has a key package on this group's coordinator yet."
         } else {
@@ -584,7 +611,36 @@ fn person_row(
             if person.last_resort_only {
                 detail.push("last resort".into());
             }
-            if with_coordinator {
+            if *place == DirectoryPlace::CreateGroup {
+                // Where they can be added from, the hosting one first.
+                let hosting = s.create_group_hosting();
+                let labels = s
+                    .people_directory
+                    .as_ref()
+                    .map(|d| d.coordinators.as_slice())
+                    .unwrap_or_default();
+                let mut on: Vec<(bool, String)> = person
+                    .coordinators
+                    .iter()
+                    .map(|c| {
+                        let c = c.to_ascii_lowercase();
+                        let label = labels
+                            .iter()
+                            .find(|(pk, _)| *pk == c)
+                            .map(|(_, l)| l.clone())
+                            .unwrap_or_else(|| short_id(&c));
+                        (hosting.as_deref() == Some(c.as_str()), label)
+                    })
+                    .collect();
+                on.sort_by_key(|(here, _)| !*here);
+                let here = on.first().is_some_and(|(here, _)| *here);
+                let names: Vec<String> = on.into_iter().map(|(_, l)| l).collect();
+                detail.push(if here {
+                    format!("on {}", names.join(", "))
+                } else {
+                    format!("only on {}", names.join(", "))
+                });
+            } else if with_coordinator {
                 detail.push(person.coordinator_label.clone());
             }
         }
@@ -594,7 +650,7 @@ fn person_row(
             match place {
                 DirectoryPlace::NewDm => "No key package on your coordinators",
                 DirectoryPlace::Invite(_) => "No key package on this group's coordinator",
-                DirectoryPlace::CreateGroup => "No key package on this coordinator",
+                DirectoryPlace::CreateGroup => "No key package on your coordinators",
             }
             .into(),
         ),
@@ -735,9 +791,8 @@ fn person_row(
         .into_any_element()
 }
 
-/// The coordinator the group being made will be on: the default, unless
-/// another is picked. Picking another drops the people picked, who were
-/// picked for their key packages on the one before.
+/// The coordinator the group being made will be on, each saying how many
+/// of the people picked it can add, and who it can't.
 pub fn render_hosting_picker(
     s: &HushroomStore,
     store: &Entity<HushroomStore>,
@@ -755,14 +810,20 @@ pub fn render_hosting_picker(
     for (ix, c) in coordinators.iter().enumerate() {
         let pk = c.pubkey.to_ascii_lowercase();
         let active = hosting.as_deref() == Some(pk.as_str());
+        let picked = s.create_group_members.len();
         let label = format!(
-            "{}{}",
+            "{}{}{}",
             if c.label.trim().is_empty() {
                 short_id(&c.npub)
             } else {
                 c.label.trim().to_owned()
             },
-            if c.is_default { " · default" } else { "" }
+            if c.is_default { " · default" } else { "" },
+            if picked > 0 {
+                format!(" · {} of {picked}", s.create_group_coverage(&pk))
+            } else {
+                String::new()
+            }
         );
         let st = store.clone();
         let chosen = c.pubkey.clone();
@@ -774,13 +835,7 @@ pub fn render_hosting_picker(
             p,
             move |cx| {
                 st.update(cx, |st, cx| {
-                    let was = st.create_group_hosting();
                     st.create_group_coordinator = Some(chosen.clone());
-                    if was != st.create_group_hosting() {
-                        st.create_group_members.clear();
-                        st.create_group_admins.clear();
-                        st.check_people_directory(cx);
-                    }
                     cx.notify();
                 });
             },
@@ -804,6 +859,29 @@ pub fn render_hosting_picker(
         } else {
             pills.into_any_element()
         })
+        .children(hosting.as_deref().and_then(|on| {
+            let missing = s.create_group_missing_on(on)?;
+            if missing.is_empty() {
+                return None;
+            }
+            let names = missing
+                .iter()
+                .take(3)
+                .map(|p| p.contact.name.clone())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let more = missing.len().saturating_sub(3);
+            Some(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(p.danger)
+                    .child(format!(
+                        "{names}{} {} no key package here and won't be added. A group lives on one coordinator: pick one they are all on, or ask them to publish a key package on this one.",
+                        if more > 0 { format!(" and {more} more") } else { String::new() },
+                        if missing.len() == 1 { "has" } else { "have" },
+                    )),
+            )
+        }))
         .into_any_element()
 }
 
