@@ -231,7 +231,7 @@ pub fn render_sign_in(
             .child(
                 Alert::default_variant()
                     .title("Multi-Device Notice")
-                    .description("Restoring a backup on a second device creates an independent copy, not a live-linked device. Active MLS groups are not synchronized across devices yet."),
+                    .description("Restoring a backup on a second device makes a copy of the account, not a linked device. To keep your devices in step, pair this one afterwards in Settings, under Account, Linked Devices & Cordn Sync; a backup brings only messages from before pairing."),
             )
             .child(
                 div()

@@ -23,10 +23,10 @@ use crate::ui::{
     },
 };
 /// What the devices section says above its controls, as a heading and a
-/// sentence: pairing carries folders and read marks, and nothing of a group.
+/// sentence: what linking cannot undo or protect (docs/multi-device.md).
 const MULTI_DEVICE_NOTICE: (&str, &str) = (
-    "Using one account on several devices is not available yet",
-    "Pairing syncs your categories and unread marks, and nothing else. Your groups are not shared between devices: signing in to this account on a second device, or in another Cordn app, can leave one of them unable to read a group or to open an invitation.",
+    "Before you link another device",
+    "A linked device cannot be removed again, short of moving to a new account, so link only devices you keep. Anyone with the pairing code can read your groups: keep it as secret as your account key. Do not use this account on a device with sync turned off; its changes leave your other devices behind.",
 );
 
 /// What turning sync on does, said beside the button: it uses the pairing
@@ -482,7 +482,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
             Card::new()
                 .density(CardDensity::Compact)
                 .title("Linked Devices & Cordn Sync")
-                .description("Sync channel categories and unread read-markers, end-to-end encrypted (NIP-78), across your desktop and mobile devices.")
+                .description("Share your groups, new messages, categories and unread marks between your devices and with cordn.net, end-to-end encrypted.")
                 .child(
                     div()
                         .w_full()
@@ -743,7 +743,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                 .child(
                     Alert::default_variant()
                         .title("Multi-Device Notice")
-                        .description("Importing a backup from another device merges its past messages and groups as a one-time copy. It does not live-link the devices: active MLS groups do not synchronize automatically between devices yet."),
+                        .description("Importing a backup from another device brings in its past messages and groups once. It does not link the devices: to keep them in step, pair them under Linked Devices & Cordn Sync, and use a backup for messages from before pairing."),
                 )
                 .child(labeled_field(
                     "Backup File (.json)",

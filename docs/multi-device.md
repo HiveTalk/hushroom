@@ -5,8 +5,9 @@ apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-ano
 another device's key package
 ([what goes wrong today](#what-goes-wrong-today), point 3). The decisions
 it needs are [at the end](#decisions-this-needs). On 2026-12-07 the work
-was set aside for a release after 0.0.7; until it is done, Settings says
-where devices are paired that groups are not shared between them. On
+was set aside for a release after 0.0.7, and Settings said where devices
+are paired that groups were not shared between them; since stage 4 it says
+what linking cannot undo instead (stage 0, last point). On
 2026-12-12 it was taken up again, stage 0 was finished, and the facts below
 were checked against the spec and cordn.net as they are on that day: see
 [what changed since the draft](#what-changed-since-the-draft).
@@ -249,7 +250,13 @@ Small, and worth doing whatever is decided.
   device can break (`MULTI_DEVICE_NOTICE` in
   `src/ui/views/settings/account.rs`, 2026-12-07); the restore screen at
   sign-in and the import card in Settings say that a backup on a second
-  device is a copy, not a linked device.
+  device is a copy, not a linked device. Once stages 1 to 4 were merged
+  (2026-12-13) the notice says instead what linking cannot undo or
+  protect: a linked device cannot be removed short of a new account
+  (decision 6), the pairing code reads the groups and is kept as secret
+  as the account key, and the account is not used on a device with sync
+  off. The two backup notices still say a backup is a copy, and that
+  pairing is what links a device.
 
 ### Stage 1: read what another device published
 
