@@ -643,7 +643,7 @@ fn image_cache_evicts_least_recently_shown_urls_past_capacity() {
 #[test]
 fn chat_markdown_preserves_shift_enter_line_breaks_and_parses_git_blocks() {
     use super::views::chat_markdown::{
-        ChatBlock, extract_cordn_link, parse_chat_blocks,
+        ChatBlock, extract_cordn_invite, parse_chat_blocks,
     };
     use hushroom_core::git_links::{
         extract_git_links, is_unified_diff, normalize_unified_diff,
@@ -738,11 +738,10 @@ fn chat_markdown_preserves_shift_enter_line_breaks_and_parses_git_blocks() {
     );
     let code = links::group_code(&gref, Some("Builders"), None).unwrap();
     let backtick_body = format!("Join our group: `{code}`.");
-    let (extracted, title, action) =
-        extract_cordn_link(&backtick_body).expect("backtick link should parse");
-    assert_eq!(extracted, code);
-    assert!(title.contains("Builders"));
-    assert_eq!(action, "Join Group");
+    let invite = extract_cordn_invite(&backtick_body).expect("backtick link should parse");
+    assert_eq!(invite.link, code);
+    assert_eq!(invite.name.as_deref(), Some("Builders"));
+    assert_eq!(invite.action(), "Join Group");
 }
 
 #[test]

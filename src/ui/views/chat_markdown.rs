@@ -20,7 +20,7 @@ use kit::core::{ActiveTheme, Theme};
 use kit::icons::{Icon, Lucide};
 use kit::syntax::SyntaxLang;
 use kit::ui::{
-    Button, ButtonSize, ButtonVariant, Card, CodeBlock, InlineMarkdownPalette, MarkdownListKind,
+    Button, ButtonSize, ButtonVariant, CodeBlock, InlineMarkdownPalette, MarkdownListKind,
     Separator, parse_inline_markdown_spans, styled_inline_markdown,
 };
 use gpui::{
@@ -31,7 +31,6 @@ use hushroom_core::{
     chat::{Embed, Picture},
     cordn::{
         BuiltInPack, Nip30,
-        links::{self, CordnLink},
         references,
     },
     git_links::{
@@ -43,7 +42,10 @@ use hushroom_core::{
 use crate::ui::{
     store::HushroomStore,
     theme::HushroomPalette,
-    views::common::copy_with_toast,
+    views::{
+        common::copy_with_toast,
+        invite_card::{self, CordnInvite},
+    },
 };
 
 /// Chat-native block AST node that preserves user line breaks (`\n`) inside paragraphs and blockquotes
@@ -430,7 +432,7 @@ pub fn parse_chat_blocks(src: &str) -> Vec<ChatBlock> {
 
 thread_local! {
     static BLOCK_CACHE: RefCell<HashMap<String, Vec<ChatBlock>>> = RefCell::new(HashMap::new());
-    static LINK_CACHE: RefCell<HashMap<String, (Option<(String, String, &'static str)>, Vec<(String, GitRef)>)>> =
+    static LINK_CACHE: RefCell<HashMap<String, (Option<CordnInvite>, Vec<(String, GitRef)>)>> =
         RefCell::new(HashMap::new());
 }
 
@@ -452,7 +454,7 @@ fn parse_chat_blocks_cached(src: &str) -> Vec<ChatBlock> {
 fn extract_links_cached(
     body: &str,
 ) -> (
-    Option<(String, String, &'static str)>,
+    Option<CordnInvite>,
     Vec<(String, GitRef)>,
 ) {
     LINK_CACHE.with(|cache| {
@@ -460,7 +462,7 @@ fn extract_links_cached(
         if let Some(cached) = map.get(body) {
             return cached.clone();
         }
-        let pair = (extract_cordn_link(body), git::extract_git_links(body));
+        let pair = (extract_cordn_invite(body), git::extract_git_links(body));
         if map.len() > 512 {
             map.clear();
         }
@@ -487,6 +489,10 @@ pub fn render_chat_message_content(
 ) -> AnyElement {
     let theme = cx.theme().clone();
     let (invite_link, git_links) = extract_links_cached(body);
+    // A message that is only an invite link shows as its card.
+    let link_only = invite_link
+        .as_ref()
+        .is_some_and(|invite| invite_card::is_link_only(body, invite));
 
     // Resolve any `:shortcode:` tokens in `body` to GPU `RenderImage`s from `inline_emojis` or `CordnSnapshot`.
     let mut emoji_images: HashMap<String, Arc<RenderImage>> = HashMap::new();
@@ -603,7 +609,7 @@ pub fn render_chat_message_content(
                 );
             }
         }
-    } else {
+    } else if !link_only {
         render_blocks_into(
             &mut children,
             ix,
@@ -637,51 +643,16 @@ pub fn render_chat_message_content(
     }
 
     // Cordn Invite Card (`cordn1...`, `https://staircase.chat/...`, `https://cordn.net/...`)
-    if let Some((link, card_title, action_label)) = invite_link {
-        let st_join = store.clone();
-        let link_copy = link.clone();
-        children.push(
-            div()
-                .mt_1p5()
-                .max_w(px(420.0))
-                .child(
-                    Card::compact()
-                        .title(card_title)
-                        .description(link.clone())
-                        .footer(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    Button::new(
-                                        SharedString::from(format!("inv-card-join-{ix}")),
-                                        action_label,
-                                    )
-                                    .size(ButtonSize::Sm)
-                                    .icon(Lucide::ArrowRight)
-                                    .on_click(move |_, _, cx| {
-                                        st_join.update(cx, |s, cx| {
-                                            s.open_cordn_link(&link, cx);
-                                        });
-                                    }),
-                                )
-                                .child(
-                                    Button::new(
-                                        SharedString::from(format!("inv-card-copy-{ix}")),
-                                        "Copy Link",
-                                    )
-                                    .size(ButtonSize::Sm)
-                                    .variant(ButtonVariant::Secondary)
-                                    .icon(Lucide::Copy)
-                                    .on_click(move |_, _, cx| {
-                                        copy_with_toast("invite link", link_copy.clone(), cx);
-                                    }),
-                                ),
-                        ),
-                )
-                .into_any_element(),
-        );
+    if let Some(invite) = invite_link {
+        children.push(invite_card::render(
+            store,
+            ix,
+            item_id,
+            &invite,
+            revealed_spoilers,
+            p,
+            cx,
+        ));
     }
 
     div()
@@ -1930,7 +1901,7 @@ fn render_list_block(
 
 /// Extracts an embedded Cordn invite link (`cordn1...`, `https://staircase.chat/...`, `https://cordn.net/...`),
 /// including links wrapped in backticks or sentence punctuation.
-pub fn extract_cordn_link(body: &str) -> Option<(String, String, &'static str)> {
+pub fn extract_cordn_invite(body: &str) -> Option<CordnInvite> {
     for token in body.split_whitespace() {
         let clean = git::trim_token(token);
         let lower = clean.to_ascii_lowercase();
@@ -1945,26 +1916,8 @@ pub fn extract_cordn_link(body: &str) -> Option<(String, String, &'static str)> 
         if !looks_like_cordn {
             continue;
         }
-        if let Some(parsed) = links::parse(clean).link {
-            let (title, action) = match parsed {
-                CordnLink::Group { metadata, .. } => {
-                    let title = match metadata.and_then(|m| m.name).filter(|n| !n.is_empty()) {
-                        Some(name) => format!("Cordn Group Invite · #{name}"),
-                        None => "Cordn Group Invite".to_owned(),
-                    };
-                    (title, "Join Group")
-                }
-                CordnLink::Coordinator { label, .. } => {
-                    let title = match label.filter(|l| !l.is_empty()) {
-                        Some(l) => format!("Cordn Coordinator Invite · {l}"),
-                        None => "Cordn Coordinator Invite".to_owned(),
-                    };
-                    (title, "Add Coordinator")
-                }
-                CordnLink::Profile { .. } => ("Cordn Profile Invite".to_owned(), "Start DM"),
-                _ => ("Cordn Link".to_owned(), "Open Link"),
-            };
-            return Some((clean.to_owned(), title, action));
+        if let Some(invite) = CordnInvite::of(clean) {
+            return Some(invite);
         }
     }
     None
