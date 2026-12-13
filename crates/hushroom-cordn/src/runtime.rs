@@ -79,14 +79,17 @@ mod directory;
 pub use directory::{
     DIRECTORY_PAGE, DIRECTORY_WAIT, KeyPackageDirectory, ListedPerson, merge_directory,
 };
+mod forks;
 mod md_documents;
+pub use forks::{FORK_ADOPTED_NOTICE, FORK_KEPT_NOTICE, FORK_NOTICE_EVENT_PREFIX};
 mod messaging;
 pub use md_documents::{TipPublish, TipReconcile};
 mod multi_device;
 pub use catch_up::{SIBLING_SEND_NOTICE, UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE};
 mod commits;
 pub use commits::{
-    BEHIND_CHANGE_ERROR, CHANGE_NOTICE_EVENT_PREFIX, LOST_CHANGE_NOTICE, UNDONE_CHANGE_NOTICE,
+    BEHIND_CHANGE_ERROR, CHANGE_NOTICE_EVENT_PREFIX, LOST_CHANGE_NOTICE, LOST_TO_SIBLING_NOTICE,
+    UNDONE_CHANGE_NOTICE,
 };
 mod people;
 pub use crate::store::CoordinatorPurge;

@@ -1,7 +1,7 @@
 # Multi-device: a proposal
 
 Status: decided on 2026-12-13 and being built; written 2026-12-06. Nothing here is built,
-apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published), [stage 2](#stage-2-publish), [stage 3](#stage-3-read-in-the-right-order) and the question about
+apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published), [stage 2](#stage-2-publish), [stage 3](#stage-3-read-in-the-right-order), the fork half of [stage 4](#stage-4-forks-and-repair) and the question about
 another device's key package
 ([what goes wrong today](#what-goes-wrong-today), point 3). The decisions
 it needs are [at the end](#decisions-this-needs). On 2026-12-07 the work
@@ -381,8 +381,9 @@ Left for later stages:
   read by a device that moves forward; since
   [stage 3](#stage-3-read-in-the-right-order) the walk back through `prev`
   reads them.
-- Two devices committing in one group from the same epoch each publish, and
-  the later tip wins: forks are [stage 4](#stage-4-forks-and-repair).
+- Two devices committing in one group from the same epoch each published,
+  and the later tip won. Since [stage 4](#stage-4-forks-and-repair) every
+  device ends on the commit the coordinator took first.
 - This device's own last-resort key package is not published in the meta
   document yet, only carried forward ([stage 5](#stage-5-the-rest)).
 - Old documents are not deleted from the servers (spec 12).
@@ -471,8 +472,8 @@ Left for later stages:
   unable to take changes from this device; leaving and joining again is
   the way out.
 - Whether a chain document is the state this device has (the epoch
-  fingerprint) is not checked: forks are
-  [stage 4](#stage-4-forks-and-repair).
+  fingerprint) was not checked; since
+  [stage 4](#stage-4-forks-and-repair) it is.
 
 ### Stage 4: forks and repair
 
@@ -481,12 +482,70 @@ Left for later stages:
 - The self-update commit that mends two devices' diverged message keys,
   under the spec's limits (10.1).
 
+Forks built on 2026-12-13 (`runtime/forks.rs`, `runtime/commits.rs`,
+`runtime/md_documents.rs`); the repair is a change of its own, next:
+
+- **Losing on the stream.** A device that reads another device's commit
+  from the same epoch ahead of its own (the same place in the group,
+  sequenced first) knows its own lost: the change is not made ("you changed
+  it on another of your devices at the same moment"), the group goes back
+  to the state before, and the stage 3 hold waits for that device's
+  document, taken in as a step forward. Before, the device took its own
+  commit as landed and stayed on a branch nobody else followed. Between two
+  Hushroom devices no fork then reaches the documents at all.
+- **Fingerprints.** Each state a device holds is noted by its epoch
+  fingerprint (epoch, tree hash, confirmed transcript hash), the last 16
+  epochs, with the document it came from or went out as and a commit of
+  its own the coordinator took first (`md.fork.<gid>`). A document at this
+  device's epoch with the same fingerprint is a publish of the same state;
+  with another, a fork. A later document whose `prev` chain passes a state
+  other than the one this device held at that epoch, then one it held,
+  parted from this branch there: a fork too, and not a step forward. A
+  chain that only skips epochs nobody published (another member's commit)
+  is a step forward.
+- **Choosing.** As the reference client does: this device's own commit
+  taken first keeps its branch; otherwise the first message from another
+  member after this device's cursor that opens under one state only names
+  it; otherwise a choice made before stands; otherwise the branch whose
+  commit point has the lower cursor, then the live documents (higher
+  cursor, then greater address). The device says which it did, once. One
+  that keeps its branch publishes it over the other's document, chained to
+  its own last document and not to the other branch's, so a device catching
+  up through it never reads with the losing state; one that moves reads on
+  from the winner's commit point.
+- Tests: `tests/multi_device.rs` (two devices renaming at once both end on
+  the first; the device whose change came first keeps it and publishes it
+  again; a device on the other branch moves over on another member's word;
+  with nothing else, devices taking the two documents in either order end
+  on the earlier; a branch that parted further back is not taken for a step
+  forward; another member's commit nobody published is no fork), and in `tests/interop_reference.rs`, Hushroom and a reference
+  phone of one account racing in both orders: both, and Bob, end on the
+  first commit's state, the reference by its own fork code. Each fails with
+  its part switched off.
+
+Left for later:
+
+- The repair (10.1), with its own review: it commits in the group with no
+  one asking. Whether the group's admin rule takes a self-update from a
+  member who is not an admin decides whether it can run for every member.
+- A device on the losing branch that sent messages in it: they are lost to
+  the others, as the spec has it. A losing device that never publishes its
+  state keeps the group stopped for itself only (stage 3).
+
 ### Stage 5: the rest
 
 - The last-resort key package in the meta document, and the
   coordinator-by-coordinator resolution (11.5).
 - A new pairing code when one has leaked (11).
 - Deleting documents no longer needed (12).
+- With sync on, a last-resort key package another device of the account
+  put in the meta document, and that the coordinator serves, is taken in
+  with no question asked ("Key Package Found on Another Device" is for an
+  app that is not linked), and this device's own goes in the meta document
+  coordinator by coordinator. Today Hushroom carries another app's package
+  forward and never takes it in.
+- With sync off, that question gets a third answer, "Link This Device",
+  which opens the sync section of Settings, as cordn.net's does.
 
 ## What is not known
 

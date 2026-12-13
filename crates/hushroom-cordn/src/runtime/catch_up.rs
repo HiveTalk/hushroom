@@ -605,6 +605,13 @@ impl AccountRuntime {
                     if removed_self {
                         record.status = "removed".into();
                     }
+                    // Each state this device holds is noted (Cordn
+                    // multi-device 10), the ones a pass goes through too.
+                    self.store.locked().note_md_fingerprint(
+                        gid,
+                        group.epoch(),
+                        group.epoch_fingerprint(),
+                    )?;
                     record.behind_cursor = None;
                     record.branch = None;
                     let admins_after = admins_of(&group);
@@ -710,6 +717,16 @@ impl AccountRuntime {
         let snap = group
             .snapshot()
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        if group.epoch() != record.epoch {
+            // Every state this device holds is noted, so a document of
+            // another device's can be placed on this one's branch or off
+            // it (Cordn multi-device 10).
+            self.store.locked().note_md_fingerprint(
+                gid,
+                group.epoch(),
+                group.epoch_fingerprint(),
+            )?;
+        }
         record.epoch = group.epoch();
         record.metadata = group.metadata();
         record.state_bytes = snap.into();
