@@ -44,6 +44,7 @@ pub(crate) fn test_room(id: &str, name: &str, direct: bool, members: u64) -> Cha
         unread: 0,
         mentions: 0,
         muted: false,
+        muted_until: None,
         last_read: None,
         locked: false,
         join_locked: false,

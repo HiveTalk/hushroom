@@ -27,15 +27,17 @@ impl Cordn {
             .collect();
 
         let mut folder_by_group: HashMap<String, ServerFolder> = HashMap::new();
-        let mut muted_groups: HashSet<String> = HashSet::new();
+        // Each muted group, with when its mute ends.
+        let mut muted_groups: HashMap<String, i64> = HashMap::new();
         for entry in &folders.chats {
             if let Some(fid) = entry.folder_id.value.as_deref()
                 && let Some(sf) = live_folders.get(fid)
             {
                 folder_by_group.insert(entry.gid.clone(), sf.clone());
             }
-            if folders.mute_of(&entry.gid, now_secs) > MUTE_NONE {
-                muted_groups.insert(entry.gid.clone());
+            let mute = folders.mute_of(&entry.gid, now_secs);
+            if mute > MUTE_NONE {
+                muted_groups.insert(entry.gid.clone(), mute);
             }
         }
 
@@ -98,7 +100,11 @@ impl Cordn {
                 }
             }
 
-            let muted = muted_groups.contains(&g.gid);
+            let mute = muted_groups.get(&g.gid).copied();
+            let muted = mute.is_some();
+            let muted_until = mute
+                .filter(|&until| until != MUTE_FOREVER)
+                .and_then(|until| u64::try_from(until).ok());
             rooms.push(ChatRoom {
                 id: rid.clone(),
                 network: Network::Cordn,
@@ -111,6 +117,7 @@ impl Cordn {
                 unread: u64::from(g.unread_count),
                 mentions: u64::from(g.mention_count),
                 muted,
+                muted_until,
                 last_read: None,
                 locked: false,
                 join_locked: false,

@@ -2128,6 +2128,7 @@ fn render_dm_row(
     let unread = if room.unread_badge() { room.unread } else { 0 };
     let mentions = if room.mention_badge() { room.mentions } else { 0 };
     let muted = room.muted;
+    let mute_tip = mute_hint(room.muted, room.muted_until, &chrono::Local::now());
     let presence = room.presence;
     let avatar_img = room
         .avatar
@@ -2301,6 +2302,7 @@ fn render_dm_row(
                 .child(Icon::new(Lucide::X).size(px(12.0)).color(p.muted)),
         );
 
+    let row = attach_tooltip(row, SharedString::from(format!("dm-mute-tip-{ix}")), mute_tip);
     let mut ctx = ContextMenu::new(SharedString::from(format!("dm-ctx-{ix}")))
         .full_width(true)
         .trigger(row)
@@ -2419,6 +2421,7 @@ fn render_channel_row(
     let unread = if room.unread_badge() { room.unread } else { 0 };
     let mentions = if room.mention_badge() { room.mentions } else { 0 };
     let muted = room.muted;
+    let mute_tip = mute_hint(room.muted, room.muted_until, &chrono::Local::now());
     let is_voice = room.voice;
     let in_this_voice = voice_state.room.as_deref() == Some(rid.as_str());
     let call_timer = store.read(cx).room_call_elapsed_text(&rid);
@@ -2713,6 +2716,7 @@ fn render_channel_row(
     let rid_open_chat_ctx = rid.clone();
     let rid_edit_ctx = rid.clone();
 
+    let row = attach_tooltip(row, SharedString::from(format!("ch-mute-tip-{ix}")), mute_tip);
     let mut ctx = ContextMenu::new(SharedString::from(format!("ch-ctx-{ix}")))
         .full_width(true)
         .trigger(row)
@@ -3111,4 +3115,64 @@ fn open_room_invite_popover(store: &Entity<HushroomStore>, rid: &str, cx: &mut A
     store.update(cx, |st, cx| {
         st.open_invite_for_room(rid, cx);
     });
+}
+
+/// The hover hint on a muted sidebar row: when its mute ends, as a time today
+/// ("Muted until 4:32 PM") or with its day when that is later ("Muted until
+/// Dec 13, 4:32 PM"). Empty when the room isn't muted, so the row gets none.
+fn mute_hint<Tz: chrono::TimeZone>(
+    muted: bool,
+    until: Option<u64>,
+    now: &chrono::DateTime<Tz>,
+) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if !muted {
+        return String::new();
+    }
+    let Some(end) = until
+        .and_then(|secs| i64::try_from(secs).ok())
+        .and_then(|secs| chrono::DateTime::from_timestamp(secs, 0))
+        .map(|utc| utc.with_timezone(&now.timezone()))
+    else {
+        return "Muted until you unmute it".to_string();
+    };
+    let time = end.format("%-I:%M %p");
+    if end.date_naive() == now.date_naive() {
+        format!("Muted until {time}")
+    } else if end.format("%Y").to_string() == now.format("%Y").to_string() {
+        format!("Muted until {}, {time}", end.format("%b %-d"))
+    } else {
+        format!("Muted until {}, {time}", end.format("%b %-d, %Y"))
+    }
+}
+
+#[cfg(test)]
+mod mute_hint_tests {
+    use super::mute_hint;
+    use chrono::{FixedOffset, TimeZone};
+
+    #[test]
+    fn says_when_a_mute_ends() {
+        let zone = FixedOffset::west_opt(5 * 3600).unwrap();
+        let now = zone.with_ymd_and_hms(2026, 12, 12, 16, 17, 0).unwrap();
+        let at = |y, mo, d, h, mi| {
+            zone.with_ymd_and_hms(y, mo, d, h, mi, 0).unwrap().timestamp() as u64
+        };
+        assert_eq!(mute_hint(false, Some(at(2026, 12, 12, 16, 32)), &now), "");
+        assert_eq!(
+            mute_hint(true, Some(at(2026, 12, 12, 16, 32)), &now),
+            "Muted until 4:32 PM"
+        );
+        assert_eq!(
+            mute_hint(true, Some(at(2026, 12, 13, 9, 5)), &now),
+            "Muted until Dec 13, 9:05 AM"
+        );
+        assert_eq!(
+            mute_hint(true, Some(at(2027, 1, 2, 0, 0)), &now),
+            "Muted until Jan 2, 2027, 12:00 AM"
+        );
+        assert_eq!(mute_hint(true, None, &now), "Muted until you unmute it");
+    }
 }
