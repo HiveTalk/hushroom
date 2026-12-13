@@ -1494,6 +1494,18 @@ impl Cordn {
         let done_sync = this.done_tx.clone();
         let readings = this.key_package_readings.clone();
         this.tasks.spawn(async move {
+            // The tip first: the key package another device of the account
+            // published is taken in before the coordinators are asked, so
+            // it is not taken for a stranger's (Cordn multi-device 11.5).
+            // Ten seconds at most, as the streams wait for it: the tip is
+            // read again on the multi-device sync.
+            if rt.md_config().map(|c| c.enabled).unwrap_or(false) {
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(10),
+                    rt.reconcile_tip(),
+                )
+                .await;
+            }
             let _ = rt.reconcile_all_coordinators().await;
             let reading = readings.begin();
             let _ = done_sync.send(Done::KeyPackages(
@@ -1677,6 +1689,20 @@ impl Cordn {
                 }
                 RuntimeEvent::Notice(msg) => {
                     let _ = events.send(Event::Error(msg));
+                }
+                // Another device's key package came in: a question about
+                // one found elsewhere may be answered already.
+                RuntimeEvent::KeyPackagesChanged => {
+                    let rt = self.runtime.clone();
+                    let done_tx = self.done_tx.clone();
+                    let readings = self.key_package_readings.clone();
+                    self.tasks.spawn(async move {
+                        let reading = readings.begin();
+                        let _ = done_tx.send(Done::KeyPackages(
+                            reading,
+                            rt.key_packages_everywhere().await,
+                        ));
+                    });
                 }
             },
             Wake::Runtime(Err(RecvError::Lagged(_))) => {

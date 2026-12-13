@@ -56,7 +56,7 @@ async fn everyone_on_every_coordinator_once_and_never_the_account() {
     let bob = world.account("Bob", &[&one_pk, &two_pk]);
     let carol = world.account("Carol", &[&two_pk]);
 
-    // Alice and Bob publish a last-resort package on both; Bob also one
+    // Alice and Bob publish their last-resort package on both; Bob also one
     // that an invitation uses up, on the second. Carol is on the second.
     for rt in [&alice, &bob] {
         for pk in [&one_pk, &two_pk] {
@@ -85,7 +85,9 @@ async fn everyone_on_every_coordinator_once_and_never_the_account() {
     // so a DM with Bob starts there.
     assert_eq!(bobs.coordinator, two_pk);
     assert_eq!(bobs.coordinators.len(), 2);
-    assert_eq!(bobs.packages, 3);
+    // One last-resort package serves both coordinators (Cordn multi-device
+    // 11.5), and is counted once.
+    assert_eq!(bobs.packages, 2);
     assert!(!bobs.last_resort_only);
     let carols = directory
         .people

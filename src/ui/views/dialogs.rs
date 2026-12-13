@@ -1627,6 +1627,15 @@ pub fn render_dialogs(
                 &s.key_package_answers,
             )
         });
+    // Without sync, the package may be another device's of this account,
+    // which linking would bring here (Cordn multi-device 11.5).
+    #[cfg(feature = "cordn")]
+    let key_package_unlinked = s
+        .app
+        .state
+        .cordn
+        .as_ref()
+        .is_some_and(|snap| !snap.multi_device_enabled);
     let confirm_set_aside = s.confirm_set_aside;
     // The coordinator being removed, with what goes with it.
     let removing_coordinator = s.confirm_remove_coordinator.as_ref().and_then(|pk| {
@@ -2237,9 +2246,28 @@ pub fn render_dialogs(
     if let Some(question) = key_package_question {
         let st_ok = store.clone();
         let st_cancel = store.clone();
+        let st_link = store.clone();
         let (ask_ok, ask_cancel) = (question.clone(), question.clone());
-        nodes.push(
-            AlertDialog::new("key-package-elsewhere", "Key Package Found on Another Device")
+        let link = key_package_unlinked.then(|| {
+            div().flex().flex_col().gap_1p5().child(
+                div()
+                    .text_sm()
+                    .child("If it is your other device, link the two instead: this device then opens the same invitations."),
+            ).child(
+                div().child(
+                    Button::new("key-package-link", "Link This Device")
+                        .size(ButtonSize::Sm)
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(move |_, _, cx| {
+                            st_link.update(cx, |s, cx| {
+                                s.open_settings(crate::ui::store::SettingsSection::Account, cx);
+                                cx.notify();
+                            });
+                        }),
+                ),
+            )
+        });
+        let dialog = AlertDialog::new("key-package-elsewhere", "Key Package Found on Another Device")
                 .open(true)
                 .description(format!(
                     "Another device, or an earlier installation of Hushroom, already published \
@@ -2248,7 +2276,13 @@ pub fn render_dialogs(
                      it; invitations already sent may need to be sent again. You can change \
                      this later in Settings, under Key Packages.",
                     question.label
-                ))
+                ));
+        let dialog = match link {
+            Some(link) => dialog.child(link),
+            None => dialog,
+        };
+        nodes.push(
+            dialog
                 .confirm_label("Use This Device")
                 .cancel_label("Not Now")
                 .on_confirm(move |_, _, cx| {

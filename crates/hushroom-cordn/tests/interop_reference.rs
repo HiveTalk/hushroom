@@ -2203,3 +2203,118 @@ async fn hushroom_mends_its_keys_and_the_reference_clients_follow() {
     world.say("bob", "from bob, mended").await;
     last_is(&alice.heard(&gid).await, "from bob, mended");
 }
+
+/// One account on Hushroom and on reference devices shares its last-resort
+/// key package through the meta document (Cordn multi-device 11.5): an
+/// invitation made with Hushroom's opens on a reference device of the
+/// account, and one made with a reference device's opens on Hushroom.
+#[tokio::test]
+async fn an_invitation_opens_on_whichever_device_of_the_account_holds_its_key_package() {
+    let Some(world) = World::start().await else {
+        return;
+    };
+    let gate = Gate::new(world.way_out());
+    let (alice, _gid, connection, _alias) = alice_on_two_devices(&world, gate.clone()).await;
+    let hushrooms = alice
+        .runtime
+        .store_key_package_infos()
+        .unwrap()
+        .into_iter()
+        .find(|k| k.is_last_resort)
+        .unwrap()
+        .kp_ref;
+
+    // Hushroom's package goes out in its meta document, and the phone
+    // takes it in. Bob invites Alice; the phone opens it.
+    alice.runtime.publish_multi_device().await.unwrap();
+    let taken = world
+        .reference
+        .ask(
+            "mdTakeKeyPackage",
+            json!({ "name": "alice-phone", "connection": connection, "tipRelay": world.relay }),
+        )
+        .await;
+    assert_eq!(taken["loaded"], json!(true), "{taken}");
+    assert_eq!(taken["coordinators"], json!([world.coordinator]), "{taken}");
+    let invite = |alias: &'static str| {
+        let world = &world;
+        let alice_pk = alice.pubkey();
+        async move {
+            world
+                .reference
+                .ask(
+                    "createGroup",
+                    json!({ "name": "bob", "alias": alias, "metadata": { "name": alias } }),
+                )
+                .await;
+            world
+                .reference
+                .ask(
+                    "addMember",
+                    json!({ "name": "bob", "alias": alias, "pubkey": alice_pk }),
+                )
+                .await
+        }
+    };
+    let added = invite("first").await;
+    assert_eq!(added["keyPackageReference"], json!(hushrooms), "{added}");
+    let joined = world
+        .reference
+        .ask("join", json!({ "name": "alice-phone", "alias": "first" }))
+        .await;
+    assert_eq!(joined["metadata"]["name"], json!("first"), "{joined}");
+
+    // Another reference device makes a last-resort package of its own,
+    // which the coordinator serves from now on, and publishes it in a meta
+    // document. Hushroom takes it in, and opens Bob's next invitation.
+    let made = world
+        .reference
+        .ask(
+            "genKeyPackage",
+            json!({ "name": "alice-tip", "lastResort": true }),
+        )
+        .await;
+    let theirs = made["keyPackageRef"].as_str().unwrap().to_string();
+    world
+        .reference
+        .ask(
+            "mdPublish",
+            json!({
+                "name": "alice-tip",
+                "aliases": [],
+                "withMeta": true,
+                "tipRelay": world.relay,
+                "connection": connection,
+            }),
+        )
+        .await;
+    alice.runtime.reconcile_tip().await.unwrap();
+    let held: Vec<String> = alice
+        .runtime
+        .store_key_package_infos()
+        .unwrap()
+        .into_iter()
+        .map(|k| k.kp_ref)
+        .collect();
+    assert!(held.contains(&theirs), "{held:?}");
+    assert!(
+        alice
+            .runtime
+            .reconcile_key_packages(&world.coordinator)
+            .await
+            .unwrap()
+            .is_here()
+    );
+    let added = invite("second").await;
+    assert_eq!(added["keyPackageReference"], json!(theirs), "{added}");
+    alice.runtime.poll_inbox().await.unwrap();
+    let welcome = alice
+        .runtime
+        .store_pending_welcomes()
+        .unwrap()
+        .into_iter()
+        .find(|w| w.kp_ref == theirs)
+        .expect("the invitation made with the reference device's package");
+    let group = alice.runtime.accept_welcome(&welcome).await.unwrap();
+    assert_eq!(group.metadata.unwrap().name, "second");
+}

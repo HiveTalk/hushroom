@@ -284,7 +284,7 @@ const commands = {
   // account's key, which that device signs in with.
   // With `connection`, the tip that pairing code names is written instead of
   // a new one: another device of the account publishing into it.
-  async mdPublish({ name, aliases, removed, tipRelay, connection }) {
+  async mdPublish({ name, aliases, removed, withMeta, tipRelay, connection }) {
     const client = session(name);
     const groups = [];
     for (const alias of aliases ?? []) {
@@ -293,9 +293,12 @@ const commands = {
       groups.push({ gid, address: published.address });
     }
     let metaAddress;
-    if (removed) {
-      metaAddress = (await publishMetaDocument({ session: client, mediaStore, removed }))
-        .address;
+    // With `withMeta`, a meta document even with no tombstones: it carries
+    // the client's last-resort key package (11.5).
+    if (removed || withMeta) {
+      metaAddress = (
+        await publishMetaDocument({ session: client, mediaStore, removed: removed ?? [] })
+      ).address;
     }
     let tip = connection
       ? NostrTipStore.fromConnectionString(connection, {
@@ -372,6 +375,31 @@ const commands = {
     }
     const meta = pointer.metaAddress ? await pull(pointer.metaAddress) : null;
     return { groups, meta };
+  },
+
+  // Takes in the last-resort key package of the meta document the tip a
+  // pairing code names carries (Cordn multi-device 11.5), and nothing else
+  // of it.
+  async mdTakeKeyPackage({ name, connection, tipRelay }) {
+    const client = session(name);
+    const tip = NostrTipStore.fromConnectionString(connection, {
+      relayHandler: new ApplesauceRelayPool([tipRelay]),
+      ownerPrivateKey: Uint8Array.from(Buffer.from(client.privateKey, "hex")),
+      ownerPubkey: client.stablePubkey,
+    });
+    const pointer = await readTip(tip, client);
+    if (!pointer?.metaAddress) throw new Error("the tip has no meta document");
+    const server = pointer.servers[0] ?? media;
+    const meta = await pullDocument({
+      address: pointer.metaAddress,
+      mediaStore,
+      addressToUrl: (a) => `${server}/${a}`,
+      privateKeyHex: client.privateKey,
+      ownerPubkey: client.stablePubkey,
+    });
+    const entry = meta.lastResortKeyPackage;
+    const loaded = entry ? await client.loadLastResortKeyPackage(entry) : false;
+    return { loaded, coordinators: entry?.coordinators ?? null };
   },
 
   // Catches a group up through the tip's `prev` chain for it (Cordn
