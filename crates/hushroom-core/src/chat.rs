@@ -2281,6 +2281,14 @@ pub enum Event {
     },
     /// The DM that was asked for, by room id, or why it couldn't start.
     DmStarted(Result<String, String>),
+    /// Who can be messaged, as [`CordnCommand::KeyPackageDirectory`] and
+    /// [`CordnCommand::CheckReachable`] find them on the account's
+    /// coordinators. A request is answered more than once: names and
+    /// pictures, and the people checked, come in after the listing.
+    ///
+    /// [`CordnCommand::KeyPackageDirectory`]: crate::cordn_chat::CordnCommand::KeyPackageDirectory
+    /// [`CordnCommand::CheckReachable`]: crate::cordn_chat::CordnCommand::CheckReachable
+    KeyPackageDirectory(crate::people_directory::DirectoryUpdate),
     /// Whether a member was removed from a group, or why not.
     PersonSaved(Result<(), String>),
     /// A conversation's pinned messages, the latest pinned first, or why

@@ -27,6 +27,7 @@ use hushroom_core::{
 use crate::ui::{
     store::{HushroomStore, shown_room_invite_link},
     theme::HushroomPalette,
+    views::people_directory,
     views::common::{attach_tooltip, icon_btn, invite_copy_label, popover_icon_trigger, render_avatar},
 };
 
@@ -53,7 +54,6 @@ pub fn render_header(
         add_people_open,
         add_people_error,
         add_people_adding,
-        addable_contacts,
         current_group_link,
         invite_input,
         search_input,
@@ -64,14 +64,12 @@ pub fn render_header(
         lists_members,
         one_to_one,
         can_voice,
-        pictures,
         notice,
         graphics_notice,
         invite_qr_open,
         header_peers,
         total_peer_count,
         pins_scroll,
-        invite_contacts_scroll,
     ) = {
         let s = store.read(cx);
         let room_opt = s.app.state.selected_room().cloned();
@@ -192,7 +190,6 @@ pub fn render_header(
             s.add_people_open,
             add_people_error,
             add_people_adding,
-            s.app.state.addable_cordn_contacts(),
             current_group_link,
             s.invite_member_input.clone(),
             s.search_input.clone(),
@@ -203,14 +200,12 @@ pub fn render_header(
             s.app.state.lists_members(),
             s.app.state.one_to_one().is_some(),
             can_voice,
-            s.app.state.pictures.clone(),
             s.app.state.notice.clone(),
             s.graphics_notice.clone(),
             s.invite_qr_open,
             header_peers,
             total_peer_count,
             s.pins_scroll.clone(),
-            s.invite_contacts_scroll.clone(),
         )
     };
 
@@ -388,91 +383,17 @@ pub fn render_header(
                 .into_any_element(),
         };
 
-        // Invite members popover content
-        let invite_row_count = addable_contacts.len();
-        let invite_rows: Vec<gpui::AnyElement> = addable_contacts
-            .into_iter()
-            .enumerate()
-            .map(|(ix, contact)| {
-                let st_inv = store.clone();
-                let rid_inv = rid.clone();
-                let target_pk = contact.id.clone();
-                let avatar_img = contact
-                    .avatar
-                    .as_deref()
-                    .and_then(|u| store.read(cx).images.get_or_queue(u, &pictures));
-                div()
-                    .id(SharedString::from(format!("inv-contact-{ix}")))
-                    .w_full()
-                    .p_1p5()
-                    .rounded_md()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .hover(move |st| st.bg(p_hover))
-                    .child(render_avatar(
-                        avatar_img,
-                        &contact.name,
-                        28.0,
-                        None,
-                        None,
-                        p.panel,
-                        &p,
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(p.text)
-                                    .truncate()
-                                    .child(contact.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.0))
-                                    .text_color(p.muted)
-                                    .truncate()
-                                    .child(contact.detail.clone()),
-                            ),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("inv-send-{ix}")), "Invite")
-                            .size(ButtonSize::Xs)
-                            .disabled(add_people_adding || !is_admin)
-                            .on_click(move |_, _, cx| {
-                                st_inv.update(cx, |st, cx| {
-                                    if st.backend.is_none() {
-                                        toast_error(
-                                            "Not connected",
-                                            Some("Sign in to invite members"),
-                                            cx,
-                                        );
-                                        return;
-                                    }
-                                    st.cordn_cmd(
-                                        CordnCommand::InviteMembers {
-                                            room: rid_inv.clone(),
-                                            targets: vec![target_pk.clone()],
-                                        },
-                                        cx,
-                                    );
-                                    toast_info(
-                                        "Sending invitation...",
-                                        Some("Fetching KeyPackage & posting MLS Welcome"),
-                                        cx,
-                                    );
-                                });
-                            }),
-                    )
-                    .into_any_element()
-            })
-            .collect();
+        // Invite members popover content. The list is built only while the
+        // popover shows: each row asks for its picture.
+        let invite_list = add_people_open.then(|| {
+            people_directory::render_people_directory(
+                store.read(cx),
+                store,
+                is_admin && !add_people_adding,
+                &p,
+                cx,
+            )
+        });
 
         let store_inv_submit = store.clone();
         let store_inv_btn = store.clone();
@@ -518,6 +439,7 @@ pub fn render_header(
                                 .on_change(move |q, _, cx| {
                                     store_add.update(cx, |st, cx| {
                                         st.dispatch(Action::AddPeopleQuery(q), cx);
+                                        st.check_people_directory(cx);
                                     });
                                 })
                                 .on_submit(move |_, _, cx| {
@@ -547,35 +469,7 @@ pub fn render_header(
             .when_some(add_people_error, |d, err| {
                 d.child(Alert::destructive().title("Could not invite").description(err))
             })
-            .child(if invite_rows.is_empty() {
-                div()
-                    .text_size(px(11.0))
-                    .text_color(p.muted)
-                    .child("Paste an npub1..., nprofile1..., or hex key above to invite directly.")
-                    .into_any_element()
-            } else {
-                div()
-                    .w_full()
-                    .h(px((invite_row_count as f32 * 44.0).clamp(48.0, 184.0)))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        SmoothScrollViewport::new(
-                            "hdr-invite-contacts-vp",
-                            &invite_contacts_scroll,
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .pr_2()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .children(invite_rows),
-                        ),
-                    )
-                    .into_any_element()
-            })
+            .when_some(invite_list, |d, list| d.child(list))
             .child(
                 div()
                     .w_full()
@@ -1045,6 +939,10 @@ pub fn render_header(
                             if open {
                                 st.pins_open = false;
                                 st.dispatch(Action::OpenAddPeople, cx);
+                                st.look_up_people_directory(
+                                    people_directory::DirectoryPlace::Invite(rid_add.clone()),
+                                    cx,
+                                );
                                 let q = st.invite_member_input.read(cx).content.to_string();
                                 if !q.trim().is_empty() {
                                     st.dispatch(Action::AddPeopleQuery(q), cx);
@@ -1060,6 +958,7 @@ pub fn render_header(
                                 }
                             } else {
                                 st.app.state.add_people = None;
+                                st.forget_people_directory();
                             }
                             cx.notify();
                         });

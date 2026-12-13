@@ -14,6 +14,7 @@ pub mod header;
 pub mod invite_card;
 pub mod inbox;
 pub mod message_row;
+pub mod people_directory;
 pub mod profile_card;
 pub mod rail;
 pub mod right_panels;

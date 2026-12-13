@@ -29,7 +29,7 @@ use crate::ui::{
         call_stage,
         common::{invite_copy_label, SegmentedTab, copy_with_toast, render_avatar, segmented_tabs, short_id},
         message_row::render_video_controls_bar,
-        profile_card,
+        people_directory, profile_card,
     },
 };
 
@@ -580,20 +580,10 @@ pub fn render_dialogs(
         let cg_name = s.create_group_name_input.clone();
         let cg_topic = s.create_group_topic_input.clone();
         let dm_pk = s.new_dm_pubkey_input.clone();
-        let dm_scroll = s.dm_contacts_scroll.clone();
-        let dm_target_now = s.new_dm_pubkey_input.read(cx).content.trim().to_owned();
-        let dm_pictures = s.app.state.pictures.clone();
         let ac_pk = s.add_coord_pubkey_input.clone();
         let ac_label = s.add_coord_label_input.clone();
         let ac_relay = s.add_coord_relay_input.clone();
 
-        let contacts = s
-            .app
-            .state
-            .cordn
-            .as_ref()
-            .map(|sc| sc.contacts.clone())
-            .unwrap_or_default();
         let coordinators = s
             .app
             .state
@@ -692,99 +682,23 @@ pub fn render_dialogs(
                     div()
                         .text_xs()
                         .text_color(p.muted)
-                        .child("Enter recipient npub1... or 64-hex pubkey — or tap a contact below — then Start DM opens the 2-party encrypted DM."),
+                        .child("Search by name, or paste an npub or hex key. Pick someone below, or Start DM with the key you pasted."),
                 )
                 .child(
                     Input::new("dlg-dm-target")
                         .state(&dm_pk)
-                        .placeholder("npub1... or hex pubkey"),
+                        .placeholder("Search, or paste npub1… / hex key")
+                        .on_change({
+                            let st = store.clone();
+                            move |_, _, cx| {
+                                st.update(cx, |st, cx| {
+                                    st.check_people_directory(cx);
+                                    cx.notify();
+                                });
+                            }
+                        }),
                 )
-                .when(!contacts.is_empty(), |d| {
-                    let contact_count = contacts.len();
-                    d.child(
-                        div()
-                            .w_full()
-                            .h(px((contact_count as f32 * 30.0).clamp(60.0, 150.0)))
-                            .rounded_md()
-                            .border_1()
-                            .border_color(p.line)
-                            .bg(p.sunken)
-                            .p_1()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                SmoothScrollViewport::new("dlg-dm-contacts-vp", &dm_scroll).child(
-                                    div()
-                                        .w_full()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .children(contacts.into_iter().enumerate().map(|(cix, c)| {
-                                let st_dm = store.clone();
-                                let pk = c.id.clone();
-                                let sel =
-                                    !dm_target_now.is_empty() && dm_target_now == c.id;
-                                let av = c
-                                    .avatar
-                                    .as_deref()
-                                    .and_then(|u| s.images.get_or_queue(u, &dm_pictures));
-                                Pressable::new(SharedString::from(format!("dlg-dm-c-{cix}")))
-                                    .role(Role::Button)
-                                    .aria_label(c.name.clone())
-                                    .w_full()
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(p.sunken)
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .on_click(move |_, _, cx| {
-                                        st_dm.update(cx, |s, cx| {
-                                            s.new_dm_pubkey_input.update(cx, |i, cx| {
-                                                i.set_content(pk.clone(), cx);
-                                            });
-                                        });
-                                    })
-                                    .child(render_avatar(av, &c.name, 26.0, None, None, p.panel, &p))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_col()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(if sel {
-                                                        FontWeight::BOLD
-                                                    } else {
-                                                        FontWeight::MEDIUM
-                                                    })
-                                                    .text_color(if sel { p.accent } else { p.text })
-                                                    .truncate()
-                                                    .child(c.name),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(10.0))
-                                                    .text_color(p.muted)
-                                                    .truncate()
-                                                    .child(short_id(&c.detail)),
-                                            ),
-                                    )
-                                    .when(sel, |d| {
-                                        d.child(
-                                            Icon::new(Lucide::Check)
-                                                .size(px(12.0))
-                                                .color(p.accent),
-                                        )
-                                    })
-                            })),
-                                        ),
-                            ),
-                    )
-                })
+                .child(people_directory::render_people_directory(s, store, true, &p, cx))
                 .child(coordinator_disclosure(
                     "dm",
                     s.new_dm_show_advanced,
@@ -885,16 +799,34 @@ pub fn render_dialogs(
                                     .update(cx, |i, cx| i.set_content("", cx));
                             }
                             JoinTab::NewDm => {
-                                let target =
+                                let typed =
                                     st.new_dm_pubkey_input.read(cx).content.trim().to_owned();
-                                if target.is_empty() {
-                                    toast_error("Enter a recipient npub or pubkey", None::<&str>, cx);
-                                    return;
-                                }
+                                let pick = st.people_directory_pick(cx);
+                                let is_key = hushroom_core::cordn_chat::is_user_target(&typed);
+                                let (target, coordinator) = match pick {
+                                    // A coordinator picked under Advanced wins
+                                    // over the one the directory found.
+                                    Some((pk, on)) => {
+                                        (pk, st.new_dm_coordinator.clone().or(Some(on)))
+                                    }
+                                    None if is_key => (typed, st.new_dm_coordinator.clone()),
+                                    None => {
+                                        toast_error(
+                                            if typed.is_empty() {
+                                                "Pick someone, or paste an npub"
+                                            } else {
+                                                "Pick someone from the list, or paste their npub"
+                                            },
+                                            None::<&str>,
+                                            cx,
+                                        );
+                                        return;
+                                    }
+                                };
                                 st.cordn_cmd(
                                     CordnCommand::StartDm {
                                         target,
-                                        coordinator: st.new_dm_coordinator.clone(),
+                                        coordinator,
                                     },
                                     cx,
                                 );
@@ -979,6 +911,14 @@ pub fn render_dialogs(
                                         2 => JoinTab::NewDm,
                                         _ => JoinTab::AddCoordinator,
                                     };
+                                    if s.join_tab == JoinTab::NewDm
+                                        && s.people_directory_asked.is_none()
+                                    {
+                                        s.look_up_people_directory(
+                                            people_directory::DirectoryPlace::NewDm,
+                                            cx,
+                                        );
+                                    }
                                     cx.notify();
                                 });
                             },
@@ -1606,25 +1546,6 @@ pub fn render_dialogs(
     });
     let invite_dlg_snap = s.invite_dialog_room.as_ref().and_then(|rid| {
         let room = s.app.state.rooms.iter().find(|r| r.id == *rid)?;
-        let q = s.invite_member_input.read(cx).content.trim().to_ascii_lowercase();
-        let contacts: Vec<_> = s
-            .app
-            .state
-            .cordn
-            .as_ref()
-            .map(|sc| {
-                sc.contacts
-                    .iter()
-                    .filter(|c| {
-                        q.is_empty()
-                            || c.name.to_ascii_lowercase().contains(&q)
-                            || c.detail.to_ascii_lowercase().contains(&q)
-                            || c.id.to_ascii_lowercase().contains(&q)
-                    })
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
         let link = s
             .app
             .state
@@ -1638,9 +1559,6 @@ pub fn render_dialogs(
             room.direct,
             room.members,
             s.invite_member_input.clone(),
-            s.invite_contacts_scroll.clone(),
-            contacts,
-            s.app.state.pictures.clone(),
             link,
         ))
     });
@@ -2346,9 +2264,6 @@ pub fn render_dialogs(
         inv_is_direct,
         inv_members,
         inv_in,
-        inv_scroll,
-        inv_contacts,
-        inv_pics,
         inv_link,
     )) = invite_dlg_snap
     {
@@ -2364,84 +2279,6 @@ pub fn render_dialogs(
         let rid_send = inv_rid.clone();
         let rid_cp_link = inv_rid.clone();
         let rid_cp_code = inv_rid.clone();
-        let contact_count = inv_contacts.len();
-
-        let contact_rows: Vec<gpui::AnyElement> = inv_contacts
-            .into_iter()
-            .enumerate()
-            .map(|(cix, contact)| {
-                let st_i = store.clone();
-                let rid_i = inv_rid.clone();
-                let target_pk = contact.id.clone();
-                let av = contact
-                    .avatar
-                    .as_deref()
-                    .and_then(|u| store.read(cx).images.get_or_queue(u, &inv_pics));
-                div()
-                    .id(SharedString::from(format!("uni-inv-c-{cix}")))
-                    .w_full()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .hover(move |st| st.bg(p.hover))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(render_avatar(av, &contact.name, 26.0, None, None, p.panel, &p))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(p.text)
-                                    .truncate()
-                                    .child(contact.name),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.0))
-                                    .text_color(p.muted)
-                                    .truncate()
-                                    .child(contact.detail),
-                            ),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("uni-inv-send-{cix}")), "Invite")
-                            .size(ButtonSize::Xs)
-                            .on_click(move |_, _, cx| {
-                                st_i.update(cx, |st, cx| {
-                                    if st.backend.is_none() {
-                                        toast_error(
-                                            "Not connected",
-                                            Some("Sign in to invite members"),
-                                            cx,
-                                        );
-                                        return;
-                                    }
-                                    st.cordn_cmd(
-                                        CordnCommand::InviteMembers {
-                                            room: rid_i.clone(),
-                                            targets: vec![target_pk.clone()],
-                                        },
-                                        cx,
-                                    );
-                                    toast_info(
-                                        "Sending invitation...",
-                                        Some("Fetching KeyPackage & posting MLS Welcome"),
-                                        cx,
-                                    );
-                                });
-                            }),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-
         let dialog_title = if inv_is_voice {
             format!("Invite to Voice · {inv_rname}")
         } else {
@@ -2454,18 +2291,20 @@ pub fn render_dialogs(
                 .description(if inv_is_direct && inv_members == 2 {
                     "Inviting a 3rd member promotes this 2-party DM into a Coordinator Group."
                 } else {
-                    "Invite known contacts by pubkey or share a Cordn invite link."
+                    "Invite someone on this group's coordinator, by key, or with a Cordn invite link."
                 })
                 .confirm_label("Done")
                 .on_confirm(move |_, _, cx| {
                     st_done.update(cx, |s, cx| {
                         s.invite_dialog_room = None;
+                        s.forget_people_directory();
                         cx.notify();
                     });
                 })
                 .on_cancel(move |_, _, cx| {
                     st_cancel.update(cx, |s, cx| {
                         s.invite_dialog_room = None;
+                        s.forget_people_directory();
                         cx.notify();
                     });
                 })
@@ -2473,6 +2312,7 @@ pub fn render_dialogs(
                     if !open {
                         st_open.update(cx, |s, cx| {
                             s.invite_dialog_room = None;
+                            s.forget_people_directory();
                             cx.notify();
                         });
                     }
@@ -2496,7 +2336,10 @@ pub fn render_dialogs(
                                             .state(&inv_in)
                                             .placeholder("npub1..., nprofile1..., or hex pubkey")
                                             .on_change(move |_, _, cx| {
-                                                st_change.update(cx, |_, cx| cx.notify());
+                                                st_change.update(cx, |st, cx| {
+                                                    st.check_people_directory(cx);
+                                                    cx.notify();
+                                                });
                                             })
                                             .on_submit(move |_, _, cx| {
                                                 submit_universal_invite(&st_submit, &rid_submit, cx);
@@ -2513,34 +2356,13 @@ pub fn render_dialogs(
                                         }),
                                 ),
                         )
-                        .when(contact_count > 0, |d| {
-                            d.child(
-                                div()
-                                    .w_full()
-                                    .h(px((contact_count as f32 * 40.0).clamp(60.0, 170.0)))
-                                    .rounded_md()
-                                    .border_1()
-                                    .border_color(p.line)
-                                    .bg(p.sunken)
-                                    .p_1()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        SmoothScrollViewport::new(
-                                            "uni-inv-contacts-vp",
-                                            &inv_scroll,
-                                        )
-                                        .child(
-                                            div()
-                                                .w_full()
-                                                .flex()
-                                                .flex_col()
-                                                .gap_0p5()
-                                                .children(contact_rows),
-                                        ),
-                                    ),
-                            )
-                        })
+                        .child(people_directory::render_people_directory(
+                            store.read(cx),
+                            store,
+                            true,
+                            &p,
+                            cx,
+                        ))
                         .when_some(inv_link, |d, lnk| {
                             d.child(
                                 div()
