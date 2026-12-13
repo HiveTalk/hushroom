@@ -1823,6 +1823,21 @@ pub fn first_new(messages: &[Arc<ChatMessage>], seen: Option<&str>) -> usize {
         .map_or(messages.len(), |at| at + 1)
 }
 
+static NO_EMBEDDED_NOTES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a Nostr note a message links to shows as a card, looked up on
+/// relays, as a backend starts. It builds timelines as it signs in, before
+/// it reads its first command, so the saved choice is set here first;
+/// [`Command::EmbeddedNotes`] changes it afterwards.
+pub fn set_starting_embedded_notes(shown: bool) {
+    NO_EMBEDDED_NOTES.store(!shown, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// See [`set_starting_embedded_notes`].
+pub fn starting_embedded_notes() -> bool {
+    !NO_EMBEDDED_NOTES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// How loading history ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum History {
@@ -1884,6 +1899,9 @@ pub enum Command {
     Expressions(Vec<String>),
     #[cfg(feature = "cordn")]
     Cordn(CordnCommand),
+    /// Whether the Nostr notes messages link to show as cards, looked up
+    /// on relays, from now on. Off, they stay links and nothing is looked up.
+    EmbeddedNotes(bool),
     /// Show a room.
     Open(String),
     /// Close the open room.

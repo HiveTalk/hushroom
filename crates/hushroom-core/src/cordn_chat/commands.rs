@@ -157,6 +157,14 @@ impl Cordn {
             Command::Expressions(shortcodes) => {
                 self.want_expressions(shortcodes);
             }
+            Command::EmbeddedNotes(shown) => {
+                // The open room's links become cards, or cards links.
+                if std::mem::replace(&mut self.embedded_notes, shown) != shown
+                    && let Some(room) = self.open_room.clone()
+                {
+                    self.publish_timeline(&room, events);
+                }
+            }
             _ => {}
         }
         true

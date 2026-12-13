@@ -18,7 +18,7 @@ use kit::ui::{toast_error, toast_info, toast_success};
 use gpui::{
     App, AppContext, Bounds, Context, Entity, RenderImage, SharedString, Size, Task,
     TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, px,
-    FollowMode, ListAlignment, ListState,
+    FollowMode, ListAlignment, ListOffset, ListState,
 };
 use tokio::sync::mpsc::{self, UnboundedSender};
 use hushroom_core::{
@@ -570,6 +570,9 @@ pub struct HushroomStore {
     /// `(count, first item id, last item id)` from the previous render.
     pub timeline_list_sync: (usize, Option<String>, Option<String>),
     timeline_viewport: std::cell::RefCell<TimelineViewportPass>,
+    /// The long messages shown whole after Show more, by item, while the
+    /// app runs.
+    pub expanded_messages: HashSet<String>,
     pub rail_scroll: Entity<SmoothScrollState>,
     pub sidebar_scroll: Entity<SmoothScrollState>,
     pub right_panel_scroll: Entity<SmoothScrollState>,
@@ -1005,6 +1008,9 @@ impl HushroomStore {
             }
         });
 
+        // Whether linked Nostr notes are looked up, before the backend
+        // builds its first timeline.
+        hushroom_core::chat::set_starting_embedded_notes(layout.embedded_notes.unwrap_or(true));
         let mut app = Application::default();
         // The saved choice, which the switch in settings shows: on unless
         // turned off. Without this it held only once the switch was turned.
@@ -1168,6 +1174,7 @@ impl HushroomStore {
 
             timeline_list: new_timeline_list(),
             timeline_list_sync: (0, None, None),
+            expanded_messages: HashSet::new(),
             timeline_viewport: std::cell::RefCell::new(TimelineViewportPass::default()),
             rail_scroll,
             sidebar_scroll,
@@ -3666,6 +3673,28 @@ impl HushroomStore {
             let effects = self.app.dispatch(Action::LoadPictures(pending));
             self.run_effects(effects, cx);
         }
+    }
+
+    /// Shows the long message at `ix` whole, or cut short again. Only its
+    /// row is measured again, so the rows around it stay where they are.
+    pub fn toggle_message_expanded(&mut self, ix: usize, item: &str, cx: &mut Context<Self>) {
+        let collapsing = self.expanded_messages.remove(item);
+        if !collapsing {
+            self.expanded_messages.insert(item.to_owned());
+        }
+        let list = &self.timeline_list;
+        list.remeasure_items(ix..ix + 1);
+        // Cut short while its top is scrolled out of sight, it would leave
+        // the reader among later messages: its top comes back into view.
+        let top = list.logical_scroll_top();
+        if collapsing && !list.is_following_tail() && top.item_ix == ix && top.offset_in_item > px(0.0)
+        {
+            list.scroll_to(ListOffset {
+                item_ix: ix,
+                offset_in_item: px(0.0),
+            });
+        }
+        cx.notify();
     }
 
     pub fn record_rendered_timeline_row(&self, ix: usize) -> bool {

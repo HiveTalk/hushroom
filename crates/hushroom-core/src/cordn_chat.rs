@@ -1117,6 +1117,9 @@ pub(crate) struct Cordn {
     /// event id: its attachments after its own files, in order, as the
     /// timeline last built them.
     linked_media: HashMap<String, Vec<MediaReference>>,
+    /// The Nostr notes messages link to show as cards, looked up on relays.
+    /// Off, they stay links and nothing is looked up.
+    embedded_notes: bool,
     preview_inflight: HashSet<String>,
     avatar_inflight: HashSet<String>,
     profile_inflight: HashSet<String>,
@@ -1328,6 +1331,7 @@ impl Cordn {
             dirty_preview_rooms: HashSet::new(),
             dirty_preview_snapshot: false,
             linked_media: HashMap::new(),
+            embedded_notes: crate::chat::starting_embedded_notes(),
             preview_inflight: HashSet::new(),
             avatar_inflight: HashSet::new(),
             profile_inflight: HashSet::new(),
