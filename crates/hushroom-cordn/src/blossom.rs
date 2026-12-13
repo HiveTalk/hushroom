@@ -171,7 +171,33 @@ impl BlossomClient {
                 )?
             }
         };
-        let auth_hdr = Self::auth_header(&auth);
+        self.upload_with_auth(server, blob, &hash, &auth).await
+    }
+
+    /// Uploads with the request signed by `keys`: for what must not be
+    /// tied to the account, such as multi-device documents, which are
+    /// signed by the tip's throwaway key (Cordn multi-device 12).
+    pub async fn upload_signed_by(
+        &self,
+        server_url: &str,
+        blob: &[u8],
+        keys: &NostrKeys,
+    ) -> Result<UploadedBlob, BlossomError> {
+        let server = server_url.trim_end_matches('/');
+        let hash = hex::encode(Sha256::digest(blob));
+        let auth = Self::auth_event(keys, "upload", server, Some(&hash), "Upload a document")?;
+        self.upload_with_auth(server, blob, &hash, &auth).await
+    }
+
+    async fn upload_with_auth(
+        &self,
+        server: &str,
+        blob: &[u8],
+        hash: &str,
+        auth: &NostrEvent,
+    ) -> Result<UploadedBlob, BlossomError> {
+        let hash = hash.to_string();
+        let auth_hdr = Self::auth_header(auth);
 
         // BUD-06 preflight check: honor explicit 413 rejections before sending body.
         let head_res = self

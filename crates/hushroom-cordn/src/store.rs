@@ -57,6 +57,28 @@ pub struct StoredMdState {
     /// Groups the account stopped following, with the epoch they were at:
     /// a document at that epoch or below does not bring one back.
     pub removed: BTreeMap<String, u64>,
+    /// The epoch of the state each address in `groups` holds.
+    pub epochs: BTreeMap<String, u64>,
+    /// The meta document last taken in or published, kept whole so that a
+    /// republish carries forward what this device does not change, such as
+    /// another app's last-resort key package (Cordn multi-device 4.2).
+    pub last_meta: Option<crate::md::MetaDocument>,
+}
+
+/// Commit points of this device's own commits not yet published: the state
+/// just after a commit landed, at its cursor (Cordn multi-device 8.5, 10).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredMdOutbox {
+    pub commit_points: BTreeMap<String, Vec<StoredCommitPoint>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredCommitPoint {
+    pub epoch: u64,
+    pub cursor: i64,
+    /// The ts-mls `ClientState`, base64, as a group document carries it.
+    pub client_state: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2233,6 +2255,18 @@ impl CordnStore {
     pub fn save_md_state(&self, state: &StoredMdState) -> Result<(), StoreError> {
         let bytes = serde_json::to_vec(state).unwrap_or_default();
         self.set_kv("md.state", &bytes)
+    }
+
+    pub fn load_md_outbox(&self) -> Result<StoredMdOutbox, StoreError> {
+        match self.get_kv("md.outbox")? {
+            Some(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+            None => Ok(StoredMdOutbox::default()),
+        }
+    }
+
+    pub fn save_md_outbox(&self, outbox: &StoredMdOutbox) -> Result<(), StoreError> {
+        let bytes = serde_json::to_vec(outbox).unwrap_or_default();
+        self.set_kv("md.outbox", &bytes)
     }
 
     pub fn save_media_cache(&self, key_hex: &str, bytes: &[u8]) -> Result<PathBuf, StoreError> {

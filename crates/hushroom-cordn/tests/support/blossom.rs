@@ -13,7 +13,17 @@ use tokio::net::TcpListener;
 
 /// Starts the server on a free local port and gives its `http://` address. It
 /// runs until the test's runtime ends.
+#[allow(dead_code)]
 pub async fn start() -> String {
+    start_recording().await.0
+}
+
+/// The same, with the public key that signed each upload's authorization,
+/// in the order they came.
+#[allow(dead_code)]
+pub async fn start_recording() -> (String, Arc<Mutex<Vec<String>>>) {
+    let signers: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let signers_out = signers.clone();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let store: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -22,6 +32,7 @@ pub async fn start() -> String {
     tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let store = store.clone();
+            let signers = signers.clone();
             let base = base_clone.clone();
             tokio::spawn(async move {
                 let mut buf = Vec::new();
@@ -71,6 +82,9 @@ pub async fn start() -> String {
                         )
                         .await;
                 } else if method == "PUT" && path == "/upload" {
+                    if let Some(pubkey) = auth_pubkey(&head) {
+                        signers.lock().unwrap().push(pubkey);
+                    }
                     let sha = hex::encode(Sha256::digest(body));
                     store.lock().unwrap().insert(sha.clone(), body.to_vec());
                     let resp_body = format!(
@@ -102,5 +116,22 @@ pub async fn start() -> String {
             });
         }
     });
-    base_url
+    (base_url, signers_out)
+}
+
+/// Who signed a request's `Authorization: Nostr <base64 event>`.
+fn auth_pubkey(head: &str) -> Option<String> {
+    use base64::Engine as _;
+    let value = head.lines().find_map(|line| {
+        let (k, v) = line.split_once(':')?;
+        k.trim()
+            .eq_ignore_ascii_case("authorization")
+            .then(|| v.trim().to_string())
+    })?;
+    let encoded = value.strip_prefix("Nostr ")?;
+    let json = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    let event: serde_json::Value = serde_json::from_slice(&json).ok()?;
+    event["pubkey"].as_str().map(str::to_string)
 }

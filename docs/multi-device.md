@@ -1,7 +1,7 @@
 # Multi-device: a proposal
 
 Status: decided on 2026-12-13 and being built; written 2026-12-06. Nothing here is built,
-apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published) and the question about
+apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published), [stage 2](#stage-2-publish) and the question about
 another device's key package
 ([what goes wrong today](#what-goes-wrong-today), point 3). The decisions
 it needs are [at the end](#decisions-this-needs). On 2026-12-07 the work
@@ -294,8 +294,8 @@ Built on 2026-12-13:
   in `tests/interop_reference.rs`, where the reference client publishes and
   Hushroom pairs with its code and reads. That answers the question this
   stage had to settle first for the reference: Hushroom reads the
-  `ClientState` rc.12 writes. Whether rc.13 reads one Hushroom writes waits
-  for [stage 2](#stage-2-publish), which writes them.
+  `ClientState` rc.12 writes. The other way is answered under
+  [stage 2](#stage-2-publish).
 
 Left for later stages:
 
@@ -305,8 +305,10 @@ Left for later stages:
   (spec 8.5), [stage 3](#stage-3-read-in-the-right-order).
 - The tip is read on a timer, not followed as it changes.
 - A group left on this device comes back if another device publishes a
-  later epoch of it, until this device publishes its own tombstones
-  ([stage 2](#stage-2-publish)).
+  later epoch of it. That is the spec's rule (10): a tombstone stops a
+  device following a group, not being in it, and any commit raises the
+  epoch past it. Since [stage 2](#stage-2-publish) this device publishes
+  its own tombstones, so the others stop following the group too.
 
 ### Stage 2: publish
 
@@ -319,6 +321,78 @@ Left for later stages:
 - The rules of 10.5: read the tip and reconcile before every push, check
   again just before, queue while offline, keep `prev`, publish the
   commit-point document.
+
+Built on 2026-12-13:
+
+- `AccountRuntime::publish_multi_device`
+  (`crates/hushroom-cordn/src/runtime/md_documents.rs`) reads the tip and
+  takes it in, then sends what this device has that the tip does not: a
+  group document for each group whose epoch is ahead of the tip's or that
+  the tip does not list, and the meta document when the set of groups this
+  device no longer follows changed. Each group document's `prev` is the
+  tip's address for the group. The tip is read again just before it is
+  written; if it moved, the publish starts again, three times at most. With
+  no relay answering, or a document of the tip that cannot be read, nothing
+  goes out and it waits.
+- When a commit of this device's lands, the state just after it and its
+  cursor are kept (`md.outbox`); if the group has moved on by the time it is
+  published, that commit point goes out first and the live document is
+  chained to it.
+- Documents are sealed as the tip says: to its DEK, or to the account's own
+  key when it has none (the reference client's tips). The tip's DEK is never
+  replaced or taken away; this device's own is used only for a tip it makes.
+  A device paired with a tip without a DEK takes the DEK another app later
+  gives it. Uploads are signed by the tip's throwaway key
+  (`BlossomClient::upload_signed_by`), to the tip's servers, then this
+  device's own; one whose server keeps other bytes is refused. The default
+  servers, which are cordn.net's document servers too, took a throwaway
+  key's upload preflight on 2026-12-13.
+- A republished meta document keeps what this device does not change: the
+  tombstones it took in, and another app's last-resort key package.
+- It runs when a commit of this device's lands, a group is made, joined or
+  left (a task woken by `wake_md_publisher`), on pairing and turning sync on,
+  and with the multi-device sync every 45 seconds, which also retries what
+  could not go out. Turning sync on or pairing publishes the groups the tip
+  does not list, so pairing two devices that each have groups gives both
+  all of them.
+- Each device follows the tip on its relays (`start_md_tip_watch`) and takes
+  in a new one as it comes, so what another device publishes shows within
+  seconds instead of at the next 45-second sync, which stays for a tip
+  published while no relay was connected. Added after the first test
+  against cordn.net, where a group deleted there could stay up to a minute.
+- Tests: in `crates/hushroom-cordn/tests/multi_device.rs`, both devices
+  publish: a group reaches a newly paired device; a commit on either reaches
+  the other, chained by `prev`; the commit point goes out under the live
+  state; nothing goes out while the tip cannot be read, and it goes out
+  later; groups each device makes end up on both; a group left on one is
+  left on the other; another app's last-resort key package is carried
+  forward; no upload is signed by the account; the tip's DEK survives a
+  publish; two devices publishing at once both end up listed. In
+  `tests/interop_reference.rs`,
+  `a_reference_device_takes_in_the_groups_hushroom_publishes`: the reference
+  client, as another device of the account, seeds from Hushroom's documents,
+  sends, and moves forward with Hushroom's next commit. So ts-mls rc.12 reads
+  a `ClientState` Hushroom writes; rc.13, which cordn.net uses, was checked by
+  hand on 2026-12-13 (it decodes one and encodes it back to the same bytes).
+
+Left for later stages:
+
+- Messages between a commit point and the live document's cursor are not
+  read by a device that moves forward; the walk back through `prev` is
+  [stage 3](#stage-3-read-in-the-right-order).
+- Two devices committing in one group from the same epoch each publish, and
+  the later tip wins: forks are [stage 4](#stage-4-forks-and-repair).
+- This device's own last-resort key package is not published in the meta
+  document yet, only carried forward ([stage 5](#stage-5-the-rest)).
+- Old documents are not deleted from the servers (spec 12).
+- A document the tip lists that cannot be fetched holds every publish back,
+  on every Hushroom device, until it can be: the spec's rule (never push
+  without having taken the tip in). If a server drops a document for good,
+  carrying that entry through unchanged may be the better choice; that is
+  for [stage 3](#stage-3-read-in-the-right-order) to decide.
+- The reference client's `readTip` closes its subscription before the relay
+  has sent anything, so against a relay on a socket it never returns; the
+  interop driver reads the tip itself. Worth reporting upstream.
 
 ### Stage 3: read in the right order
 

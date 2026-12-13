@@ -285,6 +285,7 @@ impl AccountRuntime {
             .events_tx
             .send(RuntimeEvent::GroupUpdated { gid: gid.clone() });
         let _ = self.events_tx.send(RuntimeEvent::WelcomesUpdated);
+        self.wake_md_publisher();
         self.store_group(&gid)?
             .ok_or_else(|| RuntimeError::Invalid("Joined group missing from store".into()))
     }

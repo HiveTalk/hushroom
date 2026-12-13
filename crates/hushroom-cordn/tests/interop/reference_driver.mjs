@@ -13,8 +13,9 @@ import { createInterface } from "node:readline";
 
 import { ApplesauceRelayPool, PrivateKeySigner } from "@contextvm/sdk";
 import { connectServer } from "@cordn/server";
+import { nip44, verifyEvent } from "nostr-tools";
 
-import { publishGroupDocument, publishMetaDocument } from "./multiDevice.ts";
+import { publishGroupDocument, publishMetaDocument, pullDocument } from "./multiDevice.ts";
 import { NostrTipStore } from "./nostrTipStore.ts";
 import { CliSession } from "./session.ts";
 
@@ -56,6 +57,44 @@ const mediaStore = {
     return new Uint8Array(await got.arrayBuffer());
   },
 };
+
+// The tip as `NostrTipStore.readTip` reads it, waiting for the relay to
+// say it has sent what it holds before closing the subscription: the
+// reference closes it first, which a relay on a socket never answers.
+async function readTip(tip, client) {
+  const events = [];
+  let resolveDone;
+  const done = new Promise((resolve) => {
+    resolveDone = resolve;
+  });
+  const handler = new ApplesauceRelayPool([relay]);
+  const unsub = await handler.subscribe(
+    [{ kinds: [tip.kind], authors: [tip.ephemeralPubkey], "#d": [tip.d] }],
+    (event) => events.push(event),
+    resolveDone,
+  );
+  await Promise.race([done, new Promise((resolve) => setTimeout(resolve, 5000))]);
+  unsub();
+  if (events.length === 0) return null;
+  const latest = events.reduce((a, b) => (b.created_at > a.created_at ? b : a));
+  const key = nip44.getConversationKey(
+    Uint8Array.from(Buffer.from(client.privateKey, "hex")),
+    client.stablePubkey,
+  );
+  const inner = JSON.parse(nip44.decrypt(latest.content, key));
+  if (inner.pubkey !== client.stablePubkey || !verifyEvent(inner)) {
+    throw new Error("the tip's inner event is not the owner's");
+  }
+  const groups = [];
+  let metaAddress;
+  for (const tag of inner.tags) {
+    if (tag[0] !== "x") continue;
+    if (tag[2] === "group") groups.push({ address: tag[1], gid: tag[3] });
+    else if (tag[2] === "meta") metaAddress = tag[1];
+  }
+  const servers = inner.tags.filter((t) => t[0] === "server").map((t) => t[1]);
+  return { groups, metaAddress, servers };
+}
 
 function session(name) {
   const found = sessions.get(name);
@@ -101,12 +140,14 @@ const commands = {
     return { serverPubkey };
   },
 
-  // A client with a new identity.
-  async session({ name }) {
+  // A client with a new identity, or with the identity `privateKey` names:
+  // another device of that account.
+  async session({ name, privateKey }) {
     const client = new CliSession({
       serverPubkey,
       relays: [relay],
       mediaStore: media ? mediaStore : undefined,
+      privateKey,
     });
     sessions.set(name, client);
     return { pubkey: client.stablePubkey };
@@ -263,6 +304,51 @@ const commands = {
       privateKey: client.privateKey,
       groups,
     };
+  },
+
+  // Sets a group up from a group document's fields, as a device of the
+  // account seeds it (Cordn multi-device 9).
+  async seed({ name, alias, gid, coordinator, clientState, cursor }) {
+    const client = session(name);
+    await client.seedGroupFromEntry(
+      { schemaVersion: 1, type: "group", issuedAt: 0, gid, coordinator, clientState, cursor },
+      alias,
+    );
+    return shownGroup(client, alias);
+  },
+
+  // Reads the tip a pairing code names, as another device of the account
+  // (Cordn multi-device 6, 8): fetches each document it lists and takes it
+  // in. Gives what came of each group under the alias `group-<n>`.
+  async mdTake({ name, connection, tipRelay }) {
+    const client = session(name);
+    const tip = NostrTipStore.fromConnectionString(connection, {
+      relayHandler: new ApplesauceRelayPool([tipRelay]),
+      ownerPrivateKey: Uint8Array.from(Buffer.from(client.privateKey, "hex")),
+      ownerPubkey: client.stablePubkey,
+    });
+    const pointer = await readTip(tip, client);
+    if (!pointer) throw new Error("no tip found");
+    const server = pointer.servers[0] ?? media;
+    const pull = (address) =>
+      pullDocument({
+        address,
+        mediaStore,
+        addressToUrl: (a) => `${server}/${a}`,
+        privateKeyHex: client.privateKey,
+        ownerPubkey: client.stablePubkey,
+      });
+    const groups = [];
+    for (const entry of pointer.groups) {
+      const doc = await pull(entry.address);
+      const outcome = await client.applyDocumentEntry(doc, entry.address);
+      const held = client
+        .listGroups()
+        .find((g) => client.deriveGroupId(g.state) === entry.gid);
+      groups.push({ gid: entry.gid, outcome, alias: held?.alias ?? null });
+    }
+    const meta = pointer.metaAddress ? await pull(pointer.metaAddress) : null;
+    return { groups, meta };
   },
 
   async stop() {

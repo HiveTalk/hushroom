@@ -1595,3 +1595,118 @@ async fn hushroom_takes_in_the_groups_a_reference_device_publishes() {
         "left"
     );
 }
+
+/// Hushroom publishes its groups for the account's other devices, and the
+/// reference client, as one of them, reads them (Cordn multi-device): with
+/// the reference's tip, which has no document key, Hushroom seals its
+/// documents to the account's own key as the reference does. The reference
+/// device seeds the group from Hushroom's state, written for ts-mls, sends
+/// in it, and moves forward with Hushroom's next commit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reference_device_takes_in_the_groups_hushroom_publishes() {
+    let Some(world) = World::start().await else {
+        return;
+    };
+    let keys = hushroom_cordn::nostr::NostrKeys::generate();
+    let dir = tempfile::tempdir().unwrap();
+    CordnStore::open(dir.path())
+        .unwrap()
+        .set_blossom_servers(std::slice::from_ref(&world.media))
+        .unwrap();
+    let runtime = AccountRuntime::login_secret(
+        dir.path(),
+        &keys.secret_hex(),
+        TransportOverride::Fixed(Arc::new(world.way_out())),
+    )
+    .unwrap();
+    runtime
+        .add_coordinator(
+            &world.coordinator,
+            Some("Reference"),
+            vec![world.relay.clone()],
+            true,
+        )
+        .unwrap();
+    runtime
+        .reconcile_key_packages(&world.coordinator)
+        .await
+        .unwrap();
+    let alice = Hushroom { runtime, _dir: dir };
+    let bob = world.reference_client("bob").await;
+    let gid = alice
+        .runtime
+        .create_group(Some(&world.coordinator), "Shared", "", vec![], None)
+        .await
+        .unwrap()
+        .gid;
+    alice.runtime.invite_members(&gid, &[bob]).await.unwrap();
+    world.join("bob").await;
+    alice.say(&gid, "before pairing").await;
+
+    // A reference device of Alice's makes the tip; Hushroom pairs with its
+    // code, which publishes Hushroom's group into it.
+    let device = |name: &str| {
+        world.reference.ask(
+            "session",
+            json!({ "name": name, "privateKey": keys.secret_hex() }),
+        )
+    };
+    device("alice-tip").await;
+    let made = world
+        .reference
+        .ask(
+            "mdPublish",
+            json!({ "name": "alice-tip", "aliases": [], "tipRelay": world.relay }),
+        )
+        .await;
+    let connection = made["connection"].as_str().unwrap().to_string();
+    alice.runtime.pair_multi_device(&connection).await.unwrap();
+    assert!(alice.runtime.md_config().unwrap().owner_sealed);
+
+    // Another reference device of Alice's reads it.
+    device("alice-phone").await;
+    let take = || {
+        world.reference.ask(
+            "mdTake",
+            json!({ "name": "alice-phone", "connection": connection, "tipRelay": world.relay }),
+        )
+    };
+    let taken = take().await;
+    assert_eq!(taken["groups"][0]["gid"], json!(gid), "{taken}");
+    assert_eq!(taken["groups"][0]["outcome"], json!("seeded"), "{taken}");
+    let alias = taken["groups"][0]["alias"].as_str().unwrap().to_string();
+    let send = |text: &str| {
+        world.reference.ask(
+            "send",
+            json!({ "name": "alice-phone", "alias": alias, "text": text }),
+        )
+    };
+    send("from the phone").await;
+    last_is(&world.heard("bob").await, "from the phone");
+    last_is(&alice.heard(&gid).await, "from the phone");
+
+    // Hushroom renames and publishes; the phone moves forward with it.
+    alice
+        .runtime
+        .update_group_metadata(&gid, Some("Renamed"), None)
+        .await
+        .unwrap();
+    alice.runtime.catch_up_group(&gid).await.unwrap();
+    let sent = alice.runtime.publish_multi_device().await.unwrap();
+    assert_eq!(sent.groups.len(), 1, "{sent:?}");
+    let taken = take().await;
+    assert_eq!(
+        taken["groups"][0]["outcome"],
+        json!("fast-forwarded"),
+        "{taken}"
+    );
+    let synced = world
+        .reference
+        .ask("sync", json!({ "name": "alice-phone", "alias": alias }))
+        .await;
+    assert_eq!(synced["group"]["metadata"]["name"], json!("Renamed"));
+    assert_eq!(synced["group"]["epoch"], json!(alice.epoch(&gid)));
+    send("the phone, renamed").await;
+    last_is(&world.heard("bob").await, "the phone, renamed");
+    last_is(&alice.heard(&gid).await, "the phone, renamed");
+}

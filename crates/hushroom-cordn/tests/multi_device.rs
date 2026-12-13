@@ -4,12 +4,13 @@
 //! desktop's code and reads them, over a real WebSocket relay and Blossom
 //! server, with the groups' streams on a fake coordinator.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hushroom_cordn::blossom::BlossomClient;
 use hushroom_cordn::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay};
+use hushroom_cordn::md::documents::LastResortKeyPackageEntry;
 use hushroom_cordn::md::{
     DekSeal, Document, GroupDocument, MetaDocument, Naddr, TIP_OUTER_KIND, Tip, TipContents,
     TipGroupEntry, Tombstone, document_address, encode_connection_string,
@@ -17,7 +18,9 @@ use hushroom_cordn::md::{
 use hushroom_cordn::mls::codecs::CordnGroup;
 use hushroom_cordn::nostr::NostrKeys;
 use hushroom_cordn::nostr::relay::RelayPool;
+use hushroom_cordn::nostr::signer::AccountSigner;
 use hushroom_cordn::runtime::{AccountRuntime, TransportOverride, UNREADABLE_EVENT_PREFIX};
+use hushroom_cordn::store::CordnStore;
 
 #[path = "support/blossom.rs"]
 mod blossom;
@@ -41,6 +44,8 @@ struct Fleet {
     dek: DekSeal,
     clock: AtomicI64,
     dirs: Vec<tempfile::TempDir>,
+    /// Who signed each upload to `media`.
+    signers: Arc<Mutex<Vec<String>>>,
 }
 
 async fn fleet() -> Fleet {
@@ -49,6 +54,11 @@ async fn fleet() -> Fleet {
     let coordinator_pk = coordinator.keys.public_key_hex().to_string();
     let owner = NostrKeys::generate();
     let dirs = vec![tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let (media, signers) = blossom::start_recording().await;
+    CordnStore::open(dirs[0].path())
+        .unwrap()
+        .set_blossom_servers(std::slice::from_ref(&media))
+        .unwrap();
     let desktop = AccountRuntime::login_secret(
         dirs[0].path(),
         &owner.secret_hex(),
@@ -90,7 +100,8 @@ async fn fleet() -> Fleet {
         relay,
         _coordinator: coordinator,
         tip_relay: nostr_relay::start().await,
-        media: blossom::start().await,
+        media,
+        signers,
         eph: NostrKeys::generate(),
         d_tag: "test-tip".into(),
         dek: DekSeal::generate(),
@@ -181,6 +192,10 @@ impl Fleet {
     /// A new device of Alice's, signed in with her key and holding nothing.
     async fn laptop(&mut self) -> Arc<AccountRuntime> {
         let dir = tempfile::tempdir().unwrap();
+        CordnStore::open(dir.path())
+            .unwrap()
+            .set_blossom_servers(std::slice::from_ref(&self.media))
+            .unwrap();
         let laptop = AccountRuntime::login_secret(
             dir.path(),
             &self.owner.secret_hex(),
@@ -541,4 +556,566 @@ async fn turning_sync_on_again_takes_the_tip_that_is_there() {
         .await
         .unwrap();
     assert_eq!(found.unwrap().id, tip.id, "the tip was written over");
+}
+
+// Stage 2: each device publishes what it has for the others.
+
+impl Fleet {
+    /// Turns sync on at `device`, on the fleet's relay; its pairing code.
+    async fn turn_on_sync(&self, device: &AccountRuntime) -> String {
+        device.set_md_relays(vec![self.tip_relay.clone()]).unwrap();
+        device.enable_multi_device().await.unwrap()
+    }
+
+    /// The document at `address`, opened with `device`'s document key.
+    async fn document(&self, device: &AccountRuntime, address: &str) -> Document {
+        let bytes = BlossomClient::new()
+            .unwrap()
+            .fetch(&format!("{}/{address}", self.media))
+            .await
+            .unwrap();
+        let dek = DekSeal::from_secret_hex(&device.md_config().unwrap().dek_hex).unwrap();
+        Document::parse(&dek.open(std::str::from_utf8(&bytes).unwrap()).unwrap()).unwrap()
+    }
+
+    /// The group document at `address`.
+    async fn group_doc(&self, device: &AccountRuntime, address: &str) -> GroupDocument {
+        match self.document(device, address).await {
+            Document::Group(doc) => doc,
+            other => panic!("not a group document: {other:?}"),
+        }
+    }
+
+    async fn rename(&self, device: &AccountRuntime, to: &str) {
+        device
+            .update_group_metadata(&self.gid, Some(to), None)
+            .await
+            .unwrap();
+        device.catch_up_group(&self.gid).await.unwrap();
+    }
+}
+
+fn epoch(device: &AccountRuntime, gid: &str) -> u64 {
+    device.store_group(gid).unwrap().unwrap().epoch
+}
+
+#[tokio::test]
+async fn a_device_turning_sync_on_publishes_its_groups_for_the_next() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+    let seeded = laptop
+        .store_group(&gid)
+        .unwrap()
+        .expect("the desktop's group came");
+    assert_eq!(seeded.epoch, epoch(&fleet.desktop, &gid));
+    assert_eq!(name(&laptop, &gid).as_deref(), Some("Shared"));
+
+    fleet.bob.send_text(&gid, "from bob", None).await.unwrap();
+    laptop.catch_up_group(&gid).await.unwrap();
+    assert_eq!(texts(&laptop, &gid), vec!["from bob"]);
+    laptop
+        .send_text(&gid, "from the laptop", None)
+        .await
+        .unwrap();
+    fleet.bob.catch_up_group(&gid).await.unwrap();
+    assert!(texts(&fleet.bob, &gid).contains(&"from the laptop".to_string()));
+
+    // Every upload was signed by the tip's throwaway key, never the
+    // account's.
+    let signers = fleet.signers.lock().unwrap().clone();
+    assert!(!signers.is_empty());
+    assert!(
+        signers
+            .iter()
+            .all(|pk| pk != fleet.desktop.pubkey_hex().as_str()),
+        "{signers:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_commit_on_either_device_reaches_the_other() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+    let start = epoch(&laptop, &gid);
+
+    // The desktop renames; what it publishes moves the laptop on.
+    fleet.rename(&fleet.desktop, "From the desktop").await;
+    let sent = fleet.desktop.publish_multi_device().await.unwrap();
+    assert_eq!(sent.groups.len(), 1, "{sent:?}");
+    let first = sent.groups[0].1.clone();
+    assert_eq!(
+        laptop.reconcile_tip().await.unwrap().advanced,
+        vec![gid.clone()]
+    );
+    assert_eq!(epoch(&laptop, &gid), start + 1);
+    assert_eq!(name(&laptop, &gid).as_deref(), Some("From the desktop"));
+
+    // The laptop renames; what it publishes moves the desktop on, chained
+    // to the desktop's document.
+    fleet.rename(&laptop, "From the laptop").await;
+    let sent = laptop.publish_multi_device().await.unwrap();
+    let second = sent.groups[0].1.clone();
+    assert_eq!(
+        fleet.group_doc(&laptop, &second).await.prev.as_deref(),
+        Some(first.as_str())
+    );
+    assert_eq!(
+        fleet.desktop.reconcile_tip().await.unwrap().advanced,
+        vec![gid.clone()]
+    );
+    assert_eq!(epoch(&fleet.desktop, &gid), start + 2);
+    assert_eq!(
+        name(&fleet.desktop, &gid).as_deref(),
+        Some("From the laptop")
+    );
+
+    // Both still talk with Bob.
+    fleet.bob.catch_up_group(&gid).await.unwrap();
+    assert_eq!(name(&fleet.bob, &gid).as_deref(), Some("From the laptop"));
+    fleet.bob.send_text(&gid, "to both", None).await.unwrap();
+    for device in [&fleet.desktop, &laptop] {
+        device.catch_up_group(&gid).await.unwrap();
+        assert!(texts(device, &gid).contains(&"to both".to_string()));
+    }
+    fleet
+        .desktop
+        .send_text(&gid, "desktop again", None)
+        .await
+        .unwrap();
+    fleet.bob.catch_up_group(&gid).await.unwrap();
+    assert!(texts(&fleet.bob, &gid).contains(&"desktop again".to_string()));
+
+    // With nothing new, nothing goes out.
+    let idle = fleet.desktop.publish_multi_device().await.unwrap();
+    assert!(idle.groups.is_empty() && idle.meta.is_none(), "{idle:?}");
+}
+
+#[tokio::test]
+async fn the_commit_point_goes_out_under_the_live_state() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+
+    // The desktop renames, then reads a message of Bob's before it
+    // publishes: its state is past the commit.
+    fleet.rename(&fleet.desktop, "Renamed").await;
+    let landed_at = fleet
+        .desktop
+        .store_group(&gid)
+        .unwrap()
+        .unwrap()
+        .fetch_cursor;
+    fleet.bob.catch_up_group(&gid).await.unwrap();
+    fleet
+        .bob
+        .send_text(&gid, "after the rename", None)
+        .await
+        .unwrap();
+    fleet.desktop.catch_up_group(&gid).await.unwrap();
+    let live_at = fleet
+        .desktop
+        .store_group(&gid)
+        .unwrap()
+        .unwrap()
+        .fetch_cursor;
+    assert!(live_at > landed_at);
+
+    let sent = fleet.desktop.publish_multi_device().await.unwrap();
+    let live = fleet.group_doc(&fleet.desktop, &sent.groups[0].1).await;
+    assert_eq!(live.cursor, live_at);
+    let point = fleet
+        .group_doc(&fleet.desktop, live.prev.as_deref().expect("chained"))
+        .await;
+    assert_eq!(point.cursor, landed_at);
+    let point_epoch = CordnGroup::from_ts_mls_client_state(
+        &point.client_state_bytes().unwrap(),
+        &Default::default(),
+    )
+    .unwrap()
+    .epoch();
+    assert_eq!(point_epoch, epoch(&fleet.desktop, &gid));
+
+    // The laptop, behind, moves on and reads what comes next. Bob's message
+    // before the live document's cursor needs the walk back through `prev`
+    // to the commit point (stage 3).
+    assert_eq!(
+        laptop.reconcile_tip().await.unwrap().advanced,
+        vec![gid.clone()]
+    );
+    fleet.bob.send_text(&gid, "next", None).await.unwrap();
+    laptop.catch_up_group(&gid).await.unwrap();
+    assert!(texts(&laptop, &gid).contains(&"next".to_string()));
+}
+
+#[tokio::test]
+async fn nothing_goes_out_while_the_tip_cannot_be_read() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+
+    // With the tip's relay out of reach, a rename waits.
+    fleet
+        .desktop
+        .set_md_relays(vec!["ws://127.0.0.1:9".into()])
+        .unwrap();
+    fleet.rename(&fleet.desktop, "Offline rename").await;
+    let waited = fleet.desktop.publish_multi_device().await.unwrap();
+    assert!(
+        waited.deferred.is_some() && waited.groups.is_empty(),
+        "{waited:?}"
+    );
+
+    // Back in reach, it goes out.
+    fleet
+        .desktop
+        .set_md_relays(vec![fleet.tip_relay.clone()])
+        .unwrap();
+    let sent = fleet.desktop.publish_multi_device().await.unwrap();
+    assert_eq!(sent.groups.len(), 1, "{sent:?}");
+    laptop.reconcile_tip().await.unwrap();
+    assert_eq!(name(&laptop, &gid).as_deref(), Some("Offline rename"));
+}
+
+#[tokio::test]
+async fn groups_each_device_starts_are_all_listed() {
+    let mut fleet = fleet().await;
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+    let coordinator = fleet.coordinator_pk.clone();
+    let made_on_laptop = laptop
+        .create_group(Some(&coordinator), "Laptop's", "", vec![], None)
+        .await
+        .unwrap()
+        .gid;
+    let made_on_desktop = fleet
+        .desktop
+        .create_group(Some(&coordinator), "Desktop's", "", vec![], None)
+        .await
+        .unwrap()
+        .gid;
+    laptop.publish_multi_device().await.unwrap();
+    // The desktop reads the laptop's tip before it writes its own.
+    fleet.desktop.publish_multi_device().await.unwrap();
+    assert_eq!(
+        name(&fleet.desktop, &made_on_laptop).as_deref(),
+        Some("Laptop's")
+    );
+    laptop.reconcile_tip().await.unwrap();
+    assert_eq!(
+        name(&laptop, &made_on_desktop).as_deref(),
+        Some("Desktop's")
+    );
+    for device in [&fleet.desktop, &laptop] {
+        for gid in [&fleet.gid, &made_on_laptop, &made_on_desktop] {
+            assert_eq!(device.store_group(gid).unwrap().unwrap().status, "active");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_group_left_on_one_device_is_left_on_the_other() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+
+    fleet.desktop.leave_group(&gid).await.unwrap();
+    let sent = fleet.desktop.publish_multi_device().await.unwrap();
+    assert_eq!(sent.dropped, vec![gid.clone()], "{sent:?}");
+    let meta = match fleet
+        .document(&fleet.desktop, sent.meta.as_deref().unwrap())
+        .await
+    {
+        Document::Meta(meta) => meta,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        meta.removed,
+        vec![Tombstone {
+            gid: gid.clone(),
+            epoch: epoch(&fleet.desktop, &gid)
+        }]
+    );
+    assert_eq!(
+        laptop.reconcile_tip().await.unwrap().dropped,
+        vec![gid.clone()]
+    );
+    assert_eq!(laptop.store_group(&gid).unwrap().unwrap().status, "left");
+    // Publishing again changes nothing.
+    let idle = laptop.publish_multi_device().await.unwrap();
+    assert!(idle.groups.is_empty() && idle.meta.is_none(), "{idle:?}");
+}
+
+#[tokio::test]
+async fn another_apps_last_resort_key_package_is_carried_forward() {
+    let fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    fleet.turn_on_sync(&fleet.desktop).await;
+    let cfg = fleet.desktop.md_config().unwrap();
+    let dek = DekSeal::from_secret_hex(&cfg.dek_hex).unwrap();
+    let eph = NostrKeys::parse_secret(&cfg.eph_hex).unwrap();
+
+    // Another app of the account puts its last-resort key package in the
+    // meta document.
+    let entry = LastResortKeyPackageEntry {
+        key_package: "S1A=".into(),
+        private_key_package: "UEtQ".into(),
+        coordinators: Some(vec![fleet.coordinator_pk.clone()]),
+    };
+    let meta = MetaDocument {
+        last_resort_key_package: Some(entry.clone()),
+        ..MetaDocument::new(Vec::new(), 0)
+    };
+    let sealed = dek.seal(&Document::Meta(meta).to_json()).unwrap();
+    BlossomClient::new()
+        .unwrap()
+        .upload(&fleet.media, sealed.as_bytes(), None)
+        .await
+        .unwrap();
+    let group_doc = Document::Group(fleet.group_document(&fleet.desktop, &gid));
+    let group_sealed = dek.seal(&group_doc.to_json()).unwrap();
+    BlossomClient::new()
+        .unwrap()
+        .upload(&fleet.media, group_sealed.as_bytes(), None)
+        .await
+        .unwrap();
+    let listed = TipContents {
+        groups: vec![TipGroupEntry {
+            gid: gid.clone(),
+            address: document_address(&group_sealed),
+        }],
+        meta: Some(document_address(&sealed)),
+        dek_private_key_hex: Some(cfg.dek_hex.clone()),
+        servers: vec![fleet.media.clone()],
+    };
+    let tip = Tip::build(&fleet.owner, &eph, &cfg.d_tag, &listed, 1_900_000_000).unwrap();
+    RelayPool::new(None)
+        .publish(
+            std::slice::from_ref(&fleet.tip_relay),
+            tip,
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+
+    // The desktop leaves the group: its meta document carries the
+    // tombstone and the other app's key package.
+    fleet.desktop.leave_group(&gid).await.unwrap();
+    let sent = fleet.desktop.publish_multi_device().await.unwrap();
+    let meta = match fleet
+        .document(&fleet.desktop, sent.meta.as_deref().unwrap())
+        .await
+    {
+        Document::Meta(meta) => meta,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(meta.last_resort_key_package, Some(entry));
+    assert_eq!(meta.removed.len(), 1);
+}
+
+impl Fleet {
+    /// What the tip `device` follows lists, opened with the account's key.
+    async fn tip_now(&self, device: &AccountRuntime) -> TipContents {
+        let cfg = device.md_config().unwrap();
+        let eph = NostrKeys::parse_secret(&cfg.eph_hex).unwrap();
+        let (found, _) = RelayPool::new(None)
+            .query_replaceable_with_answered(
+                std::slice::from_ref(&self.tip_relay),
+                eph.public_key_hex(),
+                TIP_OUTER_KIND,
+                &cfg.d_tag,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+        let signer =
+            AccountSigner::from(NostrKeys::parse_secret(&self.owner.secret_hex()).unwrap());
+        Tip::open_with_signer(&found.expect("a tip"), &signer)
+            .await
+            .expect("the tip opens")
+    }
+
+    /// Publishes `contents` as the tip, as another app of the account would.
+    async fn put_tip(&self, contents: &TipContents) {
+        // Later than whatever tip is there: one of the same second may lose.
+        let (found, _) = RelayPool::new(None)
+            .query_replaceable_with_answered(
+                std::slice::from_ref(&self.tip_relay),
+                self.eph.public_key_hex(),
+                TIP_OUTER_KIND,
+                &self.d_tag,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+        let at = found.map_or(self.clock.fetch_add(1, Ordering::SeqCst), |e| {
+            e.created_at + 1
+        });
+        let tip = Tip::build(&self.owner, &self.eph, &self.d_tag, contents, at).unwrap();
+        RelayPool::new(None)
+            .publish(
+                std::slice::from_ref(&self.tip_relay),
+                tip,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_publish_keeps_the_document_key_the_tip_has() {
+    let fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    // A tip without a document key, as the reference client makes them.
+    fleet
+        .put_tip(&TipContents {
+            groups: Vec::new(),
+            meta: None,
+            dek_private_key_hex: None,
+            servers: vec![fleet.media.clone()],
+        })
+        .await;
+    fleet
+        .desktop
+        .pair_multi_device(&fleet.pairing_code())
+        .await
+        .unwrap();
+    assert!(fleet.desktop.md_config().unwrap().owner_sealed);
+    let tip = fleet.tip_now(&fleet.desktop).await;
+    assert_eq!(tip.dek_private_key_hex, None, "a key was added to the tip");
+    assert_eq!(tip.groups.len(), 1, "{tip:?}");
+
+    // Another app gives the tip a document key, sealing its documents to it.
+    let mut keyed = tip.clone();
+    keyed.dek_private_key_hex = Some(fleet.dek.dek_private_key_hex());
+    let theirs = Document::Group(fleet.group_document(&fleet.desktop, &gid));
+    keyed.groups[0].address = fleet.upload(&theirs).await;
+    fleet.put_tip(&keyed).await;
+
+    // The desktop renames and publishes: the tip keeps that key, and the
+    // desktop's document opens with it.
+    fleet.rename(&fleet.desktop, "Keyed").await;
+    let sent = fleet.desktop.publish_multi_device().await.unwrap();
+    assert_eq!(sent.groups.len(), 1, "{sent:?}");
+    let tip = fleet.tip_now(&fleet.desktop).await;
+    assert_eq!(
+        tip.dek_private_key_hex,
+        Some(fleet.dek.dek_private_key_hex())
+    );
+    let bytes = BlossomClient::new()
+        .unwrap()
+        .fetch(&format!("{}/{}", fleet.media, tip.groups[0].address))
+        .await
+        .unwrap();
+    let opened = fleet
+        .dek
+        .open(std::str::from_utf8(&bytes).unwrap())
+        .unwrap();
+    assert!(matches!(
+        Document::parse(&opened).unwrap(),
+        Document::Group(_)
+    ));
+    // And the desktop has taken the key, so folders sync now too.
+    let cfg = fleet.desktop.md_config().unwrap();
+    assert!(!cfg.owner_sealed);
+    assert_eq!(cfg.dek_hex, fleet.dek.dek_private_key_hex());
+}
+
+#[tokio::test]
+async fn two_devices_publishing_at_once_both_end_up_listed() {
+    let mut fleet = fleet().await;
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+    let coordinator = fleet.coordinator_pk.clone();
+    let on_laptop = laptop
+        .create_group(Some(&coordinator), "Laptop's", "", vec![], None)
+        .await
+        .unwrap()
+        .gid;
+    let on_desktop = fleet
+        .desktop
+        .create_group(Some(&coordinator), "Desktop's", "", vec![], None)
+        .await
+        .unwrap()
+        .gid;
+    let (a, b) = tokio::join!(
+        fleet.desktop.publish_multi_device(),
+        laptop.publish_multi_device()
+    );
+    a.unwrap();
+    b.unwrap();
+    // Whichever tip won, the next publish of each puts back what it lost.
+    fleet.desktop.publish_multi_device().await.unwrap();
+    laptop.publish_multi_device().await.unwrap();
+    fleet.desktop.reconcile_tip().await.unwrap();
+    let listed: Vec<String> = fleet
+        .tip_now(&fleet.desktop)
+        .await
+        .groups
+        .into_iter()
+        .map(|e| e.gid)
+        .collect();
+    for gid in [&fleet.gid, &on_laptop, &on_desktop] {
+        assert!(listed.contains(gid), "{gid} missing from {listed:?}");
+        for device in [&fleet.desktop, &laptop] {
+            assert_eq!(device.store_group(gid).unwrap().unwrap().status, "active");
+        }
+    }
+}
+
+/// Waits up to ten seconds for `check` to hold.
+async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
+    for _ in 0..100 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{what} did not happen within ten seconds");
+}
+
+#[tokio::test]
+async fn a_following_device_takes_in_the_tip_as_it_changes() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+    let _follow = laptop.start_multi_device_follow();
+
+    // A group made on the desktop shows on the laptop, with no sync asked for.
+    let coordinator = fleet.coordinator_pk.clone();
+    let made = fleet
+        .desktop
+        .create_group(Some(&coordinator), "Made", "", vec![], None)
+        .await
+        .unwrap()
+        .gid;
+    fleet.desktop.publish_multi_device().await.unwrap();
+    eventually("the new group reaching the laptop", || {
+        laptop.store_group(&made).unwrap().is_some()
+    })
+    .await;
+
+    // And one left on the desktop is left on the laptop.
+    fleet.desktop.leave_group(&gid).await.unwrap();
+    fleet.desktop.publish_multi_device().await.unwrap();
+    eventually("the leave reaching the laptop", || {
+        laptop.store_group(&gid).unwrap().unwrap().status == "left"
+    })
+    .await;
 }

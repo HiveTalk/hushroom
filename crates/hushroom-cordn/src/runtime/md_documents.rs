@@ -6,8 +6,12 @@
 //! epoch stops the group being followed here; nothing is ever moved back.
 
 use super::*;
-use crate::md::{Document, GroupDocument, MetaDocument, TipContents, matches_address};
-use crate::store::StoredMdState;
+use crate::md::{
+    Document, GroupDocument, MetaDocument, TipContents, TipGroupEntry, Tombstone, document_address,
+    matches_address,
+};
+use crate::nostr::event::NostrEvent;
+use crate::store::{StoredCommitPoint, StoredMdState};
 use std::collections::BTreeMap;
 
 /// How long one relay or server is waited for.
@@ -42,6 +46,18 @@ enum Applied {
     Deferred,
 }
 
+/// The lock held while the tip is read and taken in, or written.
+const MD_LOCK: &str = "\u{0}multi-device";
+
+/// What the relays hold of the tip.
+struct TipRead {
+    /// How many relays answered.
+    answered: usize,
+    outer: Option<NostrEvent>,
+    /// Its contents, when it opens with this account.
+    contents: Option<TipContents>,
+}
+
 /// How documents are opened: with the tip's DEK, or, for a tip from
 /// before the DEK, with the account's own key.
 enum Opener {
@@ -63,14 +79,34 @@ impl AccountRuntime {
     /// taken in yet. Nothing is written anywhere but here.
     pub async fn reconcile_tip(&self) -> Result<TipReconcile, RuntimeError> {
         let cfg = self.md_config()?;
-        let mut out = TipReconcile::default();
-        if !cfg.enabled || cfg.eph_hex.is_empty() || cfg.d_tag.is_empty() || !self.md_live(&cfg) {
-            return Ok(out);
+        if !self.md_ready(&cfg) {
+            return Ok(TipReconcile::default());
         }
+        let lock = self.group_lock(MD_LOCK).await;
+        let _guard = lock.lock().await;
+        let tip = self.read_tip(&cfg).await?;
+        if tip.outer.is_none() {
+            return Ok(TipReconcile::default());
+        }
+        let contents = tip.contents.ok_or_else(|| {
+            RuntimeError::Invalid(
+                "the sync key on the relays does not open with this account".into(),
+            )
+        })?;
+        self.take_in(&cfg, &contents).await
+    }
+
+    /// Whether multi-device sync is on and its tip can be reached.
+    fn md_ready(&self, cfg: &StoredMdConfig) -> bool {
+        cfg.enabled && !cfg.eph_hex.is_empty() && !cfg.d_tag.is_empty() && self.md_live(cfg)
+    }
+
+    /// What the relays hold of the tip now.
+    async fn read_tip(&self, cfg: &StoredMdConfig) -> Result<TipRead, RuntimeError> {
         let eph =
             NostrKeys::parse_secret(&cfg.eph_hex).map_err(|e| RuntimeError::Key(e.to_string()))?;
         let relays = self.effective_tip_relays(&cfg.relays);
-        let (found, _) = self
+        let (outer, answered) = self
             .relays
             .query_replaceable_with_answered(
                 &relays,
@@ -81,24 +117,34 @@ impl AccountRuntime {
             )
             .await
             .map_err(RuntimeError::Coordinator)?;
-        let Some(outer) = found else {
-            return Ok(out);
+        let contents = match &outer {
+            Some(outer) => Tip::open_with_signer(outer, &self.signer).await,
+            None => None,
         };
-        let contents = Tip::open_with_signer(&outer, &self.signer)
-            .await
-            .ok_or_else(|| {
-                RuntimeError::Invalid(
-                    "the sync key on the relays does not open with this account".into(),
-                )
-            })?;
-        out.found = true;
+        Ok(TipRead {
+            answered,
+            outer,
+            contents,
+        })
+    }
+
+    /// Takes in every document `contents` lists that this device has not.
+    async fn take_in(
+        &self,
+        cfg: &StoredMdConfig,
+        contents: &TipContents,
+    ) -> Result<TipReconcile, RuntimeError> {
+        let mut out = TipReconcile {
+            found: true,
+            ..TipReconcile::default()
+        };
         let opener = match contents.dek_private_key_hex.as_deref() {
             Some(dek) => Opener::Dek(
                 DekSeal::from_secret_hex(dek).map_err(|e| RuntimeError::Invalid(e.to_string()))?,
             ),
             None => Opener::Owner,
         };
-        let servers = self.document_servers(&cfg, &contents);
+        let servers = self.document_servers(cfg, contents);
         let mut state = self.store.locked().load_md_state()?;
 
         for entry in &contents.groups {
@@ -116,8 +162,8 @@ impl AccountRuntime {
                 Err(e) => Err(e),
             };
             match applied {
-                Ok(Applied::Deferred) => out.unresolved.push(entry.gid.clone()),
-                Ok(applied) => {
+                Ok((Applied::Deferred, _)) => out.unresolved.push(entry.gid.clone()),
+                Ok((applied, epoch)) => {
                     match applied {
                         Applied::Seeded => out.seeded.push(entry.gid.clone()),
                         Applied::Advanced => out.advanced.push(entry.gid.clone()),
@@ -126,6 +172,7 @@ impl AccountRuntime {
                     state
                         .groups
                         .insert(entry.gid.clone(), entry.address.clone());
+                    state.epochs.insert(entry.gid.clone(), epoch);
                 }
                 Err(e) => {
                     tracing::warn!(gid = %entry.gid, %e, "group document not taken in");
@@ -143,6 +190,7 @@ impl AccountRuntime {
                 Ok(Document::Meta(meta)) => {
                     out.dropped = self.apply_meta_document(&meta, &mut state).await?;
                     state.meta = Some(address.clone());
+                    state.last_meta = Some(meta);
                 }
                 Ok(_) => {
                     tracing::warn!("the tip's meta document is not a meta document");
@@ -231,7 +279,7 @@ impl AccountRuntime {
         &self,
         doc: &GroupDocument,
         state: &mut StoredMdState,
-    ) -> Result<Applied, RuntimeError> {
+    ) -> Result<(Applied, u64), RuntimeError> {
         let bytes = zeroize::Zeroizing::new(
             doc.client_state_bytes()
                 .map_err(|e| RuntimeError::Invalid(e.to_string()))?,
@@ -272,7 +320,7 @@ impl AccountRuntime {
         // later than it: a rejoin, or a sibling's commit after it (8).
         if let Some(&removed_at) = state.removed.get(&doc.gid) {
             if epoch <= removed_at {
-                return Ok(Applied::Ignored);
+                return Ok((Applied::Ignored, epoch));
             }
             state.removed.remove(&doc.gid);
         }
@@ -280,7 +328,7 @@ impl AccountRuntime {
         let local = self.store_group(&doc.gid)?;
         let Some(mut record) = local else {
             self.seed_group(doc, &incoming)?;
-            return Ok(Applied::Seeded);
+            return Ok((Applied::Seeded, epoch));
         };
         let followed = record.status == "active";
         // A group left here is a tombstone at its epoch; a group this
@@ -289,10 +337,10 @@ impl AccountRuntime {
             || epoch <= record.epoch
             || (!followed && record.status != "left")
         {
-            return Ok(Applied::Ignored);
+            return Ok((Applied::Ignored, epoch));
         }
         if !self.store.locked().pending_commits(&doc.gid)?.is_empty() {
-            return Ok(Applied::Deferred);
+            return Ok((Applied::Deferred, epoch));
         }
         // Forward: the state the document carries, keeping the exporter
         // secrets of the epochs this device leaves, so a late message sealed
@@ -334,7 +382,7 @@ impl AccountRuntime {
         let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
             gid: doc.gid.clone(),
         });
-        Ok(Applied::Advanced)
+        Ok((Applied::Advanced, epoch))
     }
 
     /// Sets up a group this device did not have from its document (9): its
@@ -410,5 +458,440 @@ impl AccountRuntime {
             }
         }
         Ok(dropped)
+    }
+}
+
+/// What one publish did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TipPublish {
+    /// Groups whose documents went out, with the address of the last one.
+    pub groups: Vec<(String, String)>,
+    /// Groups taken off the tip, tombstoned in the meta document.
+    pub dropped: Vec<String>,
+    /// The address of the meta document that went out, if one did.
+    pub meta: Option<String>,
+    /// Why nothing went out though something was waiting, if so. What
+    /// waits stays waiting and goes out at a later publish.
+    pub deferred: Option<String>,
+}
+
+/// What a publish has to send.
+#[derive(Default)]
+struct PublishPlan {
+    /// Groups whose state is ahead of the tip.
+    groups: Vec<String>,
+    /// Groups this device no longer follows, with the epoch they were at.
+    tombstones: Vec<(String, u64)>,
+}
+
+/// How documents are sealed: to the tip's DEK, or, for a tip without one,
+/// to the account's own key, as the reference client seals them.
+enum Sealer {
+    Dek(DekSeal),
+    Owner,
+}
+
+/// How many times a publish starts again when the tip moved under it.
+const PUBLISH_ATTEMPTS: usize = 3;
+
+impl AccountRuntime {
+    /// Publishes what this device has that the tip does not (Cordn
+    /// multi-device 10.5): a group document for each group whose epoch is
+    /// ahead of the tip's, or that the tip does not list, with the commit
+    /// points of this device's own commits before it; and the meta
+    /// document when groups stop being followed here. The tip is read and
+    /// taken in first, and read again just before it is written; with no
+    /// relay answering, or a document of it that cannot be read, nothing
+    /// goes out and it waits for the next publish.
+    pub async fn publish_multi_device(&self) -> Result<TipPublish, RuntimeError> {
+        let cfg = self.md_config()?;
+        if !self.md_ready(&cfg) {
+            return Ok(TipPublish::default());
+        }
+        let deferred = |why: &str| {
+            Ok(TipPublish {
+                deferred: Some(why.to_string()),
+                ..TipPublish::default()
+            })
+        };
+        let eph =
+            NostrKeys::parse_secret(&cfg.eph_hex).map_err(|e| RuntimeError::Key(e.to_string()))?;
+        let lock = self.group_lock(MD_LOCK).await;
+        let _guard = lock.lock().await;
+
+        for _ in 0..PUBLISH_ATTEMPTS {
+            let tip = self.read_tip(&cfg).await?;
+            if tip.answered == 0 {
+                return deferred("no relay answered");
+            }
+            let contents = match (&tip.outer, tip.contents) {
+                (Some(_), None) => return deferred("the tip does not open with this account"),
+                (Some(_), Some(contents)) => {
+                    let taken = self.take_in(&cfg, &contents).await?;
+                    if !taken.unresolved.is_empty() {
+                        return deferred("a document the tip lists could not be read");
+                    }
+                    contents
+                }
+                (None, _) => TipContents {
+                    groups: Vec::new(),
+                    meta: None,
+                    dek_private_key_hex: None,
+                    servers: Vec::new(),
+                },
+            };
+            // Documents are sealed as the tip says, whatever this device
+            // holds: to its DEK, or to the account's key for a tip without
+            // one. Only a tip not yet there takes this device's.
+            let sealer = match (&tip.outer, contents.dek_private_key_hex.as_deref()) {
+                (Some(_), Some(dek)) => Sealer::Dek(
+                    DekSeal::from_secret_hex(dek)
+                        .map_err(|e| RuntimeError::Invalid(e.to_string()))?,
+                ),
+                (Some(_), None) => Sealer::Owner,
+                (None, _) if cfg.owner_sealed => Sealer::Owner,
+                (None, _) if !cfg.dek_hex.is_empty() => Sealer::Dek(
+                    DekSeal::from_secret_hex(&cfg.dek_hex)
+                        .map_err(|e| RuntimeError::Invalid(e.to_string()))?,
+                ),
+                (None, _) => return deferred("this device has no document key"),
+            };
+            if tip.outer.is_some() {
+                self.adopt_tip_key(&contents)?;
+            }
+            let mut state = self.store.locked().load_md_state()?;
+            let plan = self.plan_publish(&state, &contents)?;
+            let desired_removed = |state: &StoredMdState, live: &[TipGroupEntry]| {
+                state
+                    .removed
+                    .iter()
+                    .filter(|(gid, _)| !live.iter().any(|e| &e.gid == *gid))
+                    .map(|(gid, &epoch)| (gid.clone(), epoch))
+                    .collect::<BTreeMap<String, u64>>()
+            };
+            let published_removed: BTreeMap<String, u64> = state
+                .last_meta
+                .as_ref()
+                .map(|m| m.removed.iter().map(|t| (t.gid.clone(), t.epoch)).collect())
+                .unwrap_or_default();
+
+            // What goes out: the documents first, then the tip that lists
+            // them. Documents are immutable, so one sent for a publish that
+            // starts again is only unused.
+            let mut servers = self.document_servers(&cfg, &contents);
+            let mut next = contents.clone();
+            let mut out = TipPublish::default();
+            let mut staged: Vec<(String, String, u64, i64)> = Vec::new();
+            for gid in &plan.groups {
+                let prev = next
+                    .groups
+                    .iter()
+                    .find(|e| &e.gid == gid)
+                    .map(|e| e.address.clone())
+                    .or_else(|| state.groups.get(gid).cloned());
+                let Some(docs) = self.group_documents(gid, &state, prev)? else {
+                    continue;
+                };
+                let mut last = None;
+                for (doc, epoch) in docs {
+                    let doc = GroupDocument {
+                        prev: last.clone().or(doc.prev.clone()),
+                        ..doc
+                    };
+                    let address = self
+                        .upload_document(&Document::Group(doc.clone()), &sealer, &eph, &mut servers)
+                        .await?;
+                    last = Some(address.clone());
+                    staged.push((gid.clone(), address, epoch, doc.cursor));
+                }
+                if let Some(address) = last {
+                    next.groups.retain(|e| &e.gid != gid);
+                    next.groups.push(TipGroupEntry {
+                        gid: gid.clone(),
+                        address: address.clone(),
+                    });
+                    out.groups.push((gid.clone(), address));
+                }
+            }
+            for (gid, epoch) in &plan.tombstones {
+                let at = state.removed.entry(gid.clone()).or_insert(*epoch);
+                *at = (*at).max(*epoch);
+                if next.groups.iter().any(|e| &e.gid == gid) {
+                    next.groups.retain(|e| &e.gid != gid);
+                    out.dropped.push(gid.clone());
+                }
+            }
+            let removed = desired_removed(&state, &next.groups);
+            let mut meta_doc = None;
+            if removed != published_removed {
+                let meta = MetaDocument {
+                    removed: removed
+                        .iter()
+                        .map(|(gid, &epoch)| Tombstone {
+                            gid: gid.clone(),
+                            epoch,
+                        })
+                        .collect(),
+                    last_resort_key_package: state
+                        .last_meta
+                        .as_ref()
+                        .and_then(|m| m.last_resort_key_package.clone()),
+                    ..MetaDocument::new(Vec::new(), now_unix_millis())
+                };
+                let address = self
+                    .upload_document(&Document::Meta(meta.clone()), &sealer, &eph, &mut servers)
+                    .await?;
+                next.meta = Some(address.clone());
+                out.meta = Some(address);
+                meta_doc = Some(meta);
+            }
+            if out.groups.is_empty() && out.dropped.is_empty() && out.meta.is_none() {
+                return Ok(out);
+            }
+
+            if tip.outer.is_none() {
+                next.dek_private_key_hex = match &sealer {
+                    Sealer::Dek(dek) => Some(dek.dek_private_key_hex()),
+                    Sealer::Owner => None,
+                };
+            }
+            for server in servers.iter().take(1) {
+                if !next.servers.contains(server) {
+                    next.servers.push(server.clone());
+                }
+            }
+
+            // Pushing over a tip that moved since it was read would drop
+            // what the other device put there (10.5): start again instead.
+            let again = self.read_tip(&cfg).await?;
+            if again.outer.as_ref().map(|e| &e.id) != tip.outer.as_ref().map(|e| &e.id) {
+                continue;
+            }
+            let created_at = tip
+                .outer
+                .as_ref()
+                .map_or(now_unix_secs(), |e| now_unix_secs().max(e.created_at + 1));
+            let event = Tip::build_with_signer(&self.signer, &eph, &cfg.d_tag, &next, created_at)
+                .await
+                .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+            let relays = self.effective_tip_relays(&cfg.relays);
+            if let Err(e) = self.relays.publish(&relays, event, WAIT).await {
+                return deferred(&format!("no relay took the tip ({e})"));
+            }
+
+            // Recorded as taken in, so this device does not fetch back what
+            // it sent; the commit points sent are done with.
+            let mut outbox = self.store.locked().load_md_outbox()?;
+            for (gid, address, epoch, _) in &staged {
+                state.groups.insert(gid.clone(), address.clone());
+                state.epochs.insert(gid.clone(), *epoch);
+                if let Some(points) = outbox.commit_points.get_mut(gid) {
+                    points.retain(|p| p.epoch > *epoch);
+                }
+            }
+            outbox.commit_points.retain(|_, points| !points.is_empty());
+            if let Some(meta) = meta_doc {
+                state.meta = out.meta.clone();
+                state.last_meta = Some(meta);
+            }
+            {
+                let store = self.store.locked();
+                store.save_md_state(&state)?;
+                store.save_md_outbox(&outbox)?;
+            }
+            return Ok(out);
+        }
+        deferred("the tip kept moving")
+    }
+
+    /// Takes the tip's DEK where this device had none, as when it paired
+    /// with a tip that had none and another app has since given it one:
+    /// folders and read marks then sync too.
+    fn adopt_tip_key(&self, contents: &TipContents) -> Result<(), RuntimeError> {
+        let Some(dek) = &contents.dek_private_key_hex else {
+            return Ok(());
+        };
+        let store = self.store.locked();
+        let mut cfg = store.load_md_config()?;
+        if cfg.owner_sealed || cfg.dek_hex.is_empty() {
+            cfg.dek_hex = dek.clone();
+            cfg.owner_sealed = false;
+            store.save_md_config(&cfg)?;
+        }
+        Ok(())
+    }
+
+    /// What this device has that the tip does not.
+    fn plan_publish(
+        &self,
+        state: &StoredMdState,
+        contents: &TipContents,
+    ) -> Result<PublishPlan, RuntimeError> {
+        let mut plan = PublishPlan::default();
+        let groups = self.store.locked().groups()?;
+        for record in groups {
+            let listed = contents.groups.iter().find(|e| e.gid == record.gid);
+            match record.status.as_str() {
+                "active" => {
+                    let ahead = match listed {
+                        Some(entry) => {
+                            state.groups.get(&record.gid) != Some(&entry.address)
+                                || state
+                                    .epochs
+                                    .get(&record.gid)
+                                    .is_none_or(|&epoch| record.epoch > epoch)
+                        }
+                        None => state
+                            .removed
+                            .get(&record.gid)
+                            .is_none_or(|&epoch| record.epoch > epoch),
+                    };
+                    if ahead {
+                        plan.groups.push(record.gid);
+                    }
+                }
+                "left" | "removed" => {
+                    let tombstoned = state
+                        .removed
+                        .get(&record.gid)
+                        .is_some_and(|&epoch| epoch >= record.epoch);
+                    if listed.is_some() || !tombstoned {
+                        plan.tombstones.push((record.gid, record.epoch));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(plan)
+    }
+
+    /// The documents that go out for `gid`, oldest first, each with its
+    /// epoch: the commit points of this device's commits the tip has not
+    /// seen, then the group as it stands. `None` while a commit of this
+    /// device's to it is unconfirmed: its state is not settled.
+    fn group_documents(
+        &self,
+        gid: &str,
+        state: &StoredMdState,
+        prev: Option<String>,
+    ) -> Result<Option<Vec<(GroupDocument, u64)>>, RuntimeError> {
+        let store = self.store.locked();
+        if !store.pending_commits(gid)?.is_empty() {
+            return Ok(None);
+        }
+        let Some(record) = store.load_group(gid)? else {
+            return Ok(None);
+        };
+        let relays = store
+            .coordinators()?
+            .into_iter()
+            .find(|c| c.pubkey == record.coordinator_pubkey)
+            .map(|c| c.relays)
+            .unwrap_or_default();
+        let live = CordnGroup::restore_snapshot(&record.state_bytes)
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let live_epoch = live.epoch();
+        let live_state = live
+            .ts_mls_client_state()
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let known = state.epochs.get(gid).copied();
+        let outbox = store.load_md_outbox()?;
+        let mut points: Vec<&StoredCommitPoint> = outbox
+            .commit_points
+            .get(gid)
+            .map(|points| {
+                points
+                    .iter()
+                    .filter(|p| known.is_none_or(|k| p.epoch > k))
+                    .filter(|p| {
+                        p.epoch < live_epoch
+                            || (p.epoch == live_epoch && p.cursor < record.fetch_cursor)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        points.sort_by_key(|p| (p.epoch, p.cursor));
+        let now = now_unix_millis();
+        let mut docs = Vec::new();
+        for point in points {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(&point.client_state)
+                .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+            docs.push((
+                GroupDocument::new(
+                    gid,
+                    &record.coordinator_pubkey,
+                    relays.clone(),
+                    &bytes,
+                    point.cursor,
+                    prev.clone(),
+                    now,
+                ),
+                point.epoch,
+            ));
+        }
+        docs.push((
+            GroupDocument::new(
+                gid,
+                &record.coordinator_pubkey,
+                relays,
+                &live_state,
+                record.fetch_cursor,
+                prev,
+                now,
+            ),
+            live_epoch,
+        ));
+        Ok(Some(docs))
+    }
+
+    /// Seals a document and puts it on the first of `servers` that takes
+    /// it, signed by the tip's throwaway key, never the account's (Cordn
+    /// multi-device 12). The server that took it goes first after.
+    async fn upload_document(
+        &self,
+        doc: &Document,
+        sealer: &Sealer,
+        eph: &NostrKeys,
+        servers: &mut Vec<String>,
+    ) -> Result<String, RuntimeError> {
+        let json = doc.to_json();
+        let sealed = match sealer {
+            Sealer::Dek(dek) => dek
+                .seal(&json)
+                .map_err(|e| RuntimeError::Invalid(e.to_string()))?,
+            Sealer::Owner => {
+                let own = self.signer.pubkey_bytes();
+                self.signer
+                    .nip44_encrypt(&own, &json)
+                    .await
+                    .map_err(|e| RuntimeError::Invalid(e.to_string()))?
+            }
+        };
+        let address = document_address(&sealed);
+        let mut errors = Vec::new();
+        for at in 0..servers.len() {
+            let server = servers[at].clone();
+            match self
+                .blossom
+                .upload_signed_by(&server, sealed.as_bytes(), eph)
+                .await
+            {
+                Ok(up) if !up.sha256_hex.eq_ignore_ascii_case(&address) => {
+                    errors.push(format!("{server}: kept other bytes than were sent"));
+                }
+                Ok(_) => {
+                    let took = servers.remove(at);
+                    servers.insert(0, took);
+                    return Ok(address);
+                }
+                Err(e) => errors.push(format!("{server}: {e}")),
+            }
+        }
+        Err(RuntimeError::Blossom(if errors.is_empty() {
+            "no document servers".into()
+        } else {
+            errors.join("; ")
+        }))
     }
 }
