@@ -179,29 +179,11 @@ impl Cordn {
                 let done_tx = self.done_tx.clone();
                 self.tasks.spawn(async move {
                     match rt.fetch_nip65_relays().await {
-                        Ok(relays) => {
-                            let mut current = rt.store_discovery_relays().unwrap_or_default();
-                            let mut added = 0;
-                            for r in &relays {
-                                let norm = r.trim().trim_end_matches('/');
-                                if !norm.is_empty()
-                                    && !current.iter().any(|c| c.trim().trim_end_matches('/') == norm)
-                                {
-                                    current.push(r.clone());
-                                    added += 1;
-                                }
+                        Ok(sync) => {
+                            if sync.added > 0 {
+                                let _ = done_tx.send(Done::RefreshSnapshot);
                             }
-                            let search = rt.store_search_relays().unwrap_or_default();
-                            let blossom = rt.store_blossom_servers().unwrap_or_default();
-                            if let Err(e) = rt.set_relay_settings(&current, &search, &blossom) {
-                                tracing::warn!("could not persist synced relays: {e}");
-                            }
-                            let _ = done_tx.send(Done::RefreshSnapshot);
-                            let _ = ev.send(Event::GroupDone(format!(
-                                "Synced {} discovery relays from Nostr ({} new)",
-                                relays.len(),
-                                added
-                            )));
+                            let _ = ev.send(Event::GroupDone(nip65_sync_notice(sync)));
                         }
                         Err(e) => {
                             let _ = ev.send(Event::Error(format!(
@@ -216,10 +198,17 @@ impl Cordn {
                 let ev = events.clone();
                 self.tasks.spawn(async move {
                     match rt.publish_nip65_relays().await {
-                        Ok(()) => {
-                            let _ = ev.send(Event::GroupDone(
-                                "Published discovery relays to Nostr (NIP-65)".to_string(),
-                            ));
+                        Ok(published) => {
+                            let _ = ev.send(Event::GroupDone(if published.added == 0 {
+                                "Your NIP-65 relay list already has every discovery relay"
+                                    .to_string()
+                            } else {
+                                format!(
+                                    "Added {} discovery relay{} to your NIP-65 relay list",
+                                    published.added,
+                                    if published.added == 1 { "" } else { "s" }
+                                )
+                            }));
                         }
                         Err(e) => {
                             let _ = ev.send(Event::Error(format!(
@@ -286,8 +275,17 @@ impl Cordn {
                 });
             }
             CordnCommand::SetPetname { pubkey, petname } => {
-                let _ = self.runtime.set_petname(&pubkey, petname.as_deref());
-                self.publish_snapshot(events);
+                if let Err(e) = self.runtime.set_petname(&pubkey, petname.as_deref()) {
+                    let _ = events.send(Event::Error(format!("Couldn't save the nickname: {e}")));
+                } else {
+                    // The name shows in the room list, the open room's members
+                    // and its messages, as well as the snapshot.
+                    self.publish_lists(events);
+                    self.publish_snapshot(events);
+                    if let Some(room) = self.open_room.clone() {
+                        self.publish_room(&room, events);
+                    }
+                }
             }
             CordnCommand::SaveProfile {
                 display_name,
@@ -417,12 +415,28 @@ impl Cordn {
         });
     }
 
+    /// Removes a coordinator with everything this device keeps for it,
+    /// once the person has confirmed; see `AccountRuntime::purge_coordinator`.
     async fn on_remove_coordinator(&mut self, pubkey: String, events: &UnboundedSender<Event>) {
-        if let Err(e) = self.runtime.remove_coordinator(&pubkey).await {
-            let _ = events.send(Event::Error(format!("Couldn't remove coordinator: {e}")));
-        } else {
-            self.publish_lists(events);
-            self.publish_snapshot(events);
+        match self.runtime.purge_coordinator(&pubkey).await {
+            Err(e) => {
+                let _ = events.send(Event::Error(format!("Couldn't remove coordinator: {e}")));
+            }
+            Ok(done) => {
+                self.publish_lists(events);
+                self.publish_snapshot(events);
+                let groups = done.removed.groups;
+                let mut notice = format!(
+                    "Coordinator removed, with {groups} group{} on this device.",
+                    if groups == 1 { "" } else { "s" }
+                );
+                if done.withdrawn.is_none() {
+                    notice.push_str(
+                        " It couldn't be reached, so it still lists this device's key packages.",
+                    );
+                }
+                let _ = self.done_tx.send(Done::OperationNotice(Some(notice)));
+            }
         }
     }
 
@@ -704,8 +718,41 @@ impl Cordn {
         };
         match self.runtime.store_folders() {
             Ok(folders) => {
-                let updated = folders.set_auto_admit_chat(&gid, enabled);
+                let stamp = (crate::clock::now_ms() / 1000) as i64;
+                let pubkey = self.runtime.pubkey_hex();
+                let by = pubkey.get(..8).unwrap_or(&pubkey);
+                let updated = folders.set_auto_admit_chat(&gid, enabled, stamp, by);
                 self.persist_folders(updated, events);
+                if enabled {
+                    // Those already waiting are admitted now, as those who ask
+                    // from here on will be.
+                    let rt = self.runtime.clone();
+                    let done_tx = self.done_tx.clone();
+                    let ev = events.clone();
+                    self.tasks.spawn(async move {
+                        match rt.admit_pending_join_requests(&gid).await {
+                            Ok((admitted, failure)) => {
+                                if admitted > 0 {
+                                    let _ = ev.send(Event::GroupDone(format!(
+                                        "Admitted {admitted} waiting join request{}",
+                                        if admitted == 1 { "" } else { "s" }
+                                    )));
+                                }
+                                if let Some(e) = failure {
+                                    let _ = ev.send(Event::Error(format!(
+                                        "Couldn't admit a waiting join request: {e}"
+                                    )));
+                                }
+                            }
+                            Err(e) => {
+                                let _ = ev.send(Event::Error(format!(
+                                    "Couldn't admit the waiting join requests: {e}"
+                                )));
+                            }
+                        }
+                        let _ = done_tx.send(Done::RefreshSnapshot);
+                    });
+                }
             }
             Err(e) => {
                 let _ = events.send(Event::Error(format!(
@@ -1104,80 +1151,20 @@ impl Cordn {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let group_title = parse_room(&room)
-            .and_then(|gid| self.runtime.store_group_info(gid).ok().flatten())
-            .and_then(|g| g.metadata.map(|m| m.name))
+        // As the room list names it: a DM by the person in it.
+        let title = self
+            .room_index()
+            .rooms
+            .into_iter()
+            .find(|r| r.id == room)
+            .map(|r| r.name)
             .filter(|n| !n.trim().is_empty())
-            .unwrap_or_else(|| room.clone());
+            .unwrap_or_else(|| "Chat".to_owned());
 
         self.tasks.spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
-                let mut out = String::new();
-                if as_markdown {
-                    out.push_str(&format!("# {}\n\n", group_title));
-                    out.push_str(&format!(
-                        "*Exported: {} · Total messages: {}*\n\n---\n\n",
-                        chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC"),
-                        count
-                    ));
-                    for m in &msgs {
-                        let author = if m.author.is_empty() {
-                            &m.sender
-                        } else {
-                            &m.author
-                        };
-                        let time = if !m.time.is_empty() { &m.time } else { "" };
-                        out.push_str(&format!("### **{}** {}\n", author, time));
-                        if let Some(r) = &m.reply {
-                            out.push_str(&format!("> In reply to **{}**: {}\n\n", r.author, r.body));
-                        }
-                        if !m.body.is_empty() {
-                            out.push_str(&m.body);
-                            out.push('\n');
-                        }
-                        for att in &m.attachments {
-                            if let Some(url) = att.url.as_deref() {
-                                out.push_str(&format!("\n- Attachment: [{}]({})\n", att.name, url));
-                            } else {
-                                out.push_str(&format!("\n- Attachment: {}\n", att.name));
-                            }
-                        }
-                        if !m.reactions.is_empty() {
-                            let r_str = m
-                                .reactions
-                                .iter()
-                                .map(|r| format!("{} {}", r.key, r.count))
-                                .collect::<Vec<_>>()
-                                .join(", ");
-                            out.push_str(&format!("\n*Reactions: [{}]*\n", r_str));
-                        }
-                        out.push_str("\n---\n\n");
-                    }
-                } else {
-                    out.push_str(&format!("{} - Chat History Export\n", group_title));
-                    out.push_str(&format!(
-                        "Exported: {} · Total messages: {}\n\n",
-                        chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC"),
-                        count
-                    ));
-                    for m in &msgs {
-                        let author = if m.author.is_empty() {
-                            &m.sender
-                        } else {
-                            &m.author
-                        };
-                        let time = if !m.time.is_empty() { &m.time } else { "" };
-                        out.push_str(&format!("[{}] {}: {}\n", time, author, m.body));
-                        for att in &m.attachments {
-                            if let Some(url) = att.url.as_deref() {
-                                out.push_str(&format!("    [Attachment: {} ({})]\n", att.name, url));
-                            } else {
-                                out.push_str(&format!("    [Attachment: {}]\n", att.name));
-                            }
-                        }
-                    }
-                }
-                std::fs::write(&path, out)
+                let now = (crate::clock::now_ms() / 1000) as u64;
+                std::fs::write(&path, format_history(&title, &msgs, as_markdown, now))
             })
             .await;
 
@@ -1347,5 +1334,159 @@ impl Cordn {
                 });
             }
         });
+    }
+}
+
+/// What syncing the NIP-65 relay list did, for the person.
+fn nip65_sync_notice(sync: hushroom_cordn::runtime::Nip65Sync) -> String {
+    if !sync.found {
+        return "No NIP-65 relay list is published for this account".to_string();
+    }
+    match sync.added {
+        0 => "Every relay in your NIP-65 relay list is already a discovery relay".to_string(),
+        n => format!(
+            "Added {n} relay{} from your NIP-65 relay list to the discovery relays",
+            if n == 1 { "" } else { "s" }
+        ),
+    }
+}
+
+/// When a message was sent, with its date, in this computer's time zone.
+fn export_time(seconds: u64) -> String {
+    use chrono::TimeZone as _;
+    i64::try_from(seconds)
+        .ok()
+        .filter(|&s| s > 0)
+        .and_then(|s| chrono::Local.timestamp_opt(s, 0).single())
+        .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+/// A room's messages written out as Markdown or plain text. Files are named
+/// but not linked: Cordn's are encrypted, so their addresses would give a
+/// reader nothing to open.
+fn format_history(title: &str, msgs: &[ChatMessage], as_markdown: bool, now: u64) -> String {
+    let mut out = String::new();
+    let exported = export_time(now);
+    let count = msgs.len();
+    let author_of = |m: &ChatMessage| {
+        if m.author.is_empty() {
+            m.sender.clone()
+        } else {
+            m.author.clone()
+        }
+    };
+    let file_of = |att: &crate::chat::Attachment| {
+        if matches!(att.placement, crate::chat::Placement::Voice) {
+            format!("voice message ({})", att.name)
+        } else {
+            att.name.clone()
+        }
+    };
+    if as_markdown {
+        out.push_str(&format!("# {title}\n\n"));
+        out.push_str(&format!(
+            "*Exported {exported} · {count} message{}*\n\n---\n\n",
+            if count == 1 { "" } else { "s" }
+        ));
+        for m in msgs {
+            out.push_str(&format!("### **{}** {}\n", author_of(m), export_time(m.timestamp)));
+            if let Some(r) = &m.reply {
+                out.push_str(&format!("> In reply to **{}**: {}\n\n", r.author, r.body));
+            }
+            if m.deleted {
+                out.push_str("*This message was deleted.*\n");
+            } else if !m.body.is_empty() {
+                out.push_str(&m.body);
+                out.push('\n');
+            }
+            for att in &m.attachments {
+                out.push_str(&format!("\n- Attachment: {}\n", file_of(att)));
+            }
+            if !m.reactions.is_empty() {
+                let reactions = m
+                    .reactions
+                    .iter()
+                    .map(|r| format!("{} {}", r.key, r.count))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push_str(&format!("\n*Reactions: {reactions}*\n"));
+            }
+            out.push_str("\n---\n\n");
+        }
+    } else {
+        out.push_str(&format!("{title} - Chat History Export\n"));
+        out.push_str(&format!(
+            "Exported {exported} · {count} message{}\n\n",
+            if count == 1 { "" } else { "s" }
+        ));
+        for m in msgs {
+            let body = if m.deleted {
+                "(deleted)"
+            } else {
+                m.body.as_str()
+            };
+            out.push_str(&format!(
+                "[{}] {}: {}\n",
+                export_time(m.timestamp),
+                author_of(m),
+                body
+            ));
+            for att in &m.attachments {
+                out.push_str(&format!("    [Attachment: {}]\n", file_of(att)));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    #[test]
+    fn exported_messages_carry_their_date_and_name_files_without_links() {
+        let sent = 1_780_000_000;
+        let msgs = vec![
+            ChatMessage {
+                author: "Alice".into(),
+                body: "Morning".into(),
+                timestamp: sent,
+                attachments: vec![crate::chat::Attachment {
+                    name: "plan.pdf".into(),
+                    size: None,
+                    image: false,
+                    dimensions: None,
+                    preview: None,
+                    preview_failed: false,
+                    placement: crate::chat::Placement::Message,
+                    spoiler: false,
+                    video: false,
+                    gif: None,
+                    url: Some("https://blossom.example/abc".into()),
+                    description: None,
+                }],
+                ..Default::default()
+            },
+            ChatMessage {
+                sender: "npub1bob".into(),
+                deleted: true,
+                body: "secret".into(),
+                timestamp: sent + 86_400,
+                ..Default::default()
+            },
+        ];
+        let day = export_time(sent);
+        assert!(day.len() == "2026-05-28 20:26".len(), "{day}");
+        let next = export_time(sent + 86_400);
+        for as_markdown in [true, false] {
+            let text = format_history("Team", &msgs, as_markdown, sent + 90_000);
+            assert!(text.contains(&day) && text.contains(&next), "{text}");
+            assert!(text.contains("plan.pdf"), "{text}");
+            assert!(!text.contains("blossom.example"), "{text}");
+            assert!(!text.contains("secret"), "{text}");
+            assert!(text.contains("npub1bob"), "{text}");
+            assert!(text.contains("2 messages"), "{text}");
+        }
     }
 }

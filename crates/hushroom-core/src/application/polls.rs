@@ -5,11 +5,14 @@
 use super::*;
 use crate::chat::{NewPoll, NewPollAnswer};
 
-/// How long a new poll takes votes, in hours, as Discord's dialog offers:
-/// from an hour to two weeks.
-pub const POLL_HOURS: [u32; 7] = [1, 4, 8, 24, 72, 168, 336];
-/// A day, Discord's choice until another is made.
-const DEFAULT_DURATION: usize = 3;
+/// How long a new poll takes votes, in hours, as cordn-web's poll composer
+/// offers: never ending (0, no `endsAt`), an hour, a day, three days or a
+/// week.
+pub const POLL_HOURS: [u32; 5] = [0, 1, 24, 72, 168];
+/// What [`POLL_HOURS`] reads as in the dialog.
+pub const POLL_DURATION_LABELS: [&str; 5] = ["Never", "1 hour", "1 day", "3 days", "7 days"];
+/// A day, cordn-web's choice until another is made.
+const DEFAULT_DURATION: usize = 2;
 /// The most answers a poll has.
 pub const POLL_ANSWERS: usize = 10;
 /// The longest question and answer, in characters.
@@ -307,5 +310,21 @@ impl Application {
             return vec![];
         }
         vec![Effect::Backend(Command::EndPoll { room, item })]
+    }
+}
+
+#[cfg(test)]
+mod duration_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_poll_ends_after_a_day_or_never_as_chosen() {
+        let mut draft = PollDraft::new("staircase:room".into());
+        assert_eq!(draft.poll().hours, 24);
+        draft.duration = 0;
+        assert_eq!(POLL_DURATION_LABELS[0], "Never");
+        assert_eq!(draft.poll().hours, 0);
+        draft.duration = POLL_HOURS.len() - 1;
+        assert_eq!(draft.poll().hours, 168);
     }
 }

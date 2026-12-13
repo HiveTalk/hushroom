@@ -85,6 +85,12 @@ pub use catch_up::{UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE};
 mod commits;
 pub use commits::{CHANGE_NOTICE_EVENT_PREFIX, LOST_CHANGE_NOTICE, UNDONE_CHANGE_NOTICE};
 mod people;
+pub use crate::store::CoordinatorPurge;
+pub use coordinators::PurgedCoordinator;
+pub use people::{Nip65Publish, Nip65Sync};
+
+/// The longest private nickname kept, in characters.
+pub const MAX_PETNAME_CHARS: usize = 64;
 
 #[derive(Debug, Error)]
 pub enum RuntimeError {
@@ -647,15 +653,20 @@ impl AccountRuntime {
         Ok(store.load_petnames()?)
     }
 
+    /// Gives `pubkey` (hex or npub) a private nickname, or with none or a
+    /// blank one, takes it away. Nicknames stay in this device's store.
     pub fn set_petname(&self, pubkey: &str, petname: Option<&str>) -> Result<(), RuntimeError> {
+        let pubkey = normalize_pubkey(pubkey)
+            .ok_or_else(|| RuntimeError::Invalid(format!("{pubkey} isn't a public key")))?;
         let store = self.store.locked();
         let mut petnames = store.load_petnames()?;
         match petname.map(str::trim).filter(|s| !s.is_empty()) {
             Some(name) => {
-                petnames.insert(pubkey.to_string(), name.to_string());
+                let name: String = name.chars().take(MAX_PETNAME_CHARS).collect();
+                petnames.insert(pubkey, name);
             }
             None => {
-                petnames.remove(pubkey);
+                petnames.remove(&pubkey);
             }
         }
         store.save_petnames(&petnames)?;

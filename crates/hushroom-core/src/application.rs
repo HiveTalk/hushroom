@@ -36,7 +36,7 @@ pub use join::JoinDialog;
 pub use place_search::Place;
 pub use places::{ChannelAsk, ChannelDialog, LeaveDialog, ListedCategory};
 pub use polls::{
-    ANSWER_LIMIT, DraftAnswer, POLL_ANSWERS, POLL_HOURS, PollDraft, PollEdit, QUESTION_LIMIT,
+    ANSWER_LIMIT, DraftAnswer, POLL_ANSWERS, POLL_DURATION_LABELS, POLL_HOURS, PollDraft, PollEdit, QUESTION_LIMIT,
 };
 pub use reactions::{ReactionTip, ReactionsWindow, TIP_PEOPLE};
 pub use rooms::{MenuChoice, network_id, network_link};

@@ -787,6 +787,8 @@ pub fn render_message_row(
                 embed_media.push((card, drawn));
                 None
             }
+            // Drawn as the voice message below.
+            chat::Placement::Voice if msg.voice.is_some() => None,
             _ => Some(drawn),
         })
         .collect();
@@ -871,7 +873,10 @@ pub fn render_message_row(
                     .height(px(24.0)),
                 ),
             )
-            .child(div().text_xs().text_color(p.muted).child(duration_label))
+            // A recording whose sender didn't say how long it is shows no length.
+            .when(vm.duration_ms > 0, |d| {
+                d.child(div().text_xs().text_color(p.muted).child(duration_label))
+            })
             .into_any_element()
     });
 
@@ -1322,7 +1327,9 @@ pub fn render_message_row(
     let it_reply = msg.item.clone();
     let it_edit = msg.item.clone();
     let it_fwd = msg.item.clone();
+    let downloads = msg.downloads();
     let has_more_menu = !msg.body.is_empty()
+        || !downloads.is_empty()
         || msg.can_pin
         || msg.can_delete
         || msg.can_edit
@@ -1507,6 +1514,28 @@ pub fn render_message_row(
                 DropdownMenuItem::new("Copy Text")
                     .icon(Lucide::Copy)
                     .on_click(move |_, cx| copy_with_toast("message text", txt.clone(), cx)),
+            );
+        }
+        for (aix, label) in downloads {
+            let st_save = store.clone();
+            let save_item = msg.item.clone();
+            let save_name = msg.attachments[aix].name.clone();
+            more_menu = more_menu.item(
+                DropdownMenuItem::new(label)
+                    .icon(Lucide::Download)
+                    .on_click(move |_, cx| {
+                        let item_cb = save_item.clone();
+                        save_file_async("Save Attachment", save_name.clone(), &st_save, cx, move |path, s, cx| {
+                            s.dispatch(
+                                Action::SaveAttachment {
+                                    item: item_cb,
+                                    index: aix,
+                                    path,
+                                },
+                                cx,
+                            );
+                        });
+                    }),
             );
         }
         if msg.can_pin {

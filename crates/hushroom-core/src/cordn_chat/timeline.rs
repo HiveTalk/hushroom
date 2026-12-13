@@ -556,7 +556,8 @@ impl Cordn {
             let mut voice_message = None;
             let mut attachments = Vec::with_capacity(imetas.len());
             for im in imetas {
-                if voice_message.is_none() && im.is_voice_note() {
+                let is_voice = voice_message.is_none() && im.is_voice_note();
+                if is_voice {
                     let duration_ms = im.duration_ms.unwrap_or(0);
                     let waveform_bytes: Vec<u8> = if let Some(ref wf) = im.waveform {
                         wf.iter()
@@ -630,7 +631,12 @@ impl Cordn {
                         .or_else(|| preview.as_ref().map(|p| (p.width, p.height))),
                     preview,
                     preview_failed: matches!(looked, Some(None)),
-                    placement: Placement::Message,
+                    // The voice note plays from its waveform, not as a file.
+                    placement: if is_voice {
+                        Placement::Voice
+                    } else {
+                        Placement::Message
+                    },
                     spoiler: false,
                     video: im.is_video(),
                     gif: None,
@@ -943,6 +949,18 @@ impl Cordn {
         all.retain(|m| m.pinned);
         all.reverse();
         all
+    }
+
+    /// Which of a message's files is its voice note: the first that is, as
+    /// the timeline shows it.
+    pub(super) fn voice_attachment_index(&self, room: &str, item: &str) -> Option<usize> {
+        let gid = parse_room(room)?;
+        let eid = parse_item(item)?;
+        let msg = self.runtime.store_message(gid, eid).ok()??;
+        msg.tags
+            .iter()
+            .filter_map(|t| Imeta::parse(t))
+            .position(|im| im.is_voice_note())
     }
 
     pub(super) fn attachment_ref(

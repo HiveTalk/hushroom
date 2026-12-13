@@ -22,7 +22,8 @@ pub struct InstanceProfile {
     pub name: &'static str,
     /// The coordinators a new account starts with. The first is its default.
     pub coordinators: &'static [DefaultCoordinator],
-    /// The instance's web app, which share links open in.
+    /// The web site share links open in, ending in `/`. Links are written in
+    /// the reference web client's path form under it (`<site>chat/cordn1...`).
     pub web_origin: &'static str,
     /// The group a new account is invited to.
     pub welcome_group_link: &'static str,
@@ -58,10 +59,22 @@ impl InstanceProfile {
     }
 }
 
+/// The site the links Hushroom makes are written on, until Hushroom has a
+/// web client of its own: cordn.net, the reference web client.
+///
+/// Moving to a site of Hushroom's own takes three changes: this constant,
+/// `welcome_group_link` below (a test holds it to this prefix), and an
+/// invite link style that writes this site. A copied web link is
+/// re-presented in the person's chosen style (`links::restyle_group_link`),
+/// whose web style writes `links::CORDN_WEB_SITE`, so this constant alone
+/// changes only the link shown under the raw style. Links already shared
+/// keep working, since every known site is read.
+pub const HUSHROOM_WEB_ORIGIN: &str = "https://cordn.net/";
+
 /// Hushroom's Cordn instance: what a new Hushroom account starts with. The values
 /// began as the Staircase app's defaults (`AppEnvironment.kt` and
-/// `StaircaseDefaults` upstream), and its share links still open in
-/// Staircase's web app, so the two clients meet on the same coordinators.
+/// `StaircaseDefaults` upstream), so the two clients meet on the same
+/// coordinators. Its links are written on [`HUSHROOM_WEB_ORIGIN`].
 pub const HUSHROOM: InstanceProfile = InstanceProfile {
     name: "Hushroom",
     coordinators: &[
@@ -81,8 +94,9 @@ pub const HUSHROOM: InstanceProfile = InstanceProfile {
             relays: &["wss://newlay.relay.tools"],
         },
     ],
-    web_origin: "https://staircase.chat/app/",
-    welcome_group_link: "https://staircase.chat/app/#cordn1qgwhwumn8ghj7cm0wfjxutnxv4jkguewwfjkccte9e6x7mmvwvqjqs8q8exe2f7vx7yu36czgajdktxveysseldw3xqhx4tp7y7wk9hpqqjrjvtxxcmk2ce395ckvepe956rgdps943rvcnr94nrgdnp8qer2vesvy6k2jv4wzt?m=eyJuYW1lIjoiV2VsY29tZSBDb3JkbiBTdGFpcmNhc2UifQ",
+    web_origin: HUSHROOM_WEB_ORIGIN,
+    // The group's own name, carried in `m=`, is the one its admins gave it.
+    welcome_group_link: "https://cordn.net/chat/cordn1qgwhwumn8ghj7cm0wfjxutnxv4jkguewwfjkccte9e6x7mmvwvqjqs8q8exe2f7vx7yu36czgajdktxveysseldw3xqhx4tp7y7wk9hpqqjrjvtxxcmk2ce395ckvepe956rgdps943rvcnr94nrgdnp8qer2vesvy6k2jv4wzt?m=eyJuYW1lIjoiV2VsY29tZSBDb3JkbiBTdGFpcmNhc2UifQ",
     coordinator_fallback_relays: &["wss://relay.damus.io", "wss://nos.lol"],
     profile_relays: &[
         "wss://relay.primal.net",

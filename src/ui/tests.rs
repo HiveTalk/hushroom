@@ -25,7 +25,7 @@ use super::{
     layout_prefs::{AnthosBaseChoice, InputMode, Layout, MessageDensity, RadiusChoice},
     store::{
         InboxTab, RightInspectorTab, SettingsSection, SwitcherFilter, HushroomStore, device_rows,
-        lookup_room_invite_link, resolve_preferred_inbox_tab,
+        lookup_room_invite_link, resolve_preferred_inbox_tab, shown_room_invite_link,
     },
     cordn_theme,
     theme::{self, ClientStyle, CustomTheme, HushroomPalette},
@@ -44,6 +44,7 @@ pub(crate) fn test_room(id: &str, name: &str, direct: bool, members: u64) -> Cha
         unread: 0,
         mentions: 0,
         muted: false,
+        muted_until: None,
         last_read: None,
         locked: false,
         join_locked: false,
@@ -411,7 +412,7 @@ fn cordn_invite_links_round_trip_and_lookup_resolves_prefixed_keys() {
     );
 
     let web_url = links::group_share(&gref, Some("Builders"), None).expect("web invite link");
-    assert!(web_url.starts_with("https://staircase.chat/app/#cordn1"));
+    assert!(web_url.starts_with("https://cordn.net/chat/cordn1"), "{web_url}");
 
     let code = links::group_code(&gref, Some("Builders"), None).expect("cordn1 invite code");
     assert!(code.starts_with("cordn1"));
@@ -451,6 +452,27 @@ fn cordn_invite_links_round_trip_and_lookup_resolves_prefixed_keys() {
     let mut bare_snap = CordnSnapshot::default();
     bare_snap.group_links.insert(gid.to_owned(), code.clone());
     assert_eq!(lookup_room_invite_link(&bare_snap, &room_key), Some(code.as_str()));
+
+    // the invite field and QR show the link as the copy button copies it
+    use hushroom_core::chat::{InviteLinkStyle, restyle_group_link};
+    let mut layout = crate::ui::layout_prefs::Layout::default();
+    for style in InviteLinkStyle::ALL {
+        layout.invite_link_style = style;
+        layout.invite_link_custom = "chat.example.org".into();
+        let shown = shown_room_invite_link(&snap, &room_key, &layout).unwrap();
+        assert!(!shown.contains("staircase"), "{style:?}: {shown}");
+        let want = match style {
+            InviteLinkStyle::Raw => web_url.clone(),
+            _ => restyle_group_link(&web_url, style, Some("chat.example.org")),
+        };
+        assert_eq!(shown, want, "{style:?}");
+    }
+    // a bare code is shown as it is, whatever the style
+    layout.invite_link_style = InviteLinkStyle::CordnWeb;
+    assert_eq!(
+        shown_room_invite_link(&bare_snap, &room_key, &layout),
+        Some(code.clone())
+    );
 }
 
 #[test]

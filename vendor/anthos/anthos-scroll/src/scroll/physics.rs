@@ -39,9 +39,16 @@ impl SmoothScrollState {
 
         // When the viewport itself resizes (squishing or expanding the window / split pane) while
         // the user was already pinned at the bottom, lock immediately to the new `max_y` so content
-        // never creeps behind bottom chrome or strands mid-stream.
+        // never creeps behind bottom chrome or strands mid-stream. Only a sticky (chat / log)
+        // viewport follows its bottom: before the first layout `prev_max` reads 0, which counts as
+        // "at the bottom", and a dialog or form opening would otherwise land on its last row.
         let was_at_bottom = prev_max <= 1.0 || (prev_max - self.current_y) <= 24.0;
-        if viewport_changed && was_at_bottom && !self.user_scrolled_up && !self.is_dragging_thumb {
+        if self.stick_to_bottom
+            && viewport_changed
+            && was_at_bottom
+            && !self.user_scrolled_up
+            && !self.is_dragging_thumb
+        {
             self.current_y = max_y;
             self.target_y = max_y;
             self.start_y = max_y;

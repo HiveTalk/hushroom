@@ -170,6 +170,14 @@ pub struct KeyPackageInfo {
     pub created_at: i64,
 }
 
+/// What removing a coordinator takes from this device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CoordinatorPurge {
+    pub groups: usize,
+    pub key_packages: usize,
+    pub invitations: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WelcomeRecord {
     pub coordinator: String,
@@ -752,6 +760,74 @@ impl CordnStore {
             )?;
         }
         Ok(())
+    }
+
+    /// What removing a coordinator takes from this device: its groups,
+    /// the key packages kept for it and the invitations that came through
+    /// it.
+    pub fn coordinator_purge_impact(&self, pubkey: &str) -> Result<CoordinatorPurge, StoreError> {
+        let pk = pubkey.to_ascii_lowercase();
+        let count = |sql: &str| -> Result<usize, StoreError> {
+            let n: i64 = self.conn.query_row(sql, params![pk], |r| r.get(0))?;
+            Ok(usize::try_from(n).unwrap_or(0))
+        };
+        Ok(CoordinatorPurge {
+            groups: count("SELECT COUNT(*) FROM groups WHERE coordinator_pubkey = ?1")?,
+            key_packages: count("SELECT COUNT(*) FROM key_packages WHERE coordinator_pubkey = ?1")?,
+            invitations: count("SELECT COUNT(*) FROM welcomes WHERE coordinator_pubkey = ?1")?,
+        })
+    }
+
+    /// Removes a coordinator and everything this device keeps for it, in
+    /// one transaction: its groups with their MLS state, messages, unsent
+    /// echoes and commits, the key packages kept for it, the invitations,
+    /// join requests and acknowledgements that came through it. Nothing is
+    /// sent: taking the key packages back from the coordinator is the
+    /// runtime's. When it was the default, the oldest coordinator left
+    /// becomes the default.
+    pub fn purge_coordinator(&self, pubkey: &str) -> Result<CoordinatorPurge, StoreError> {
+        let pk = pubkey.to_ascii_lowercase();
+        let impact = self.coordinator_purge_impact(&pk)?;
+        let writes = self.conn.unchecked_transaction()?;
+        for table in ["messages", "outbound_echoes", "pending_commits"] {
+            writes.execute(
+                &format!(
+                    "DELETE FROM {table} WHERE gid IN
+                     (SELECT gid FROM groups WHERE coordinator_pubkey = ?1)"
+                ),
+                params![pk],
+            )?;
+        }
+        for table in [
+            "acks",
+            "join_requests",
+            "welcomes",
+            "key_packages",
+            "groups",
+        ] {
+            writes.execute(
+                &format!("DELETE FROM {table} WHERE coordinator_pubkey = ?1"),
+                params![pk],
+            )?;
+        }
+        let was_default: bool = writes
+            .query_row(
+                "SELECT is_default FROM coordinators WHERE pubkey = ?1",
+                params![pk],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .is_some_and(|d| d != 0);
+        writes.execute("DELETE FROM coordinators WHERE pubkey = ?1", params![pk])?;
+        if was_default {
+            writes.execute(
+                "UPDATE coordinators SET is_default = 1 WHERE pubkey =
+                 (SELECT pubkey FROM coordinators ORDER BY created_at ASC, pubkey LIMIT 1)",
+                [],
+            )?;
+        }
+        writes.commit()?;
+        Ok(impact)
     }
 
     pub fn remove_coordinator(&self, pubkey: &str) -> Result<(), StoreError> {
@@ -2794,6 +2870,116 @@ pub fn normalize_http_urls(urls: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn purging_a_coordinator_takes_everything_it_held_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let coord = |pk: &str, is_default: bool, created_at: i64| CoordinatorRecord {
+            pubkey: pk.into(),
+            label: pk.into(),
+            relays: vec![],
+            is_default,
+            created_at,
+            relays_pinned: false,
+            last_ok_at: None,
+            last_error: None,
+        };
+        store.upsert_coordinator(&coord("aa", true, 1)).unwrap();
+        store.upsert_coordinator(&coord("bb", false, 2)).unwrap();
+        store.upsert_coordinator(&coord("cc", false, 3)).unwrap();
+        let fill = |pk: &str, gid: &str| {
+            let c = &store.conn;
+            c.execute(
+                "INSERT INTO groups (gid, coordinator_pubkey, epoch, last_cursor, fetch_cursor,
+                 join_epoch, status, state_enc, created_at)
+                 VALUES (?1, ?2, 0, 0, 0, 0, 'active', x'00', 0)",
+                params![gid, pk],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO messages (gid, cursor, event_id, sender, kind, created_at, at_ms,
+                 direction, content_enc, tags_enc) VALUES (?1, 1, 'e', 's', 9, 0, 0, 'in', x'00', x'00')",
+                params![gid],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO outbound_echoes (sealed_b64, gid, event_id, kind, created_at,
+                 content_enc, tags_enc) VALUES (?1, ?2, 'e', 9, 0, x'00', x'00')",
+                params![format!("echo-{gid}"), gid],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO pending_commits (gid, sealed_b64, pre_epoch, pre_state_enc,
+                 post_state_enc, status, followup_enc, created_at)
+                 VALUES (?1, 'c', 0, x'00', x'00', 'pending', x'00', 0)",
+                params![gid],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO key_packages (kp_ref, coordinator_pubkey, kp_bytes, priv_enc,
+                 is_last_resort, created_at) VALUES (?1, ?2, x'00', x'00', 1, 0)",
+                params![format!("kp-{gid}"), pk],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO welcomes (coordinator_pubkey, kp_ref, at_ms, welcome_b64, status)
+                 VALUES (?1, ?2, 0, 'w', 'pending')",
+                params![pk, gid],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO join_requests (coordinator_pubkey, gid, requester_pk, at_ms, status)
+                 VALUES (?1, ?2, 'r', 0, 'pending')",
+                params![pk, gid],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO acks (coordinator_pubkey, kind, gid, ref_id, at_ms)
+                 VALUES (?1, 'k', ?2, 'r', 0)",
+                params![pk, gid],
+            )
+            .unwrap();
+        };
+        fill("aa", "g1");
+        fill("aa", "g2");
+        fill("bb", "g3");
+
+        let expected = CoordinatorPurge {
+            groups: 2,
+            key_packages: 2,
+            invitations: 2,
+        };
+        assert_eq!(store.coordinator_purge_impact("AA").unwrap(), expected);
+        assert_eq!(store.purge_coordinator("AA").unwrap(), expected);
+
+        let rows = |sql: &str| -> i64 { store.conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+        for (table, left) in [
+            ("groups", 1),
+            ("messages", 1),
+            ("outbound_echoes", 1),
+            ("pending_commits", 1),
+            ("key_packages", 1),
+            ("welcomes", 1),
+            ("join_requests", 1),
+            ("acks", 1),
+        ] {
+            assert_eq!(
+                rows(&format!("SELECT COUNT(*) FROM {table}")),
+                left,
+                "{table}"
+            );
+        }
+        assert_eq!(rows("SELECT COUNT(*) FROM groups WHERE gid = 'g3'"), 1);
+        // The oldest coordinator left takes over as the default.
+        let left: Vec<(String, bool)> = store
+            .coordinators()
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.pubkey, c.is_default))
+            .collect();
+        assert_eq!(left, vec![("bb".into(), true), ("cc".into(), false)]);
+    }
 
     #[test]
     fn a_profile_keeps_its_banner_about_and_nip05() {

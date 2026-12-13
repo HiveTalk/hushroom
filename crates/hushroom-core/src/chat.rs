@@ -47,6 +47,10 @@ pub struct ChatRoom {
     pub mentions: u64,
     /// Muted in the network's notification settings: a Discord DM.
     pub muted: bool,
+    /// When a mute for a while ends, in Unix seconds; none when not muted,
+    /// or muted until turned back on. A Cordn chat's, as the sidebar's
+    /// hover hint says it.
+    pub muted_until: Option<u64>,
     /// The timeline item of the last message this account read here, which
     /// may not be loaded: a Discord `d:` item, ordered by its snowflake, or
     /// a Matrix `e:` event from its read receipt.
@@ -1428,6 +1432,9 @@ pub enum Placement {
     /// In the Discord component row with this slot: [`CardRow::Media`], or
     /// beside a section's text, [`Beside::Thumbnail`].
     Component(usize),
+    /// The recording of the message's [`VoiceMessage`], which plays from its
+    /// waveform rather than showing as a file.
+    Voice,
 }
 
 /// A Discord link preview or bot card. Empty texts are left out.
@@ -1729,6 +1736,35 @@ impl ChatMessage {
     /// client does, and a reply to this account's message while it's `new`.
     pub fn highlighted(&self, new: bool) -> bool {
         self.mentions_me || (self.replies_to_me && new)
+    }
+
+    /// The files its More menu offers to save, as [`Command::SaveAttachment`]'s
+    /// index into `attachments` and the item's label: every picture, video,
+    /// voice note and file, including those shown in an embed's card, unless
+    /// it was deleted. One file is "Download"; several are each named, and a
+    /// name given twice is numbered so the items differ.
+    pub fn downloads(&self) -> Vec<(usize, String)> {
+        if self.deleted {
+            return Vec::new();
+        }
+        if let [_] = self.attachments.as_slice() {
+            return vec![(0, "Download".to_owned())];
+        }
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        self.attachments
+            .iter()
+            .enumerate()
+            .map(|(index, attachment)| {
+                let count = seen.entry(attachment.name.as_str()).or_default();
+                *count += 1;
+                let label = if *count == 1 {
+                    format!("Download {}", attachment.name)
+                } else {
+                    format!("Download {} ({count})", attachment.name)
+                };
+                (index, label)
+            })
+            .collect()
     }
 }
 
@@ -3334,5 +3370,96 @@ mod tests {
         );
         assert_eq!(plain_snippet("plain"), "plain");
         assert_eq!(plain_snippet(""), "");
+    }
+
+    fn attachment(name: &str, placement: Placement) -> Attachment {
+        Attachment {
+            name: name.to_owned(),
+            size: None,
+            image: false,
+            dimensions: None,
+            preview: None,
+            preview_failed: false,
+            placement,
+            spoiler: false,
+            video: false,
+            gif: None,
+            url: None,
+            description: None,
+        }
+    }
+
+    #[test]
+    fn a_message_without_files_offers_no_download() {
+        let message = ChatMessage {
+            body: "hello".to_owned(),
+            ..ChatMessage::default()
+        };
+        assert!(message.downloads().is_empty());
+    }
+
+    #[test]
+    fn a_single_file_is_simply_download() {
+        let mut picture = attachment("hushroom-wire-mockup.webp", Placement::Message);
+        picture.image = true;
+        let message = ChatMessage {
+            attachments: vec![picture],
+            ..ChatMessage::default()
+        };
+        assert_eq!(message.downloads(), [(0, "Download".to_owned())]);
+    }
+
+    #[test]
+    fn a_deleted_message_offers_no_download() {
+        let message = ChatMessage {
+            deleted: true,
+            attachments: vec![attachment("notes.pdf", Placement::Message)],
+            ..ChatMessage::default()
+        };
+        assert!(message.downloads().is_empty());
+    }
+
+    #[test]
+    fn several_files_are_each_named_by_their_index_in_the_message() {
+        let mut video = attachment("clip.mp4", Placement::Message);
+        video.video = true;
+        let message = ChatMessage {
+            attachments: vec![
+                attachment("voice.m4a", Placement::Message),
+                video,
+                // A picture of an event it refers to, drawn in that card:
+                // still saved by its place among all the attachments.
+                attachment("linked.png", Placement::Embed(0)),
+            ],
+            ..ChatMessage::default()
+        };
+        assert_eq!(
+            message.downloads(),
+            [
+                (0, "Download voice.m4a".to_owned()),
+                (1, "Download clip.mp4".to_owned()),
+                (2, "Download linked.png".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn files_of_one_name_are_numbered_apart() {
+        let message = ChatMessage {
+            attachments: vec![
+                attachment("image.png", Placement::Message),
+                attachment("image.png", Placement::Message),
+                attachment("other.png", Placement::Message),
+            ],
+            ..ChatMessage::default()
+        };
+        assert_eq!(
+            message.downloads(),
+            [
+                (0, "Download image.png".to_owned()),
+                (1, "Download image.png (2)".to_owned()),
+                (2, "Download other.png".to_owned()),
+            ]
+        );
     }
 }

@@ -379,16 +379,9 @@ fn render_sidebar_and_dock(
             let coord_pk = sid.strip_prefix("staircase:coord:").map(str::to_owned);
 
             let store_new_grp = store.clone();
-            let store_sec = store.clone();
-            let store_share_link = store.clone();
-            let store_inv_hdr = store.clone();
             let store_cfg = store.clone();
-            let store_reconcile = store.clone();
             let store_rediscover = store.clone();
-            let coord_pk_rec = coord_pk.clone();
             let coord_pk_red = coord_pk.clone();
-            let selected_for_share = selected_room.clone();
-            let selected_for_inv = selected_room.clone();
 
             let menu_open = *coord_hdr_menu_open.read(cx);
             let menu_toggle_btn = coord_hdr_menu_open.clone();
@@ -428,54 +421,11 @@ fn render_sidebar_and_dock(
                     .into_any_element()
             };
 
-            let mut menu_rows: Vec<gpui::AnyElement> = vec![make_menu_item(
-                "coord-hdr-sec",
-                "Security & Invite QR".into(),
-                Lucide::Shield,
-                true,
-                std::rc::Rc::new(move |cx| {
-                    store_sec.update(cx, |st, cx| {
-                        st.open_security_modal(cx);
-                    });
-                }),
-            )];
-
-            if let Some(sel_rid) = selected_for_inv {
-                menu_rows.push(make_menu_item(
-                    "coord-hdr-invite",
-                    "Invite Members".into(),
-                    Lucide::UserPlus,
-                    false,
-                    std::rc::Rc::new(move |cx| {
-                        open_room_invite_popover(&store_inv_hdr, &sel_rid, cx);
-                    }),
-                ));
-            }
-            if let Some(sel_rid) = selected_for_share {
-                menu_rows.push(make_menu_item(
-                    "coord-hdr-share",
-                    invite_copy_label(store.read(cx).layout.invite_link_style, &store.read(cx).layout.invite_link_custom).into(),
-                    Lucide::Link,
-                    false,
-                    std::rc::Rc::new(move |cx| {
-                        store_share_link.update(cx, |st, cx| {
-                            st.copy_cordn_invite(sel_rid.clone(), true, cx);
-                        });
-                    }),
-                ));
-            }
-
+            // What a coordinator holds: its channels, and the upkeep of the
+            // coordinator itself. Inviting is per channel and categories are
+            // the account's, so neither is offered here.
             let store_new_voice_grp = store.clone();
-            let store_new_cat_menu = store.clone();
-            let sid_new_cat_menu = sid.clone();
-            menu_rows.push(
-                div()
-                    .my_1()
-                    .h(px(1.0))
-                    .w_full()
-                    .bg(theme_pop.border)
-                    .into_any_element(),
-            );
+            let mut menu_rows: Vec<gpui::AnyElement> = Vec::new();
             menu_rows.push(make_menu_item(
                 "coord-hdr-new-text",
                 "Create Text Channel".into(),
@@ -502,43 +452,16 @@ fn render_sidebar_and_dock(
                     });
                 }),
             ));
-            menu_rows.push(make_menu_item(
-                "coord-hdr-new-cat",
-                "Create Category".into(),
-                Lucide::FolderPlus,
-                false,
-                std::rc::Rc::new(move |cx| {
-                    store_new_cat_menu.update(cx, |st, cx| {
-                        st.dispatch(
-                            Action::NewChannel {
-                                place: sid_new_cat_menu.clone(),
-                                kind: chat::ChannelKind::Category,
-                            },
-                            cx,
-                        );
-                    });
-                }),
-            ));
-
             if let Some(pk) = coord_pk {
-                let pk_reconcile = coord_pk_rec.unwrap_or_else(|| pk.clone());
                 let pk_rediscover = coord_pk_red.unwrap_or_else(|| pk.clone());
-                menu_rows.push(make_menu_item(
-                    "coord-hdr-reconcile",
-                    "Reconcile Groups".into(),
-                    Lucide::RefreshCw,
-                    false,
-                    std::rc::Rc::new(move |cx| {
-                        store_reconcile.update(cx, |st, cx| {
-                            st.cordn_cmd(
-                                CordnCommand::ReconcileCoordinator {
-                                    pubkey: pk_reconcile.clone(),
-                                },
-                                cx,
-                            );
-                        });
-                    }),
-                ));
+                menu_rows.push(
+                    div()
+                        .my_1()
+                        .h(px(1.0))
+                        .w_full()
+                        .bg(theme_pop.border)
+                        .into_any_element(),
+                );
                 menu_rows.push(make_menu_item(
                     "coord-hdr-rediscover",
                     "Rediscover Relays".into(),
@@ -2128,6 +2051,7 @@ fn render_dm_row(
     let unread = if room.unread_badge() { room.unread } else { 0 };
     let mentions = if room.mention_badge() { room.mentions } else { 0 };
     let muted = room.muted;
+    let mute_tip = mute_hint(room.muted, room.muted_until, &chrono::Local::now());
     let presence = room.presence;
     let avatar_img = room
         .avatar
@@ -2150,7 +2074,8 @@ fn render_dm_row(
     let rid_mute = rid.clone();
     let rid_inv = rid.clone();
     let rid_link = rid.clone();
-    let rid_copy = rid.clone();
+    // the id as Cordn knows it, without the app's own `staircase:` key prefix
+    let rid_copy = hushroom_core::application::network_id(&rid).to_owned();
     let rid_leave = rid.clone();
     let p_hover = p.hover;
     let group_id = SharedString::from(format!("dm-row-grp-{ix}"));
@@ -2301,6 +2226,7 @@ fn render_dm_row(
                 .child(Icon::new(Lucide::X).size(px(12.0)).color(p.muted)),
         );
 
+    let row = attach_tooltip(row, SharedString::from(format!("dm-mute-tip-{ix}")), mute_tip);
     let mut ctx = ContextMenu::new(SharedString::from(format!("dm-ctx-{ix}")))
         .full_width(true)
         .trigger(row)
@@ -2419,6 +2345,7 @@ fn render_channel_row(
     let unread = if room.unread_badge() { room.unread } else { 0 };
     let mentions = if room.mention_badge() { room.mentions } else { 0 };
     let muted = room.muted;
+    let mute_tip = mute_hint(room.muted, room.muted_until, &chrono::Local::now());
     let is_voice = room.voice;
     let in_this_voice = voice_state.room.as_deref() == Some(rid.as_str());
     let call_timer = store.read(cx).room_call_elapsed_text(&rid);
@@ -2713,6 +2640,7 @@ fn render_channel_row(
     let rid_open_chat_ctx = rid.clone();
     let rid_edit_ctx = rid.clone();
 
+    let row = attach_tooltip(row, SharedString::from(format!("ch-mute-tip-{ix}")), mute_tip);
     let mut ctx = ContextMenu::new(SharedString::from(format!("ch-ctx-{ix}")))
         .full_width(true)
         .trigger(row)
@@ -3111,4 +3039,64 @@ fn open_room_invite_popover(store: &Entity<HushroomStore>, rid: &str, cx: &mut A
     store.update(cx, |st, cx| {
         st.open_invite_for_room(rid, cx);
     });
+}
+
+/// The hover hint on a muted sidebar row: when its mute ends, as a time today
+/// ("Muted until 4:32 PM") or with its day when that is later ("Muted until
+/// Dec 13, 4:32 PM"). Empty when the room isn't muted, so the row gets none.
+fn mute_hint<Tz: chrono::TimeZone>(
+    muted: bool,
+    until: Option<u64>,
+    now: &chrono::DateTime<Tz>,
+) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if !muted {
+        return String::new();
+    }
+    let Some(end) = until
+        .and_then(|secs| i64::try_from(secs).ok())
+        .and_then(|secs| chrono::DateTime::from_timestamp(secs, 0))
+        .map(|utc| utc.with_timezone(&now.timezone()))
+    else {
+        return "Muted until you unmute it".to_string();
+    };
+    let time = end.format("%-I:%M %p");
+    if end.date_naive() == now.date_naive() {
+        format!("Muted until {time}")
+    } else if end.format("%Y").to_string() == now.format("%Y").to_string() {
+        format!("Muted until {}, {time}", end.format("%b %-d"))
+    } else {
+        format!("Muted until {}, {time}", end.format("%b %-d, %Y"))
+    }
+}
+
+#[cfg(test)]
+mod mute_hint_tests {
+    use super::mute_hint;
+    use chrono::{FixedOffset, TimeZone};
+
+    #[test]
+    fn says_when_a_mute_ends() {
+        let zone = FixedOffset::west_opt(5 * 3600).unwrap();
+        let now = zone.with_ymd_and_hms(2026, 12, 12, 16, 17, 0).unwrap();
+        let at = |y, mo, d, h, mi| {
+            zone.with_ymd_and_hms(y, mo, d, h, mi, 0).unwrap().timestamp() as u64
+        };
+        assert_eq!(mute_hint(false, Some(at(2026, 12, 12, 16, 32)), &now), "");
+        assert_eq!(
+            mute_hint(true, Some(at(2026, 12, 12, 16, 32)), &now),
+            "Muted until 4:32 PM"
+        );
+        assert_eq!(
+            mute_hint(true, Some(at(2026, 12, 13, 9, 5)), &now),
+            "Muted until Dec 13, 9:05 AM"
+        );
+        assert_eq!(
+            mute_hint(true, Some(at(2027, 1, 2, 0, 0)), &now),
+            "Muted until Jan 2, 2027, 12:00 AM"
+        );
+        assert_eq!(mute_hint(true, None, &now), "Muted until you unmute it");
+    }
 }

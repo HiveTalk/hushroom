@@ -169,6 +169,7 @@ impl Cordn {
         }
         self.publish_lists(events);
         self.publish_snapshot(events);
+        self.watch_mute_ends();
         if self.runtime.md_config().map(|c| c.enabled).unwrap_or(false) {
             let rt = self.runtime.clone();
             let done_tx = self.done_tx.clone();
@@ -176,6 +177,32 @@ impl Cordn {
                 if rt.sync_folders().await.unwrap_or(false) {
                     let _ = done_tx.send(Done::RefreshSnapshot);
                 }
+            });
+        }
+    }
+}
+
+impl Cordn {
+    /// Waits for the timed mute that ends soonest, then publishes the rooms
+    /// again, so a room stops showing muted, and holding back its
+    /// notifications, when its mute runs out rather than at the next message.
+    pub(super) fn watch_mute_ends(&mut self) {
+        let now = (crate::clock::now_ms() / 1000) as i64;
+        let next = self
+            .runtime
+            .store_folders()
+            .ok()
+            .and_then(|folders| folders.next_mute_end(now));
+        if next == self.mute_ends_at {
+            return;
+        }
+        self.mute_ends_at = next;
+        if let Some(at) = next {
+            let done_tx = self.done_tx.clone();
+            let wait = std::time::Duration::from_secs(u64::try_from(at - now).unwrap_or(0) + 1);
+            self.tasks.spawn(async move {
+                tokio::time::sleep(wait).await;
+                let _ = done_tx.send(Done::MuteEnded);
             });
         }
     }

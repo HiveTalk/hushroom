@@ -145,13 +145,7 @@ impl AccountRuntime {
                             store.upsert_join_request(&rec)?;
                             new_joins += 1;
                             if folders.auto_admit_of(&rec.gid) {
-                                let greeting = folders.folder_of(&rec.gid).and_then(|fid| {
-                                    folders
-                                        .greet_of(fid)
-                                        .then(|| folders.greet_text_of(fid).trim())
-                                        .filter(|s| !s.is_empty())
-                                        .map(ToString::to_string)
-                                });
+                                let greeting = greeting_of(&folders, &rec.gid);
                                 to_auto_admit.push((rec, greeting));
                             }
                         }
@@ -309,6 +303,37 @@ impl AccountRuntime {
         Ok(())
     }
 
+    /// Admits every join request to `gid` that waits, with its folder's
+    /// greeting, as one arriving after auto-admit was turned on would be.
+    /// Answers how many were admitted, and the first failure, if any.
+    pub async fn admit_pending_join_requests(
+        &self,
+        gid: &str,
+    ) -> Result<(usize, Option<String>), RuntimeError> {
+        let waiting: Vec<JoinRequestRecord> = self
+            .store_pending_join_requests()?
+            .into_iter()
+            .filter(|r| r.gid == gid)
+            .collect();
+        let greeting = greeting_of(&self.store_folders().unwrap_or_default(), gid);
+        let mut admitted = 0;
+        let mut failure = None;
+        for rec in waiting {
+            match self.approve_join_request(&rec).await {
+                Ok(()) => {
+                    admitted += 1;
+                    if let Some(text) = &greeting {
+                        let _ = self.send_envelope(&rec.gid, 1, text, Vec::new()).await;
+                    }
+                }
+                Err(e) => {
+                    failure.get_or_insert_with(|| e.to_string());
+                }
+            }
+        }
+        Ok((admitted, failure))
+    }
+
     pub async fn approve_join_request(&self, req: &JoinRequestRecord) -> Result<(), RuntimeError> {
         let target = req
             .kp_ref
@@ -436,4 +461,14 @@ impl AccountRuntime {
     }
 
     // ---- Chat Sends & Media
+}
+
+/// The greeting the folder of `gid` sends those it admits, if it has one.
+fn greeting_of(folders: &FolderDoc, gid: &str) -> Option<String> {
+    let fid = folders.folder_of(gid)?;
+    folders
+        .greet_of(fid)
+        .then(|| folders.greet_text_of(fid).trim())
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
 }

@@ -8,7 +8,7 @@ use kit::primitives::{ControlSize, Sizable};
 use kit::scroll::SmoothScrollViewport;
 use kit::text::Input;
 use kit::ui::{
-    AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, DescriptionList, Dialog,
+    AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog,
     Kbd, Lightbox, LightboxSlide, ModalShell, Pressable, QrCode, SearchInput, Switch, toast_error,
     toast_info,
 };
@@ -17,13 +17,13 @@ use gpui::{
     prelude::*, px,
 };
 use hushroom_core::{
-    application::{Action, ChannelAsk, Place, PollEdit},
+    application::{Action, ChannelAsk, POLL_DURATION_LABELS, Place, PollEdit},
     chat::{ChannelSettings, CordnCommand},
 };
 
 use crate::ui::{
     image_view,
-    store::{JoinTab, SwitcherFilter, HushroomStore, lookup_room_invite_link},
+    store::{JoinTab, SwitcherFilter, HushroomStore, shown_room_invite_link},
     theme::HushroomPalette,
     views::{
         call_stage,
@@ -359,7 +359,7 @@ pub fn render_dialogs(
                 .state
                 .cordn
                 .as_ref()
-                .and_then(|sc| lookup_room_invite_link(sc, &r.id).map(str::to_owned))
+                .and_then(|sc| shown_room_invite_link(sc, &r.id, &s.layout))
         });
         let peer_pk = one_to_one
             .as_ref()
@@ -368,7 +368,8 @@ pub fn render_dialogs(
         let qr_payload = if rdirect && !peer_pk.is_empty() {
             peer_pk
         } else {
-            room_invite_link.unwrap_or_else(|| rid.clone())
+            room_invite_link
+                .unwrap_or_else(|| hushroom_core::application::network_id(&rid).to_owned())
         };
 
         let st_close_sec = store.clone();
@@ -519,7 +520,7 @@ pub fn render_dialogs(
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.text)
                                     .truncate()
-                                    .child(short_id(&rid)),
+                                    .child(short_id(hushroom_core::application::network_id(&rid))),
                             ),
                     ),
             );
@@ -1244,7 +1245,10 @@ pub fn render_dialogs(
                                 .items_center()
                                 .justify_between()
                                 .on_click(move |_, _, cx| {
-                                    dur_st.update(cx, |v, _| *v = secs);
+                                    dur_st.update(cx, |v, cx| {
+                                        *v = secs;
+                                        cx.notify();
+                                    });
                                 })
                                 .child(
                                     div()
@@ -1267,6 +1271,8 @@ pub fn render_dialogs(
         let q_in = s.poll_question_input.clone();
         let opt_inputs = s.poll_option_inputs.clone();
         let multiselect = draft.multiselect;
+        let duration = draft.duration;
+        let st_dur = store.clone();
         let st_q = store.clone();
         let st_m = store.clone();
         let st_post = store.clone();
@@ -1330,6 +1336,40 @@ pub fn render_dialogs(
                                     });
                                 })
                         }))
+                        // How long it takes votes, as cordn-web offers: its
+                        // `endsAt`, or none when it never ends.
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.secondary)
+                                        .child("Ends after"),
+                                )
+                                .child(segmented_tabs(
+                                    "poll-duration",
+                                    POLL_DURATION_LABELS
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(ix, label)| SegmentedTab {
+                                            id: SharedString::from(format!("poll-dur-{ix}")),
+                                            label: SharedString::from(*label),
+                                            icon: None,
+                                            count: None,
+                                            active: ix == duration,
+                                        })
+                                        .collect(),
+                                    &p,
+                                    move |ix, _, cx| {
+                                        st_dur.update(cx, |s, cx| {
+                                            s.dispatch(Action::EditPoll(PollEdit::Duration(ix)), cx);
+                                        });
+                                    },
+                                )),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -1541,6 +1581,23 @@ pub fn render_dialogs(
             )
         });
     let confirm_set_aside = s.confirm_set_aside;
+    // The coordinator being removed, with what goes with it.
+    let removing_coordinator = s.confirm_remove_coordinator.as_ref().and_then(|pk| {
+        s.app
+            .state
+            .cordn
+            .as_ref()?
+            .coordinators
+            .iter()
+            .find(|c| c.pubkey.eq_ignore_ascii_case(pk))
+            .cloned()
+    });
+    let only_coordinator = s
+        .app
+        .state
+        .cordn
+        .as_ref()
+        .is_some_and(|snap| snap.coordinators.len() < 2);
     let switch_voice = s.app.state.switch_voice.clone();
     let prof_is_self = prof_snap
         .as_ref()
@@ -1579,7 +1636,7 @@ pub fn render_dialogs(
             .state
             .cordn
             .as_ref()
-            .and_then(|sc| lookup_room_invite_link(sc, rid).map(str::to_owned));
+            .and_then(|sc| shown_room_invite_link(sc, rid, &s.layout));
         Some((
             room.id.clone(),
             room.name.clone(),
@@ -1795,19 +1852,18 @@ pub fn render_dialogs(
                                 ),
                         )
                         .child(
-                            // Who they are, their voice and their key on the
-                            // left; the groups in common on the right, or
-                            // under the rest when the window is narrow.
+                            // One column: who they are, their nickname, their
+                            // volume and their key, then the groups in common
+                            // last, so a long list never pushes the rest down
+                            // and the card opens at its top.
                             div()
                                 .w_full()
                                 .flex()
-                                .flex_wrap()
-                                .items_start()
+                                .flex_col()
                                 .gap_5()
                                 .child(
                                     div()
-                                        .flex_1()
-                                        .min_w(px(profile_card::COLUMN_MIN_WIDTH))
+                                        .w_full()
                                         .flex()
                                         .flex_col()
                                         .gap_3()
@@ -1896,12 +1952,30 @@ pub fn render_dialogs(
                                                     .flex_col()
                                                     .gap_2()
                                                     .child(
-                                                        DescriptionList::vertical()
-                                                            .bordered(true)
-                                                            .with_control_size(ControlSize::Xs)
-                                                            .item("Nostr Identity", prof.id.clone(), 1),
-                                                    )
-                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .flex_wrap()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .when_some(
+                                                                hushroom_core::cordn::encode_npub(&prof.id),
+                                                                |row, npub| {
+                                                                    let page = format!("https://nostr.at/{npub}");
+                                                                    row.child(
+                                                                        Button::new(
+                                                                            "prof-open-nostr",
+                                                                            "View Nostr Profile",
+                                                                        )
+                                                                        .size(ButtonSize::Xs)
+                                                                        .variant(ButtonVariant::Ghost)
+                                                                        .icon(Lucide::ExternalLink)
+                                                                        .on_click(move |_, _, _| {
+                                                                            crate::ui::browser::open(&page);
+                                                                        }),
+                                                                    )
+                                                                },
+                                                            )
+                                                            .child(
                                                         Button::new(
                                                             "prof-toggle-qr",
                                                             if prof_qr_open {
@@ -1916,6 +1990,7 @@ pub fn render_dialogs(
                                                         .on_click(move |_, _, cx| {
                                                             qr_toggle.update(cx, |v, _| *v = !*v);
                                                         }),
+                                                            ),
                                                     )
                                                     .when(prof_qr_open, |qd| {
                                                         qd.child(
@@ -1930,12 +2005,7 @@ pub fn render_dialogs(
                                             )
                                         }),
                                 )
-                                .children(groups_view.map(|groups| {
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(profile_card::COLUMN_MIN_WIDTH))
-                                        .child(groups)
-                                })),
+                                .children(groups_view.map(|groups| div().w_full().child(groups))),
                         ),
                 )
                 .into_any_element(),
@@ -2114,6 +2184,69 @@ pub fn render_dialogs(
     }
     #[cfg(not(feature = "cordn"))]
     let _ = confirm_set_aside;
+
+    if let Some(coordinator) = removing_coordinator {
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        let pk = coordinator.pubkey.clone();
+        let label = if coordinator.label.trim().is_empty() {
+            short_id(&coordinator.npub)
+        } else {
+            coordinator.label.clone()
+        };
+        let plural = |n: usize, one: &str, many: &str| {
+            format!("{n} {}", if n == 1 { one } else { many })
+        };
+        let removal = coordinator.removal;
+        let description = if only_coordinator {
+            format!(
+                "{label} is the only coordinator. Hushroom needs one to create groups and be \
+                 invited, so add another before removing it."
+            )
+        } else {
+            format!(
+                "This removes {label} and deletes everything this device keeps for it: {}, \
+                 {} kept for it and {}. The key packages this device published there are \
+                 taken back, so nobody can invite you through it. The groups' messages stay \
+                 on the coordinator for the other members, who are not affected. This can't \
+                 be undone: to read those groups again, someone has to invite you.",
+                plural(removal.groups, "group", "groups"),
+                plural(removal.key_packages, "key package", "key packages"),
+                plural(removal.invitations, "invitation", "invitations"),
+            )
+        };
+        let dialog = AlertDialog::new("confirm-remove-coordinator", "Remove Coordinator?")
+            .open(true)
+            .description(description)
+            .on_cancel(move |_, _, cx| {
+                st_cancel.update(cx, |s, cx| {
+                    s.confirm_remove_coordinator = None;
+                    cx.notify();
+                });
+            });
+        let dialog = if only_coordinator {
+            dialog.confirm_label("OK").on_confirm({
+                let st = st_ok.clone();
+                move |_, _, cx| {
+                    st.update(cx, |s, cx| {
+                        s.confirm_remove_coordinator = None;
+                        cx.notify();
+                    });
+                }
+            })
+        } else {
+            dialog
+                .confirm_label("Remove Coordinator")
+                .destructive(true)
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |s, cx| {
+                        s.confirm_remove_coordinator = None;
+                        s.cordn_cmd(CordnCommand::RemoveCoordinator { pubkey: pk.clone() }, cx);
+                    });
+                })
+        };
+        nodes.push(dialog.into_any_element());
+    }
 
     #[cfg(feature = "cordn")]
     if let Some(question) = key_package_question {
@@ -2432,7 +2565,7 @@ pub fn render_dialogs(
                                         div()
                                             .text_size(px(10.5))
                                             .text_color(p.muted)
-                                            .child("Scan with Staircase or Hushroom"),
+                                            .child("Scan with a Cordn app or Hushroom"),
                                     ),
                             )
                         })
@@ -2502,7 +2635,8 @@ pub fn render_dialogs(
         let st_open = store.clone();
         let st_sec = store.clone();
         let st_leave = store.clone();
-        let rid_copy = ov_rid.clone();
+        // the id as Cordn knows it, without the app's own `staircase:` key prefix
+        let rid_copy = hushroom_core::application::network_id(&ov_rid).to_owned();
         let rid_done = ov_rid.clone();
         let rid_sec = ov_rid.clone();
         let rid_leave = ov_rid.clone();
@@ -2587,7 +2721,11 @@ pub fn render_dialogs(
                                     &p,
                                 ))
                                 .child(dialog_kv_row("Members", format!("{ov_members}"), &p))
-                                .child(dialog_kv_row("Room ID", short_id(&ov_rid), &p)),
+                                .child(dialog_kv_row(
+                                    "Room ID",
+                                    short_id(hushroom_core::application::network_id(&ov_rid)),
+                                    &p,
+                                )),
                         )
                         .when(is_cordn_group && !live_cats_ov.is_empty(), |d| {
                             d.child(render_category_picker(

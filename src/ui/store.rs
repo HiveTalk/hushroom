@@ -534,6 +534,8 @@ pub struct HushroomStore {
     pub locked_account: bool,
     /// The question before it is set aside is open.
     pub confirm_set_aside: bool,
+    /// The coordinator whose removal is being confirmed, by its pubkey.
+    pub confirm_remove_coordinator: Option<String>,
     /// How the account's key is kept, as Settings says it. Read from the data
     /// folder when Settings opens or changes section, never while drawing.
     pub key_storage_line: Option<&'static str>,
@@ -585,6 +587,12 @@ pub struct HushroomStore {
     pub synced_jump_seq: u64,
     pub synced_unread_seq: u64,
     pub synced_edit_item: Option<String>,
+    /// Whose nickname, and which, the profile window's and the DM panel's
+    /// nickname boxes were last filled with: each is filled again when the
+    /// person or their saved nickname changes, so a nickname typed for one
+    /// person never stays in the box for the next.
+    pub synced_petname: Option<(String, String)>,
+    pub synced_dm_petname: Option<(String, String)>,
     pub synced_video_key: Option<(String, String, usize)>,
     pub video_popout_open: bool,
 
@@ -650,6 +658,7 @@ pub struct HushroomStore {
     pub custom_emoji_shortcode_input: Entity<InputState>,
     pub custom_emoji_url_input: Entity<InputState>,
     pub petname_input: Entity<InputState>,
+    pub dm_petname_input: Entity<InputState>,
 
     // Background task handles
     _backend_task: Option<Task<()>>,
@@ -949,6 +958,7 @@ impl HushroomStore {
         let custom_emoji_shortcode_input = single_input("Shortcode (e.g. pepejam)", cx);
         let custom_emoji_url_input = single_input("Image or GIF URL (https://...)", cx);
         let petname_input = single_input("Private nickname...", cx);
+        let dm_petname_input = single_input("Private nickname...", cx);
 
 
         let rail_scroll = observed_scroll(false, cx);
@@ -1128,6 +1138,7 @@ impl HushroomStore {
             saved_account: Default::default(),
             locked_account: false,
             confirm_set_aside: false,
+            confirm_remove_coordinator: None,
             key_storage_line: None,
             sign_in_busy: false,
             author_display_name: None,
@@ -1164,6 +1175,8 @@ impl HushroomStore {
             synced_jump_seq: NO_JUMP_SEEN,
             synced_unread_seq: 0,
             synced_edit_item: None,
+            synced_petname: None,
+            synced_dm_petname: None,
             synced_video_key: None,
             video_popout_open: false,
 
@@ -1220,6 +1233,7 @@ impl HushroomStore {
             custom_emoji_shortcode_input,
             custom_emoji_url_input,
             petname_input,
+            dm_petname_input,
 
             _backend_task: None,
             _wake_task: wake_task,
@@ -1863,6 +1877,48 @@ impl HushroomStore {
         }
     }
 
+    /// Fills the nickname boxes with the saved nickname of the person each
+    /// one is for, whenever that person or their nickname changes.
+    #[cfg(feature = "cordn")]
+    fn sync_petname_inputs(&mut self, cx: &mut Context<Self>) {
+        let Some(snap) = self.app.state.cordn.clone() else {
+            return;
+        };
+        let petname_of = |person: &str| -> (String, String) {
+            let pk = hushroom_core::cordn_chat::parse_user_target(person)
+                .map(|(pk, _)| pk)
+                .unwrap_or_else(|| person.to_ascii_lowercase());
+            let name = snap.petnames.get(&pk).cloned().unwrap_or_default();
+            (pk, name)
+        };
+        let profile = self
+            .app
+            .state
+            .profile
+            .as_ref()
+            .map(|view| petname_of(&view.profile.id));
+        if self.synced_petname != profile {
+            if let Some((_, name)) = &profile {
+                let name = name.clone();
+                self.petname_input.update(cx, |s, cx| s.set_content(name, cx));
+            }
+            self.synced_petname = profile;
+        }
+        let dm = self
+            .app
+            .state
+            .one_to_one()
+            .and_then(|room| room.person.as_deref())
+            .map(petname_of);
+        if self.synced_dm_petname != dm {
+            if let Some((_, name)) = &dm {
+                let name = name.clone();
+                self.dm_petname_input.update(cx, |s, cx| s.set_content(name, cx));
+            }
+            self.synced_dm_petname = dm;
+        }
+    }
+
     fn after_state_change(&mut self, cx: &mut Context<Self>) {
         // Sync tray unread badge and call status
         if let Some(ref tray) = self.tray {
@@ -1951,6 +2007,9 @@ impl HushroomStore {
             }
             _ => {}
         }
+
+        #[cfg(feature = "cordn")]
+        self.sync_petname_inputs(cx);
 
         // Populate Cordn profile editor inputs once snapshot arrives if empty
         #[cfg(feature = "cordn")]
@@ -3857,6 +3916,27 @@ pub fn format_elapsed_seconds(secs: u64) -> String {
     } else {
         format!("{m:02}:{s:02}")
     }
+}
+
+/// A room's invite link as the invite field and its QR code show it: a web
+/// link in the person's chosen style, as the copy button would copy it. With
+/// the raw style the instance's own web link stays, so the QR code is still
+/// a link a phone camera opens; a bare `cordn1` code is shown as it is.
+#[cfg(feature = "cordn")]
+pub fn shown_room_invite_link(
+    snap: &chat::CordnSnapshot,
+    room: &str,
+    layout: &crate::ui::layout_prefs::Layout,
+) -> Option<String> {
+    let link = lookup_room_invite_link(snap, room)?;
+    if !link.starts_with("http") || layout.invite_link_style == chat::InviteLinkStyle::Raw {
+        return Some(link.to_owned());
+    }
+    Some(chat::restyle_group_link(
+        link,
+        layout.invite_link_style,
+        Some(layout.invite_link_custom.as_str()),
+    ))
 }
 
 /// Looks up the generated invite link for a Cordn room ID (`"staircase:<gid>"`)
