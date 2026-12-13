@@ -17,7 +17,7 @@ use gpui::{
     prelude::*, px,
 };
 use hushroom_core::{
-    application::{Action, ChannelAsk, Place, PollEdit},
+    application::{Action, ChannelAsk, POLL_DURATION_LABELS, Place, PollEdit},
     chat::{ChannelSettings, CordnCommand},
 };
 
@@ -1264,6 +1264,8 @@ pub fn render_dialogs(
         let q_in = s.poll_question_input.clone();
         let opt_inputs = s.poll_option_inputs.clone();
         let multiselect = draft.multiselect;
+        let duration = draft.duration;
+        let st_dur = store.clone();
         let st_q = store.clone();
         let st_m = store.clone();
         let st_post = store.clone();
@@ -1327,6 +1329,40 @@ pub fn render_dialogs(
                                     });
                                 })
                         }))
+                        // How long it takes votes, as cordn-web offers: its
+                        // `endsAt`, or none when it never ends.
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.secondary)
+                                        .child("Ends after"),
+                                )
+                                .child(segmented_tabs(
+                                    "poll-duration",
+                                    POLL_DURATION_LABELS
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(ix, label)| SegmentedTab {
+                                            id: SharedString::from(format!("poll-dur-{ix}")),
+                                            label: SharedString::from(*label),
+                                            icon: None,
+                                            count: None,
+                                            active: ix == duration,
+                                        })
+                                        .collect(),
+                                    &p,
+                                    move |ix, _, cx| {
+                                        st_dur.update(cx, |s, cx| {
+                                            s.dispatch(Action::EditPoll(PollEdit::Duration(ix)), cx);
+                                        });
+                                    },
+                                )),
+                        )
                         .child(
                             div()
                                 .flex()

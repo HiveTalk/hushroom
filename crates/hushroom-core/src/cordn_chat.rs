@@ -2485,6 +2485,20 @@ mod tests {
     use hushroom_cordn::codec::envelope::Envelope;
 
     #[test]
+    fn a_poll_that_never_ends_sends_no_end_time() {
+        let poll = |hours| NewPoll {
+            question: "Lunch?".into(),
+            answers: vec![],
+            hours,
+            multiselect: false,
+        };
+        assert_eq!(new_poll_to_draft(&poll(0)).ends_at, None);
+        let now = (crate::clock::now_ms() / 1000) as i64;
+        let ends = new_poll_to_draft(&poll(24)).ends_at.unwrap();
+        assert!((ends - now - 86_400).abs() <= 2);
+    }
+
+    #[test]
     fn a_groups_mark_is_its_emoji_or_a_letter_and_never_the_voice_marker() {
         let with = |icon: &str, picture: &str| CordnRoomDetails {
             icon: (!icon.is_empty()).then(|| icon.to_owned()),
