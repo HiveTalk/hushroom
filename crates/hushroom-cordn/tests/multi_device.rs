@@ -21,7 +21,8 @@ use hushroom_cordn::nostr::relay::RelayPool;
 use hushroom_cordn::nostr::signer::AccountSigner;
 use hushroom_cordn::runtime::{
     AccountRuntime, BEHIND_CHANGE_ERROR, FORK_ADOPTED_NOTICE, FORK_KEPT_NOTICE,
-    LOST_TO_SIBLING_NOTICE, TransportOverride, UNREADABLE_EVENT_PREFIX,
+    LOST_TO_SIBLING_NOTICE, Repair, SIBLING_SEND_NOTICE, TransportOverride, UNDONE_CHANGE_NOTICE,
+    UNREADABLE_EVENT_PREFIX,
 };
 use hushroom_cordn::store::CordnStore;
 
@@ -1725,4 +1726,370 @@ async fn another_members_commit_no_device_published_is_no_fork() {
     assert_eq!(said(&laptop, &gid, FORK_ADOPTED_NOTICE), 0);
     assert_eq!(said(&laptop, &gid, FORK_KEPT_NOTICE), 0);
     all_still_talk(&fleet, &[&fleet.desktop, &laptop], "after").await;
+}
+
+impl Fleet {
+    /// The desktop and the laptop each send twice without reading the
+    /// other first, so they use the same key numbers, and neither can read
+    /// the other's two (10.1).
+    async fn collide(&self, laptop: &Arc<AccountRuntime>) {
+        self.collide_run(laptop, 1).await;
+    }
+
+    /// Two such runs at one epoch, with the devices reading each other
+    /// between them: the trouble came back after it healed.
+    async fn collide_twice(&self, laptop: &Arc<AccountRuntime>) {
+        self.collide_run(laptop, 1).await;
+        self.take_turns(laptop, "between").await;
+        self.collide_run(laptop, 2).await;
+    }
+
+    /// The desktop and the laptop each send once and read the other's.
+    async fn take_turns(&self, laptop: &Arc<AccountRuntime>, tag: &str) {
+        let gid = &self.gid;
+        let d = format!("desktop {tag}");
+        self.desktop.send_text(gid, &d, None).await.unwrap();
+        laptop.catch_up_group(gid).await.unwrap();
+        assert!(
+            texts(laptop, gid).contains(&d),
+            "the laptop did not read {d}"
+        );
+        let l = format!("laptop {tag}");
+        laptop.send_text(gid, &l, None).await.unwrap();
+        self.desktop.catch_up_group(gid).await.unwrap();
+        assert!(
+            texts(&self.desktop, gid).contains(&l),
+            "the desktop did not read {l}"
+        );
+    }
+
+    async fn collide_run(&self, laptop: &Arc<AccountRuntime>, run: usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let gid = &self.gid;
+        for device in [&self.desktop, laptop] {
+            device.catch_up_group(gid).await.unwrap();
+        }
+        for text in ["desktop one", "desktop two"] {
+            self.desktop
+                .send_text(gid, &format!("{text}, run {run}"), None)
+                .await
+                .unwrap();
+        }
+        self._coordinator.refuse_reads.store(true, Relaxed);
+        for text in ["laptop one", "laptop two"] {
+            laptop
+                .send_text(gid, &format!("{text}, run {run}"), None)
+                .await
+                .unwrap();
+        }
+        self._coordinator.refuse_reads.store(false, Relaxed);
+        for device in [&self.desktop, laptop] {
+            device.catch_up_group(gid).await.unwrap();
+            assert_eq!(said(device, gid, SIBLING_SEND_NOTICE), run);
+        }
+    }
+
+    /// Bob made an admin by the desktop, and the laptop on that state.
+    async fn bob_is_admin(&self, laptop: &Arc<AccountRuntime>) {
+        self.desktop
+            .set_member_admin(&self.gid, &self.bob.pubkey_hex(), true)
+            .await
+            .unwrap();
+        self.desktop.publish_multi_device().await.unwrap();
+        laptop.reconcile_tip().await.unwrap();
+        assert_eq!(
+            fingerprint(laptop, &self.gid),
+            fingerprint(&self.desktop, &self.gid)
+        );
+    }
+
+    /// Bob's timeline, as many rows as it has.
+    fn bob_rows(&self) -> usize {
+        self.bob.store_messages(&self.gid).unwrap().len()
+    }
+
+    /// Every device of Alice's and Bob on one state, and Alice's devices
+    /// reading each other again.
+    async fn mended(&self, laptop: &Arc<AccountRuntime>, at: u64) {
+        let gid = &self.gid;
+        self.bob.catch_up_group(gid).await.unwrap();
+        let state = fingerprint(&self.desktop, gid);
+        assert_eq!(epoch(&self.desktop, gid), at);
+        assert_eq!(fingerprint(laptop, gid), state);
+        assert_eq!(fingerprint(&self.bob, gid), state);
+        let bob_had = self.bob_rows();
+        self.desktop
+            .send_text(gid, "desktop, mended", None)
+            .await
+            .unwrap();
+        laptop.catch_up_group(gid).await.unwrap();
+        assert!(texts(laptop, gid).contains(&"desktop, mended".to_string()));
+        laptop.send_text(gid, "laptop, mended", None).await.unwrap();
+        self.desktop.catch_up_group(gid).await.unwrap();
+        assert!(texts(&self.desktop, gid).contains(&"laptop, mended".to_string()));
+        // Bob gets the two messages and no line for the repair.
+        self.bob.catch_up_group(gid).await.unwrap();
+        assert_eq!(self.bob_rows(), bob_had + 2);
+        for device in [&self.desktop, laptop] {
+            for notice in [LOST_TO_SIBLING_NOTICE, UNDONE_CHANGE_NOTICE] {
+                assert_eq!(said(device, gid, notice), 0, "{notice}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn two_devices_that_keep_missing_each_other_are_mended() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let laptop = fleet.on_fleet_tip().await;
+    // Alice is not an admin: Bob is, and took it from her. Anyone may
+    // update their own keys.
+    let alice = fleet.owner.public_key_hex().to_string();
+    fleet.bob_is_admin(&laptop).await;
+    fleet.bob.catch_up_group(&gid).await.unwrap();
+    fleet
+        .bob
+        .set_member_admin(&gid, &alice, false)
+        .await
+        .unwrap();
+    fleet.desktop.catch_up_group(&gid).await.unwrap();
+    fleet.desktop.publish_multi_device().await.unwrap();
+    laptop.reconcile_tip().await.unwrap();
+    laptop.catch_up_group(&gid).await.unwrap();
+    let before = epoch(&fleet.desktop, &gid);
+    assert_eq!(epoch(&laptop, &gid), before);
+
+    fleet.collide_twice(&laptop).await;
+    fleet.bob.catch_up_group(&gid).await.unwrap();
+    let bob_had = fleet.bob_rows();
+    assert_eq!(
+        fleet.desktop.repair_divergence(&gid).await.unwrap(),
+        Repair::Made
+    );
+    // The laptop takes the state after it from the desktop's document.
+    fleet.desktop.publish_multi_device().await.unwrap();
+    laptop.reconcile_tip().await.unwrap();
+    laptop.catch_up_group(&gid).await.unwrap();
+    assert!(matches!(
+        laptop.repair_divergence(&gid).await.unwrap(),
+        Repair::NotNeeded(_)
+    ));
+    fleet.bob.catch_up_group(&gid).await.unwrap();
+    assert_eq!(fleet.bob_rows(), bob_had, "Bob's timeline shows the repair");
+    fleet.mended(&laptop, before + 1).await;
+    // Nothing more to mend: the next repair is not made.
+    assert!(matches!(
+        fleet.desktop.repair_divergence(&gid).await.unwrap(),
+        Repair::NotNeeded(_)
+    ));
+}
+
+#[tokio::test]
+async fn two_devices_mending_at_once_make_one_change() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let laptop = fleet.on_fleet_tip().await;
+    let before = epoch(&fleet.desktop, &gid);
+    fleet.collide_twice(&laptop).await;
+
+    // The desktop's repair is on its way and the desktop is told it
+    // failed; the laptop's reaches the stream just behind it.
+    *fleet._coordinator.post_fault.lock().await = PostFault::Held;
+    fleet.desktop.repair_divergence(&gid).await.unwrap_err();
+    *fleet._coordinator.post_fault.lock().await = PostFault::None;
+    assert_eq!(
+        laptop.repair_divergence(&gid).await.unwrap(),
+        Repair::NotNeeded("another device mended it first")
+    );
+
+    // The desktop's is there after all; it takes it and publishes.
+    fleet.desktop.catch_up_group(&gid).await.unwrap();
+    fleet.desktop.publish_multi_device().await.unwrap();
+    laptop.reconcile_tip().await.unwrap();
+    laptop.catch_up_group(&gid).await.unwrap();
+    fleet.mended(&laptop, before + 1).await;
+}
+
+#[tokio::test]
+async fn a_device_that_sees_the_other_mend_it_first_does_not_mend_it_again() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let laptop = fleet.on_fleet_tip().await;
+    let before = epoch(&fleet.desktop, &gid);
+    fleet.collide_twice(&laptop).await;
+    assert_eq!(
+        fleet.desktop.repair_divergence(&gid).await.unwrap(),
+        Repair::Made
+    );
+    // The desktop's document is not out yet: the laptop sees its commit on
+    // the stream and waits for it.
+    assert!(matches!(
+        laptop.repair_divergence(&gid).await.unwrap(),
+        Repair::Deferred(_)
+    ));
+    fleet.desktop.publish_multi_device().await.unwrap();
+    laptop.reconcile_tip().await.unwrap();
+    assert!(matches!(
+        laptop.repair_divergence(&gid).await.unwrap(),
+        Repair::NotNeeded(_)
+    ));
+    laptop.catch_up_group(&gid).await.unwrap();
+    fleet.mended(&laptop, before + 1).await;
+}
+
+#[tokio::test]
+async fn a_repair_waits_for_a_tip_it_can_read() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let laptop = fleet.on_fleet_tip().await;
+    let before = epoch(&fleet.desktop, &gid);
+    fleet.collide_twice(&laptop).await;
+    fleet
+        .desktop
+        .set_md_relays(vec!["ws://127.0.0.1:9".into()])
+        .unwrap();
+    assert!(matches!(
+        fleet.desktop.repair_divergence(&gid).await.unwrap(),
+        Repair::Deferred(_)
+    ));
+    assert_eq!(epoch(&fleet.desktop, &gid), before);
+    fleet
+        .desktop
+        .set_md_relays(vec![fleet.tip_relay.clone()])
+        .unwrap();
+    assert_eq!(
+        fleet.desktop.repair_divergence(&gid).await.unwrap(),
+        Repair::Made
+    );
+}
+
+#[tokio::test]
+async fn a_commit_after_the_trouble_is_the_repair() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let laptop = fleet.on_fleet_tip().await;
+    fleet.bob_is_admin(&laptop).await;
+    fleet.collide_twice(&laptop).await;
+    // Bob renames: a new epoch, with fresh keys for Alice's place.
+    fleet.bob.catch_up_group(&gid).await.unwrap();
+    fleet
+        .bob
+        .update_group_metadata(&gid, Some("Bob's"), None)
+        .await
+        .unwrap();
+    let after = epoch(&fleet.bob, &gid);
+    for device in [&fleet.desktop, &laptop] {
+        assert!(matches!(
+            device.repair_divergence(&gid).await.unwrap(),
+            Repair::NotNeeded(_)
+        ));
+        assert_eq!(epoch(device, &gid), after);
+    }
+    fleet.mended(&laptop, after).await;
+}
+
+#[tokio::test]
+async fn no_repair_without_sync() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let laptop = fleet.on_fleet_tip().await;
+    let before = epoch(&fleet.desktop, &gid);
+    fleet.collide_twice(&laptop).await;
+    fleet.desktop.disable_multi_device().unwrap();
+    assert!(matches!(
+        fleet.desktop.repair_divergence(&gid).await.unwrap(),
+        Repair::NotNeeded(_)
+    ));
+    assert_eq!(epoch(&fleet.desktop, &gid), before);
+}
+
+#[tokio::test]
+async fn a_repair_carries_no_proposal_waiting_in_the_group() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let laptop = fleet.on_fleet_tip().await;
+    let before = epoch(&fleet.desktop, &gid);
+    fleet.collide_twice(&laptop).await;
+    // A proposal to remove Bob waits in the desktop's state.
+    let store = CordnStore::open(fleet.dirs[0].path()).unwrap();
+    let mut record = store.load_group(&gid).unwrap().unwrap();
+    let mut group = CordnGroup::restore_snapshot(&record.state_bytes).unwrap();
+    let bob = fleet.bob.pubkey_hex();
+    let leaf = group
+        .members()
+        .into_iter()
+        .find(|(_, id)| id.eq_ignore_ascii_case(&bob))
+        .unwrap()
+        .0;
+    group.inner.propose_remove(leaf).unwrap();
+    let held = group.snapshot().unwrap();
+    record.state_bytes = held.clone().into();
+    store.save_group(&record).unwrap();
+    assert!(matches!(
+        fleet.desktop.repair_divergence(&gid).await.unwrap(),
+        Repair::Deferred(_)
+    ));
+    assert_eq!(epoch(&fleet.desktop, &gid), before);
+}
+
+#[tokio::test]
+async fn a_repair_that_never_reached_the_coordinator_is_undone_without_a_word() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let laptop = fleet.on_fleet_tip().await;
+    let before = epoch(&fleet.desktop, &gid);
+    fleet.collide_twice(&laptop).await;
+    *fleet._coordinator.post_fault.lock().await = PostFault::Refused;
+    fleet._coordinator.blind_after_post.store(true, Relaxed);
+    fleet.desktop.repair_divergence(&gid).await.unwrap_err();
+    *fleet._coordinator.post_fault.lock().await = PostFault::None;
+    fleet._coordinator.refuse_reads.store(false, Relaxed);
+    fleet.desktop.catch_up_group(&gid).await.unwrap();
+    assert_eq!(epoch(&fleet.desktop, &gid), before);
+    assert_eq!(said(&fleet.desktop, &gid, UNDONE_CHANGE_NOTICE), 0);
+}
+
+#[tokio::test]
+async fn a_following_device_mends_it_by_itself() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let laptop = fleet.on_fleet_tip().await;
+    let before = epoch(&fleet.desktop, &gid);
+    let _desktop = fleet.desktop.start_multi_device_follow();
+    let _laptop = laptop.start_multi_device_follow();
+    fleet.collide_twice(&laptop).await;
+    // After a wait of up to 15 seconds, one of them commits and
+    // publishes, and the other takes it in from the tip.
+    let mut waited = 0;
+    while !(epoch(&fleet.desktop, &gid) > before && epoch(&laptop, &gid) > before) {
+        assert!(waited < 400, "no repair within forty seconds");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        waited += 1;
+    }
+    for device in [&fleet.desktop, &laptop] {
+        device.catch_up_group(&gid).await.unwrap();
+    }
+    fleet.mended(&laptop, before + 1).await;
+}
+
+#[tokio::test]
+async fn one_run_of_lost_messages_heals_by_itself_and_is_not_mended() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let laptop = fleet.on_fleet_tip().await;
+    let before = epoch(&fleet.desktop, &gid);
+    fleet.collide(&laptop).await;
+    // Each read past the other's: they read each other again.
+    for round in 0..3 {
+        fleet.take_turns(&laptop, &format!("turn {round}")).await;
+    }
+    for device in [&fleet.desktop, &laptop] {
+        assert!(matches!(
+            device.repair_divergence(&gid).await.unwrap(),
+            Repair::NotNeeded(_)
+        ));
+        assert_eq!(epoch(device, &gid), before);
+    }
 }

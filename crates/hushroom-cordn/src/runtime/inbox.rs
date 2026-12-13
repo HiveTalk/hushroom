@@ -430,6 +430,7 @@ impl AccountRuntime {
                         requester_pk: req.requester_pk.clone(),
                         at_ms: req.at_ms,
                     }),
+                    repair: false,
                 },
             },
         )

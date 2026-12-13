@@ -127,6 +127,24 @@ pub struct StoredFork {
     /// The branch chosen at a fork, so that the documents alone do not
     /// choose again otherwise.
     pub decision: Option<StoredForkDecision>,
+    /// Runs of messages another device of the account sent with key
+    /// numbers this one had used, at one epoch (10.1). One run heals by
+    /// itself, as each device reads past the other's; a second shows it
+    /// goes on. Counts only at that epoch: a new epoch gives the account's
+    /// place in the group fresh keys.
+    pub divergence: Option<StoredDivergence>,
+    /// When this device last committed to mend that, Unix milliseconds.
+    pub repaired_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredDivergence {
+    pub epoch: u64,
+    pub count: u32,
+    /// Where the last run counted began, so a stream read again does not
+    /// count it twice.
+    #[serde(default)]
+    pub cursor: i64,
 }
 
 /// How many epochs' fingerprints [`StoredFork`] keeps.
@@ -2397,6 +2415,31 @@ impl CordnStore {
 
     /// Notes the fingerprint of the state a group holds now, if it is not
     /// noted already.
+    /// Counts a run of messages another device of the account sent with
+    /// key numbers this one had used, beginning at `cursor` at `epoch`, and
+    /// says how many runs there have been at it. A run already counted
+    /// counts once.
+    pub fn note_md_divergence(
+        &self,
+        gid: &str,
+        epoch: u64,
+        cursor: i64,
+    ) -> Result<u32, StoreError> {
+        let mut fork = self.load_md_fork(gid)?;
+        let count = match &fork.divergence {
+            Some(d) if d.epoch == epoch && cursor <= d.cursor => return Ok(d.count),
+            Some(d) if d.epoch == epoch => d.count.saturating_add(1),
+            _ => 1,
+        };
+        fork.divergence = Some(StoredDivergence {
+            epoch,
+            count,
+            cursor,
+        });
+        self.save_md_fork(gid, &fork)?;
+        Ok(count)
+    }
+
     pub fn note_md_fingerprint(
         &self,
         gid: &str,
@@ -3121,6 +3164,19 @@ pub fn normalize_http_urls(urls: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run of another device's messages this one could not read counts
+    /// once, however often the stream is read; a new epoch starts again.
+    #[test]
+    fn a_run_is_counted_once_at_its_epoch() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        assert_eq!(store.note_md_divergence("g", 3, 10).unwrap(), 1);
+        assert_eq!(store.note_md_divergence("g", 3, 10).unwrap(), 1);
+        assert_eq!(store.note_md_divergence("g", 3, 7).unwrap(), 1);
+        assert_eq!(store.note_md_divergence("g", 3, 12).unwrap(), 2);
+        assert_eq!(store.note_md_divergence("g", 4, 2).unwrap(), 1);
+    }
 
     #[test]
     fn purging_a_coordinator_takes_everything_it_held_and_nothing_else() {

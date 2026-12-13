@@ -81,7 +81,9 @@ pub use directory::{
 };
 mod forks;
 mod md_documents;
+mod repair;
 pub use forks::{FORK_ADOPTED_NOTICE, FORK_KEPT_NOTICE, FORK_NOTICE_EVENT_PREFIX};
+pub use repair::{REPAIR_AFTER, Repair};
 mod messaging;
 pub use md_documents::{TipPublish, TipReconcile};
 mod multi_device;
@@ -197,6 +199,10 @@ pub struct AccountRuntime {
     /// Woken when a group's reading stopped at a message this device could
     /// not open: the tip is read at once (multi-device 10.6).
     md_rescue: Arc<tokio::sync::Notify>,
+    /// Woken when a group's messages from another device of the account
+    /// keep failing to open (multi-device 10.1); the groups to look at.
+    md_repair: Arc<tokio::sync::Notify>,
+    md_repair_due: Arc<StdMutex<BTreeSet<String>>>,
     /// When the tip was last read and taken in, so that the coordinators'
     /// streams opening at once share one read.
     md_reconciled: Arc<StdMutex<Option<tokio::time::Instant>>>,
@@ -395,6 +401,8 @@ impl AccountRuntime {
             events_tx,
             md_wake: Arc::new(tokio::sync::Notify::new()),
             md_rescue: Arc::new(tokio::sync::Notify::new()),
+            md_repair: Arc::new(tokio::sync::Notify::new()),
+            md_repair_due: Arc::new(StdMutex::new(BTreeSet::new())),
             md_reconciled: Arc::new(StdMutex::new(None)),
         }))
     }
