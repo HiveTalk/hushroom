@@ -636,7 +636,7 @@ pub struct HushroomStore {
     pub create_group_image_input: Entity<InputState>,
     pub create_group_member_search: Entity<InputState>,
     pub new_dm_pubkey_input: Entity<InputState>,
-    pub people_directory_scroll: Entity<SmoothScrollState>,
+    pub people_directory_list: gpui::UniformListScrollHandle,
     pub add_coord_pubkey_input: Entity<InputState>,
     pub add_coord_label_input: Entity<InputState>,
     pub add_coord_relay_input: Entity<InputState>,
@@ -925,7 +925,6 @@ impl HushroomStore {
         let create_group_image_input = single_input("https://example.com/group.png", cx);
         let create_group_member_search = single_input("Search people on this coordinator", cx);
         let new_dm_pubkey_input = single_input("Recipient npub1... or hex pubkey", cx);
-        let people_directory_scroll = observed_scroll(false, cx);
         let add_coord_pubkey_input = single_input("Coordinator npub1... or hex pubkey", cx);
         let add_coord_label_input = single_input("Display label (optional)", cx);
         let add_coord_relay_input = single_input("wss://relay.example.com", cx);
@@ -1133,7 +1132,7 @@ impl HushroomStore {
             people_directory_asked: None,
             people_directory_count: 0,
             people_directory_place: Default::default(),
-            people_directory_known_only: false,
+            people_directory_known_only: true,
             people_directory_coordinator: None,
             code_snippet_open: false,
             composer_plus_open: false,
@@ -1220,7 +1219,7 @@ impl HushroomStore {
             create_group_image_input,
             create_group_member_search,
             new_dm_pubkey_input,
-            people_directory_scroll,
+            people_directory_list: gpui::UniformListScrollHandle::new(),
             add_coord_pubkey_input,
             add_coord_label_input,
             add_coord_relay_input,

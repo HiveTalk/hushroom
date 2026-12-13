@@ -618,8 +618,11 @@ pub fn render_dialogs(
             JoinTab::CreateGroup => {
                 let is_voice_group = s.create_group_is_voice;
                 let st_type = store.clone();
-                div()
-                    .w_full()
+                // Two columns: the group's settings, coordinator and admins
+                // beside the people to put in it, so none is out of sight.
+                let settings = div()
+                    .w(px(340.0))
+                    .flex_none()
                     .min_w_0()
                     .flex()
                     .flex_col()
@@ -628,17 +631,13 @@ pub fn render_dialogs(
                         div()
                             .text_xs()
                             .text_color(p.muted)
-                            .child("Create a new MLS encrypted group channel on your default Cordn coordinator."),
+                            .child("A new MLS encrypted group, made on the coordinator below."),
                     )
                     .child(segmented_tabs(
                         "create-group-type-tabs",
                         vec![
-                            SegmentedTab::new("cgt-text", "# Text Channel", !is_voice_group),
-                            SegmentedTab::new(
-                                "cgt-voice",
-                                "🔊 Live Voice & Video Channel",
-                                is_voice_group,
-                            ),
+                            SegmentedTab::new("cgt-text", "# Text", !is_voice_group),
+                            SegmentedTab::new("cgt-voice", "🔊 Voice & Video", is_voice_group),
                         ],
                         &p,
                         move |idx, _, cx| {
@@ -666,7 +665,7 @@ pub fn render_dialogs(
                             // A voice channel's icon is its marker.
                             .when(!is_voice_group, |d| {
                                 d.child(
-                                    div().w(px(110.0)).flex_none().child(
+                                    div().w(px(96.0)).flex_none().child(
                                         Input::new("dlg-cg-icon")
                                             .state(&cg_icon)
                                             .placeholder("Icon 🪢"),
@@ -677,7 +676,7 @@ pub fn render_dialogs(
                                 div().flex_1().min_w_0().child(
                                     Input::new("dlg-cg-image")
                                         .state(&cg_image)
-                                        .placeholder("Image https://example.com/group.png"),
+                                        .placeholder("Image https://…"),
                                 ),
                             ),
                     )
@@ -686,12 +685,14 @@ pub fn render_dialogs(
                             .state(&cg_topic)
                             .placeholder("Optional topic or description"),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(p.muted)
-                            .child("Only people with a key package on the coordinator the group will be on are listed. They are added as soon as the group is made."),
-                    )
+                    .child(people_directory::render_hosting_picker(s, store, &p))
+                    .child(people_directory::render_admin_picker(s, store, &p));
+                let members = div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
                     .child(
                         Input::new("dlg-cg-members")
                             .state(&cg_search)
@@ -707,25 +708,20 @@ pub fn render_dialogs(
                             }),
                     )
                     .child(people_directory::render_people_directory(s, store, true, &p, cx))
-                    .child(people_directory::render_admin_picker(s, store, &p))
-                    .child(coordinator_disclosure(
-                        "cg",
-                        s.create_group_show_advanced,
-                        s.create_group_coordinator.as_deref(),
-                        &coordinators,
-                        store,
-                        &p,
-                        |st: &mut HushroomStore, v: Option<String>| {
-                            // People were picked for their key packages on
-                            // the coordinator that was chosen before.
-                            if st.create_group_coordinator != v {
-                                st.create_group_members.clear();
-                                st.create_group_admins.clear();
-                            }
-                            st.create_group_coordinator = v;
-                        },
-                        |st: &mut HushroomStore, v: bool| st.create_group_show_advanced = v,
-                    ))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(p.muted)
+                            .child("Only people with a key package on the hosting coordinator are listed. They are added as soon as the group is made."),
+                    );
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_start()
+                    .gap_5()
+                    .child(settings)
+                    .child(members)
                     .into_any_element()
             }
 
@@ -811,6 +807,8 @@ pub fn render_dialogs(
 
         nodes.push(
             Dialog::new("cordn-join-dialog", "Cordn Groups & Coordinators")
+                // Create Group lays its settings beside its members.
+                .when(jtab == JoinTab::CreateGroup, |d| d.w(px(900.0)))
                 .open(true)
                 .confirm_label(confirm_label)
                 .on_confirm(move |_, _, cx| {

@@ -5,7 +5,7 @@
 //! about only once the person picks them out, by the Known contacts filter
 //! or by searching, since asking names them to the coordinators.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, rc::Rc};
 
 use gpui::{App, Entity, FontWeight, Hsla, SharedString, div, prelude::*, px};
 use hushroom_core::{
@@ -15,8 +15,7 @@ use hushroom_core::{
 };
 use kit::icons::{Icon, Lucide};
 use kit::primitives::Side;
-use kit::scroll::SmoothScrollViewport;
-use kit::ui::{Button, ButtonSize, ButtonVariant, toast_info};
+use kit::ui::{Button, ButtonSize, ButtonVariant, VirtualList, toast_info};
 
 use crate::ui::{
     store::HushroomStore,
@@ -26,7 +25,6 @@ use crate::ui::{
 
 /// The most people shown at once. Each row asks for its picture as it is
 /// drawn, so a long list is narrowed with the search instead.
-const SHOWN_AT_MOST: usize = 150;
 
 const ROW_HEIGHT: f32 = 44.0;
 
@@ -63,6 +61,9 @@ impl HushroomStore {
         self.people_directory_asked = Some(request);
         self.people_directory = None;
         self.people_directory_place = place;
+        // The people known first; everyone else is a click away.
+        self.people_directory_known_only = true;
+        self.people_directory_list = gpui::UniformListScrollHandle::new();
         if self.app.state.preview || self.app.state.account.is_none() {
             // Nobody to ask: say so instead of waiting for an answer.
             self.people_directory = Some(Directory {
@@ -452,52 +453,96 @@ pub fn render_people_directory(
         return section.child(note(empty, p)).into_any_element();
     }
 
-    let listed_count = shown.len();
-    let rows_shown = listed_count.min(SHOWN_AT_MOST);
-    let rows = shown
-        .into_iter()
-        .take(SHOWN_AT_MOST)
-        .enumerate()
-        .map(|(ix, person)| {
-            person_row(
-                s,
-                store,
-                &place,
-                person,
-                options.coordinator,
-                many_coordinators && options.coordinator.is_none(),
-                can_act,
-                ix,
-                p,
-            )
+    // Only the rows in sight are drawn, so a long list costs no more
+    // than a short one, to show or to scroll.
+    let ids: Rc<Vec<String>> = Rc::new(shown.iter().map(|p| p.contact.id.clone()).collect());
+    let total = ids.len();
+    let tallest = if place == DirectoryPlace::CreateGroup {
+        380.0
+    } else {
+        300.0
+    };
+    let list_h = (total as f32 * ROW_HEIGHT).clamp(ROW_HEIGHT, tallest);
+    let scrolls = total as f32 * ROW_HEIGHT > list_h;
+    let handle = s.people_directory_list.clone();
+    let rows = {
+        let st = store.clone();
+        let place = place.clone();
+        let coordinator = on.coordinator.clone();
+        let with_coordinator = many_coordinators && on.coordinator.is_none();
+        let palette = *p;
+        let ids = ids.clone();
+        VirtualList::new("dir-list", total, move |range, _, app| {
+            let s = st.read(app);
+            let Some(dir) = s.people_directory.as_ref() else {
+                return Vec::new();
+            };
+            range
+                .filter_map(|ix| {
+                    let id = ids.get(ix)?;
+                    let person = dir.people.iter().find(|p| p.contact.id == *id)?;
+                    Some(person_row(
+                        s,
+                        &st,
+                        &place,
+                        person,
+                        coordinator.as_deref(),
+                        with_coordinator,
+                        can_act,
+                        ix,
+                        &palette,
+                    ))
+                })
+                .collect::<Vec<_>>()
         })
-        .collect::<Vec<_>>();
-    section = section.child(
-        div()
-            .w_full()
-            .h(px((rows_shown as f32 * ROW_HEIGHT + 8.0).clamp(
-                56.0,
-                if place == DirectoryPlace::CreateGroup {
-                    200.0
-                } else {
-                    280.0
-                },
-            )))
-            .rounded_md()
-            .border_1()
-            .border_color(p.line)
-            .bg(p.sunken)
-            .p_1()
-            .flex()
-            .flex_col()
+        .track_scroll(&handle)
+        .height(px(list_h))
+        .bordered(false)
+    };
+    let mut frame = div()
+        .relative()
+        .w_full()
+        .rounded_md()
+        .border_1()
+        .border_color(p.line)
+        .bg(p.sunken)
+        .py_1()
+        .pl_1()
+        .pr(px(if scrolls { 14.0 } else { 4.0 }))
+        .child(rows);
+    if scrolls {
+        // A bar that is always there, so it is plain there is more.
+        let offset = -f32::from(handle.0.borrow().base_handle.offset().y);
+        let content_h = total as f32 * ROW_HEIGHT;
+        let thumb_h = (list_h * list_h / content_h).max(28.0);
+        let progress = (offset / (content_h - list_h).max(1.0)).clamp(0.0, 1.0);
+        let thumb_top = 4.0 + progress * (list_h - thumb_h);
+        frame = frame
             .child(
-                SmoothScrollViewport::new("dir-vp", &s.people_directory_scroll)
-                    .child(div().w_full().pr_2().flex().flex_col().children(rows)),
-            ),
-    );
-    if listed_count > SHOWN_AT_MOST {
+                div()
+                    .absolute()
+                    .top(px(4.0))
+                    .right(px(4.0))
+                    .w(px(6.0))
+                    .h(px(list_h))
+                    .rounded_full()
+                    .bg(p.line),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(thumb_top))
+                    .right(px(4.0))
+                    .w(px(6.0))
+                    .h(px(thumb_h))
+                    .rounded_full()
+                    .bg(p.muted),
+            );
+    }
+    section = section.child(frame);
+    if scrolls {
         section = section.child(note(
-            format!("Showing the first {SHOWN_AT_MOST}. Search to find someone else."),
+            format!("{total} listed · scroll the list for more"),
             p,
         ));
     }
@@ -687,6 +732,78 @@ fn person_row(
                     });
                 }),
         )
+        .into_any_element()
+}
+
+/// The coordinator the group being made will be on: the default, unless
+/// another is picked. Picking another drops the people picked, who were
+/// picked for their key packages on the one before.
+pub fn render_hosting_picker(
+    s: &HushroomStore,
+    store: &Entity<HushroomStore>,
+    p: &HushroomPalette,
+) -> gpui::AnyElement {
+    let coordinators = s
+        .app
+        .state
+        .cordn
+        .as_ref()
+        .map(|c| c.coordinators.as_slice())
+        .unwrap_or_default();
+    let hosting = s.create_group_hosting();
+    let mut pills = div().flex().flex_wrap().items_center().gap_1p5();
+    for (ix, c) in coordinators.iter().enumerate() {
+        let pk = c.pubkey.to_ascii_lowercase();
+        let active = hosting.as_deref() == Some(pk.as_str());
+        let label = format!(
+            "{}{}",
+            if c.label.trim().is_empty() {
+                short_id(&c.npub)
+            } else {
+                c.label.trim().to_owned()
+            },
+            if c.is_default { " · default" } else { "" }
+        );
+        let st = store.clone();
+        let chosen = c.pubkey.clone();
+        pills = pills.child(pill(
+            SharedString::from(format!("cg-host-{ix}")),
+            label,
+            Some(coordinator_color(&pk)),
+            active,
+            p,
+            move |cx| {
+                st.update(cx, |st, cx| {
+                    let was = st.create_group_hosting();
+                    st.create_group_coordinator = Some(chosen.clone());
+                    if was != st.create_group_hosting() {
+                        st.create_group_members.clear();
+                        st.create_group_admins.clear();
+                        st.check_people_directory(cx);
+                    }
+                    cx.notify();
+                });
+            },
+        ));
+    }
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .child(
+            div()
+                .text_size(px(11.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.muted)
+                .child("HOSTING ON"),
+        )
+        .child(if coordinators.is_empty() {
+            note("Add a coordinator first, in the Coordinator tab.", p).into_any_element()
+        } else {
+            pills.into_any_element()
+        })
         .into_any_element()
 }
 

@@ -160,7 +160,8 @@ pub fn view<'a>(
         .filter(|p| p.matches(options.query))
         .filter(|p| {
             if options.known_only {
-                p.known
+                // A key pasted in is shown whoever it is.
+                p.known || (p.pasted && p.searched_for(options.query))
             } else {
                 p.listed_on(options.coordinator) || p.searched_for(options.query)
             }
@@ -406,6 +407,23 @@ mod tests {
             // Known, not listed on the first page: not asked about yet.
             person("Dave", "dd0001", &[], 0, true),
         ]
+    }
+
+    #[test]
+    fn known_contacts_show_a_key_pasted_in_too() {
+        let mut all = people();
+        all.push(DirectoryPerson {
+            pasted: true,
+            ..person("Erin", "ee0001", &["c1"], 5, false)
+        });
+        let none = HashSet::new();
+        let known = |query| ViewOptions {
+            query,
+            known_only: true,
+            ..Default::default()
+        };
+        assert_eq!(names(view(&all, known(""), &none)), ["Bob", "Dave"]);
+        assert_eq!(names(view(&all, known("ee0001"), &none)), ["Erin"]);
     }
 
     #[test]
