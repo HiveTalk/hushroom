@@ -579,6 +579,9 @@ pub fn render_dialogs(
         let join_link_input = s.join_link_input.clone();
         let cg_name = s.create_group_name_input.clone();
         let cg_topic = s.create_group_topic_input.clone();
+        let cg_icon = s.create_group_icon_input.clone();
+        let cg_image = s.create_group_image_input.clone();
+        let cg_search = s.create_group_member_search.clone();
         let dm_pk = s.new_dm_pubkey_input.clone();
         let ac_pk = s.add_coord_pubkey_input.clone();
         let ac_label = s.add_coord_label_input.clone();
@@ -655,10 +658,56 @@ pub fn render_dialogs(
                             }),
                     )
                     .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            // A voice channel's icon is its marker.
+                            .when(!is_voice_group, |d| {
+                                d.child(
+                                    div().w(px(110.0)).flex_none().child(
+                                        Input::new("dlg-cg-icon")
+                                            .state(&cg_icon)
+                                            .placeholder("Icon 🪢"),
+                                    ),
+                                )
+                            })
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new("dlg-cg-image")
+                                        .state(&cg_image)
+                                        .placeholder("Image https://example.com/group.png"),
+                                ),
+                            ),
+                    )
+                    .child(
                         Input::new("dlg-cg-topic")
                             .state(&cg_topic)
                             .placeholder("Optional topic or description"),
                     )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(p.muted)
+                            .child("Only people with a key package on the coordinator the group will be on are listed. They are added as soon as the group is made."),
+                    )
+                    .child(
+                        Input::new("dlg-cg-members")
+                            .state(&cg_search)
+                            .placeholder("Search people, or paste npub1… / hex key")
+                            .on_change({
+                                let st = store.clone();
+                                move |_, _, cx| {
+                                    st.update(cx, |st, cx| {
+                                        st.check_people_directory(cx);
+                                        cx.notify();
+                                    });
+                                }
+                            }),
+                    )
+                    .child(people_directory::render_people_directory(s, store, true, &p, cx))
+                    .child(people_directory::render_admin_picker(s, store, &p))
                     .child(coordinator_disclosure(
                         "cg",
                         s.create_group_show_advanced,
@@ -784,19 +833,60 @@ pub fn render_dialogs(
                                     toast_error("Enter a group name", None::<&str>, cx);
                                     return;
                                 }
+                                let icon =
+                                    st.create_group_icon_input.read(cx).content.trim().to_owned();
+                                let picture =
+                                    st.create_group_image_input.read(cx).content.trim().to_owned();
+                                if !picture.is_empty() && !picture.starts_with("https://") {
+                                    toast_error(
+                                        "The image needs an https:// address",
+                                        None::<&str>,
+                                        cx,
+                                    );
+                                    return;
+                                }
+                                let members = st.create_group_members.clone();
+                                let admins: Vec<String> = st
+                                    .create_group_admins
+                                    .iter()
+                                    .filter(|a| members.contains(a))
+                                    .cloned()
+                                    .collect();
+                                let adding = members.len();
                                 st.cordn_cmd(
                                     CordnCommand::CreateGroup {
                                         name,
                                         description,
                                         coordinator: st.create_group_coordinator.clone(),
                                         voice: st.create_group_is_voice,
+                                        icon: (!icon.is_empty()).then_some(icon),
+                                        picture: (!picture.is_empty()).then_some(picture),
+                                        members,
+                                        admins,
                                     },
                                     cx,
                                 );
-                                st.create_group_name_input
-                                    .update(cx, |i, cx| i.set_content("", cx));
-                                st.create_group_topic_input
-                                    .update(cx, |i, cx| i.set_content("", cx));
+                                if adding > 0 {
+                                    toast_info(
+                                        "Creating group...",
+                                        Some(format!(
+                                            "Adding {adding} {} once it's made",
+                                            if adding == 1 { "person" } else { "people" }
+                                        )),
+                                        cx,
+                                    );
+                                }
+                                for input in [
+                                    &st.create_group_name_input,
+                                    &st.create_group_topic_input,
+                                    &st.create_group_icon_input,
+                                    &st.create_group_image_input,
+                                    &st.create_group_member_search,
+                                ] {
+                                    input.update(cx, |i, cx| i.set_content("", cx));
+                                }
+                                st.create_group_members.clear();
+                                st.create_group_admins.clear();
                             }
                             JoinTab::NewDm => {
                                 let typed =
@@ -911,13 +1001,23 @@ pub fn render_dialogs(
                                         2 => JoinTab::NewDm,
                                         _ => JoinTab::AddCoordinator,
                                     };
-                                    if s.join_tab == JoinTab::NewDm
-                                        && s.people_directory_asked.is_none()
-                                    {
-                                        s.look_up_people_directory(
-                                            people_directory::DirectoryPlace::NewDm,
-                                            cx,
-                                        );
+                                    let place = match s.join_tab {
+                                        JoinTab::NewDm => {
+                                            Some(people_directory::DirectoryPlace::NewDm)
+                                        }
+                                        JoinTab::CreateGroup => {
+                                            Some(people_directory::DirectoryPlace::CreateGroup)
+                                        }
+                                        _ => None,
+                                    };
+                                    if let Some(place) = place {
+                                        // The same people, shown for the tab now open.
+                                        if s.people_directory_asked.is_none() {
+                                            s.look_up_people_directory(place, cx);
+                                        } else {
+                                            s.people_directory_place = place;
+                                            s.check_people_directory(cx);
+                                        }
                                     }
                                     cx.notify();
                                 });

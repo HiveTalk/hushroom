@@ -37,6 +37,9 @@ pub enum DirectoryPlace {
     NewDm,
     /// A group's invite popover, by the group's room id.
     Invite(String),
+    /// The Create Group form, picking its members on the coordinator it
+    /// will be on.
+    CreateGroup,
 }
 
 /// What the list shows, read from the store.
@@ -210,6 +213,54 @@ impl HushroomStore {
                     leave_out,
                 }
             }
+            DirectoryPlace::CreateGroup => Shown {
+                query: self
+                    .create_group_member_search
+                    .read(cx)
+                    .content
+                    .trim()
+                    .to_owned(),
+                coordinator: Some(self.create_group_hosting().unwrap_or_default()),
+                leave_out: HashSet::new(),
+            },
+        }
+    }
+
+    /// The coordinator the group being made will be on, as lowercase hex:
+    /// the one picked, or the account's default.
+    pub fn create_group_hosting(&self) -> Option<String> {
+        self.create_group_coordinator
+            .clone()
+            .or_else(|| {
+                let coordinators = &self.app.state.cordn.as_ref()?.coordinators;
+                coordinators
+                    .iter()
+                    .find(|c| c.is_default)
+                    .or_else(|| coordinators.first())
+                    .map(|c| c.pubkey.clone())
+            })
+            .map(|pk| pk.to_ascii_lowercase())
+    }
+
+    /// Picks someone to be in the group being made, or leaves them out
+    /// again, and out of its admins with it.
+    pub fn toggle_create_group_member(&mut self, pk: &str) {
+        let pk = pk.to_ascii_lowercase();
+        if let Some(at) = self.create_group_members.iter().position(|m| *m == pk) {
+            self.create_group_members.remove(at);
+            self.create_group_admins.retain(|a| *a != pk);
+        } else {
+            self.create_group_members.push(pk);
+        }
+    }
+
+    /// Makes a picked member an admin of the group being made, or not.
+    pub fn toggle_create_group_admin(&mut self, pk: &str) {
+        let pk = pk.to_ascii_lowercase();
+        if let Some(at) = self.create_group_admins.iter().position(|a| *a == pk) {
+            self.create_group_admins.remove(at);
+        } else if self.create_group_members.contains(&pk) {
+            self.create_group_admins.push(pk);
         }
     }
 
@@ -248,6 +299,8 @@ pub fn render_people_directory(
 ) -> gpui::AnyElement {
     let place = s.people_directory_place.clone();
     let invite = matches!(place, DirectoryPlace::Invite(_));
+    // One coordinator only: a group's, or the one a group will be on.
+    let one_coordinator = !matches!(place, DirectoryPlace::NewDm);
     let mut section = div().w_full().min_w_0().flex().flex_col().gap_2();
     let heading = |count: Option<String>| {
         let st_refresh = store.clone();
@@ -262,10 +315,10 @@ pub fn render_people_directory(
                     .text_size(px(11.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(p.muted)
-                    .child(if invite {
-                        "ON THIS GROUP'S COORDINATOR"
-                    } else {
-                        "MESSAGE SOMEONE"
+                    .child(match place {
+                        DirectoryPlace::NewDm => "MESSAGE SOMEONE",
+                        DirectoryPlace::Invite(_) => "ON THIS GROUP'S COORDINATOR",
+                        DirectoryPlace::CreateGroup => "MEMBERS",
                     }),
             )
             .child(
@@ -309,8 +362,13 @@ pub fn render_people_directory(
         .iter()
         .filter(|p| matches!(p.state(options.coordinator), RowState::Ready(_)))
         .count();
+    let picked = if place == DirectoryPlace::CreateGroup {
+        format!(" · {} picked", s.create_group_members.len())
+    } else {
+        String::new()
+    };
     let count = format!(
-        "{ready} {}{}",
+        "{ready} {}{picked}{}",
         if ready == 1 { "person" } else { "people" },
         if dir.naming {
             " · finding names…"
@@ -340,7 +398,7 @@ pub fn render_people_directory(
             },
         ));
     }
-    let many_coordinators = !invite && dir.coordinators.len() > 1;
+    let many_coordinators = !one_coordinator && dir.coordinators.len() > 1;
     if many_coordinators {
         pills = pills.child(div().w(px(1.0)).h(px(14.0)).mx_0p5().bg(p.line));
         let all = std::iter::once((None, "All coordinators".to_string())).chain(
@@ -384,6 +442,8 @@ pub fn render_people_directory(
             "No one matches that search."
         } else if options.known_only {
             "No known contacts yet: they are the people you have a conversation with."
+        } else if place == DirectoryPlace::CreateGroup {
+            "No one else has a key package on this coordinator yet. You can make the group and invite people later."
         } else if invite {
             "No one else has a key package on this group's coordinator yet."
         } else {
@@ -415,7 +475,14 @@ pub fn render_people_directory(
     section = section.child(
         div()
             .w_full()
-            .h(px((rows_shown as f32 * ROW_HEIGHT + 8.0).clamp(56.0, 280.0)))
+            .h(px((rows_shown as f32 * ROW_HEIGHT + 8.0).clamp(
+                56.0,
+                if place == DirectoryPlace::CreateGroup {
+                    200.0
+                } else {
+                    280.0
+                },
+            )))
             .rounded_md()
             .border_1()
             .border_color(p.line)
@@ -479,17 +546,21 @@ fn person_row(
         RowState::Checking => detail.push("Checking your coordinators…".into()),
         RowState::Unanswered => detail.push("Not listed by the coordinators that answered".into()),
         RowState::Unreachable => detail.push(
-            if matches!(place, DirectoryPlace::Invite(_)) {
-                "No key package on this group's coordinator"
-            } else {
-                "No key package on your coordinators"
+            match place {
+                DirectoryPlace::NewDm => "No key package on your coordinators",
+                DirectoryPlace::Invite(_) => "No key package on this group's coordinator",
+                DirectoryPlace::CreateGroup => "No key package on this coordinator",
             }
             .into(),
         ),
     }
+    let picked = *place == DirectoryPlace::CreateGroup
+        && s.create_group_members.contains(&person.contact.id);
     let label = match place {
         DirectoryPlace::NewDm => "Message",
         DirectoryPlace::Invite(_) => "Invite",
+        DirectoryPlace::CreateGroup if picked => "Added",
+        DirectoryPlace::CreateGroup => "Add",
     };
     let ready_on = match &state {
         RowState::Ready(on) => Some(on.clone()),
@@ -567,9 +638,22 @@ fn person_row(
         .child(
             Button::new(SharedString::from(format!("dir-act-{ix}")), label)
                 .size(ButtonSize::Xs)
-                .variant(ButtonVariant::Secondary)
-                .disabled(!can_act || !reachable)
+                .variant(if picked {
+                    ButtonVariant::Default
+                } else {
+                    ButtonVariant::Secondary
+                })
+                .when(picked, |b| b.icon(Lucide::Check))
+                // Someone picked can always be left out again.
+                .disabled(!can_act || (!reachable && !picked))
                 .on_click(move |_, _, cx| {
+                    if place == DirectoryPlace::CreateGroup {
+                        st.update(cx, |st, cx| {
+                            st.toggle_create_group_member(&target);
+                            cx.notify();
+                        });
+                        return;
+                    }
                     let Some(on) = ready_on.clone() else {
                         return;
                     };
@@ -599,10 +683,76 @@ fn person_row(
                                 cx,
                             );
                         }
+                        DirectoryPlace::CreateGroup => {}
                     });
                 }),
         )
         .into_any_element()
+}
+
+/// The Create Group form's admins: the members picked, each of whom can be
+/// made one. This account always is.
+pub fn render_admin_picker(
+    s: &HushroomStore,
+    store: &Entity<HushroomStore>,
+    p: &HushroomPalette,
+) -> gpui::AnyElement {
+    let section = div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .child(
+            div()
+                .text_size(px(11.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.muted)
+                .child("ADMINS"),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(p.muted)
+                .child("You are always an admin. Admins can add and remove people and change the group's settings."),
+        );
+    if s.create_group_members.is_empty() {
+        return section
+            .child(note("Add members first to choose admins.", p))
+            .into_any_element();
+    }
+    let people = s
+        .people_directory
+        .as_ref()
+        .map(|d| d.people.as_slice())
+        .unwrap_or_default();
+    let mut pills = div().flex().flex_wrap().items_center().gap_1p5();
+    for (ix, pk) in s.create_group_members.iter().enumerate() {
+        let name = people
+            .iter()
+            .find(|p| p.contact.id == *pk)
+            .map(|p| p.contact.name.clone())
+            .unwrap_or_else(|| {
+                short_id(&hushroom_core::cordn::encode_npub(pk).unwrap_or_else(|| pk.clone()))
+            });
+        let admin = s.create_group_admins.contains(pk);
+        let st = store.clone();
+        let pk = pk.clone();
+        pills = pills.child(pill(
+            SharedString::from(format!("cg-admin-{ix}")),
+            if admin { format!("★ {name}") } else { name },
+            None,
+            admin,
+            p,
+            move |cx| {
+                st.update(cx, |st, cx| {
+                    st.toggle_create_group_admin(&pk);
+                    cx.notify();
+                });
+            },
+        ));
+    }
+    section.child(pills).into_any_element()
 }
 
 /// A filter that is on or off.
