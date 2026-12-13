@@ -643,7 +643,8 @@ impl AppState {
     /// server hides, and the channels it leaves off a list of those this
     /// account follows, with their threads. It finds the server once, so it
     /// suits going through every room, as [`Self::in_scope`] for each
-    /// doesn't with many servers.
+    /// doesn't with many servers. Among the DMs, the pinned ones come
+    /// first, the first pinned first.
     pub fn scoped_rooms(&self) -> impl Iterator<Item = &ChatRoom> {
         let server = match &self.navigation {
             Navigation::DirectMessages => None,
@@ -668,7 +669,9 @@ impl AppState {
             })
             .map(|room| room.parent.as_deref().unwrap_or(&room.id))
             .collect();
-        self.rooms
+        let dms = channels.is_none();
+        let mut rooms: Vec<&ChatRoom> = self
+            .rooms
             .iter()
             .map(Arc::as_ref)
             .filter(move |room| match &channels {
@@ -681,6 +684,17 @@ impl AppState {
                             && !shown.contains(room.parent.as_deref().unwrap_or(&room.id)))
                 }
             })
+            .collect();
+        if dms && !self.pinned.is_empty() {
+            // Stable: the rest keep their order.
+            rooms.sort_by_key(|room| {
+                self.pinned
+                    .iter()
+                    .position(|id| *id == room.id)
+                    .unwrap_or(usize::MAX)
+            });
+        }
+        rooms.into_iter()
     }
 
     /// Who else is typing in the open conversation, as the composer says it; empty

@@ -568,6 +568,39 @@ fn forwarding_sends_a_message_to_the_conversations_chosen() {
 }
 
 #[test]
+fn pinned_dms_come_first_in_the_order_pinned() {
+    let mut app = connected();
+    app.apply(Event::Rooms(RoomIndex {
+        rooms: vec![
+            preview_room("dm-a", "Ann", true, 2),
+            preview_room("dm-b", "Ben", true, 2),
+            preview_room("dm-c", "Cat", true, 2),
+            preview_room("general", "general", false, 3),
+        ],
+        servers: Vec::new(),
+    }));
+    app.dispatch(Action::Navigate(Navigation::DirectMessages));
+    let order = |app: &Application| -> Vec<String> {
+        app.state.scoped_rooms().map(|r| r.name.clone()).collect()
+    };
+    assert_eq!(order(&app), ["Ann", "Ben", "Cat"]);
+    app.dispatch(Action::Pin {
+        room: "dm-c".into(),
+        pinned: true,
+    });
+    app.dispatch(Action::Pin {
+        room: "dm-b".into(),
+        pinned: true,
+    });
+    assert_eq!(order(&app), ["Cat", "Ben", "Ann"]);
+    app.dispatch(Action::Pin {
+        room: "dm-c".into(),
+        pinned: false,
+    });
+    assert_eq!(order(&app), ["Ben", "Ann", "Cat"]);
+}
+
+#[test]
 fn room_membership_loss_moves_selection_and_server_loss_returns_to_dms() {
     let mut app = connected();
     app.dispatch(Action::Navigate(Navigation::Server("friends".into())));
