@@ -15,17 +15,14 @@ use kit::ui::Pressable;
 
 use crate::ui::{store::HushroomStore, theme::HushroomPalette, views::common::render_avatar};
 
-/// How wide the card is, as near the Settings window's width as the
-/// window allows.
-pub const CARD_WIDTH: f32 = 920.0;
+/// How wide the card is: one column, as wide as the window allows up to this.
+pub const CARD_WIDTH: f32 = 600.0;
 /// How tall the banner is, and the plain strip when there is none.
 const BANNER_HEIGHT: f32 = 180.0;
 const STRIP_HEIGHT: f32 = 64.0;
 /// How large the avatar is, and how far it reaches up over the banner.
 pub const AVATAR_SIZE: f32 = 88.0;
 pub const AVATAR_OVERLAP: f32 = 44.0;
-/// The narrowest either column gets before the groups move under the rest.
-pub const COLUMN_MIN_WIDTH: f32 = 320.0;
 /// How large a group's picture is in its row.
 const GROUP_PICTURE: f32 = 40.0;
 

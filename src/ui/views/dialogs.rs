@@ -8,7 +8,7 @@ use kit::primitives::{ControlSize, Sizable};
 use kit::scroll::SmoothScrollViewport;
 use kit::text::Input;
 use kit::ui::{
-    AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, DescriptionList, Dialog,
+    AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog,
     Kbd, Lightbox, LightboxSlide, ModalShell, Pressable, QrCode, SearchInput, Switch, toast_error,
     toast_info,
 };
@@ -1792,19 +1792,18 @@ pub fn render_dialogs(
                                 ),
                         )
                         .child(
-                            // Who they are, their voice and their key on the
-                            // left; the groups in common on the right, or
-                            // under the rest when the window is narrow.
+                            // One column: who they are, their nickname, their
+                            // volume and their key, then the groups in common
+                            // last, so a long list never pushes the rest down
+                            // and the card opens at its top.
                             div()
                                 .w_full()
                                 .flex()
-                                .flex_wrap()
-                                .items_start()
+                                .flex_col()
                                 .gap_5()
                                 .child(
                                     div()
-                                        .flex_1()
-                                        .min_w(px(profile_card::COLUMN_MIN_WIDTH))
+                                        .w_full()
                                         .flex()
                                         .flex_col()
                                         .gap_3()
@@ -1893,12 +1892,30 @@ pub fn render_dialogs(
                                                     .flex_col()
                                                     .gap_2()
                                                     .child(
-                                                        DescriptionList::vertical()
-                                                            .bordered(true)
-                                                            .with_control_size(ControlSize::Xs)
-                                                            .item("Nostr Identity", prof.id.clone(), 1),
-                                                    )
-                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .flex_wrap()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .when_some(
+                                                                hushroom_core::cordn::encode_npub(&prof.id),
+                                                                |row, npub| {
+                                                                    let page = format!("https://nostr.at/{npub}");
+                                                                    row.child(
+                                                                        Button::new(
+                                                                            "prof-open-nostr",
+                                                                            "View Nostr Profile",
+                                                                        )
+                                                                        .size(ButtonSize::Xs)
+                                                                        .variant(ButtonVariant::Ghost)
+                                                                        .icon(Lucide::ExternalLink)
+                                                                        .on_click(move |_, _, _| {
+                                                                            crate::ui::browser::open(&page);
+                                                                        }),
+                                                                    )
+                                                                },
+                                                            )
+                                                            .child(
                                                         Button::new(
                                                             "prof-toggle-qr",
                                                             if prof_qr_open {
@@ -1913,6 +1930,7 @@ pub fn render_dialogs(
                                                         .on_click(move |_, _, cx| {
                                                             qr_toggle.update(cx, |v, _| *v = !*v);
                                                         }),
+                                                            ),
                                                     )
                                                     .when(prof_qr_open, |qd| {
                                                         qd.child(
@@ -1927,12 +1945,7 @@ pub fn render_dialogs(
                                             )
                                         }),
                                 )
-                                .children(groups_view.map(|groups| {
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(profile_card::COLUMN_MIN_WIDTH))
-                                        .child(groups)
-                                })),
+                                .children(groups_view.map(|groups| div().w_full().child(groups))),
                         ),
                 )
                 .into_any_element(),
