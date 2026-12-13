@@ -50,7 +50,7 @@ use tokio::{
 use crate::{
     chat::{
         Attachment, ChatMember, ChatMessage, ChatRoom, ChatServer, ChessNip64, Command, Contact,
-        Delivery, Direction, Event, ForwardFailure, History, NewPoll, Notice, NoticeKind,
+        Delivery, Direction, Event, ForwardFailure, History, MediaPrivacy, NewPoll, Notice, NoticeKind,
         Notification, Picture, Placement, Poll, PollAnswer, Reaction, Reacts, Reply, Role,
         RoomIndex, ServerFolder, Start, Video, VideoCommand, decode_expression_preview,
         decode_preview, decode_view, notification_text, plain_snippet, rooms_with_member,
@@ -1030,6 +1030,83 @@ pub(super) enum PreviewJob {
     Linked { media: MediaReference },
 }
 
+/// Which previews are fetched as their row shows: all of them while
+/// [`MediaPrivacy::auto_load`] is on, and otherwise only the pictures whose
+/// Load button was pressed. Custom emoji have no button, so they wait while
+/// it is off, as on cordn.net. Every job is still built, so a press knows
+/// what to fetch.
+pub(super) struct MediaGate {
+    pub(super) privacy: MediaPrivacy,
+    /// The cache keys of the pictures whose Load button was pressed. They
+    /// stay loaded until the app closes.
+    revealed: HashSet<String>,
+    /// The pictures waiting for their Load button in the rows last built,
+    /// by item: each attachment's index and its preview's cache key.
+    pub(super) held: HashMap<String, Vec<(usize, String)>>,
+}
+
+impl MediaGate {
+    pub(super) fn new(privacy: MediaPrivacy) -> Self {
+        Self {
+            privacy,
+            revealed: HashSet::new(),
+            held: HashMap::new(),
+        }
+    }
+
+    /// Whether the preview with this cache key is fetched as it shows.
+    pub(super) fn admits(&self, cache_key: &str) -> bool {
+        self.privacy.auto_load || self.revealed.contains(cache_key)
+    }
+
+    /// The Load button of an item's attachment was pressed: its picture is
+    /// fetched from now on. False when it wasn't waiting.
+    pub(super) fn reveal(&mut self, item: &str, index: usize) -> bool {
+        let Some(key) = self
+            .held
+            .get(item)
+            .and_then(|held| held.iter().find(|(i, _)| *i == index))
+            .map(|(_, key)| key.clone())
+        else {
+            return false;
+        };
+        self.revealed.insert(key)
+    }
+}
+
+/// The previews to fetch for these rows, taken in `order`: those not
+/// already here or on their way, and that the gate lets through. Those here
+/// are marked as just used, so they stay.
+pub(super) fn previews_to_fetch(
+    rows: &[(String, Vec<String>, Vec<(String, PreviewJob)>)],
+    order: impl IntoIterator<Item = usize>,
+    previews: &mut PreviewCache,
+    inflight: &HashSet<String>,
+    gate: &MediaGate,
+) -> Vec<(String, PreviewJob)> {
+    let mut wanted = Vec::new();
+    let mut seen = HashSet::new();
+    for row_ix in order {
+        let (_, present_keys, jobs) = &rows[row_ix];
+        for key in present_keys {
+            previews.touch(key);
+        }
+        for (cache_key, job) in jobs {
+            if previews.peek(cache_key).is_some() {
+                previews.touch(cache_key);
+                continue;
+            }
+            if gate.admits(cache_key)
+                && !inflight.contains(cache_key)
+                && seen.insert(cache_key.clone())
+            {
+                wanted.push((cache_key.clone(), job.clone()));
+            }
+        }
+    }
+    wanted
+}
+
 #[derive(Default)]
 pub(super) struct PreviewCache {
     entries: HashMap<String, PreviewCacheEntry>,
@@ -1121,6 +1198,7 @@ pub(crate) struct Cordn {
     /// Off, they stay links and nothing is looked up.
     embedded_notes: bool,
     preview_inflight: HashSet<String>,
+    media_gate: MediaGate,
     avatar_inflight: HashSet<String>,
     profile_inflight: HashSet<String>,
     watched_coordinators: HashSet<String>,
@@ -1333,6 +1411,7 @@ impl Cordn {
             linked_media: HashMap::new(),
             embedded_notes: crate::chat::starting_embedded_notes(),
             preview_inflight: HashSet::new(),
+            media_gate: MediaGate::new(crate::chat::starting_media_privacy()),
             avatar_inflight: HashSet::new(),
             profile_inflight: HashSet::new(),
             watched_coordinators: HashSet::new(),
@@ -1897,22 +1976,15 @@ impl Cordn {
         }
 
         self.preview_queue.clear();
-        let mut seen = HashSet::new();
-        for row_ix in order {
-            let (_, present_keys, jobs) = &self.open_missing_previews[row_ix];
-            for key in present_keys {
-                self.previews.touch(key);
-            }
-            for (cache_key, job) in jobs {
-                if self.previews.peek(cache_key).is_some() {
-                    self.previews.touch(cache_key);
-                    continue;
-                }
-                if !self.preview_inflight.contains(cache_key) && seen.insert(cache_key.clone()) {
-                    self.preview_queue
-                        .push_back((room.clone(), cache_key.clone(), job.clone()));
-                }
-            }
+        let wanted = previews_to_fetch(
+            &self.open_missing_previews,
+            order,
+            &mut self.previews,
+            &self.preview_inflight,
+            &self.media_gate,
+        );
+        for (cache_key, job) in wanted {
+            self.preview_queue.push_back((room.clone(), cache_key, job));
         }
         self.pump_preview_queue();
     }
@@ -2050,6 +2122,10 @@ impl Cordn {
     }
 
     fn fetch_pictures(&mut self, urls: Vec<String>) {
+        // Avatars, group pictures and banners: none with them turned off.
+        if !self.media_gate.privacy.avatars {
+            return;
+        }
         for url in urls {
             if !url.starts_with("http://") && !url.starts_with("https://") {
                 continue;
@@ -2529,6 +2605,60 @@ mod attachment_failure_tests {
 mod tests {
     use super::*;
     use hushroom_cordn::codec::envelope::Envelope;
+
+    #[test]
+    fn with_auto_load_off_no_preview_is_queued_until_its_load_button_is_pressed() {
+        let media = MediaReference {
+            url: "https://pics.example.com/cat.png".into(),
+            mime: "image/png".into(),
+            filename: "cat.png".into(),
+            plaintext_hash_hex: String::new(),
+            nonce_hex: String::new(),
+            version: String::new(),
+            dim: None,
+            blurhash: None,
+            thumbhash: None,
+            alt: None,
+            duration_ms: None,
+            waveform: None,
+        };
+        let picture = "linked:https://pics.example.com/cat.png".to_owned();
+        let emoji = "emoji:party:https://pics.example.com/party.png".to_owned();
+        let rows = vec![(
+            "e:1".to_owned(),
+            Vec::new(),
+            vec![
+                (picture.clone(), PreviewJob::Linked { media: media.clone() }),
+                (emoji.clone(), PreviewJob::Linked { media }),
+            ],
+        )];
+        let inflight = HashSet::new();
+        let mut previews = PreviewCache::default();
+        let mut queued = |gate: &MediaGate| -> Vec<String> {
+            previews_to_fetch(&rows, [0], &mut previews, &inflight, gate)
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect()
+        };
+
+        let mut gate = MediaGate::new(MediaPrivacy {
+            auto_load: false,
+            avatars: true,
+        });
+        gate.held.insert("e:1".into(), vec![(0, picture.clone())]);
+        assert!(queued(&gate).is_empty(), "nothing is fetched by itself");
+
+        assert!(!gate.reveal("e:1", 1), "only a waiting picture has a button");
+        assert!(gate.reveal("e:1", 0));
+        assert_eq!(
+            queued(&gate),
+            vec![picture.clone()],
+            "the picture pressed for, and not the message's custom emoji"
+        );
+
+        gate.privacy.auto_load = true;
+        assert_eq!(queued(&gate), vec![picture, emoji]);
+    }
 
     #[test]
     fn a_poll_that_never_ends_sends_no_end_time() {

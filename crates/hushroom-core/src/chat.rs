@@ -1660,6 +1660,9 @@ pub struct ChatMessage {
     pub emoji: Vec<CustomEmoji>,
     /// Decoded Cordn custom emojis, stickers, and shrunk inline GIFs keyed by `shortcode` (without colons).
     pub inline_emojis: Vec<(String, Arc<Picture>)>,
+    /// The attachments, by index, whose picture is not fetched until their
+    /// Load button is pressed: [`MediaPrivacy::auto_load`].
+    pub held_media: Vec<usize>,
     pub can_reply: bool,
     pub can_edit: bool,
     pub can_delete: bool,
@@ -1878,6 +1881,50 @@ pub enum Start {
     Cordn(CordnStart),
 }
 
+/// What is fetched from other people's servers without being asked for,
+/// as Settings → Preferences says. Each such fetch tells the server the
+/// person's IP address. Both are on unless turned off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MediaPrivacy {
+    /// Attached pictures and the pictures a message links to come as their
+    /// row shows. Off, each waits for its Load button,
+    /// [`Command::LoadMedia`], and custom emoji in messages show as their
+    /// `:shortcode:`.
+    pub auto_load: bool,
+    /// Profile pictures, group pictures and banners. Off, initials show.
+    pub avatars: bool,
+}
+
+impl Default for MediaPrivacy {
+    fn default() -> Self {
+        Self {
+            auto_load: true,
+            avatars: true,
+        }
+    }
+}
+
+static HOLD_MEDIA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HIDE_AVATARS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The [`MediaPrivacy`] a backend starts with. It fetches as it signs in,
+/// before it reads its first command, so the saved choice is set here
+/// first; [`Command::MediaPrivacy`] changes it afterwards.
+pub fn set_starting_media_privacy(media: MediaPrivacy) {
+    use std::sync::atomic::Ordering;
+    HOLD_MEDIA.store(!media.auto_load, Ordering::Relaxed);
+    HIDE_AVATARS.store(!media.avatars, Ordering::Relaxed);
+}
+
+/// See [`set_starting_media_privacy`].
+pub fn starting_media_privacy() -> MediaPrivacy {
+    use std::sync::atomic::Ordering;
+    MediaPrivacy {
+        auto_load: !HOLD_MEDIA.load(Ordering::Relaxed),
+        avatars: !HIDE_AVATARS.load(Ordering::Relaxed),
+    }
+}
+
 /// How a message goes, besides what it says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SendOptions {
@@ -1897,6 +1944,14 @@ pub enum Command {
     /// first show: none is fetched before. Each that arrives comes with the
     /// next snapshot.
     Expressions(Vec<String>),
+    /// What is fetched without being asked for, from now on.
+    MediaPrivacy(MediaPrivacy),
+    /// Fetch the picture of one attachment of the open room that waits
+    /// for its Load button: [`ChatMessage::held_media`]. It stays loaded.
+    LoadMedia {
+        item: String,
+        index: usize,
+    },
     #[cfg(feature = "cordn")]
     Cordn(CordnCommand),
     /// Whether the Nostr notes messages link to show as cards, looked up

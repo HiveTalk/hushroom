@@ -498,6 +498,12 @@ impl ImageCache {
         thumb
     }
 
+    /// Forgets which pictures were asked for, so those that show are asked
+    /// for again, as when avatars are turned back on.
+    pub fn forget_requested_pictures(&self) {
+        self.inner.borrow_mut().requested.clear();
+    }
+
     /// Drains newly requested picture URLs so the store can dispatch `Action::LoadPictures`.
     pub fn take_pending(&self) -> Vec<String> {
         std::mem::take(&mut self.inner.borrow_mut().pending_fetch)

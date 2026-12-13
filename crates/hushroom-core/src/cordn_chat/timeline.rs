@@ -215,6 +215,10 @@ impl Cordn {
         let Ok(Some(group_info)) = self.runtime.store_group_info(&gid) else {
             return vec![];
         };
+        if for_open_room {
+            // Only the open room's rows have Load buttons to press.
+            self.media_gate.held.clear();
+        }
         let mut stored = if for_open_room {
             self.open_window_messages(&gid)
         } else {
@@ -536,6 +540,9 @@ impl Cordn {
 
             let mut row_present_keys: Vec<String> = Vec::new();
             let mut row_missing_jobs: Vec<(String, PreviewJob)> = Vec::new();
+            // The pictures waiting for their Load button: by attachment
+            // index, with their preview's cache key.
+            let mut row_held: Vec<(usize, String)> = Vec::new();
             let emoji_media = EmojiMedia::find(&m.tags);
             let has_custom_react = annotations
                 .reactions
@@ -608,6 +615,9 @@ impl Cordn {
                                 {
                                     full_ref.url =
                                         format!("{base}/{}", full_ref.plaintext_hash_hex);
+                                }
+                                if !self.media_gate.admits(&cache_key) {
+                                    row_held.push((attachments.len(), cache_key.clone()));
                                 }
                                 row_missing_jobs.push((
                                     cache_key.clone(),
@@ -701,7 +711,11 @@ impl Cordn {
                     put_inline_emoji(&mut inline_emojis, pe.name, pic.clone());
                 } else {
                     self.register_custom_emoji_shortcode(&pe.name, &pe.url);
-                    self.queue_emoji_url_fetch(&pe.name, &pe.url);
+                    // A message's custom emoji wait while media doesn't load
+                    // by itself, showing their shortcode, as on cordn.net.
+                    if self.media_gate.privacy.auto_load {
+                        self.queue_emoji_url_fetch(&pe.name, &pe.url);
+                    }
                 }
             }
             // 3. Any `:shortcode:` in message text that matches a built-in sticker or cached custom emoji.
@@ -711,7 +725,7 @@ impl Cordn {
                 }
                 if let Some(pic) = self.custom_emoji_pictures.get(&sc) {
                     put_inline_emoji(&mut inline_emojis, sc, pic.clone());
-                } else {
+                } else if self.media_gate.privacy.auto_load {
                     // Fetched as it first shows.
                     self.want_expressions([sc]);
                 }
@@ -727,7 +741,7 @@ impl Cordn {
                     if !sc.is_empty() {
                         if let Some(pic) = self.custom_emoji_pictures.get(sc) {
                             put_inline_emoji(&mut inline_emojis, sc.to_owned(), pic.clone());
-                        } else if entry.custom.is_none() {
+                        } else if entry.custom.is_none() && self.media_gate.privacy.auto_load {
                             self.want_expressions([sc.to_owned()]);
                         }
                     }
@@ -795,6 +809,9 @@ impl Cordn {
                     if looked.is_some() {
                         row_present_keys.push(cache_key.clone());
                     } else if !shown.is_video() {
+                        if !self.media_gate.admits(&cache_key) {
+                            row_held.push((attachments.len(), cache_key.clone()));
+                        }
                         row_missing_jobs.push((
                             cache_key,
                             PreviewJob::Linked {
@@ -838,6 +855,9 @@ impl Cordn {
                             if looked.is_some() {
                                 row_present_keys.push(cache_key.clone());
                             } else if !shown.is_video() {
+                                if !self.media_gate.admits(&cache_key) {
+                                    row_held.push((attachments.len(), cache_key.clone()));
+                                }
                                 row_missing_jobs.push((
                                     cache_key,
                                     PreviewJob::Linked {
@@ -910,8 +930,14 @@ impl Cordn {
                 can_react: true,
                 can_forward: true,
                 can_pin: true,
+                held_media: row_held.iter().map(|(index, _)| *index).collect(),
                 ..Default::default()
             });
+            if row_held.is_empty() {
+                self.media_gate.held.remove(&row_item);
+            } else {
+                self.media_gate.held.insert(row_item.clone(), row_held);
+            }
             rows_missing.push((row_item, row_present_keys, row_missing_jobs));
         }
 
@@ -927,6 +953,7 @@ impl Cordn {
                     }
                     for (cache_key, job) in jobs {
                         if self.previews.peek(&cache_key).is_none()
+                            && self.media_gate.admits(&cache_key)
                             && !self.preview_inflight.contains(&cache_key)
                             && !self
                                 .preview_queue

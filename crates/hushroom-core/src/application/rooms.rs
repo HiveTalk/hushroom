@@ -534,8 +534,11 @@ impl Application {
     }
 
     pub(super) fn load_pictures(&mut self, urls: Vec<String>) -> Vec<Effect> {
+        let avatars = self.state.media.avatars;
         let wanted: Vec<String> = urls
             .into_iter()
+            // With avatars off, none is asked for, nor marked as asked.
+            .filter(|url| avatars || super::is_custom_emoji(url))
             .filter(|url| self.requested_pictures.insert(url.clone()))
             .collect();
         for url in &wanted {

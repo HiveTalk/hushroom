@@ -1019,6 +1019,9 @@ impl HushroomStore {
         app.dispatch(Action::StripTracking(
             layout.strip_tracking.unwrap_or(true),
         ));
+        // And what loads without being asked for, before anything does.
+        hushroom_core::chat::set_starting_media_privacy(layout.media_privacy());
+        app.dispatch(Action::MediaPrivacy(layout.media_privacy()));
         let initial_sidebar_open = !layout.sidebar_collapsed;
         let initial_share_res = layout.effective_share_resolution();
         let initial_share_fps = layout.effective_share_fps();
