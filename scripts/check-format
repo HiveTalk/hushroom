@@ -8,6 +8,7 @@ set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 own=(
+  src/gif_search.rs
   src/keychain.rs
   src/notify_macos.rs
   src/ui/app_menu.rs

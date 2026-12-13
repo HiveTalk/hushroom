@@ -1624,6 +1624,18 @@ fn build_expression_picker_popover(
         .trim()
         .trim_matches(':')
         .to_ascii_lowercase();
+    // The GIFs tab searches gifs.nostr.build for a message; a reaction
+    // picks from the account's own GIFs only.
+    let composing = !matches!(emoji_picker, Some(EmojiTarget::Reaction(_)));
+    if composing && expression_tab == ExpressionTab::Gifs {
+        let raw = emoji_search_input.read(cx).content.to_string();
+        if crate::gif_search::effective_query(&raw) != store.read(cx).gif_search.wanted {
+            let st = store.clone();
+            cx.defer(move |app| {
+                st.update(app, |s, cx| s.want_gif_search(&raw, cx));
+            });
+        }
+    }
 
     // Collect custom emojis, stickers, and user GIFs from CordnSnapshot
     let (custom_emojis, sticker_items, user_gifs, frequent_list, selected_room_id) = {
@@ -1747,6 +1759,7 @@ fn build_expression_picker_popover(
                     .placeholder(match expression_tab {
                         ExpressionTab::Emoji => "Search :shortcode: or emoji...",
                         ExpressionTab::Stickers => "Search stickers...",
+                        ExpressionTab::Gifs if composing => "Search GIFs...",
                         ExpressionTab::Gifs => "Search your GIFs...",
                     }),
             ),
@@ -2419,6 +2432,11 @@ fn build_expression_picker_popover(
                         ),
                 );
 
+            let nostr_section = composing.then(|| {
+                nostr_build_gifs(store, emoji_search_input, &p, !filtered_gifs.is_empty(), cx)
+            });
+            let gif_credit = composing.then(|| gif_credit(&p));
+
             div()
                 .w_full()
                 .flex()
@@ -2428,7 +2446,13 @@ fn build_expression_picker_popover(
                 .child(
                     div().w_full().h(px(225.0)).flex().flex_col().child(
                         SmoothScrollViewport::new("emoji-picker-scroll-vp", emoji_scroll).child(
-                            if filtered_gifs.is_empty() {
+                            div().w_full().flex().flex_col().gap_2().children(
+                                (composing && !filtered_gifs.is_empty())
+                                    .then(|| gif_section_label("Your GIFs", &p)),
+                            ).child(
+                            if filtered_gifs.is_empty() && composing {
+                                div().into_any_element()
+                            } else if filtered_gifs.is_empty() {
                                 div()
                                     .w_full()
                                     .h(px(190.0))
@@ -2605,10 +2629,12 @@ fn build_expression_picker_popover(
                                         },
                                     ))
                                     .into_any_element()
-                            },
+                            })
+                            .children(nostr_section),
                         ),
                     ),
                 )
+                .children(gif_credit)
                 .into_any_element()
         }
     };
@@ -2622,6 +2648,200 @@ fn build_expression_picker_popover(
         .child(search_row)
         .children(add_custom_drawer)
         .child(body_el)
+        .into_any_element()
+}
+
+/// A heading over one part of the GIFs tab.
+fn gif_section_label(text: &'static str, p: &HushroomPalette) -> gpui::AnyElement {
+    div()
+        .text_size(px(10.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.muted)
+        .child(text)
+        .into_any_element()
+}
+
+/// The GIFs tab's search of gifs.nostr.build: the starter words while the
+/// box is empty, then what the search found. Picking one puts its address
+/// in the message, which shows it as a picture.
+fn nostr_build_gifs(
+    store: &Entity<HushroomStore>,
+    search_input: &Entity<kit::text::InputState>,
+    p: &HushroomPalette,
+    after_own: bool,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    use crate::gif_search::{STARTERS, SearchState, normalize_query};
+    let typed = normalize_query(&search_input.read(cx).content).is_some();
+    let s = store.read(cx);
+    let state = s.gif_search.state;
+    let wanted = s.gif_search.wanted.clone();
+    let tiles: Vec<(String, String, Option<Arc<RenderImage>>, bool)> = s
+        .gif_search
+        .tiles
+        .iter()
+        .map(|t| {
+            (
+                t.hit.url.clone(),
+                t.hit.title.clone(),
+                t.picture.as_ref().and_then(|pic| s.images.get_picture(pic)),
+                t.picture_failed,
+            )
+        })
+        .collect();
+
+    let starters = (!typed).then(|| {
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .children(STARTERS.iter().map(|&word| {
+                let input = search_input.clone();
+                Button::new(SharedString::from(format!("gif-starter-{word}")), word)
+                    .size(ButtonSize::Xs)
+                    .variant(if wanted == word {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Outline
+                    })
+                    .on_click(move |_, _, cx| {
+                        input.update(cx, |inp, cx| inp.set_content(word, cx));
+                    })
+            }))
+    });
+
+    let note = |text: String| {
+        div()
+            .w_full()
+            .py_3()
+            .text_center()
+            .text_size(px(11.0))
+            .text_color(p.muted)
+            .child(text)
+            .into_any_element()
+    };
+    let body = match state {
+        SearchState::RateLimited => {
+            note("Too many GIF searches right now. Try again in a minute.".into())
+        }
+        SearchState::Failed => {
+            let st_retry = store.clone();
+            div()
+                .w_full()
+                .py_2()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1p5()
+                .child(note("GIF search isn't available right now.".into()))
+                .child(
+                    Button::new("gif-search-retry", "Retry")
+                        .size(ButtonSize::Xs)
+                        .variant(ButtonVariant::Outline)
+                        .on_click(move |_, _, cx| {
+                            st_retry.update(cx, |s, cx| s.retry_gif_search(cx));
+                        }),
+                )
+                .into_any_element()
+        }
+        _ if tiles.is_empty() && state == SearchState::Done => {
+            note(format!("No GIFs found for \u{201c}{wanted}\u{201d}."))
+        }
+        _ if tiles.is_empty() => note("Searching\u{2026}".into()),
+        _ => div()
+            .w_full()
+            .pr_2()
+            .flex()
+            .flex_wrap()
+            .gap_1p5()
+            .children(tiles.into_iter().enumerate().map(
+                |(ix, (url, title, picture, failed))| {
+                    let st_pick = store.clone();
+                    let tile = div()
+                        .id(SharedString::from(format!("nostr-build-gif-{ix}")))
+                        .w(px(112.0))
+                        .h(px(84.0))
+                        .rounded_md()
+                        .overflow_hidden()
+                        .bg(p.sunken)
+                        .border_1()
+                        .border_color(p.line)
+                        .hover(move |st| st.border_color(p.accent))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            st_pick.update(cx, |s, cx| {
+                                s.insert_composer_snippet(&format!("{url} "), 0, cx);
+                                s.emoji_picker = None;
+                                cx.notify();
+                            });
+                        })
+                        .child(match picture {
+                            Some(ri) => img(ri)
+                                .size_full()
+                                .object_fit(gpui::ObjectFit::Cover)
+                                .into_any_element(),
+                            None if failed => div()
+                                .p_1()
+                                .text_size(px(10.0))
+                                .text_color(p.muted)
+                                .text_center()
+                                .child(if title.is_empty() {
+                                    "GIF".to_owned()
+                                } else {
+                                    title.clone()
+                                })
+                                .into_any_element(),
+                            None => Icon::new(Lucide::Image)
+                                .size(px(20.0))
+                                .color(p.faint)
+                                .into_any_element(),
+                        });
+                    if title.is_empty() {
+                        tile
+                    } else {
+                        attach_tooltip(tile, SharedString::from(format!("nostr-build-gif-tip-{ix}")), title)
+                    }
+                },
+            ))
+            .into_any_element(),
+    };
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .children(after_own.then(|| gif_section_label("nostr.build", p)))
+        .children(starters)
+        .child(body)
+        .into_any_element()
+}
+
+/// The credit nostr.build asks for wherever its GIFs are searched.
+fn gif_credit(p: &HushroomPalette) -> gpui::AnyElement {
+    let link = p.accent;
+    div()
+        .w_full()
+        .flex()
+        .justify_end()
+        .items_center()
+        .gap_1()
+        .text_size(px(10.5))
+        .text_color(p.muted)
+        .child("GIFs from")
+        .child(
+            div()
+                .id("nostr-build-credit")
+                .text_color(link)
+                .hover(|st| st.underline())
+                .on_click(|_, _, _| crate::ui::browser::open(crate::gif_search::CREDIT_URL))
+                .child("nostr.build"),
+        )
         .into_any_element()
 }
 

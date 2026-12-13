@@ -508,6 +508,8 @@ pub struct HushroomStore {
     /// Who the New DM dialog offers to message: `None` until the latest
     /// look has been answered. See `views::people_directory`.
     pub people_directory: Option<hushroom_core::people_directory::Directory>,
+    /// The GIFs tab's search of gifs.nostr.build. See `crate::gif_search`.
+    pub gif_search: crate::gif_search::GifSearch,
     /// The latest look at who can be messaged, counted so that an answer to
     /// an earlier one is dropped; `None` when none is wanted.
     pub people_directory_asked: Option<u64>,
@@ -1133,6 +1135,7 @@ impl HushroomStore {
             new_dm_show_advanced: false,
             new_dm_coordinator: None,
             people_directory: None,
+            gif_search: Default::default(),
             people_directory_asked: None,
             people_directory_count: 0,
             people_directory_place: Default::default(),
@@ -3199,6 +3202,67 @@ impl HushroomStore {
             }
             _ => false,
         }
+    }
+
+    /// Searches gifs.nostr.build for what the GIFs tab's box holds, once
+    /// typing has paused, unless that is what was last asked for. The
+    /// previews follow, each as it comes.
+    pub fn want_gif_search(&mut self, raw: &str, cx: &mut Context<Self>) {
+        let query = crate::gif_search::effective_query(raw);
+        let Some(request) = self.gif_search.want(query) else {
+            return;
+        };
+        cx.notify();
+        self.run_gif_search(request, true, cx);
+    }
+
+    /// Asks again for the GIF search that failed.
+    pub fn retry_gif_search(&mut self, cx: &mut Context<Self>) {
+        if let Some(request) = self.gif_search.retry() {
+            cx.notify();
+            self.run_gif_search(request, false, cx);
+        }
+    }
+
+    fn run_gif_search(&mut self, request: u64, debounce: bool, cx: &mut Context<Self>) {
+        use crate::gif_search::{self, SearchError};
+        let runtime = self.runtime.clone();
+        let query = self.gif_search.wanted.clone();
+        cx.spawn(async move |this, cx| {
+            if debounce {
+                cx.background_executor().timer(gif_search::DEBOUNCE).await;
+                let current = this
+                    .read_with(cx, |s, _| s.gif_search.is_current(request))
+                    .unwrap_or(false);
+                if !current {
+                    return;
+                }
+            }
+            let found = runtime
+                .spawn(gif_search::search(query))
+                .await
+                .unwrap_or_else(|error| Err(SearchError::Unavailable(error.to_string())));
+            let Ok(previews) = this.update(cx, |s, cx| {
+                cx.notify();
+                s.gif_search.answered(request, found)
+            }) else {
+                return;
+            };
+            for preview in previews {
+                let task = runtime.spawn(gif_search::preview(preview.clone()));
+                let this = this.clone();
+                cx.spawn(async move |cx| {
+                    let picture = task.await.ok().flatten();
+                    let _ = this.update(cx, |s, cx| {
+                        if s.gif_search.pictured(request, &preview, picture) {
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+        })
+        .detach();
     }
 
     pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
