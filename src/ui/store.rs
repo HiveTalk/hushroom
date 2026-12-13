@@ -470,6 +470,9 @@ pub struct HushroomStore {
     pub invite_qr_open: bool,
     pub security_modal_open: bool,
     pub mute_dialog_room: Option<String>,
+    /// The sidebar row whose menu is open, and the point it opens at: a
+    /// right-click and the row's ⋮ button both open it through this.
+    pub room_row_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
     pub switcher_filter: SwitcherFilter,
     pub switcher_selected_idx: usize,
     #[allow(dead_code)]
@@ -1075,6 +1078,7 @@ impl HushroomStore {
             invite_qr_open: false,
             security_modal_open: false,
             mute_dialog_room: None,
+            room_row_menu: None,
             switcher_filter: SwitcherFilter::All,
             switcher_selected_idx: 0,
             right_inspector_tab: RightInspectorTab::Members,

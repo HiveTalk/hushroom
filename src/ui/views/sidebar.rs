@@ -2035,6 +2035,109 @@ fn render_sidebar_and_dock(
     (sidebar_el, bottom_dock_el)
 }
 
+/// Where the menu of `rid`'s sidebar row is open, if it is.
+fn row_menu_at(
+    store: &Entity<HushroomStore>,
+    rid: &str,
+    cx: &App,
+) -> Option<gpui::Point<gpui::Pixels>> {
+    store
+        .read(cx)
+        .room_row_menu
+        .as_ref()
+        .filter(|(r, _)| r == rid)
+        .map(|(_, at)| *at)
+}
+
+/// Hands a row's menu to the store, so that a right-click and the row's ⋮
+/// button open the one menu.
+fn control_row_menu(
+    menu: ContextMenu,
+    store: &Entity<HushroomStore>,
+    rid: &str,
+    at: Option<gpui::Point<gpui::Pixels>>,
+) -> ContextMenu {
+    let store = store.clone();
+    let rid = rid.to_owned();
+    menu.open(at.is_some())
+        .position(at.unwrap_or_else(|| gpui::point(px(0.0), px(0.0))))
+        .on_open_change(move |open, at, _, cx| {
+            store.update(cx, |st, cx| {
+                if open {
+                    st.room_row_menu = Some((rid.clone(), at));
+                } else if st.room_row_menu.as_ref().is_some_and(|(r, _)| *r == rid) {
+                    st.room_row_menu = None;
+                } else {
+                    return;
+                }
+                cx.notify();
+            });
+        })
+}
+
+/// The ⋮ button of a sidebar row: opens the row's menu under the button.
+fn row_menu_button(
+    store: &Entity<HushroomStore>,
+    btn_id: SharedString,
+    rid: &str,
+    hover_bg: gpui::Hsla,
+    p: &HushroomPalette,
+) -> gpui::AnyElement {
+    let bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::<gpui::Pixels>::default()));
+    let bounds_prepaint = bounds.clone();
+    // The menu closes on any press outside it, this button's too, before the
+    // button hears the press: note whether it was open, so that a second
+    // press closes the menu instead of opening it again.
+    let was_open = std::rc::Rc::new(std::cell::Cell::new(false));
+    let was_open_cap = was_open.clone();
+    let store_cap = store.clone();
+    let store_open = store.clone();
+    let rid_cap = rid.to_owned();
+    let rid_open = rid.to_owned();
+    let tip_id = SharedString::from(format!("tip-{btn_id}"));
+    attach_tooltip(
+        div()
+            .id(btn_id)
+            .relative()
+            .w(px(22.0))
+            .h(px(22.0))
+            .rounded_sm()
+            .flex()
+            .items_center()
+            .justify_center()
+            .hover(move |st| st.bg(hover_bg))
+            .capture_any_mouse_down(move |_, _, cx| {
+                was_open_cap.set(row_menu_at(&store_cap, &rid_cap, cx).is_some());
+            })
+            .on_mouse_down(MouseButton::Left, move |ev, win, cx| {
+                win.prevent_default();
+                cx.stop_propagation();
+                if was_open.get() {
+                    return;
+                }
+                let b = bounds.get();
+                let at = if b.size.width > px(0.0) {
+                    b.bottom_left()
+                } else {
+                    ev.position
+                };
+                store_open.update(cx, |st, cx| {
+                    st.room_row_menu = Some((rid_open.clone(), at));
+                    cx.notify();
+                });
+            })
+            .child(
+                gpui::canvas(move |b, _, _| bounds_prepaint.set(b), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .child(Icon::new(Lucide::EllipsisVertical).size(px(13.5)).color(p.secondary)),
+        tip_id,
+        "More",
+    )
+    .into_any_element()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_dm_row(
     store: &Entity<HushroomStore>,
@@ -2079,6 +2182,7 @@ fn render_dm_row(
     let rid_leave = rid.clone();
     let p_hover = p.hover;
     let group_id = SharedString::from(format!("dm-row-grp-{ix}"));
+    let menu_at = row_menu_at(store, &rid, cx);
 
     let row = div()
         .id(SharedString::from(format!("dm-row-wrap-{ix}")))
@@ -2202,32 +2306,54 @@ fn render_dm_row(
         )
         .child(
             div()
-                .id(SharedString::from(format!("dm-close-{ix}")))
                 .absolute()
-                .right(px(6.0))
-                .top(px(7.0))
-                .w(px(22.0))
-                .h(px(22.0))
+                .right(px(4.0))
+                .top(px(5.0))
+                .bottom(px(5.0))
+                .px_0p5()
                 .rounded_sm()
                 .bg(if active { p.active } else { p_hover })
                 .flex()
-                .invisible()
-                .group_hover(group_id, |st| st.visible())
                 .items_center()
-                .justify_center()
-                .hover(move |st| st.bg(p.active))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    store_close.update(cx, |st, cx| {
-                        st.dispatch(Action::AskLeaveGroup(rid_close.clone()), cx);
-                    });
+                .gap_0p5()
+                .when(menu_at.is_none(), |d| {
+                    d.invisible().group_hover(group_id, |st| st.visible())
                 })
-                .child(Icon::new(Lucide::X).size(px(12.0)).color(p.muted)),
+                .child(
+                    div()
+                        .id(SharedString::from(format!("dm-close-{ix}")))
+                        .w(px(22.0))
+                        .h(px(22.0))
+                        .rounded_sm()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(move |st| st.bg(p.active))
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            store_close.update(cx, |st, cx| {
+                                st.dispatch(Action::AskLeaveGroup(rid_close.clone()), cx);
+                            });
+                        })
+                        .child(Icon::new(Lucide::X).size(px(12.0)).color(p.muted)),
+                )
+                .child(row_menu_button(
+                    store,
+                    SharedString::from(format!("dm-more-{ix}")),
+                    &rid,
+                    p.active,
+                    p,
+                )),
         );
 
     let row = attach_tooltip(row, SharedString::from(format!("dm-mute-tip-{ix}")), mute_tip);
-    let mut ctx = ContextMenu::new(SharedString::from(format!("dm-ctx-{ix}")))
+    let mut ctx = control_row_menu(
+        ContextMenu::new(SharedString::from(format!("dm-ctx-{ix}"))),
+        store,
+        &rid,
+        menu_at,
+    )
         .full_width(true)
         .trigger(row)
         .item(
@@ -2351,6 +2477,7 @@ fn render_channel_row(
     let call_timer = store.read(cx).room_call_elapsed_text(&rid);
     let p_hover = p.hover;
     let group_id = SharedString::from(format!("ch-row-grp-{ix}"));
+    let menu_at = row_menu_at(store, &rid, cx);
 
     let store_sel = store.clone();
     let store_chat = store.clone();
@@ -2448,6 +2575,13 @@ fn render_channel_row(
         )
         .into_any_element(),
     );
+    hover_btns.push(row_menu_button(
+        store,
+        SharedString::from(format!("ch-h-more-{ix}")),
+        &rid,
+        p_hover,
+        p,
+    ));
 
     // A group with a picture or an emoji of its own shows that where the
     // others show a #.
@@ -2623,8 +2757,9 @@ fn render_channel_row(
                 .px_1()
                 .rounded_sm()
                 .bg(if active { p.active } else { p_hover })
-                .invisible()
-                .group_hover(group_id, |st| st.visible())
+                .when(menu_at.is_none(), |d| {
+                    d.invisible().group_hover(group_id, |st| st.visible())
+                })
                 .flex()
                 .items_center()
                 .gap_0p5()
@@ -2641,7 +2776,12 @@ fn render_channel_row(
     let rid_edit_ctx = rid.clone();
 
     let row = attach_tooltip(row, SharedString::from(format!("ch-mute-tip-{ix}")), mute_tip);
-    let mut ctx = ContextMenu::new(SharedString::from(format!("ch-ctx-{ix}")))
+    let mut ctx = control_row_menu(
+        ContextMenu::new(SharedString::from(format!("ch-ctx-{ix}"))),
+        store,
+        &rid,
+        menu_at,
+    )
         .full_width(true)
         .trigger(row)
         .item(
