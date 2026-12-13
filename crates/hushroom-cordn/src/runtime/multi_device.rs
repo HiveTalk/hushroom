@@ -455,8 +455,15 @@ impl AccountRuntime {
     }
 
     pub async fn sync_multi_device_all(&self) -> Result<(), RuntimeError> {
-        if let Err(e) = self.reconcile_tip().await {
-            tracing::warn!(%e, "the multi-device tip was not taken in");
+        // Taking the tip in is part of publishing, which sends only what
+        // this device has that the tip does not.
+        match self.publish_multi_device().await {
+            Ok(TipPublish {
+                deferred: Some(why),
+                ..
+            }) => tracing::debug!(%why, "multi-device publish waits"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(%e, "the multi-device tip was not taken in or published"),
         }
         let _ = self.sync_folders().await;
         let _ = self.sync_read_marks().await;
@@ -464,7 +471,43 @@ impl AccountRuntime {
     }
 
     /// Background live Multi-Device follow subscription (`kind: 30078` for folders + read markers).
+    /// Asks the publisher to send what this device has for its other
+    /// devices. It does so in the background; nothing waits on it.
+    pub(super) fn wake_md_publisher(&self) {
+        self.md_wake.notify_one();
+    }
+
+    /// Publishes for the other devices of the account whenever woken (Cordn
+    /// multi-device 10.5). What could not go out then goes out with the
+    /// multi-device sync the app runs every 45 seconds. Ends with the
+    /// runtime.
+    fn start_md_publisher(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let wake = self.md_wake.clone();
+        tokio::spawn(async move {
+            loop {
+                let woken =
+                    tokio::time::timeout(std::time::Duration::from_secs(300), wake.notified())
+                        .await
+                        .is_ok();
+                let Some(rt) = weak.upgrade() else { return };
+                if !woken {
+                    continue;
+                }
+                match rt.publish_multi_device().await {
+                    Ok(TipPublish {
+                        deferred: Some(why),
+                        ..
+                    }) => tracing::debug!(%why, "multi-device publish waits"),
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(%e, "multi-device publish failed"),
+                }
+            }
+        });
+    }
+
     pub fn start_multi_device_follow(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        self.start_md_publisher();
         let rt = self.clone();
         tokio::spawn(async move {
             let mut rt_events = rt.subscribe();

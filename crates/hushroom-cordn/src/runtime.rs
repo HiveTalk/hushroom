@@ -81,7 +81,7 @@ pub use directory::{
 };
 mod md_documents;
 mod messaging;
-pub use md_documents::TipReconcile;
+pub use md_documents::{TipPublish, TipReconcile};
 mod multi_device;
 pub use catch_up::{SIBLING_SEND_NOTICE, UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE};
 mod commits;
@@ -186,6 +186,9 @@ pub struct AccountRuntime {
     looking: Arc<StdMutex<HashSet<String>>>,
     looks: Arc<tokio::sync::Semaphore>,
     events_tx: broadcast::Sender<RuntimeEvent>,
+    /// Woken when this device has something for its other devices: a
+    /// commit of its own landed, or a group was made, joined or left.
+    md_wake: Arc<tokio::sync::Notify>,
 }
 
 impl AccountRuntime {
@@ -379,6 +382,7 @@ impl AccountRuntime {
             looking: Arc::new(StdMutex::new(HashSet::new())),
             looks: Arc::new(tokio::sync::Semaphore::new(LOOKS_AT_ONCE)),
             events_tx,
+            md_wake: Arc::new(tokio::sync::Notify::new()),
         }))
     }
 

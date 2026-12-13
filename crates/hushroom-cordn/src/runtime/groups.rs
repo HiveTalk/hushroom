@@ -117,6 +117,7 @@ impl AccountRuntime {
         let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
             gid: rec.gid.clone(),
         });
+        self.wake_md_publisher();
         Ok(rec)
     }
 
@@ -655,6 +656,7 @@ impl AccountRuntime {
         let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
             gid: gid.to_string(),
         });
+        self.wake_md_publisher();
         Ok(())
     }
 

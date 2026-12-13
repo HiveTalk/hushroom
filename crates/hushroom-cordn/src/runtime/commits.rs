@@ -278,6 +278,9 @@ impl AccountRuntime {
                     commit.landed_cursor = Some(msg.cursor);
                     commit.landed_at = Some(msg.at);
                     store.save_pending_commit(commit)?;
+                    if record_commit_point(&store, commit, msg.cursor) {
+                        self.wake_md_publisher();
+                    }
                 } else if Some(at) == pending {
                     // Made from the same epoch, and the other got there.
                     commit.status = commit_status::LOST.into();
@@ -495,4 +498,36 @@ fn change_notice(gid: &str, cursor: i64, text: &str) -> MessageRecord {
         tags: Vec::new(),
         media_key: None,
     }
+}
+
+/// Keeps the state just after a commit of this device's landed, at its
+/// cursor, for the group document that goes out for it (Cordn multi-device
+/// 8.5, 10): the other devices of the account cannot take the commit from
+/// the stream. Only while multi-device sync is on.
+fn record_commit_point(store: &CordnStore, commit: &PendingCommitRecord, cursor: i64) -> bool {
+    if !store.load_md_config().is_ok_and(|cfg| cfg.enabled) {
+        return false;
+    }
+    let point = CordnGroup::restore_snapshot(&commit.post_state).and_then(|group| {
+        Ok(crate::store::StoredCommitPoint {
+            epoch: group.epoch(),
+            cursor,
+            client_state: B64.encode(group.ts_mls_client_state()?),
+        })
+    });
+    let point = match point {
+        Ok(point) => point,
+        Err(e) => {
+            tracing::warn!(gid = %commit.gid, %e, "commit point not kept");
+            return true;
+        }
+    };
+    let mut outbox = store.load_md_outbox().unwrap_or_default();
+    let points = outbox.commit_points.entry(commit.gid.clone()).or_default();
+    points.retain(|p| p.epoch != point.epoch);
+    points.push(point);
+    if let Err(e) = store.save_md_outbox(&outbox) {
+        tracing::warn!(gid = %commit.gid, %e, "commit point not kept");
+    }
+    true
 }
