@@ -9,7 +9,7 @@ use kit::scroll::SmoothScrollViewport;
 use kit::text::Input;
 use kit::ui::{
     AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog,
-    Kbd, Lightbox, LightboxSlide, ModalShell, Pressable, QrCode, SearchInput, Switch, toast_error,
+    Kbd, ModalShell, Pressable, QrCode, SearchInput, Switch, toast_error,
     toast_info,
 };
 use gpui::{
@@ -2037,21 +2037,23 @@ pub fn render_dialogs(
         );
     }
 
-    // 7. Image Viewer Lightbox
-    if let Some((viewer, Some(msg))) = viewer_snap {
-        let mut slides: Vec<LightboxSlide> = Vec::new();
-        // Each slide's attachment, and its picture's size once it has come.
-        let mut shown: Vec<(usize, Option<gpui::Size<u32>>)> = Vec::new();
-        let mut active_idx = 0usize;
+    // 7. Image viewer, over the whole window. Drawn closed as well, so that
+    // it gives focus back when it closes.
+    let shown = viewer_snap.and_then(|(viewer, msg)| {
+        let msg = msg?;
+        let mut slides = Vec::new();
+        let mut active = 0usize;
         for (ix, att) in msg.attachments.iter().enumerate() {
             if !att.image {
                 continue;
             }
             if ix == viewer.index {
-                active_idx = slides.len();
+                active = slides.len();
             }
             let loaded = viewer.pictures.get(&ix).and_then(|res| res.as_ref());
             let failed = loaded.and_then(|res| res.as_ref().err().copied());
+            // Fetched each time it is drawn: the image cache swaps an
+            // animation's frames in.
             let staged = loaded.and_then(|res| res.as_ref().ok()).and_then(|pic| {
                 let image = store.clone().update(cx, |st, _| st.images.get_picture(pic))?;
                 Some(image_view::Staged {
@@ -2064,63 +2066,21 @@ pub fn render_dialogs(
                     area: image_area.clone(),
                 })
             });
-            shown.push((ix, staged.as_ref().map(|staged| staged.picture)));
-            let st_stage = store.clone();
-            let slide = LightboxSlide::new(att.name.clone()).custom_preview(move |_, _| {
-                match staged.clone() {
-                    Some(staged) => image_view::stage(&st_stage, staged),
-                    None => div()
-                        .text_xs()
-                        .child(failed.unwrap_or("Loading high-resolution image..."))
-                        .into_any_element(),
-                }
+            slides.push(image_view::Slide {
+                index: ix,
+                name: att.name.clone(),
+                picture: staged.ok_or(failed.unwrap_or("Loading high-resolution image...")),
             });
-            slides.push(slide);
         }
-
-        if !slides.is_empty() {
-            let st_close = store.clone();
-            let st_zoom = store.clone();
-            let st_step = store.clone();
-            let (zoom_item, step_item) = (viewer.item.clone(), viewer.item.clone());
-            let active = shown.get(active_idx).copied();
-            nodes.push(
-                Lightbox::new("media-lightbox")
-                    .open(true)
-                    .active_index(active_idx)
-                    .zoom_percent(image_zoom.round() as u32)
-                    .slides(slides)
-                    .on_open_change(move |open, _, cx| {
-                        if !open {
-                            st_close.update(cx, |s, cx| s.dispatch(Action::CloseImage, cx));
-                        }
-                    })
-                    .on_zoom_change(move |percent, _, cx| {
-                        // The toolbar's buttons: about the middle.
-                        let Some((index, Some(picture))) = active else {
-                            return;
-                        };
-                        st_zoom.update(cx, |s, cx| {
-                            let area = s.image_area.get();
-                            s.image_view
-                                .of(&zoom_item, index)
-                                .zoom_to(percent as f32, None, picture, area);
-                            cx.notify();
-                        });
-                    })
-                    .on_navigate(move |slide, _, cx| {
-                        let Some(&(index, _)) = shown.get(slide) else {
-                            return;
-                        };
-                        let item = step_item.clone();
-                        st_step.update(cx, |s, cx| {
-                            s.dispatch(Action::ViewImage { item, index }, cx);
-                        });
-                    })
-                    .into_any_element(),
-            );
-        }
-    }
+        (!slides.is_empty()).then(|| image_view::Shown {
+            item: viewer.item.clone(),
+            slides,
+            active,
+            zoom: image_zoom,
+            pan: image_pan,
+        })
+    });
+    nodes.push(image_view::viewer(store, shown));
 
     // 8. AlertDialog Confirmations
     if confirm_delete_open {
