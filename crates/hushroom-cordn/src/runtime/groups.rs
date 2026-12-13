@@ -295,6 +295,7 @@ impl AccountRuntime {
                             .map(|(pk, kp_ref, _)| (pk.clone(), kp_ref.clone()))
                             .collect(),
                         join_request: None,
+                        repair: false,
                     },
                 },
             )

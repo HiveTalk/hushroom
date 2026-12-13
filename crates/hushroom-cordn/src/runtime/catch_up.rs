@@ -657,6 +657,17 @@ impl AccountRuntime {
                         }
                     };
                     if !said_already {
+                        // A new run, counted at this epoch. One heals by
+                        // itself; once they come again, this device mends
+                        // it (multi-device 10.1).
+                        let runs = self.store.locked().note_md_divergence(
+                            gid,
+                            group.epoch(),
+                            msg.cursor,
+                        )?;
+                        if runs >= super::REPAIR_AFTER {
+                            self.repair_due(gid);
+                        }
                         new_rows.push(MessageRecord {
                             gid: gid.to_string(),
                             cursor: msg.cursor,

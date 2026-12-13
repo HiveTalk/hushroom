@@ -40,7 +40,7 @@ pub const TOO_LARGE_CHANGE: &str = "This change is too large for the coordinator
 
 const LOST_CHANGE_ERROR: &str =
     "Someone else changed the group first, so this change was not applied. Try again.";
-const LOST_TO_SIBLING_ERROR: &str = "You changed this group on another of your devices at the same moment, and that change came first, so this one was not applied. Try again once it has reached this device.";
+pub(super) const LOST_TO_SIBLING_ERROR: &str = "You changed this group on another of your devices at the same moment, and that change came first, so this one was not applied. Try again once it has reached this device.";
 /// Said when a change is refused because this device is behind another
 /// device of the same account in the group (Cordn multi-device 10.6).
 pub const BEHIND_CHANGE_ERROR: &str = "This group was changed on another of your devices, and that change has not reached this one yet, so this change was not made. If it does not arrive, open the other device with sync on.";
@@ -56,6 +56,16 @@ pub(super) struct CommitFollowup {
     pub welcomes: Vec<(String, String)>,
     /// The join request the commit answers.
     pub join_request: Option<AnsweredJoinRequest>,
+    /// A commit this device made by itself to mend its keys (multi-device
+    /// 10.1), not a change the user made: nothing is said if it is not
+    /// taken.
+    #[serde(default)]
+    pub repair: bool,
+}
+
+/// Whether a stored commit is a repair of this device's.
+fn is_repair(commit: &PendingCommitRecord) -> bool {
+    serde_json::from_slice::<CommitFollowup>(&commit.followup).is_ok_and(|f| f.repair)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -402,6 +412,7 @@ impl AccountRuntime {
             store.save_group(&record)?;
             commit.status = commit_status::WITHDRAWN.into();
             store.save_pending_commit(&commit)?;
+            let say = say && !is_repair(&commit);
             let notice = say.then(|| change_notice(gid, record.fetch_cursor, UNDONE_CHANGE_NOTICE));
             if let Some(notice) = &notice {
                 store.insert_messages(std::slice::from_ref(notice))?;
@@ -447,6 +458,7 @@ impl AccountRuntime {
                 // no longer arrive and be taken. While another commit is
                 // unconfirmed the group's epoch is not yet known.
                 commit_status::WITHDRAWN => !unsettled && commit.pre_epoch != record.epoch,
+                commit_status::LOST | commit_status::LOST_TO_SIBLING if is_repair(&commit) => true,
                 commit_status::LOST | commit_status::LOST_TO_SIBLING => {
                     let text = if commit.status == commit_status::LOST {
                         LOST_CHANGE_NOTICE

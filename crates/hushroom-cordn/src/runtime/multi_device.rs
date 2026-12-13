@@ -634,6 +634,7 @@ impl AccountRuntime {
     pub fn start_multi_device_follow(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
         self.start_md_publisher();
         self.start_md_tip_watch();
+        self.start_md_repairer();
         let rt = self.clone();
         tokio::spawn(async move {
             let mut rt_events = rt.subscribe();

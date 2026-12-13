@@ -1,7 +1,7 @@
 # Multi-device: a proposal
 
 Status: decided on 2026-12-13 and being built; written 2026-12-06. Nothing here is built,
-apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published), [stage 2](#stage-2-publish), [stage 3](#stage-3-read-in-the-right-order), the fork half of [stage 4](#stage-4-forks-and-repair) and the question about
+apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published), [stage 2](#stage-2-publish), [stage 3](#stage-3-read-in-the-right-order), [stage 4](#stage-4-forks-and-repair) and the question about
 another device's key package
 ([what goes wrong today](#what-goes-wrong-today), point 3). The decisions
 it needs are [at the end](#decisions-this-needs). On 2026-12-07 the work
@@ -483,7 +483,7 @@ Left for later stages:
   under the spec's limits (10.1).
 
 Forks built on 2026-12-13 (`runtime/forks.rs`, `runtime/commits.rs`,
-`runtime/md_documents.rs`); the repair is a change of its own, next:
+`runtime/md_documents.rs`), and the repair after them (`runtime/repair.rs`):
 
 - **Losing on the stream.** A device that reads another device's commit
   from the same epoch ahead of its own (the same place in the group,
@@ -523,11 +523,49 @@ Forks built on 2026-12-13 (`runtime/forks.rs`, `runtime/commits.rs`,
   first commit's state, the reference by its own fork code. Each fails with
   its part switched off.
 
+- **The repair.** Two devices sending at the same moment use the same key
+  number, and each loses the other's message. That heals by itself: as
+  each reads past the other's, they are in step again, with Hushroom and
+  with the reference client alike (tested). So runs of lost messages are
+  counted at the group's epoch, each once however often the stream is
+  read, and at the second, the trouble having come back, a worker waits
+  3 to 15 seconds (the other
+  device saw the same, and one of them should go first) and commits an
+  update of the account's own keys in the group: no proposal, which the
+  admin rule lets any member make, Hushroom's and the reference client's
+  alike. The new epoch gives the account's place fresh keys, and the
+  devices take it through the document published after it. It is not made:
+  - with sync off, which would leave the other device behind for good;
+  - unless the tip was just read in full, every document in it taken in;
+  - unless, after reading the stream again, the count still stands at the
+    group's current epoch: any commit since, another device's repair
+    included, already gave fresh keys;
+  - while another device's commit waits for its document, a change of this
+    device's is unconfirmed, or a proposal waits in the group, which the
+    commit would carry;
+  - more than once in ten minutes for a group, whatever the epochs.
+
+  Two devices repairing at once settle as any two commits do, above; a
+  repair that is not taken, or never reaches the coordinator, is dropped
+  without a line in the timeline, since nobody asked for it, and nobody's
+  timeline shows one that is.
+- Tests: `tests/multi_device.rs` (two devices that lost each other's
+  messages, with Alice no admin: one repair, and all three read each other
+  after; both repairing at once make one change; a device that sees the
+  other's repair waits for its document; a tip that cannot be read, a
+  commit since, sync off, a proposal waiting, one run, which heals by
+  itself: no repair;
+  a repair that never reached the coordinator is undone without a word; a
+  following device mends it by itself). Each guard's test fails with the
+  guard switched off, except the ten-minute floor, which the epoch check
+  already covers in them. In `tests/interop_reference.rs`, Hushroom, no
+  admin, and a reference phone of the account send at the same moment
+  twice; Hushroom leaves the first alone and repairs after the second; a
+  reference Bob takes the commit and the phone takes the state after it
+  from Hushroom's document.
+
 Left for later:
 
-- The repair (10.1), with its own review: it commits in the group with no
-  one asking. Whether the group's admin rule takes a self-update from a
-  member who is not an admin decides whether it can run for every member.
 - A device on the losing branch that sent messages in it: they are lost to
   the others, as the spec has it. A losing device that never publishes its
   state keeps the group stopped for itself only (stage 3).

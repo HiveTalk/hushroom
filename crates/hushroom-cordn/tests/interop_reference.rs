@@ -36,7 +36,7 @@ use hushroom_cordn::contextvm::client::{ContextVmTransport, RelayTransport, Tran
 use hushroom_cordn::nostr::event::NostrEvent;
 use hushroom_cordn::nostr::relay::RelayPool;
 use hushroom_cordn::runtime::{
-    AccountRuntime, CHANGE_NOTICE_EVENT_PREFIX, FORK_KEPT_NOTICE, TransportOverride,
+    AccountRuntime, CHANGE_NOTICE_EVENT_PREFIX, FORK_KEPT_NOTICE, Repair, TransportOverride,
     UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE,
 };
 use hushroom_cordn::store::CordnStore;
@@ -2061,4 +2061,145 @@ async fn two_devices_of_one_account_race_and_hushrooms_commit_is_first() {
 #[tokio::test]
 async fn two_devices_of_one_account_race_and_the_reference_phones_commit_is_first() {
     two_devices_race(false).await;
+}
+
+/// Hushroom, no admin of the group, mends its keys after losing messages
+/// to a reference phone of the same account twice (Cordn multi-device
+/// 10.1): a reference Bob takes the self-update, and the phone moves to it
+/// through Hushroom's document.
+#[tokio::test]
+async fn hushroom_mends_its_keys_and_the_reference_clients_follow() {
+    let Some(world) = World::start().await else {
+        return;
+    };
+    let gate = Gate::new(world.way_out());
+    let (alice, gid, connection, alias) = alice_on_two_devices(&world, gate.clone()).await;
+    let bob = {
+        let record = alice.runtime.store_group(&gid).unwrap().unwrap();
+        hushroom_cordn::mls::codecs::CordnGroup::restore_snapshot(&record.state_bytes)
+            .unwrap()
+            .members()
+            .into_iter()
+            .map(|(_, id)| id)
+            .find(|id| !id.eq_ignore_ascii_case(&alice.pubkey()))
+            .unwrap()
+    };
+    let phone_takes = || {
+        world.reference.ask(
+            "mdTake",
+            json!({ "name": "alice-phone", "connection": connection, "tipRelay": world.relay }),
+        )
+    };
+
+    // Bob is made an admin, and takes it from Alice.
+    alice
+        .runtime
+        .set_member_admin(&gid, &bob, true)
+        .await
+        .unwrap();
+    world.sync("bob").await;
+    world
+        .reference
+        .ask(
+            "updateMetadata",
+            json!({
+                "name": "bob",
+                "alias": "g",
+                "metadata": { "name": "Shared", "adminPubkeys": [bob] },
+            }),
+        )
+        .await;
+    alice.heard(&gid).await;
+    let group = alice.runtime.store_group(&gid).unwrap().unwrap();
+    assert_eq!(group.metadata.unwrap().admin_pubkeys, vec![bob.clone()]);
+    alice.runtime.publish_multi_device().await.unwrap();
+    let phone = phone_takes().await;
+    assert_eq!(
+        phone["groups"][0]["fingerprint"],
+        json!(alice.fingerprint(&gid)),
+        "{phone}"
+    );
+
+    // Hushroom and the phone send at the same moment, with the same key
+    // number: each loses the other's. It heals as they read past each
+    // other, and comes again. Hushroom mends it.
+    let before: u64 = alice.epoch(&gid).parse().unwrap();
+    let phone_says = |text: String| {
+        world.reference.ask(
+            "send",
+            json!({ "name": "alice-phone", "alias": alias, "text": text }),
+        )
+    };
+    let bob_reads = || {
+        world
+            .reference
+            .ask("sync", json!({ "name": "bob", "alias": "g" }))
+    };
+    for run in 1..=2 {
+        gate.hold_after(1);
+        let sending = tokio::spawn({
+            let runtime = alice.runtime.clone();
+            let gid = gid.clone();
+            async move {
+                runtime
+                    .send_text(&gid, &format!("hushroom, run {run}"), None)
+                    .await
+            }
+        });
+        gate.held().await;
+        phone_says(format!("phone, run {run}")).await;
+        gate.let_go();
+        sending.await.unwrap().unwrap();
+        let heard = alice.heard(&gid).await;
+        assert!(!heard.contains(&format!("phone, run {run}")), "{heard:?}");
+        // They read each other again.
+        alice.say(&gid, &format!("hushroom, after run {run}")).await;
+        phone_says(format!("phone, after run {run}")).await;
+        let heard = alice.heard(&gid).await;
+        assert!(
+            heard.contains(&format!("phone, after run {run}")),
+            "{heard:?}"
+        );
+        let expected = if run == 1 {
+            Repair::NotNeeded("nothing to mend at this epoch")
+        } else {
+            Repair::Made
+        };
+        assert_eq!(
+            alice.runtime.repair_divergence(&gid).await.unwrap(),
+            expected
+        );
+    }
+    assert_eq!(alice.epoch(&gid), (before + 1).to_string());
+    let synced = bob_reads().await;
+    assert_eq!(synced["group"]["epoch"], json!((before + 1).to_string()));
+
+    // The phone takes the state after it from Hushroom's document.
+    alice.runtime.publish_multi_device().await.unwrap();
+    let phone = phone_takes().await;
+    assert_eq!(
+        phone["groups"][0]["fingerprint"],
+        json!(alice.fingerprint(&gid)),
+        "{phone}"
+    );
+
+    // All three read each other.
+    alice.say(&gid, "from hushroom, mended").await;
+    last_is(&texts_of(&bob_reads().await), "from hushroom, mended");
+    world
+        .reference
+        .ask(
+            "send",
+            json!({ "name": "alice-phone", "alias": alias, "text": "from the phone, mended" }),
+        )
+        .await;
+    last_is(&texts_of(&bob_reads().await), "from the phone, mended");
+    assert!(
+        alice
+            .heard(&gid)
+            .await
+            .contains(&"from the phone, mended".to_string())
+    );
+    world.say("bob", "from bob, mended").await;
+    last_is(&alice.heard(&gid).await, "from bob, mended");
 }
