@@ -16,9 +16,15 @@ use super::*;
 use crate::md::documents::Document;
 use crate::store::StoredUpload;
 
-/// How many epochs of a group's documents are kept behind the tip's: as
-/// far back as a device catching up walks the `prev` chain.
-pub const KEEP_EPOCHS: u64 = 64;
+/// How many epochs of a group's documents are kept behind the tip's.
+///
+/// The spec asks for at least as far back as a device catching up walks
+/// the `prev` chain. Other clients walk it further: the reference client
+/// follows up to 1000 links and stops with an error at the first one that
+/// is gone, so a device of the account running it that is far behind
+/// would lose the group. Documents are small, so far more are kept than
+/// Hushroom itself needs.
+pub const KEEP_EPOCHS: u64 = 1024;
 
 /// How long a document the tip no longer needs stays, for a device that
 /// read the tip before it moved and is fetching it.
@@ -93,6 +99,17 @@ impl AccountRuntime {
         &self,
         now_ms: i64,
     ) -> Result<DocumentCleanup, RuntimeError> {
+        self.clean_up_documents_keeping(now_ms, KEEP_EPOCHS).await
+    }
+
+    /// [`Self::clean_up_documents_as_of`] keeping `keep_epochs` epochs of
+    /// each group's documents instead of [`KEEP_EPOCHS`], for tests.
+    #[doc(hidden)]
+    pub async fn clean_up_documents_keeping(
+        &self,
+        now_ms: i64,
+        keep_epochs: u64,
+    ) -> Result<DocumentCleanup, RuntimeError> {
         let mut out = DocumentCleanup::default();
         let cfg = self.md_config()?;
         if !self.md_ready(&cfg) {
@@ -102,7 +119,7 @@ impl AccountRuntime {
             NostrKeys::parse_secret(&cfg.eph_hex).map_err(|e| RuntimeError::Key(e.to_string()))?;
         let me = keys.public_key_hex().to_string();
 
-        let due = self.due_uploads(&me, now_ms)?;
+        let due = self.due_uploads(&me, now_ms, keep_epochs)?;
         if due.is_empty() {
             return Ok(out);
         }
@@ -155,9 +172,14 @@ impl AccountRuntime {
     }
 
     /// This device's uploads, signed by `me`, that nothing needs as of
-    /// `now_ms`, as far as this device knows. Notes when a meta document
-    /// was first seen replaced.
-    fn due_uploads(&self, me: &str, now_ms: i64) -> Result<Vec<StoredUpload>, RuntimeError> {
+    /// `now_ms`, keeping `keep_epochs` of each group's, as far as this
+    /// device knows. Notes when a meta document was first seen replaced.
+    fn due_uploads(
+        &self,
+        me: &str,
+        now_ms: i64,
+        keep_epochs: u64,
+    ) -> Result<Vec<StoredUpload>, RuntimeError> {
         let store = self.store.locked();
         let state = store.load_md_state()?;
         let mut uploads = store.load_md_uploads()?;
@@ -183,7 +205,7 @@ impl AccountRuntime {
                 state
                     .epochs
                     .get(&u.gid)
-                    .is_some_and(|&tip| u.epoch.saturating_add(KEEP_EPOCHS) <= tip)
+                    .is_some_and(|&tip| u.epoch.saturating_add(keep_epochs) <= tip)
             };
             if needless {
                 due.push(u.clone());

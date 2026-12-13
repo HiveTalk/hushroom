@@ -678,9 +678,16 @@ Deleting old documents, built on 2026-12-14 (`runtime/md_cleanup.rs`):
     (`CLEANUP_GRACE_MS`), for a device that read the tip before and is
     fetching it; the tombstones in it are not lost, the newer one carries
     them (spec 12);
-  - a group document 64 epochs or more behind the tip's for its group
-    (`KEEP_EPOCHS`), as far as a device catching up walks back; one
-    further back than that is caught up by the single document (spec 8.5);
+  - a group document 1024 epochs or more behind the tip's for its group
+    (`KEEP_EPOCHS`); a device further behind than that is caught up by the
+    single document (spec 8.5). The spec asks only for as far back as a
+    device catching up walks. Hushroom walks 64 links (`CHAIN_DEPTH`),
+    but the reference client, and so cordn.net, walks up to 1000 links of
+    the chain and stops with an error at the first that is gone
+    (`walkGroupChain`), losing the group. Each epoch has at least one link, so 1000 links never reach
+    further back than 1000 epochs, and with 1024 kept such a device never
+    meets a deleted one. Group documents are small, so keeping that many
+    costs little;
   - a document that went out with no tip, its publish having started
     again, ten minutes after it was uploaded.
 - Just before, it reads the tip, and deletes nothing it lists, whatever
@@ -690,8 +697,9 @@ Deleting old documents, built on 2026-12-14 (`runtime/md_cleanup.rs`):
 - Tests: `tests/multi_device.rs` (an old meta document is kept for ten
   minutes, then deleted, and the current one kept; one the tip lists again
   is not deleted; nothing with sync off; of a group's documents, all but
-  the last 64 epochs' are deleted and a device linked after still takes
-  the group in; a document no tip listed is deleted after ten minutes; a
+  the last few epochs' are deleted with a small window standing in for
+  `KEEP_EPOCHS`, none with the real one, and a device linked after still
+  takes the group in; a document no tip listed is deleted after ten minutes; a
   device away while a link of its group's chain was deleted takes the
   tip's document, reads on, and publishes). Each fails with its part
   switched off. The test media server refuses a
@@ -708,12 +716,18 @@ Left for later:
   are then left as they are unless that stage deletes them first.
 - The reference client's `walkGroupChain` throws when a link of the chain
   cannot be fetched, where Hushroom stops the walk and takes the tip's
-  document (spec 8.5). A reference device more than 64 epochs behind a
-  group whose older documents were deleted fails to catch that group up.
-  Worth reporting upstream.
-- Deleting has been tried against the test media server only. Whether the
-  servers in use, cordn.net's included, take a delete signed by the
-  throwaway key is not known.
+  document (spec 8.5). `KEEP_EPOCHS` is set high enough that its walk
+  never meets a deleted link, but another device of the account that
+  deletes with a smaller window could still break it. Worth reporting
+  upstream.
+- Deleting has been tried on one real server only: on 2026-12-13,
+  `tests/real_media_server.rs` uploaded one sealed document to
+  cordn.feeds.relay.tools, the first of Hushroom's default media servers,
+  signed by a fresh throwaway key; it was fetched (200), deleted with a
+  request signed by the same key (200), and was gone after (404). Whether
+  the other servers in use, cordn.net's included, take such a delete is not
+  known. The test runs only when `HUSHROOM_REAL_MEDIA_SERVER` names a
+  server.
 
 ## What is not known
 

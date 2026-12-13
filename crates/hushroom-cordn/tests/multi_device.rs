@@ -21,8 +21,8 @@ use hushroom_cordn::nostr::relay::RelayPool;
 use hushroom_cordn::nostr::signer::AccountSigner;
 use hushroom_cordn::runtime::{
     AccountRuntime, BEHIND_CHANGE_ERROR, CLEANUP_GRACE_MS, FORK_ADOPTED_NOTICE, FORK_KEPT_NOTICE,
-    KEEP_EPOCHS, LOST_TO_SIBLING_NOTICE, Repair, SIBLING_SEND_NOTICE, TransportOverride,
-    UNDONE_CHANGE_NOTICE, UNREADABLE_EVENT_PREFIX,
+    LOST_TO_SIBLING_NOTICE, Repair, SIBLING_SEND_NOTICE, TransportOverride, UNDONE_CHANGE_NOTICE,
+    UNREADABLE_EVENT_PREFIX,
 };
 use hushroom_cordn::store::CordnStore;
 
@@ -2742,8 +2742,12 @@ async fn nothing_is_deleted_with_sync_off() {
     assert!(fleet.on_server(&first).await);
 }
 
+/// Group documents far enough behind the tip go and the rest stay. The
+/// real window is `KEEP_EPOCHS`; a small one stands in for it here, as a
+/// thousand commits would make the test slow.
 #[tokio::test]
 async fn a_groups_documents_far_behind_the_tip_are_deleted_and_the_rest_kept() {
+    const KEEP: u64 = 2;
     let mut fleet = fleet().await;
     let gid = fleet.gid.clone();
     let code = fleet.turn_on_sync(&fleet.desktop).await;
@@ -2752,7 +2756,7 @@ async fn a_groups_documents_far_behind_the_tip_are_deleted_and_the_rest_kept() {
             .address
             .clone(),
     ];
-    for n in 0..=KEEP_EPOCHS + 1 {
+    for n in 0..=KEEP + 1 {
         fleet
             .desktop
             .update_group_metadata(&gid, Some(&format!("Name {n}")), None)
@@ -2765,11 +2769,21 @@ async fn a_groups_documents_far_behind_the_tip_are_deleted_and_the_rest_kept() {
                 .clone(),
         );
     }
-    // One document an epoch: the last KEEP_EPOCHS stay, the three before
-    // them go.
+    // With the real window, a few epochs behind is nowhere near far enough.
     let done = fleet
         .desktop
         .clean_up_documents_as_of(now_ms())
+        .await
+        .unwrap();
+    assert!(done.deleted.is_empty(), "{done:?}");
+    for address in &sent {
+        assert!(fleet.on_server(address).await);
+    }
+
+    // One document an epoch: the last KEEP stay, the three before them go.
+    let done = fleet
+        .desktop
+        .clean_up_documents_keeping(now_ms(), KEEP)
         .await
         .unwrap();
     let mut gone = done.deleted.clone();
@@ -2786,7 +2800,7 @@ async fn a_groups_documents_far_behind_the_tip_are_deleted_and_the_rest_kept() {
     laptop.pair_multi_device(&code).await.unwrap();
     assert_eq!(
         name(&laptop, &gid).as_deref(),
-        Some(format!("Name {}", KEEP_EPOCHS + 1).as_str())
+        Some(format!("Name {}", KEEP + 1).as_str())
     );
 }
 
