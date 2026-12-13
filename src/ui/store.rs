@@ -493,6 +493,11 @@ pub struct HushroomStore {
     pub create_group_show_advanced: bool,
     /// Coordinator pubkey (hex) chosen in the New Group dialog; `None` = default.
     pub create_group_coordinator: Option<String>,
+    /// The people picked to be in the group being made, as lowercase hex,
+    /// in the order picked.
+    pub create_group_members: Vec<String>,
+    /// Those of them picked to be admins besides this account.
+    pub create_group_admins: Vec<String>,
     /// Whether the New DM dialog's advanced coordinator picker is expanded.
     pub new_dm_show_advanced: bool,
     /// Coordinator pubkey (hex) chosen in the New DM dialog; `None` = default.
@@ -627,8 +632,11 @@ pub struct HushroomStore {
     pub join_link_input: Entity<InputState>,
     pub create_group_name_input: Entity<InputState>,
     pub create_group_topic_input: Entity<InputState>,
+    pub create_group_icon_input: Entity<InputState>,
+    pub create_group_image_input: Entity<InputState>,
+    pub create_group_member_search: Entity<InputState>,
     pub new_dm_pubkey_input: Entity<InputState>,
-    pub people_directory_scroll: Entity<SmoothScrollState>,
+    pub people_directory_list: gpui::UniformListScrollHandle,
     pub add_coord_pubkey_input: Entity<InputState>,
     pub add_coord_label_input: Entity<InputState>,
     pub add_coord_relay_input: Entity<InputState>,
@@ -913,8 +921,10 @@ impl HushroomStore {
         let join_link_input = single_input("cordn1... or a Cordn web link", cx);
         let create_group_name_input = single_input("e.g. Weekend Builders", cx);
         let create_group_topic_input = single_input("Optional topic or description", cx);
+        let create_group_icon_input = single_input("🪢", cx);
+        let create_group_image_input = single_input("https://example.com/group.png", cx);
+        let create_group_member_search = single_input("Search people on this coordinator", cx);
         let new_dm_pubkey_input = single_input("Recipient npub1... or hex pubkey", cx);
-        let people_directory_scroll = observed_scroll(false, cx);
         let add_coord_pubkey_input = single_input("Coordinator npub1... or hex pubkey", cx);
         let add_coord_label_input = single_input("Display label (optional)", cx);
         let add_coord_relay_input = single_input("wss://relay.example.com", cx);
@@ -1114,13 +1124,15 @@ impl HushroomStore {
             create_group_is_voice: false,
             create_group_show_advanced: false,
             create_group_coordinator: None,
+            create_group_members: Vec::new(),
+            create_group_admins: Vec::new(),
             new_dm_show_advanced: false,
             new_dm_coordinator: None,
             people_directory: None,
             people_directory_asked: None,
             people_directory_count: 0,
             people_directory_place: Default::default(),
-            people_directory_known_only: false,
+            people_directory_known_only: true,
             people_directory_coordinator: None,
             code_snippet_open: false,
             composer_plus_open: false,
@@ -1203,8 +1215,11 @@ impl HushroomStore {
             join_link_input,
             create_group_name_input,
             create_group_topic_input,
+            create_group_icon_input,
+            create_group_image_input,
+            create_group_member_search,
             new_dm_pubkey_input,
-            people_directory_scroll,
+            people_directory_list: gpui::UniformListScrollHandle::new(),
             add_coord_pubkey_input,
             add_coord_label_input,
             add_coord_relay_input,
@@ -1331,6 +1346,8 @@ impl HushroomStore {
             // A picked coordinator must never silently leak into later groups/DMs.
             self.create_group_coordinator = None;
             self.create_group_show_advanced = false;
+            self.create_group_members.clear();
+            self.create_group_admins.clear();
             self.new_dm_coordinator = None;
             self.new_dm_show_advanced = false;
             self.forget_people_directory();
@@ -1351,14 +1368,19 @@ impl HushroomStore {
             self.events_page = None;
         }
         let is_send = matches!(action, Action::Send);
-        let opens_new_dm = matches!(action, Action::OpenJoinServer) && self.join_tab == JoinTab::NewDm;
+        let opens_directory = matches!(action, Action::OpenJoinServer)
+            .then(|| match self.join_tab {
+                JoinTab::NewDm => Some(crate::ui::views::people_directory::DirectoryPlace::NewDm),
+                JoinTab::CreateGroup => {
+                    Some(crate::ui::views::people_directory::DirectoryPlace::CreateGroup)
+                }
+                _ => None,
+            })
+            .flatten();
         let effects = self.app.dispatch(action);
         self.run_effects(effects, cx);
-        if opens_new_dm {
-            self.look_up_people_directory(
-                crate::ui::views::people_directory::DirectoryPlace::NewDm,
-                cx,
-            );
+        if let Some(place) = opens_directory {
+            self.look_up_people_directory(place, cx);
         }
         let started = self
             .app

@@ -576,6 +576,10 @@ impl Application {
                     coordinator: crate::cordn_chat::parse_server(&dialog.server)
                         .map(str::to_owned),
                     voice: kind == chat::ChannelKind::Voice,
+                    icon: None,
+                    picture: None,
+                    members: Vec::new(),
+                    admins: Vec::new(),
                 },
                 ChannelAsk::Edit(room) => crate::chat::CordnCommand::UpdateGroupMetadata {
                     room,

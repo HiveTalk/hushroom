@@ -579,6 +579,9 @@ pub fn render_dialogs(
         let join_link_input = s.join_link_input.clone();
         let cg_name = s.create_group_name_input.clone();
         let cg_topic = s.create_group_topic_input.clone();
+        let cg_icon = s.create_group_icon_input.clone();
+        let cg_image = s.create_group_image_input.clone();
+        let cg_search = s.create_group_member_search.clone();
         let dm_pk = s.new_dm_pubkey_input.clone();
         let ac_pk = s.add_coord_pubkey_input.clone();
         let ac_label = s.add_coord_label_input.clone();
@@ -615,8 +618,11 @@ pub fn render_dialogs(
             JoinTab::CreateGroup => {
                 let is_voice_group = s.create_group_is_voice;
                 let st_type = store.clone();
-                div()
-                    .w_full()
+                // Two columns: the group's settings, coordinator and admins
+                // beside the people to put in it, so none is out of sight.
+                let settings = div()
+                    .w(px(340.0))
+                    .flex_none()
                     .min_w_0()
                     .flex()
                     .flex_col()
@@ -625,17 +631,13 @@ pub fn render_dialogs(
                         div()
                             .text_xs()
                             .text_color(p.muted)
-                            .child("Create a new MLS encrypted group channel on your default Cordn coordinator."),
+                            .child("A new MLS encrypted group, hosted on one coordinator."),
                     )
                     .child(segmented_tabs(
                         "create-group-type-tabs",
                         vec![
-                            SegmentedTab::new("cgt-text", "# Text Channel", !is_voice_group),
-                            SegmentedTab::new(
-                                "cgt-voice",
-                                "🔊 Live Voice & Video Channel",
-                                is_voice_group,
-                            ),
+                            SegmentedTab::new("cgt-text", "# Text", !is_voice_group),
+                            SegmentedTab::new("cgt-voice", "🔊 Voice & Video", is_voice_group),
                         ],
                         &p,
                         move |idx, _, cx| {
@@ -655,20 +657,71 @@ pub fn render_dialogs(
                             }),
                     )
                     .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            // A voice channel's icon is its marker.
+                            .when(!is_voice_group, |d| {
+                                d.child(
+                                    div().w(px(96.0)).flex_none().child(
+                                        Input::new("dlg-cg-icon")
+                                            .state(&cg_icon)
+                                            .placeholder("Icon 🪢"),
+                                    ),
+                                )
+                            })
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new("dlg-cg-image")
+                                        .state(&cg_image)
+                                        .placeholder("Image https://…"),
+                                ),
+                            ),
+                    )
+                    .child(
                         Input::new("dlg-cg-topic")
                             .state(&cg_topic)
                             .placeholder("Optional topic or description"),
                     )
-                    .child(coordinator_disclosure(
-                        "cg",
-                        s.create_group_show_advanced,
-                        s.create_group_coordinator.as_deref(),
-                        &coordinators,
-                        store,
-                        &p,
-                        |st: &mut HushroomStore, v: Option<String>| st.create_group_coordinator = v,
-                        |st: &mut HushroomStore, v: bool| st.create_group_show_advanced = v,
-                    ))
+                    .child(people_directory::render_hosting_picker(s, store, &p))
+                    .child(people_directory::render_admin_picker(s, store, &p));
+                let members = div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        Input::new("dlg-cg-members")
+                            .state(&cg_search)
+                            .placeholder("Search people, or paste npub1… / hex key")
+                            .on_change({
+                                let st = store.clone();
+                                move |_, _, cx| {
+                                    st.update(cx, |st, cx| {
+                                        st.check_people_directory(cx);
+                                        cx.notify();
+                                    });
+                                }
+                            }),
+                    )
+                    .child(people_directory::render_people_directory(s, store, true, &p, cx))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(p.muted)
+                            .child("Pick anyone with a key package on one of your coordinators. They are added as soon as the group is made, by the coordinator it is hosted on, so pick one that has them all."),
+                    );
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_start()
+                    .gap_5()
+                    .child(settings)
+                    .child(members)
                     .into_any_element()
             }
 
@@ -754,6 +807,8 @@ pub fn render_dialogs(
 
         nodes.push(
             Dialog::new("cordn-join-dialog", "Cordn Groups & Coordinators")
+                // Create Group lays its settings beside its members.
+                .when(jtab == JoinTab::CreateGroup, |d| d.w(px(900.0)))
                 .open(true)
                 .confirm_label(confirm_label)
                 .on_confirm(move |_, _, cx| {
@@ -784,19 +839,60 @@ pub fn render_dialogs(
                                     toast_error("Enter a group name", None::<&str>, cx);
                                     return;
                                 }
+                                let icon =
+                                    st.create_group_icon_input.read(cx).content.trim().to_owned();
+                                let picture =
+                                    st.create_group_image_input.read(cx).content.trim().to_owned();
+                                if !picture.is_empty() && !picture.starts_with("https://") {
+                                    toast_error(
+                                        "The image needs an https:// address",
+                                        None::<&str>,
+                                        cx,
+                                    );
+                                    return;
+                                }
+                                let members = st.create_group_members.clone();
+                                let admins: Vec<String> = st
+                                    .create_group_admins
+                                    .iter()
+                                    .filter(|a| members.contains(a))
+                                    .cloned()
+                                    .collect();
+                                let adding = members.len();
                                 st.cordn_cmd(
                                     CordnCommand::CreateGroup {
                                         name,
                                         description,
-                                        coordinator: st.create_group_coordinator.clone(),
+                                        coordinator: st.create_group_hosting(),
                                         voice: st.create_group_is_voice,
+                                        icon: (!icon.is_empty()).then_some(icon),
+                                        picture: (!picture.is_empty()).then_some(picture),
+                                        members,
+                                        admins,
                                     },
                                     cx,
                                 );
-                                st.create_group_name_input
-                                    .update(cx, |i, cx| i.set_content("", cx));
-                                st.create_group_topic_input
-                                    .update(cx, |i, cx| i.set_content("", cx));
+                                if adding > 0 {
+                                    toast_info(
+                                        "Creating group...",
+                                        Some(format!(
+                                            "Adding {adding} {} once it's made",
+                                            if adding == 1 { "person" } else { "people" }
+                                        )),
+                                        cx,
+                                    );
+                                }
+                                for input in [
+                                    &st.create_group_name_input,
+                                    &st.create_group_topic_input,
+                                    &st.create_group_icon_input,
+                                    &st.create_group_image_input,
+                                    &st.create_group_member_search,
+                                ] {
+                                    input.update(cx, |i, cx| i.set_content("", cx));
+                                }
+                                st.create_group_members.clear();
+                                st.create_group_admins.clear();
                             }
                             JoinTab::NewDm => {
                                 let typed =
@@ -911,13 +1007,23 @@ pub fn render_dialogs(
                                         2 => JoinTab::NewDm,
                                         _ => JoinTab::AddCoordinator,
                                     };
-                                    if s.join_tab == JoinTab::NewDm
-                                        && s.people_directory_asked.is_none()
-                                    {
-                                        s.look_up_people_directory(
-                                            people_directory::DirectoryPlace::NewDm,
-                                            cx,
-                                        );
+                                    let place = match s.join_tab {
+                                        JoinTab::NewDm => {
+                                            Some(people_directory::DirectoryPlace::NewDm)
+                                        }
+                                        JoinTab::CreateGroup => {
+                                            Some(people_directory::DirectoryPlace::CreateGroup)
+                                        }
+                                        _ => None,
+                                    };
+                                    if let Some(place) = place {
+                                        // The same people, shown for the tab now open.
+                                        if s.people_directory_asked.is_none() {
+                                            s.look_up_people_directory(place, cx);
+                                        } else {
+                                            s.people_directory_place = place;
+                                            s.check_people_directory(cx);
+                                        }
                                     }
                                     cx.notify();
                                 });

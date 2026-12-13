@@ -216,6 +216,15 @@ pub enum CordnCommand {
         description: String,
         coordinator: Option<String>,
         voice: bool,
+        /// The group's icon, an emoji; a voice channel's is its marker.
+        icon: Option<String>,
+        /// The address of the group's picture.
+        picture: Option<String>,
+        /// People to add once it is made, in one commit, as hex keys or
+        /// npubs: their key packages are taken on its coordinator.
+        members: Vec<String>,
+        /// Admins besides this account, which always is one.
+        admins: Vec<String>,
     },
     StartDm {
         target: String,

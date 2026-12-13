@@ -32,6 +32,33 @@ impl AccountRuntime {
         gid: Option<String>,
         icon: Option<String>,
     ) -> Result<GroupRecord, RuntimeError> {
+        self.create_group_with_picture(
+            coordinator_pubkey,
+            name,
+            description,
+            extra_admins,
+            gid,
+            icon,
+            None,
+        )
+        .await
+    }
+
+    /// A new group of this account alone, as [`Self::create_group`] makes
+    /// one, with an icon and the address of a picture in its settings
+    /// (Cordn spec/01 sections 5.4 and 5.5). This account is always one of
+    /// its admins, and `extra_admins` the others.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_group_with_picture(
+        &self,
+        coordinator_pubkey: Option<&str>,
+        name: &str,
+        description: &str,
+        extra_admins: Vec<String>,
+        gid: Option<String>,
+        icon: Option<String>,
+        image_url: Option<String>,
+    ) -> Result<GroupRecord, RuntimeError> {
         let coord = match coordinator_pubkey {
             Some(c) => normalize_pubkey(c)
                 .ok_or_else(|| RuntimeError::Invalid("Invalid coordinator pubkey".into()))?,
@@ -52,8 +79,10 @@ impl AccountRuntime {
             name: name.trim().to_string(),
             description: (!desc.is_empty()).then(|| desc.to_string()),
             admin_pubkeys: admins,
-            icon,
-            image_url: None,
+            icon: icon.filter(|i| !i.trim().is_empty()),
+            image_url: image_url
+                .map(|u| u.trim().to_owned())
+                .filter(|u| !u.is_empty()),
             trailing: Vec::new(),
         };
         let group = CordnGroup::create(&gid, &own_pk, Some(&meta))
