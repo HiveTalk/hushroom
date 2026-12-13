@@ -91,7 +91,15 @@ pub fn render_settings_modal(
         SettingsSection::Relays => cordn::render_relays(store, cx),
         SettingsSection::Voice => voice::render(store, cx),
         SettingsSection::Appearance => appearance::render(store, window, cx),
-        SettingsSection::Messages => preferences::render_messages(store, cx),
+        SettingsSection::Messages => div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(preferences::render_messages(store, cx))
+            .child(preferences::render_chat(store, cx))
+            .into_any_element(),
         SettingsSection::Notifications => preferences::render_notifications(store, cx),
         SettingsSection::Sounds => preferences::render_sounds(store, cx),
         SettingsSection::Keybinds => preferences::render_keybinds(store, cx),

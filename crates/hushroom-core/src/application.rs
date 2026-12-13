@@ -1354,6 +1354,9 @@ pub enum Action {
     StripTracking(bool),
     /// The window gained or lost focus.
     WindowFocused(bool),
+    /// Whether the Nostr notes messages link to show as cards, looked up
+    /// on relays: [`Command::EmbeddedNotes`].
+    EmbeddedNotes(bool),
     /// Show the profile of a member of the selected room, as a card beside
     /// the member list or large.
     ShowProfile {
@@ -2042,6 +2045,13 @@ impl Application {
             Action::WindowFocused(focused) => {
                 self.window_unfocused = !focused;
                 vec![]
+            }
+            Action::EmbeddedNotes(shown) => {
+                if self.state.preview {
+                    vec![]
+                } else {
+                    vec![Effect::Backend(Command::EmbeddedNotes(shown))]
+                }
             }
             Action::ShowProfile { user, large } => self.show_profile(user, large),
             Action::CloseProfile => {

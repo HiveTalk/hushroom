@@ -503,9 +503,14 @@ Licences and duplicate versions of one crate are not checked.
   - **Emoji packs:** adding one by `naddr`, searching relays for packs,
     removing one. Hushroom keeps a collection of saved pictures and has
     no page for packs.
-  - **Chat and media switches:** what Enter does, reactions as rows in the
-    timeline, folding long messages, turning note cards off, loading
-    media only when asked, hiding avatars and banners.
+  - **Chat and media switches:** reactions as rows in the timeline,
+    loading media only when asked, hiding avatars and banners. What Enter
+    does, folding long messages and turning note cards off came on
+    2026-12-13, in a Chat card under Settings → Messages
+    (`render_chat` in `src/ui/views/settings/preferences.rs`). Its
+    "Show reactions" switch is not cordn.net's: Hushroom shows no
+    reactions as rows, so the switch hides the reactions under each
+    message instead.
   - **On a coordinator's page:** the server's own name and description,
     the groups that use it, its key packages, and fetching invitations
     from it by hand.

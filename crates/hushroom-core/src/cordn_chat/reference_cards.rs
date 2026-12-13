@@ -25,6 +25,17 @@ const CARD_CHARS: usize = 420;
 const CARD_LINES: usize = 8;
 const TITLE_CHARS: usize = 140;
 
+/// The Nostr events `text` refers to that are looked up for their cards.
+/// With embedded notes off there are none: each reference stays a link in
+/// the text, and no relay is asked about it.
+pub(super) fn to_look_up(text: &str, embedded_notes: bool) -> Vec<Reference> {
+    if embedded_notes {
+        hushroom_cordn::nostr::references::find(text)
+    } else {
+        Vec::new()
+    }
+}
+
 /// What an event of `kind` is called on its card.
 pub(super) fn kind_name(kind: u32) -> String {
     let name = match kind {
@@ -246,6 +257,17 @@ mod tests {
             dimensions: None,
             alt: None,
         }
+    }
+
+    #[test]
+    fn a_linked_note_is_looked_up_only_while_embedded_notes_are_on() {
+        let note = encode_note(&"11".repeat(32)).unwrap();
+        let text = format!("look at nostr:{note} please");
+        let shown = to_look_up(&text, true);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].target.key(), reference().target.key());
+        // Off: nothing to look up, so no card and no relay is asked.
+        assert!(to_look_up(&text, false).is_empty());
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! Bottom Composer: external drag-drop uploads, reply banner with `@ON/@OFF` ping,
 //! staged thumbnails/spoilers + Shrink Inline (`:emoji:`) toggle for GIFs/images,
 //! `@mention` & `:shortcode:` autocomplete popup (showing frequent custom emojis on `:`),
-//! multiline `InputState` (`Enter` sends immediately, `Shift+Enter` inserts newline and expands,
+//! multiline `InputState` (`Enter` sends or adds a line as Settings → Messages says, `Shift+Enter`
+//! inserts newline and expands, `Ctrl+Enter`/`⌘+Enter` always sends,
 //! `Up` edits last or navigates lines, `Ctrl+V` smart paste), Git/Code snippet quick-insert
 //! popover, and 3-tab Expression Picker (`Emoji`, `Stickers`, `GIFs`).
 
@@ -35,6 +36,7 @@ gpui::actions!(
     hushroom_composer,
     [
         ComposerSubmit,
+        ComposerSend,
         ComposerNewline,
         ComposerUp,
         ComposerDown,
@@ -75,8 +77,9 @@ enum ColonCandidate {
 }
 
 /// Registers higher-precedence keybindings for the multiline chat composer (`HushroomChatComposer > AnthosInput`)
-/// and inline message editor (`HushroomEditInput > AnthosInput`) so bare `Enter` submits while `Shift+Enter`
-/// inserts a newline (`\n`).
+/// and inline message editor (`HushroomEditInput > AnthosInput`): bare `Enter` submits or adds a line as
+/// [`EnterKey`](crate::ui::layout_prefs::EnterKey) says, `Shift+Enter` inserts a newline (`\n`), and
+/// `Ctrl+Enter` or `⌘+Enter` always submits.
 pub fn ensure_composer_keybindings(cx: &mut App) {
     ensure_input_keybindings(cx);
     if cx.has_global::<ComposerBindingsInitialized>() {
@@ -93,6 +96,16 @@ pub fn ensure_composer_keybindings(cx: &mut App) {
         KeyBinding::new(
             "shift-enter",
             ComposerNewline,
+            Some("HushroomChatComposer > AnthosInput"),
+        ),
+        KeyBinding::new(
+            "ctrl-enter",
+            ComposerSend,
+            Some("HushroomChatComposer > AnthosInput"),
+        ),
+        KeyBinding::new(
+            "cmd-enter",
+            ComposerSend,
             Some("HushroomChatComposer > AnthosInput"),
         ),
         KeyBinding::new("up", ComposerUp, Some("HushroomChatComposer > AnthosInput")),
@@ -129,6 +142,16 @@ pub fn ensure_composer_keybindings(cx: &mut App) {
         KeyBinding::new(
             "shift-enter",
             ComposerNewline,
+            Some("HushroomEditInput > AnthosInput"),
+        ),
+        KeyBinding::new(
+            "ctrl-enter",
+            ComposerSend,
+            Some("HushroomEditInput > AnthosInput"),
+        ),
+        KeyBinding::new(
+            "cmd-enter",
+            ComposerSend,
             Some("HushroomEditInput > AnthosInput"),
         ),
         KeyBinding::new(
@@ -1119,6 +1142,8 @@ pub fn render_composer(
     let emoji_open = emoji_picker.is_some();
 
     let st_submit = store.clone();
+    let ci_enter = composer_input.clone();
+    let st_send = store.clone();
     let st_newline = store.clone();
     let ci_newline = composer_input.clone();
     let st_up = store.clone();
@@ -1152,7 +1177,14 @@ pub fn render_composer(
             .into_any_element()
     };
 
-    let show_multiline_hint = total_rows > 1 || current_text.contains("```");
+    // Where Enter adds a line, how to send shows as soon as there is
+    // something to send.
+    let enter_sends = store.read(cx).layout.enter_key.sends(false, false);
+    let show_multiline_hint = if enter_sends {
+        total_rows > 1 || current_text.contains("```")
+    } else {
+        !current_text.trim().is_empty()
+    };
     let show_floating_hint = autocomplete_bar.is_none()
         && (!typing_line.is_empty() || show_multiline_hint);
 
@@ -1212,7 +1244,13 @@ pub fn render_composer(
                                 .bg(p.chat.opacity(0.92))
                                 .text_size(px(10.5))
                                 .text_color(p.faint)
-                                .child("Shift+Enter for newline"),
+                                .child(if enter_sends {
+                                    "Shift+Enter for newline"
+                                } else if cfg!(target_os = "macos") {
+                                    "⌘+Enter to send"
+                                } else {
+                                    "Ctrl+Enter to send"
+                                }),
                         )
                     }),
             )
@@ -1313,13 +1351,28 @@ pub fn render_composer(
                                         window.focus(&fh, cx);
                                     }
                                 })
-                                .on_action(move |_: &ComposerSubmit, _, cx| {
+                                .on_action(move |_: &ComposerSubmit, window, cx| {
                                     if ac_count > 0 {
                                         st_submit.update(cx, |s, cx| {
                                             accept_active_autocomplete(s, cx);
                                         });
-                                    } else {
+                                    } else if st_submit.read(cx).layout.enter_key.sends(false, false) {
                                         st_submit.update(cx, |s, cx| {
+                                            s.send_current_message(cx);
+                                        });
+                                    } else {
+                                        let next_text = ci_enter.update(cx, |inp, cx| {
+                                            inp.replace_text_in_range(None, "\n", window, cx);
+                                            inp.content.to_string()
+                                        });
+                                        st_submit.update(cx, |s, cx| {
+                                            s.dispatch(Action::SetDraft(next_text), cx);
+                                        });
+                                    }
+                                })
+                                .on_action(move |_: &ComposerSend, _, cx| {
+                                    if st_send.read(cx).layout.enter_key.sends(false, true) {
+                                        st_send.update(cx, |s, cx| {
                                             s.send_current_message(cx);
                                         });
                                     }
