@@ -29,6 +29,10 @@ const MULTI_DEVICE_NOTICE: (&str, &str) = (
     "Pairing syncs your categories and unread marks, and nothing else. Your groups are not shared between devices: signing in to this account on a second device, or in another Cordn app, can leave one of them unable to read a group or to open an invitation.",
 );
 
+/// What turning sync on does, said beside the button: it uses the pairing
+/// this device had, or makes one, and is not how to join another device.
+const TURN_ON_SYNC_NOTE: &str = "Turn On Sync uses the pairing this device had before, or makes a new pairing code if it had none. If another device or app of this account already syncs, paste its pairing code below instead.";
+
 pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
     let (
@@ -533,6 +537,14 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                                         .child(md_status),
                                 ),
                         )
+                        .when(!md_enabled, |d| {
+                            d.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .child(TURN_ON_SYNC_NOTE),
+                            )
+                        })
                         .when(md_enabled, |d| {
                             let shown = md_conn_uri.is_some();
                             d.child(
@@ -611,7 +623,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                         .gap_2()
                         .when(!md_enabled, |d| {
                             d.child(
-                                Button::new("acct-md-enable", "Generate New Sync Key")
+                                Button::new("acct-md-enable", "Turn On Sync")
                                     .size(ButtonSize::Sm)
                                     .icon(Lucide::Shield)
                                     .on_click(move |_, _, cx| {
