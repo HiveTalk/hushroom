@@ -2294,7 +2294,9 @@ fn a_group_is_made_with_its_icon_picture_admins_and_members_at_once() {
             voice: false,
             icon: Some("📚".into()),
             picture: Some("https://example.com/club.png".into()),
-            members: vec![bob_pk.clone()],
+            // Someone with no key package on the coordinator can't be
+            // added, and the group is made all the same.
+            members: vec![bob_pk.clone(), "ab".repeat(32)],
             admins: vec![bob_pk.clone()],
         }),
     );
@@ -2335,6 +2337,19 @@ fn a_group_is_made_with_its_icon_picture_admins_and_members_at_once() {
     // The creator stays an admin.
     let alice_pk = alice.state.cordn.as_ref().unwrap().pubkey_hex.clone();
     assert!(details.admins.iter().any(|a| a.eq_ignore_ascii_case(&alice_pk)));
+
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("1 of 2 people had no key package"))
+        },
+        "Alice is told who couldn't be added",
+    );
 
     dispatch_to_backend(&mut bob, &bob_backend, Action::Cordn(CordnCommand::PollInbox));
     pump_until(

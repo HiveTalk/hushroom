@@ -715,7 +715,15 @@ pub fn render_dialogs(
                         &coordinators,
                         store,
                         &p,
-                        |st: &mut HushroomStore, v: Option<String>| st.create_group_coordinator = v,
+                        |st: &mut HushroomStore, v: Option<String>| {
+                            // People were picked for their key packages on
+                            // the coordinator that was chosen before.
+                            if st.create_group_coordinator != v {
+                                st.create_group_members.clear();
+                                st.create_group_admins.clear();
+                            }
+                            st.create_group_coordinator = v;
+                        },
                         |st: &mut HushroomStore, v: bool| st.create_group_show_advanced = v,
                     ))
                     .into_any_element()

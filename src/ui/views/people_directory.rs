@@ -752,7 +752,15 @@ pub fn render_admin_picker(
             },
         ));
     }
-    section.child(pills).into_any_element()
+    section
+        .child(pills)
+        .when(s.create_group_members.len() == 1, |d| {
+            d.child(note(
+                "With one other person in it, the group shows as a direct message.",
+                p,
+            ))
+        })
+        .into_any_element()
 }
 
 /// A filter that is on or off.
