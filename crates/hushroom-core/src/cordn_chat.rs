@@ -2526,6 +2526,18 @@ mod tests {
     }
 
     #[test]
+    fn every_built_in_sticker_decodes_as_a_cut_out_picture() {
+        for name in BuiltInPack::NAMES {
+            let bytes = BuiltInPack::bytes(name).unwrap();
+            let picture =
+                decode_expression_preview(bytes).unwrap_or_else(|| panic!("{name} decodes"));
+            assert!(picture.width.max(picture.height) >= 128, "{name}");
+            // The corner is outside the sticker's outline, so it is clear.
+            assert_eq!(picture.rgba[3], 0, "{name} has a transparent corner");
+        }
+    }
+
+    #[test]
     fn a_groups_mark_is_its_emoji_or_a_letter_and_never_the_voice_marker() {
         let with = |icon: &str, picture: &str| CordnRoomDetails {
             icon: (!icon.is_empty()).then(|| icon.to_owned()),
