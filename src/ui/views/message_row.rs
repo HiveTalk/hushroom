@@ -873,7 +873,10 @@ pub fn render_message_row(
                     .height(px(24.0)),
                 ),
             )
-            .child(div().text_xs().text_color(p.muted).child(duration_label))
+            // A recording whose sender didn't say how long it is shows no length.
+            .when(vm.duration_ms > 0, |d| {
+                d.child(div().text_xs().text_color(p.muted).child(duration_label))
+            })
             .into_any_element()
     });
 

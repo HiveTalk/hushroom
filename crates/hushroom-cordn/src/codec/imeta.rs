@@ -141,8 +141,12 @@ impl MediaReference {
         self.mime.starts_with("audio/")
     }
 
+    /// Whether the file plays as a voice note rather than showing as a
+    /// file: any sound file, as cordn-web plays every `audio/*` attachment.
+    /// Its recordings also carry `duration` and `waveform`, but those are
+    /// display hints, and a recording without them still plays.
     pub fn is_voice_note(&self) -> bool {
-        self.is_audio() && self.duration_ms.is_some()
+        self.is_audio()
     }
 
     pub fn dimensions(&self) -> Option<(u32, u32)> {
@@ -339,6 +343,45 @@ fn fixed3(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A voice note as cordn-web's recorder sends it.
+    fn cordn_web_voice_note(extra: &[&str]) -> Vec<String> {
+        let mut tag: Vec<String> = [
+            "imeta",
+            "url https://blossom.example/abc",
+            "m audio/webm;codecs=opus",
+            "filename voice-1765573260000.webm",
+            "x 00",
+            "n 00",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        tag.push(format!("v {MEDIA_VERSION}"));
+        tag.extend(extra.iter().map(|s| s.to_string()));
+        tag
+    }
+
+    #[test]
+    fn cordn_web_voice_notes_read_as_voice_notes() {
+        let note = Imeta::parse(&cordn_web_voice_note(&[
+            "duration 3120",
+            "waveform 0.100,0.500,1.000",
+        ]))
+        .unwrap();
+        assert!(note.is_voice_note());
+        assert_eq!(note.duration_ms, Some(3120));
+        assert_eq!(note.waveform, Some(vec![0.1, 0.5, 1.0]));
+        // Without its display hints it still plays.
+        assert!(
+            Imeta::parse(&cordn_web_voice_note(&[]))
+                .unwrap()
+                .is_voice_note()
+        );
+        let mut video = note.clone();
+        video.mime = "video/webm".into();
+        assert!(!video.is_voice_note());
+    }
 
     #[test]
     fn an_ordinary_name_is_shown_as_it_was_sent() {
