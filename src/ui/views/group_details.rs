@@ -366,7 +366,7 @@ pub fn render(
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(p.muted)
-                                    .child("Automatically admit new members who request to join with a valid key package."),
+                                    .child("Admit everyone who asks to join with a valid key package, including those already waiting."),
                             ),
                     )
                     .child(

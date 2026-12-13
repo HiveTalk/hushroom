@@ -261,8 +261,9 @@ impl<'a> Video<'a> {
     }
 
     /// Decodes up to the next picture or sound, in the order the file has them.
+    /// A file opened for its sound alone gives only its sound, then the end.
     pub fn decode(&mut self) -> Result<Next> {
-        self.next(true).map(|next| next.expect("pictures come"))
+        self.next(true).map(|next| next.unwrap_or(Next::End))
     }
 
     /// Decodes up to the next sound, reading past pictures and keeping them

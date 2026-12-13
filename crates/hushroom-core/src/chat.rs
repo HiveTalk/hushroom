@@ -47,6 +47,10 @@ pub struct ChatRoom {
     pub mentions: u64,
     /// Muted in the network's notification settings: a Discord DM.
     pub muted: bool,
+    /// When a mute for a while ends, in Unix seconds; none when not muted,
+    /// or muted until turned back on. A Cordn chat's, as the sidebar's
+    /// hover hint says it.
+    pub muted_until: Option<u64>,
     /// The timeline item of the last message this account read here, which
     /// may not be loaded: a Discord `d:` item, ordered by its snowflake, or
     /// a Matrix `e:` event from its read receipt.
@@ -1428,6 +1432,9 @@ pub enum Placement {
     /// In the Discord component row with this slot: [`CardRow::Media`], or
     /// beside a section's text, [`Beside::Thumbnail`].
     Component(usize),
+    /// The recording of the message's [`VoiceMessage`], which plays from its
+    /// waveform rather than showing as a file.
+    Voice,
 }
 
 /// A Discord link preview or bot card. Empty texts are left out.

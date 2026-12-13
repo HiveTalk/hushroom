@@ -101,7 +101,9 @@ impl Cordn {
         self.voice_playback = Some(vp.clone());
         let _ = events.send(Event::VoiceMessage(Some(vp.clone())));
 
-        let found = self.attachment_ref(&room, &item, 0);
+        let found = self
+            .voice_attachment_index(&room, &item)
+            .and_then(|index| self.attachment_ref(&room, &item, index));
         let Some((_, mref, Some(media_key))) = found else {
             if let Some(vp) = &mut self.voice_playback {
                 vp.loading = false;

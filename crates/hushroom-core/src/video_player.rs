@@ -623,6 +623,27 @@ fn move_to(shared: &Shared, state: &mut State, time_ms: u64) {
     shared.interrupt.store(true, Ordering::Relaxed);
 }
 
+/// Opens the file as a video; on macOS, failing that, with the system's
+/// decoders; and with `sound`, failing both, as sound alone, as a voice
+/// message's recording is.
+fn open_video<'a>(
+    download: Download,
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] path: Option<&std::path::Path>,
+    sound: bool,
+) -> Option<Video<'a>> {
+    let download_sound = sound.then(|| download.try_clone().ok()).flatten();
+    let opened = Video::open(download, sound);
+    #[cfg(target_os = "macos")]
+    let opened = opened.or_else(|| path.and_then(|p| Video::open_path(p, sound)));
+    // The copy shares the file's read position with the download the tries
+    // above read from, so it goes back to the start first.
+    opened.or_else(|| {
+        let mut sound = download_sound?;
+        sound.seek(SeekFrom::Start(0)).ok()?;
+        Video::open_sound(sound)
+    })
+}
+
 /// The decoder's thread: opens the file, then keeps the queues filled.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 fn decode(download: Download, sound: bool, shared: &Shared) {
@@ -635,12 +656,7 @@ fn decode_with_path(
     sound: bool,
     shared: &Shared,
 ) {
-    let download_sound = sound.then(|| download.try_clone().ok()).flatten();
-    let opened = Video::open(download, sound);
-    #[cfg(target_os = "macos")]
-    let opened = opened.or_else(|| path.and_then(|p| Video::open_path(p, sound)));
-    let opened = opened.or_else(|| download_sound.and_then(Video::open_sound));
-    let Some(mut video) = opened else {
+    let Some(mut video) = open_video(download, path, sound) else {
         let mut state = shared.lock();
         if !state.stop {
             state.failed = Some("Hushroom can't play this video.".into());
@@ -656,6 +672,9 @@ fn decode_with_path(
         height: video.height,
         sound: resampler.is_some(),
     });
+    // A file of sound alone, such as a voice message's recording, is only
+    // ever read for its sound.
+    let pictures_too = video.width > 0 && video.height > 0;
     // Pictures and sound before a move's time are decoded, not shown.
     let mut skip_until = 0;
     let mut last_picture = 0;
@@ -694,6 +713,9 @@ fn decode_with_path(
                 }
                 let sound_ms = state.sound_frames as u64 * 1000 / u64::from(RATE);
                 if !state.ended && sound_ms < QUEUED_SOUND_MS {
+                    if !pictures_too {
+                        break true;
+                    }
                     if state.pictures.len() < QUEUED_PICTURES {
                         break false;
                     }
@@ -712,6 +734,8 @@ fn decode_with_path(
         let next = if sound_only {
             match video.decode_sound() {
                 Ok(Some(time)) => Ok(Next::Sound(time)),
+                // Without pictures, no more sound is the end.
+                Ok(None) if !pictures_too => Ok(Next::End),
                 Ok(None) => {
                     held = true;
                     continue;
@@ -986,6 +1010,69 @@ mod tests {
         );
         let same = Resampler::new(48_000, 2).run(&[0.1, 0.2, 0.3, 0.4]);
         assert_eq!(same, [0.1, 0.2, 0.3, 0.4]);
+    }
+
+    /// Opens a voice message's recording as the player does, the whole file
+    /// there, and decodes its sound.
+    fn decodes_voice_recording(name: &str) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testing/fixtures")
+            .join(name);
+        let size = std::fs::metadata(&path).unwrap().len();
+        let progress = Arc::new(Progress::new(Some(size)));
+        progress.downloaded(size);
+        let download = Download {
+            file: File::open(&path).unwrap(),
+            at: 0,
+            progress,
+            interrupt: Arc::new(AtomicBool::new(false)),
+        };
+        // With the path, as the player gives it: on macOS the system's
+        // decoders are tried before FFmpeg's sound-only fallback.
+        let mut video = open_video(download, Some(&path), true).expect("the recording opens");
+        assert!(video.sound.is_some(), "{name} has sound");
+        assert!(
+            video.duration_ms.is_some_and(|ms| (900..=1200).contains(&ms)),
+            "{name}: {:?}",
+            video.duration_ms
+        );
+        // How long the sound decoded so far plays, in milliseconds.
+        fn played(video: &Video<'_>) -> u64 {
+            let sound = video.sound();
+            (sound.samples.len() / sound.channels.max(1)) as u64 * 1000
+                / u64::from(sound.rate.max(1))
+        }
+        // As the player reads it: its sound, until there's no more.
+        let mut heard = 0;
+        while video.decode_sound().unwrap().is_some() {
+            heard += played(&video);
+        }
+        assert!((800..=1300).contains(&heard), "{name}: {heard} ms of sound");
+        // Asking for pictures too gives its sound and then the end, rather
+        // than failing.
+        video.seek(0).unwrap();
+        let mut again = 0;
+        loop {
+            match video.decode().unwrap() {
+                Next::Sound(_) => again += played(&video),
+                Next::End => break,
+                Next::Picture(_) => panic!("{name} has no pictures"),
+            }
+        }
+        assert!((800..=1300).contains(&again), "{name}: {again} ms read with pictures");
+    }
+
+    #[test]
+    fn plays_an_opus_voice_recording() {
+        decodes_voice_recording("voice-opus.webm");
+    }
+
+    /// Safari records AAC, which libwebrtc's FFmpeg doesn't decode; the
+    /// system's decoders do on macOS.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn plays_an_aac_voice_recording() {
+        decodes_voice_recording("voice-aac.m4a");
     }
 
     #[test]

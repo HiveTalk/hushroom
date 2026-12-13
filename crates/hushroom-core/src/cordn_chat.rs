@@ -32,7 +32,7 @@ use hushroom_cordn::{
         nip46::{AuthUrlCallback, Nip46Client, Nip46SessionConfig, NostrConnectPending},
         profiles::{self, ProfileDetails},
     },
-    runtime::{AccountRuntime, RuntimeError, RuntimeEvent, TransportOverride},
+    runtime::{AccountRuntime, CoordinatorPurge, RuntimeError, RuntimeEvent, TransportOverride},
     secret::SecretString,
     store::{
         CoordinatorRecord, GroupRecord, JoinRequestRecord, MessageRecord, ProfileRecord,
@@ -511,6 +511,9 @@ pub struct CordnCoordinator {
     /// The account's key packages for this coordinator, on this device and
     /// as the coordinator lists them. `None` until it has been asked.
     pub key_packages: Option<CoordinatorKeyPackages>,
+    /// What removing it would take from this device, as its confirmation
+    /// says.
+    pub removal: CoordinatorPurge,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -572,6 +575,9 @@ pub struct CordnSnapshot {
     pub answered_join_requests: usize,
     pub group_links: HashMap<String, String>,
     pub folders: FolderDoc,
+    /// The private nicknames this account gave people, by hex public key.
+    /// They stay on this device and are never published.
+    pub petnames: Arc<std::collections::BTreeMap<String, String>>,
     pub multi_device_enabled: bool,
     pub multi_device_last_synced: Option<i64>,
     pub own_name: String,
@@ -911,6 +917,8 @@ pub(crate) enum Wake {
 pub(crate) enum Done {
     /// It is time to look at the calendar events coming up.
     Reminders,
+    /// A timed mute may have ended: the rooms show unmuted again.
+    MuteEnded,
     /// Groups' events, read again for the reminders: each group with all
     /// of its events, or none for a group this account is no longer in.
     Calendars(Vec<(String, Vec<hushroom_cordn::chat::calendar::EventCard>)>),
@@ -1121,6 +1129,9 @@ pub(crate) struct Cordn {
     /// A look at the reminders is on its way sooner than the next regular
     /// one, since an event or an answer to one arrived.
     reminders_soon: bool,
+    /// When the timed mute ending soonest ends, as a wait for it was last
+    /// started; the room list is published again then.
+    mute_ends_at: Option<i64>,
 }
 
 /// Whether a message of this kind can change what a group's events are or
@@ -1312,12 +1323,14 @@ impl Cordn {
             search_pass: Arc::default(),
             reminders: reminders::Reminders::default(),
             reminders_soon: false,
+            mute_ends_at: None,
         };
 
         this.spawn_stored_expressions_harvest();
         this.fetch_missing_group_profiles();
         this.publish_lists(events);
         this.publish_snapshot(events);
+        this.watch_mute_ends();
         this.ensure_coordinator_watches();
 
         // Preload the user's NIP-30 custom emoji packs and NIP-94 GIFs from Nostr relays.
@@ -1541,6 +1554,8 @@ impl Cordn {
                     self.ensure_coordinator_watches();
                     self.publish_lists(events);
                     self.publish_snapshot(events);
+                    // Another device may have muted something for a while.
+                    self.watch_mute_ends();
                 }
                 RuntimeEvent::WelcomesUpdated
                 | RuntimeEvent::JoinRequestsUpdated
@@ -1743,6 +1758,12 @@ impl Cordn {
                     self.publish_snapshot(events);
                 }
                 Done::Reminders => self.look_at_reminders(events),
+                Done::MuteEnded => {
+                    self.mute_ends_at = None;
+                    self.publish_lists(events);
+                    self.publish_snapshot(events);
+                    self.watch_mute_ends();
+                }
                 Done::Calendars(read) => {
                     let now = crate::clock::now_ms() / 1000;
                     let own_pk = self.runtime.pubkey_hex();
@@ -2243,6 +2264,7 @@ fn coordinator_summary(c: &CoordinatorRecord) -> CordnCoordinator {
             (!lbl.is_empty()).then_some(lbl),
         ),
         key_packages: None,
+        removal: CoordinatorPurge::default(),
     }
 }
 
@@ -2465,6 +2487,20 @@ mod attachment_failure_tests {
 mod tests {
     use super::*;
     use hushroom_cordn::codec::envelope::Envelope;
+
+    #[test]
+    fn a_poll_that_never_ends_sends_no_end_time() {
+        let poll = |hours| NewPoll {
+            question: "Lunch?".into(),
+            answers: vec![],
+            hours,
+            multiselect: false,
+        };
+        assert_eq!(new_poll_to_draft(&poll(0)).ends_at, None);
+        let now = (crate::clock::now_ms() / 1000) as i64;
+        let ends = new_poll_to_draft(&poll(24)).ends_at.unwrap();
+        assert!((ends - now - 86_400).abs() <= 2);
+    }
 
     #[test]
     fn a_groups_mark_is_its_emoji_or_a_letter_and_never_the_voice_marker() {

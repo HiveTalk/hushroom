@@ -92,8 +92,11 @@ static int start_reader(struct hushroom_macos_video *v, int64_t start_ms) {
   };
 
   AVAssetReaderOutput *video_output = nil;
-  CGAffineTransform transform = v->video_track.preferredTransform;
-  if (!CGAffineTransformIsIdentity(transform)) {
+  /* A file of sound alone, such as a voice message's recording, has no
+   * pictures to read. */
+  CGAffineTransform transform =
+      v->video_track ? v->video_track.preferredTransform : CGAffineTransformIdentity;
+  if (v->video_track && !CGAffineTransformIsIdentity(transform)) {
     AVMutableVideoComposition *comp =
         [AVMutableVideoComposition videoCompositionWithPropertiesOfAsset:v->asset];
     if (comp) {
@@ -105,7 +108,7 @@ static int start_reader(struct hushroom_macos_video *v, int64_t start_ms) {
       video_output = comp_out;
     }
   }
-  if (!video_output) {
+  if (!video_output && v->video_track) {
     AVAssetReaderTrackOutput *track_out =
         [[AVAssetReaderTrackOutput alloc] initWithTrack:v->video_track
                                          outputSettings:video_settings];
@@ -113,12 +116,14 @@ static int start_reader(struct hushroom_macos_video *v, int64_t start_ms) {
     video_output = track_out;
   }
 
-  if (![reader canAddOutput:video_output]) {
-    [video_output release];
-    [reader release];
-    return FAILED;
+  if (video_output) {
+    if (![reader canAddOutput:video_output]) {
+      [video_output release];
+      [reader release];
+      return FAILED;
+    }
+    [reader addOutput:video_output];
   }
-  [reader addOutput:video_output];
 
   AVAssetReaderTrackOutput *audio_output = nil;
   if (v->want_sound && v->audio_track) {
@@ -153,7 +158,7 @@ static int start_reader(struct hushroom_macos_video *v, int64_t start_ms) {
   v->reader = reader;
   v->video_output = video_output;
   v->audio_output = audio_output;
-  v->video_done = 0;
+  v->video_done = (video_output == nil);
   v->audio_done = (audio_output == nil);
   v->last_video_ms = start_ms;
   v->last_audio_ms = start_ms;
@@ -186,19 +191,24 @@ struct hushroom_macos_video *hushroom_macos_video_open(const char *path, int sou
     if (!asset) return NULL;
 
     NSArray<AVAssetTrack *> *video_tracks = [asset tracksWithMediaType:AVMediaTypeVideo];
-    if (video_tracks.count == 0) {
-      [asset release];
-      return NULL;
-    }
-    AVAssetTrack *video_track = [video_tracks[0] retain];
-
-    CGSize nat = video_track.naturalSize;
-    CGAffineTransform transform = video_track.preferredTransform;
-    CGRect box = CGRectApplyAffineTransform(CGRectMake(0, 0, nat.width, nat.height), transform);
-    int width = (int)(fabs(box.size.width) + 0.5);
-    int height = (int)(fabs(box.size.height) + 0.5);
-    if (width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE) {
-      [video_track release];
+    /* Without pictures, a file opens for its sound alone, when that's asked
+     * for: its width and height are zero. */
+    AVAssetTrack *video_track = nil;
+    int width = 0;
+    int height = 0;
+    if (video_tracks.count > 0) {
+      video_track = [video_tracks[0] retain];
+      CGSize nat = video_track.naturalSize;
+      CGAffineTransform transform = video_track.preferredTransform;
+      CGRect box = CGRectApplyAffineTransform(CGRectMake(0, 0, nat.width, nat.height), transform);
+      width = (int)(fabs(box.size.width) + 0.5);
+      height = (int)(fabs(box.size.height) + 0.5);
+      if (width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE) {
+        [video_track release];
+        [asset release];
+        return NULL;
+      }
+    } else if (!sound || [asset tracksWithMediaType:AVMediaTypeAudio].count == 0) {
       [asset release];
       return NULL;
     }
@@ -225,7 +235,7 @@ struct hushroom_macos_video *hushroom_macos_video_open(const char *path, int sou
     v->width = width;
     v->height = height;
 
-    if (start_reader(v, 0) < 0) {
+    if (start_reader(v, 0) < 0 || (!video_track && !v->audio_output)) {
       hushroom_macos_video_free(v);
       return NULL;
     }
