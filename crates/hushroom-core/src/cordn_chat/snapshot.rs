@@ -126,6 +126,10 @@ impl Cordn {
                     icon: g.metadata.as_ref().and_then(|m| m.icon.clone()),
                     picture: g.metadata.as_ref().and_then(|m| m.image_url.clone()),
                     auto_approve: folders.auto_admit_of(&g.gid),
+                    own_name: g
+                        .metadata
+                        .as_ref()
+                        .and_then(|m| own_group_name(&m.name)),
                 };
                 (room_id(&g.gid), details)
             })
