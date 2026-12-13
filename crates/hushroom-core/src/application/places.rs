@@ -306,7 +306,11 @@ impl Application {
             return vec![];
         }
         let kind = self.channel_kind(&room);
-        let name = self.channel_title(&room);
+        let name = if matches!(ask, ChannelAsk::Edit(_)) {
+            self.name_to_edit(&room)
+        } else {
+            self.channel_title(&room)
+        };
         #[cfg(feature = "cordn")]
         let topic = if matches!(ask, ChannelAsk::Edit(_)) {
             self.state
@@ -369,13 +373,7 @@ impl Application {
         }
         #[cfg(feature = "cordn")]
         if crate::cordn_chat::parse_room(&room).is_some() {
-            let name = self
-                .state
-                .rooms
-                .iter()
-                .find(|known| known.id == room)
-                .map(|known| known.name.clone())
-                .unwrap_or_default();
+            let name = self.name_to_edit(&room);
             let topic = self
                 .state
                 .cordn
@@ -428,6 +426,28 @@ impl Application {
             return folder.name.value.clone();
         }
         String::new()
+    }
+
+    /// The name a dialog that changes a room starts with. A DM listed under
+    /// the other person's name has no name of its own, and its field starts
+    /// empty: saving it unchanged must not name the DM after them.
+    pub fn name_to_edit(&self, room: &str) -> String {
+        #[cfg(feature = "cordn")]
+        if self
+            .state
+            .rooms
+            .iter()
+            .any(|known| known.id == room && known.direct)
+        {
+            return self
+                .state
+                .cordn
+                .as_ref()
+                .and_then(|s| s.room_details.get(room))
+                .and_then(|d| d.own_name.clone())
+                .unwrap_or_default();
+        }
+        self.channel_title(room)
     }
 
     pub(super) fn open_channel_dialog(
@@ -488,9 +508,13 @@ impl Application {
         let mut settings = settings;
         settings.name = settings.name.trim().to_owned();
         let deleting = matches!(dialog.ask, ChannelAsk::Delete(_));
+        // A DM without a name of its own is named after the other person:
+        // clearing its name gives it that back.
+        let direct = matches!(&dialog.ask, ChannelAsk::Edit(room)
+            if self.state.rooms.iter().any(|known| known.id == *room && known.direct));
         let problem = if deleting {
             None
-        } else if settings.name.is_empty() {
+        } else if settings.name.is_empty() && !direct {
             Some("Give it a name.".to_owned())
         } else if settings.name.chars().count() > CHANNEL_NAME_LIMIT {
             Some(format!(

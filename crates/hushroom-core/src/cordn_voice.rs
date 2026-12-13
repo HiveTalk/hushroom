@@ -752,17 +752,18 @@ pub(crate) async fn call(
 
     let profiles = runtime.store_profiles().unwrap_or_default();
     let own_pk = runtime.pubkey_hex().to_ascii_lowercase();
-    let room_title = if group_rec.member_count == 2
+    let own_name = group_rec
+        .metadata
+        .as_ref()
+        .and_then(|m| crate::cordn_chat::own_group_name(&m.name));
+    let room_title = if let Some(own) = own_name {
+        own
+    } else if group_rec.member_count == 2
         && let Some(ref other) = group_rec.other_member
     {
         member_display_name(other, &profiles)
     } else {
-        group_rec
-            .metadata
-            .as_ref()
-            .map(|m| m.name.trim().to_owned())
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| "Voice & Video Channel".to_owned())
+        "Voice & Video Channel".to_owned()
     };
     state.name = room_title.clone();
     snapshots.send_replace(state.clone());

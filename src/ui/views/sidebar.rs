@@ -2405,6 +2405,30 @@ fn render_dm_row(
             }),
         );
     }
+    // An admin of the DM renames it, as on cordn.net.
+    if store
+        .read(cx)
+        .app
+        .menu_choices(&rid)
+        .contains(&hushroom_core::application::MenuChoice::EditChannel)
+    {
+        let store_rename = store.clone();
+        let rid_rename = rid.clone();
+        ctx = ctx.item(
+            DropdownMenuItem::new("Rename")
+                .icon(Lucide::Pencil)
+                .on_click(move |_, cx| {
+                    store_rename.update(cx, |st, cx| {
+                        st.dispatch(
+                            Action::AskChannel(hushroom_core::application::ChannelAsk::Edit(
+                                rid_rename.clone(),
+                            )),
+                            cx,
+                        );
+                    });
+                }),
+        );
+    }
     ctx.item(
         DropdownMenuItem::new("Invite Members")
             .icon(Lucide::UserPlus)

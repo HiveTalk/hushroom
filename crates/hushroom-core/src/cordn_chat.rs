@@ -672,6 +672,9 @@ pub struct CordnRoomDetails {
     pub picture: Option<String>,
     /// Whether join requests with a valid key package are automatically admitted.
     pub auto_approve: bool,
+    /// The name the group's settings give it when it has one of its own
+    /// (see [`own_group_name`]): none for a DM nobody has renamed.
+    pub own_name: Option<String>,
 }
 
 /// Whether an icon is the word that marks a group as a voice channel and
@@ -2342,6 +2345,18 @@ fn join_request_summary(
     }
 }
 
+/// What cordn.net writes as the name of a direct chat it opens: this prefix
+/// and the other person's key. It names nobody to show.
+const DIRECT_CHAT_NAME_PREFIX: &str = ":direct_chat:";
+
+/// The name a group's settings give it, when it is one of its own: not empty
+/// and not the marker of a direct chat. A DM with none is named after the
+/// other person, as on cordn.net, and once someone renames it, by its name.
+pub(crate) fn own_group_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    (!name.is_empty() && !name.starts_with(DIRECT_CHAT_NAME_PREFIX)).then(|| name.to_owned())
+}
+
 fn display_author(pubkey: &str, profiles: &HashMap<String, ProfileRecord>) -> String {
     if let Some(p) = profiles.get(pubkey) {
         if let Some(dn) = p.details.display_name.as_deref().filter(|s| !s.is_empty()) {
@@ -2535,6 +2550,19 @@ mod tests {
             // The corner is outside the sticker's outline, so it is clear.
             assert_eq!(picture.rgba[3], 0, "{name} has a transparent corner");
         }
+    }
+
+    #[test]
+    fn a_name_of_its_own_is_one_someone_gave_and_not_a_direct_chat_marker() {
+        // A renamed DM, or any group, keeps the name it was given.
+        assert_eq!(own_group_name("  Weekend plans ").as_deref(), Some("Weekend plans"));
+        assert_eq!(own_group_name("Group 32f32g").as_deref(), Some("Group 32f32g"));
+        // Hushroom and cordn.net open a DM without a name, and cordn.net
+        // once wrote this marker: neither is the DM's own name.
+        assert_eq!(own_group_name(""), None);
+        assert_eq!(own_group_name("   "), None);
+        let bob = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
+        assert_eq!(own_group_name(&format!(":direct_chat:{bob}")), None);
     }
 
     #[test]

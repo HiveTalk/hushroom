@@ -317,6 +317,100 @@ fn a_cordn_card_shows_the_nostr_profile_and_asks_for_the_groups_in_common() {
 }
 
 #[test]
+fn an_admin_renames_a_dm_and_its_field_starts_from_its_own_name() {
+    let own = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d";
+    // Listed under the other person's name: it has none of its own.
+    let unnamed = cordn_chat::room_id("aa");
+    // Renamed on cordn.net or here.
+    let renamed = cordn_chat::room_id("bb");
+    // A DM someone else made, where this account is no admin.
+    let theirs = cordn_chat::room_id("cc");
+    let group = cordn_chat::room_id("dd");
+    let mut app = Application::default();
+    app.apply(Event::Connected {
+        user: "npub1own".into(),
+        trusted: true,
+        storage: "encrypted",
+    });
+    app.apply(Event::Sync(true));
+    app.apply(Event::Cordn(chat::CordnSnapshot {
+        pubkey_hex: own.into(),
+        admin_rooms: [unnamed.clone(), renamed.clone(), group.clone()].into(),
+        room_details: [(
+            renamed.clone(),
+            chat::CordnRoomDetails {
+                own_name: Some("Weekend plans".into()),
+                ..Default::default()
+            },
+        )]
+        .into(),
+        ..Default::default()
+    }));
+    app.apply(Event::Rooms(RoomIndex {
+        rooms: vec![
+            preview::preview_room(&unnamed, "Bob", true, 2),
+            preview::preview_room(&renamed, "Weekend plans", true, 2),
+            preview::preview_room(&theirs, "Carol", true, 2),
+            preview::preview_room(&group, "Builders", false, 3),
+        ],
+        servers: vec![],
+    }));
+
+    // Rename is offered on a DM as on a group, to an admin of it only; a DM
+    // still has no invite.
+    assert!(app.menu_choices(&unnamed).contains(&MenuChoice::EditChannel));
+    assert!(app.menu_choices(&renamed).contains(&MenuChoice::EditChannel));
+    assert!(!app.menu_choices(&theirs).contains(&MenuChoice::EditChannel));
+    assert!(!app.menu_choices(&unnamed).contains(&MenuChoice::Invite));
+    assert!(app.menu_choices(&group).contains(&MenuChoice::EditChannel));
+    app.dispatch(Action::AskChannel(ChannelAsk::Edit(theirs.clone())));
+    assert!(app.state.channel_dialog.is_none());
+
+    // An unnamed DM's field starts empty, not with the other person's name,
+    // so saving it unchanged leaves it named after them.
+    app.dispatch(Action::AskChannel(ChannelAsk::Edit(unnamed.clone())));
+    let dialog = app.state.channel_dialog.as_ref().expect("the rename dialog");
+    assert_eq!(dialog.name, "");
+    assert_eq!(dialog.settings.as_ref().map(|s| s.name.as_str()), Some(""));
+    let cleared = app.dispatch(Action::SaveChannel {
+        kind: chat::ChannelKind::Text,
+        settings: chat::ChannelSettings::default(),
+    });
+    assert!(matches!(
+        cleared.as_slice(),
+        [Effect::Backend(Command::Cordn(CordnCommand::UpdateGroupMetadata { room, name: Some(name), .. }))]
+            if *room == unnamed && name.is_empty()
+    ));
+
+    // A renamed DM's field starts with its name.
+    app.dispatch(Action::OpenChannelSettings(renamed.clone()));
+    let dialog = app.state.channel_dialog.as_ref().expect("the rename dialog");
+    assert_eq!(dialog.name, "Weekend plans");
+    let saved = app.dispatch(Action::SaveChannel {
+        kind: chat::ChannelKind::Text,
+        settings: chat::ChannelSettings {
+            name: "Road trip".into(),
+            ..Default::default()
+        },
+    });
+    assert!(matches!(
+        saved.as_slice(),
+        [Effect::Backend(Command::Cordn(CordnCommand::UpdateGroupMetadata { room, name: Some(name), .. }))]
+            if *room == renamed && name == "Road trip"
+    ));
+
+    // A group still needs a name.
+    app.dispatch(Action::AskChannel(ChannelAsk::Edit(group.clone())));
+    assert_eq!(app.state.channel_dialog.as_ref().unwrap().name, "Builders");
+    let refused = app.dispatch(Action::SaveChannel {
+        kind: chat::ChannelKind::Text,
+        settings: chat::ChannelSettings::default(),
+    });
+    assert!(refused.is_empty());
+    assert!(app.state.channel_dialog.as_ref().unwrap().error.is_some());
+}
+
+#[test]
 fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
     let runtime = Arc::new(BackgroundRuntime::new().unwrap());
     let relay = Arc::new(InMemoryRelay::new());
@@ -552,8 +646,10 @@ fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
         &mut bob,
         &bob_backend,
         &mut bob_events,
-        |b| b.state.rooms.iter().any(|r| r.direct && r.name == "Alice"),
-        "bob joined 2-member DM named after Alice",
+        // Two members make it a DM; as on cordn.net, it keeps the name
+        // the group was given rather than being named after Alice.
+        |b| b.state.rooms.iter().any(|r| r.direct && r.name == "Builders"),
+        "bob joined the 2-member DM by its name",
     );
     let bob_room = bob
         .state
@@ -565,14 +661,14 @@ fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
         .clone();
     assert_eq!(alice_room, bob_room);
 
-    // Wait for Alice to see Bob join (now 2-member DM named "Bob"), then open DM on both.
+    // Wait for Alice to see Bob join (now a 2-member DM), then open DM on both.
     dispatch_to_backend(&mut alice, &alice_backend, Action::RetrySync);
     pump_until(
         &mut alice,
         &alice_backend,
         &mut alice_events,
-        |a| a.state.rooms.iter().any(|r| r.id == alice_room && r.direct && r.name == "Bob"),
-        "alice sees 2-member DM named after Bob",
+        |a| a.state.rooms.iter().any(|r| r.id == alice_room && r.direct && r.name == "Builders"),
+        "alice sees the 2-member DM by its name",
     );
 
     // Bob's card asks Alice's backend which groups they share: it finds
@@ -1087,12 +1183,13 @@ fn cordn_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
         );
     }
 
-    // Alice creates group named "Group 32f32g", then invites Bob -> strict 2-member DM named "Bob".
+    // Alice makes a group with no name, as a DM is made, then invites Bob:
+    // a 2-member DM named after the other person on each side.
     dispatch_to_backend(
         &mut alice,
         &alice_backend,
         Action::Cordn(CordnCommand::CreateGroup {
-            name: "Group 32f32g".into(),
+            name: String::new(),
             description: "Named MLS room".into(),
             coordinator: Some(srv_coord.clone()),
             voice: false,
@@ -1106,14 +1203,14 @@ fn cordn_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
         &mut alice,
         &alice_backend,
         &mut alice_events,
-        |a| a.state.rooms.iter().any(|r| r.name == "Group 32f32g"),
-        "alice sees 1-member Group 32f32g",
+        |a| a.state.rooms.iter().any(|r| r.name == "Unnamed Group"),
+        "alice sees the 1-member unnamed group",
     );
     let gid_room = alice
         .state
         .rooms
         .iter()
-        .find(|r| r.name == "Group 32f32g")
+        .find(|r| r.name == "Unnamed Group")
         .unwrap()
         .id
         .clone();
@@ -1150,7 +1247,7 @@ fn cordn_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
         &bob_backend,
         &mut bob_events,
         |b| b.state.rooms.iter().any(|r| r.id == gid_room && r.direct && r.name == "Alice"),
-        "bob sees strict 2-party DM named Alice despite Group 32f32g metadata",
+        "bob sees the 2-party DM named Alice",
     );
 
     dispatch_to_backend(&mut alice, &alice_backend, Action::RetrySync);
@@ -1229,9 +1326,9 @@ fn cordn_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
             a.state
                 .rooms
                 .iter()
-                .any(|r| r.id == gid_room && !r.direct && r.members == 3 && r.name == "Group 32f32g")
+                .any(|r| r.id == gid_room && !r.direct && r.members == 3 && r.name == "Unnamed Group")
         },
-        "alice upgrades 2->3 into Group 32f32g",
+        "alice upgrades 2->3 into an unnamed group",
     );
     assert_eq!(alice.state.navigation, Navigation::Server(srv_server_id.clone()));
     assert_eq!(alice.state.selected.as_deref(), Some(gid_room.as_str()));
@@ -1372,12 +1469,56 @@ fn cordn_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
                 && a.state
                     .rooms
                     .iter()
-                    .any(|r| r.id == gid_room && r.direct && r.members == 2 && r.name == "Bob")
+                    .any(|r| r.id == gid_room && r.direct && r.members == 2 && r.name == "Design Ops")
         },
-        "removing 3rd member downgrades channel back to 2-member DM named Bob",
+        "removing 3rd member downgrades the channel back to a 2-member DM that keeps its name",
     );
     assert_eq!(alice.state.navigation, Navigation::DirectMessages);
     assert_eq!(alice.state.selected.as_deref(), Some(gid_room.as_str()));
+
+    // The rename reached Bob, who sees the DM by its name too.
+    dispatch_to_backend(&mut bob, &bob_backend, Action::RetrySync);
+    pump_until(
+        &mut bob,
+        &bob_backend,
+        &mut bob_events,
+        |b| {
+            b.state
+                .rooms
+                .iter()
+                .any(|r| r.id == gid_room && r.direct && r.members == 2 && r.name == "Design Ops")
+        },
+        "bob sees the renamed DM by its name",
+    );
+
+    // Clearing the DM's name names it after Bob again.
+    alice.dispatch(Action::OpenChannelSettings(gid_room.clone()));
+    assert_eq!(
+        alice.state.channel_dialog.as_ref().map(|d| d.name.as_str()),
+        Some("Design Ops")
+    );
+    let clear_fx = alice.dispatch(Action::SaveChannel {
+        kind: chat::ChannelKind::Text,
+        settings: chat::ChannelSettings {
+            topic: "Daily standups".into(),
+            ..Default::default()
+        },
+    });
+    for fx in clear_fx {
+        if let Effect::Backend(cmd) = fx {
+            let _ = alice_backend.send(cmd);
+        }
+    }
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state.channel_dialog.is_none()
+                && a.state.rooms.iter().any(|r| r.id == gid_room && r.direct && r.name == "Bob")
+        },
+        "a DM whose name is cleared is named after the other person again",
+    );
 
     // Leave group removes it from active rooms.
     alice.dispatch(Action::AskLeaveGroup(gid_room.clone()));
