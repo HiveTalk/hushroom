@@ -214,7 +214,9 @@ fn difference(real: &[u8], damaged: &[u8]) -> String {
 fn accepted(outcome: &ProcessOutcome) -> bool {
     !matches!(
         outcome,
-        ProcessOutcome::Failed(_) | ProcessOutcome::Rejected { .. }
+        ProcessOutcome::Failed(_)
+            | ProcessOutcome::Rejected { .. }
+            | ProcessOutcome::SiblingSend { .. }
     )
 }
 

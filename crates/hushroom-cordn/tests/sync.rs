@@ -10,8 +10,8 @@ use hushroom_cordn::contextvm::client::{ContextVmClient, ContextVmConfig};
 use hushroom_cordn::contextvm::coordinator::CordnCoordinatorApi;
 use hushroom_cordn::nostr::NostrKeys;
 use hushroom_cordn::runtime::{
-    AccountRuntime, CHANGE_NOTICE_EVENT_PREFIX, LOST_CHANGE_NOTICE, TransportOverride,
-    UNDONE_CHANGE_NOTICE, UNREADABLE_NOTICE,
+    AccountRuntime, CHANGE_NOTICE_EVENT_PREFIX, LOST_CHANGE_NOTICE, SIBLING_SEND_NOTICE,
+    TransportOverride, UNDONE_CHANGE_NOTICE, UNREADABLE_NOTICE,
 };
 
 /// Two accounts on one fake coordinator, in one group Alice made.
@@ -796,4 +796,81 @@ async fn an_invitation_still_owed_is_sent_after_a_backup_is_merged() {
     carol.catch_up_group(gid).await.unwrap();
     assert_eq!(name(&carol, gid), "Later");
     assert_they_still_talk(&pair, "with carol invited").await;
+}
+
+/// What one device of Alice's shows of the group: its texts, the lines
+/// saying something could not be read, and whether it is marked behind.
+fn view(runtime: &AccountRuntime, gid: &str) -> (Vec<String>, usize, Option<String>) {
+    let record = runtime.store_group(gid).unwrap().unwrap();
+    (texts(runtime, gid), notices(runtime, gid), record.branch)
+}
+
+/// Two devices of one account share its place in the group, so a message
+/// each sends before seeing the other's uses the same key number (Cordn
+/// multi-device 10.1). That is the other device talking, not damage: the
+/// group is not marked stale for it, the timeline says once for a run of
+/// them that a message could not be read, and everything after is read.
+#[tokio::test]
+async fn a_send_from_this_accounts_other_device_does_not_mark_the_group_stale() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let pair = pair().await;
+    let Pair {
+        alice,
+        bob,
+        gid,
+        coordinator,
+        ..
+    } = &pair;
+    alice.send_text(gid, "alice, first", None).await.unwrap();
+    alice.catch_up_group(gid).await.unwrap();
+    let (laptop, _laptop_dir) = copy_of_alice(&pair).await;
+
+    // The desktop sends two; the laptop sends two without reading the
+    // stream first, so it uses the same two key numbers.
+    for text in ["desktop one", "desktop two"] {
+        alice.send_text(gid, text, None).await.unwrap();
+    }
+    coordinator.refuse_reads.store(true, Relaxed);
+    for text in ["laptop one", "laptop two"] {
+        laptop.send_text(gid, text, None).await.unwrap();
+    }
+    coordinator.refuse_reads.store(false, Relaxed);
+
+    let sibling_lines = |device: &AccountRuntime| {
+        device
+            .store_messages(gid)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.kind == KIND_SYSTEM && m.content == SIBLING_SEND_NOTICE)
+            .count()
+    };
+    for (device, own) in [(alice, "desktop"), (&laptop, "laptop")] {
+        device.catch_up_group(gid).await.unwrap();
+        let (said, unreadable, branch) = view(device, gid);
+        assert_eq!(branch, None, "the {own} is not marked behind");
+        assert_eq!(
+            device.store_group(gid).unwrap().unwrap().behind_cursor,
+            None
+        );
+        assert_eq!(
+            unreadable, 0,
+            "no line on the {own} says the group lost one"
+        );
+        assert_eq!(
+            sibling_lines(device),
+            1,
+            "the {own} says once what it missed"
+        );
+        assert!(said.contains(&format!("{own} two")), "{said:?}");
+    }
+
+    // The group goes on for both devices.
+    bob.send_text(gid, "bob, after", None).await.unwrap();
+    for device in [alice, &laptop] {
+        device.catch_up_group(gid).await.unwrap();
+        let (said, unreadable, branch) = view(device, gid);
+        assert!(said.contains(&"bob, after".to_string()), "{said:?}");
+        assert_eq!((unreadable, branch), (0, None));
+        assert_eq!(sibling_lines(device), 1);
+    }
 }
