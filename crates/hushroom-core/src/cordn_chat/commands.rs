@@ -173,6 +173,14 @@ impl Cordn {
             Command::Expressions(shortcodes) => {
                 self.want_expressions(shortcodes);
             }
+            Command::EmbeddedNotes(shown) => {
+                // The open room's links become cards, or cards links.
+                if std::mem::replace(&mut self.embedded_notes, shown) != shown
+                    && let Some(room) = self.open_room.clone()
+                {
+                    self.publish_timeline(&room, events);
+                }
+            }
             _ => {}
         }
         true
@@ -516,9 +524,13 @@ impl Cordn {
                 }
             }
 
-            // 3. Upload any full-size attachments (`imeta`).
+            // 3. Upload any full-size attachments (`imeta`), one message each,
+            // as cordn.net sends them: the first carries the text, unless
+            // custom emoji send it apart; the rest carry their own captions.
+            let text_apart = !extra_tags.is_empty();
+            let captions = crate::chat::file_captions(&final_body, &full_files, text_apart);
             if send_err.is_none() {
-                for (idx, file) in full_files.iter().enumerate() {
+                for (idx, (file, caption)) in full_files.iter().zip(&captions).enumerate() {
                     match std::fs::read(&file.path) {
                         Ok(bytes) => {
                             let filename = file
@@ -534,13 +546,6 @@ impl Cordn {
                             } else {
                                 None
                             };
-                            let caption = if idx + 1 == full_files.len()
-                                && extra_tags.is_empty()
-                            {
-                                final_body.clone()
-                            } else {
-                                String::new()
-                            };
                             let rto = if idx == 0 {
                                 reply_target.as_ref()
                             } else {
@@ -552,7 +557,7 @@ impl Cordn {
                                     &filename,
                                     mime,
                                     &bytes,
-                                    &caption,
+                                    caption,
                                     dim.as_deref(),
                                     rto,
                                 )
@@ -582,10 +587,9 @@ impl Cordn {
                 }
             }
 
-            // 4. Send text envelope if no full-size attachments carried it (or if extra emoji tags exist).
+            // 4. Send text envelope if no full-size attachment carried it (or if extra emoji tags exist).
             if send_err.is_none()
-                && (full_files.is_empty() || !extra_tags.is_empty())
-                && (!final_body.trim().is_empty() || !extra_tags.is_empty())
+                && crate::chat::text_goes_apart(&final_body, &full_files, text_apart)
                 && let Err(err) = rt
                     .send_text_with_extra_tags(
                         &gid,

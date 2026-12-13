@@ -1,0 +1,558 @@
+#!/usr/bin/env python3
+"""Draws Hushroom's own built-in stickers into crates/hushroom-cordn/assets/stickers.
+
+Each sticker is the neon mushroom (scripts/stickers/mushroom.png) with a face,
+arms and a prop drawn over it as SVG. Chrome renders the SVG, and Pillow cuts
+the result out on a navy backing with a white rim and writes it as WebP, at
+the size of the Staircase stickers beside them.
+
+    scripts/make-stickers                  # every sticker
+    scripts/make-stickers hush-wow hush-hi # only these
+    scripts/make-stickers --sheet out.png  # also a contact sheet to look at
+
+Needs Pillow (pip install pillow) and Chrome or Chromium; CHROME names the
+browser when it is not where this looks. The names are also listed in
+BuiltInPack::NAMES, so a new sticker is added there too.
+"""
+
+import argparse
+import base64
+import math
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+try:
+    from PIL import Image, ImageChops, ImageFilter
+except ImportError:
+    sys.exit("make-stickers needs Pillow: pip install pillow")
+
+ROOT = Path(__file__).resolve().parent.parent
+MUSHROOM = ROOT / "scripts" / "stickers" / "mushroom.png"
+OUT = ROOT / "crates" / "hushroom-cordn" / "assets" / "stickers"
+
+VX, VY, VW, VH = -300, -200, 1624, 1300
+INK = "#1b0b3b"
+CYAN = "#45f3ff"
+PINK = "#ff4fd8"
+GOLD = "#ffd23f"
+LIMB = "#b03af0"
+LIMB_HI = "#e38bff"
+
+EYE_L, EYE_R, EYE_Y = 448, 582, 388
+MOUTH_X, MOUTH_Y = 515, 462
+
+DEFS = f"""
+<defs>
+  <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+    <feMorphology in="SourceAlpha" operator="dilate" radius="3" result="d"/>
+    <feGaussianBlur in="d" stdDeviation="9" result="b"/>
+    <feFlood flood-color="{CYAN}"/><feComposite in2="b" operator="in" result="g"/>
+    <feMerge><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="glowPink" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="8" result="b"/>
+    <feFlood flood-color="{PINK}"/><feComposite in2="b" operator="in" result="g"/>
+    <feMerge><feMergeNode in="g"/><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="glowGold" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="9" result="b"/>
+    <feFlood flood-color="#ffb000"/><feComposite in2="b" operator="in" result="g"/>
+    <feMerge><feMergeNode in="g"/><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="glowCyan" x="-60%" y="-60%" width="220%" height="220%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="7" result="b"/>
+    <feFlood flood-color="{CYAN}"/><feComposite in2="b" operator="in" result="g"/>
+    <feMerge><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="halo" x="-30%" y="-30%" width="160%" height="160%">
+    <feMorphology in="SourceAlpha" operator="dilate" radius="7" result="d"/>
+    <feGaussianBlur in="d" stdDeviation="1.2" result="b"/>
+    <feFlood flood-color="#ffffff"/><feComposite in2="b" operator="in" result="w"/>
+    <feMerge><feMergeNode in="w"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <radialGradient id="hand" cx="0.38" cy="0.32" r="0.75">
+    <stop offset="0" stop-color="#f6a0ff"/><stop offset="0.55" stop-color="#cf55ff"/>
+    <stop offset="1" stop-color="#9a2be6"/>
+  </radialGradient>
+  <clipPath id="grinClip"><path d="M 462 440 Q 515 530 568 440 Z"/></clipPath>
+  <clipPath id="hatClip"><polygon points="448,150 592,146 548,-62"/></clipPath>
+</defs>
+"""
+
+
+# ---------- face ----------
+
+def sclera(cx, cy, rx=44, ry=54):
+    return (f'<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" fill="#fff" '
+            f'stroke="{INK}" stroke-width="8"/>')
+
+
+def eyes_open(dx=0, dy=6, rx=44, ry=54, pr=25, only=(EYE_L, EYE_R)):
+    s = ""
+    for cx in only:
+        s += sclera(cx, EYE_Y, rx, ry)
+        px, py = cx + dx, EYE_Y + dy
+        s += f'<circle cx="{px}" cy="{py}" r="{pr}" fill="{INK}"/>'
+        s += f'<circle cx="{px - pr * 0.35}" cy="{py - pr * 0.4}" r="{max(5, pr * 0.34)}" fill="#fff"/>'
+        s += f'<circle cx="{px + pr * 0.35}" cy="{py + pr * 0.35}" r="{max(3, pr * 0.15)}" fill="#fff"/>'
+    return s
+
+
+def eyes_happy(only=(EYE_L, EYE_R)):
+    return "".join(
+        f'<path d="M {cx - 38} {EYE_Y + 14} Q {cx} {EYE_Y - 52} {cx + 38} {EYE_Y + 14}" '
+        f'fill="none" stroke="{INK}" stroke-width="19" stroke-linecap="round"/>'
+        for cx in only)
+
+
+def eyes_closed():
+    s = ""
+    for cx in (EYE_L, EYE_R):
+        s += (f'<path d="M {cx - 38} {EYE_Y} Q {cx} {EYE_Y + 40} {cx + 38} {EYE_Y}" '
+              f'fill="none" stroke="{INK}" stroke-width="18" stroke-linecap="round"/>')
+        for k in (-22, 0, 22):
+            s += (f'<line x1="{cx + k}" y1="{EYE_Y + 22}" x2="{cx + k * 1.4}" y2="{EYE_Y + 40}" '
+                  f'stroke="{INK}" stroke-width="7" stroke-linecap="round"/>')
+    return s
+
+
+def heart_path(cx, cy, s, fill, stroke="#fff", sw=5, extra=""):
+    return (f'<path transform="translate({cx} {cy}) scale({s})" '
+            f'd="M 0 30 C -55 -2 -38 -50 0 -20 C 38 -50 55 -2 0 30 Z" '
+            f'fill="{fill}" stroke="{stroke}" stroke-width="{sw / s}" {extra}/>')
+
+
+def eyes_heart():
+    return "".join(heart_path(cx, EYE_Y, 1.25, "#ff3d9a", "#fff", 6, 'filter="url(#glowPink)"')
+                   for cx in (EYE_L, EYE_R))
+
+
+def eyes_star():
+    s = ""
+    for cx in (EYE_L, EYE_R):
+        s += sclera(cx, EYE_Y)
+        s += (f'<path transform="translate({cx} {EYE_Y + 4}) scale(1.05)" '
+              f'd="M0 -30 L8 -9 L30 -9 L12 4 L19 26 L0 13 L-19 26 L-12 4 L-30 -9 L-8 -9 Z" '
+              f'fill="{GOLD}" stroke="{INK}" stroke-width="5" stroke-linejoin="round"/>')
+    return s
+
+
+def brows(kind):
+    if kind == "sad":
+        pts = [(EYE_L - 40, EYE_Y - 58, EYE_L + 30, EYE_Y - 82),
+               (EYE_R + 40, EYE_Y - 58, EYE_R - 30, EYE_Y - 82)]
+    elif kind == "worried":
+        pts = [(EYE_L - 40, EYE_Y - 78, EYE_L + 30, EYE_Y - 90),
+               (EYE_R + 40, EYE_Y - 78, EYE_R - 30, EYE_Y - 90)]
+    elif kind == "think":
+        pts = [(EYE_L - 38, EYE_Y - 72, EYE_L + 34, EYE_Y - 74),
+               (EYE_R - 34, EYE_Y - 92, EYE_R + 40, EYE_Y - 70)]
+    else:  # confident
+        pts = [(EYE_L - 40, EYE_Y - 80, EYE_L + 34, EYE_Y - 68),
+               (EYE_R - 34, EYE_Y - 68, EYE_R + 40, EYE_Y - 80)]
+    return "".join(f'<line x1="{a}" y1="{b}" x2="{c}" y2="{d}" stroke="{INK}" '
+                   f'stroke-width="16" stroke-linecap="round"/>' for a, b, c, d in pts)
+
+
+def cheeks():
+    return "".join(f'<ellipse cx="{x}" cy="{EYE_Y + 62}" rx="32" ry="18" fill="#ff6fcf" opacity="0.6"/>'
+                   for x in (372, 658))
+
+
+def mouth(kind):
+    x, y = MOUTH_X, MOUTH_Y
+    if kind == "smile":
+        return (f'<path d="M {x - 42} {y - 10} Q {x} {y + 34} {x + 42} {y - 10}" fill="none" '
+                f'stroke="{INK}" stroke-width="16" stroke-linecap="round"/>')
+    if kind == "grin":
+        return (f'<path d="M 462 440 Q 515 530 568 440 Z" fill="{INK}" stroke="{INK}" '
+                f'stroke-width="8" stroke-linejoin="round"/>'
+                f'<g clip-path="url(#grinClip)"><ellipse cx="515" cy="500" rx="34" ry="22" fill="#ff5fa2"/>'
+                f'<rect x="470" y="436" width="90" height="12" fill="#fff"/></g>')
+    if kind == "o":
+        return f'<ellipse cx="{x}" cy="{y + 10}" rx="22" ry="28" fill="{INK}"/>'
+    if kind == "small-o":
+        return f'<ellipse cx="{x}" cy="{y + 4}" rx="12" ry="14" fill="{INK}"/>'
+    if kind == "frown":
+        return (f'<path d="M {x - 36} {y + 20} Q {x} {y - 14} {x + 36} {y + 20}" fill="none" '
+                f'stroke="{INK}" stroke-width="16" stroke-linecap="round"/>')
+    if kind == "smirk":
+        return (f'<path d="M {x - 38} {y} Q {x + 4} {y + 26} {x + 42} {y - 14}" fill="none" '
+                f'stroke="{INK}" stroke-width="16" stroke-linecap="round"/>')
+    if kind == "flat":
+        return (f'<path d="M {x - 30} {y + 6} Q {x + 4} {y + 12} {x + 34} {y}" fill="none" '
+                f'stroke="{INK}" stroke-width="16" stroke-linecap="round"/>')
+    if kind == "sleepy":
+        return (f'<path d="M {x - 20} {y + 2} Q {x} {y + 14} {x + 20} {y + 2}" fill="none" '
+                f'stroke="{INK}" stroke-width="13" stroke-linecap="round"/>'
+                f'<path d="M {x + 16} {y + 8} q 8 18 0 30 q -9 -10 0 -30 Z" fill="#9fefff"/>')
+    raise ValueError(kind)
+
+
+# ---------- arms and hands ----------
+
+def arm(sx, sy, cx, cy, ex, ey, hand):
+    d = f"M {sx} {sy} Q {cx} {cy} {ex} {ey}"
+    return (f'<g filter="url(#glow)">'
+            f'<path d="{d}" fill="none" stroke="{LIMB}" stroke-width="50" stroke-linecap="round"/>'
+            f'<path d="{d}" fill="none" stroke="{LIMB_HI}" stroke-width="14" stroke-linecap="round" opacity="0.55"/>'
+            f'{hand}</g>')
+
+
+def _hand(x, y, rot, inner):
+    return f'<g transform="translate({x} {y}) rotate({rot}) scale(1.3)">{inner}</g>'
+
+
+def mitten(x, y, rot=0):
+    return _hand(x, y, rot,
+                 '<ellipse cx="0" cy="0" rx="40" ry="36" fill="url(#hand)"/>'
+                 '<ellipse cx="-34" cy="-14" rx="13" ry="21" transform="rotate(-35 -34 -14)" fill="url(#hand)"/>')
+
+
+def open_hand(x, y, rot=0):
+    fingers = "".join(
+        f'<rect x="-11" y="-74" width="22" height="56" rx="11" transform="rotate({a})" fill="url(#hand)"/>'
+        for a in (-27, -9, 9, 27))
+    thumb = '<rect x="-11" y="-62" width="22" height="44" rx="11" transform="rotate(-72)" fill="url(#hand)"/>'
+    return _hand(x, y, rot, fingers + thumb + '<circle r="36" fill="url(#hand)"/>')
+
+
+def thumbs_up(x, y, rot=0):
+    lines = "".join(f'<line x1="2" y1="{k}" x2="32" y2="{k}" stroke="#7a22c4" stroke-width="5" stroke-linecap="round"/>'
+                    for k in (-8, 8, 24))
+    return _hand(x, y, rot,
+                 '<rect x="-28" y="-92" width="28" height="74" rx="14" fill="url(#hand)"/>'
+                 '<rect x="-40" y="-30" width="82" height="72" rx="28" fill="url(#hand)"/>' + lines)
+
+
+def pointing(x, y, rot=0):
+    return _hand(x, y, rot,
+                 '<rect x="-12" y="-82" width="24" height="66" rx="12" fill="url(#hand)"/>'
+                 '<rect x="-34" y="-26" width="68" height="60" rx="26" fill="url(#hand)"/>'
+                 '<line x1="-18" y1="2" x2="14" y2="2" stroke="#7a22c4" stroke-width="5" stroke-linecap="round"/>')
+
+
+def fist(x, y, rot=0):
+    return _hand(x, y, rot, '<rect x="-36" y="-32" width="72" height="66" rx="28" fill="url(#hand)"/>')
+
+
+# Shoulders, where the arms leave the stem.
+LS = (405, 700)
+RS = (628, 700)
+
+
+def left_arm_down():
+    return arm(*LS, 330, 760, 318, 860, mitten(312, 880, 190))
+
+
+def right_arm_down():
+    return arm(*RS, 700, 760, 712, 860, mitten(718, 880, 170))
+
+
+def left_arm_hip():
+    return arm(*LS, 300, 700, 340, 800, fist(352, 812, 30))
+
+
+# ---------- props ----------
+
+def text(x, y, s, size=110, fill=GOLD, rot=0):
+    return (f'<text x="{x}" y="{y}" transform="rotate({rot} {x} {y})" text-anchor="middle" '
+            f'font-family="Arial Rounded MT Bold, Arial Black, Helvetica" font-weight="900" '
+            f'font-size="{size}" fill="{fill}" stroke="{INK}" stroke-width="{size * 0.12}" '
+            f'paint-order="stroke" stroke-linejoin="round">{s}</text>')
+
+
+def sparkle(x, y, s=1.0, fill="#fff"):
+    return (f'<path transform="translate({x} {y}) scale({s})" filter="url(#glowCyan)" '
+            f'd="M0 -32 Q 5 -5 32 0 Q 5 5 0 32 Q -5 5 -32 0 Q -5 -5 0 -32 Z" fill="{fill}"/>')
+
+
+def drop(x, y, s=1.0, rot=0):
+    return (f'<path transform="translate({x} {y}) rotate({rot}) scale({s})" '
+            f'd="M0 -24 Q 18 4 0 20 Q -18 4 0 -24 Z" fill="#7ae9ff" stroke="#fff" stroke-width="3"/>')
+
+
+def motion(cx, cy, r, a0, a1, n=2, gap=34, color=CYAN):
+    s = ""
+    for i in range(n):
+        rr = r + i * gap
+        x0, y0 = cx + rr * math.cos(math.radians(a0)), cy + rr * math.sin(math.radians(a0))
+        x1, y1 = cx + rr * math.cos(math.radians(a1)), cy + rr * math.sin(math.radians(a1))
+        s += (f'<path d="M {x0:.1f} {y0:.1f} A {rr} {rr} 0 0 1 {x1:.1f} {y1:.1f}" fill="none" '
+              f'stroke="{color}" stroke-width="12" stroke-linecap="round"/>')
+    return f'<g filter="url(#glowCyan)">{s}</g>'
+
+
+def key(x, y, rot=0, s=1.0):
+    return (f'<g transform="translate({x} {y}) rotate({rot}) scale({s})" filter="url(#glowGold)">'
+            f'<circle cx="0" cy="-70" r="38" fill="none" stroke="{GOLD}" stroke-width="20"/>'
+            f'<rect x="-10" y="-34" width="20" height="140" rx="6" fill="{GOLD}"/>'
+            f'<rect x="8" y="70" width="34" height="16" rx="4" fill="{GOLD}"/>'
+            f'<rect x="8" y="94" width="24" height="14" rx="4" fill="{GOLD}"/></g>')
+
+
+def bolt(x, y, s=1.0, rot=0):
+    return (f'<polygon transform="translate({x} {y}) rotate({rot}) scale({s})" filter="url(#glowGold)" '
+            f'points="22,-115 -50,12 -6,12 -28,115 50,-22 6,-22" fill="#ffe14d" '
+            f'stroke="#ff9f1c" stroke-width="7" stroke-linejoin="round"/>')
+
+
+def confetti():
+    rnd = random.Random(7)
+    colors = [CYAN, PINK, GOLD, "#7cff6b", "#ffffff"]
+    spots = [(-150, 60), (-90, 250), (-200, 380), (1080, 80), (1150, 260), (1010, -40),
+             (180, -90), (300, -150), (760, -120), (880, -10), (-40, -60), (1180, 420),
+             (-230, 200), (1120, 560), (-120, 560)]
+    s = ""
+    for (x, y) in spots:
+        x, y = 512 + (x - 512) * 0.62, 400 + (y - 400) * 0.62
+        c = rnd.choice(colors)
+        if rnd.random() < 0.5:
+            s += (f'<rect x="{x - 24}" y="{y - 11}" width="48" height="22" rx="6" fill="{c}" '
+                  f'transform="rotate({rnd.randint(0, 180)} {x} {y})"/>')
+        else:
+            s += f'<circle cx="{x}" cy="{y}" r="17" fill="{c}"/>'
+    return f'<g filter="url(#glowCyan)">{s}</g>'
+
+
+def party_hat():
+    stripes = "".join(f'<rect x="420" y="{y}" width="200" height="26" fill="{c}"/>'
+                      for y, c in ((100, PINK), (40, GOLD), (-20, PINK)))
+    return (f'<g filter="url(#glow)"><polygon points="448,150 592,146 548,-62" fill="{CYAN}"/>'
+            f'<g clip-path="url(#hatClip)">{stripes}</g>'
+            f'<circle cx="548" cy="-72" r="26" fill="{GOLD}"/></g>')
+
+
+# ---------- the set ----------
+
+FACE_SCALE = 1.3
+
+
+def face(eyes, mouth_kind, blush=True, extra=""):
+    # A white rim under every dark line keeps it readable on the purple cap.
+    inner = ((cheeks() if blush else "")
+             + f'<g filter="url(#halo)">{eyes}{extra}</g>'
+             + f'<g filter="url(#halo)">{mouth(mouth_kind)}</g>')
+    return (f'<g transform="translate(515 440) scale({FACE_SCALE}) translate(-515 -440)">'
+            f'{inner}</g>')
+
+
+STICKERS = {
+    "hush-hi": (
+        left_arm_down()
+        + arm(*RS, 790, 700, 820, 520, open_hand(832, 480, 18))
+        + motion(832, 480, 120, -70, -15)
+        + face(eyes_open(dx=6), "grin")
+    ),
+    "hush-shh": (
+        left_arm_down()
+        + face(eyes_happy(), "small-o")
+        + arm(*RS, 760, 640, 600, 560, pointing(560, 540, -8))
+        + text(820, 300, "shh", 120, CYAN, 8)
+    ),
+    "hush-love": (
+        left_arm_down()
+        + arm(*RS, 760, 760, 830, 700, "")
+        + heart_path(870, 650, 2.6, "#ff3d9a", "#fff", 8, 'filter="url(#glowPink)"')
+        + mitten(840, 720, 120)
+        + heart_path(200, 120, 1.0, PINK, "#fff", 5, 'filter="url(#glowPink)"')
+        + heart_path(860, 170, 0.8, PINK, "#fff", 5, 'filter="url(#glowPink)"')
+        + heart_path(110, 330, 0.6, PINK, "#fff", 5, 'filter="url(#glowPink)"')
+        + face(eyes_heart(), "smile")
+    ),
+    "hush-lol": (
+        arm(*LS, 300, 760, 360, 840, mitten(372, 850, 60))
+        + arm(*RS, 730, 760, 670, 840, mitten(658, 850, -60))
+        + face(eyes_happy(), "grin")
+        + drop(348, 360, 1.3, -50) + drop(290, 330, 0.9, -60)
+        + drop(684, 360, 1.3, 50) + drop(742, 330, 0.9, 60)
+        + text(110, 200, "HA", 120, GOLD, -18) + text(930, 200, "HA", 120, GOLD, 18)
+    ),
+    "hush-wow": (
+        arm(*LS, 220, 720, 170, 500, open_hand(160, 460, -20))
+        + arm(*RS, 810, 720, 860, 500, open_hand(870, 460, 20))
+        + face(eyes_open(dx=0, dy=0, rx=50, ry=62, pr=14), "o", blush=False, extra=brows("worried"))
+        + text(300, 60, "!", 160, GOLD, -15) + text(740, 40, "!", 180, GOLD, 12)
+        + sparkle(160, 200, 0.9) + sparkle(880, 230, 0.9)
+    ),
+    "hush-sleepy": (
+        left_arm_down() + right_arm_down()
+        + face(eyes_closed(), "sleepy", blush=True)
+        + text(740, 260, "z", 80, CYAN, 10) + text(830, 170, "z", 105, CYAN, 12)
+        + text(930, 60, "Z", 135, CYAN, 14)
+    ),
+    "hush-thumbs-up": (
+        left_arm_hip()
+        + arm(*RS, 800, 720, 850, 580, thumbs_up(870, 545, 0))
+        + face(eyes_open(dx=4, only=(EYE_L,)) + eyes_happy(only=(EYE_R,)), "grin")
+        + sparkle(960, 370, 0.9) + sparkle(720, 330, 0.6)
+    ),
+    "hush-sealed": (
+        left_arm_hip()
+        + arm(*RS, 790, 720, 830, 560, "")
+        + key(860, 410, 18, 1.15)
+        + fist(838, 548, -10)
+        + face(eyes_open(dx=14, dy=-2), "smirk", extra=brows("confident"))
+        + sparkle(1000, 250, 0.9) + sparkle(730, 200, 0.6, GOLD)
+    ),
+    "hush-party": (
+        confetti()
+        + arm(*LS, 170, 720, 130, 500, open_hand(120, 460, -25))
+        + arm(*RS, 860, 720, 900, 500, open_hand(910, 460, 25))
+        + party_hat()
+        + face(eyes_happy(), "grin")
+    ),
+    "hush-sad": (
+        left_arm_down() + right_arm_down()
+        + face(eyes_open(dx=0, dy=16, pr=24), "frown", blush=False, extra=brows("sad"))
+        + drop(400, 470, 1.2) + drop(392, 540, 0.9)
+        + drop(630, 470, 1.2) + drop(640, 545, 0.9)
+    ),
+    "hush-hmm": (
+        left_arm_hip()
+        + arm(*RS, 760, 660, 640, 560, fist(610, 535, -20))
+        + face(eyes_open(dx=-12, dy=-14), "flat", blush=False, extra=brows("think"))
+        + text(170, 160, "?", 170, GOLD, -14) + text(60, 330, "?", 110, CYAN, -20)
+    ),
+    "hush-zap": (
+        left_arm_down()
+        + arm(*RS, 800, 700, 830, 520, "")
+        + bolt(860, 300, 1.7, 12)
+        + fist(838, 500, -10)
+        + bolt(170, 160, 0.6, -20)
+        + face(eyes_star(), "grin")
+    ),
+}
+
+
+# ---------- cutting out ----------
+
+FINAL = 256          # longest side of the finished sticker
+WORK = FINAL * 2     # cut at twice the size, then shrink for smooth edges
+NAVY = (31, 24, 53, 255)
+
+
+def grow(mask, radius):
+    """Round dilation: blur the mask and keep anything the blur reached."""
+    b = mask.filter(ImageFilter.GaussianBlur(radius))
+    return b.point(lambda v: 255 if v > 18 else 0)
+
+
+def cut(art):
+    art = art.convert("RGBA")
+    a = art.getchannel("A")
+    box = a.point(lambda v: 255 if v > 24 else 0).getbbox()
+    art = art.crop(box)
+    pad_ratio = 0.09
+    scale = (WORK * (1 - 2 * pad_ratio)) / max(art.size)
+    art = art.resize((round(art.width * scale), round(art.height * scale)), Image.LANCZOS)
+    pad = round(WORK * pad_ratio)
+    canvas = Image.new("RGBA", (art.width + 2 * pad, art.height + 2 * pad), (0, 0, 0, 0))
+    canvas.alpha_composite(art, (pad, pad))
+
+    solid = canvas.getchannel("A").point(lambda v: 255 if v > 40 else 0)
+    # Close the gaps between the mushroom and nearby props so the sticker is one piece.
+    closed = grow(solid, 13)
+    closed = ImageChops.invert(grow(ImageChops.invert(closed), 10))
+    inner = grow(ImageChops.lighter(closed, solid), 8).filter(ImageFilter.GaussianBlur(1.2))
+    outer = grow(inner, 6).filter(ImageFilter.GaussianBlur(1.2))
+
+    shadow = outer.filter(ImageFilter.GaussianBlur(5)).point(lambda v: v * 0.35)
+    out = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    out.alpha_composite(Image.merge("RGBA", (*Image.new("RGB", canvas.size, (20, 10, 40)).split(),
+                                              ImageChops.offset(shadow, 0, 4))))
+    out.alpha_composite(Image.merge("RGBA", (*Image.new("RGB", canvas.size, (255, 255, 255)).split(), outer)))
+    out.alpha_composite(Image.merge("RGBA", (*Image.new("RGB", canvas.size, NAVY[:3]).split(), inner)))
+    out.alpha_composite(canvas)
+
+    out = out.crop(out.getchannel("A").point(lambda v: 255 if v > 4 else 0).getbbox())
+    s = FINAL / max(out.size)
+    return out.resize((round(out.width * s), round(out.height * s)), Image.LANCZOS)
+
+
+# ---------- rendering ----------
+
+def svg_of(body, mushroom64):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{VW}" height="{VH}" '
+            f'viewBox="{VX} {VY} {VW} {VH}">{DEFS}'
+            f'<image href="data:image/png;base64,{mushroom64}" x="0" y="0" width="1024" height="1024"/>'
+            f'{body}</svg>')
+
+
+def find_chrome():
+    named = os.environ.get("CHROME")
+    if named:
+        return named
+    for path in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                 "/Applications/Chromium.app/Contents/MacOS/Chromium"):
+        if Path(path).exists():
+            return path
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+        found = shutil.which(name)
+        if found:
+            return found
+    sys.exit("make-stickers needs Chrome or Chromium; set CHROME to its path")
+
+
+def render(chrome, name, svg, work):
+    """Has headless Chrome draw the SVG on a transparent page; returns the PNG."""
+    page = work / f"{name}.svg"
+    png = work / f"{name}.png"
+    page.write_text(svg)
+    subprocess.run(
+        [chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+         f"--user-data-dir={work / ('profile-' + name)}", "--default-background-color=00000000",
+         f"--window-size={VW},{VH}", f"--screenshot={png}", page.as_uri()],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+    return Image.open(png)
+
+
+def sheet(images, path, cols=6, cell=300):
+    rows = (len(images) + cols - 1) // cols
+    out = Image.new("RGBA", (cols * cell, rows * cell * 2), (236, 236, 242, 255))
+    out.paste((24, 22, 30, 255), (0, rows * cell, cols * cell, rows * cell * 2))
+    for half in (0, 1):
+        for i, im in enumerate(images):
+            x = (i % cols) * cell + (cell - im.width) // 2
+            y = (half * rows + i // cols) * cell + (cell - im.height) // 2
+            out.alpha_composite(im, (x, y))
+    out.convert("RGB").save(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Draw Hushroom's built-in stickers.")
+    parser.add_argument("names", nargs="*", help="stickers to draw (default: all)")
+    parser.add_argument("--sheet", type=Path, help="also write a contact sheet PNG here")
+    args = parser.parse_args()
+    names = args.names or list(STICKERS)
+    unknown = [n for n in names if n not in STICKERS]
+    if unknown:
+        sys.exit(f"no such sticker: {', '.join(unknown)}")
+
+    chrome = find_chrome()
+    mushroom64 = base64.b64encode(MUSHROOM.read_bytes()).decode()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            rendered = list(pool.map(
+                lambda n: render(chrome, n, svg_of(STICKERS[n], mushroom64), work), names))
+        done = []
+        for name, art in zip(names, rendered):
+            sticker = cut(art)
+            path = OUT / f"{name}.webp"
+            sticker.save(path, "WEBP", quality=88, method=6, alpha_quality=100)
+            done.append(sticker)
+            print(f"{path.relative_to(ROOT)}  {sticker.width}x{sticker.height}  {path.stat().st_size} bytes")
+    if args.sheet:
+        sheet(done, args.sheet)
+        print(args.sheet)
+
+
+if __name__ == "__main__":
+    main()

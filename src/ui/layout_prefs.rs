@@ -39,6 +39,46 @@ pub enum InputMode {
     PushToTalk,
 }
 
+/// What Enter does in the composer and the message editor, as on
+/// cordn.net. Shift+Enter always adds a line; Ctrl+Enter (⌘ on a Mac)
+/// always sends.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnterKey {
+    /// Enter sends where there is a keyboard and adds a line on a touch
+    /// screen, where Shift+Enter can't be typed.
+    #[default]
+    Auto,
+    /// Enter always sends.
+    Send,
+    /// Enter always adds a line.
+    Newline,
+}
+
+/// Whether this system's only keyboard is likely the one on its screen.
+pub const TOUCH_PRIMARY: bool = cfg!(any(target_os = "ios", target_os = "android"));
+
+impl EnterKey {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Send, Self::Newline];
+
+    /// Whether Enter, with these modifiers held, sends here.
+    pub fn sends(self, shift: bool, secondary: bool) -> bool {
+        enter_key_sends(self, TOUCH_PRIMARY, shift, secondary)
+    }
+}
+
+/// Whether Enter sends, cordn.net's rule: where a bare Enter sends,
+/// Shift+Enter adds a line; where it adds a line, only Ctrl+Enter or ⌘+Enter
+/// (`secondary`) sends.
+pub fn enter_key_sends(mode: EnterKey, touch_primary: bool, shift: bool, secondary: bool) -> bool {
+    let bare_sends = match mode {
+        EnterKey::Auto => !touch_primary,
+        EnterKey::Send => true,
+        EnterKey::Newline => false,
+    };
+    if bare_sends { !shift } else { secondary }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageDensity {
@@ -217,6 +257,16 @@ pub struct Layout {
     pub date_format: Option<i32>,
     pub text_size: Option<i32>,
     pub message_density: MessageDensity,
+    /// The reactions under each message show. On unless turned off.
+    pub show_reactions: Option<bool>,
+    /// A long message shows cut short, with Show more. On unless turned off.
+    pub collapse_long_messages: Option<bool>,
+    /// A Nostr note a message links to shows as a card, looked up on
+    /// relays. Off, it stays a link and nothing is looked up. On unless
+    /// turned off.
+    pub embedded_notes: Option<bool>,
+    /// What Enter does in the composer and the message editor.
+    pub enter_key: EnterKey,
     pub client_style: ClientStyle,
     pub anthos_base: AnthosBaseChoice,
     pub use_anthos_palette: bool,
@@ -537,6 +587,50 @@ impl Layout {
 mod tests {
     use super::*;
     use crate::build_info::Channel;
+
+    #[test]
+    fn enter_follows_the_chosen_rule_on_any_device() {
+        for touch in [false, true] {
+            // Enter always sends: Shift+Enter adds a line, everywhere.
+            assert!(enter_key_sends(EnterKey::Send, touch, false, false));
+            assert!(!enter_key_sends(EnterKey::Send, touch, true, false));
+            assert!(enter_key_sends(EnterKey::Send, touch, false, true));
+            // Enter adds a line: only Ctrl or ⌘ with it sends.
+            assert!(!enter_key_sends(EnterKey::Newline, touch, false, false));
+            assert!(!enter_key_sends(EnterKey::Newline, touch, true, false));
+            assert!(enter_key_sends(EnterKey::Newline, touch, false, true));
+        }
+    }
+
+    #[test]
+    fn automatic_enter_sends_with_a_keyboard_and_adds_a_line_on_a_touch_screen() {
+        assert!(enter_key_sends(EnterKey::Auto, false, false, false));
+        assert!(!enter_key_sends(EnterKey::Auto, false, true, false));
+        assert!(!enter_key_sends(EnterKey::Auto, true, false, false));
+        assert!(enter_key_sends(EnterKey::Auto, true, false, true));
+        // A computer has a keyboard: unset, Enter sends, as before.
+        let unset = Layout::default();
+        assert_eq!(unset.enter_key, EnterKey::Auto);
+        if !TOUCH_PRIMARY {
+            assert!(unset.enter_key.sends(false, false));
+        }
+    }
+
+    #[test]
+    fn the_chat_display_switches_are_on_until_turned_off_and_are_kept() {
+        let unset: Layout = serde_json::from_str("{}").unwrap();
+        assert_eq!(unset.show_reactions, None);
+        assert_eq!(unset.collapse_long_messages, None);
+        assert_eq!(unset.embedded_notes, None);
+        let chosen = Layout {
+            collapse_long_messages: Some(false),
+            enter_key: EnterKey::Newline,
+            ..Layout::default()
+        };
+        let read: Layout = serde_json::from_str(&serde_json::to_string(&chosen).unwrap()).unwrap();
+        assert_eq!(read.collapse_long_messages, Some(false));
+        assert_eq!(read.enter_key, EnterKey::Newline);
+    }
 
     #[test]
     fn a_release_looks_for_updates_until_a_person_says_otherwise() {

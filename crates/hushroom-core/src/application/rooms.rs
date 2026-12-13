@@ -211,13 +211,15 @@ impl AppState {
         if !self.preview {
             if !room.direct {
                 choices.push(MenuChoice::Invite);
-                if self
-                    .cordn
-                    .as_ref()
-                    .is_some_and(|s| s.admin_rooms.contains(&room.id))
-                {
-                    choices.push(MenuChoice::EditChannel);
-                }
+            }
+            // A DM is renamed as a group is, by an admin of it (cordn.net
+            // offers the same).
+            if self
+                .cordn
+                .as_ref()
+                .is_some_and(|s| s.admin_rooms.contains(&room.id))
+            {
+                choices.push(MenuChoice::EditChannel);
             }
             choices.push(MenuChoice::LeaveGroup);
         }

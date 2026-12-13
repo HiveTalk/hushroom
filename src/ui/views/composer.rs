@@ -1,7 +1,8 @@
 //! Bottom Composer: external drag-drop uploads, reply banner with `@ON/@OFF` ping,
 //! staged thumbnails/spoilers + Shrink Inline (`:emoji:`) toggle for GIFs/images,
 //! `@mention` & `:shortcode:` autocomplete popup (showing frequent custom emojis on `:`),
-//! multiline `InputState` (`Enter` sends immediately, `Shift+Enter` inserts newline and expands,
+//! multiline `InputState` (`Enter` sends or adds a line as Settings → Messages says, `Shift+Enter`
+//! inserts newline and expands, `Ctrl+Enter`/`⌘+Enter` always sends,
 //! `Up` edits last or navigates lines, `Ctrl+V` smart paste), Git/Code snippet quick-insert
 //! popover, and 3-tab Expression Picker (`Emoji`, `Stickers`, `GIFs`).
 
@@ -28,12 +29,14 @@ use crate::ui::{
     store::{EmojiTarget, ExpressionTab, HushroomStore},
     theme::HushroomPalette,
     views::common::{attach_tooltip, icon_btn, pick_files_async},
+    views::staged_caption::CaptionEditor,
 };
 
 gpui::actions!(
     hushroom_composer,
     [
         ComposerSubmit,
+        ComposerSend,
         ComposerNewline,
         ComposerUp,
         ComposerDown,
@@ -74,8 +77,9 @@ enum ColonCandidate {
 }
 
 /// Registers higher-precedence keybindings for the multiline chat composer (`HushroomChatComposer > AnthosInput`)
-/// and inline message editor (`HushroomEditInput > AnthosInput`) so bare `Enter` submits while `Shift+Enter`
-/// inserts a newline (`\n`).
+/// and inline message editor (`HushroomEditInput > AnthosInput`): bare `Enter` submits or adds a line as
+/// [`EnterKey`](crate::ui::layout_prefs::EnterKey) says, `Shift+Enter` inserts a newline (`\n`), and
+/// `Ctrl+Enter` or `⌘+Enter` always submits.
 pub fn ensure_composer_keybindings(cx: &mut App) {
     ensure_input_keybindings(cx);
     if cx.has_global::<ComposerBindingsInitialized>() {
@@ -92,6 +96,16 @@ pub fn ensure_composer_keybindings(cx: &mut App) {
         KeyBinding::new(
             "shift-enter",
             ComposerNewline,
+            Some("HushroomChatComposer > AnthosInput"),
+        ),
+        KeyBinding::new(
+            "ctrl-enter",
+            ComposerSend,
+            Some("HushroomChatComposer > AnthosInput"),
+        ),
+        KeyBinding::new(
+            "cmd-enter",
+            ComposerSend,
             Some("HushroomChatComposer > AnthosInput"),
         ),
         KeyBinding::new("up", ComposerUp, Some("HushroomChatComposer > AnthosInput")),
@@ -128,6 +142,16 @@ pub fn ensure_composer_keybindings(cx: &mut App) {
         KeyBinding::new(
             "shift-enter",
             ComposerNewline,
+            Some("HushroomEditInput > AnthosInput"),
+        ),
+        KeyBinding::new(
+            "ctrl-enter",
+            ComposerSend,
+            Some("HushroomEditInput > AnthosInput"),
+        ),
+        KeyBinding::new(
+            "cmd-enter",
+            ComposerSend,
             Some("HushroomEditInput > AnthosInput"),
         ),
         KeyBinding::new(
@@ -572,6 +596,9 @@ pub fn render_composer(
         });
 
     // Staged files shelf (with "Shrink Inline (:emoji:)" toggle button for GIFs & images!)
+    // Clicking a file opens its caption under the shelf.
+    let caption_editor = CaptionEditor::get(store, window, cx);
+    let draft_captions = chat::draft_caption_index(&staged);
     let staged_shelf: Option<gpui::AnyElement> = (!staged.is_empty()).then(|| {
         let cards: Vec<gpui::AnyElement> = staged
             .iter()
@@ -586,8 +613,28 @@ pub fn render_composer(
                 let st_shrink = store.clone();
                 let st_rm = store.clone();
                 let is_shrunk = stg.shrink_inline;
+                let caption = if is_shrunk {
+                    String::new()
+                } else if draft_captions == Some(six) {
+                    current_text.trim().to_owned()
+                } else {
+                    stg.caption.trim().to_owned()
+                };
+                let (st_cap, cap_editor, cap_room, cap_path) = (
+                    store.clone(),
+                    caption_editor.clone(),
+                    room.id.clone(),
+                    stg.path.clone(),
+                );
                 div()
                     .id(SharedString::from(format!("staged-card-{six}")))
+                    .when(!is_shrunk, |card| {
+                        card.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            cap_editor.open(&st_cap, &cap_room, cap_path.clone(), window, cx);
+                        })
+                    })
                     .w(px(192.0))
                     .p_2()
                     .rounded_lg()
@@ -709,11 +756,33 @@ pub fn render_composer(
                                             .truncate()
                                             .child(stg.name.clone()),
                                     )
-                                    .child(
+                                    .child(if caption.is_empty() {
                                         Text::metric(chat::file_size(stg.size))
                                             .text_size(px(10.0))
-                                            .color(p.muted),
-                                    ),
+                                            .color(p.muted)
+                                            .into_any_element()
+                                    } else {
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .min_w_0()
+                                            .child(
+                                                Icon::new(Lucide::Captions)
+                                                    .size(px(11.0))
+                                                    .color(p.accent),
+                                            )
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .italic()
+                                                    .text_size(px(10.5))
+                                                    .text_color(p.secondary)
+                                                    .child(caption.replace('\n', " ")),
+                                            )
+                                            .into_any_element()
+                                    }),
                             )
                             .child(icon_btn(
                                 SharedString::from(format!("staged-sp-{six}")),
@@ -1073,6 +1142,8 @@ pub fn render_composer(
     let emoji_open = emoji_picker.is_some();
 
     let st_submit = store.clone();
+    let ci_enter = composer_input.clone();
+    let st_send = store.clone();
     let st_newline = store.clone();
     let ci_newline = composer_input.clone();
     let st_up = store.clone();
@@ -1106,7 +1177,14 @@ pub fn render_composer(
             .into_any_element()
     };
 
-    let show_multiline_hint = total_rows > 1 || current_text.contains("```");
+    // Where Enter adds a line, how to send shows as soon as there is
+    // something to send.
+    let enter_sends = store.read(cx).layout.enter_key.sends(false, false);
+    let show_multiline_hint = if enter_sends {
+        total_rows > 1 || current_text.contains("```")
+    } else {
+        !current_text.trim().is_empty()
+    };
     let show_floating_hint = autocomplete_bar.is_none()
         && (!typing_line.is_empty() || show_multiline_hint);
 
@@ -1166,7 +1244,13 @@ pub fn render_composer(
                                 .bg(p.chat.opacity(0.92))
                                 .text_size(px(10.5))
                                 .text_color(p.faint)
-                                .child("Shift+Enter for newline"),
+                                .child(if enter_sends {
+                                    "Shift+Enter for newline"
+                                } else if cfg!(target_os = "macos") {
+                                    "⌘+Enter to send"
+                                } else {
+                                    "Ctrl+Enter to send"
+                                }),
                         )
                     }),
             )
@@ -1186,6 +1270,7 @@ pub fn render_composer(
                 .flex_col()
                 .children(reply_banner)
                 .children(staged_shelf)
+                .children(caption_editor.render(store, &room.id, &staged, &p, cx))
                 .child(
                     div()
                         .id("composer-pill")
@@ -1266,13 +1351,28 @@ pub fn render_composer(
                                         window.focus(&fh, cx);
                                     }
                                 })
-                                .on_action(move |_: &ComposerSubmit, _, cx| {
+                                .on_action(move |_: &ComposerSubmit, window, cx| {
                                     if ac_count > 0 {
                                         st_submit.update(cx, |s, cx| {
                                             accept_active_autocomplete(s, cx);
                                         });
-                                    } else {
+                                    } else if st_submit.read(cx).layout.enter_key.sends(false, false) {
                                         st_submit.update(cx, |s, cx| {
+                                            s.send_current_message(cx);
+                                        });
+                                    } else {
+                                        let next_text = ci_enter.update(cx, |inp, cx| {
+                                            inp.replace_text_in_range(None, "\n", window, cx);
+                                            inp.content.to_string()
+                                        });
+                                        st_submit.update(cx, |s, cx| {
+                                            s.dispatch(Action::SetDraft(next_text), cx);
+                                        });
+                                    }
+                                })
+                                .on_action(move |_: &ComposerSend, _, cx| {
+                                    if st_send.read(cx).layout.enter_key.sends(false, true) {
+                                        st_send.update(cx, |s, cx| {
                                             s.send_current_message(cx);
                                         });
                                     }

@@ -16,6 +16,7 @@ use crate::{
     autostart, build_info, keybinds,
     ui::{
         browser,
+        layout_prefs::EnterKey,
         store::HushroomStore,
         theme::HushroomPalette,
         updates::UpdateStatus,
@@ -101,6 +102,132 @@ const DESKTOP_ALERTS: bool = cfg!(any(target_os = "linux", windows, target_os = 
 /// Whether this system has a tray: Linux and Windows do, as `tray` is
 /// written for them alone.
 const TRAY_ICON: bool = cfg!(any(target_os = "linux", windows));
+
+/// What the timeline shows and what Enter does, as cordn.net's Chat
+/// settings have them.
+pub fn render_chat(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
+    let p = cx.global::<HushroomPalette>().clone();
+    let layout = &store.read(cx).layout;
+    let show_reactions = layout.show_reactions.unwrap_or(true);
+    let collapse_long = layout.collapse_long_messages.unwrap_or(true);
+    let embedded_notes = layout.embedded_notes.unwrap_or(true);
+    let enter_key = layout.enter_key;
+
+    let st_reactions = store.clone();
+    let st_collapse = store.clone();
+    let st_embeds = store.clone();
+    let st_enter = store.clone();
+
+    let mut enter_sel = Select::new("chat-enter-key", "Enter key").selected(
+        EnterKey::ALL.iter().position(|&mode| mode == enter_key),
+    );
+    for (ix, mode) in EnterKey::ALL.iter().enumerate() {
+        enter_sel = enter_sel.option(
+            ix.to_string(),
+            match mode {
+                EnterKey::Auto => "Automatic (recommended)",
+                EnterKey::Send => "Enter always sends",
+                EnterKey::Newline => "Enter inserts a new line",
+            },
+        );
+    }
+    enter_sel = enter_sel.on_select(move |idx, _, cx| {
+        if let Some(&mode) = EnterKey::ALL.get(idx) {
+            st_enter.update(cx, |st, cx| {
+                st.layout.enter_key = mode;
+                st.schedule_save_layout(cx);
+                cx.notify();
+            });
+        }
+    });
+    let send_with = if cfg!(target_os = "macos") {
+        "⌘+Enter"
+    } else {
+        "Ctrl+Enter"
+    };
+    let enter_note = match enter_key {
+        EnterKey::Auto if enter_key.sends(false, false) => {
+            "Enter sends with a keyboard and inserts a new line on a touch screen. On this device, Enter sends the message; Shift+Enter inserts a new line.".to_owned()
+        }
+        EnterKey::Auto => format!(
+            "Enter sends with a keyboard and inserts a new line on a touch screen. On this device, Enter inserts a new line; send with {send_with} or the send button."
+        ),
+        EnterKey::Send => "Shift+Enter inserts a new line, everywhere.".to_owned(),
+        EnterKey::Newline => format!("Send with {send_with} or the send button."),
+    };
+
+    Card::new()
+        .density(CardDensity::Compact)
+        .title("Chat")
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .py_1p5()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.text)
+                        .child("Enter key"),
+                )
+                .child(enter_sel)
+                .child(div().text_xs().text_color(p.muted).child(enter_note)),
+        )
+        .child(toggle_row(
+            "chat-show-reactions",
+            "Show reactions",
+            "Show the reactions under each message. Off hides them; reacting still works and still sends.",
+            show_reactions,
+            &p,
+            move |checked, _, cx| {
+                st_reactions.update(cx, |st, cx| {
+                    st.layout.show_reactions = Some(checked);
+                    remeasure_timeline(st, cx);
+                });
+            },
+        ))
+        .child(toggle_row(
+            "chat-collapse-long",
+            "Collapse long messages",
+            "Cut very long messages short behind a Show more button, keeping the timeline compact.",
+            collapse_long,
+            &p,
+            move |checked, _, cx| {
+                st_collapse.update(cx, |st, cx| {
+                    st.layout.collapse_long_messages = Some(checked);
+                    remeasure_timeline(st, cx);
+                });
+            },
+        ))
+        .child(toggle_row(
+            "chat-embedded-notes",
+            "Render embedded nostr notes",
+            "Nostr links to notes and articles (nevent, naddr, note) show as cards, loading the note from relays. Turn off to keep them as links, with nothing loaded.",
+            embedded_notes,
+            &p,
+            move |checked, _, cx| {
+                st_embeds.update(cx, |st, cx| {
+                    st.layout.embedded_notes = Some(checked);
+                    hushroom_core::chat::set_starting_embedded_notes(checked);
+                    st.dispatch(Action::EmbeddedNotes(checked), cx);
+                    remeasure_timeline(st, cx);
+                });
+            },
+        ))
+        .into_any_element()
+}
+
+/// Saves a switch that changes how tall messages are, and has every row
+/// of the timeline measured again as it next shows.
+fn remeasure_timeline(st: &mut HushroomStore, cx: &mut gpui::Context<HushroomStore>) {
+    st.timeline_list.remeasure();
+    st.schedule_save_layout(cx);
+    cx.notify();
+}
 
 pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();

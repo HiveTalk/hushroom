@@ -830,9 +830,10 @@ impl Cordn {
                 }
 
                 // Notes, articles and other events the message refers to.
-                // A repository, issue or patch has a card of its own.
+                // A repository, issue or patch has a card of its own. With
+                // embedded notes off none is looked up: each stays a link.
                 let mut referred = HashSet::new();
-                for reference in hushroom_cordn::nostr::references::find(&body_raw) {
+                for reference in reference_cards::to_look_up(&body_raw, self.embedded_notes) {
                     if embeds.len() >= reference_cards::CARDS_A_MESSAGE {
                         break;
                     }

@@ -494,8 +494,8 @@ Licences and duplicate versions of one crate are not checked.
   from `src/routes/chat/config` in `Cordn-msg/cordn-web`).**
   Hushroom has the identity, coordinators, backup, devices, media server,
   call service and appearance pages in some form. It has nothing of the
-  last four below but the media switches; the first was built on
-  2026-12-07:
+  last four below but most of the chat and media switches; the first
+  was built on 2026-12-07:
   - **Key packages: a page and a question since 2026-12-07, neither seen
     on screen by who wrote them.** The Key Packages page
     (`src/ui/views/settings/key_packages.rs`) differs from the web client's
@@ -509,9 +509,15 @@ Licences and duplicate versions of one crate are not checked.
   - **Emoji packs:** adding one by `naddr`, searching relays for packs,
     removing one. Hushroom keeps a collection of saved pictures and has
     no page for packs.
-  - **Chat switches:** what Enter does, reactions as rows in the
-    timeline, folding long messages, turning note cards off. Loading media
-    only when asked and hiding avatars and banners came on 2026-12-12.
+  - **Chat and media switches:** reactions as rows in the timeline. What
+    Enter does, folding long messages and turning note cards off came on
+    2026-12-13, in a Chat card under Settings → Messages
+    (`render_chat` in `src/ui/views/settings/preferences.rs`). Its
+    "Show reactions" switch is not cordn.net's: Hushroom shows no
+    reactions as rows, so the switch hides the reactions under each
+    message instead. Loading media only when asked and hiding avatars and
+    banners came on 2026-12-12, as "Auto-load media" and "Load avatars and
+    banners" under Messages, Privacy & Media.
   - **On a coordinator's page:** the server's own name and description,
     the groups that use it, its key packages, and fetching invitations
     from it by hand.

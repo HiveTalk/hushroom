@@ -34,11 +34,23 @@ use crate::ui::{
     views::{
         chat_markdown::{render_chat_message_content, render_embed_cards},
         common::{attach_tooltip, copy_with_toast, icon_btn, render_avatar, save_file_async},
-        composer::{ComposerEscape, ComposerNewline, ComposerSubmit, ensure_composer_keybindings},
+        composer::{ComposerEscape, ComposerNewline, ComposerSend, ComposerSubmit, ensure_composer_keybindings},
     },
 };
 
 /// Determines whether `msg` starts a new Cozy header block or continues the previous sender's group.
+/// A message longer than this many characters shows cut short while
+/// "Collapse long messages" is on, as on cordn.net.
+pub(crate) const COLLAPSE_CHARS: usize = 600;
+/// How tall a long message shows cut short: twelve lines of body text.
+const COLLAPSED_HEIGHT: f32 = 12.0 * 21.0;
+
+/// Whether a message saying `body` shows cut short.
+pub(crate) fn collapses(body: &str, enabled: bool) -> bool {
+    // Its length in bytes is never less than in characters.
+    enabled && body.len() > COLLAPSE_CHARS && body.chars().count() > COLLAPSE_CHARS
+}
+
 pub fn is_cozy_head(prev: Option<&ChatMessage>, cur: &ChatMessage, is_first_unread: bool) -> bool {
     if is_first_unread || cur.reply.is_some() || cur.notice.is_some() {
         return true;
@@ -115,6 +127,9 @@ pub fn render_message_row(
         video_state,
         video_popout_open,
         client_style,
+        show_reactions,
+        collapse_long,
+        expanded,
     ) = {
         let s = store.read(cx);
         let author_avatar = s
@@ -140,6 +155,9 @@ pub fn render_message_row(
             s.app.state.video.clone(),
             s.video_popout_open,
             s.layout.client_style,
+            s.layout.show_reactions.unwrap_or(true),
+            s.layout.collapse_long_messages.unwrap_or(true),
+            s.expanded_messages.contains(&msg.item),
         )
     };
 
@@ -289,6 +307,8 @@ pub fn render_message_row(
         let st_cancel_btn = store.clone();
         let st_esc = store.clone();
         let st_fallback = store.clone();
+        let st_send = store.clone();
+        let ei_enter = edit_input.clone();
         let ei = edit_input.clone();
         let ei_fallback = edit_input.clone();
         let ei_focus = edit_input.clone();
@@ -314,8 +334,23 @@ pub fn render_message_row(
                     window.focus(&fh, cx);
                 }
             })
-            .on_action(move |_: &ComposerSubmit, _, cx| {
-                st_save.update(cx, |s, cx| s.save_current_edit(cx));
+            // Enter saves or adds a line as settings say; Ctrl or ⌘ with it
+            // always saves.
+            .on_action(move |_: &ComposerSubmit, window, cx| {
+                if st_save.read(cx).layout.enter_key.sends(false, false) {
+                    st_save.update(cx, |s, cx| s.save_current_edit(cx));
+                } else {
+                    let next_text = ei_enter.update(cx, |inp, cx| {
+                        inp.replace_text_in_range(None, "\n", window, cx);
+                        inp.content.to_string()
+                    });
+                    st_save.update(cx, |s, cx| s.dispatch(Action::SetEditText(next_text), cx));
+                }
+            })
+            .on_action(move |_: &ComposerSend, _, cx| {
+                if st_send.read(cx).layout.enter_key.sends(false, true) {
+                    st_send.update(cx, |s, cx| s.save_current_edit(cx));
+                }
             })
             .on_action(move |_: &ComposerNewline, window, cx| {
                 let next_text = ei.update(cx, |inp, cx| {
@@ -400,6 +435,49 @@ pub fn render_message_row(
         )
     } else {
         div().into_any_element()
+    };
+    // A long message shows cut short, with a button to show it whole.
+    let body_el = if !is_editing
+        && !msg.deleted
+        && !hide_raw_wire_body
+        && collapses(&msg.body, collapse_long)
+    {
+        let st_more = store.clone();
+        let item = msg.item.clone();
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(if expanded {
+                body_el
+            } else {
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .max_h(px(COLLAPSED_HEIGHT))
+                    .overflow_hidden()
+                    .child(body_el)
+                    .into_any_element()
+            })
+            .child(
+                div()
+                    .id(SharedString::from(format!("msg-more-{ix}")))
+                    .mt_1()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.muted)
+                    .hover(|d| d.underline())
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        st_more.update(cx, |s, cx| s.toggle_message_expanded(ix, &item, cx));
+                    })
+                    .child(if expanded { "Show less" } else { "Show more" }),
+            )
+            .into_any_element()
+    } else {
+        body_el
     };
 
     // Attachments (decoded images + downloadable file cards)
@@ -1193,7 +1271,8 @@ pub fn render_message_row(
     // Reactions strip: renders custom emoji & shrunk GIF images inside reaction pills when present,
     // or standard Unicode reaction pills. All reaction pills display who reacted via tooltip and
     // toggle/undo the reaction on click.
-    let reactions_el: Option<gpui::AnyElement> = (!msg.reactions.is_empty()).then(|| {
+    // Turned off in settings they don't show; reacting still works.
+    let reactions_el: Option<gpui::AnyElement> = (show_reactions && !msg.reactions.is_empty()).then(|| {
         let mut resolved_reaction_imgs: Vec<Option<Arc<gpui::RenderImage>>> =
             Vec::with_capacity(msg.reactions.len());
         {
@@ -2167,6 +2246,19 @@ pub(crate) fn format_reaction_tooltip(emoji: &str, count: usize, authors: &[Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_message_over_six_hundred_characters_collapses_and_only_while_on() {
+        let at_limit = "a".repeat(COLLAPSE_CHARS);
+        assert!(!collapses(&at_limit, true));
+        let over = "a".repeat(COLLAPSE_CHARS + 1);
+        assert!(collapses(&over, true));
+        assert!(!collapses(&over, false));
+        // Characters count, not bytes: 600 of "é" are 1200 bytes.
+        assert!(!collapses(&"é".repeat(COLLAPSE_CHARS), true));
+        assert!(collapses(&"é".repeat(COLLAPSE_CHARS + 1), true));
+        assert!(!collapses("", true));
+    }
 
     #[test]
     fn test_format_reaction_tooltip() {

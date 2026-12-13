@@ -231,6 +231,21 @@ impl Application {
         vec![]
     }
 
+    pub(super) fn set_staged_caption(&mut self, index: usize, caption: String) -> Vec<Effect> {
+        let Some(room) = self.state.selected.clone() else {
+            return vec![];
+        };
+        if let Some(file) = self
+            .state
+            .staged
+            .get_mut(&room)
+            .and_then(|staged| staged.get_mut(index))
+        {
+            file.caption = caption;
+        }
+        vec![]
+    }
+
     pub(super) fn send(&mut self) -> Vec<Effect> {
         match self.state.selected.clone() {
             Some(id) => self.send_in(id),
@@ -287,22 +302,43 @@ impl Application {
             self.state.compose.remove(&id);
             return vec![];
         }
+        // Each file after the first full-size one carries its own caption, in
+        // the form the network writes, as the draft does.
+        let staged = self.state.staged.get(&id).map(Vec::as_slice).unwrap_or_default();
+        let draft_captions = chat::draft_caption_index(staged);
+        let captions: Vec<String> = staged
+            .iter()
+            .enumerate()
+            .map(|(index, file)| {
+                let caption = file.caption.trim();
+                if Some(index) == draft_captions || file.shrink_inline || caption.is_empty() {
+                    String::new()
+                } else {
+                    self.outgoing_body(caption)
+                }
+            })
+            .collect();
+        if captions
+            .iter()
+            .any(|caption| caption.len() > chat::MAX_MESSAGE_BYTES)
+        {
+            self.state.notice = Some("Keep captions under 16 KB.".into());
+            return vec![];
+        }
+        let files: Vec<chat::OutgoingFile> = staged
+            .iter()
+            .zip(captions)
+            .map(|(file, caption)| chat::OutgoingFile {
+                path: file.path.clone(),
+                spoiler: file.spoiler,
+                shrink_inline: file.shrink_inline,
+                caption,
+            })
+            .collect();
         self.state.sending.insert(id.clone());
         self.state.notice = None;
         self.state.mention_query = None;
         self.sent_draft.insert(id.clone(), draft);
-        let files: Vec<chat::OutgoingFile> = self
-            .state
-            .staged
-            .get(&id)
-            .into_iter()
-            .flatten()
-            .map(|file| chat::OutgoingFile {
-                path: file.path.clone(),
-                spoiler: file.spoiler,
-                shrink_inline: file.shrink_inline,
-            })
-            .collect();
         self.sent_files
             .insert(id.clone(), files.iter().map(|file| file.path.clone()).collect());
         // A message goes after the newest, which show again for it.

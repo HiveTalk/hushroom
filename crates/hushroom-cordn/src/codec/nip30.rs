@@ -60,8 +60,9 @@ pub struct UserGif {
     pub url: String,
 }
 
-/// The built-in sticker pack, embedded directly in the binary. The drawings
-/// and their names are the Staircase app's (`BuiltInPack.kt`).
+/// The built-in sticker pack, embedded directly in the binary. The `hush-*`
+/// stickers are Hushroom's own, drawn by `scripts/make-stickers`; the rest,
+/// drawings and names, are the Staircase app's (`BuiltInPack.kt`).
 ///
 /// A sticker goes out as its `:name:` with the picture sealed beside it, so
 /// the scheme below is never sent: it names a sticker in this device's own
@@ -84,7 +85,19 @@ impl BuiltInPack {
             .or_else(|| url.strip_prefix(Self::SCHEME_BEFORE))
     }
 
-    pub const NAMES: [&'static str; 12] = [
+    pub const NAMES: [&'static str; 24] = [
+        "hush-hi",
+        "hush-shh",
+        "hush-love",
+        "hush-lol",
+        "hush-wow",
+        "hush-sleepy",
+        "hush-thumbs-up",
+        "hush-sealed",
+        "hush-party",
+        "hush-sad",
+        "hush-hmm",
+        "hush-zap",
         "cindy-wave",
         "cindy-laugh",
         "cindy-shocked",
@@ -140,6 +153,18 @@ impl BuiltInPack {
     pub fn bytes(name_or_url: &str) -> Option<&'static [u8]> {
         let name = Self::after_scheme(name_or_url).unwrap_or(name_or_url);
         match name {
+            "hush-hi" => Some(include_bytes!("../../assets/stickers/hush-hi.webp")),
+            "hush-shh" => Some(include_bytes!("../../assets/stickers/hush-shh.webp")),
+            "hush-love" => Some(include_bytes!("../../assets/stickers/hush-love.webp")),
+            "hush-lol" => Some(include_bytes!("../../assets/stickers/hush-lol.webp")),
+            "hush-wow" => Some(include_bytes!("../../assets/stickers/hush-wow.webp")),
+            "hush-sleepy" => Some(include_bytes!("../../assets/stickers/hush-sleepy.webp")),
+            "hush-thumbs-up" => Some(include_bytes!("../../assets/stickers/hush-thumbs-up.webp")),
+            "hush-sealed" => Some(include_bytes!("../../assets/stickers/hush-sealed.webp")),
+            "hush-party" => Some(include_bytes!("../../assets/stickers/hush-party.webp")),
+            "hush-sad" => Some(include_bytes!("../../assets/stickers/hush-sad.webp")),
+            "hush-hmm" => Some(include_bytes!("../../assets/stickers/hush-hmm.webp")),
+            "hush-zap" => Some(include_bytes!("../../assets/stickers/hush-zap.webp")),
             "cindy-wave" => Some(include_bytes!("../../assets/stickers/cindy-wave.webp")),
             "cindy-laugh" => Some(include_bytes!("../../assets/stickers/cindy-laugh.webp")),
             "cindy-shocked" => Some(include_bytes!("../../assets/stickers/cindy-shocked.webp")),
@@ -570,7 +595,15 @@ mod tests {
         for name in BuiltInPack::NAMES {
             let bytes = BuiltInPack::bytes(name).expect("embedded sticker webp");
             assert!(bytes.len() > 1000, "sticker {name} has valid webp bytes");
+            assert!(
+                bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP",
+                "sticker {name} is a WebP"
+            );
+            assert!(Nip30::is_valid_name(name), "{name} is a valid shortcode");
         }
+        let distinct: HashSet<_> = BuiltInPack::NAMES.iter().collect();
+        assert_eq!(distinct.len(), BuiltInPack::NAMES.len(), "no name twice");
+        assert_eq!(Nip30::lone_sticker(":hush-sealed:"), Some("hush-sealed"));
         assert_eq!(Nip30::lone_sticker(":cindy-wave:"), Some("cindy-wave"));
         assert_eq!(Nip30::lone_sticker(":cindy-wave: hi"), None);
         assert_eq!(
