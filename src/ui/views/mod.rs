@@ -21,6 +21,7 @@ pub mod right_panels;
 pub mod settings;
 pub mod sidebar;
 pub mod sign_in;
+pub mod staged_caption;
 pub mod timeline;
 pub mod voice_waveform;
 pub mod window_bar;

@@ -28,6 +28,7 @@ use crate::ui::{
     store::{EmojiTarget, ExpressionTab, HushroomStore},
     theme::HushroomPalette,
     views::common::{attach_tooltip, icon_btn, pick_files_async},
+    views::staged_caption::CaptionEditor,
 };
 
 gpui::actions!(
@@ -572,6 +573,9 @@ pub fn render_composer(
         });
 
     // Staged files shelf (with "Shrink Inline (:emoji:)" toggle button for GIFs & images!)
+    // Clicking a file opens its caption under the shelf.
+    let caption_editor = CaptionEditor::get(store, window, cx);
+    let draft_captions = chat::draft_caption_index(&staged);
     let staged_shelf: Option<gpui::AnyElement> = (!staged.is_empty()).then(|| {
         let cards: Vec<gpui::AnyElement> = staged
             .iter()
@@ -586,8 +590,28 @@ pub fn render_composer(
                 let st_shrink = store.clone();
                 let st_rm = store.clone();
                 let is_shrunk = stg.shrink_inline;
+                let caption = if is_shrunk {
+                    String::new()
+                } else if draft_captions == Some(six) {
+                    current_text.trim().to_owned()
+                } else {
+                    stg.caption.trim().to_owned()
+                };
+                let (st_cap, cap_editor, cap_room, cap_path) = (
+                    store.clone(),
+                    caption_editor.clone(),
+                    room.id.clone(),
+                    stg.path.clone(),
+                );
                 div()
                     .id(SharedString::from(format!("staged-card-{six}")))
+                    .when(!is_shrunk, |card| {
+                        card.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            cap_editor.open(&st_cap, &cap_room, cap_path.clone(), window, cx);
+                        })
+                    })
                     .w(px(192.0))
                     .p_2()
                     .rounded_lg()
@@ -709,11 +733,33 @@ pub fn render_composer(
                                             .truncate()
                                             .child(stg.name.clone()),
                                     )
-                                    .child(
+                                    .child(if caption.is_empty() {
                                         Text::metric(chat::file_size(stg.size))
                                             .text_size(px(10.0))
-                                            .color(p.muted),
-                                    ),
+                                            .color(p.muted)
+                                            .into_any_element()
+                                    } else {
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .min_w_0()
+                                            .child(
+                                                Icon::new(Lucide::Captions)
+                                                    .size(px(11.0))
+                                                    .color(p.accent),
+                                            )
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .italic()
+                                                    .text_size(px(10.5))
+                                                    .text_color(p.secondary)
+                                                    .child(caption.replace('\n', " ")),
+                                            )
+                                            .into_any_element()
+                                    }),
                             )
                             .child(icon_btn(
                                 SharedString::from(format!("staged-sp-{six}")),
@@ -1186,6 +1232,7 @@ pub fn render_composer(
                 .flex_col()
                 .children(reply_banner)
                 .children(staged_shelf)
+                .children(caption_editor.render(store, &room.id, &staged, &p, cx))
                 .child(
                     div()
                         .id("composer-pill")
