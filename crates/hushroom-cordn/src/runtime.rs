@@ -79,7 +79,9 @@ mod directory;
 pub use directory::{
     DIRECTORY_PAGE, DIRECTORY_WAIT, KeyPackageDirectory, ListedPerson, merge_directory,
 };
+mod md_documents;
 mod messaging;
+pub use md_documents::TipReconcile;
 mod multi_device;
 pub use catch_up::{SIBLING_SEND_NOTICE, UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE};
 mod commits;

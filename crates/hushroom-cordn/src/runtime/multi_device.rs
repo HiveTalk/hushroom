@@ -21,6 +21,15 @@ impl AccountRuntime {
         Ok(store.load_md_config()?)
     }
 
+    /// Sets the relays the multi-device tip is kept on. Those of a pairing
+    /// come from its code; these are for a device that makes its own.
+    pub fn set_md_relays(&self, relays: Vec<String>) -> Result<(), RuntimeError> {
+        let mut cfg = self.md_config()?;
+        cfg.relays = relays;
+        self.store.locked().save_md_config(&cfg)?;
+        Ok(())
+    }
+
     pub fn disable_multi_device(&self) -> Result<(), RuntimeError> {
         let mut cfg = self.md_config()?;
         cfg.enabled = false;
@@ -32,6 +41,17 @@ impl AccountRuntime {
     pub(super) fn effective_tip_relays(&self, configured: &[String]) -> Vec<String> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
+        // In tests the tip is on the relays set for it and nowhere else.
+        if matches!(self.transport_override, TransportOverride::Fixed(_)) {
+            for r in configured {
+                if let Some(norm) = crate::nostr::relay::normalize_relay_url(r)
+                    && seen.insert(norm.clone())
+                {
+                    out.push(norm);
+                }
+            }
+            return out;
+        }
         let disc = self.store_discovery_relays().unwrap_or_default();
         for src in [
             configured.to_vec(),
@@ -100,7 +120,7 @@ impl AccountRuntime {
         // relays say there is none. And the tip has to be on a relay before
         // sync is on: another device pairs by fetching it, and with none
         // holding it the pairing code would open nothing.
-        let real = matches!(self.transport_override, TransportOverride::RealRelays);
+        let real = self.md_live(&cfg);
         if real {
             let (found, answered) = self
                 .relays
@@ -113,14 +133,21 @@ impl AccountRuntime {
                 )
                 .await
                 .map_err(RuntimeError::Coordinator)?;
+            // A tip with no document key (the reference client's) is taken
+            // too: its documents are sealed to the account's own key.
             let opened = match &found {
-                Some(outer) => {
-                    Some(Tip::parse_dek_from_outer_with_signer(outer, &self.signer).await)
-                }
+                Some(outer) => Some(Tip::open_with_signer(outer, &self.signer).await.map(
+                    |contents| crate::md::ParsedTipDek {
+                        dek_private_key_hex: contents.dek_private_key_hex.unwrap_or_default(),
+                        relays: Vec::new(),
+                        servers: contents.servers,
+                    },
+                )),
                 None => None,
             };
             match TipWrite::decide(answered, opened) {
                 TipWrite::Adopt(parsed) => {
+                    cfg.owner_sealed = parsed.dek_private_key_hex.is_empty();
                     cfg.dek_hex = parsed.dek_private_key_hex;
                     if !parsed.servers.is_empty() {
                         cfg.servers = parsed.servers;
@@ -191,7 +218,7 @@ impl AccountRuntime {
         let outer = outer_opt.ok_or_else(|| {
             RuntimeError::Invalid("No Multi-Device tip found on relays for that link code".into())
         })?;
-        let parsed = Tip::parse_dek_from_outer_with_signer(&outer, &self.signer)
+        let parsed = Tip::open_with_signer(&outer, &self.signer)
             .await
             .ok_or_else(|| {
                 RuntimeError::Invalid(
@@ -200,7 +227,8 @@ impl AccountRuntime {
             })?;
         let cfg = StoredMdConfig {
             enabled: true,
-            dek_hex: parsed.dek_private_key_hex,
+            owner_sealed: parsed.dek_private_key_hex.is_none(),
+            dek_hex: parsed.dek_private_key_hex.unwrap_or_default(),
             eph_hex: payload.ephemeral_private_key_hex,
             d_tag: payload.naddr.identifier,
             relays: query_relays,
@@ -247,6 +275,7 @@ impl AccountRuntime {
             return Ok(false);
         }
         if cfg.dek_hex.is_empty()
+            && !cfg.owner_sealed
             && let Some(conn) = cfg.connection_string.clone()
             && self.pair_multi_device(&conn).await.is_ok()
         {
@@ -255,7 +284,7 @@ impl AccountRuntime {
         if cfg.dek_hex.is_empty() {
             return Ok(false);
         }
-        if !matches!(self.transport_override, TransportOverride::RealRelays) {
+        if !self.md_live(&cfg) {
             return Ok(false);
         }
         let keys = TipDocKeys::derive(&cfg.dek_hex, FOLDER_SALT)
@@ -337,7 +366,7 @@ impl AccountRuntime {
         if !cfg.enabled || cfg.dek_hex.is_empty() {
             return Ok(false);
         }
-        if !matches!(self.transport_override, TransportOverride::RealRelays) {
+        if !self.md_live(&cfg) {
             return Ok(false);
         }
         let keys = TipDocKeys::derive(&cfg.dek_hex, READ_SALT).ok_or_else(|| {
@@ -426,6 +455,9 @@ impl AccountRuntime {
     }
 
     pub async fn sync_multi_device_all(&self) -> Result<(), RuntimeError> {
+        if let Err(e) = self.reconcile_tip().await {
+            tracing::warn!(%e, "the multi-device tip was not taken in");
+        }
         let _ = self.sync_folders().await;
         let _ = self.sync_read_marks().await;
         Ok(())

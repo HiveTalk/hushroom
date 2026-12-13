@@ -619,3 +619,42 @@ fn no_stream_of_chunks_panics_the_record_reader() {
         }
     });
 }
+
+/// The documents another device of the account publishes (Cordn
+/// multi-device 4), fetched from a server: their JSON, the group state one
+/// carries, and the tip's tags that list them.
+#[test]
+fn no_multi_device_document_panics_its_reader() {
+    let room = room();
+    let state = room.member.ts_mls_client_state().unwrap();
+    let group = md::Document::Group(md::GroupDocument::new(
+        "fuzz-gid",
+        &"dd".repeat(32),
+        vec!["wss://relay.example.com".into()],
+        &state,
+        42,
+        Some("ab".repeat(32)),
+        1_700_000_000_000,
+    ));
+    let meta = r#"{"schemaVersion":1,"type":"meta","issuedAt":1,"removed":[{"gid":"g","epoch":3}],"lastResortKeyPackage":{"keyPackage":"AAA=","privateKeyPackage":"AAA=","coordinators":["dd"]}}"#;
+    let tip = format!(
+        "x\t{a}\tgroup\tfuzz-gid\nx\t{a}\tmeta\ndek\t{d}\nserver\thttps://blossom.example.com",
+        a = "ab".repeat(32),
+        d = "cd".repeat(32)
+    );
+    let texts = vec![group.to_json(), meta.to_string(), tip];
+    mutate::fuzz(
+        "multi-device documents",
+        &text_inputs(&texts),
+        20_000,
+        |bytes, _| {
+            let text = String::from_utf8_lossy(bytes);
+            if let Ok(md::Document::Group(doc)) = md::Document::parse(&text)
+                && let Ok(state) = doc.client_state_bytes()
+            {
+                let _ = CordnGroup::from_ts_mls_client_state(&state, &BTreeMap::new());
+            }
+            let _ = md::TipContents::from_tags(&tags_of(&text));
+        },
+    );
+}

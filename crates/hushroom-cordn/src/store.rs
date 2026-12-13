@@ -44,6 +44,21 @@ pub enum StoreError {
     Locked(String),
 }
 
+/// What this device has taken in of the documents its other devices
+/// published (Cordn multi-device 8).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredMdState {
+    /// For each group, the address of the last document taken in from the
+    /// tip. A document whose fetch failed is not here, so it is tried again.
+    pub groups: BTreeMap<String, String>,
+    /// The address of the last meta document taken in.
+    pub meta: Option<String>,
+    /// Groups the account stopped following, with the epoch they were at:
+    /// a document at that epoch or below does not bring one back.
+    pub removed: BTreeMap<String, u64>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StoredMdConfig {
@@ -55,6 +70,11 @@ pub struct StoredMdConfig {
     pub servers: Vec<String>,
     pub connection_string: Option<String>,
     pub last_synced_at: Option<i64>,
+    /// The tip carries no document key: its documents are sealed to the
+    /// account's own key, as the reference client writes them (Cordn
+    /// multi-device 7). Folders and read marks, which need the key, do not
+    /// sync then.
+    pub owner_sealed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1258,6 +1278,20 @@ impl CordnStore {
         Ok(deleted)
     }
 
+    /// The same, only for the rows after `after_cursor`.
+    pub fn delete_messages_with_event_prefix_after(
+        &self,
+        gid: &str,
+        prefix: &str,
+        after_cursor: i64,
+    ) -> Result<usize, StoreError> {
+        let deleted = self.conn.execute(
+            "DELETE FROM messages WHERE gid = ?1 AND substr(event_id, 1, ?3) = ?2 AND cursor > ?4",
+            params![gid, prefix, prefix.len() as i64, after_cursor],
+        )?;
+        Ok(deleted)
+    }
+
     pub fn has_message_event(&self, gid: &str, event_id: &str) -> Result<bool, StoreError> {
         let count: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM messages WHERE gid = ?1 AND event_id = ?2",
@@ -2187,6 +2221,18 @@ impl CordnStore {
     pub fn save_md_config(&self, cfg: &StoredMdConfig) -> Result<(), StoreError> {
         let bytes = serde_json::to_vec(cfg).unwrap_or_default();
         self.set_kv("md.config", &bytes)
+    }
+
+    pub fn load_md_state(&self) -> Result<StoredMdState, StoreError> {
+        match self.get_kv("md.state")? {
+            Some(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+            None => Ok(StoredMdState::default()),
+        }
+    }
+
+    pub fn save_md_state(&self, state: &StoredMdState) -> Result<(), StoreError> {
+        let bytes = serde_json::to_vec(state).unwrap_or_default();
+        self.set_kv("md.state", &bytes)
     }
 
     pub fn save_media_cache(&self, key_hex: &str, bytes: &[u8]) -> Result<PathBuf, StoreError> {

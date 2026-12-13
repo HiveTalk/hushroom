@@ -14,6 +14,12 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 pub use crate::nostr::nip19::Naddr;
 
+pub mod documents;
+pub use documents::{
+    Document, GroupDocument, MetaDocument, TipContents, TipGroupEntry, Tombstone, document_address,
+    matches_address,
+};
+
 pub const TIP_OUTER_KIND: u16 = 30078;
 pub const TIP_INNER_KIND: u16 = 178;
 /// What the keys to an account's folder list are derived with.
@@ -60,6 +66,26 @@ pub fn bare_connection_string(s: &str) -> &str {
 }
 
 pub fn decode_connection_string(s: &str) -> Result<ConnectionPayload, String> {
+    let bare = bare_connection_string(s);
+    // The reference client's form: the naddr and the throwaway key's nsec,
+    // joined by `::`, which neither can hold.
+    if let Some((naddr_text, nsec_text)) = bare.split_once("::") {
+        let naddr = Naddr::decode(naddr_text.trim())
+            .ok_or_else(|| "Connection string naddr is invalid".to_string())?;
+        if naddr.kind != u32::from(TIP_OUTER_KIND) {
+            return Err("Connection string naddr does not point at a multi-device tip".into());
+        }
+        let nsec_text = nsec_text.trim();
+        if !nsec_text.to_ascii_lowercase().starts_with("nsec1") {
+            return Err("Connection string ephemeral key is invalid".into());
+        }
+        let keys = NostrKeys::parse_secret(nsec_text)
+            .map_err(|_| "Connection string ephemeral key is invalid".to_string())?;
+        return Ok(ConnectionPayload {
+            naddr,
+            ephemeral_private_key_hex: keys.secret_hex(),
+        });
+    }
     let decoded = B64
         .decode(bare_connection_string(s).as_bytes())
         .map_err(|_| {
@@ -306,10 +332,49 @@ impl Tip {
         servers: &[String],
         now_secs: i64,
     ) -> Result<NostrEvent, MdError> {
-        let mut tags = vec![vec!["dek".into(), dek_private_key_hex.to_string()]];
-        for s in servers {
-            tags.push(vec!["server".into(), s.clone()]);
-        }
+        let contents = TipContents {
+            dek_private_key_hex: Some(dek_private_key_hex.to_string()),
+            servers: servers.to_vec(),
+            ..TipContents::default()
+        };
+        Self::build_with_signer(owner, ephemeral_keys, d_tag, &contents, now_secs).await
+    }
+
+    /// The same as [`Tip::build_with_signer`], with the account's keys at hand.
+    pub fn build(
+        owner: &NostrKeys,
+        ephemeral_keys: &NostrKeys,
+        d_tag: &str,
+        contents: &TipContents,
+        now_secs: i64,
+    ) -> Result<NostrEvent, MdError> {
+        let mut tags = contents.to_tags();
+        tags.push(vec!["alt".into(), SIGNING_ALT.to_string()]);
+        let inner = NostrEvent::build_signed(owner, now_secs, TIP_INNER_KIND, tags, "")
+            .map_err(|e| MdError::Invalid(e.to_string()))?;
+        let sealed =
+            owner.nip44_encrypt(owner.public_key_bytes(), &inner.serialize_for_client())?;
+        NostrEvent::build_signed(
+            ephemeral_keys,
+            now_secs,
+            TIP_OUTER_KIND,
+            vec![vec!["d".into(), d_tag.to_string()]],
+            sealed,
+        )
+        .map_err(|e| MdError::Invalid(e.to_string()))
+    }
+
+    /// Builds a tip listing `contents`: the inner event signed by the
+    /// account and sealed to it, inside an outer event signed by the
+    /// throwaway key (Cordn multi-device 6).
+    pub async fn build_with_signer(
+        owner: &crate::nostr::signer::AccountSigner,
+        ephemeral_keys: &NostrKeys,
+        d_tag: &str,
+        contents: &TipContents,
+        now_secs: i64,
+    ) -> Result<NostrEvent, MdError> {
+        let mut tags = contents.to_tags();
         tags.push(vec!["alt".into(), SIGNING_ALT.to_string()]);
         let inner = owner
             .sign_event(now_secs, TIP_INNER_KIND, tags, "")
@@ -349,6 +414,25 @@ impl Tip {
         outer: &NostrEvent,
         owner: &crate::nostr::signer::AccountSigner,
     ) -> Option<ParsedTipDek> {
+        let inner = Self::open_inner_with_signer(outer, owner).await?;
+        Self::extract_dek_from_inner(&inner)
+    }
+
+    /// What a tip lists, when it opens with this account and its inner
+    /// event is the account's own. A tip with no DEK opens too: its
+    /// documents are sealed to the account's own key.
+    pub async fn open_with_signer(
+        outer: &NostrEvent,
+        owner: &crate::nostr::signer::AccountSigner,
+    ) -> Option<TipContents> {
+        let inner = Self::open_inner_with_signer(outer, owner).await?;
+        Some(TipContents::from_tags(&inner.tags))
+    }
+
+    async fn open_inner_with_signer(
+        outer: &NostrEvent,
+        owner: &crate::nostr::signer::AccountSigner,
+    ) -> Option<NostrEvent> {
         if outer.kind != TIP_OUTER_KIND {
             return None;
         }
@@ -358,10 +442,10 @@ impl Tip {
             .await
             .ok()?;
         let inner = NostrEvent::parse_and_verify(&inner_json).ok()?;
-        if !inner.pubkey.eq_ignore_ascii_case(owner.pubkey_hex()) {
+        if inner.kind != TIP_INNER_KIND || !inner.pubkey.eq_ignore_ascii_case(owner.pubkey_hex()) {
             return None;
         }
-        Self::extract_dek_from_inner(&inner)
+        Some(inner)
     }
 
     fn extract_dek_from_inner(inner: &NostrEvent) -> Option<ParsedTipDek> {
@@ -494,6 +578,25 @@ mod tests {
         assert_eq!(parsed.servers, vec!["https://cordn.feeds.relay.tools/"]);
         // Another account cannot open it.
         assert!(Tip::parse_dek_from_outer(&outer, &NostrKeys::generate()).is_none());
+    }
+
+    /// The reference client's pairing code: `naddr::nsec`.
+    #[test]
+    fn a_pairing_code_from_the_reference_client_reads() {
+        let naddr = Naddr {
+            kind: u32::from(TIP_OUTER_KIND),
+            pubkey_hex: "5d".repeat(32),
+            identifier: "ref-d".into(),
+            relays: vec!["ws://127.0.0.1:7777".into()],
+        };
+        let eph = NostrKeys::generate();
+        let code = format!("{}::{}", naddr.encode().unwrap(), eph.nsec());
+        let parsed = decode_connection_string(&format!(" {code}\n")).unwrap();
+        assert_eq!(parsed.naddr, naddr);
+        assert_eq!(parsed.ephemeral_private_key_hex, eph.secret_hex());
+        let hex_key = format!("{}::{}", naddr.encode().unwrap(), eph.secret_hex());
+        assert!(decode_connection_string(&hex_key).is_err());
+        assert!(decode_connection_string("naddr1nothing::nsec1nothing").is_err());
     }
 
     /// cordn.net's pairing code, as its `buildConnectionString` writes it:

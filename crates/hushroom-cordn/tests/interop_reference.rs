@@ -1484,3 +1484,114 @@ async fn both_follow_the_live_stream() {
     stream.abort();
     world.reference.ask("stop", json!({})).await;
 }
+
+/// A reference client publishes its groups for its other devices (Cordn
+/// multi-device): its documents sealed to the account's own key and a tip
+/// without a document key, behind a `naddr::nsec` pairing code. Hushroom,
+/// signed in as the same account, pairs with that code, takes the group in,
+/// reads and sends in it, moves forward with the reference client's next
+/// commit, and stops following the group when the reference client puts it
+/// away.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hushroom_takes_in_the_groups_a_reference_device_publishes() {
+    let Some(world) = World::start().await else {
+        return;
+    };
+    let bob = world.hushroom("Bob").await;
+    let alice = world.reference_client("alice").await;
+    let metadata =
+        |name: &str| json!({ "name": name, "description": "", "adminPubkeys": [alice.clone()] });
+    let made = world
+        .reference
+        .ask(
+            "createGroup",
+            json!({ "name": "alice", "alias": "g", "metadata": metadata("Shared") }),
+        )
+        .await;
+    world
+        .reference
+        .ask(
+            "addMember",
+            json!({ "name": "alice", "alias": "g", "pubkey": bob.pubkey() }),
+        )
+        .await;
+    let gid = bob.join().await;
+    assert_eq!(json!(gid), made["id"]);
+    world.say("alice", "before pairing").await;
+    assert_eq!(bob.heard(&gid).await, strs(&["before pairing"]));
+    let at = world.sync("alice").await["group"]["epoch"].clone();
+
+    let publish = |aliases: Vec<&str>, removed: Option<Value>| {
+        let mut request = json!({ "name": "alice", "aliases": aliases, "tipRelay": world.relay });
+        if let Some(removed) = removed {
+            request["removed"] = removed;
+        }
+        world.reference.ask("mdPublish", request)
+    };
+    let published = publish(vec!["g"], None).await;
+    let dir = tempfile::tempdir().unwrap();
+    let laptop = Hushroom {
+        runtime: AccountRuntime::login_secret(
+            dir.path(),
+            published["privateKey"].as_str().unwrap(),
+            TransportOverride::Fixed(Arc::new(world.way_out())),
+        )
+        .unwrap(),
+        _dir: dir,
+    };
+    assert_eq!(laptop.pubkey(), alice);
+    laptop
+        .runtime
+        .pair_multi_device(published["connection"].as_str().unwrap())
+        .await
+        .unwrap();
+    let cfg = laptop.runtime.md_config().unwrap();
+    assert!(cfg.owner_sealed, "the reference tip has no document key");
+
+    // The group, as the reference device has it, with no invitation.
+    let seeded = laptop
+        .runtime
+        .store_group(&gid)
+        .unwrap()
+        .expect("the reference device's group came");
+    assert_eq!(seeded.coordinator_pubkey, world.coordinator);
+    assert_eq!(json!(laptop.epoch(&gid)), at);
+    assert_eq!(laptop.group_name(&gid), "Shared");
+
+    // It reads what comes after the document, and sends as Alice.
+    bob.say(&gid, "from bob").await;
+    assert_eq!(laptop.heard(&gid).await, strs(&["from bob"]));
+    laptop.say(&gid, "from the laptop").await;
+    last_is(&bob.heard(&gid).await, "from the laptop");
+
+    // The reference device commits; its next document moves the laptop on.
+    world
+        .reference
+        .ask(
+            "updateMetadata",
+            json!({ "name": "alice", "alias": "g", "metadata": metadata("Renamed") }),
+        )
+        .await;
+    let at = world.sync("alice").await["group"]["epoch"].clone();
+    publish(vec!["g"], None).await;
+    let taken = laptop.runtime.reconcile_tip().await.unwrap();
+    assert_eq!(taken.advanced, vec![gid.clone()], "{taken:?}");
+    assert_eq!(json!(laptop.epoch(&gid)), at);
+    assert_eq!(laptop.group_name(&gid), "Renamed");
+    bob.heard(&gid).await;
+    assert_eq!(bob.group_name(&gid), "Renamed");
+    bob.say(&gid, "after the rename").await;
+    last_is(&laptop.heard(&gid).await, "after the rename");
+    laptop.say(&gid, "the laptop, renamed").await;
+    last_is(&bob.heard(&gid).await, "the laptop, renamed");
+
+    // The reference device puts the group away.
+    let epoch: u64 = at.as_str().unwrap().parse().unwrap();
+    publish(vec![], Some(json!([{ "gid": gid, "epoch": epoch }]))).await;
+    let taken = laptop.runtime.reconcile_tip().await.unwrap();
+    assert_eq!(taken.dropped, vec![gid.clone()], "{taken:?}");
+    assert_eq!(
+        laptop.runtime.store_group(&gid).unwrap().unwrap().status,
+        "left"
+    );
+}

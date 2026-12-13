@@ -1,7 +1,7 @@
 # Multi-device: a proposal
 
-Status: a draft to decide from, written 2026-12-06. Nothing here is built,
-apart from [stage 0](#stage-0-stop-the-damage) and the question about
+Status: decided on 2026-12-13 and being built; written 2026-12-06. Nothing here is built,
+apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published) and the question about
 another device's key package
 ([what goes wrong today](#what-goes-wrong-today), point 3). The decisions
 it needs are [at the end](#decisions-this-needs). On 2026-12-07 the work
@@ -265,13 +265,48 @@ before Hushroom publishes anything.
   Hushroom, in `tests/interop_reference.rs`, whose Node process already
   has the reference packages.
 
-**To settle first, because the rest depends on it:** whether the two sides
-can read each other's `ClientState`. Hushroom's codec follows ts-mls
-2.0.0-rc.13, as cordn.net does, and the reference pins rc.12. Hushroom
-reads states that ts-mls wrote; nothing has ever given ts-mls a state
-Hushroom wrote. One test in the interop job answers it for the reference;
-for cordn.net, a state Hushroom writes has to be read by rc.13, which the
-interop job can do with a second copy of ts-mls at that version.
+Built on 2026-12-13:
+
+- `crates/hushroom-cordn/src/md/documents.rs` has the documents, the DEK
+  seal and the tip's tags; `crates/hushroom-cordn/src/runtime/md_documents.rs`
+  reads the tip, fetches each document whose address changed from the
+  tip's servers, then this device's own, checks its hash, opens it with the
+  DEK or, for a tip without one, with the account's key (the reference
+  client's tip, spec 7), and takes it in (`AccountRuntime::reconcile_tip`).
+  What was taken in is kept under `md.state`: each group's last address,
+  the meta document's, and the tombstones.
+- A group this device does not have is set up from its document, its
+  coordinator added if it is not known, with the document's relays only
+  then. One it has moves forward only to a later epoch, and only when it
+  has no unconfirmed change of its own; before it does, it reads what its
+  epoch still holds for it, and after, it reads again from the document's
+  cursor, so a message on either side of the commit is not lost. A
+  document holding another account's leaf is refused. A tombstone at or
+  above the local epoch stops the group being followed here (it is not
+  left in MLS); a later document brings it back.
+- The reference client's pairing code, `naddr::nsec`, is read as well as
+  cordn.net's. With a tip that has no DEK, folders and read marks do not
+  sync (`StoredMdConfig::owner_sealed`).
+- It runs with the rest of the multi-device sync: on pairing, on turning
+  sync on, and every 45 seconds while the app is open.
+- Tests: `crates/hushroom-cordn/tests/multi_device.rs` (two devices of one
+  account), and `hushroom_takes_in_the_groups_a_reference_device_publishes`
+  in `tests/interop_reference.rs`, where the reference client publishes and
+  Hushroom pairs with its code and reads. That answers the question this
+  stage had to settle first for the reference: Hushroom reads the
+  `ClientState` rc.12 writes. Whether rc.13 reads one Hushroom writes waits
+  for [stage 2](#stage-2-publish), which writes them.
+
+Left for later stages:
+
+- Messages of the later epoch between the sibling's commit and its
+  document's cursor are not read here: the document's state has used their
+  keys. Reading them needs the `prev` chain and the commit-point document
+  (spec 8.5), [stage 3](#stage-3-read-in-the-right-order).
+- The tip is read on a timer, not followed as it changes.
+- A group left on this device comes back if another device publishes a
+  later epoch of it, until this device publishes its own tombstones
+  ([stage 2](#stage-2-publish)).
 
 ### Stage 2: publish
 
@@ -325,6 +360,15 @@ interop job can do with a second copy of ts-mls at that version.
   member, so a group of 200 will be tens of kilobytes before sealing.
 
 ## Decisions this needs
+
+All seven were decided on 2026-12-13, each as recommended: a shared leaf;
+keep writing the pairing code there is and read the reference's too; a
+seeded device may lose late messages from before its seed, and the Cordn
+authors are to be asked about fields of Hushroom's own; documents on the
+account's media servers, listed in the tip (a tip another app wrote is
+read from the servers it lists); groups from pairing on, and older
+messages from a backup file; and Settings says a device cannot be removed
+short of a new account key.
 
 1. **Shared leaf, as the spec has it, or a leaf for each device?**
    Recommended: shared leaf.
