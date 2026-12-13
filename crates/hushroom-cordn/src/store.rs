@@ -79,9 +79,10 @@ pub struct StoredUpload {
     /// it.
     pub uploader: String,
     pub uploaded_ms: i64,
-    /// Went out with a tip that was published, alone or in the chain of a
-    /// document that did.
-    pub listed: bool,
+    /// A tip naming it, or a document whose chain reaches it, was sent to
+    /// the relays. It may be on them even if none said so in time, so only
+    /// a document never sent with a tip is a leftover.
+    pub sent: bool,
     /// When this device first saw the tip list another meta document.
     pub gone_ms: Option<i64>,
     /// Deletes that failed.

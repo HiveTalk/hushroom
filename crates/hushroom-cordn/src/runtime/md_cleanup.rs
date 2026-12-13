@@ -9,8 +9,10 @@
 //!   device that was fetching it then;
 //! - a group document [`KEEP_EPOCHS`] epochs or more behind the tip's for
 //!   its group: a device catching up walks back that far at most;
-//! - a document that never went out with a tip (its publish started again),
-//!   after the same minutes.
+//! - a document no tip was ever sent for (its publish started again, or
+//!   stopped before the tip went out), after the same minutes. One whose
+//!   tip was sent is never taken for that, even if no relay said it took
+//!   the tip: a slow one may still keep it.
 
 use super::*;
 use crate::md::documents::Document;
@@ -59,7 +61,9 @@ impl AccountRuntime {
         };
         let store = self.store.locked();
         let mut uploads = store.load_md_uploads()?;
-        uploads.retain(|u| u.address != address);
+        // One record a server: the same document on two servers is two
+        // blobs to delete.
+        uploads.retain(|u| !(u.address == address && u.server == server));
         uploads.push(StoredUpload {
             address: address.to_string(),
             server: server.to_string(),
@@ -73,13 +77,14 @@ impl AccountRuntime {
         Ok(())
     }
 
-    /// Notes that these documents went out with a tip that was published.
-    pub(super) fn note_documents_listed(&self, addresses: &[String]) -> Result<(), RuntimeError> {
+    /// Notes that a tip naming these documents, or chaining to them, is
+    /// about to be sent to the relays.
+    pub(super) fn note_documents_sent(&self, addresses: &[String]) -> Result<(), RuntimeError> {
         let store = self.store.locked();
         let mut uploads = store.load_md_uploads()?;
         for u in uploads.iter_mut() {
             if addresses.contains(&u.address) {
-                u.listed = true;
+                u.sent = true;
             }
         }
         store.save_md_uploads(&uploads)?;
@@ -135,6 +140,7 @@ impl AccountRuntime {
             .map(|e| e.address.as_str())
             .chain(contents.meta.as_deref())
             .collect();
+        let (mut deleted, mut failed) = (Vec::new(), Vec::new());
         for u in due {
             if listed.contains(u.address.as_str()) {
                 continue;
@@ -144,22 +150,27 @@ impl AccountRuntime {
                 .delete_signed_by(&u.server, &u.address, &keys)
                 .await
             {
-                Ok(()) => out.deleted.push(u.address),
+                Ok(()) => deleted.push((u.address, u.server)),
                 Err(e) => {
                     tracing::debug!(%e, "document not deleted");
-                    out.failed.push(u.address);
+                    failed.push((u.address, u.server));
                 }
             }
         }
 
         let store = self.store.locked();
         let mut uploads = store.load_md_uploads()?;
-        uploads.retain(|u| !out.deleted.contains(&u.address));
+        let on = |list: &[(String, String)], u: &StoredUpload| {
+            list.iter().any(|(a, s)| *a == u.address && *s == u.server)
+        };
+        uploads.retain(|u| !on(&deleted, u));
         for u in uploads.iter_mut() {
-            if out.failed.contains(&u.address) {
+            if on(&failed, u) {
                 u.tries += 1;
             }
         }
+        out.deleted = deleted.into_iter().map(|(a, _)| a).collect();
+        out.failed = failed.into_iter().map(|(a, _)| a).collect();
         uploads.retain(|u| {
             let keep = u.tries < DELETE_TRIES;
             if !keep {
@@ -190,7 +201,7 @@ impl AccountRuntime {
                 continue;
             }
             let aged = |since: i64| now_ms.saturating_sub(since) >= CLEANUP_GRACE_MS;
-            let needless = if !u.listed {
+            let needless = if !u.sent {
                 aged(u.uploaded_ms)
             } else if u.gid.is_empty() {
                 if state.meta.as_deref() == Some(u.address.as_str()) {

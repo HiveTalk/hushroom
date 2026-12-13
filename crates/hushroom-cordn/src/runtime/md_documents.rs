@@ -956,19 +956,20 @@ impl AccountRuntime {
             let event = Tip::build_with_signer(&self.signer, &eph, &cfg.d_tag, &next, created_at)
                 .await
                 .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
-            let relays = self.effective_tip_relays(&cfg.relays);
-            if let Err(e) = self.relays.publish(&relays, event, WAIT).await {
-                return deferred(&format!("no relay took the tip ({e})"));
-            }
-
-            // What went out with the tip is no longer a leftover of a publish
-            // that started again.
+            // What goes out with the tip is no leftover of a publish that
+            // stopped, from here on: a relay may keep the tip even if none
+            // says so in time, and a device stopped here may never get to
+            // note it after (12).
             let sent: Vec<String> = staged
                 .iter()
                 .map(|(_, address, ..)| address.clone())
                 .chain(out.meta.clone())
                 .collect();
-            self.note_documents_listed(&sent)?;
+            self.note_documents_sent(&sent)?;
+            let relays = self.effective_tip_relays(&cfg.relays);
+            if let Err(e) = self.relays.publish(&relays, event, WAIT).await {
+                return deferred(&format!("no relay took the tip ({e})"));
+            }
 
             // Recorded as taken in, so this device does not fetch back what
             // it sent; the commit points sent are done with.

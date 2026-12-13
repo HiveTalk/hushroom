@@ -42,6 +42,8 @@ struct Fleet {
     relay: Arc<InMemoryRelay>,
     _coordinator: Arc<FakeCordnServer>,
     tip_relay: String,
+    /// While on, the tip relay keeps what it is sent without answering.
+    tip_quiet: Arc<std::sync::atomic::AtomicBool>,
     media: String,
     eph: NostrKeys,
     d_tag: String,
@@ -95,6 +97,7 @@ async fn fleet() -> Fleet {
     bob.poll_inbox().await.unwrap();
     let welcomes = bob.store_pending_welcomes().unwrap();
     bob.accept_welcome(&welcomes[0]).await.unwrap();
+    let (tip_relay, tip_quiet) = nostr_relay::start_switchable().await;
     Fleet {
         owner,
         desktop,
@@ -103,7 +106,8 @@ async fn fleet() -> Fleet {
         coordinator_pk,
         relay,
         _coordinator: coordinator,
-        tip_relay: nostr_relay::start().await,
+        tip_relay,
+        tip_quiet,
         media,
         signers,
         eph: NostrKeys::generate(),
@@ -2911,4 +2915,37 @@ async fn a_device_whose_chain_has_a_deleted_link_catches_up_from_the_tip() {
     let published = laptop.publish_multi_device().await.unwrap();
     assert!(published.deferred.is_none(), "{published:?}");
     assert_eq!(published.groups.len(), 1);
+}
+
+/// A tip a relay kept without answering in time still names its documents:
+/// they are not taken for leftovers of a publish that stopped, and are
+/// kept as long as any group document is.
+#[tokio::test]
+async fn documents_of_a_tip_no_relay_answered_for_are_kept() {
+    let fleet = fleet().await;
+    fleet.turn_on_sync(&fleet.desktop).await;
+    fleet.tip_quiet.store(true, Ordering::SeqCst);
+    fleet.rename(&fleet.desktop, "Quiet").await;
+    let published = fleet.desktop.publish_multi_device().await.unwrap();
+    assert!(published.deferred.is_some(), "{published:?}");
+    fleet.tip_quiet.store(false, Ordering::SeqCst);
+    // The relay kept the tip all the same.
+    let quiet = fleet.tip_now(&fleet.desktop).await.groups[0]
+        .address
+        .clone();
+
+    // The device reads its own document back, and the group moves on.
+    fleet.rename(&fleet.desktop, "Loud").await;
+    let published = fleet.desktop.publish_multi_device().await.unwrap();
+    assert!(published.deferred.is_none(), "{published:?}");
+    assert_ne!(fleet.tip_now(&fleet.desktop).await.groups[0].address, quiet);
+    let now = now_ms();
+    fleet.desktop.clean_up_documents_as_of(now).await.unwrap();
+    let done = fleet
+        .desktop
+        .clean_up_documents_as_of(now + CLEANUP_GRACE_MS)
+        .await
+        .unwrap();
+    assert!(!done.deleted.contains(&quiet), "{done:?}");
+    assert!(fleet.on_server(&quiet).await);
 }

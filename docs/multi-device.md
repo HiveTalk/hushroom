@@ -669,9 +669,12 @@ Left for later:
 
 Deleting old documents, built on 2026-12-14 (`runtime/md_cleanup.rs`):
 
-- Each device notes what it uploads (`md.uploads`): the address, the
-  server, the group and epoch, and the throwaway key that signed it, and
-  which of them went out with a tip that was published.
+- Each device notes what it uploads (`md.uploads`), one record a server:
+  the address, the server, the group and epoch, the throwaway key that
+  signed it, and whether a tip naming it, or chaining to it, was sent to
+  the relays. That is noted just before the tip is sent, not once a relay
+  says it took it: a slow relay may keep a tip it did not answer for in
+  time, and a device stopped just after sending it never gets to note it.
 - With the multi-device sync, it deletes from the server (BUD-02, signed
   by the key that uploaded it):
   - a meta document ten minutes after it first saw the tip list another
@@ -688,18 +691,20 @@ Deleting old documents, built on 2026-12-14 (`runtime/md_cleanup.rs`):
     further back than 1000 epochs, and with 1024 kept such a device never
     meets a deleted one. Group documents are small, so keeping that many
     costs little;
-  - a document that went out with no tip, its publish having started
-    again, ten minutes after it was uploaded.
+  - a document no tip was sent for, its publish having started again or
+    stopped first, ten minutes after it was uploaded.
 - Just before, it reads the tip, and deletes nothing it lists, whatever
   this device took in last. Nothing is deleted with sync off, or while the
   tip cannot be read. A blob the server no longer has counts as deleted; a
-  delete that fails five times is given up.
+  delete that fails five times is given up. It runs at the end of the
+  periodic sync; turning sync on and pairing do not wait for it.
 - Tests: `tests/multi_device.rs` (an old meta document is kept for ten
   minutes, then deleted, and the current one kept; one the tip lists again
   is not deleted; nothing with sync off; of a group's documents, all but
   the last few epochs' are deleted with a small window standing in for
   `KEEP_EPOCHS`, none with the real one, and a device linked after still
-  takes the group in; a document no tip listed is deleted after ten minutes; a
+  takes the group in; a document no tip listed is deleted after ten
+  minutes, but not one whose tip a relay kept without answering in time; a
   device away while a link of its group's chain was deleted takes the
   tip's document, reads on, and publishes). Each fails with its part
   switched off. The test media server refuses a
@@ -711,6 +716,10 @@ Left for later:
   that device: documents from before, and those of a device that is no
   longer used, stay.
 - The documents of a group the account left stay.
+- `md.uploads` holds every group document of the last `KEEP_EPOCHS`
+  epochs, and is read and written whole with each upload: with many busy
+  groups that is a lot to rewrite each publish. A table a group would
+  scale better.
 - They are noted under the throwaway key that signed them. A new pairing
   code (spec 11) brings a new key, and documents uploaded under the old one
   are then left as they are unless that stage deletes them first.
