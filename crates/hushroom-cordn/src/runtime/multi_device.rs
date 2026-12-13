@@ -33,7 +33,11 @@ impl AccountRuntime {
     pub fn disable_multi_device(&self) -> Result<(), RuntimeError> {
         let mut cfg = self.md_config()?;
         cfg.enabled = false;
-        self.store.locked().save_md_config(&cfg)?;
+        {
+            let store = self.store.locked();
+            store.save_md_config(&cfg)?;
+            store.set_md_sync_stopped(None)?;
+        }
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         Ok(())
     }
@@ -225,6 +229,7 @@ impl AccountRuntime {
                     "Multi-Device tip could not be decrypted with this account".into(),
                 )
             })?;
+        let retired_eph = self.md_config()?.retired_eph;
         let cfg = StoredMdConfig {
             enabled: true,
             owner_sealed: parsed.dek_private_key_hex.is_none(),
@@ -235,8 +240,13 @@ impl AccountRuntime {
             servers: parsed.servers,
             connection_string: Some(conn_str),
             last_synced_at: Some(now_unix_secs()),
+            retired_eph,
         };
-        self.store.locked().save_md_config(&cfg)?;
+        {
+            let store = self.store.locked();
+            store.save_md_config(&cfg)?;
+            store.set_md_sync_stopped(None)?;
+        }
         let _ = Box::pin(self.sync_multi_device_parts()).await;
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         Ok(())

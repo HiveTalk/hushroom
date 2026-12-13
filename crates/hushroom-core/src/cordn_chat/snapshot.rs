@@ -203,6 +203,8 @@ impl Cordn {
             ),
             multi_device_enabled: md_cfg.enabled,
             multi_device_last_synced: md_cfg.last_synced_at,
+            multi_device_stopped: md_cfg.enabled
+                && self.runtime.md_sync_stopped().ok().flatten().is_some(),
             own_name: own_profile
                 .and_then(|p| p.details.name.clone())
                 .unwrap_or_default(),

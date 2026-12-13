@@ -2067,6 +2067,58 @@ async fn two_devices_of_one_account_race_and_the_reference_phones_commit_is_firs
 /// to a reference phone of the same account twice (Cordn multi-device
 /// 10.1): a reference Bob takes the self-update, and the phone moves to it
 /// through Hushroom's document.
+/// Hushroom makes a new pairing code for a tip the reference client made
+/// (Cordn multi-device 11). The reference phone, given the new code, reads
+/// the new tip, still without a document key, and moves forward with
+/// Hushroom's next commit through it.
+#[tokio::test]
+async fn a_reference_device_given_hushrooms_new_pairing_code_follows_it() {
+    let Some(world) = World::start().await else {
+        return;
+    };
+    let (alice, gid, old, alias) = alice_on_two_devices(&world, Arc::new(world.way_out())).await;
+    let code = alice.runtime.rotate_pairing_code().await.unwrap();
+    assert!(alice.runtime.md_config().unwrap().owner_sealed);
+    // The reference client reads its own form of the code, `naddr::nsec`.
+    let payload = hushroom_cordn::md::decode_connection_string(&code).unwrap();
+    let connection = format!(
+        "{}::{}",
+        payload.naddr.encode().unwrap(),
+        hushroom_cordn::nostr::NostrKeys::parse_secret(&payload.ephemeral_private_key_hex)
+            .unwrap()
+            .nsec()
+    );
+    assert_ne!(connection, old);
+
+    alice
+        .runtime
+        .update_group_metadata(&gid, Some("Renamed"), None)
+        .await
+        .unwrap();
+    alice.runtime.catch_up_group(&gid).await.unwrap();
+    let sent = alice.runtime.publish_multi_device().await.unwrap();
+    assert_eq!(sent.groups.len(), 1, "{sent:?}");
+    let taken = world
+        .reference
+        .ask(
+            "mdTake",
+            json!({ "name": "alice-phone", "connection": connection, "tipRelay": world.relay }),
+        )
+        .await;
+    assert_eq!(taken["groups"][0]["gid"], json!(gid), "{taken}");
+    assert_eq!(
+        taken["groups"][0]["outcome"],
+        json!("fast-forwarded"),
+        "{taken}"
+    );
+    let synced = world
+        .reference
+        .ask("sync", json!({ "name": "alice-phone", "alias": alias }))
+        .await;
+    assert_eq!(synced["group"]["metadata"]["name"], json!("Renamed"));
+    assert_eq!(synced["group"]["epoch"], json!(alice.epoch(&gid)));
+}
+
 #[tokio::test]
 async fn hushroom_mends_its_keys_and_the_reference_clients_follow() {
     let Some(world) = World::start().await else {

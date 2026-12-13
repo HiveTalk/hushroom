@@ -120,11 +120,16 @@ impl AccountRuntime {
         if !self.md_ready(&cfg) {
             return Ok(out);
         }
-        let keys =
-            NostrKeys::parse_secret(&cfg.eph_hex).map_err(|e| RuntimeError::Key(e.to_string()))?;
-        let me = keys.public_key_hex().to_string();
+        // This device's throwaway key, and those of pairing codes it
+        // replaced: each upload is deleted with the key that made it.
+        let mut keys: HashMap<String, NostrKeys> = HashMap::new();
+        for secret in std::iter::once(&cfg.eph_hex).chain(&cfg.retired_eph) {
+            if let Ok(k) = NostrKeys::parse_secret(secret) {
+                keys.insert(k.public_key_hex().to_string(), k);
+            }
+        }
 
-        let due = self.due_uploads(&me, now_ms, keep_epochs)?;
+        let due = self.due_uploads(&keys, now_ms, keep_epochs)?;
         if due.is_empty() {
             return Ok(out);
         }
@@ -145,9 +150,12 @@ impl AccountRuntime {
             if listed.contains(u.address.as_str()) {
                 continue;
             }
+            let Some(key) = keys.get(&u.uploader) else {
+                continue;
+            };
             match self
                 .blossom
-                .delete_signed_by(&u.server, &u.address, &keys)
+                .delete_signed_by(&u.server, &u.address, key)
                 .await
             {
                 Ok(()) => deleted.push((u.address, u.server)),
@@ -179,15 +187,25 @@ impl AccountRuntime {
             keep
         });
         store.save_md_uploads(&uploads)?;
+        // A replaced key nothing noted needs any more is dropped.
+        let mut cfg = store.load_md_config()?;
+        let before = cfg.retired_eph.len();
+        cfg.retired_eph.retain(|secret| {
+            NostrKeys::parse_secret(secret)
+                .is_ok_and(|k| uploads.iter().any(|u| u.uploader == k.public_key_hex()))
+        });
+        if cfg.retired_eph.len() != before {
+            store.save_md_config(&cfg)?;
+        }
         Ok(out)
     }
 
-    /// This device's uploads, signed by `me`, that nothing needs as of
+    /// This device's uploads, signed by one of `mine`, that nothing needs as of
     /// `now_ms`, keeping `keep_epochs` of each group's, as far as this
     /// device knows. Notes when a meta document was first seen replaced.
     fn due_uploads(
         &self,
-        me: &str,
+        mine: &HashMap<String, NostrKeys>,
         now_ms: i64,
         keep_epochs: u64,
     ) -> Result<Vec<StoredUpload>, RuntimeError> {
@@ -197,7 +215,7 @@ impl AccountRuntime {
         let mut due = Vec::new();
         let mut marked = false;
         for u in uploads.iter_mut() {
-            if u.uploader != me {
+            if !mine.contains_key(&u.uploader) {
                 continue;
             }
             let aged = |since: i64| now_ms.saturating_sub(since) >= CLEANUP_GRACE_MS;

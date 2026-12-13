@@ -83,6 +83,7 @@ mod forks;
 mod md_cleanup;
 mod md_documents;
 mod md_key_package;
+mod md_rotation;
 mod repair;
 pub use forks::{FORK_ADOPTED_NOTICE, FORK_KEPT_NOTICE, FORK_NOTICE_EVENT_PREFIX};
 pub use repair::{REPAIR_AFTER, Repair};

@@ -229,6 +229,10 @@ pub struct StoredMdConfig {
     /// multi-device 7). Folders and read marks, which need the key, do not
     /// sync then.
     pub owner_sealed: bool,
+    /// The throwaway keys of pairing codes this device replaced (Cordn
+    /// multi-device 11), kept only to delete what it uploaded with them
+    /// once nothing needs it (12); dropped when nothing it noted is left.
+    pub retired_eph: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2558,6 +2562,27 @@ impl CordnStore {
     pub fn save_md_config(&self, cfg: &StoredMdConfig) -> Result<(), StoreError> {
         let bytes = serde_json::to_vec(cfg).unwrap_or_default();
         self.set_kv("md.config", &bytes)
+    }
+
+    /// When this device first found that another device of the account
+    /// moved a group on and sync never brought its state, if it has not
+    /// been dealt with since.
+    pub fn md_sync_stopped(&self) -> Result<Option<i64>, StoreError> {
+        Ok(self
+            .get_kv("md.sync_stopped_ms")?
+            .and_then(|b| <[u8; 8]>::try_from(b.as_slice()).ok())
+            .map(i64::from_le_bytes))
+    }
+
+    pub fn set_md_sync_stopped(&self, at_ms: Option<i64>) -> Result<(), StoreError> {
+        match at_ms {
+            Some(at) => self.set_kv("md.sync_stopped_ms", &at.to_le_bytes()),
+            None => {
+                self.conn
+                    .execute("DELETE FROM kv WHERE key = 'md.sync_stopped_ms'", [])?;
+                Ok(())
+            }
+        }
     }
 
     pub fn load_md_state(&self) -> Result<StoredMdState, StoreError> {
