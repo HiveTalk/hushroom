@@ -93,6 +93,9 @@ renamed). Two names were kept on purpose:
   shared with Yapfast, so renaming the text in them makes each later change
   taken from Yapfast harder to apply, for a name nobody sees.
 
-Still named on screen, on purpose: the `staircase.chat` choice among the
-invite link styles and "Scan with Staircase or Hushroom" under an invite's
-QR code. Both are true of the Staircase app.
+A group's Room ID is shown and copied without the prefix. Links Hushroom
+writes are on cordn.net (`HUSHROOM_WEB_ORIGIN` in `instance.rs` says what a
+site of Hushroom's own would take), and the invite link styles no longer
+offer staircase.chat, which has diverged from the Cordn spec; a setting
+saved with that style reads as cordn.net. Links from staircase.chat are
+still read.

@@ -2150,7 +2150,8 @@ fn render_dm_row(
     let rid_mute = rid.clone();
     let rid_inv = rid.clone();
     let rid_link = rid.clone();
-    let rid_copy = rid.clone();
+    // the id as Cordn knows it, without the app's own `staircase:` key prefix
+    let rid_copy = hushroom_core::application::network_id(&rid).to_owned();
     let rid_leave = rid.clone();
     let p_hover = p.hover;
     let group_id = SharedString::from(format!("dm-row-grp-{ix}"));

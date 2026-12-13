@@ -23,7 +23,7 @@ use hushroom_core::{
 
 use crate::ui::{
     image_view,
-    store::{JoinTab, SwitcherFilter, HushroomStore, lookup_room_invite_link},
+    store::{JoinTab, SwitcherFilter, HushroomStore, shown_room_invite_link},
     theme::HushroomPalette,
     views::{
         call_stage,
@@ -359,7 +359,7 @@ pub fn render_dialogs(
                 .state
                 .cordn
                 .as_ref()
-                .and_then(|sc| lookup_room_invite_link(sc, &r.id).map(str::to_owned))
+                .and_then(|sc| shown_room_invite_link(sc, &r.id, &s.layout))
         });
         let peer_pk = one_to_one
             .as_ref()
@@ -368,7 +368,8 @@ pub fn render_dialogs(
         let qr_payload = if rdirect && !peer_pk.is_empty() {
             peer_pk
         } else {
-            room_invite_link.unwrap_or_else(|| rid.clone())
+            room_invite_link
+                .unwrap_or_else(|| hushroom_core::application::network_id(&rid).to_owned())
         };
 
         let st_close_sec = store.clone();
@@ -519,7 +520,7 @@ pub fn render_dialogs(
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.text)
                                     .truncate()
-                                    .child(short_id(&rid)),
+                                    .child(short_id(hushroom_core::application::network_id(&rid))),
                             ),
                     ),
             );
@@ -1573,7 +1574,7 @@ pub fn render_dialogs(
             .state
             .cordn
             .as_ref()
-            .and_then(|sc| lookup_room_invite_link(sc, rid).map(str::to_owned));
+            .and_then(|sc| shown_room_invite_link(sc, rid, &s.layout));
         Some((
             room.id.clone(),
             room.name.clone(),
@@ -2426,7 +2427,7 @@ pub fn render_dialogs(
                                         div()
                                             .text_size(px(10.5))
                                             .text_color(p.muted)
-                                            .child("Scan with Staircase or Hushroom"),
+                                            .child("Scan with a Cordn app or Hushroom"),
                                     ),
                             )
                         })
@@ -2496,7 +2497,8 @@ pub fn render_dialogs(
         let st_open = store.clone();
         let st_sec = store.clone();
         let st_leave = store.clone();
-        let rid_copy = ov_rid.clone();
+        // the id as Cordn knows it, without the app's own `staircase:` key prefix
+        let rid_copy = hushroom_core::application::network_id(&ov_rid).to_owned();
         let rid_done = ov_rid.clone();
         let rid_sec = ov_rid.clone();
         let rid_leave = ov_rid.clone();
@@ -2581,7 +2583,11 @@ pub fn render_dialogs(
                                     &p,
                                 ))
                                 .child(dialog_kv_row("Members", format!("{ov_members}"), &p))
-                                .child(dialog_kv_row("Room ID", short_id(&ov_rid), &p)),
+                                .child(dialog_kv_row(
+                                    "Room ID",
+                                    short_id(hushroom_core::application::network_id(&ov_rid)),
+                                    &p,
+                                )),
                         )
                         .when(is_cordn_group && !live_cats_ov.is_empty(), |d| {
                             d.child(render_category_picker(

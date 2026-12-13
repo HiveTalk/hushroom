@@ -226,8 +226,8 @@ pub struct Layout {
     pub style_profile: StyleProfile,
     pub boost_gems: Option<bool>,
     pub strip_tracking: Option<bool>,
-    /// How copied group invite links are presented: staircase.chat web link,
-    /// cordn.net web link, or the bare `cordn1` code.
+    /// How copied group invite links are presented: cordn.net web link, a
+    /// custom `cordn-web` prefix, or the bare `cordn1` code.
     pub invite_link_style: InviteLinkStyle,
     /// Operator-supplied `cordn-web` prefix used when `invite_link_style` is `Custom`.
     pub invite_link_custom: String,

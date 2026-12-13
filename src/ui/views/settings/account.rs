@@ -434,7 +434,6 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                         "invite-link-style-tabs",
                         vec![
                             SegmentedTab::new("inv-raw", "Raw cordn1", style == InviteLinkStyle::Raw),
-                            SegmentedTab::new("inv-staircase", "staircase.chat", style == InviteLinkStyle::StaircaseWeb),
                             SegmentedTab::new("inv-cordn", "cordn.net", style == InviteLinkStyle::CordnWeb),
                             SegmentedTab::new("inv-custom", "Custom", style == InviteLinkStyle::Custom),
                         ],

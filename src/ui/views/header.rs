@@ -25,7 +25,7 @@ use hushroom_core::{
 };
 
 use crate::ui::{
-    store::{HushroomStore, lookup_room_invite_link},
+    store::{HushroomStore, shown_room_invite_link},
     theme::HushroomPalette,
     views::common::{attach_tooltip, icon_btn, invite_copy_label, popover_icon_trigger, render_avatar},
 };
@@ -181,7 +181,7 @@ pub fn render_header(
                 .state
                 .cordn
                 .as_ref()
-                .and_then(|sc| lookup_room_invite_link(sc, &r.id).map(str::to_owned))
+                .and_then(|sc| shown_room_invite_link(sc, &r.id, &s.layout))
         });
         let add_people_error = s.app.state.add_people.as_ref().and_then(|ap| ap.error.clone());
         let add_people_adding = s.app.state.add_people.as_ref().is_some_and(|ap| ap.adding);
@@ -645,7 +645,7 @@ pub fn render_header(
                                         div()
                                             .text_size(px(10.0))
                                             .text_color(p.muted)
-                                            .child("Scan with Staircase or Hushroom"),
+                                            .child("Scan with a Cordn app or Hushroom"),
                                     ),
                             )
                         })
