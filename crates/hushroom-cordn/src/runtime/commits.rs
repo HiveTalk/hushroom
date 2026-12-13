@@ -25,6 +25,9 @@ use serde::{Deserialize, Serialize};
 /// Shown in a group where a change of this account's lost to another
 /// member's and was settled after the fact.
 pub const LOST_CHANGE_NOTICE: &str = "A change you made to this group was not applied, because someone else changed the group first. Make it again if it is still wanted.";
+/// Shown in a group where a change made on this device lost to one made at
+/// the same moment on another device of the account (Cordn multi-device 10).
+pub const LOST_TO_SIBLING_NOTICE: &str = "A change you made to this group was not applied, because you changed it on another of your devices at the same moment, and that change came first. Make it again if it is still wanted.";
 /// Shown in a group where a change of this account's never reached the
 /// coordinator and was undone after the fact.
 pub const UNDONE_CHANGE_NOTICE: &str = "A change you made to this group did not reach the coordinator and was undone. Make it again if it is still wanted.";
@@ -37,6 +40,7 @@ pub const TOO_LARGE_CHANGE: &str = "This change is too large for the coordinator
 
 const LOST_CHANGE_ERROR: &str =
     "Someone else changed the group first, so this change was not applied. Try again.";
+const LOST_TO_SIBLING_ERROR: &str = "You changed this group on another of your devices at the same moment, and that change came first, so this one was not applied. Try again once it has reached this device.";
 /// Said when a change is refused because this device is behind another
 /// device of the same account in the group (Cordn multi-device 10.6).
 pub const BEHIND_CHANGE_ERROR: &str = "This group was changed on another of your devices, and that change has not reached this one yet, so this change was not made. If it does not arrive, open the other device with sync on.";
@@ -239,6 +243,10 @@ impl AccountRuntime {
                 forget()?;
                 Err(RuntimeError::Invalid(LOST_CHANGE_ERROR.into()))
             }
+            (commit_status::LOST_TO_SIBLING, _) => {
+                forget()?;
+                Err(RuntimeError::Invalid(LOST_TO_SIBLING_ERROR.into()))
+            }
             (commit_status::WITHDRAWN, _) => Err(RuntimeError::Coordinator(format!(
                 "The change was not made: {}",
                 post_error.unwrap_or_else(|| "the coordinator did not keep it".into())
@@ -310,34 +318,54 @@ impl AccountRuntime {
             return Ok(());
         }
 
-        // Someone else's record while a commit of ours is unconfirmed. If it
-        // is a commit the group would take on the state before ours, it was
-        // sequenced first and ours is refused by everyone.
-        let Some(pending) = pending else {
+        // Someone else's record while a commit of ours waits. Read on the
+        // state the waiting commits were made from, it may be a commit the
+        // group takes ahead of ours.
+        if !commits.iter().any(waiting) {
             return Ok(());
-        };
-        let before = CordnGroup::restore_snapshot(&commits[pending].pre_state)
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        let came_first = unseal_with_fallback(&before, &msg.msg_64).is_some_and(|bytes| {
-            CordnGroup::message_header(&bytes) == Some((settled_epoch, ContentType::Commit))
-                && matches!(
-                    before.clone().process_with_admin_policy(&bytes),
-                    ProcessOutcome::CommitApplied { .. }
-                )
-        });
-        if came_first {
-            *group = before;
-            for (at, commit) in commits.iter_mut().enumerate() {
-                if at == pending {
-                    commit.status = commit_status::LOST.into();
-                    store.save_pending_commit(commit)?;
-                } else if waiting(commit) {
-                    store.delete_pending_commit(&commit.gid, &commit.sealed_b64)?;
-                    commit.status.clear();
-                }
-            }
-            commits.retain(|commit| !commit.status.is_empty());
         }
+        let before = match pending {
+            Some(at) => CordnGroup::restore_snapshot(&commits[at].pre_state)
+                .map_err(|e| RuntimeError::Mls(e.to_string()))?,
+            None => group.clone(),
+        };
+        let outcome = unseal_with_fallback(&before, &msg.msg_64).and_then(|bytes| {
+            (CordnGroup::message_header(&bytes) == Some((settled_epoch, ContentType::Commit)))
+                .then(|| before.clone().process_with_admin_policy(&bytes))
+        });
+        let lost_as = match outcome {
+            // Another member's commit for the epoch: every other member
+            // follows it and refuses ours.
+            Some(ProcessOutcome::CommitApplied { .. }) => commit_status::LOST,
+            // A commit from this account's own place that is none of this
+            // device's: another device of the account committed from the
+            // same epoch, and the coordinator took that one first. The
+            // group follows it; this device goes back to the state before
+            // and waits for that device's document (Cordn multi-device 10,
+            // step 1).
+            Some(ProcessOutcome::Rejected { reason, .. }) if reason == "SiblingCommit" => {
+                commit_status::LOST_TO_SIBLING
+            }
+            _ => return Ok(()),
+        };
+        if pending.is_none() && lost_as == commit_status::LOST {
+            // Only withdrawn commits wait, and the group is already on the
+            // state before them: what follows reads as it would anyway.
+            return Ok(());
+        }
+        if pending.is_some() {
+            *group = before;
+        }
+        for (at, commit) in commits.iter_mut().enumerate() {
+            if Some(at) == pending {
+                commit.status = lost_as.into();
+                store.save_pending_commit(commit)?;
+            } else if waiting(commit) {
+                store.delete_pending_commit(&commit.gid, &commit.sealed_b64)?;
+                commit.status.clear();
+            }
+        }
+        commits.retain(|commit| !commit.status.is_empty());
         Ok(())
     }
 
@@ -419,8 +447,13 @@ impl AccountRuntime {
                 // no longer arrive and be taken. While another commit is
                 // unconfirmed the group's epoch is not yet known.
                 commit_status::WITHDRAWN => !unsettled && commit.pre_epoch != record.epoch,
-                commit_status::LOST => {
-                    let notice = change_notice(gid, record.fetch_cursor, LOST_CHANGE_NOTICE);
+                commit_status::LOST | commit_status::LOST_TO_SIBLING => {
+                    let text = if commit.status == commit_status::LOST {
+                        LOST_CHANGE_NOTICE
+                    } else {
+                        LOST_TO_SIBLING_NOTICE
+                    };
+                    let notice = change_notice(gid, record.fetch_cursor, text);
                     let stored = {
                         let store = self.store.locked();
                         store.insert_messages(std::slice::from_ref(&notice)).is_ok()
@@ -538,6 +571,19 @@ fn record_commit_point(store: &CordnStore, commit: &PendingCommitRecord, cursor:
             return true;
         }
     };
+    // Nothing from another device of the account came before it, or it
+    // would have lost: the group follows this state (10, step 1).
+    if let Ok(after) = CordnGroup::restore_snapshot(&commit.post_state) {
+        let mut fork = store.load_md_fork(&commit.gid).unwrap_or_default();
+        fork.note(after.epoch(), after.epoch_fingerprint());
+        fork.won = Some(crate::store::StoredWonCommit {
+            epoch: after.epoch(),
+            cursor,
+        });
+        if let Err(e) = store.save_md_fork(&commit.gid, &fork) {
+            tracing::warn!(gid = %commit.gid, %e, "a commit's win not kept");
+        }
+    }
     let mut outbox = store.load_md_outbox().unwrap_or_default();
     let points = outbox.commit_points.entry(commit.gid.clone()).or_default();
     points.retain(|p| p.epoch != point.epoch);

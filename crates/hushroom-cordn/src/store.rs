@@ -106,6 +106,63 @@ pub struct StoredHold {
     pub confirmed_ms: Option<i64>,
 }
 
+/// What this device knows of which state of a group is the one the group
+/// follows, when two devices of the account committed from one epoch
+/// (Cordn multi-device 10). Kept for each group on its own, under its
+/// group's lock.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredFork {
+    /// The epoch fingerprints of the states this device has held, by epoch,
+    /// the latest [`FORK_FINGERPRINTS_KEPT`]: what a document's `prev`
+    /// chain is compared with, to tell a step forward on this device's
+    /// branch from a branch that left it.
+    pub fingerprints: BTreeMap<u64, String>,
+    /// The document this device's state was taken from or published as.
+    pub applied: Option<StoredAppliedDocument>,
+    /// A commit of this device's that the coordinator took with no commit
+    /// from another device of the account before it: the epoch it made and
+    /// where it landed. The group follows that state (10, step 1).
+    pub won: Option<StoredWonCommit>,
+    /// The branch chosen at a fork, so that the documents alone do not
+    /// choose again otherwise.
+    pub decision: Option<StoredForkDecision>,
+}
+
+/// How many epochs' fingerprints [`StoredFork`] keeps.
+pub const FORK_FINGERPRINTS_KEPT: usize = 16;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredAppliedDocument {
+    pub address: String,
+    pub cursor: i64,
+    pub fingerprint: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredWonCommit {
+    pub epoch: u64,
+    pub cursor: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredForkDecision {
+    pub epoch: u64,
+    pub fingerprint: String,
+    /// `coordinator-order`, `third-party` or `rank`.
+    pub by: String,
+}
+
+impl StoredFork {
+    /// Notes the fingerprint of a state this device holds now.
+    pub fn note(&mut self, epoch: u64, fingerprint: String) {
+        self.fingerprints.insert(epoch, fingerprint);
+        while self.fingerprints.len() > FORK_FINGERPRINTS_KEPT {
+            self.fingerprints.pop_first();
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredCommitPoint {
     pub epoch: u64,
@@ -338,6 +395,9 @@ pub mod commit_status {
     pub const LANDED: &str = "landed";
     /// Another member's commit came first, and the group follows that one.
     pub const LOST: &str = "lost";
+    /// Another device of this account committed from the same epoch first:
+    /// the group follows that one, which comes in that device's document.
+    pub const LOST_TO_SIBLING: &str = "lost-sibling";
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2319,6 +2379,36 @@ impl CordnStore {
                 Ok(())
             }
         }
+    }
+
+    pub fn load_md_fork(&self, gid: &str) -> Result<StoredFork, StoreError> {
+        Ok(self
+            .get_kv(&format!("md.fork.{gid}"))?
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn save_md_fork(&self, gid: &str, fork: &StoredFork) -> Result<(), StoreError> {
+        self.set_kv(
+            &format!("md.fork.{gid}"),
+            &serde_json::to_vec(fork).unwrap_or_default(),
+        )
+    }
+
+    /// Notes the fingerprint of the state a group holds now, if it is not
+    /// noted already.
+    pub fn note_md_fingerprint(
+        &self,
+        gid: &str,
+        epoch: u64,
+        fingerprint: String,
+    ) -> Result<(), StoreError> {
+        let mut fork = self.load_md_fork(gid)?;
+        if fork.fingerprints.get(&epoch) != Some(&fingerprint) {
+            fork.note(epoch, fingerprint);
+            self.save_md_fork(gid, &fork)?;
+        }
+        Ok(())
     }
 
     /// The groups with a hold.

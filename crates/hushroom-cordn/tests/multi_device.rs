@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hushroom_cordn::blossom::BlossomClient;
-use hushroom_cordn::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay};
+use hushroom_cordn::contextvm::client::test_support::{FakeCordnServer, InMemoryRelay, PostFault};
 use hushroom_cordn::md::documents::LastResortKeyPackageEntry;
 use hushroom_cordn::md::{
     DekSeal, Document, GroupDocument, MetaDocument, Naddr, TIP_OUTER_KIND, Tip, TipContents,
@@ -20,7 +20,8 @@ use hushroom_cordn::nostr::NostrKeys;
 use hushroom_cordn::nostr::relay::RelayPool;
 use hushroom_cordn::nostr::signer::AccountSigner;
 use hushroom_cordn::runtime::{
-    AccountRuntime, BEHIND_CHANGE_ERROR, TransportOverride, UNREADABLE_EVENT_PREFIX,
+    AccountRuntime, BEHIND_CHANGE_ERROR, FORK_ADOPTED_NOTICE, FORK_KEPT_NOTICE,
+    LOST_TO_SIBLING_NOTICE, TransportOverride, UNREADABLE_EVENT_PREFIX,
 };
 use hushroom_cordn::store::CordnStore;
 
@@ -1329,4 +1330,399 @@ async fn a_stream_opening_after_another_device_moved_on_reads_the_tip_first() {
         name(&laptop, &gid).as_deref(),
         Some("Before the laptop woke")
     );
+}
+
+/// The epoch fingerprint of `device`'s state of the group (10).
+fn fingerprint(device: &AccountRuntime, gid: &str) -> String {
+    let record = device.store_group(gid).unwrap().unwrap();
+    CordnGroup::restore_snapshot(&record.state_bytes)
+        .unwrap()
+        .epoch_fingerprint()
+}
+
+fn said(device: &AccountRuntime, gid: &str, text: &str) -> usize {
+    device
+        .store_messages(gid)
+        .unwrap()
+        .iter()
+        .filter(|m| m.content == text)
+        .count()
+}
+
+/// Everyone reads the group, then each of Alice's devices and Bob say
+/// something and the others read it.
+async fn all_still_talk(fleet: &Fleet, devices: &[&Arc<AccountRuntime>], tag: &str) {
+    let gid = &fleet.gid;
+    bob_says(fleet, &format!("bob {tag}")).await;
+    for (n, device) in devices.iter().enumerate() {
+        device.catch_up_group(gid).await.unwrap();
+        assert!(
+            texts(device, gid).contains(&format!("bob {tag}")),
+            "device {n} did not read Bob"
+        );
+        let text = format!("device {n} {tag}");
+        device.send_text(gid, &text, None).await.unwrap();
+        fleet.bob.catch_up_group(gid).await.unwrap();
+        assert!(
+            texts(&fleet.bob, gid).contains(&text),
+            "Bob did not read {text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn two_devices_changing_the_group_at_once_both_follow_the_first() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+    let _follow = laptop.start_multi_device_follow();
+    let before = epoch(&laptop, &gid);
+
+    // The desktop's rename is on its way, and the desktop is told it
+    // failed.
+    *fleet._coordinator.post_fault.lock().await = PostFault::Held;
+    fleet
+        .desktop
+        .update_group_metadata(&gid, Some("Desktop's name"), None)
+        .await
+        .unwrap_err();
+    *fleet._coordinator.post_fault.lock().await = PostFault::None;
+
+    // The laptop renames from the same epoch, and the desktop's commit
+    // reaches the stream just ahead of it. The laptop's change is not
+    // made, and it waits for the desktop's state.
+    let lost = laptop
+        .update_group_metadata(&gid, Some("Laptop's name"), None)
+        .await
+        .unwrap_err();
+    assert!(
+        lost.to_string().contains("another of your devices"),
+        "{lost}"
+    );
+    assert_eq!(epoch(&laptop, &gid), before);
+    assert_eq!(said(&laptop, &gid, LOST_TO_SIBLING_NOTICE), 0);
+    let shown: Vec<String> = laptop
+        .store_messages(&gid)
+        .unwrap()
+        .into_iter()
+        .map(|m| m.content)
+        .filter(|c| c.contains("Laptop's name"))
+        .collect();
+    assert!(
+        shown.is_empty(),
+        "the change that was not made shows: {shown:?}"
+    );
+
+    // The desktop's commit is there after all; it takes it and publishes,
+    // and the laptop moves to it. Bob is on the same state.
+    fleet.desktop.catch_up_group(&gid).await.unwrap();
+    assert_eq!(
+        name(&fleet.desktop, &gid).as_deref(),
+        Some("Desktop's name")
+    );
+    fleet.desktop.publish_multi_device().await.unwrap();
+    eventually("the laptop taking the desktop's change", || {
+        name(&laptop, &gid).as_deref() == Some("Desktop's name")
+    })
+    .await;
+    fleet.bob.catch_up_group(&gid).await.unwrap();
+    let state = fingerprint(&fleet.desktop, &gid);
+    assert_eq!(fingerprint(&laptop, &gid), state);
+    assert_eq!(fingerprint(&fleet.bob, &gid), state);
+    assert_eq!(notices(&laptop, &gid), 0);
+    all_still_talk(&fleet, &[&fleet.desktop, &laptop], "after the race").await;
+
+    // The tip settles: neither device has anything more to send.
+    for device in [&fleet.desktop, &laptop] {
+        let idle = device.publish_multi_device().await.unwrap();
+        assert!(idle.groups.is_empty(), "{idle:?}");
+    }
+}
+
+impl Fleet {
+    /// The desktop and a laptop of Alice's following the fleet's tip,
+    /// whose documents are sealed to the fleet's document key, so a test
+    /// can put documents in it as another app of the account would.
+    async fn on_fleet_tip(&mut self) -> Arc<AccountRuntime> {
+        self.put_tip(&TipContents {
+            groups: Vec::new(),
+            meta: None,
+            dek_private_key_hex: Some(self.dek.dek_private_key_hex()),
+            servers: vec![self.media.clone()],
+        })
+        .await;
+        self.desktop
+            .set_md_relays(vec![self.tip_relay.clone()])
+            .unwrap();
+        self.desktop
+            .pair_multi_device(&self.pairing_code())
+            .await
+            .unwrap();
+        let laptop = self.another_device().await;
+        assert_eq!(epoch(&laptop, &self.gid), epoch(&self.desktop, &self.gid));
+        laptop
+    }
+
+    /// One more device of Alice's, paired with the fleet's tip.
+    async fn another_device(&mut self) -> Arc<AccountRuntime> {
+        let device = self.laptop().await;
+        device.set_md_relays(vec![self.tip_relay.clone()]).unwrap();
+        device
+            .pair_multi_device(&self.pairing_code())
+            .await
+            .unwrap();
+        device
+    }
+
+    /// A document of a branch nobody follows: `device`'s state with a
+    /// rename committed on it that never reached the coordinator, as a
+    /// device that lost a race and published anyway would put out.
+    fn dead_branch(
+        &self,
+        device: &AccountRuntime,
+        name: &str,
+        cursor: i64,
+        prev: Option<String>,
+    ) -> GroupDocument {
+        let record = device.store_group(&self.gid).unwrap().unwrap();
+        let mut group = CordnGroup::restore_snapshot(&record.state_bytes).unwrap();
+        self.dead_from(&mut group, name, cursor, prev)
+    }
+
+    fn dead_from(
+        &self,
+        group: &mut CordnGroup,
+        name: &str,
+        cursor: i64,
+        prev: Option<String>,
+    ) -> GroupDocument {
+        let mut metadata = group.metadata().unwrap();
+        metadata.name = name.into();
+        group.commit_metadata(&metadata).unwrap();
+        GroupDocument::new(
+            &self.gid,
+            &self.coordinator_pk,
+            Vec::new(),
+            &group.ts_mls_client_state().unwrap(),
+            cursor,
+            prev,
+            0,
+        )
+    }
+
+    /// Puts `doc` in the tip as the group's document; gives its address.
+    async fn put_in_tip(&self, doc: &GroupDocument) -> String {
+        let address = self.upload(&Document::Group(doc.clone())).await;
+        let mut tip = self.tip_now(&self.desktop).await;
+        tip.groups.retain(|e| e.gid != self.gid);
+        tip.groups.push(TipGroupEntry {
+            gid: self.gid.clone(),
+            address: address.clone(),
+        });
+        self.put_tip(&tip).await;
+        address
+    }
+
+    /// The address of the group's document in the tip now.
+    async fn listed(&self) -> String {
+        self.tip_now(&self.desktop)
+            .await
+            .groups
+            .into_iter()
+            .find(|e| e.gid == self.gid)
+            .expect("the group is listed")
+            .address
+    }
+
+    fn desktop_cursor(&self) -> i64 {
+        self.desktop
+            .store_group(&self.gid)
+            .unwrap()
+            .unwrap()
+            .fetch_cursor
+    }
+}
+
+#[tokio::test]
+async fn the_device_whose_change_came_first_keeps_it_and_publishes_it_again() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let laptop = fleet.on_fleet_tip().await;
+    // A change from the same epoch that never landed, made somewhere else.
+    let dead = fleet.dead_branch(&fleet.desktop, "Dead", fleet.desktop_cursor() + 1, None);
+
+    // The desktop's rename lands, with nothing before it; it publishes.
+    // Bob speaks, and the desktop reads him.
+    fleet.rename(&fleet.desktop, "Live").await;
+    fleet.desktop.publish_multi_device().await.unwrap();
+    let live = fingerprint(&fleet.desktop, &gid);
+    bob_says(&fleet, "after the rename").await;
+    fleet.desktop.catch_up_group(&gid).await.unwrap();
+    // Then the other branch's document goes in over it.
+    fleet.put_in_tip(&dead).await;
+
+    // The desktop keeps its own, says so once, and puts it back.
+    fleet.desktop.reconcile_tip().await.unwrap();
+    assert_eq!(fingerprint(&fleet.desktop, &gid), live);
+    assert_eq!(said(&fleet.desktop, &gid, FORK_KEPT_NOTICE), 1);
+    let sent = fleet.desktop.publish_multi_device().await.unwrap();
+    assert_eq!(sent.groups.len(), 1, "{sent:?}");
+    assert_eq!(fleet.listed().await, sent.groups[0].1);
+
+    // The laptop moves to it, through the desktop's own chain: it reads
+    // Bob, and passes nothing over. Nothing changes after that.
+    laptop.reconcile_tip().await.unwrap();
+    assert_eq!(fingerprint(&laptop, &gid), live);
+    assert_eq!(name(&laptop, &gid).as_deref(), Some("Live"));
+    assert!(texts(&laptop, &gid).contains(&"after the rename".to_string()));
+    assert_eq!(notices(&laptop, &gid), 0);
+    for device in [&fleet.desktop, &laptop] {
+        device.reconcile_tip().await.unwrap();
+        let idle = device.publish_multi_device().await.unwrap();
+        assert!(idle.groups.is_empty(), "{idle:?}");
+    }
+    assert_eq!(said(&fleet.desktop, &gid, FORK_KEPT_NOTICE), 1);
+    fleet.bob.catch_up_group(&gid).await.unwrap();
+    assert_eq!(fingerprint(&fleet.bob, &gid), live);
+    all_still_talk(&fleet, &[&fleet.desktop, &laptop], "after").await;
+}
+
+#[tokio::test]
+async fn a_device_on_the_other_branch_moves_over_on_another_members_word() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let laptop = fleet.on_fleet_tip().await;
+    let start = epoch(&laptop, &gid);
+
+    // The laptop takes a branch nobody follows.
+    let dead = fleet.dead_branch(&fleet.desktop, "Dead", fleet.desktop_cursor(), None);
+    fleet.put_in_tip(&dead).await;
+    laptop.reconcile_tip().await.unwrap();
+    assert_eq!(epoch(&laptop, &gid), start + 1);
+    assert_eq!(name(&laptop, &gid).as_deref(), Some("Dead"));
+
+    // The desktop's rename is the one that lands; Bob follows it and
+    // speaks. The laptop cannot open that, and waits.
+    fleet.rename(&fleet.desktop, "Live").await;
+    bob_says(&fleet, "on the live branch").await;
+    laptop.catch_up_group(&gid).await.unwrap();
+    assert!(!texts(&laptop, &gid).contains(&"on the live branch".to_string()));
+
+    // The desktop's document, at the laptop's epoch, is the other branch.
+    // Bob's message opens under it alone: the laptop moves over, says so,
+    // and reads it.
+    fleet.desktop.publish_multi_device().await.unwrap();
+    laptop.reconcile_tip().await.unwrap();
+    assert_eq!(
+        fingerprint(&laptop, &gid),
+        fingerprint(&fleet.desktop, &gid)
+    );
+    assert_eq!(name(&laptop, &gid).as_deref(), Some("Live"));
+    assert_eq!(said(&laptop, &gid, FORK_ADOPTED_NOTICE), 1);
+    assert!(texts(&laptop, &gid).contains(&"on the live branch".to_string()));
+    all_still_talk(&fleet, &[&fleet.desktop, &laptop], "after").await;
+}
+
+#[tokio::test]
+async fn with_nothing_else_to_go_on_every_device_takes_the_earlier_commit() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let laptop = fleet.on_fleet_tip().await;
+    let tablet = fleet.another_device().await;
+    // Two branches from one epoch, with nothing on the stream after them:
+    // the one whose commit came earlier, by its cursor, ranks first.
+    let at = fleet.desktop_cursor() + 5;
+    let earlier = fleet.dead_branch(&fleet.desktop, "Earlier", at, None);
+    let later = fleet.dead_branch(&fleet.desktop, "Later", at + 1, None);
+
+    // The laptop takes the later one first, the tablet the earlier one.
+    fleet.put_in_tip(&later).await;
+    laptop.reconcile_tip().await.unwrap();
+    assert_eq!(name(&laptop, &gid).as_deref(), Some("Later"));
+    fleet.put_in_tip(&earlier).await;
+    tablet.reconcile_tip().await.unwrap();
+    assert_eq!(name(&tablet, &gid).as_deref(), Some("Earlier"));
+
+    // Each meets the other's; both end on the earlier.
+    laptop.reconcile_tip().await.unwrap();
+    assert_eq!(name(&laptop, &gid).as_deref(), Some("Earlier"));
+    assert_eq!(said(&laptop, &gid, FORK_ADOPTED_NOTICE), 1);
+    fleet.put_in_tip(&later).await;
+    tablet.reconcile_tip().await.unwrap();
+    assert_eq!(name(&tablet, &gid).as_deref(), Some("Earlier"));
+    assert_eq!(said(&tablet, &gid, FORK_KEPT_NOTICE), 1);
+    assert_eq!(fingerprint(&laptop, &gid), fingerprint(&tablet, &gid));
+}
+
+#[tokio::test]
+async fn a_branch_that_parted_further_back_is_not_taken_for_a_step_forward() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let _laptop = fleet.on_fleet_tip().await;
+    let base = fleet.listed().await;
+    let cursor = fleet.desktop_cursor();
+    let record = fleet.desktop.store_group(&gid).unwrap().unwrap();
+    let mut group = CordnGroup::restore_snapshot(&record.state_bytes).unwrap();
+
+    // A branch that never landed, two commits long, chained to the
+    // document both devices started from.
+    let first = fleet.dead_from(&mut group, "Dead one", cursor + 1, Some(base));
+    let first_address = fleet.upload(&Document::Group(first)).await;
+    let second = fleet.dead_from(&mut group, "Dead two", cursor + 2, Some(first_address));
+
+    // The desktop's rename is the one that lands.
+    fleet.rename(&fleet.desktop, "Live").await;
+    let live = fingerprint(&fleet.desktop, &gid);
+    let at = epoch(&fleet.desktop, &gid);
+
+    // The other branch's document is a later epoch, but it parted from
+    // this device's branch at the epoch before: a fork, which this
+    // device's landed commit wins.
+    fleet.put_in_tip(&second).await;
+    fleet.desktop.reconcile_tip().await.unwrap();
+    assert_eq!(epoch(&fleet.desktop, &gid), at);
+    assert_eq!(fingerprint(&fleet.desktop, &gid), live);
+    assert_eq!(said(&fleet.desktop, &gid, FORK_KEPT_NOTICE), 1);
+}
+
+#[tokio::test]
+async fn another_members_commit_no_device_published_is_no_fork() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let laptop = fleet.on_fleet_tip().await;
+    // Bob is made an admin; the laptop takes that from the desktop.
+    fleet
+        .desktop
+        .set_member_admin(&gid, &fleet.bob.pubkey_hex(), true)
+        .await
+        .unwrap();
+    fleet.desktop.publish_multi_device().await.unwrap();
+    laptop.reconcile_tip().await.unwrap();
+    assert_eq!(epoch(&laptop, &gid), epoch(&fleet.desktop, &gid));
+
+    // Bob renames: an epoch no device of Alice's publishes. Both read it.
+    fleet.bob.catch_up_group(&gid).await.unwrap();
+    fleet
+        .bob
+        .update_group_metadata(&gid, Some("Bob's"), None)
+        .await
+        .unwrap();
+    for device in [&fleet.desktop, &laptop] {
+        device.catch_up_group(&gid).await.unwrap();
+    }
+    // The desktop renames after it and publishes: its document's chain
+    // goes back past Bob's epoch to one both devices held. A step forward.
+    fleet.rename(&fleet.desktop, "Desktop's").await;
+    fleet.desktop.publish_multi_device().await.unwrap();
+    let taken = laptop.reconcile_tip().await.unwrap();
+    assert_eq!(taken.advanced, vec![gid.clone()], "{taken:?}");
+    assert_eq!(
+        fingerprint(&laptop, &gid),
+        fingerprint(&fleet.desktop, &gid)
+    );
+    assert_eq!(said(&laptop, &gid, FORK_ADOPTED_NOTICE), 0);
+    assert_eq!(said(&laptop, &gid, FORK_KEPT_NOTICE), 0);
+    all_still_talk(&fleet, &[&fleet.desktop, &laptop], "after").await;
 }

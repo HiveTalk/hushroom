@@ -845,6 +845,20 @@ impl CordnGroup {
         self.inner.my_leaf_index
     }
 
+    /// The epoch fingerprint of this state (Cordn multi-device 10): its
+    /// epoch, tree hash and confirmed transcript hash, as the group context
+    /// holds them. Two states with the same one are the same state; two at
+    /// one epoch with different ones came from two commits on one epoch.
+    pub fn epoch_fingerprint(&self) -> String {
+        let context = &self.inner.group_context;
+        format!(
+            "{}:{}:{}",
+            context.epoch,
+            hex::encode(&context.tree_hash),
+            hex::encode(&context.confirmed_transcript_hash)
+        )
+    }
+
     /// Whose leaf this state holds: the identity at its own leaf.
     pub fn own_identity_hex(&self) -> Option<String> {
         self.inner.member_identity_hex(self.inner.my_leaf_index)

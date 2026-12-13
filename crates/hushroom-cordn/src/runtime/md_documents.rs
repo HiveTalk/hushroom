@@ -5,13 +5,14 @@
 //! it has at a lower epoch moves forward; a tombstone at or above the local
 //! epoch stops the group being followed here; nothing is ever moved back.
 
+use super::forks::{ChainWalk, Meet};
 use super::*;
 use crate::md::{
     Document, GroupDocument, MetaDocument, TipContents, TipGroupEntry, Tombstone, document_address,
     matches_address,
 };
 use crate::nostr::event::NostrEvent;
-use crate::store::{StoredCommitPoint, StoredMdState};
+use crate::store::{StoredAppliedDocument, StoredCommitPoint, StoredMdState};
 use std::collections::BTreeMap;
 
 /// How long one relay or server is waited for.
@@ -44,11 +45,14 @@ enum Applied {
     /// Not taken now: this device has a change of its own to the group
     /// whose fate is not known yet. It is tried again.
     Deferred,
+    /// Of the other side of a fork, which the group does not follow: this
+    /// device keeps its own state and publishes it over the document (10).
+    Kept,
 }
 
 /// How many documents back a group's `prev` chain is followed (8.5). A
 /// device further behind reads the rest as well as its own state can.
-const CHAIN_DEPTH: usize = 64;
+pub(super) const CHAIN_DEPTH: usize = 64;
 
 /// The lock held while the tip is read and taken in, or written.
 const MD_LOCK: &str = "\u{0}multi-device";
@@ -64,7 +68,7 @@ struct TipRead {
 
 /// How documents are opened: with the tip's DEK, or, for a tip from
 /// before the DEK, with the account's own key.
-enum Opener {
+pub(super) enum Opener {
     Dek(DekSeal),
     Owner,
 }
@@ -223,7 +227,7 @@ impl AccountRuntime {
             }
             let applied = match self.fetch_document(&servers, &entry.address, &opener).await {
                 Ok(Document::Group(doc)) if doc.gid == entry.gid => {
-                    self.apply_group_document(&doc, &mut state, &servers, &opener)
+                    self.apply_group_document(&doc, &entry.address, &mut state, &servers, &opener)
                         .await
                 }
                 Ok(_) => Err(RuntimeError::Invalid(format!(
@@ -234,6 +238,9 @@ impl AccountRuntime {
             };
             match applied {
                 Ok((Applied::Deferred, _)) => out.unresolved.push(entry.gid.clone()),
+                // Not recorded as taken in, so this device's own document
+                // goes out over it.
+                Ok((Applied::Kept, _)) => self.wake_md_publisher(),
                 Ok((applied, epoch)) => {
                     match applied {
                         Applied::Seeded => out.seeded.push(entry.gid.clone()),
@@ -299,7 +306,7 @@ impl AccountRuntime {
 
     /// Fetches the document at `address` from the first server that has
     /// it, checks the bytes are what the address names, and opens it.
-    async fn fetch_document(
+    pub(super) async fn fetch_document(
         &self,
         servers: &[String],
         address: &str,
@@ -349,10 +356,13 @@ impl AccountRuntime {
     /// group this device has at a lower epoch is moved forward through the
     /// documents its `prev` chain reaches (8.5): the stream is read up to
     /// each one's cursor with the state before it, so what was sent in the
-    /// epochs between is read rather than lost.
+    /// epochs between is read rather than lost. A document whose state is
+    /// not on this device's branch, at its epoch or after a fork further
+    /// back, is a fork, settled by the shared steps (10, `forks.rs`).
     async fn apply_group_document(
         &self,
         doc: &GroupDocument,
+        address: &str,
         state: &mut StoredMdState,
         servers: &[String],
         opener: &Opener,
@@ -360,12 +370,20 @@ impl AccountRuntime {
         let incoming = self.document_group(doc)?;
         let epoch = incoming.epoch();
         let local = self.store_group(&doc.gid)?;
-        let moving_on = local.as_ref().is_some_and(|r| {
-            r.status == "active" && epoch > r.epoch && !state.removed.contains_key(&doc.gid)
+        let tracked = local.as_ref().is_some_and(|r| {
+            r.status == "active" && epoch >= r.epoch && !state.removed.contains_key(&doc.gid)
         });
-        let steps = match &local {
-            Some(r) if moving_on => self.chain_steps(doc, r.epoch, servers, opener).await,
-            _ => Vec::new(),
+        // The chain is read before the group's lock is taken.
+        let walk = match &local {
+            Some(r) if tracked => match CordnGroup::restore_snapshot(&r.state_bytes) {
+                // The same state, published again, has nothing to walk to.
+                Ok(group) if group.epoch_fingerprint() == incoming.epoch_fingerprint() => {
+                    ChainWalk::empty()
+                }
+                Ok(group) => self.walk_chain(doc, &group, servers, opener).await,
+                Err(_) => ChainWalk::empty(),
+            },
+            _ => ChainWalk::empty(),
         };
         let lock = self.group_lock(&doc.gid).await;
         let _guard = lock.lock().await;
@@ -381,49 +399,148 @@ impl AccountRuntime {
 
         let Some(mut record) = self.store_group(&doc.gid)? else {
             self.seed_group(doc, &incoming)?;
+            self.note_applied(&doc.gid, address, doc.cursor, &incoming, true)?;
             return Ok((Applied::Seeded, epoch));
         };
         let followed = record.status == "active";
         // A group left here is a tombstone at its epoch; a group this
         // account was removed from has no leaf to move forward.
         if record.status == "removed"
-            || epoch <= record.epoch
-            || (!followed && record.status != "left")
+            || epoch < record.epoch
+            || (!followed && (record.status != "left" || epoch == record.epoch))
         {
+            return Ok((Applied::Ignored, epoch));
+        }
+        let local_group = CordnGroup::restore_snapshot(&record.state_bytes)
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        // The same state, published again: nothing to take.
+        if epoch == record.epoch && incoming.epoch_fingerprint() == local_group.epoch_fingerprint()
+        {
+            self.note_applied(&doc.gid, address, doc.cursor, &incoming, false)?;
             return Ok((Applied::Ignored, epoch));
         }
         if !self.store.locked().pending_commits(&doc.gid)?.is_empty() {
             return Ok((Applied::Deferred, epoch));
         }
+        let fork_at = match walk.meet {
+            Meet::ForkedAt(parted) => Some(parted + 1),
+            _ if epoch == record.epoch => Some(epoch),
+            _ => None,
+        };
+        let from = match fork_at {
+            Some(fork_epoch) if followed => {
+                let (adopt, by) = self
+                    .resolve_fork(
+                        &record,
+                        &local_group,
+                        &incoming,
+                        fork_epoch,
+                        doc,
+                        address,
+                        &walk,
+                        servers,
+                        opener,
+                    )
+                    .await;
+                let winner = if adopt {
+                    self.their_fingerprint_at(&incoming, fork_epoch, &walk)
+                } else {
+                    self.store
+                        .locked()
+                        .load_md_fork(&doc.gid)?
+                        .fingerprints
+                        .get(&fork_epoch)
+                        .cloned()
+                        .or_else(|| {
+                            (local_group.epoch() == fork_epoch)
+                                .then(|| local_group.epoch_fingerprint())
+                        })
+                };
+                self.record_fork(
+                    &doc.gid,
+                    record.fetch_cursor,
+                    fork_epoch,
+                    winner.unwrap_or_default(),
+                    by,
+                    adopt,
+                )?;
+                if !adopt {
+                    return Ok((Applied::Kept, epoch));
+                }
+                Some(fork_epoch)
+            }
+            _ => None,
+        };
         if followed {
             // Each epoch's part of the stream is read with that epoch's
             // state, the oldest the chain has, then its document's state is
-            // taken; last, the live document's. A read that fails leaves the
-            // group as it was, to be tried again.
-            for step in steps.iter().chain(std::iter::once(doc)) {
-                if let Err(e) = self.read_group_until_locked(&doc.gid, step.cursor).await {
+            // taken; last, the live document's. After a fork, this device's
+            // state is of the other branch and reads nothing first. A read
+            // that fails leaves the group as it was, to be tried again.
+            let steps = walk.steps(from.unwrap_or(record.epoch + 1), doc.cursor);
+            let mut read_first = from.is_none();
+            for (step, step_address) in steps
+                .iter()
+                .map(|(d, a)| (d, a.as_str()))
+                .chain(std::iter::once((doc, address)))
+            {
+                if read_first
+                    && let Err(e) = self.read_group_until_locked(&doc.gid, step.cursor).await
+                {
                     tracing::warn!(gid = %doc.gid, %e, "the stream before a document could not be read");
                     return Ok((Applied::Deferred, epoch));
                 }
+                read_first = true;
                 record = self
                     .store_group(&doc.gid)?
                     .ok_or_else(|| RuntimeError::Invalid(format!("Group {} not found", doc.gid)))?;
                 if std::ptr::eq(step, doc) {
                     break;
                 }
-                self.adopt_document_state(&mut record, step)?;
+                self.adopt_document_state(&mut record, step, step_address)?;
             }
         }
-        self.adopt_document_state(&mut record, doc)?;
+        self.adopt_document_state(&mut record, doc, address)?;
         let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
             gid: doc.gid.clone(),
         });
         Ok((Applied::Advanced, epoch))
     }
 
+    /// Notes that this device's state of `gid` is `group`, from or as the
+    /// document at `address` (10): the fingerprint, for walks back through
+    /// later documents, and the document, for the rank at a fork. An
+    /// earlier document of the same state does not replace a later one.
+    fn note_applied(
+        &self,
+        gid: &str,
+        address: &str,
+        cursor: i64,
+        group: &CordnGroup,
+        replace: bool,
+    ) -> Result<(), RuntimeError> {
+        let store = self.store.locked();
+        let mut fork = store.load_md_fork(gid)?;
+        let fingerprint = group.epoch_fingerprint();
+        fork.note(group.epoch(), fingerprint.clone());
+        let later = fork
+            .applied
+            .as_ref()
+            .is_none_or(|a| replace || a.fingerprint != fingerprint || cursor > a.cursor);
+        if later {
+            fork.applied = Some(StoredAppliedDocument {
+                address: address.to_string(),
+                cursor,
+                fingerprint,
+            });
+        }
+        store.save_md_fork(gid, &fork)?;
+        Ok(())
+    }
+
     /// The group a document's state makes, checked to be the document's
     /// group and to hold this account's place in it.
-    fn document_group(&self, doc: &GroupDocument) -> Result<CordnGroup, RuntimeError> {
+    pub(super) fn document_group(&self, doc: &GroupDocument) -> Result<CordnGroup, RuntimeError> {
         let bytes = zeroize::Zeroizing::new(
             doc.client_state_bytes()
                 .map_err(|e| RuntimeError::Invalid(e.to_string()))?,
@@ -447,54 +564,6 @@ impl AccountRuntime {
         Ok(group)
     }
 
-    /// The documents between this device's epoch and `doc`'s, read back
-    /// through `prev` (8.5): for each epoch above `local_epoch` the one with
-    /// the lowest cursor (published right after that epoch's commit, before
-    /// its keys were used), oldest first. The walk stops at this device's
-    /// epoch, at a document of another group, or after [`CHAIN_DEPTH`]; one
-    /// that cannot be fetched ends it there, and the epochs before it are
-    /// read as well as this device's state can, as with no chain at all.
-    async fn chain_steps(
-        &self,
-        doc: &GroupDocument,
-        local_epoch: u64,
-        servers: &[String],
-        opener: &Opener,
-    ) -> Vec<GroupDocument> {
-        let mut by_epoch: BTreeMap<u64, GroupDocument> = BTreeMap::new();
-        let mut next = doc.prev.clone();
-        for _ in 0..CHAIN_DEPTH {
-            let Some(address) = next.take() else { break };
-            let older = match self.fetch_document(servers, &address, opener).await {
-                Ok(Document::Group(older)) if older.gid == doc.gid => older,
-                Ok(_) => break,
-                Err(e) => {
-                    tracing::warn!(gid = %doc.gid, %e, "a document further back could not be read");
-                    break;
-                }
-            };
-            let Ok(group) = self.document_group(&older) else {
-                break;
-            };
-            if group.epoch() <= local_epoch {
-                // Stage 4 checks here that this document is the state this
-                // device has (the epoch fingerprint, 10), and not a fork.
-                break;
-            }
-            next = older.prev.clone();
-            if older.cursor < doc.cursor
-                && by_epoch
-                    .get(&group.epoch())
-                    .is_none_or(|have| older.cursor < have.cursor)
-            {
-                by_epoch.insert(group.epoch(), older);
-            }
-        }
-        let mut steps: Vec<GroupDocument> = by_epoch.into_values().collect();
-        steps.sort_by_key(|d| d.cursor);
-        steps
-    }
-
     /// Takes the state `doc` carries in place of the group's, keeping the
     /// exporter secrets of the epochs it leaves so a late message sealed
     /// under them still opens, and reads on from the document's cursor.
@@ -502,6 +571,7 @@ impl AccountRuntime {
         &self,
         record: &mut GroupRecord,
         doc: &GroupDocument,
+        address: &str,
     ) -> Result<(), RuntimeError> {
         let bytes = zeroize::Zeroizing::new(
             doc.client_state_bytes()
@@ -531,6 +601,7 @@ impl AccountRuntime {
         record.status = "active".into();
         record.behind_cursor = None;
         record.branch = None;
+        self.note_applied(&doc.gid, address, doc.cursor, &advanced, true)?;
         let store = self.store.locked();
         // Whatever reading held for, it is read again with this state.
         store.save_md_hold(&doc.gid, None)?;
@@ -741,14 +812,18 @@ impl AccountRuntime {
             let mut servers = self.document_servers(&cfg, &contents);
             let mut next = contents.clone();
             let mut out = TipPublish::default();
-            let mut staged: Vec<(String, String, u64, i64)> = Vec::new();
+            let mut staged: Vec<(String, String, u64, i64, Option<CordnGroup>)> = Vec::new();
             for gid in &plan.groups {
-                let prev = next
-                    .groups
-                    .iter()
-                    .find(|e| &e.gid == gid)
-                    .map(|e| e.address.clone())
-                    .or_else(|| state.groups.get(gid).cloned());
+                // Chained to the last document this device took in or sent:
+                // the tip's entry, unless this device kept its own branch
+                // over it at a fork (10), when the tip's is the other
+                // branch's and must not be on this one's chain.
+                let prev = state.groups.get(gid).cloned().or_else(|| {
+                    next.groups
+                        .iter()
+                        .find(|e| &e.gid == gid)
+                        .map(|e| e.address.clone())
+                });
                 let Some(docs) = self.group_documents(gid, &state, prev)? else {
                     continue;
                 };
@@ -762,7 +837,8 @@ impl AccountRuntime {
                         .upload_document(&Document::Group(doc.clone()), &sealer, &eph, &mut servers)
                         .await?;
                     last = Some(address.clone());
-                    staged.push((gid.clone(), address, epoch, doc.cursor));
+                    let group = self.document_group(&doc).ok();
+                    staged.push((gid.clone(), address, epoch, doc.cursor, group));
                 }
                 if let Some(address) = last {
                     next.groups.retain(|e| &e.gid != gid);
@@ -842,7 +918,11 @@ impl AccountRuntime {
             // Recorded as taken in, so this device does not fetch back what
             // it sent; the commit points sent are done with.
             let mut outbox = self.store.locked().load_md_outbox()?;
-            for (gid, address, epoch, _) in &staged {
+            for (gid, address, epoch, cursor, group) in &staged {
+                // What went out is this device's state's document now (10).
+                if let Some(group) = group {
+                    self.note_applied(gid, address, *cursor, group, true)?;
+                }
                 state.groups.insert(gid.clone(), address.clone());
                 state.epochs.insert(gid.clone(), *epoch);
                 if let Some(points) = outbox.commit_points.get_mut(gid) {

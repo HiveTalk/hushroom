@@ -16,6 +16,7 @@ import { connectServer } from "@cordn/server";
 import { nip44, verifyEvent } from "nostr-tools";
 
 import {
+  epochFingerprint,
   publishGroupDocument,
   publishMetaDocument,
   pullDocument,
@@ -354,11 +355,20 @@ const commands = {
     const groups = [];
     for (const entry of pointer.groups) {
       const doc = await pull(entry.address);
-      const outcome = await client.applyDocumentEntry(doc, entry.address);
+      // With the chain, so the reference runs its whole fork procedure.
+      const outcome = await client.applyDocumentEntry(doc, entry.address, {
+        mediaStore,
+        addressToUrl: (a) => `${server}/${a}`,
+      });
       const held = client
         .listGroups()
         .find((g) => client.deriveGroupId(g.state) === entry.gid);
-      groups.push({ gid: entry.gid, outcome, alias: held?.alias ?? null });
+      groups.push({
+        gid: entry.gid,
+        outcome,
+        alias: held?.alias ?? null,
+        fingerprint: held ? epochFingerprint(held.state) : null,
+      });
     }
     const meta = pointer.metaAddress ? await pull(pointer.metaAddress) : null;
     return { groups, meta };

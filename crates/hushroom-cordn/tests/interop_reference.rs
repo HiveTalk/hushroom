@@ -36,8 +36,8 @@ use hushroom_cordn::contextvm::client::{ContextVmTransport, RelayTransport, Tran
 use hushroom_cordn::nostr::event::NostrEvent;
 use hushroom_cordn::nostr::relay::RelayPool;
 use hushroom_cordn::runtime::{
-    AccountRuntime, CHANGE_NOTICE_EVENT_PREFIX, TransportOverride, UNREADABLE_EVENT_PREFIX,
-    UNREADABLE_NOTICE,
+    AccountRuntime, CHANGE_NOTICE_EVENT_PREFIX, FORK_KEPT_NOTICE, TransportOverride,
+    UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE,
 };
 use hushroom_cordn::store::CordnStore;
 use serde_json::{Value, json};
@@ -1847,4 +1847,218 @@ async fn each_side_reads_through_the_others_commit_points() {
     // In step afterwards, both ways.
     world.say("bob", "last").await;
     last_is(&alice.heard(&gid).await, "last");
+}
+
+/// A Hushroom device and a reference phone of one account, in a group with
+/// a reference Bob, sharing a tip; Hushroom reaches the coordinator through
+/// `gate`. Gives Hushroom, the group, the pairing code and the phone's alias.
+async fn alice_on_two_devices(
+    world: &World,
+    gate: Arc<dyn ContextVmTransport>,
+) -> (Hushroom, String, String, String) {
+    let keys = hushroom_cordn::nostr::NostrKeys::generate();
+    let dir = tempfile::tempdir().unwrap();
+    CordnStore::open(dir.path())
+        .unwrap()
+        .set_blossom_servers(std::slice::from_ref(&world.media))
+        .unwrap();
+    let runtime = AccountRuntime::login_secret(
+        dir.path(),
+        &keys.secret_hex(),
+        TransportOverride::Fixed(gate),
+    )
+    .unwrap();
+    runtime
+        .add_coordinator(
+            &world.coordinator,
+            Some("Reference"),
+            vec![world.relay.clone()],
+            true,
+        )
+        .unwrap();
+    runtime
+        .reconcile_key_packages(&world.coordinator)
+        .await
+        .unwrap();
+    let alice = Hushroom { runtime, _dir: dir };
+    let bob = world.reference_client("bob").await;
+    let gid = alice
+        .runtime
+        .create_group(Some(&world.coordinator), "Shared", "", vec![], None)
+        .await
+        .unwrap()
+        .gid;
+    alice.runtime.invite_members(&gid, &[bob]).await.unwrap();
+    world.join("bob").await;
+    for name in ["alice-tip", "alice-phone"] {
+        world
+            .reference
+            .ask(
+                "session",
+                json!({ "name": name, "privateKey": keys.secret_hex() }),
+            )
+            .await;
+    }
+    let made = world
+        .reference
+        .ask(
+            "mdPublish",
+            json!({ "name": "alice-tip", "aliases": [], "tipRelay": world.relay }),
+        )
+        .await;
+    let connection = made["connection"].as_str().unwrap().to_string();
+    alice.runtime.pair_multi_device(&connection).await.unwrap();
+    let taken = world
+        .reference
+        .ask(
+            "mdTake",
+            json!({ "name": "alice-phone", "connection": connection, "tipRelay": world.relay }),
+        )
+        .await;
+    let alias = taken["groups"][0]["alias"].as_str().unwrap().to_string();
+    (alice, gid, connection, alias)
+}
+
+impl Hushroom {
+    /// The epoch fingerprint of Hushroom's state of the group (Cordn
+    /// multi-device 10), as the reference client writes it.
+    fn fingerprint(&self, gid: &str) -> String {
+        let record = self.runtime.store_group(gid).unwrap().unwrap();
+        hushroom_cordn::mls::codecs::CordnGroup::restore_snapshot(&record.state_bytes)
+            .unwrap()
+            .epoch_fingerprint()
+    }
+}
+
+/// Hushroom and a reference phone of the same account rename the group
+/// from one epoch; the coordinator takes Hushroom's first, or the phone's.
+/// Both devices, and Bob, end on the state of the one it took first.
+async fn two_devices_race(hushroom_first: bool) {
+    let Some(world) = World::start().await else {
+        return;
+    };
+    let gate = Gate::new(world.way_out());
+    let (alice, gid, connection, alias) = alice_on_two_devices(&world, gate.clone()).await;
+    let before: u64 = alice.epoch(&gid).parse().unwrap();
+    let phone_renames = || {
+        world.reference.ask(
+            "updateMetadata",
+            json!({ "name": "alice-phone", "alias": alias, "metadata": { "name": "The phone's name" } }),
+        )
+    };
+    let phone_publishes = || {
+        world.reference.ask(
+            "mdPublish",
+            json!({ "name": "alice-phone", "aliases": [alias], "tipRelay": world.relay, "connection": connection }),
+        )
+    };
+    let phone_takes = || {
+        world.reference.ask(
+            "mdTake",
+            json!({ "name": "alice-phone", "connection": connection, "tipRelay": world.relay }),
+        )
+    };
+
+    let winner_name = if hushroom_first {
+        // Hushroom's rename lands; the phone, which has not read the
+        // stream, renames from the same epoch and lands second. The
+        // reference knows it lost, and publishes its state all the same.
+        alice
+            .runtime
+            .update_group_metadata(&gid, Some("Hushroom's name"), None)
+            .await
+            .unwrap();
+        phone_renames().await;
+        phone_publishes().await;
+        // Hushroom keeps its own, says so, and puts it back in the tip.
+        alice.runtime.reconcile_tip().await.unwrap();
+        assert_eq!(alice.group_name(&gid), "Hushroom's name");
+        let kept = alice
+            .runtime
+            .store_messages(&gid)
+            .unwrap()
+            .iter()
+            .filter(|m| m.content == FORK_KEPT_NOTICE)
+            .count();
+        assert_eq!(kept, 1);
+        let sent = alice.runtime.publish_multi_device().await.unwrap();
+        assert_eq!(sent.groups.len(), 1, "{sent:?}");
+        let taken = phone_takes().await;
+        assert_eq!(
+            taken["groups"][0]["outcome"],
+            json!("fork-resolved"),
+            "{taken}"
+        );
+        assert_eq!(
+            taken["groups"][0]["fingerprint"],
+            json!(alice.fingerprint(&gid)),
+            "{taken}"
+        );
+        "Hushroom's name"
+    } else {
+        // Hushroom has read the stream and made its commit, which waits at
+        // the gate; the phone's is taken first.
+        gate.hold_after(1);
+        let renaming = tokio::spawn({
+            let runtime = alice.runtime.clone();
+            let gid = gid.clone();
+            async move {
+                runtime
+                    .update_group_metadata(&gid, Some("Hushroom's name"), None)
+                    .await
+            }
+        });
+        gate.held().await;
+        let theirs = phone_renames().await;
+        assert_eq!(theirs["epoch"], json!((before + 1).to_string()));
+        gate.let_go();
+        // Hushroom's lands second: it is told so, goes back, and waits.
+        let lost = renaming.await.unwrap().unwrap_err();
+        assert!(
+            lost.to_string().contains("another of your devices"),
+            "{lost}"
+        );
+        assert_eq!(alice.epoch(&gid), before.to_string());
+        // The phone publishes; Hushroom moves to its state.
+        let published = phone_publishes().await;
+        let taken = alice.runtime.reconcile_tip().await.unwrap();
+        assert_eq!(taken.advanced, vec![gid.clone()], "{taken:?} {published}");
+        let phone = phone_takes().await;
+        assert_eq!(
+            phone["groups"][0]["fingerprint"],
+            json!(alice.fingerprint(&gid)),
+            "{phone}"
+        );
+        "The phone's name"
+    };
+
+    assert_eq!(alice.epoch(&gid), (before + 1).to_string());
+    assert_eq!(alice.group_name(&gid), winner_name);
+    assert!(!alice.is_stale(&gid));
+    let synced = world.sync("bob").await;
+    assert_eq!(synced["group"]["epoch"], json!((before + 1).to_string()));
+    assert_eq!(synced["group"]["metadata"]["name"], json!(winner_name));
+    // All three still read each other.
+    alice.say(&gid, "from hushroom, after the race").await;
+    last_is(&world.heard("bob").await, "from hushroom, after the race");
+    world
+        .reference
+        .ask(
+            "send",
+            json!({ "name": "alice-phone", "alias": alias, "text": "from the phone, after the race" }),
+        )
+        .await;
+    last_is(&world.heard("bob").await, "from the phone, after the race");
+    world.say("bob", "from bob, after the race").await;
+    last_is(&alice.heard(&gid).await, "from bob, after the race");
+}
+
+#[tokio::test]
+async fn two_devices_of_one_account_race_and_hushrooms_commit_is_first() {
+    two_devices_race(true).await;
+}
+
+#[tokio::test]
+async fn two_devices_of_one_account_race_and_the_reference_phones_commit_is_first() {
+    two_devices_race(false).await;
 }
