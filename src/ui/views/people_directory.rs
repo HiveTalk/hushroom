@@ -1,20 +1,21 @@
-//! "Message someone": the people with a key package on the account's
-//! coordinators, in the New DM dialog. Picking one starts a DM on the
-//! coordinator their key package is on. A group's invite popover lists
-//! the ones on its coordinator who are not in it yet.
+//! "Message someone": one list of the people a conversation can start
+//! with, in the New DM dialog and in a group's invite popover, as cordn.net
+//! has it. It holds the people with a key package on the account's
+//! coordinators and the people the account knows. Someone known is asked
+//! about only once the person picks them out, by the Known contacts filter
+//! or by searching, since asking names them to the coordinators.
 
 use std::collections::HashSet;
 
-use gpui::{App, Entity, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{App, Entity, FontWeight, Hsla, SharedString, div, prelude::*, px};
 use hushroom_core::{
     application::Action,
-    chat::CordnCommand,
-    people_directory::{self, Directory, DirectoryPerson},
+    chat::{Contact, CordnCommand},
+    people_directory::{self, Directory, DirectoryPerson, DirectoryUpdate, RowState, ViewOptions},
 };
 use kit::icons::{Icon, Lucide};
 use kit::primitives::Side;
 use kit::scroll::SmoothScrollViewport;
-use kit::text::Input;
 use kit::ui::{Button, ButtonSize, ButtonVariant, toast_info};
 
 use crate::ui::{
@@ -24,24 +25,41 @@ use crate::ui::{
 };
 
 /// The most people shown at once. Each row asks for its picture as it is
-/// drawn, so a long list is narrowed with the filter instead.
-const SHOWN_AT_MOST: usize = 100;
+/// drawn, so a long list is narrowed with the search instead.
+const SHOWN_AT_MOST: usize = 150;
 
-/// Past this many people, a filter box shows.
-const FILTER_FROM: usize = 8;
+const ROW_HEIGHT: f32 = 44.0;
 
-const ROW_HEIGHT: f32 = 40.0;
+/// Where the list shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum DirectoryPlace {
+    #[default]
+    NewDm,
+    /// A group's invite popover, by the group's room id.
+    Invite(String),
+}
+
+/// What the list shows, read from the store.
+struct Shown {
+    query: String,
+    /// The coordinator the list is for, when it is for one.
+    coordinator: Option<String>,
+    leave_out: HashSet<String>,
+}
 
 impl HushroomStore {
-    /// Asks the coordinators again who can be messaged, setting aside what
-    /// an earlier look found.
-    pub fn look_up_people_directory(&mut self, cx: &mut gpui::Context<Self>) {
+    /// Asks the coordinators again who can be messaged, for `place`,
+    /// setting aside what an earlier look found.
+    pub fn look_up_people_directory(
+        &mut self,
+        place: DirectoryPlace,
+        cx: &mut gpui::Context<Self>,
+    ) {
         self.people_directory_count += 1;
         let request = self.people_directory_count;
         self.people_directory_asked = Some(request);
         self.people_directory = None;
-        self.people_directory_filter
-            .update(cx, |i, cx| i.set_content("", cx));
+        self.people_directory_place = place;
         if self.app.state.preview || self.app.state.account.is_none() {
             // Nobody to ask: say so instead of waiting for an answer.
             self.people_directory = Some(Directory {
@@ -53,10 +71,20 @@ impl HushroomStore {
         self.cordn_cmd(CordnCommand::KeyPackageDirectory { request }, cx);
     }
 
-    /// Keeps an answer to the latest look, and drops any other.
-    pub fn people_directory_came(&mut self, found: Directory) {
-        if self.people_directory_asked == Some(found.request) {
-            self.people_directory = Some(found);
+    /// Takes in an answer to the latest look, and drops any other.
+    pub fn people_directory_came(&mut self, update: DirectoryUpdate, cx: &mut gpui::Context<Self>) {
+        if self.people_directory_asked != Some(update.request()) {
+            return;
+        }
+        let listed = matches!(update, DirectoryUpdate::Listed(_));
+        match (&mut self.people_directory, update) {
+            (slot, DirectoryUpdate::Listed(dir)) => *slot = Some(dir),
+            (Some(dir), update) => dir.apply(update),
+            (None, _) => {}
+        }
+        if listed {
+            // What was picked out before the listing came is asked now.
+            self.check_people_directory(cx);
         }
     }
 
@@ -64,164 +92,330 @@ impl HushroomStore {
     pub fn forget_people_directory(&mut self) {
         self.people_directory_asked = None;
         self.people_directory = None;
+        self.people_directory_known_only = false;
+        self.people_directory_coordinator = None;
+    }
+
+    /// Asks the coordinators about the people the list now shows who have
+    /// not been asked about: someone typed in by key, the known people a
+    /// search finds, or everyone known under the Known contacts filter.
+    pub fn check_people_directory(&mut self, cx: &mut gpui::Context<Self>) {
+        let shown = self.people_directory_shown(cx);
+        let own = self
+            .app
+            .state
+            .cordn
+            .as_ref()
+            .map(|c| c.pubkey_hex.to_ascii_lowercase());
+        let typed = hushroom_core::cordn_chat::parse_user_target(&shown.query)
+            .map(|(pk, _)| pk.to_ascii_lowercase())
+            .filter(|pk| Some(pk) != own.as_ref())
+            .map(|pk| self.contact_for(&pk));
+        let known_only = self.people_directory_known_only;
+        let Some(dir) = self.people_directory.as_mut() else {
+            return;
+        };
+        if let Some((contact, named)) = typed {
+            dir.add_unchecked(contact, named, false);
+        }
+        let wanted = people_directory::to_check(
+            &dir.people,
+            ViewOptions {
+                query: &shown.query,
+                coordinator: shown.coordinator.as_deref(),
+                known_only,
+            },
+            &shown.leave_out,
+        );
+        let people = dir.begin_check(wanted);
+        if people.is_empty() {
+            return;
+        }
+        let request = dir.request;
+        self.cordn_cmd(CordnCommand::CheckReachable { request, people }, cx);
+    }
+
+    /// Someone typed in by key, by the profile the snapshot has for them
+    /// or by a short npub; and whether a profile gave the name.
+    fn contact_for(&self, pk: &str) -> (Contact, bool) {
+        let cached = self
+            .app
+            .state
+            .cordn
+            .as_ref()
+            .and_then(|c| c.contacts.iter().find(|c| c.id.eq_ignore_ascii_case(pk)));
+        match cached {
+            Some(c) => (
+                Contact {
+                    id: pk.to_owned(),
+                    ..c.clone()
+                },
+                true,
+            ),
+            None => {
+                let npub = hushroom_core::cordn::encode_npub(pk).unwrap_or_else(|| pk.to_owned());
+                (
+                    Contact {
+                        id: pk.to_owned(),
+                        name: short_id(&npub),
+                        avatar: None,
+                        detail: npub,
+                        discord: false,
+                    },
+                    false,
+                )
+            }
+        }
+    }
+
+    /// The search, coordinator and people left out where the list shows.
+    fn people_directory_shown(&self, cx: &App) -> Shown {
+        match &self.people_directory_place {
+            DirectoryPlace::NewDm => Shown {
+                query: self.new_dm_pubkey_input.read(cx).content.trim().to_owned(),
+                coordinator: self.people_directory_coordinator.clone(),
+                leave_out: HashSet::new(),
+            },
+            DirectoryPlace::Invite(room) => {
+                let state = &self.app.state;
+                let coordinator = state
+                    .cordn
+                    .as_ref()
+                    .and_then(|c| c.room_details.get(room))
+                    .map(|d| d.coordinator.to_ascii_lowercase());
+                // The members are known for the room that is open.
+                let leave_out = state
+                    .selected_room()
+                    .filter(|r| r.id == *room)
+                    .map(|r| {
+                        r.person
+                            .clone()
+                            .into_iter()
+                            .chain(
+                                state
+                                    .members
+                                    .iter()
+                                    .flatten()
+                                    .flat_map(|m| m.iter().map(|m| m.id.clone())),
+                            )
+                            .map(|id| id.to_ascii_lowercase())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Shown {
+                    query: self.invite_member_input.read(cx).content.trim().to_owned(),
+                    // A group's members come only from its coordinator; a
+                    // group whose coordinator isn't known yet has no one.
+                    coordinator: Some(coordinator.unwrap_or_default()),
+                    leave_out,
+                }
+            }
+        }
+    }
+
+    /// The person and coordinator to start a DM with from what is typed in
+    /// the New DM box: the one person the list shows who can be messaged,
+    /// or someone typed in by key whom the directory lists.
+    pub fn people_directory_pick(&self, cx: &App) -> Option<(String, String)> {
+        let dir = self.people_directory.as_ref()?;
+        let shown = self.people_directory_shown(cx);
+        let options = ViewOptions {
+            query: &shown.query,
+            coordinator: shown.coordinator.as_deref(),
+            known_only: self.people_directory_known_only,
+        };
+        let ready: Vec<(String, String)> =
+            people_directory::view(&dir.people, options, &shown.leave_out)
+                .into_iter()
+                .filter_map(|p| match p.state(options.coordinator) {
+                    RowState::Ready(on) => Some((p.contact.id.clone(), on)),
+                    _ => None,
+                })
+                .collect();
+        (ready.len() == 1).then(|| ready[0].clone())
     }
 }
 
-/// The "Message someone" section of the New DM dialog.
+/// The list, for where the directory was last looked up. `can_act` is
+/// false where its buttons can't be used, as for someone not an admin of
+/// the group they would invite to.
 pub fn render_people_directory(
     s: &HushroomStore,
     store: &Entity<HushroomStore>,
+    can_act: bool,
     p: &HushroomPalette,
     cx: &App,
 ) -> gpui::AnyElement {
-    let heading = div().flex().items_center().justify_between().gap_2().child(
+    let place = s.people_directory_place.clone();
+    let invite = matches!(place, DirectoryPlace::Invite(_));
+    let mut section = div().w_full().min_w_0().flex().flex_col().gap_2();
+    let heading = |count: Option<String>| {
+        let st_refresh = store.clone();
+        let place = place.clone();
         div()
-            .text_size(px(11.0))
-            .font_weight(FontWeight::BOLD)
-            .text_color(p.muted)
-            .child("MESSAGE SOMEONE"),
-    );
-    let mut section = div().w_full().min_w_0().flex().flex_col().gap_1p5();
-
-    let Some(found) = s.people_directory.as_ref() else {
-        let st_retry = store.clone();
-        let asked = s.people_directory_asked.is_some();
-        return section
-            .child(heading)
-            .child(if asked {
-                note("Looking on your coordinators…", p).into_any_element()
-            } else {
-                Button::new("dir-look", "Find people on your coordinators")
-                    .size(ButtonSize::Xs)
-                    .variant(ButtonVariant::Secondary)
-                    .icon(Lucide::Users)
-                    .on_click(move |_, _, cx| {
-                        st_retry.update(cx, |st, cx| st.look_up_people_directory(cx));
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(p.muted)
+                    .child(if invite {
+                        "ON THIS GROUP'S COORDINATOR"
+                    } else {
+                        "MESSAGE SOMEONE"
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .when_some(count, |d, count| {
+                        d.child(div().text_size(px(11.0)).text_color(p.muted).child(count))
                     })
-                    .into_any_element()
-            })
+                    .child(icon_btn(
+                        "dir-refresh",
+                        Lucide::RefreshCw,
+                        "Look again",
+                        false,
+                        Side::Top,
+                        p,
+                        move |_, cx| {
+                            let place = place.clone();
+                            st_refresh.update(cx, |st, cx| st.look_up_people_directory(place, cx));
+                        },
+                    )),
+            )
+    };
+
+    let Some(dir) = s.people_directory.as_ref() else {
+        return section
+            .child(heading(None))
+            .child(note("Looking on your coordinators…", p))
             .into_any_element();
     };
 
-    let query = s.people_directory_filter.read(cx).content.trim().to_owned();
-    let matching: Vec<_> = people_directory::filter(&found.people, &query).collect();
-    let total = found.people.len();
-    let matching_count = matching.len();
-    let shown = matching_count.min(SHOWN_AT_MOST);
-    let many_coordinators = s
-        .app
-        .state
-        .cordn
-        .as_ref()
-        .is_some_and(|c| c.coordinators.len() > 1);
-
-    let count = if query.is_empty() {
-        format!(
-            "{total} {}{}",
-            if total == 1 { "person" } else { "people" },
-            if found.naming {
-                " · finding names…"
-            } else {
-                ""
-            }
-        )
-    } else {
-        format!("{matching_count} of {total}")
+    let on = s.people_directory_shown(cx);
+    let options = ViewOptions {
+        query: &on.query,
+        coordinator: on.coordinator.as_deref(),
+        known_only: s.people_directory_known_only,
     };
-    let st_refresh = store.clone();
-    section = section.child(
-        heading.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .child(div().text_size(px(11.0)).text_color(p.muted).child(count))
-                .child(icon_btn(
-                    "dir-refresh",
-                    Lucide::RefreshCw,
-                    "Look again",
-                    false,
-                    Side::Top,
-                    p,
-                    move |_, cx| {
-                        st_refresh.update(cx, |st, cx| st.look_up_people_directory(cx));
-                    },
-                )),
-        ),
+    let shown = people_directory::view(&dir.people, options, &on.leave_out);
+    let ready = shown
+        .iter()
+        .filter(|p| matches!(p.state(options.coordinator), RowState::Ready(_)))
+        .count();
+    let count = format!(
+        "{ready} {}{}",
+        if ready == 1 { "person" } else { "people" },
+        if dir.naming {
+            " · finding names…"
+        } else {
+            ""
+        }
     );
+    section = section.child(heading(Some(count)));
 
-    if total > FILTER_FROM {
-        let st_filter = store.clone();
-        section = section.child(
-            Input::new("dir-filter")
-                .state(&s.people_directory_filter)
-                .placeholder("Filter by name or key")
-                .on_change(move |_, _, cx| {
-                    st_filter.update(cx, |_, cx| cx.notify());
-                }),
-        );
+    // Everyone, or the people known; and in New DM, which coordinator,
+    // when more than one lists anyone.
+    let mut pills = div().flex().flex_wrap().items_center().gap_1p5();
+    for (known_only, label) in [(false, "Everyone"), (true, "Known contacts")] {
+        let st = store.clone();
+        pills = pills.child(pill(
+            SharedString::from(format!("dir-known-{known_only}")),
+            label,
+            None,
+            s.people_directory_known_only == known_only,
+            p,
+            move |cx| {
+                st.update(cx, |st, cx| {
+                    st.people_directory_known_only = known_only;
+                    st.check_people_directory(cx);
+                    cx.notify();
+                });
+            },
+        ));
     }
+    let many_coordinators = !invite && dir.coordinators.len() > 1;
+    if many_coordinators {
+        pills = pills.child(div().w(px(1.0)).h(px(14.0)).mx_0p5().bg(p.line));
+        let all = std::iter::once((None, "All coordinators".to_string())).chain(
+            dir.coordinators
+                .iter()
+                .map(|(pk, label)| (Some(pk.clone()), label.clone())),
+        );
+        for (ix, (pk, label)) in all.enumerate() {
+            let st = store.clone();
+            let active = s.people_directory_coordinator == pk;
+            let dot = pk.as_deref().map(coordinator_color);
+            pills = pills.child(pill(
+                SharedString::from(format!("dir-coord-{ix}")),
+                label,
+                dot,
+                active,
+                p,
+                move |cx| {
+                    let pk = pk.clone();
+                    st.update(cx, |st, cx| {
+                        st.people_directory_coordinator = pk;
+                        cx.notify();
+                    });
+                },
+            ));
+        }
+    }
+    section = section.child(pills);
 
-    if !found.failed.is_empty() {
+    if !dir.failed.is_empty() {
         section = section.child(
             div()
                 .text_size(px(11.0))
                 .text_color(p.danger)
-                .child(format!("Couldn't reach {}.", found.failed.join(", "))),
+                .child(format!("Couldn't reach {}.", dir.failed.join(", "))),
         );
     }
 
-    if total == 0 {
-        return section
-            .child(note(
-                "No one else is discoverable on your coordinators yet. Ask them to publish a key package, or paste their npub above.",
-                p,
-            ))
-            .into_any_element();
-    }
-    if matching.is_empty() {
-        return section
-            .child(note("No one matches that filter.", p))
-            .into_any_element();
+    if shown.is_empty() {
+        let empty = if !options.query.is_empty() {
+            "No one matches that search."
+        } else if options.known_only {
+            "No known contacts yet: they are the people you have a conversation with."
+        } else if invite {
+            "No one else has a key package on this group's coordinator yet."
+        } else {
+            "No one else is discoverable on your coordinators yet. Ask them to publish a key package, or paste their npub above."
+        };
+        return section.child(note(empty, p)).into_any_element();
     }
 
-    let rows = matching
+    let listed_count = shown.len();
+    let rows_shown = listed_count.min(SHOWN_AT_MOST);
+    let rows = shown
         .into_iter()
         .take(SHOWN_AT_MOST)
         .enumerate()
         .map(|(ix, person)| {
-            let st_dm = store.clone();
-            let target = person.contact.id.clone();
-            let coordinator = person.coordinator.clone();
             person_row(
                 s,
+                store,
+                &place,
                 person,
-                many_coordinators,
-                SharedString::from(format!("dir-dm-{ix}")),
-                "Message",
-                false,
+                options.coordinator,
+                many_coordinators && options.coordinator.is_none(),
+                can_act,
+                ix,
                 p,
-                move |cx| {
-                    st_dm.update(cx, |st, cx| {
-                        st.cordn_cmd(
-                            CordnCommand::StartDm {
-                                target: target.clone(),
-                                coordinator: Some(coordinator.clone()),
-                            },
-                            cx,
-                        );
-                        st.dispatch(Action::CloseJoin, cx);
-                        toast_info("Starting encrypted DM...", None::<&str>, cx);
-                    });
-                },
             )
         })
         .collect::<Vec<_>>();
-
     section = section.child(
         div()
             .w_full()
-            .h(px((shown as f32 * ROW_HEIGHT + 8.0).clamp(56.0, 248.0)))
+            .h(px((rows_shown as f32 * ROW_HEIGHT + 8.0).clamp(56.0, 280.0)))
             .rounded_md()
             .border_1()
             .border_color(p.line)
@@ -231,154 +425,80 @@ pub fn render_people_directory(
             .flex_col()
             .child(
                 SmoothScrollViewport::new("dir-vp", &s.people_directory_scroll)
-                    .child(div().w_full().flex().flex_col().children(rows)),
+                    .child(div().w_full().pr_2().flex().flex_col().children(rows)),
             ),
     );
-    if matching_count > SHOWN_AT_MOST {
+    if listed_count > SHOWN_AT_MOST {
         section = section.child(note(
-            format!("Showing the newest {SHOWN_AT_MOST}. Filter to find someone else."),
+            format!("Showing the first {SHOWN_AT_MOST}. Search to find someone else."),
             p,
         ));
     }
     section.into_any_element()
 }
 
-/// The people on a group's coordinator who are not in it yet, for its
-/// invite popover: `already` are the people the popover lists above, and
-/// `query` is what is typed in its invite box. Nothing when no one is.
-#[allow(clippy::too_many_arguments)]
-pub fn render_invite_directory(
-    s: &HushroomStore,
-    store: &Entity<HushroomStore>,
-    room: &str,
-    already: &HashSet<String>,
-    query: &str,
-    can_invite: bool,
-    p: &HushroomPalette,
-    cx: &App,
-) -> Option<gpui::AnyElement> {
-    let _ = cx;
-    let found = s.people_directory.as_ref()?;
-    let coordinator = s
-        .app
-        .state
-        .cordn
-        .as_ref()?
-        .room_details
-        .get(room)?
-        .coordinator
-        .to_ascii_lowercase();
-    let state = &s.app.state;
-    let members: HashSet<String> = state
-        .selected_room()
-        .and_then(|r| r.person.clone())
-        .into_iter()
-        .chain(
-            state
-                .members
-                .iter()
-                .flatten()
-                .flat_map(|m| m.iter().map(|m| m.id.clone())),
-        )
-        .map(|id| id.to_ascii_lowercase())
-        .collect();
-    let invitable: Vec<_> = people_directory::filter(&found.people, query)
-        .filter(|person| {
-            let pk = person.contact.id.as_str();
-            person.coordinators.iter().any(|c| *c == coordinator)
-                && !members.contains(pk)
-                && !already.contains(pk)
-        })
-        .collect();
-    if invitable.is_empty() {
-        return None;
-    }
-    let shown = invitable.len().min(SHOWN_AT_MOST);
-    let rows = invitable
-        .into_iter()
-        .take(SHOWN_AT_MOST)
-        .enumerate()
-        .map(|(ix, person)| {
-            let st_inv = store.clone();
-            let room = room.to_owned();
-            let target = person.contact.id.clone();
-            person_row(
-                s,
-                person,
-                false,
-                SharedString::from(format!("inv-dir-{ix}")),
-                "Invite",
-                !can_invite,
-                p,
-                move |cx| {
-                    st_inv.update(cx, |st, cx| {
-                        st.cordn_cmd(
-                            CordnCommand::InviteMembers {
-                                room: room.clone(),
-                                targets: vec![target.clone()],
-                            },
-                            cx,
-                        );
-                        toast_info(
-                            "Sending invitation...",
-                            Some("Fetching KeyPackage & posting MLS Welcome"),
-                            cx,
-                        );
-                    });
-                },
-            )
-        })
-        .collect::<Vec<_>>();
-    Some(
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.secondary)
-                    .child("On this group's coordinator"),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .h(px((shown as f32 * ROW_HEIGHT).clamp(ROW_HEIGHT, 184.0)))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        SmoothScrollViewport::new("inv-dir-vp", &s.people_directory_scroll)
-                            .child(div().w_full().pr_2().flex().flex_col().children(rows)),
-                    ),
-            )
-            .into_any_element(),
-    )
-}
-
-/// One person, with a button that does `act`.
+/// One person, and what can be done for them.
 #[allow(clippy::too_many_arguments)]
 fn person_row(
     s: &HushroomStore,
+    store: &Entity<HushroomStore>,
+    place: &DirectoryPlace,
     person: &DirectoryPerson,
+    coordinator: Option<&str>,
     with_coordinator: bool,
-    button_id: SharedString,
-    button_label: &'static str,
-    disabled: bool,
+    can_act: bool,
+    ix: usize,
     p: &HushroomPalette,
-    act: impl Fn(&mut App) + 'static,
 ) -> gpui::AnyElement {
     let avatar = person
         .contact
         .avatar
         .as_deref()
         .and_then(|u| s.images.get_or_queue(u, &s.app.state.pictures));
-    let mut detail = short_id(&person.contact.detail);
-    if with_coordinator {
-        detail = format!("{detail} · {}", person.coordinator_label);
+    let state = person.state(coordinator);
+    // Without a profile the name is already the short npub: the second
+    // line says what the coordinators hold for them instead.
+    let mut detail: Vec<String> = Vec::new();
+    if person.named {
+        detail.push(short_id(&person.contact.detail));
     }
+    match &state {
+        RowState::Ready(_) => {
+            detail.push(format!(
+                "{} key package{}",
+                person.packages,
+                if person.packages == 1 { "" } else { "s" }
+            ));
+            if person.last_resort_only {
+                detail.push("last resort".into());
+            }
+            if with_coordinator {
+                detail.push(person.coordinator_label.clone());
+            }
+        }
+        RowState::Checking => detail.push("Checking your coordinators…".into()),
+        RowState::Unreachable => detail.push(
+            if matches!(place, DirectoryPlace::Invite(_)) {
+                "No key package on this group's coordinator"
+            } else {
+                "No key package on your coordinators"
+            }
+            .into(),
+        ),
+    }
+    let label = match place {
+        DirectoryPlace::NewDm => "Message",
+        DirectoryPlace::Invite(_) => "Invite",
+    };
+    let ready_on = match &state {
+        RowState::Ready(on) => Some(on.clone()),
+        _ => None,
+    };
+    let st = store.clone();
+    let place = place.clone();
+    let target = person.contact.id.clone();
     let row_hover = p.row_hover;
+    let reachable = ready_on.is_some();
     div()
         .w_full()
         .h(px(ROW_HEIGHT))
@@ -388,15 +508,19 @@ fn person_row(
         .items_center()
         .gap_2()
         .hover(move |d| d.bg(row_hover))
-        .child(render_avatar(
-            avatar,
-            &person.contact.name,
-            26.0,
-            None,
-            None,
-            p.panel,
-            p,
-        ))
+        .child(
+            div()
+                .when(!reachable, |d| d.opacity(0.55))
+                .child(render_avatar(
+                    avatar,
+                    &person.contact.name,
+                    28.0,
+                    None,
+                    None,
+                    p.panel,
+                    p,
+                )),
+        )
         .child(
             div()
                 .flex_1()
@@ -405,28 +529,120 @@ fn person_row(
                 .flex_col()
                 .child(
                     div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.text)
-                        .truncate()
-                        .child(person.contact.name.clone()),
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if reachable { p.text } else { p.muted })
+                                .truncate()
+                                .child(person.contact.name.clone()),
+                        )
+                        .when(person.known, |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .px_1()
+                                    .rounded_sm()
+                                    .bg(p.accent_soft)
+                                    .text_size(px(9.0))
+                                    .text_color(p.accent)
+                                    .child("Known"),
+                            )
+                        }),
                 )
                 .child(
                     div()
                         .text_size(px(10.0))
                         .text_color(p.muted)
                         .truncate()
-                        .child(detail),
+                        .child(detail.join(" · ")),
                 ),
         )
         .child(
-            Button::new(button_id, button_label)
+            Button::new(SharedString::from(format!("dir-act-{ix}")), label)
                 .size(ButtonSize::Xs)
                 .variant(ButtonVariant::Secondary)
-                .disabled(disabled)
-                .on_click(move |_, _, cx| act(cx)),
+                .disabled(!can_act || !reachable)
+                .on_click(move |_, _, cx| {
+                    let Some(on) = ready_on.clone() else {
+                        return;
+                    };
+                    st.update(cx, |st, cx| match &place {
+                        DirectoryPlace::NewDm => {
+                            st.cordn_cmd(
+                                CordnCommand::StartDm {
+                                    target: target.clone(),
+                                    coordinator: Some(on),
+                                },
+                                cx,
+                            );
+                            st.dispatch(Action::CloseJoin, cx);
+                            toast_info("Starting encrypted DM...", None::<&str>, cx);
+                        }
+                        DirectoryPlace::Invite(room) => {
+                            st.cordn_cmd(
+                                CordnCommand::InviteMembers {
+                                    room: room.clone(),
+                                    targets: vec![target.clone()],
+                                },
+                                cx,
+                            );
+                            toast_info(
+                                "Sending invitation...",
+                                Some("Fetching KeyPackage & posting MLS Welcome"),
+                                cx,
+                            );
+                        }
+                    });
+                }),
         )
         .into_any_element()
+}
+
+/// A filter that is on or off.
+fn pill(
+    id: SharedString,
+    label: impl Into<SharedString>,
+    dot: Option<Hsla>,
+    active: bool,
+    p: &HushroomPalette,
+    on_click: impl Fn(&mut App) + 'static,
+) -> gpui::AnyElement {
+    let hover = p.text;
+    div()
+        .id(id)
+        .px_2()
+        .py_0p5()
+        .rounded_full()
+        .border_1()
+        .border_color(if active { p.accent } else { p.line })
+        .when(active, |d| d.bg(p.accent_soft))
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .text_size(px(11.0))
+        .text_color(if active { p.text } else { p.muted })
+        .hover(move |d| d.text_color(hover))
+        .when_some(dot, |d, color| {
+            d.child(div().size(px(7.0)).rounded_full().bg(color))
+        })
+        .child(label.into())
+        .on_click(move |_, _, cx| on_click(cx))
+        .into_any_element()
+}
+
+/// A steady colour for a coordinator, from its key.
+fn coordinator_color(pk: &str) -> Hsla {
+    let hue = pk
+        .bytes()
+        .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)))
+        % 360;
+    gpui::hsla(hue as f32 / 360.0, 0.55, 0.55, 1.0)
 }
 
 fn note(text: impl Into<SharedString>, p: &HushroomPalette) -> gpui::Div {

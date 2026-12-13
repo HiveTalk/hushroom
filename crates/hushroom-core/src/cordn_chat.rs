@@ -227,6 +227,13 @@ pub enum CordnCommand {
     KeyPackageDirectory {
         request: u64,
     },
+    /// Ask the account's coordinators whether these people (hex public
+    /// keys) have a key package there, naming them to the coordinators.
+    /// Answered as [`Event::KeyPackageDirectory`] for `request`.
+    CheckReachable {
+        request: u64,
+        people: Vec<String>,
+    },
     InviteMembers {
         room: String,
         targets: Vec<String>,

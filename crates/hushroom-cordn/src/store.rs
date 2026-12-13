@@ -2149,6 +2149,22 @@ impl CordnStore {
         self.set_kv("folders_doc", doc.encode().as_bytes())
     }
 
+    /// Everyone this account has a conversation with: the other person of
+    /// each DM and whoever has written in any group, as lowercase hex.
+    /// The account itself is among them when it has written anything.
+    pub fn conversation_people(&self) -> Result<HashSet<String>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT lower(sender) FROM messages
+             UNION SELECT lower(other_member) FROM groups WHERE other_member IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut people = HashSet::new();
+        for row in rows {
+            people.insert(row?);
+        }
+        Ok(people)
+    }
+
     pub fn load_petnames(&self) -> Result<HashMap<String, String>, StoreError> {
         match self.get_kv("local_petnames")? {
             Some(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),

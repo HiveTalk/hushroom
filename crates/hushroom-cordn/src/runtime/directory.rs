@@ -7,6 +7,7 @@
 //! them.
 
 use super::*;
+use crate::contextvm::client::ContextVmError;
 use std::time::Duration;
 
 /// How many key packages each coordinator is asked for. This is a look at
@@ -124,15 +125,95 @@ impl AccountRuntime {
     /// account itself left out. Every coordinator is asked at once for one
     /// page, and one that has not answered within `wait` is left out.
     pub async fn key_package_directory_within(&self, wait: Duration) -> KeyPackageDirectory {
+        self.ask_every_coordinator(
+            wait,
+            |api| async move { api.kp_list_page(DIRECTORY_PAGE).await },
+        )
+        .await
+    }
+
+    /// [`Self::reachable_within`], giving each coordinator
+    /// [`DIRECTORY_WAIT`].
+    pub async fn reachable(&self, people: &[String]) -> KeyPackageDirectory {
+        self.reachable_within(people, DIRECTORY_WAIT).await
+    }
+
+    /// Which of `people` (hex public keys) have a key package on the
+    /// account's coordinators, and where: the ones not among
+    /// [`KeyPackageDirectory::people`] have none on any coordinator that
+    /// answered. Each coordinator is told who is asked about, under the
+    /// account's key, so this is for people the person picked out.
+    pub async fn reachable_within(&self, people: &[String], wait: Duration) -> KeyPackageDirectory {
+        let own = self.signer.pubkey_hex().to_ascii_lowercase();
+        let mut named: Vec<String> = people
+            .iter()
+            .map(|p| p.trim().to_ascii_lowercase())
+            .filter(|p| !p.is_empty() && *p != own)
+            .collect();
+        named.sort();
+        named.dedup();
+        if named.is_empty() {
+            return KeyPackageDirectory::default();
+        }
+        let named = &named;
+        self.ask_every_coordinator(wait, |api| async move { api.kp_list_named(named).await })
+            .await
+    }
+
+    /// The people this account knows: whoever it has a conversation with
+    /// and whoever it gave a nickname, as lowercase hex. Never itself.
+    pub fn known_people(&self) -> Result<HashSet<String>, RuntimeError> {
+        let own = self.signer.pubkey_hex().to_ascii_lowercase();
+        let store = self.store.locked();
+        let mut people = store.conversation_people()?;
+        people.extend(
+            store
+                .load_petnames()?
+                .into_keys()
+                .map(|k| k.to_ascii_lowercase()),
+        );
+        people.remove(&own);
+        Ok(people)
+    }
+
+    /// The profiles of `pubkeys` on the account's discovery relays, by
+    /// lowercase hex, for showing only: they are not kept. Someone with no
+    /// profile there is left out.
+    pub async fn look_up_profiles(&self, pubkeys: &[String]) -> HashMap<String, ProfileDetails> {
+        if pubkeys.is_empty() {
+            return HashMap::new();
+        }
+        let relays = self.store_discovery_relays().unwrap_or_default();
+        let chase = !matches!(self.transport_override, TransportOverride::Fixed(_));
+        let (rows, _) = profiles::fetch_profiles(&self.lookups, pubkeys, &relays, chase).await;
+        rows.into_iter()
+            .filter(|r| {
+                r.raw_json.is_some()
+                    || r.name.is_some()
+                    || r.display_name.is_some()
+                    || r.picture.is_some()
+            })
+            .map(|r| (r.pubkey.to_ascii_lowercase(), r.details()))
+            .collect()
+    }
+
+    /// Asks every coordinator at once with `read`, each within `wait`, and
+    /// merges what they list by person.
+    async fn ask_every_coordinator<F, Fut>(&self, wait: Duration, read: F) -> KeyPackageDirectory
+    where
+        F: Fn(CordnCoordinatorApi) -> Fut,
+        Fut: std::future::Future<Output = Result<Vec<KeyPackageMeta>, ContextVmError>>,
+    {
         let coords = self.store_coordinators().unwrap_or_default();
+        let read = &read;
         let answers = futures_util::future::join_all(coords.into_iter().map(|c| async move {
-            let read = async {
+            let asked = async {
                 let api = self.session(&c.pubkey).await?;
-                api.kp_list_page(DIRECTORY_PAGE)
+                read(api)
                     .await
                     .map_err(|e| RuntimeError::Coordinator(e.to_string()))
             };
-            let answer = match tokio::time::timeout(wait, read).await {
+            let answer = match tokio::time::timeout(wait, asked).await {
                 Ok(answer) => answer.map_err(|e| e.to_string()),
                 Err(_) => Err("it didn't answer in time".to_string()),
             };

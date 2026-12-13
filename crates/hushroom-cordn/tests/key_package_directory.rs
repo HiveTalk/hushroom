@@ -178,3 +178,77 @@ async fn a_dm_starts_on_the_coordinator_the_directory_names() {
         .unwrap();
     assert_eq!(dm.coordinator_pubkey, two_pk);
 }
+
+#[tokio::test]
+async fn people_asked_about_are_named_and_only_they_come_back() {
+    let mut world = World::new();
+    let (server, pk) = world.coordinator();
+    let alice = world.account("Alice", &[&pk]);
+    let bob = world.account("Bob", &[&pk]);
+    let carol = world.account("Carol", &[&pk]);
+    let dave = world.account("Dave", &[&pk]);
+    for rt in [&bob, &dave] {
+        rt.reconcile_key_packages(&pk).await.unwrap();
+    }
+    server.calls.lock().await.clear();
+
+    // Bob has a key package, Carol has none; Dave has one but isn't asked
+    // about, and Alice asking about herself is dropped.
+    let asked = [
+        bob.pubkey_hex().to_uppercase(),
+        carol.pubkey_hex().to_string(),
+        alice.pubkey_hex().to_string(),
+    ];
+    let found = alice.reachable(&asked).await;
+    assert!(found.failed.is_empty(), "{:?}", found.failed);
+    let people: Vec<&str> = found.people.iter().map(|p| p.pubkey.as_str()).collect();
+    assert_eq!(people, [bob.pubkey_hex()]);
+    let lists = server.calls_to("kp_list").await;
+    assert_eq!(lists.len(), 1, "{lists:?}");
+    let mut named: Vec<&str> = lists[0]["search"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    named.sort();
+    let mut want = vec![bob.pubkey_hex(), carol.pubkey_hex()];
+    want.sort();
+    assert_eq!(named, want);
+
+    // A coordinator from before `search` sends everyone's; still only the
+    // people asked about come back.
+    server.page_cap.store(0, Ordering::Relaxed);
+    let found = alice.reachable(&asked).await;
+    let people: Vec<&str> = found.people.iter().map(|p| p.pubkey.as_str()).collect();
+    assert_eq!(people, [bob.pubkey_hex()]);
+
+    // Nobody asked about asks nothing.
+    server.calls.lock().await.clear();
+    assert!(alice.reachable(&[]).await.people.is_empty());
+    assert!(server.calls_to("kp_list").await.is_empty());
+}
+
+#[tokio::test]
+async fn the_people_known_are_those_written_with_and_given_nicknames() {
+    let mut world = World::new();
+    let (_server, pk) = world.coordinator();
+    let alice = world.account("Alice", &[&pk]);
+    let bob = world.account("Bob", &[&pk]);
+    let carol = world.account("Carol", &[&pk]);
+    let dave = world.account("Dave", &[&pk]);
+    for rt in [&bob, &dave] {
+        rt.reconcile_key_packages(&pk).await.unwrap();
+    }
+    assert!(alice.known_people().unwrap().is_empty());
+
+    alice.create_dm(&bob.pubkey_hex(), None).await.unwrap();
+    alice.set_petname(&carol.pubkey_hex(), Some("Caz")).unwrap();
+    let known = alice.known_people().unwrap();
+    let mut known: Vec<&str> = known.iter().map(String::as_str).collect();
+    known.sort();
+    let mut want = vec![bob.pubkey_hex(), carol.pubkey_hex()];
+    want.sort();
+    // Dave has a key package but no conversation with Alice.
+    assert_eq!(known, want);
+}

@@ -28,6 +28,9 @@ impl Cordn {
             CordnCommand::KeyPackageDirectory { request } => {
                 self.on_key_package_directory(request, events)
             }
+            CordnCommand::CheckReachable { request, people } => {
+                self.on_check_reachable(request, people, events)
+            }
             CordnCommand::InviteMembers { room, targets } => {
                 self.on_invite_members(room, targets, events).await
             }
