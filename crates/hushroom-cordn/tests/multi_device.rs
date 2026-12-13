@@ -2672,6 +2672,8 @@ impl Fleet {
 async fn an_old_meta_document_is_deleted_a_while_after_the_tip_moves_past_it() {
     let fleet = fleet().await;
     fleet.turn_on_sync(&fleet.desktop).await;
+    // Turning sync on sends one already, with the account's key package.
+    let at_start = fleet.tip_now(&fleet.desktop).await.meta;
     let first = fleet.new_meta("One").await;
     let second = fleet.new_meta("Two").await;
     assert_ne!(first, second);
@@ -2686,7 +2688,11 @@ async fn an_old_meta_document_is_deleted_a_while_after_the_tip_moves_past_it() {
         .clean_up_documents_as_of(now + CLEANUP_GRACE_MS)
         .await
         .unwrap();
-    assert_eq!(done.deleted, std::slice::from_ref(&first));
+    let mut gone = done.deleted.clone();
+    gone.sort();
+    let mut want: Vec<String> = at_start.into_iter().chain([first.clone()]).collect();
+    want.sort();
+    assert_eq!(gone, want);
     assert!(!fleet.on_server(&first).await);
     assert!(fleet.on_server(&second).await);
     // Deleted once: nothing is left to do.
@@ -2720,7 +2726,8 @@ async fn nothing_the_tip_lists_is_deleted() {
         .clean_up_documents_as_of(now + CLEANUP_GRACE_MS)
         .await
         .unwrap();
-    assert!(done.deleted.is_empty(), "{done:?}");
+    // The one sent when sync was turned on may go; the one listed stays.
+    assert!(!done.deleted.contains(&first), "{done:?}");
     assert!(fleet.on_server(&first).await);
 }
 
