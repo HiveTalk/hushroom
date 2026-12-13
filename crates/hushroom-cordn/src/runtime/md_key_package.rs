@@ -44,7 +44,7 @@ impl AccountRuntime {
             let store = self.store.locked();
             let changed = store.claim_last_resort(kp_ref, pk)?;
             if changed {
-                store.set_md_claims_unsent(true)?;
+                store.note_md_claims_changed()?;
             }
             changed
         };
@@ -55,13 +55,19 @@ impl AccountRuntime {
     }
 
     /// Notes that a coordinator no longer serves a key package.
+    /// Only a claim there was is news for the other devices.
     pub(super) fn note_claim_dropped(&self, kp_ref: &str, pk: &str) -> Result<(), RuntimeError> {
-        {
+        let dropped = {
             let store = self.store.locked();
-            store.drop_key_package_claim(kp_ref, pk)?;
-            store.set_md_claims_unsent(true)?;
+            let dropped = store.drop_key_package_claim(kp_ref, pk)?;
+            if dropped {
+                store.note_md_claims_changed()?;
+            }
+            dropped
+        };
+        if dropped {
+            self.wake_md_publisher();
         }
-        self.wake_md_publisher();
         Ok(())
     }
 
@@ -98,7 +104,7 @@ impl AccountRuntime {
         let kp_bytes = B64
             .decode(&entry.key_package)
             .map_err(|_| refused("is not base64"))?;
-        let priv_bytes = zeroize::Zeroizing::new(
+        let mut priv_bytes = zeroize::Zeroizing::new(
             B64.decode(&entry.private_key_package)
                 .map_err(|_| refused("has a private half that is not base64"))?,
         );
@@ -114,9 +120,18 @@ impl AccountRuntime {
         }
         let bundle = decode_key_package_bundle(&kp_bytes, &priv_bytes)
             .map_err(|e| refused(&e.to_string()))?;
-        let init_public = crate::mls::crypto::x25519_public_from_private(&bundle.init_private_key)
-            .map_err(|e| refused(&e.to_string()))?;
-        if init_public != bundle.key_package.init_key {
+        // Each private key against the public one the package names: the
+        // init key opens invitations, the leaf's keys are this account's
+        // place in a group it joins.
+        use crate::mls::crypto::{ed25519_public_from_private, x25519_public_from_private};
+        let leaf = &bundle.key_package.leaf_node;
+        let matches = x25519_public_from_private(&bundle.init_private_key)
+            .is_ok_and(|k| k == bundle.key_package.init_key)
+            && x25519_public_from_private(&bundle.encryption_private_key)
+                .is_ok_and(|k| k == leaf.encryption_key)
+            && ed25519_public_from_private(&bundle.signature_private_key)
+                .is_ok_and(|k| k == leaf.signature_key);
+        if !matches {
             return Err(refused("has a private half that does not match it"));
         }
         let kp_ref = info.kp_ref_hex;
@@ -132,7 +147,8 @@ impl AccountRuntime {
                     .map(|c| c.to_ascii_lowercase())
                     .unwrap_or_default(),
                 kp_bytes,
-                priv_bytes: priv_bytes.to_vec(),
+                // Moved, not copied: the record wipes it when dropped.
+                priv_bytes: std::mem::take(&mut *priv_bytes),
                 is_last_resort: true,
                 consumed: false,
                 created_at: now_unix_millis(),

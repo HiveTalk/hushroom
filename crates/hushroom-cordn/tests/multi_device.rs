@@ -2428,10 +2428,11 @@ async fn two_devices_that_each_made_a_package_settle_on_the_one_served() {
     assert!(!desktops.contains(&laptops));
     // As a store from before claims has it: the claim is not waiting to go
     // out, it was made when the store was opened.
-    CordnStore::open(dir.path())
-        .unwrap()
-        .set_md_claims_unsent(false)
+    let store = CordnStore::open(dir.path()).unwrap();
+    store
+        .note_md_claims_sent(store.md_claims_changes().unwrap())
         .unwrap();
+    drop(store);
     fleet.dirs.push(dir);
 
     // The desktop, first, finds a package served it does not hold, as it
@@ -2530,4 +2531,86 @@ async fn taking_the_package_off_one_coordinator_reaches_the_other_device() {
         laptop.store_key_package_claims(&ours).unwrap(),
         [fleet.coordinator_pk.clone()]
     );
+}
+
+/// Signing out of one linked device leaves the account's package where it
+/// is: the other devices open invitations made with it.
+#[tokio::test]
+async fn signing_out_of_one_linked_device_leaves_the_accounts_package() {
+    let mut fleet = fleet().await;
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop
+        .add_coordinator(&fleet.coordinator_pk, Some("Fake"), vec![], true)
+        .unwrap();
+    laptop.pair_multi_device(&code).await.unwrap();
+    assert!(
+        laptop
+            .reconcile_key_packages(&fleet.coordinator_pk)
+            .await
+            .unwrap()
+            .is_here()
+    );
+    // A one-use package of the laptop's goes; the shared one stays.
+    laptop
+        .publish_key_package(&fleet.coordinator_pk, false)
+        .await
+        .unwrap();
+    assert_eq!(laptop.withdraw_key_packages().await, 1);
+
+    let bobs = fleet.bob_invites_alice().await;
+    fleet.desktop.poll_inbox().await.unwrap();
+    let welcome = fleet
+        .desktop
+        .store_pending_welcomes()
+        .unwrap()
+        .into_iter()
+        .find(|w| w.group_name.as_deref() == Some("Bob's own"))
+        .expect("the invitation reached the desktop");
+    fleet.desktop.accept_welcome(&welcome).await.unwrap();
+    assert!(fleet.desktop.store_group(&bobs).unwrap().is_some());
+}
+
+/// Taking off a one-use package is not news for the other devices: this
+/// device goes on taking in where theirs is published.
+#[tokio::test]
+async fn removing_a_one_use_package_does_not_stop_taking_in_the_others_word() {
+    let mut fleet = fleet().await;
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let ours = last_resorts(&fleet.desktop).remove(0);
+    let laptop = fleet.laptop().await;
+    laptop
+        .add_coordinator(&fleet.coordinator_pk, Some("Fake"), vec![], true)
+        .unwrap();
+    laptop.pair_multi_device(&code).await.unwrap();
+    let one_use = laptop
+        .publish_key_package(&fleet.coordinator_pk, false)
+        .await
+        .unwrap()
+        .kp_ref
+        .clone();
+    laptop
+        .remove_key_package(&fleet.coordinator_pk, &one_use)
+        .await
+        .unwrap();
+    laptop.publish_multi_device().await.unwrap();
+
+    // The desktop publishes the package on a second coordinator; the
+    // laptop takes that in.
+    let second = FakeCordnServer::start(fleet.relay.clone());
+    let second_pk = second.keys.public_key_hex().to_string();
+    fleet
+        .desktop
+        .add_coordinator(&second_pk, Some("Second"), vec![], false)
+        .unwrap();
+    fleet
+        .desktop
+        .reconcile_key_packages(&second_pk)
+        .await
+        .unwrap();
+    fleet.desktop.publish_multi_device().await.unwrap();
+    laptop.reconcile_tip().await.unwrap();
+    let mut both = vec![fleet.coordinator_pk.clone(), second_pk];
+    both.sort();
+    assert_eq!(laptop.store_key_package_claims(&ours).unwrap(), both);
 }

@@ -263,17 +263,21 @@ impl AccountRuntime {
     /// Takes this device's key packages back from every coordinator, as
     /// signing out does: nobody should be invited through a device that is
     /// no longer reading. A package another device published is not
-    /// touched. The packages stay on this device, and signing in again
-    /// publishes its last-resort package once more.
+    /// touched, and with sync on neither is the last-resort package: it is
+    /// the account's, and the linked devices open invitations made with it
+    /// (Cordn multi-device 11.5). The packages stay on this device, and
+    /// signing in again publishes its last-resort package once more.
     ///
     /// Returns how many packages were taken back. A coordinator that
     /// cannot be reached keeps its packages; the caller bounds the wait.
     pub async fn withdraw_key_packages(&self) -> usize {
+        let shared = self.md_config().map(|c| c.enabled).unwrap_or(false);
         let held: HashSet<String> = {
             let store = self.store.locked();
             store.key_package_infos().unwrap_or_default()
         }
         .into_iter()
+        .filter(|k| !(shared && k.is_last_resort))
         .map(|k| k.kp_ref)
         .collect();
         let coords = self.store_coordinators().unwrap_or_default();

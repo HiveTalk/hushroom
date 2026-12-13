@@ -268,15 +268,27 @@ impl AccountRuntime {
             match self.fetch_document(&servers, address, &opener).await {
                 Ok(Document::Meta(meta)) => {
                     out.dropped = self.apply_meta_document(&meta, &mut state).await?;
+                    let mut read = true;
                     if let Some(entry) = &meta.last_resort_key_package {
                         match self.adopt_last_resort(entry) {
                             Ok(true) => adopted_key_package = true,
                             Ok(false) => {}
-                            Err(e) => tracing::warn!(%e, "key package not taken in"),
+                            // Refused: reading it again changes nothing.
+                            Err(e @ RuntimeError::Invalid(_)) => {
+                                tracing::warn!(%e, "key package not taken in")
+                            }
+                            // Not kept here this time: read again next time.
+                            Err(e) => {
+                                tracing::warn!(%e, "key package not taken in yet");
+                                out.unresolved.push("meta".into());
+                                read = false;
+                            }
                         }
                     }
-                    state.meta = Some(address.clone());
-                    state.last_meta = Some(meta);
+                    if read {
+                        state.meta = Some(address.clone());
+                        state.last_meta = Some(meta);
+                    }
                 }
                 Ok(_) => {
                     tracing::warn!("the tip's meta document is not a meta document");
@@ -822,7 +834,14 @@ impl AccountRuntime {
                 .last_meta
                 .as_ref()
                 .and_then(|m| m.last_resort_key_package.clone());
+            // Counted before the entry is made: a change noted while this
+            // publish runs is not taken as sent by it.
+            let claims_changes = self.store.locked().md_claims_changes()?;
             let last_resort = self.md_last_resort_entry(published_last_resort.as_ref())?;
+            if last_resort == published_last_resort {
+                // The tip already says what this device would.
+                self.store.locked().note_md_claims_sent(claims_changes)?;
+            }
 
             // What goes out: the documents first, then the tip that lists
             // them. Documents are immutable, so one sent for a publish that
@@ -950,7 +969,7 @@ impl AccountRuntime {
                 state.last_meta = Some(meta);
                 // This device's word on its key package is out; another
                 // device's later word is taken again.
-                self.store.locked().set_md_claims_unsent(false)?;
+                self.store.locked().note_md_claims_sent(claims_changes)?;
             }
             {
                 let store = self.store.locked();

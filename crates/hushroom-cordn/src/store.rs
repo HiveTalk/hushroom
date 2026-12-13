@@ -2068,16 +2068,17 @@ impl CordnStore {
     }
 
     /// Notes that a coordinator no longer serves this key package.
+    /// Returns whether there was such a claim.
     pub fn drop_key_package_claim(
         &self,
         kp_ref: &str,
         coordinator_pubkey: &str,
-    ) -> Result<(), StoreError> {
-        self.conn.execute(
+    ) -> Result<bool, StoreError> {
+        let n = self.conn.execute(
             "DELETE FROM key_package_claims WHERE kp_ref = ?1 AND coordinator_pubkey = ?2",
             params![kp_ref, coordinator_pubkey.to_ascii_lowercase()],
         )?;
-        Ok(())
+        Ok(n > 0)
     }
 
     /// Takes another device's word for where a last-resort key package is
@@ -2142,18 +2143,39 @@ impl CordnStore {
     /// Whether this device changed where its last-resort key package is
     /// published since its meta document last went out: another device's
     /// older word is not taken over it until it has (11.5).
-    pub fn md_claims_unsent(&self) -> Result<bool, StoreError> {
-        Ok(self.get_kv("md.kp_claims_unsent")?.is_some())
+    fn kv_u64(&self, key: &str) -> Result<u64, StoreError> {
+        Ok(self
+            .get_kv(key)?
+            .and_then(|b| String::from_utf8(b).ok())
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0))
     }
 
-    pub fn set_md_claims_unsent(&self, unsent: bool) -> Result<(), StoreError> {
-        if unsent {
-            self.set_kv("md.kp_claims_unsent", b"1")
-        } else {
-            self.conn
-                .execute("DELETE FROM kv WHERE key = 'md.kp_claims_unsent'", [])?;
-            Ok(())
+    /// How many times this device changed where its last-resort package is
+    /// published (Cordn multi-device 11.5).
+    pub fn md_claims_changes(&self) -> Result<u64, StoreError> {
+        self.kv_u64("md.kp_claims_changes")
+    }
+
+    /// Notes one more such change, not sent to the other devices yet.
+    pub fn note_md_claims_changed(&self) -> Result<(), StoreError> {
+        let n = self.md_claims_changes()? + 1;
+        self.set_kv("md.kp_claims_changes", n.to_string().as_bytes())
+    }
+
+    /// Notes that the tip carries this device's word on its claims as of
+    /// `changes`, the count when that word was taken.
+    pub fn note_md_claims_sent(&self, changes: u64) -> Result<(), StoreError> {
+        let sent = self.kv_u64("md.kp_claims_sent")?;
+        if changes > sent {
+            self.set_kv("md.kp_claims_sent", changes.to_string().as_bytes())?;
         }
+        Ok(())
+    }
+
+    /// Whether a change of this device's claims has not reached the tip.
+    pub fn md_claims_unsent(&self) -> Result<bool, StoreError> {
+        Ok(self.md_claims_changes()? > self.kv_u64("md.kp_claims_sent")?)
     }
 
     pub fn mark_key_package_consumed(&self, kp_ref: &str) -> Result<(), StoreError> {

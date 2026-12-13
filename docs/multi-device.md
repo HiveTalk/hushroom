@@ -614,7 +614,14 @@ The account's key package, built on 2026-12-14 (`runtime/md_key_package.rs`,
   are asked again, so "Key Package Found on Another Device" goes away for
   a linked device's package. The meta document's list of coordinators
   replaces this device's, unless this device's own word on them has not
-  gone out yet (`md.kp_claims_unsent`).
+  gone out yet: each change of its own is counted (`md.kp_claims_changes`),
+  and counted as sent once a meta document carrying it lands, or the tip
+  already says the same. A package whose keys do not all match their
+  private halves is refused; one not taken in for another reason, such as
+  the store, leaves the meta document to be read again.
+- **Signing out.** With sync on, signing out of a device takes its one-use
+  packages back from the coordinators and leaves the last-resort one: it
+  is the account's, and the other devices open invitations made with it.
 - **The tip first.** With sync on, the app reads the tip before it asks
   the coordinators at start, for ten seconds at most, so a linked device's
   package is in before it could be taken for a stranger's.
@@ -629,7 +636,9 @@ The account's key package, built on 2026-12-14 (`runtime/md_key_package.rs`,
   device's older one; another app's package is taken in and carried
   forward; a package that is another account's, not last-resort, or with
   another's private half, is refused; taking it off one of two
-  coordinators reaches the other device). Each fails with its part switched
+  coordinators reaches the other device; signing out of one linked device
+  leaves the package for the other; removing a one-use package does not
+  stop a device taking in the others' word). Each fails with its part switched
   off. In `tests/interop_reference.rs`,
   `an_invitation_opens_on_whichever_device_of_the_account_holds_its_key_package`:
   a reference phone takes Hushroom's package from its meta document and
