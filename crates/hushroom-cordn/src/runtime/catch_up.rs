@@ -47,6 +47,56 @@ fn note_unreadable(
     });
 }
 
+/// How a read treats a message this device cannot open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OnUnreadable {
+    /// Say so in the timeline and read on: a device with nowhere else to
+    /// get the group's state from, or a read that has every state there is.
+    PassOver,
+    /// Stop there and read the tip: another device of this account may hold
+    /// the state that opens it (Cordn multi-device 10.6).
+    Hold,
+}
+
+/// How long a hold that follows a commit from another device of this
+/// account waits for that device's document before the message is given up.
+/// That device publishes as soon as its commit lands; one that never does
+/// (the account signed in elsewhere without sync) must not stop the group.
+const SIBLING_GRACE_MS: i64 = 120_000;
+
+/// What to do with a message that did not open, under a hold: `true` to
+/// give it up and read on, `false` to stop at it. A message is given up
+/// once a read of the tip that began after reading stopped there found
+/// nothing newer for the group, and, after another device's commit, once
+/// [`SIBLING_GRACE_MS`] has passed since that commit. Once one is given up,
+/// the others this state cannot open at that epoch are passed over at once:
+/// the tip was asked, and a document that comes later reads them again.
+fn give_up(hold: &mut Option<StoredHold>, cursor: i64, epoch: u64, now: i64) -> bool {
+    if let Some(h) = hold.as_mut() {
+        if h.given_up_epoch == Some(epoch) {
+            return true;
+        }
+        if h.cursor == Some(cursor) {
+            let given_up = h.confirmed_ms.is_some_and(|c| {
+                c >= h.since_ms
+                    && (h.sibling_commit.is_none() || c >= h.sibling_since_ms + SIBLING_GRACE_MS)
+            });
+            if given_up {
+                h.cursor = None;
+                h.confirmed_ms = None;
+                h.given_up_epoch = Some(epoch);
+            }
+            return given_up;
+        }
+    }
+    let h = hold.get_or_insert_with(StoredHold::default);
+    h.cursor = Some(cursor);
+    h.since_ms = now;
+    h.epoch = epoch;
+    h.confirmed_ms = None;
+    false
+}
+
 /// Whether `row` is the line saying another device's message could not be
 /// read here.
 fn is_sibling_notice(row: &MessageRecord) -> bool {
@@ -95,7 +145,11 @@ impl AccountRuntime {
     /// the whole read did not hold never landed, and is undone.
     pub(super) async fn catch_up_group_locked(&self, gid: &str) -> Result<usize, RuntimeError> {
         let added = self.read_group_locked(gid).await?;
-        self.withdraw_unlanded_commit(gid, true)?;
+        // A read that stopped at a message held unread did not reach the
+        // end, so it cannot say a commit never landed.
+        if !self.reading_held(gid) {
+            self.withdraw_unlanded_commit(gid, true)?;
+        }
         Ok(added)
     }
 
@@ -120,6 +174,52 @@ impl AccountRuntime {
                 Ok(Some(messages)) => {
                     self.record_coordinator_result(&record.coordinator_pubkey, Ok(()));
                     added += self.ingest_messages_locked(gid, &messages)?;
+                    if self.reading_held(gid) {
+                        return Ok(added);
+                    }
+                }
+                Ok(None) => return Ok(added),
+                Err(e) => {
+                    let msg = e.to_string();
+                    self.record_coordinator_result(&record.coordinator_pubkey, Err(&msg));
+                    return Err(RuntimeError::Coordinator(msg));
+                }
+            }
+        }
+    }
+
+    /// Reads the group's stream up to and including `until` with the state
+    /// it has, passing over what that state cannot open: when a later state
+    /// takes over at `until`, this is all this one will ever read (Cordn
+    /// multi-device 8.5).
+    pub(super) async fn read_group_until_locked(
+        &self,
+        gid: &str,
+        until: i64,
+    ) -> Result<usize, RuntimeError> {
+        let record = self
+            .store_group(gid)?
+            .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
+        if record.fetch_cursor >= until {
+            return Ok(0);
+        }
+        let api = self.session(&record.coordinator_pubkey).await?;
+        let mut pages = api.msg_fetch_pages(vec![GroupCursor {
+            gid: gid.to_string(),
+            after: (record.fetch_cursor > 0).then_some(record.fetch_cursor),
+        }]);
+        let mut added = 0;
+        loop {
+            match pages.next_page().await {
+                Ok(Some(messages)) => {
+                    self.record_coordinator_result(&record.coordinator_pubkey, Ok(()));
+                    let past = messages.iter().any(|m| m.cursor > until);
+                    let within: Vec<GroupMessageRecord> =
+                        messages.into_iter().filter(|m| m.cursor <= until).collect();
+                    added += self.ingest_messages_with(gid, &within, OnUnreadable::PassOver)?;
+                    if past {
+                        return Ok(added);
+                    }
                 }
                 Ok(None) => return Ok(added),
                 Err(e) => {
@@ -181,7 +281,13 @@ impl AccountRuntime {
                 let lock = self.group_lock(&gid).await;
                 let _guard = lock.lock().await;
                 match self.ingest_messages_locked(&gid, &msgs) {
-                    Ok(added) => total_added += added,
+                    Ok(added) => {
+                        total_added += added;
+                        // Its later pages wait for the message held unread.
+                        if self.reading_held(&gid) {
+                            stopped.insert(gid);
+                        }
+                    }
                     Err(_) => {
                         stopped.insert(gid);
                     }
@@ -241,10 +347,41 @@ impl AccountRuntime {
         added
     }
 
+    /// Whether reading the group's stream stopped at a message held unread.
+    pub(super) fn reading_held(&self, gid: &str) -> bool {
+        self.store
+            .locked()
+            .load_md_hold(gid)
+            .ok()
+            .flatten()
+            .is_some_and(|h| h.cursor.is_some())
+    }
+
+    /// How this device treats a message it cannot open: it holds it while
+    /// multi-device sync is on and its tip can be read, which is what ends a
+    /// hold, and passes over it otherwise.
+    pub(super) fn on_unreadable(&self) -> OnUnreadable {
+        let cfg = self.store.locked().load_md_config();
+        if cfg.is_ok_and(|cfg| self.md_ready(&cfg)) {
+            OnUnreadable::Hold
+        } else {
+            OnUnreadable::PassOver
+        }
+    }
+
     pub(super) fn ingest_messages_locked(
         &self,
         gid: &str,
         incoming: &[GroupMessageRecord],
+    ) -> Result<usize, RuntimeError> {
+        self.ingest_messages_with(gid, incoming, self.on_unreadable())
+    }
+
+    pub(super) fn ingest_messages_with(
+        &self,
+        gid: &str,
+        incoming: &[GroupMessageRecord],
+        on_unreadable: OnUnreadable,
     ) -> Result<usize, RuntimeError> {
         if incoming.is_empty() {
             return Ok(0);
@@ -299,9 +436,30 @@ impl AccountRuntime {
         };
         let mut admins = admins_of(&group);
 
+        // Where reading stopped for want of a state another device holds.
+        // One from an epoch the group has since left is over.
+        let hold_before = {
+            let store = self.store.locked();
+            store.load_md_hold(gid)?
+        };
+        let mut hold = match on_unreadable {
+            OnUnreadable::Hold => hold_before.clone().filter(|h| group.epoch() <= h.epoch),
+            OnUnreadable::PassOver => None,
+        };
+        let mut rescue = false;
+        let now = now_unix_millis();
+
         for msg in sorted {
             if msg.cursor <= record.fetch_cursor {
                 continue;
+            }
+            // Nothing after a message held unread is read before it.
+            if hold
+                .as_ref()
+                .and_then(|h| h.cursor)
+                .is_some_and(|held| msg.cursor > held)
+            {
+                break;
             }
             if !commits.is_empty() {
                 self.settle_commits_at(&mut commits, &msg, &mut group)?;
@@ -351,6 +509,12 @@ impl AccountRuntime {
             let mls_bytes = match unseal_with_fallback(&group, &msg.msg_64) {
                 Some(bytes) => bytes,
                 None => {
+                    if on_unreadable == OnUnreadable::Hold
+                        && !give_up(&mut hold, msg.cursor, group.epoch(), now)
+                    {
+                        rescue = true;
+                        break;
+                    }
                     record.fetch_cursor = msg.cursor;
                     record.last_cursor = record.last_cursor.max(msg.cursor);
                     note_unreadable(&mut record, &mut new_rows, &msg);
@@ -503,7 +667,20 @@ impl AccountRuntime {
                 }
                 // A commit the group's rules refuse is left out by every
                 // member; what follows it, if others took it, shows below.
-                ProcessOutcome::Rejected { .. } => {}
+                ProcessOutcome::Rejected { reason, .. } => {
+                    // A commit from this account's own place in the group:
+                    // another device of it moved the group on, and this one
+                    // is behind until that device's document comes (10).
+                    if reason == "SiblingCommit" && on_unreadable == OnUnreadable::Hold {
+                        let h = hold.get_or_insert_with(StoredHold::default);
+                        h.sibling_commit = Some(msg.cursor);
+                        h.sibling_since_ms = now;
+                        h.epoch = group.epoch();
+                        // What follows waits for that device's document.
+                        h.given_up_epoch = None;
+                        rescue = true;
+                    }
+                }
                 ProcessOutcome::Failed(_) => {
                     use crate::mls::framing::ContentType;
                     // Words that could not be read, or a step of the group
@@ -516,6 +693,12 @@ impl AccountRuntime {
                             content == ContentType::Application || epoch >= epoch_before
                         });
                     if lost {
+                        if on_unreadable == OnUnreadable::Hold
+                            && !give_up(&mut hold, msg.cursor, epoch_before, now)
+                        {
+                            rescue = true;
+                            break;
+                        }
                         note_unreadable(&mut record, &mut new_rows, &msg);
                     }
                 }
@@ -534,6 +717,27 @@ impl AccountRuntime {
         record.other_member = group.other_member(own_pk);
         record.unread_count = record.unread_count.saturating_add(new_unread);
         record.mention_count = record.mention_count.saturating_add(new_mentions);
+
+        // A held message read past (it opened, or was given up) is no longer
+        // held; a hold the group's epoch has left behind is over.
+        if let Some(h) = hold.as_mut() {
+            if h.cursor.is_some_and(|held| record.fetch_cursor >= held) {
+                h.cursor = None;
+                h.confirmed_ms = None;
+            }
+            if group.epoch() > h.epoch {
+                hold = None;
+            }
+        }
+        let hold = hold.filter(|h| {
+            h.cursor.is_some() || h.sibling_commit.is_some() || h.given_up_epoch.is_some()
+        });
+        if hold != hold_before {
+            self.store.locked().save_md_hold(gid, hold.as_ref())?;
+        }
+        if rescue {
+            self.md_rescue.notify_one();
+        }
 
         let summary_changed = (
             record.epoch,
@@ -641,6 +845,9 @@ impl AccountRuntime {
                 continue;
             }
 
+            // The tip first, so that a group another device moved on is not
+            // read with the state it left (multi-device 10.6).
+            rt.reconcile_before_reading().await;
             let _ = rt.catch_up_coordinator(&coord_pk).await;
             let (current_gids, cursors) = active_groups(&rt);
             if current_gids.is_empty() {

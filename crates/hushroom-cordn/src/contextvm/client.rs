@@ -1241,6 +1241,14 @@ pub mod test_support {
                 .collect()
         }
 
+        /// Puts `msg_64` at the end of the group's stream as if a member had
+        /// posted it, and gives its cursor: for bytes no member could open.
+        pub async fn post_raw(&self, gid: &str, msg_64: &str) -> i64 {
+            self.keep_post(gid.to_string(), msg_64.to_string())
+                .await
+                .cursor
+        }
+
         /// Puts a post at the end of its group's stream and tells whoever
         /// follows the group.
         async fn keep_post(&self, gid: String, msg_64: String) -> MsgRecordStored {

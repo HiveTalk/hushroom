@@ -36,7 +36,8 @@ use hushroom_cordn::contextvm::client::{ContextVmTransport, RelayTransport, Tran
 use hushroom_cordn::nostr::event::NostrEvent;
 use hushroom_cordn::nostr::relay::RelayPool;
 use hushroom_cordn::runtime::{
-    AccountRuntime, CHANGE_NOTICE_EVENT_PREFIX, TransportOverride, UNREADABLE_NOTICE,
+    AccountRuntime, CHANGE_NOTICE_EVENT_PREFIX, TransportOverride, UNREADABLE_EVENT_PREFIX,
+    UNREADABLE_NOTICE,
 };
 use hushroom_cordn::store::CordnStore;
 use serde_json::{Value, json};
@@ -1709,4 +1710,141 @@ async fn a_reference_device_takes_in_the_groups_hushroom_publishes() {
     send("the phone, renamed").await;
     last_is(&world.heard("bob").await, "the phone, renamed");
     last_is(&alice.heard(&gid).await, "the phone, renamed");
+}
+
+#[tokio::test]
+async fn each_side_reads_through_the_others_commit_points() {
+    let Some(world) = World::start().await else {
+        return;
+    };
+    let keys = hushroom_cordn::nostr::NostrKeys::generate();
+    let dir = tempfile::tempdir().unwrap();
+    CordnStore::open(dir.path())
+        .unwrap()
+        .set_blossom_servers(std::slice::from_ref(&world.media))
+        .unwrap();
+    let runtime = AccountRuntime::login_secret(
+        dir.path(),
+        &keys.secret_hex(),
+        TransportOverride::Fixed(Arc::new(world.way_out())),
+    )
+    .unwrap();
+    runtime
+        .add_coordinator(
+            &world.coordinator,
+            Some("Reference"),
+            vec![world.relay.clone()],
+            true,
+        )
+        .unwrap();
+    runtime
+        .reconcile_key_packages(&world.coordinator)
+        .await
+        .unwrap();
+    let alice = Hushroom { runtime, _dir: dir };
+    let bob = world.reference_client("bob").await;
+    let gid = alice
+        .runtime
+        .create_group(Some(&world.coordinator), "Shared", "", vec![], None)
+        .await
+        .unwrap()
+        .gid;
+    alice.runtime.invite_members(&gid, &[bob]).await.unwrap();
+    world.join("bob").await;
+
+    // Hushroom and a reference phone of Alice's share a tip.
+    let device = |name: &str| {
+        world.reference.ask(
+            "session",
+            json!({ "name": name, "privateKey": keys.secret_hex() }),
+        )
+    };
+    device("alice-tip").await;
+    let made = world
+        .reference
+        .ask(
+            "mdPublish",
+            json!({ "name": "alice-tip", "aliases": [], "tipRelay": world.relay }),
+        )
+        .await;
+    let connection = made["connection"].as_str().unwrap().to_string();
+    alice.runtime.pair_multi_device(&connection).await.unwrap();
+    device("alice-phone").await;
+    let taken = world
+        .reference
+        .ask(
+            "mdTake",
+            json!({ "name": "alice-phone", "connection": connection, "tipRelay": world.relay }),
+        )
+        .await;
+    let alias = taken["groups"][0]["alias"].as_str().unwrap().to_string();
+
+    // Hushroom commits twice, Bob speaking after each, and publishes once:
+    // the phone reads both through Hushroom's commit points.
+    for (name, said) in [("One", "after one"), ("Two", "after two")] {
+        alice
+            .runtime
+            .update_group_metadata(&gid, Some(name), None)
+            .await
+            .unwrap();
+        world.sync("bob").await;
+        world.say("bob", said).await;
+        alice.runtime.catch_up_group(&gid).await.unwrap();
+    }
+    alice.runtime.publish_multi_device().await.unwrap();
+    let caught = world
+        .reference
+        .ask(
+            "mdCatchUp",
+            json!({ "name": "alice-phone", "alias": alias, "connection": connection, "tipRelay": world.relay }),
+        )
+        .await;
+    assert_eq!(caught["steps"].as_array().unwrap().len(), 2, "{caught}");
+    let read: Vec<&str> = caught["received"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["kind"] == json!(KIND_TEXT))
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(read, ["after one", "after two"], "{caught}");
+    assert_eq!(caught["issues"], json!([]), "{caught}");
+    assert_eq!(caught["group"]["epoch"], json!(alice.epoch(&gid)));
+
+    // The phone commits, Bob speaks, the phone reads it and publishes into
+    // the same tip: Hushroom reads Bob through the phone's commit point.
+    world
+        .reference
+        .ask(
+            "updateMetadata",
+            json!({ "name": "alice-phone", "alias": alias, "metadata": { "name": "Three" } }),
+        )
+        .await;
+    world.sync("bob").await;
+    world.say("bob", "after three").await;
+    world
+        .reference
+        .ask("sync", json!({ "name": "alice-phone", "alias": alias }))
+        .await;
+    world
+        .reference
+        .ask(
+            "mdPublish",
+            json!({ "name": "alice-phone", "aliases": [alias], "tipRelay": world.relay, "connection": connection }),
+        )
+        .await;
+    let taken = alice.runtime.reconcile_tip().await.unwrap();
+    assert_eq!(taken.advanced, vec![gid.clone()], "{taken:?}");
+    assert!(alice.texts(&gid).contains(&"after three".to_string()));
+    let notices = alice
+        .runtime
+        .store_messages(&gid)
+        .unwrap()
+        .iter()
+        .filter(|m| m.event_id.starts_with(UNREADABLE_EVENT_PREFIX))
+        .count();
+    assert_eq!(notices, 0);
+    // In step afterwards, both ways.
+    world.say("bob", "last").await;
+    last_is(&alice.heard(&gid).await, "last");
 }

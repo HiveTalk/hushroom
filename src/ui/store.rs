@@ -1982,6 +1982,16 @@ impl HushroomStore {
 
         // Sync composer draft, placeholder & reset sticky timeline scroll on room switch or logout
         let sel = self.app.state.selected.clone();
+        // A rename of the open conversation reaches the placeholder too.
+        if self.synced_room_id == sel {
+            let ph = composer_placeholder(&self.app.state);
+            if self.composer_input.read(cx).placeholder != ph {
+                self.composer_input.update(cx, |s, cx| {
+                    s.placeholder = ph;
+                    cx.notify();
+                });
+            }
+        }
         if self.synced_room_id != sel
             || self.synced_reset_version != self.app.state.reset_version
             || self.synced_selection_version != self.app.state.selection_version
@@ -1990,17 +2000,7 @@ impl HushroomStore {
             self.synced_reset_version = self.app.state.reset_version;
             self.synced_selection_version = self.app.state.selection_version;
             let draft = self.app.state.draft().to_owned();
-            let ph: SharedString = if let Some(room) = self.app.state.selected_room() {
-                if room.direct {
-                    format!("Message @{} — Enter to send · Shift+Enter for new line", room.name)
-                        .into()
-                } else {
-                    format!("Message #{} — Enter to send · Shift+Enter for new line", room.name)
-                        .into()
-                }
-            } else {
-                "Write a message...".into()
-            };
+            let ph = composer_placeholder(&self.app.state);
             self.composer_input.update(cx, |s, cx| {
                 s.placeholder = ph;
                 s.set_content(draft, cx);
@@ -4098,5 +4098,19 @@ fn error_toast(message: &str) -> (String, Option<String>) {
             (what.to_owned(), Some(why.to_owned()))
         }
         _ => ("Something went wrong".to_owned(), Some(message.to_owned())),
+    }
+}
+
+/// What the composer shows before anything is typed: the open
+/// conversation's name.
+fn composer_placeholder(state: &hushroom_core::application::AppState) -> SharedString {
+    match state.selected_room() {
+        Some(room) if room.direct => {
+            format!("Message @{} — Enter to send · Shift+Enter for new line", room.name).into()
+        }
+        Some(room) => {
+            format!("Message #{} — Enter to send · Shift+Enter for new line", room.name).into()
+        }
+        None => "Write a message...".into(),
     }
 }

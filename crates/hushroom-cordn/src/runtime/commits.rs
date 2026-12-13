@@ -37,6 +37,9 @@ pub const TOO_LARGE_CHANGE: &str = "This change is too large for the coordinator
 
 const LOST_CHANGE_ERROR: &str =
     "Someone else changed the group first, so this change was not applied. Try again.";
+/// Said when a change is refused because this device is behind another
+/// device of the same account in the group (Cordn multi-device 10.6).
+pub const BEHIND_CHANGE_ERROR: &str = "This group was changed on another of your devices, and that change has not reached this one yet, so this change was not made. If it does not arrive, open the other device with sync on.";
 pub(super) const UNSETTLED_CHANGE_ERROR: &str =
     "An earlier change to this group is still being confirmed. Try again in a moment.";
 
@@ -109,6 +112,19 @@ impl AccountRuntime {
     ) -> Result<LandedCommit, RuntimeError> {
         let gid = record.gid.as_str();
         let own_pk = self.signer.pubkey_hex();
+        // A device that knows it is behind another of this account's in the
+        // group stages nothing from what it has: the commit would split the
+        // group between the two (10.6). The tip is read so it catches up.
+        let behind = self.on_unreadable() == super::catch_up::OnUnreadable::Hold
+            && self
+                .store
+                .locked()
+                .load_md_hold(gid)?
+                .is_some_and(|h| h.cursor.is_some() || h.sibling_commit.is_some());
+        if behind {
+            self.md_rescue.notify_one();
+            return Err(RuntimeError::Invalid(BEHIND_CHANGE_ERROR.into()));
+        }
         // Before anything is stored: a commit the coordinator refuses for
         // its size would be undone at the next read anyway, and a welcome
         // it refuses would leave whoever the commit added with no way in.
@@ -182,7 +198,7 @@ impl AccountRuntime {
         // that timed out may have landed, and one that landed may have come
         // after another member's commit.
         let read = self.read_group_locked(gid).await;
-        if read.is_ok() {
+        if read.is_ok() && !self.reading_held(gid) {
             self.withdraw_unlanded_commit(gid, false)?;
         }
         let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {

@@ -1,7 +1,7 @@
 # Multi-device: a proposal
 
 Status: decided on 2026-12-13 and being built; written 2026-12-06. Nothing here is built,
-apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published), [stage 2](#stage-2-publish) and the question about
+apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published), [stage 2](#stage-2-publish), [stage 3](#stage-3-read-in-the-right-order) and the question about
 another device's key package
 ([what goes wrong today](#what-goes-wrong-today), point 3). The decisions
 it needs are [at the end](#decisions-this-needs). On 2026-12-07 the work
@@ -300,10 +300,10 @@ Built on 2026-12-13:
 Left for later stages:
 
 - Messages of the later epoch between the sibling's commit and its
-  document's cursor are not read here: the document's state has used their
-  keys. Reading them needs the `prev` chain and the commit-point document
-  (spec 8.5), [stage 3](#stage-3-read-in-the-right-order).
-- The tip is read on a timer, not followed as it changes.
+  document's cursor were not read here: the document's state has used their
+  keys. Since [stage 3](#stage-3-read-in-the-right-order) they are read
+  through the `prev` chain and the commit-point document (spec 8.5).
+- The tip was read on a timer; since stage 2 it is followed as it changes.
 - A group left on this device comes back if another device publishes a
   later epoch of it. That is the spec's rule (10): a tombstone stops a
   device following a group, not being in it, and any commit raises the
@@ -377,9 +377,10 @@ Built on 2026-12-13:
 
 Left for later stages:
 
-- Messages between a commit point and the live document's cursor are not
-  read by a device that moves forward; the walk back through `prev` is
-  [stage 3](#stage-3-read-in-the-right-order).
+- Messages between a commit point and the live document's cursor were not
+  read by a device that moves forward; since
+  [stage 3](#stage-3-read-in-the-right-order) the walk back through `prev`
+  reads them.
 - Two devices committing in one group from the same epoch each publish, and
   the later tip wins: forks are [stage 4](#stage-4-forks-and-repair).
 - This device's own last-resort key package is not published in the meta
@@ -388,8 +389,8 @@ Left for later stages:
 - A document the tip lists that cannot be fetched holds every publish back,
   on every Hushroom device, until it can be: the spec's rule (never push
   without having taken the tip in). If a server drops a document for good,
-  carrying that entry through unchanged may be the better choice; that is
-  for [stage 3](#stage-3-read-in-the-right-order) to decide.
+  carrying that entry through unchanged may be the better choice. Stage 3
+  left this as the spec has it; it is worth changing only if it is seen.
 - The reference client's `readTip` closes its subscription before the relay
   has sent anything, so against a relay on a socket it never returns; the
   interop driver reads the tip itself. Worth reporting upstream.
@@ -403,6 +404,75 @@ Left for later stages:
 - No commit is staged from a state known to be behind.
 - Catching up through `prev`, so that a device that was off through
   several epochs loses nothing those documents cover.
+
+Built on 2026-12-13 (`runtime/catch_up.rs`, `runtime/md_documents.rs`):
+
+- **Holding.** With sync on, a message this device cannot open stops the
+  group's reading there instead of being passed over (`OnUnreadable::Hold`):
+  the cursor stays below it, nothing after it is read first, and the tip is
+  read at once (`md_rescue`, answered by the tip watch). A commit from this
+  account's own place in the group is noted as another device having moved
+  on (`StoredHold::sibling_commit`). The hold is kept per group in the store
+  (`md.hold.<gid>`). A read of the tip that finds nothing newer for a held
+  group marks it current as of when that read began; the message is then
+  given up with the notice there was before, and reading goes on past it;
+  the others this state cannot open at that epoch are then passed over at
+  once, so a run of them costs one read of the tip. After another device's
+  commit that waits until two minutes after the commit was seen, so that
+  device has time to publish; one that never does (the account signed in
+  somewhere without sync) does not stop the group's reading. A document that
+  comes later still reads what was given up: moving forward reads again
+  from the document's cursor. Without sync, or once a later state takes
+  over, a message is passed over as before. The 45-second sync reads the
+  tip again while any group is held, should a rescue have been missed. A read that stopped at a held message does not count as having
+  reached the end, so a commit of this device's it did not see is not
+  undone.
+- **Behind, no commits.** A group with a hold, or behind another device's
+  commit, refuses a change of this device's with "This group was changed on
+  another of your devices, and that change has not reached this one yet",
+  and the tip is read. It stays refused until that device's document comes:
+  a commit from the epoch this device is at would split the group.
+- **The tip first.** Each coordinator's stream reads the tip before it reads
+  and whenever it opens again; streams opening together share one read, and
+  one that cannot be had in ten seconds does not stop them, since a hold
+  keeps what is unread.
+- **Through `prev`.** A group moving forward walks its `prev` chain back to
+  its own epoch, up to 64 documents, and keeps for each epoch between the
+  document with the lowest cursor. The stream is read up to each one's
+  cursor with the state before it, passing over only what that state cannot
+  open, then that document's state is taken; last, the live document's, so
+  this device sends from where the other device's ratchet is. A document
+  further back that cannot be fetched ends the walk there, and the epochs
+  before it are read as well as this device's state can. A read of the
+  stream that fails leaves the group as it was, to be tried again.
+- Tests: `crates/hushroom-cordn/tests/multi_device.rs` (a device away
+  through two commits reads what was sent in each; a message another device
+  has the key to waits for it, and a change made meanwhile is refused; a
+  message nothing opens is given up once the tip has nothing newer; runs of
+  bytes nothing opens, between Bob's messages, cost one read of the tip
+  (seeded, `HUSHROOM_FUZZ_SEED` picks others); a stream
+  opening after another device moved on reads the tip first), and
+  `each_side_reads_through_the_others_commit_points` in
+  `tests/interop_reference.rs`: the reference client walks Hushroom's chain
+  across two commits with `walkGroupChain` and `catchUpGroupFromChain`, and
+  Hushroom walks the reference's across one. Each test fails with its part
+  switched off.
+
+Left for later stages:
+
+- Application sends are not held after a run of unreadable messages (a
+  SHOULD in spec 10.6).
+- A hold lasts while the tip cannot be read at all, as the spec has it: a
+  group stays stopped at the message until a relay holding the tip answers.
+- "Nothing newer" is what the relays answering within 600 ms of the first
+  say. A slower relay with a newer tip can have a message given up early;
+  it is read again when that tip is next read, as above.
+- A group behind another device's commit that never publishes stays
+  unable to take changes from this device; leaving and joining again is
+  the way out.
+- Whether a chain document is the state this device has (the epoch
+  fingerprint) is not checked: forks are
+  [stage 4](#stage-4-forks-and-repair).
 
 ### Stage 4: forks and repair
 

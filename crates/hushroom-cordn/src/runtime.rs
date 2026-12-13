@@ -56,7 +56,7 @@ use crate::secret::SecretString;
 use crate::store::{
     AckRecord, CoordinatorRecord, CordnStore, GroupInfo, GroupRecord, JoinRequestRecord,
     KeyPackageInfo, KeyPackageRecord, KindMessage, MessageRecord, OutboundEchoRecord,
-    ProfileRecord, StoredAccountAuth, StoredMdConfig, WelcomeRecord,
+    ProfileRecord, StoredAccountAuth, StoredHold, StoredMdConfig, WelcomeRecord,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -85,7 +85,9 @@ pub use md_documents::{TipPublish, TipReconcile};
 mod multi_device;
 pub use catch_up::{SIBLING_SEND_NOTICE, UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE};
 mod commits;
-pub use commits::{CHANGE_NOTICE_EVENT_PREFIX, LOST_CHANGE_NOTICE, UNDONE_CHANGE_NOTICE};
+pub use commits::{
+    BEHIND_CHANGE_ERROR, CHANGE_NOTICE_EVENT_PREFIX, LOST_CHANGE_NOTICE, UNDONE_CHANGE_NOTICE,
+};
 mod people;
 pub use crate::store::CoordinatorPurge;
 pub use coordinators::PurgedCoordinator;
@@ -189,6 +191,12 @@ pub struct AccountRuntime {
     /// Woken when this device has something for its other devices: a
     /// commit of its own landed, or a group was made, joined or left.
     md_wake: Arc<tokio::sync::Notify>,
+    /// Woken when a group's reading stopped at a message this device could
+    /// not open: the tip is read at once (multi-device 10.6).
+    md_rescue: Arc<tokio::sync::Notify>,
+    /// When the tip was last read and taken in, so that the coordinators'
+    /// streams opening at once share one read.
+    md_reconciled: Arc<StdMutex<Option<tokio::time::Instant>>>,
 }
 
 impl AccountRuntime {
@@ -383,6 +391,8 @@ impl AccountRuntime {
             looks: Arc::new(tokio::sync::Semaphore::new(LOOKS_AT_ONCE)),
             events_tx,
             md_wake: Arc::new(tokio::sync::Notify::new()),
+            md_rescue: Arc::new(tokio::sync::Notify::new()),
+            md_reconciled: Arc::new(StdMutex::new(None)),
         }))
     }
 

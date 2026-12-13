@@ -19,7 +19,9 @@ use hushroom_cordn::mls::codecs::CordnGroup;
 use hushroom_cordn::nostr::NostrKeys;
 use hushroom_cordn::nostr::relay::RelayPool;
 use hushroom_cordn::nostr::signer::AccountSigner;
-use hushroom_cordn::runtime::{AccountRuntime, TransportOverride, UNREADABLE_EVENT_PREFIX};
+use hushroom_cordn::runtime::{
+    AccountRuntime, BEHIND_CHANGE_ERROR, TransportOverride, UNREADABLE_EVENT_PREFIX,
+};
 use hushroom_cordn::store::CordnStore;
 
 #[path = "support/blossom.rs"]
@@ -743,13 +745,14 @@ async fn the_commit_point_goes_out_under_the_live_state() {
     .epoch();
     assert_eq!(point_epoch, epoch(&fleet.desktop, &gid));
 
-    // The laptop, behind, moves on and reads what comes next. Bob's message
-    // before the live document's cursor needs the walk back through `prev`
-    // to the commit point (stage 3).
+    // The laptop, behind, moves on: through the commit point it reads Bob's
+    // message before the live document's cursor, then what comes next.
     assert_eq!(
         laptop.reconcile_tip().await.unwrap().advanced,
         vec![gid.clone()]
     );
+    assert!(texts(&laptop, &gid).contains(&"after the rename".to_string()));
+    assert_eq!(notices(&laptop, &gid), 0);
     fleet.bob.send_text(&gid, "next", None).await.unwrap();
     laptop.catch_up_group(&gid).await.unwrap();
     assert!(texts(&laptop, &gid).contains(&"next".to_string()));
@@ -1118,4 +1121,212 @@ async fn a_following_device_takes_in_the_tip_as_it_changes() {
         laptop.store_group(&gid).unwrap().unwrap().status == "left"
     })
     .await;
+}
+
+/// How many lines say a message could not be read here.
+fn notices(runtime: &AccountRuntime, gid: &str) -> usize {
+    runtime
+        .store_messages(gid)
+        .unwrap()
+        .iter()
+        .filter(|m| m.event_id.starts_with(UNREADABLE_EVENT_PREFIX))
+        .count()
+}
+
+/// Bob reads the group, then sends `text` in it.
+async fn bob_says(fleet: &Fleet, text: &str) {
+    fleet.bob.catch_up_group(&fleet.gid).await.unwrap();
+    fleet.bob.send_text(&fleet.gid, text, None).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_device_away_through_two_commits_reads_what_was_sent_in_each() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+    let start = epoch(&laptop, &gid);
+
+    // While the laptop is away the desktop commits twice, Bob speaking
+    // after each, and the desktop reads all of it before it publishes.
+    fleet.rename(&fleet.desktop, "One").await;
+    bob_says(&fleet, "in the first").await;
+    fleet.desktop.catch_up_group(&gid).await.unwrap();
+    fleet.rename(&fleet.desktop, "Two").await;
+    bob_says(&fleet, "in the second").await;
+    fleet.desktop.catch_up_group(&gid).await.unwrap();
+    fleet.desktop.publish_multi_device().await.unwrap();
+
+    // The laptop walks back to each commit and reads each epoch with its
+    // own state: nothing is lost, and nothing says so.
+    assert_eq!(
+        laptop.reconcile_tip().await.unwrap().advanced,
+        vec![gid.clone()]
+    );
+    assert_eq!(epoch(&laptop, &gid), start + 2);
+    let read = texts(&laptop, &gid);
+    for said in ["in the first", "in the second"] {
+        assert!(
+            read.contains(&said.to_string()),
+            "{said} missing from {read:?}"
+        );
+    }
+    assert_eq!(notices(&laptop, &gid), 0);
+    // And it goes on in step with the group.
+    bob_says(&fleet, "after").await;
+    laptop.catch_up_group(&gid).await.unwrap();
+    assert!(texts(&laptop, &gid).contains(&"after".to_string()));
+    laptop
+        .send_text(&gid, "from the laptop", None)
+        .await
+        .unwrap();
+    fleet.bob.catch_up_group(&gid).await.unwrap();
+    assert!(texts(&fleet.bob, &gid).contains(&"from the laptop".to_string()));
+}
+
+#[tokio::test]
+async fn a_message_another_device_has_the_key_to_waits_for_it() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+    let _follow = laptop.start_multi_device_follow();
+
+    // The desktop renames and Bob speaks in the new epoch, before the
+    // desktop has published: the laptop cannot open it yet.
+    fleet.rename(&fleet.desktop, "Moved on").await;
+    bob_says(&fleet, "in the new epoch").await;
+    laptop.catch_up_group(&gid).await.unwrap();
+    assert!(!texts(&laptop, &gid).contains(&"in the new epoch".to_string()));
+    assert_eq!(notices(&laptop, &gid), 0, "a held message was given up");
+
+    // Behind, the laptop makes no change of its own.
+    let refused = laptop
+        .update_group_metadata(&gid, Some("Split"), None)
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains(BEHIND_CHANGE_ERROR),
+        "{refused}"
+    );
+
+    // The desktop publishes; the laptop takes it in as it comes and reads
+    // the message, with no sync asked for and nothing said lost.
+    fleet.desktop.publish_multi_device().await.unwrap();
+    eventually("the held message being read", || {
+        texts(&laptop, &gid).contains(&"in the new epoch".to_string())
+    })
+    .await;
+    assert_eq!(notices(&laptop, &gid), 0);
+    laptop
+        .update_group_metadata(&gid, Some("From the laptop"), None)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_message_nothing_opens_is_given_up_once_the_tip_has_nothing_newer() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+
+    // Bytes no state opens, then a message that does.
+    fleet
+        ._coordinator
+        .post_raw(&gid, "bm90IGEgbWVzc2FnZQ==")
+        .await;
+    bob_says(&fleet, "after the noise").await;
+
+    // Held at first: the tip may have the state that opens it.
+    laptop.catch_up_group(&gid).await.unwrap();
+    assert!(!texts(&laptop, &gid).contains(&"after the noise".to_string()));
+    assert_eq!(notices(&laptop, &gid), 0);
+
+    // The tip has nothing newer: it is given up, said, and read past.
+    laptop.reconcile_tip().await.unwrap();
+    assert!(texts(&laptop, &gid).contains(&"after the noise".to_string()));
+    assert_eq!(notices(&laptop, &gid), 1);
+}
+
+#[tokio::test]
+async fn runs_of_bytes_nothing_opens_cost_one_read_of_the_tip() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+
+    // Runs of noise of every length between Bob's messages, in an order
+    // fixed by the seed.
+    let mut seed: u64 = std::env::var("HUSHROOM_FUZZ_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0x5eed);
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut said = Vec::new();
+    let mut runs = 0;
+    for n in 0..12 {
+        let noise = next() % 4;
+        if noise > 0 {
+            runs += 1;
+        }
+        for _ in 0..noise {
+            let len = 1 + (next() % 200) as usize;
+            let bytes: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+            let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes);
+            fleet._coordinator.post_raw(&gid, &b64).await;
+        }
+        let text = format!("said {n}");
+        bob_says(&fleet, &text).await;
+        said.push(text);
+    }
+
+    laptop.catch_up_group(&gid).await.unwrap();
+    laptop.reconcile_tip().await.unwrap();
+    let read = texts(&laptop, &gid);
+    for text in &said {
+        assert!(read.contains(text), "{text} missing from {read:?}");
+    }
+    assert!(
+        notices(&laptop, &gid) <= runs,
+        "more than one line for each run"
+    );
+}
+
+#[tokio::test]
+async fn a_stream_opening_after_another_device_moved_on_reads_the_tip_first() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+
+    fleet.rename(&fleet.desktop, "Before the laptop woke").await;
+    bob_says(&fleet, "while it slept").await;
+    fleet.desktop.catch_up_group(&gid).await.unwrap();
+    fleet.desktop.publish_multi_device().await.unwrap();
+
+    // Only the coordinator's stream runs: it reads the tip before it reads.
+    let _stream = laptop
+        .start_stream_loop(fleet.coordinator_pk.clone())
+        .await
+        .unwrap();
+    eventually("the message read from the stream", || {
+        texts(&laptop, &gid).contains(&"while it slept".to_string())
+    })
+    .await;
+    assert_eq!(notices(&laptop, &gid), 0);
+    assert_eq!(
+        name(&laptop, &gid).as_deref(),
+        Some("Before the laptop woke")
+    );
 }

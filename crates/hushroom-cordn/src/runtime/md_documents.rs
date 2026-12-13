@@ -46,6 +46,10 @@ enum Applied {
     Deferred,
 }
 
+/// How many documents back a group's `prev` chain is followed (8.5). A
+/// device further behind reads the rest as well as its own state can.
+const CHAIN_DEPTH: usize = 64;
+
 /// The lock held while the tip is read and taken in, or written.
 const MD_LOCK: &str = "\u{0}multi-device";
 
@@ -84,20 +88,86 @@ impl AccountRuntime {
         }
         let lock = self.group_lock(MD_LOCK).await;
         let _guard = lock.lock().await;
+        let read_at = now_unix_millis();
         let tip = self.read_tip(&cfg).await?;
-        if tip.outer.is_none() {
+        if tip.answered == 0 {
             return Ok(TipReconcile::default());
         }
-        let contents = tip.contents.ok_or_else(|| {
-            RuntimeError::Invalid(
-                "the sync key on the relays does not open with this account".into(),
-            )
-        })?;
-        self.take_in(&cfg, &contents).await
+        let out = match tip.contents {
+            Some(contents) => self.take_in(&cfg, &contents).await?,
+            None if tip.outer.is_none() => TipReconcile::default(),
+            None => {
+                return Err(RuntimeError::Invalid(
+                    "the sync key on the relays does not open with this account".into(),
+                ));
+            }
+        };
+        *self.md_reconciled.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(tokio::time::Instant::now());
+        self.settle_holds(read_at, &out).await;
+        Ok(out)
+    }
+
+    /// Reads the tip before a coordinator's stream is read (10.6), unless it
+    /// was read moments ago, and for no longer than a short wait: a group
+    /// it could not catch up is held at what it cannot open, not passed over.
+    pub(super) async fn reconcile_before_reading(&self) {
+        let Ok(cfg) = self.md_config() else { return };
+        if !self.md_ready(&cfg) {
+            return;
+        }
+        let recent = self
+            .md_reconciled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(5));
+        if recent {
+            return;
+        }
+        match tokio::time::timeout(std::time::Duration::from_secs(10), self.reconcile_tip()).await {
+            Ok(Err(e)) => tracing::debug!(%e, "tip not read before reading the streams"),
+            Err(_) => tracing::debug!("tip not read in time before reading the streams"),
+            Ok(Ok(_)) => {}
+        }
+    }
+
+    /// After a read of the tip that began at `read_at`: each group held at a
+    /// message it could not open, for which the tip has nothing newer, is
+    /// marked as current as of then, so the message can be given up; then
+    /// each held group is read again.
+    async fn settle_holds(&self, read_at: i64, out: &TipReconcile) {
+        let held = self.store.locked().md_held_groups().unwrap_or_default();
+        if held.is_empty() {
+            return;
+        }
+        let state = self.store.locked().load_md_state().unwrap_or_default();
+        for gid in &held {
+            if out.unresolved.contains(gid) {
+                continue;
+            }
+            let lock = self.group_lock(gid).await;
+            let _guard = lock.lock().await;
+            let store = self.store.locked();
+            let (Ok(Some(mut hold)), Ok(Some(record))) =
+                (store.load_md_hold(gid), store.load_group(gid))
+            else {
+                continue;
+            };
+            let newer = state.epochs.get(gid).is_some_and(|&e| e > record.epoch);
+            if !newer && hold.confirmed_ms.is_none_or(|c| c < read_at) {
+                hold.confirmed_ms = Some(read_at);
+                let _ = store.save_md_hold(gid, Some(&hold));
+            }
+        }
+        for gid in held {
+            if let Err(e) = Box::pin(self.catch_up_group(&gid)).await {
+                tracing::debug!(%gid, %e, "held group not read again");
+            }
+        }
     }
 
     /// Whether multi-device sync is on and its tip can be reached.
-    fn md_ready(&self, cfg: &StoredMdConfig) -> bool {
+    pub(super) fn md_ready(&self, cfg: &StoredMdConfig) -> bool {
         cfg.enabled && !cfg.eph_hex.is_empty() && !cfg.d_tag.is_empty() && self.md_live(cfg)
     }
 
@@ -153,7 +223,8 @@ impl AccountRuntime {
             }
             let applied = match self.fetch_document(&servers, &entry.address, &opener).await {
                 Ok(Document::Group(doc)) if doc.gid == entry.gid => {
-                    self.apply_group_document(&doc, &mut state).await
+                    self.apply_group_document(&doc, &mut state, &servers, &opener)
+                        .await
                 }
                 Ok(_) => Err(RuntimeError::Invalid(format!(
                     "the tip's document for {} is not that group's",
@@ -274,45 +345,28 @@ impl AccountRuntime {
         Err(RuntimeError::Blossom(last))
     }
 
-    /// Takes one group document in by the highest-epoch rule (8, 9).
+    /// Takes one group document in by the highest-epoch rule (8, 9). A
+    /// group this device has at a lower epoch is moved forward through the
+    /// documents its `prev` chain reaches (8.5): the stream is read up to
+    /// each one's cursor with the state before it, so what was sent in the
+    /// epochs between is read rather than lost.
     async fn apply_group_document(
         &self,
         doc: &GroupDocument,
         state: &mut StoredMdState,
+        servers: &[String],
+        opener: &Opener,
     ) -> Result<(Applied, u64), RuntimeError> {
-        let bytes = zeroize::Zeroizing::new(
-            doc.client_state_bytes()
-                .map_err(|e| RuntimeError::Invalid(e.to_string()))?,
-        );
-        let incoming = CordnGroup::from_ts_mls_client_state(&bytes, &BTreeMap::new())
-            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        if incoming.gid() != doc.gid {
-            return Err(RuntimeError::Invalid(
-                "a group document's state is of another group".into(),
-            ));
-        }
-        let own_pk = self.signer.pubkey_hex().to_string();
-        if !incoming
-            .own_identity_hex()
-            .is_some_and(|id| id.eq_ignore_ascii_case(&own_pk))
-        {
-            return Err(RuntimeError::Invalid(
-                "a group document holds another account's place in its group".into(),
-            ));
-        }
+        let incoming = self.document_group(doc)?;
         let epoch = incoming.epoch();
-        // Before leaving the epoch it is in, this device reads what that
-        // epoch still has for it: the document's state has used up the keys
-        // of what came before its cursor.
-        let moving_on = self.store_group(&doc.gid)?.is_some_and(|r| {
+        let local = self.store_group(&doc.gid)?;
+        let moving_on = local.as_ref().is_some_and(|r| {
             r.status == "active" && epoch > r.epoch && !state.removed.contains_key(&doc.gid)
         });
-        if moving_on
-            && self.store.locked().pending_commits(&doc.gid)?.is_empty()
-            && let Err(e) = Box::pin(self.catch_up_group(&doc.gid)).await
-        {
-            tracing::warn!(gid = %doc.gid, %e, "catch-up before moving forward failed");
-        }
+        let steps = match &local {
+            Some(r) if moving_on => self.chain_steps(doc, r.epoch, servers, opener).await,
+            _ => Vec::new(),
+        };
         let lock = self.group_lock(&doc.gid).await;
         let _guard = lock.lock().await;
 
@@ -325,8 +379,7 @@ impl AccountRuntime {
             state.removed.remove(&doc.gid);
         }
 
-        let local = self.store_group(&doc.gid)?;
-        let Some(mut record) = local else {
+        let Some(mut record) = self.store_group(&doc.gid)? else {
             self.seed_group(doc, &incoming)?;
             return Ok((Applied::Seeded, epoch));
         };
@@ -342,9 +395,118 @@ impl AccountRuntime {
         if !self.store.locked().pending_commits(&doc.gid)?.is_empty() {
             return Ok((Applied::Deferred, epoch));
         }
-        // Forward: the state the document carries, keeping the exporter
-        // secrets of the epochs this device leaves, so a late message sealed
-        // under them still opens.
+        if followed {
+            // Each epoch's part of the stream is read with that epoch's
+            // state, the oldest the chain has, then its document's state is
+            // taken; last, the live document's. A read that fails leaves the
+            // group as it was, to be tried again.
+            for step in steps.iter().chain(std::iter::once(doc)) {
+                if let Err(e) = self.read_group_until_locked(&doc.gid, step.cursor).await {
+                    tracing::warn!(gid = %doc.gid, %e, "the stream before a document could not be read");
+                    return Ok((Applied::Deferred, epoch));
+                }
+                record = self
+                    .store_group(&doc.gid)?
+                    .ok_or_else(|| RuntimeError::Invalid(format!("Group {} not found", doc.gid)))?;
+                if std::ptr::eq(step, doc) {
+                    break;
+                }
+                self.adopt_document_state(&mut record, step)?;
+            }
+        }
+        self.adopt_document_state(&mut record, doc)?;
+        let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
+            gid: doc.gid.clone(),
+        });
+        Ok((Applied::Advanced, epoch))
+    }
+
+    /// The group a document's state makes, checked to be the document's
+    /// group and to hold this account's place in it.
+    fn document_group(&self, doc: &GroupDocument) -> Result<CordnGroup, RuntimeError> {
+        let bytes = zeroize::Zeroizing::new(
+            doc.client_state_bytes()
+                .map_err(|e| RuntimeError::Invalid(e.to_string()))?,
+        );
+        let group = CordnGroup::from_ts_mls_client_state(&bytes, &BTreeMap::new())
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        if group.gid() != doc.gid {
+            return Err(RuntimeError::Invalid(
+                "a group document's state is of another group".into(),
+            ));
+        }
+        let own_pk = self.signer.pubkey_hex();
+        if !group
+            .own_identity_hex()
+            .is_some_and(|id| id.eq_ignore_ascii_case(own_pk))
+        {
+            return Err(RuntimeError::Invalid(
+                "a group document holds another account's place in its group".into(),
+            ));
+        }
+        Ok(group)
+    }
+
+    /// The documents between this device's epoch and `doc`'s, read back
+    /// through `prev` (8.5): for each epoch above `local_epoch` the one with
+    /// the lowest cursor (published right after that epoch's commit, before
+    /// its keys were used), oldest first. The walk stops at this device's
+    /// epoch, at a document of another group, or after [`CHAIN_DEPTH`]; one
+    /// that cannot be fetched ends it there, and the epochs before it are
+    /// read as well as this device's state can, as with no chain at all.
+    async fn chain_steps(
+        &self,
+        doc: &GroupDocument,
+        local_epoch: u64,
+        servers: &[String],
+        opener: &Opener,
+    ) -> Vec<GroupDocument> {
+        let mut by_epoch: BTreeMap<u64, GroupDocument> = BTreeMap::new();
+        let mut next = doc.prev.clone();
+        for _ in 0..CHAIN_DEPTH {
+            let Some(address) = next.take() else { break };
+            let older = match self.fetch_document(servers, &address, opener).await {
+                Ok(Document::Group(older)) if older.gid == doc.gid => older,
+                Ok(_) => break,
+                Err(e) => {
+                    tracing::warn!(gid = %doc.gid, %e, "a document further back could not be read");
+                    break;
+                }
+            };
+            let Ok(group) = self.document_group(&older) else {
+                break;
+            };
+            if group.epoch() <= local_epoch {
+                // Stage 4 checks here that this document is the state this
+                // device has (the epoch fingerprint, 10), and not a fork.
+                break;
+            }
+            next = older.prev.clone();
+            if older.cursor < doc.cursor
+                && by_epoch
+                    .get(&group.epoch())
+                    .is_none_or(|have| older.cursor < have.cursor)
+            {
+                by_epoch.insert(group.epoch(), older);
+            }
+        }
+        let mut steps: Vec<GroupDocument> = by_epoch.into_values().collect();
+        steps.sort_by_key(|d| d.cursor);
+        steps
+    }
+
+    /// Takes the state `doc` carries in place of the group's, keeping the
+    /// exporter secrets of the epochs it leaves so a late message sealed
+    /// under them still opens, and reads on from the document's cursor.
+    fn adopt_document_state(
+        &self,
+        record: &mut GroupRecord,
+        doc: &GroupDocument,
+    ) -> Result<(), RuntimeError> {
+        let bytes = zeroize::Zeroizing::new(
+            doc.client_state_bytes()
+                .map_err(|e| RuntimeError::Invalid(e.to_string()))?,
+        );
         let local_group = CordnGroup::restore_snapshot(&record.state_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let advanced = CordnGroup::from_ts_mls_client_state(
@@ -355,34 +517,32 @@ impl AccountRuntime {
         let snap = advanced
             .snapshot()
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let own_pk = self.signer.pubkey_hex();
         record.state_bytes = snap.into();
         record.epoch = advanced.epoch();
         record.metadata = advanced.metadata();
         record.member_count = advanced.members().len();
-        record.other_member = advanced.other_member(&own_pk);
-        // Read again from the document's cursor. The catch-up above may have
-        // gone past it with keys that could not open the later epoch; what
-        // it did read is kept once, as messages are stored by cursor.
+        record.other_member = advanced.other_member(own_pk);
+        // Read again from the document's cursor: what was passed over after
+        // it, with keys that could not open it, is read now; what was read
+        // is kept once, as messages are stored by cursor.
         record.fetch_cursor = doc.cursor;
         record.last_cursor = record.last_cursor.max(doc.cursor);
         record.status = "active".into();
         record.behind_cursor = None;
         record.branch = None;
-        {
-            let store = self.store.locked();
-            // The lines saying a message after the cursor could not be read
-            // go: the message is read now, and would not be stored over them.
-            store.delete_messages_with_event_prefix_after(
-                &doc.gid,
-                UNREADABLE_EVENT_PREFIX,
-                doc.cursor,
-            )?;
-            store.save_group(&record)?;
-        }
-        let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
-            gid: doc.gid.clone(),
-        });
-        Ok((Applied::Advanced, epoch))
+        let store = self.store.locked();
+        // Whatever reading held for, it is read again with this state.
+        store.save_md_hold(&doc.gid, None)?;
+        // The lines saying a message after the cursor could not be read go:
+        // the message is read now, and would not be stored over them.
+        store.delete_messages_with_event_prefix_after(
+            &doc.gid,
+            UNREADABLE_EVENT_PREFIX,
+            doc.cursor,
+        )?;
+        store.save_group(record)?;
+        Ok(())
     }
 
     /// Sets up a group this device did not have from its document (9): its
