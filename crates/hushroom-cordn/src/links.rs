@@ -1,4 +1,11 @@
-//! Staircase & `cordn-web` link parser and builder (`cordn1`, `nprofile1`, `npub1`, `https://staircase.chat/app/...`, `https://cordn.net/...`).
+//! Cordn link parser and builder (`cordn1`, `nprofile1`, `npub1`, `https://cordn.net/...`).
+//!
+//! Links Hushroom makes hang off its instance's web site
+//! ([`instance::InstanceProfile::web_origin`]) in the path form the reference
+//! web client writes: `<site>chat/cordn1...`. Hushroom no longer writes
+//! Staircase's links (staircase.chat has diverged from the Cordn spec), but
+//! links from any known site, Staircase's `#`-fragment form under `/app/`
+//! included, are still read.
 
 pub use crate::group_ref::GroupRef;
 use crate::instance;
@@ -10,8 +17,6 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as B64_STD, URL_SAFE_NO_PAD as B64_URL};
 use serde_json::Value;
 
-/// The `cordn-web` app hosted on cordn.net. It reads the same `#cordn1...`
-/// fragment links as an instance's own web app.
 /// Where the reference web client is served. It routes by path
 /// (`/chat/cordn1...`, `/chat/coordinators?c=...`) from the site's root, where
 /// Staircase's routes hang off a fragment under `/app/`. There is no `/app`
@@ -243,13 +248,14 @@ pub fn group_code(reference: &GroupRef, name: Option<&str>, icon: Option<&str>) 
     }
 }
 
+/// A group's web invite on the instance's site: `<site>chat/cordn1...?m=...`.
 pub fn group_share(reference: &GroupRef, name: Option<&str>, icon: Option<&str>) -> Option<String> {
     group_code(reference, name, icon)
-        .map(|code| format!("{}#{code}", instance::active().web_origin))
+        .map(|code| format!("{}chat/{code}", instance::active().web_origin))
 }
 
-/// How a group invite is presented when copied or shared: a web link on one of
-/// the hosted `cordn-web` deployments, or the bare `cordn1...` code.
+/// How a group invite is presented when copied or shared: a web link on
+/// cordn.net or another `cordn-web` deployment, or the bare `cordn1...` code.
 ///
 /// The `cordn1` payload is invariant across styles - web links are just the
 /// code behind a host prefix - so any invite can be restyled losslessly.
@@ -259,21 +265,21 @@ pub enum InviteLinkStyle {
     /// Bare `cordn1...` code, no web prefix.
     #[default]
     Raw,
-    /// `https://staircase.chat/app/#cordn1...`
-    StaircaseWeb,
-    /// `https://cordn.net/chat/cordn1...`
+    /// `https://cordn.net/chat/cordn1...`. A setting saved as the
+    /// staircase.chat style, which Hushroom no longer offers since that site
+    /// diverged from the Cordn spec, reads as this one.
+    #[serde(alias = "staircase_web")]
     CordnWeb,
     /// Operator-supplied `cordn-web` deployment prefix.
     Custom,
 }
 
 impl InviteLinkStyle {
-    pub const ALL: [Self; 4] = [Self::Raw, Self::StaircaseWeb, Self::CordnWeb, Self::Custom];
+    pub const ALL: [Self; 3] = [Self::Raw, Self::CordnWeb, Self::Custom];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Raw => "Raw cordn1 code",
-            Self::StaircaseWeb => "staircase.chat",
             Self::CordnWeb => "cordn.net",
             Self::Custom => "Custom",
         }
@@ -319,8 +325,8 @@ pub fn extract_group_code(link: &str) -> Option<String> {
 /// Re-presents an existing group invite in the given style. Links whose payload
 /// cannot be extracted are returned unchanged. `Custom` uses
 /// `custom_origin` when it normalizes, and degrades to the raw code otherwise.
-/// Each web style is written as its own site opens it: Staircase's and a
-/// custom prefix with the code as the fragment, cordn.net with it in the path.
+/// Each web style is written as its own site opens it: a custom prefix with
+/// the code as the fragment, cordn.net with it in the path.
 pub fn restyle_group_link(
     link: &str,
     style: InviteLinkStyle,
@@ -331,7 +337,6 @@ pub fn restyle_group_link(
     };
     match style {
         InviteLinkStyle::Raw => code,
-        InviteLinkStyle::StaircaseWeb => format!("{}#{code}", instance::active().web_origin),
         InviteLinkStyle::CordnWeb => format!("{CORDN_WEB_SITE}chat/{code}"),
         InviteLinkStyle::Custom => match custom_origin.and_then(normalize_custom_origin) {
             Some(origin) => format!("{origin}#{code}"),
@@ -341,8 +346,7 @@ pub fn restyle_group_link(
 }
 
 /// Re-presents a coordinator link made by [`coordinator_invite`] in the given
-/// style, as that style's site opens one: Staircase's as it was made;
-/// cordn.net's as `/chat/coordinators?c=<nprofile>`, the form its own share
+/// style, as that style's site opens one: cordn.net's as `/chat/coordinators?c=<nprofile>`, the form its own share
 /// button writes, which carries no label; a custom prefix the same way, since
 /// such a prefix names a deployment of that web client. Where the style has
 /// no web address (`Raw`, or `Custom` with nothing usable) it is the
@@ -359,9 +363,6 @@ pub fn restyle_coordinator_link(
     let reference = rest.split('&').next().unwrap_or(rest);
     match style {
         InviteLinkStyle::Raw => reference.to_owned(),
-        InviteLinkStyle::StaircaseWeb => {
-            format!("{}#/{ROUTE}{rest}", instance::active().web_origin)
-        }
         InviteLinkStyle::CordnWeb => format!("{CORDN_WEB_SITE}{ROUTE}{reference}"),
         InviteLinkStyle::Custom => match custom_origin.and_then(normalize_custom_origin) {
             Some(origin) => format!("{origin}{ROUTE}{reference}"),
@@ -373,7 +374,7 @@ pub fn restyle_coordinator_link(
 pub fn message_share(reference: &GroupRef, event_id: &str) -> Option<String> {
     let encoded = reference.encode()?;
     Some(format!(
-        "{}#/chat/{encoded}/e/{}",
+        "{}chat/{encoded}/e/{}",
         instance::active().web_origin,
         percent_encode(event_id.trim())
     ))
@@ -390,7 +391,7 @@ pub fn coordinator_invite(
     }
     .encode()?;
     let mut url = format!(
-        "{}#/chat/coordinators?c={nprof}",
+        "{}chat/coordinators?c={nprof}",
         instance::active().web_origin
     );
     if let Some(l) = label.map(str::trim).filter(|s| !s.is_empty()) {
@@ -402,7 +403,7 @@ pub fn coordinator_invite(
 
 pub fn profile_link(pubkey_hex: &str, coordinator: Option<&Nprofile>) -> Option<String> {
     let npub = bech32::encode_npub(pubkey_hex)?;
-    let mut url = format!("{}#/p/{npub}", instance::active().web_origin);
+    let mut url = format!("{}p/{npub}", instance::active().web_origin);
     if let Some(c) = coordinator.and_then(Nprofile::encode) {
         url.push_str("?c=");
         url.push_str(&c);
@@ -1095,7 +1096,7 @@ mod tests {
     const META: &str = "eyJuYW1lIjoiQ29yZG4iLCJpY29uIjoi8J-qnCJ9";
 
     #[test]
-    fn parses_default_staircase_chat_link() {
+    fn parses_the_welcome_group_link() {
         let out = parse(instance::active().welcome_group_link);
         assert!(out.error.is_none(), "unexpected error: {:?}", out.error);
         match out.link {
@@ -1115,6 +1116,61 @@ mod tests {
         }
     }
 
+    /// Links Staircase writes, and those Hushroom wrote before it moved to
+    /// cordn.net, are still read.
+    #[test]
+    fn parses_staircase_chat_links() {
+        let group = |link: &str| match parse(link).link {
+            Some(CordnLink::Group {
+                reference,
+                metadata,
+                target,
+            }) => (reference.gid, metadata.and_then(|m| m.name), target),
+            other => panic!("not read as a group: {link}: {other:?}"),
+        };
+        let want = (GID.to_owned(), Some("Cordn".to_owned()), GroupTarget::Chat);
+        for link in [
+            format!("https://staircase.chat/app/#{CORDN1_FULL}?m={META}"),
+            format!("https://www.staircase.chat/app/#{CORDN1_FULL}?m={META}"),
+            format!("staircase.chat/app/#{CORDN1_FULL}?m={META}"),
+            format!("{CORDN1_FULL}?m={META}"),
+            format!("https://cordn.net/chat/{CORDN1_FULL}?m={META}"),
+        ] {
+            assert_eq!(group(&link), want, "{link}");
+        }
+        // the welcome group's old Staircase link is the same group as its new one
+        let old_welcome = "https://staircase.chat/app/#cordn1qgwhwumn8ghj7cm0wfjxutnxv4jkguewwfjkccte9e6x7mmvwvqjqs8q8exe2f7vx7yu36czgajdktxveysseldw3xqhx4tp7y7wk9hpqqjrjvtxxcmk2ce395ckvepe956rgdps943rvcnr94nrgdnp8qer2vesvy6k2jv4wzt?m=eyJuYW1lIjoiV2VsY29tZSBDb3JkbiBTdGFpcmNhc2UifQ";
+        assert_eq!(
+            parse(old_welcome),
+            parse(instance::active().welcome_group_link)
+        );
+
+        assert_eq!(
+            parse(&format!(
+                "https://staircase.chat/app/#/chat/coordinators?c={NPROFILE_COORD}&label=Home"
+            ))
+            .link,
+            Some(CordnLink::Coordinator {
+                pubkey: COORD.into(),
+                relays: vec![
+                    "wss://relay.contextvm.org".into(),
+                    "wss://relay2.contextvm.org".into(),
+                    "wss://relay.primal.net".into(),
+                ],
+                label: Some("Home".into()),
+                color: None,
+                is_default: false,
+            })
+        );
+        assert!(matches!(
+            parse("https://staircase.chat/app/").link,
+            Some(CordnLink::AppPage {
+                page: AppPageKind::Home,
+                ..
+            })
+        ));
+    }
+
     #[test]
     fn coordinator_and_group_share_round_trips() {
         let relays = vec![
@@ -1126,7 +1182,7 @@ mod tests {
         assert_eq!(
             cu,
             format!(
-                "https://staircase.chat/app/#/chat/coordinators?c={NPROFILE_COORD}&label=Relay%20Tools%20%26%20Friends"
+                "https://cordn.net/chat/coordinators?c={NPROFILE_COORD}&label=Relay%20Tools%20%26%20Friends"
             )
         );
         assert_eq!(
@@ -1146,10 +1202,7 @@ mod tests {
             vec!["wss://relay.contextvm.org".into()],
         );
         let gs = group_share(&gref, Some("Cordn"), Some("🪜")).unwrap();
-        assert_eq!(
-            gs,
-            format!("https://staircase.chat/app/#{CORDN1_FULL}?m={META}")
-        );
+        assert_eq!(gs, format!("https://cordn.net/chat/{CORDN1_FULL}?m={META}"));
         assert_eq!(
             parse(&gs).link,
             Some(CordnLink::Group {
@@ -1165,15 +1218,30 @@ mod tests {
         let ms = message_share(&gref, &"a".repeat(64)).unwrap();
         assert_eq!(
             ms,
-            format!(
-                "https://staircase.chat/app/#/chat/{CORDN1_FULL}/e/{}",
-                "a".repeat(64)
-            )
+            format!("https://cordn.net/chat/{CORDN1_FULL}/e/{}", "a".repeat(64))
         );
         assert!(matches!(
             parse(&ms).link,
             Some(CordnLink::Group { target: GroupTarget::Message(id), .. }) if id == "a".repeat(64)
         ));
+
+        let coordinator = Nprofile {
+            pubkey_hex: COORD.into(),
+            relays: vec!["wss://relay.contextvm.org".into()],
+        };
+        let pl = profile_link(PERSON, Some(&coordinator)).unwrap();
+        assert!(pl.starts_with(&format!("https://cordn.net/p/{NPUB_PERSON}?c=nprofile1")));
+        assert!(matches!(
+            parse(&pl).link,
+            Some(CordnLink::Profile { pubkey: Some(pk), coordinator: Some(c), .. })
+                if pk == PERSON && c.pubkey == COORD
+        ));
+
+        // every link Hushroom makes is on its instance's site, none on Staircase's
+        for made in [&cu, &gs, &ms, &pl] {
+            assert!(made.starts_with(instance::active().web_origin), "{made}");
+            assert!(!made.to_ascii_lowercase().contains("staircase"), "{made}");
+        }
     }
 
     #[test]
@@ -1237,13 +1305,16 @@ mod tests {
         let pk = "ab".repeat(32);
         let relays = vec!["wss://relay.example.com".to_owned()];
         let made = coordinator_invite(&pk, &relays, Some("Home base")).unwrap();
-        let (_, tail) = made.split_once("#/chat/coordinators?c=").unwrap();
+        let (_, tail) = made.split_once("chat/coordinators?c=").unwrap();
         let nprofile = tail.split('&').next().unwrap();
 
-        // Staircase's form is the one it was made in, label and all
+        // Staircase's fragment form, as it once was written, is restyled too
+        let staircase = format!(
+            "https://staircase.chat/app/#/chat/coordinators?c={nprofile}&label=Home%20base"
+        );
         assert_eq!(
-            restyle_coordinator_link(&made, InviteLinkStyle::StaircaseWeb, None),
-            made
+            restyle_coordinator_link(&staircase, InviteLinkStyle::Raw, None),
+            nprofile
         );
         // cordn.net's is the path its own share button writes, with no label
         let cordn = restyle_coordinator_link(&made, InviteLinkStyle::CordnWeb, None);
@@ -1275,6 +1346,7 @@ mod tests {
         // every form is read back as the same coordinator
         for link in [
             made.clone(),
+            staircase,
             cordn,
             custom,
             restyle_coordinator_link(&made, InviteLinkStyle::Raw, None),
@@ -1297,7 +1369,7 @@ mod tests {
     #[test]
     fn restyles_group_invite_links_across_hosts() {
         let code = format!("{CORDN1_FULL}?m={META}");
-        let staircase = format!("{}#{code}", instance::active().web_origin);
+        let staircase = format!("https://staircase.chat/app/#{code}");
         // cordn.net opens a group at a path; it has no `/app` page
         let cordn = format!("https://cordn.net/chat/{code}");
 
@@ -1305,10 +1377,6 @@ mod tests {
         assert_eq!(
             restyle_group_link(&staircase, InviteLinkStyle::CordnWeb, None),
             cordn
-        );
-        assert_eq!(
-            restyle_group_link(&cordn, InviteLinkStyle::StaircaseWeb, None),
-            staircase
         );
         // both are read back as the same group, with its name
         let read = |link: &str| match parse(link).link {
@@ -1321,6 +1389,16 @@ mod tests {
         };
         assert_eq!(read(&cordn), read(&staircase));
         assert!(read(&cordn).1.is_some());
+        // the instance's own link is cordn.net's form
+        let gref = GroupRef::new(
+            GID,
+            Some(COORD.into()),
+            vec!["wss://relay.contextvm.org".into()],
+        );
+        assert_eq!(
+            group_share(&gref, Some("Cordn"), Some("🪜")).unwrap(),
+            cordn
+        );
         // web -> raw strips the prefix entirely
         assert_eq!(
             restyle_group_link(&staircase, InviteLinkStyle::Raw, None),
@@ -1356,6 +1434,16 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&InviteLinkStyle::CordnWeb).unwrap(),
             "\"cordn_web\""
+        );
+        // the staircase.chat style is no longer offered: a saved one reads as cordn.net
+        assert_eq!(
+            serde_json::from_str::<InviteLinkStyle>("\"staircase_web\"").unwrap(),
+            InviteLinkStyle::CordnWeb
+        );
+        assert!(
+            InviteLinkStyle::ALL
+                .iter()
+                .all(|style| !style.label().contains("staircase"))
         );
     }
 

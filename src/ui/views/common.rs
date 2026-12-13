@@ -101,8 +101,8 @@ pub fn presence_color(presence: Presence, p: &HushroomPalette) -> Hsla {
 /// Renders an avatar circle/squircle from an optional preloaded `RenderImage`,
 /// with initials fallback and optional presence status dot.
 /// Label for the primary copy-invite action, reflecting the user's invite
-/// link style so the menu never promises a staircase.chat link while copying
-/// a cordn.net or raw one. The explicit "Copy cordn1 Code" item is separate
+/// link style so the menu never promises a cordn.net link while copying a
+/// raw or custom one. The explicit "Copy cordn1 Code" item is separate
 /// and unchanged.
 pub fn invite_copy_label(
     style: hushroom_core::chat::InviteLinkStyle,
@@ -111,7 +111,6 @@ pub fn invite_copy_label(
     use hushroom_core::chat::InviteLinkStyle as S;
     match style {
         S::Raw => "Copy cordn1 Invite Code".to_owned(),
-        S::StaircaseWeb => "Copy Staircase Invite Link".to_owned(),
         S::CordnWeb => "Copy cordn.net Invite Link".to_owned(),
         S::Custom => {
             let trimmed = custom_origin.trim();

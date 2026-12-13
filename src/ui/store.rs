@@ -3894,6 +3894,27 @@ pub fn format_elapsed_seconds(secs: u64) -> String {
     }
 }
 
+/// A room's invite link as the invite field and its QR code show it: a web
+/// link in the person's chosen style, as the copy button would copy it. With
+/// the raw style the instance's own web link stays, so the QR code is still
+/// a link a phone camera opens; a bare `cordn1` code is shown as it is.
+#[cfg(feature = "cordn")]
+pub fn shown_room_invite_link(
+    snap: &chat::CordnSnapshot,
+    room: &str,
+    layout: &crate::ui::layout_prefs::Layout,
+) -> Option<String> {
+    let link = lookup_room_invite_link(snap, room)?;
+    if !link.starts_with("http") || layout.invite_link_style == chat::InviteLinkStyle::Raw {
+        return Some(link.to_owned());
+    }
+    Some(chat::restyle_group_link(
+        link,
+        layout.invite_link_style,
+        Some(layout.invite_link_custom.as_str()),
+    ))
+}
+
 /// Looks up the generated invite link for a Cordn room ID (`"staircase:<gid>"`)
 /// or bare `<gid>` in [`chat::CordnSnapshot::group_links`].
 #[cfg(feature = "cordn")]
