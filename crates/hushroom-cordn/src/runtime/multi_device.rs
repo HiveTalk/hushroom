@@ -465,6 +465,14 @@ impl AccountRuntime {
             Ok(_) => {}
             Err(e) => tracing::warn!(%e, "the multi-device tip was not taken in or published"),
         }
+        // A group held at a message it cannot open has the tip read for it
+        // here too, should its rescue have been missed (10.6).
+        let held = self.store.locked().md_held_groups().unwrap_or_default();
+        if !held.is_empty()
+            && let Err(e) = self.reconcile_tip().await
+        {
+            tracing::debug!(%e, "tip not read for held groups");
+        }
         let _ = self.sync_folders().await;
         let _ = self.sync_read_marks().await;
         Ok(())
@@ -513,6 +521,7 @@ impl AccountRuntime {
     fn start_md_tip_watch(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         let mut events = self.subscribe();
+        let rescue = self.md_rescue.clone();
         tokio::spawn(async move {
             loop {
                 let Some(rt) = weak.upgrade() else { return };
@@ -589,6 +598,15 @@ impl AccountRuntime {
                             }
                         },
                         _ = &mut retry, if subs.is_empty() => break false,
+                        // A group stopped at a message it could not open:
+                        // the tip now, after a moment to gather a run of them.
+                        _ = rescue.notified() => {
+                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                            let Some(rt) = weak.upgrade() else { break true };
+                            if let Err(e) = rt.reconcile_tip().await {
+                                tracing::debug!(%e, "tip not read for a held group");
+                            }
+                        }
                         ev = events.recv() => match ev {
                             Ok(RuntimeEvent::SettingsChanged)
                             | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {

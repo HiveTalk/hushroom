@@ -15,7 +15,12 @@ import { ApplesauceRelayPool, PrivateKeySigner } from "@contextvm/sdk";
 import { connectServer } from "@cordn/server";
 import { nip44, verifyEvent } from "nostr-tools";
 
-import { publishGroupDocument, publishMetaDocument, pullDocument } from "./multiDevice.ts";
+import {
+  publishGroupDocument,
+  publishMetaDocument,
+  pullDocument,
+  walkGroupChain,
+} from "./multiDevice.ts";
 import { NostrTipStore } from "./nostrTipStore.ts";
 import { CliSession } from "./session.ts";
 
@@ -276,7 +281,9 @@ const commands = {
   // media server; a meta document too when `removed` is given. Gives the
   // pairing code another device of the account reads it with, and the
   // account's key, which that device signs in with.
-  async mdPublish({ name, aliases, removed, tipRelay }) {
+  // With `connection`, the tip that pairing code names is written instead of
+  // a new one: another device of the account publishing into it.
+  async mdPublish({ name, aliases, removed, tipRelay, connection }) {
     const client = session(name);
     const groups = [];
     for (const alias of aliases ?? []) {
@@ -289,7 +296,13 @@ const commands = {
       metaAddress = (await publishMetaDocument({ session: client, mediaStore, removed }))
         .address;
     }
-    let tip = tips.get(name);
+    let tip = connection
+      ? NostrTipStore.fromConnectionString(connection, {
+          relayHandler: new ApplesauceRelayPool([tipRelay]),
+          ownerPrivateKey: Uint8Array.from(Buffer.from(client.privateKey, "hex")),
+          ownerPubkey: client.stablePubkey,
+        })
+      : tips.get(name);
     if (!tip) {
       tip = new NostrTipStore({
         relayHandler: new ApplesauceRelayPool([tipRelay]),
@@ -349,6 +362,40 @@ const commands = {
     }
     const meta = pointer.metaAddress ? await pull(pointer.metaAddress) : null;
     return { groups, meta };
+  },
+
+  // Catches a group up through the tip's `prev` chain for it (Cordn
+  // multi-device 8.5): each epoch's messages read with that epoch's state.
+  async mdCatchUp({ name, alias, connection, tipRelay }) {
+    const client = session(name);
+    const tip = NostrTipStore.fromConnectionString(connection, {
+      relayHandler: new ApplesauceRelayPool([tipRelay]),
+      ownerPrivateKey: Uint8Array.from(Buffer.from(client.privateKey, "hex")),
+      ownerPubkey: client.stablePubkey,
+    });
+    const pointer = await readTip(tip, client);
+    if (!pointer) throw new Error("no tip found");
+    const group = client.getGroup(alias);
+    const gid = client.deriveGroupId(group.state);
+    const entry = pointer.groups.find((g) => g.gid === gid);
+    if (!entry) throw new Error("the tip does not list the group");
+    const server = pointer.servers[0] ?? media;
+    const chain = await walkGroupChain({
+      tipAddress: entry.address,
+      groupId: gid,
+      localEpoch: group.state.groupContext.epoch,
+      mediaStore,
+      addressToUrl: (a) => `${server}/${a}`,
+      privateKeyHex: client.privateKey,
+      ownerPubkey: client.stablePubkey,
+    });
+    const caught = await client.catchUpGroupFromChain(alias, chain);
+    return {
+      steps: chain.map((step) => ({ epoch: step.epoch.toString(), cursor: step.cursor })),
+      received: caught.received.map(shownMessage),
+      issues: caught.issues,
+      group: shownGroup(client, alias),
+    };
   },
 
   async stop() {

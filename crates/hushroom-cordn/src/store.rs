@@ -73,6 +73,39 @@ pub struct StoredMdOutbox {
     pub commit_points: BTreeMap<String, Vec<StoredCommitPoint>>,
 }
 
+/// A group whose stream this device has stopped reading at a message it
+/// could not open, while another device of the account may hold the state
+/// that opens it (Cordn multi-device 10.6). Kept for each group on its own,
+/// under its group's lock.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredHold {
+    /// The first message not opened, left unread: the stream is read from
+    /// there again.
+    #[serde(default)]
+    pub cursor: Option<i64>,
+    /// When reading stopped there, in milliseconds.
+    #[serde(default)]
+    pub since_ms: i64,
+    /// Where a commit from this account's own place in the group was passed
+    /// over: another device moved the group on, and its document is awaited.
+    #[serde(default)]
+    pub sibling_commit: Option<i64>,
+    /// When that commit was passed over, in milliseconds.
+    #[serde(default)]
+    pub sibling_since_ms: i64,
+    /// The epoch at which a held message was given up once the tip had
+    /// nothing newer: what else this state cannot open at that epoch is
+    /// passed over at once. A document that comes later reads it again.
+    #[serde(default)]
+    pub given_up_epoch: Option<u64>,
+    /// The epoch this device was at when it stopped. A later one ends the hold.
+    #[serde(default)]
+    pub epoch: u64,
+    /// When a read of the tip last found nothing newer for the group.
+    #[serde(default)]
+    pub confirmed_ms: Option<i64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredCommitPoint {
     pub epoch: u64,
@@ -2267,6 +2300,38 @@ impl CordnStore {
     pub fn save_md_outbox(&self, outbox: &StoredMdOutbox) -> Result<(), StoreError> {
         let bytes = serde_json::to_vec(outbox).unwrap_or_default();
         self.set_kv("md.outbox", &bytes)
+    }
+
+    pub fn load_md_hold(&self, gid: &str) -> Result<Option<StoredHold>, StoreError> {
+        Ok(self
+            .get_kv(&format!("md.hold.{gid}"))?
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok()))
+    }
+
+    /// Saves the group's hold, or with `None` ends it.
+    pub fn save_md_hold(&self, gid: &str, hold: Option<&StoredHold>) -> Result<(), StoreError> {
+        let key = format!("md.hold.{gid}");
+        match hold {
+            Some(hold) => self.set_kv(&key, &serde_json::to_vec(hold).unwrap_or_default()),
+            None => {
+                self.conn
+                    .execute("DELETE FROM kv WHERE key = ?1", params![key])?;
+                Ok(())
+            }
+        }
+    }
+
+    /// The groups with a hold.
+    pub fn md_held_groups(&self) -> Result<Vec<String>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT key FROM kv WHERE key LIKE 'md.hold.%'")?;
+        let keys = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .filter_map(Result::ok)
+            .filter_map(|k| k.strip_prefix("md.hold.").map(str::to_string))
+            .collect();
+        Ok(keys)
     }
 
     pub fn save_media_cache(&self, key_hex: &str, bytes: &[u8]) -> Result<PathBuf, StoreError> {
