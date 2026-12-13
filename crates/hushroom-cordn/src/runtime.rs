@@ -75,9 +75,13 @@ mod groups;
 mod inbox;
 mod key_packages;
 pub use key_packages::{CoordinatorKeyPackages, KeyPackageView, Reachable};
+mod directory;
+pub use directory::{
+    DIRECTORY_PAGE, DIRECTORY_WAIT, KeyPackageDirectory, ListedPerson, merge_directory,
+};
 mod messaging;
 mod multi_device;
-pub use catch_up::{UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE};
+pub use catch_up::{SIBLING_SEND_NOTICE, UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE};
 mod commits;
 pub use commits::{CHANGE_NOTICE_EVENT_PREFIX, LOST_CHANGE_NOTICE, UNDONE_CHANGE_NOTICE};
 mod people;

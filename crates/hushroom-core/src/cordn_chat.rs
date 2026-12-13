@@ -87,6 +87,7 @@ mod calendar;
 pub use calendar::{UNREADABLE_EVENT, event_draft, event_draft_changing, event_line};
 pub use hushroom_cordn::chat::calendar::EventDraft;
 mod commands;
+mod directory;
 mod expressions;
 use expressions::{ExpressionSource, expression_file};
 use timeline::TimelineWindow;
@@ -215,10 +216,32 @@ pub enum CordnCommand {
         description: String,
         coordinator: Option<String>,
         voice: bool,
+        /// The group's icon, an emoji; a voice channel's is its marker.
+        icon: Option<String>,
+        /// The address of the group's picture.
+        picture: Option<String>,
+        /// People to add once it is made, in one commit, as hex keys or
+        /// npubs: their key packages are taken on its coordinator.
+        members: Vec<String>,
+        /// Admins besides this account, which always is one.
+        admins: Vec<String>,
     },
     StartDm {
         target: String,
         coordinator: Option<String>,
+    },
+    /// Look at who has a key package on the account's coordinators: one
+    /// page from each, asked at once. The answer comes as
+    /// [`Event::KeyPackageDirectory`] carrying `request`.
+    KeyPackageDirectory {
+        request: u64,
+    },
+    /// Ask the account's coordinators whether these people (hex public
+    /// keys) have a key package there, naming them to the coordinators.
+    /// Answered as [`Event::KeyPackageDirectory`] for `request`.
+    CheckReachable {
+        request: u64,
+        people: Vec<String>,
     },
     InviteMembers {
         room: String,

@@ -3,6 +3,17 @@
 
 use super::*;
 
+/// A group to make, as [`CordnCommand::CreateGroup`] asks for it.
+struct NewGroup {
+    name: String,
+    description: String,
+    coordinator: Option<String>,
+    icon: Option<String>,
+    picture: Option<String>,
+    members: Vec<String>,
+    admins: Vec<String>,
+}
+
 impl Cordn {
     pub(super) async fn handle_cordn_command(
         &mut self,
@@ -17,14 +28,32 @@ impl Cordn {
                 description,
                 coordinator,
                 voice,
+                icon,
+                picture,
+                members,
+                admins,
             } => {
-                self.on_create_group(name, description, coordinator, voice, events)
-                    .await
+                let group = NewGroup {
+                    name,
+                    description,
+                    coordinator,
+                    icon: if voice { Some("voice".to_owned()) } else { icon },
+                    picture,
+                    members,
+                    admins,
+                };
+                self.on_create_group(group, events).await
             }
             CordnCommand::StartDm {
                 target,
                 coordinator,
             } => self.on_start_dm(target, coordinator, events).await,
+            CordnCommand::KeyPackageDirectory { request } => {
+                self.on_key_package_directory(request, events)
+            }
+            CordnCommand::CheckReachable { request, people } => {
+                self.on_check_reachable(request, people, events)
+            }
             CordnCommand::InviteMembers { room, targets } => {
                 self.on_invite_members(room, targets, events).await
             }
@@ -503,31 +532,46 @@ impl Cordn {
         });
     }
 
-    async fn on_create_group(
-        &mut self,
-        name: String,
-        description: String,
-        coordinator: Option<String>,
-        voice: bool,
-        events: &UnboundedSender<Event>,
-    ) {
+    async fn on_create_group(&mut self, new: NewGroup, events: &UnboundedSender<Event>) {
         let rt = self.runtime.clone();
         let ev = events.clone();
-        let icon = voice.then(|| "voice".to_owned());
+        let done_tx = self.done_tx.clone();
         self.tasks.spawn(async move {
             match rt
-                .create_group_with_icon(
-                    coordinator.as_deref(),
-                    &name,
-                    &description,
-                    vec![],
+                .create_group_with_picture(
+                    new.coordinator.as_deref(),
+                    &new.name,
+                    &new.description,
+                    new.admins,
                     None,
-                    icon,
+                    new.icon,
+                    new.picture,
                 )
                 .await
             {
                 Ok(g) => {
                     let _ = ev.send(Event::ChannelSaved(Ok(Some(room_id(&g.gid)))));
+                    // Everyone picked comes in with one commit and one
+                    // welcome; the group stands whatever becomes of it.
+                    if !new.members.is_empty() {
+                        let notice = match rt.invite_members(&g.gid, &new.members).await {
+                            Ok(added) => {
+                                let missed = new.members.len().saturating_sub(added.len());
+                                (missed > 0).then(|| {
+                                    format!(
+                                        "Group created, but {missed} of {} people had no key package on its coordinator. Add them from the group's menu once they publish one.",
+                                        new.members.len()
+                                    )
+                                })
+                            }
+                            Err(e) => Some(format!(
+                                "Group created, but its members couldn't be added: {e}"
+                            )),
+                        };
+                        if notice.is_some() {
+                            let _ = done_tx.send(Done::OperationNotice(notice));
+                        }
+                    }
                 }
                 Err(e) => {
                     let _ = ev.send(Event::ChannelSaved(Err(format!(

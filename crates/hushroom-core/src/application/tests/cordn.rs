@@ -424,6 +424,10 @@ fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
             description: "MLS test group".into(),
             coordinator: Some(coord_pk.clone()),
             voice: false,
+            icon: None,
+            picture: None,
+            members: Vec::new(),
+            admins: Vec::new(),
         }),
     );
     pump_until(
@@ -1092,6 +1096,10 @@ fn cordn_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
             description: "Named MLS room".into(),
             coordinator: Some(srv_coord.clone()),
             voice: false,
+            icon: None,
+            picture: None,
+            members: Vec::new(),
+            admins: Vec::new(),
         }),
     );
     pump_until(
@@ -1882,6 +1890,10 @@ fn a_calendar_event_is_posted_answered_changed_and_cancelled_from_its_card() {
             description: String::new(),
             coordinator: Some(coord_pk.clone()),
             voice: false,
+            icon: None,
+            picture: None,
+            members: Vec::new(),
+            admins: Vec::new(),
         }),
     );
     pump_until(
@@ -2083,6 +2095,10 @@ fn an_event_about_to_start_reminds_the_one_who_posted_it_once() {
             description: String::new(),
             coordinator: Some(coord_pk.clone()),
             voice: false,
+            icon: None,
+            picture: None,
+            members: Vec::new(),
+            admins: Vec::new(),
         }),
     );
     pump_until(
@@ -2212,4 +2228,135 @@ fn an_event_about_to_start_reminds_the_one_who_posted_it_once() {
     let mut titles: Vec<String> = coming(&alice).into_iter().map(|(title, _)| title).collect();
     titles.sort();
     assert_eq!(titles, ["Later", "Standup"]);
+}
+
+#[test]
+fn a_group_is_made_with_its_icon_picture_admins_and_members_at_once() {
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let relay = Arc::new(InMemoryRelay::new());
+    let server = runtime.block_on(async { FakeCordnServer::start(relay.clone()) });
+    let coord = server.keys.public_key_hex().to_string();
+    let alice_dir = tempfile::tempdir().unwrap();
+    let bob_dir = tempfile::tempdir().unwrap();
+    let (mut alice, alice_backend, mut alice_events) = start_with_app(
+        runtime.clone(),
+        alice_dir.path(),
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Alice".into(),
+        }),
+        relay.clone(),
+    );
+    let (mut bob, bob_backend, mut bob_events) = start_with_app(
+        runtime.clone(),
+        bob_dir.path(),
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Bob".into(),
+        }),
+        relay.clone(),
+    );
+    for (a, b, e) in [
+        (&mut alice, &alice_backend, &mut alice_events),
+        (&mut bob, &bob_backend, &mut bob_events),
+    ] {
+        dispatch_to_backend(
+            a,
+            b,
+            Action::Cordn(CordnCommand::AddCoordinator {
+                pubkey: coord.clone(),
+                label: "Fake Coordinator".into(),
+                relays: vec!["wss://relay.local".into()],
+                is_default: true,
+            }),
+        );
+        pump_until(
+            a,
+            b,
+            e,
+            |st| st.state.cordn.as_ref().is_some_and(|s| s.coordinators.len() == 1),
+            "coordinator registered",
+        );
+        dispatch_to_backend(a, b, Action::RetrySync);
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while runtime.block_on(async { server.key_packages.lock().await.len() }) < 2 {
+        assert!(Instant::now() < deadline, "timed out waiting for 2 key packages");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let bob_pk = bob.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+
+    dispatch_to_backend(
+        &mut alice,
+        &alice_backend,
+        Action::Cordn(CordnCommand::CreateGroup {
+            name: "Book Club".into(),
+            description: "Reading together".into(),
+            coordinator: Some(coord.clone()),
+            voice: false,
+            icon: Some("📚".into()),
+            picture: Some("https://example.com/club.png".into()),
+            // Someone with no key package on the coordinator can't be
+            // added, and the group is made all the same.
+            members: vec![bob_pk.clone(), "ab".repeat(32)],
+            admins: vec![bob_pk.clone()],
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| a.state.rooms.iter().any(|r| r.name == "Book Club"),
+        "the group is made",
+    );
+    let room = alice
+        .state
+        .rooms
+        .iter()
+        .find(|r| r.name == "Book Club")
+        .unwrap()
+        .id
+        .clone();
+    // Bob is invited by a commit of its own, right after.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while runtime.block_on(async { server.welcomes.lock().await.is_empty() }) {
+        assert!(Instant::now() < deadline, "timed out waiting for Bob's welcome");
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    dispatch_to_backend(&mut alice, &alice_backend, Action::RetrySync);
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        // With two members it shows as a DM with Bob.
+        |a| a.state.rooms.iter().any(|r| r.id == room && r.members == 2),
+        "the group has Bob in it",
+    );
+    let details = &alice.state.cordn.as_ref().unwrap().room_details[&room];
+    assert_eq!(details.icon.as_deref(), Some("📚"));
+    assert_eq!(details.picture.as_deref(), Some("https://example.com/club.png"));
+    assert!(details.admins.iter().any(|a| a.eq_ignore_ascii_case(&bob_pk)));
+    // The creator stays an admin.
+    let alice_pk = alice.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+    assert!(details.admins.iter().any(|a| a.eq_ignore_ascii_case(&alice_pk)));
+
+    pump_until(
+        &mut alice,
+        &alice_backend,
+        &mut alice_events,
+        |a| {
+            a.state
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("1 of 2 people had no key package"))
+        },
+        "Alice is told who couldn't be added",
+    );
+
+    dispatch_to_backend(&mut bob, &bob_backend, Action::Cordn(CordnCommand::PollInbox));
+    pump_until(
+        &mut bob,
+        &bob_backend,
+        &mut bob_events,
+        |b| b.state.cordn.as_ref().is_some_and(|s| !s.welcomes.is_empty()),
+        "Bob is welcomed",
+    );
 }

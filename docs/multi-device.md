@@ -1,12 +1,15 @@
 # Multi-device: a proposal
 
 Status: a draft to decide from, written 2026-12-06. Nothing here is built,
-apart from what is marked done under [stage 0](#stage-0-stop-the-damage)
-and the question about another device's key package
+apart from [stage 0](#stage-0-stop-the-damage) and the question about
+another device's key package
 ([what goes wrong today](#what-goes-wrong-today), point 3). The decisions
 it needs are [at the end](#decisions-this-needs). On 2026-12-07 the work
 was set aside for a release after 0.0.7; until it is done, Settings says
-where devices are paired that groups are not shared between them.
+where devices are paired that groups are not shared between them. On
+2026-12-12 it was taken up again, stage 0 was finished, and the facts below
+were checked against the spec and cordn.net as they are on that day: see
+[what changed since the draft](#what-changed-since-the-draft).
 
 The aim, as decided on 2026-12-05: one account used on two or more devices,
 each seeing every group, reading and sending in all of them, with a new
@@ -83,6 +86,49 @@ before opening the stream; never push blind; treat a message that will not
 open as "I am behind", hold the cursor and fetch the document, and only
 give up on it once the current state still cannot open it.
 
+### What changed since the draft
+
+Read on 2026-12-12: the spec at Cordn-msg/cordn `d4f50a1`, and cordn.net
+(Cordn-msg/cordn-web) at `56cd7639`.
+
+- **cordn.net builds all of it.** Its `multiDevice` services cover the
+  documents, the tip with its `x` tags, reconciling, the `prev` chain and
+  catching up through it, fork detection and the three steps that resolve
+  one, the self-update repair, the held cursor and its rescue, and the
+  last-resort key package in the meta document. Its Settings page turns it
+  on, pairs by code or QR, makes a new pairing code, sets the tip relays and
+  the document servers, and shows each group's health. It is the client a
+  Hushroom user will pair with.
+- **Its pairing code is Hushroom's.** cordn.net writes base64 of
+  `{"naddr", "ephemeralPrivateKey"}`, the form Staircase and Hushroom write,
+  and Hushroom reads one (a test reads one shaped as cordn.net's code writes
+  it). Only the reference command-line client writes `naddr::nsec`.
+- **Its MLS library is Hushroom's.** cordn.net is on ts-mls 2.0.0-rc.13,
+  the version Hushroom's `ClientState` codec follows. The reference packages
+  are still on rc.12, so the question under [stage 1](#stage-1-read-what-another-device-published)
+  is about the interop test, not about cordn.net.
+- **Its tip relays are Hushroom's**: `newlay.relay.tools`,
+  `relay.nostr.net` and `relay.primal.net`. Its document servers are its
+  own list (`cordn.feeds.relay.tools`, `newlay.relay.tools`,
+  `nostr.download`), set apart from the servers it uses for media, and
+  written into the tip.
+- **The spec has grown**, in ways the stages below have to follow:
+  - A group document may name where its coordinator is reached
+    (`coordinatorRelays`, 4.1); a device takes those only where it has no
+    relays of its own for that coordinator (9).
+  - The last-resort key package in the meta document lists the coordinators
+    it is published to, as the current set: taking it in takes removals too
+    (4.2, 11.5).
+  - A newer document whose `prev` chain reaches the device's epoch with
+    another state is a fork, not a step forward (8).
+  - Holding the cursor on a message that will not open is bounded: once the
+    device has the current state and the message still will not open, it
+    says so and moves on; and a run of such messages makes it read the tip
+    again at once (10.6).
+  - Whatever wraps MLS messages keeps its keys at least as long as MLS
+    keeps the epoch's (14). cordn.net keeps the payload key of the epoch a
+    document moved it off, so a late message from that epoch still opens.
+
 ## What Hushroom has
 
 Found by reading the code on 2026-12-06; none of it was run for this.
@@ -90,7 +136,7 @@ Found by reading the code on 2026-12-06; none of it was run for this.
 | Part of the spec | In Hushroom | Where |
 | --- | --- | --- |
 | Tip: outer event, throwaway key, stable `d`, sealed owner-signed inner event | Yes, but the inner event holds only the DEK and servers: no `x` tags, and they are ignored when read | `crates/hushroom-cordn/src/md.rs` |
-| Pairing code | Yes, in Staircase's form (base64 of JSON); the reference client writes `naddr::nsec`, and neither reads the other's | `md.rs`, `runtime/multi_device.rs` |
+| Pairing code | Yes, in the form cordn.net and Staircase write (base64 of JSON); the reference command-line client writes `naddr::nsec`, which Hushroom does not read | `md.rs`, `runtime/multi_device.rs` |
 | Group and meta documents, DEK sealing, storing and fetching by address | No | |
 | Reconciling, seeding, moving forward, tombstones | No | |
 | Skipping a sibling's commit | Yes: a commit from the device's own leaf is refused as `SiblingCommit` before its path is applied, and the cursor moves on | `mls/codecs.rs`, `runtime/catch_up.rs` |
@@ -98,9 +144,10 @@ Found by reading the code on 2026-12-06; none of it was run for this.
 | State saved before a commit is posted; a post with no answer settled from the stream | Yes | `runtime/commits.rs` |
 | Catching up before staging a commit | Yes | `runtime/groups.rs`, `runtime/inbox.rs` |
 | Holding the cursor on a message that will not open | No: it is passed over, with one notice in the timeline | `runtime/catch_up.rs` |
+| A sibling's send at a key number this device used | Not counted as damage: the group is not marked stale, and the timeline says once that a message from another device could not be read (since 2026-12-12) | `mls/codecs.rs`, `runtime/catch_up.rs` |
 | Fork detection and resolution, self-update repair | No | |
 | Last-resort key package shared between devices | No: each device makes its own, and since 2026-12-07 asks before it takes the place of another device's | `runtime/coordinators.rs`, `runtime/key_packages.rs` |
-| Reading and writing ts-mls `ClientState` bytes | Yes, tested against states ts-mls wrote; Hushroom's own output has never been read by ts-mls | `mls/codecs.rs`, `tests/mls_vectors.rs` |
+| Reading and writing ts-mls `ClientState` bytes | Yes, tested against states ts-mls rc.13 wrote, the version cordn.net uses; Hushroom's own output has never been read by ts-mls | `mls/codecs.rs`, `tests/mls_vectors.rs` |
 
 Hushroom also syncs two things the spec does not define, as Staircase does:
 folders and read marks, each a replaceable relay event under keys derived
@@ -118,7 +165,9 @@ leaf with none of the rules above. Then:
    sent afterwards. Each such message is passed over for good, and the
    group is marked stale. Only leaving and being invited again mends it.
 2. **Two devices sending at about the same time** use the same message
-   key number. Each drops the other's message as unreadable.
+   key number. Each drops the other's message as unreadable. Until
+   2026-12-12 each also marked the group stale for it; now each says once
+   that a message from another device could not be read, and goes on.
 3. **Each device publishes its own last-resort key package.** Where the
    coordinator keeps one for an account, only one device's is served, and
    a Welcome made for that device's package cannot be opened on the other.
@@ -127,10 +176,14 @@ leaf with none of the rules above. Then:
    asks whether to take its place (`reconcile_key_packages`,
    `take_over_last_resort`), so invitations stay with one device until
    the person moves them.
-4. **"Generate New Sync Key" after pairing or after turning sync off**
-   makes no new key: it publishes the tip again, without reading it first.
-   Today that loses nothing, as the tip holds no inventory. Once tips do,
-   it would wipe another client's.
+4. **"Generate New Sync Key" after turning sync off** made no new key: it
+   published the tip again at the address the device kept, without reading
+   it first, and with none of the `x` tags. Once cordn.net wrote tips that
+   list groups, and a Hushroom device could pair with one, that wiped
+   cordn.net's list. Fixed on 2026-12-12: the button is now "Turn On
+   Sync", and it reads the tip first; it takes the tip it finds, writes one
+   only where the relays say there is none, and stays off where no relay
+   answers or the tip will not open.
 5. **Merging an older backup** used to put a group's keys back. Fixed:
    see stage 0.
 
@@ -180,17 +233,23 @@ Small, and worth doing whatever is decided.
   passed over; a merge keeps the coordinators and the pairing as they were
   set on the device; and it is whole or not made. What is left open is in
   [open work](open-work.md#more-than-one-device).
-- Still to do: make "Generate New Sync Key" read the tip before it writes
-  one, and name it for what it does.
-- Still to do: a message from the device's own leaf at a key number it
-  has used is a sibling's send, not damage. Do not mark the group stale
-  for it (spec 10.1).
-- Done in part on 2026-12-07: Settings says, above the controls that pair
-  devices, that using one account on several devices is not available yet
-  and what a second device can break (`MULTI_DEVICE_NOTICE` in
-  `src/ui/views/settings/account.rs`). Still to do: say in the restore and
-  merge screens that a backup on a second device is a copy, not a linked
-  device, until the stages below exist.
+- Done on 2026-12-12: "Generate New Sync Key" is "Turn On Sync", and it
+  reads the tip before it writes one (`TipWrite` in
+  `crates/hushroom-cordn/src/md.rs`): see
+  [what goes wrong today](#what-goes-wrong-today), point 4.
+- Done on 2026-12-12: a message from the device's own leaf at a key
+  number it has used is a sibling's send, not damage (spec 10.1). The
+  group is not marked stale for it; the timeline says once for a run of
+  them that a message from another device could not be read
+  (`ProcessOutcome::SiblingSend`). The same error from another member's
+  leaf, which is that member's two devices colliding, is still counted as
+  a lost message: see [open work](open-work.md#more-than-one-device).
+- Done: Settings says, above the controls that pair devices, that using
+  one account on several devices is not available yet and what a second
+  device can break (`MULTI_DEVICE_NOTICE` in
+  `src/ui/views/settings/account.rs`, 2026-12-07); the restore screen at
+  sign-in and the import card in Settings say that a backup on a second
+  device is a copy, not a linked device.
 
 ### Stage 1: read what another device published
 
@@ -208,9 +267,11 @@ before Hushroom publishes anything.
 
 **To settle first, because the rest depends on it:** whether the two sides
 can read each other's `ClientState`. Hushroom's codec follows ts-mls
-2.0.0-rc.13 and the reference pins rc.12. Hushroom reads states that
-ts-mls wrote; nothing has ever given ts-mls a state Hushroom wrote. One
-test in the interop job answers it.
+2.0.0-rc.13, as cordn.net does, and the reference pins rc.12. Hushroom
+reads states that ts-mls wrote; nothing has ever given ts-mls a state
+Hushroom wrote. One test in the interop job answers it for the reference;
+for cordn.net, a state Hushroom writes has to be read by rc.13, which the
+interop job can do with a second copy of ts-mls at that version.
 
 ### Stage 2: publish
 
@@ -250,10 +311,11 @@ test in the interop job answers it.
 
 ## What is not known
 
-- Whether ts-mls rc.12 reads a `ClientState` written by Hushroom (above).
+- Whether ts-mls rc.12 and rc.13 read a `ClientState` written by Hushroom
+  (above).
 - Whether Staircase's tips carry `x` tags, and so whether a Staircase phone
   and a Hushroom desktop would share groups at all after this work.
-  Staircase is not in this repository.
+  Staircase is not in this repository. cordn.net's do (2026-12-12).
 - Whether the coordinators in use keep one last-resort key package for an
   account. The reference coordinator does unless it is set otherwise
   (`maxLastResortPerIdentity: 1`, read on 2026-12-07).
@@ -266,9 +328,10 @@ test in the interop job answers it.
 
 1. **Shared leaf, as the spec has it, or a leaf for each device?**
    Recommended: shared leaf.
-2. **Which pairing code?** Hushroom writes Staircase's form and the
-   reference client another. Recommended: read both, and keep writing
-   Staircase's until it is known what Staircase reads.
+2. **Which pairing code?** Hushroom writes the form cordn.net and
+   Staircase write; only the reference command-line client writes another
+   (`naddr::nsec`). Recommended: keep writing the form there is, and read
+   the reference's as well.
 3. **What a seeded device may lose.** Hushroom keeps keys of the last five
    epochs so that late messages still open. They are beside the
    `ClientState`, not in it, so a device seeded from a document does not
@@ -276,6 +339,10 @@ test in the interop job answers it.
    before its seed. Either accept that, as the spec does, or carry them in
    a field of Hushroom's own in the group document, which needs the Cordn
    authors' word on unknown fields. Recommended: accept it, and ask them.
+   cordn.net carries nothing extra in its documents either. What a device
+   that moves forward from a document need not lose is the payload key of
+   the epoch it left: cordn.net keeps that, and the spec now asks for it
+   (14), so Hushroom keeps it too.
 4. **Where documents are kept.** The Blossom servers the account already
    uses for media, with the throwaway signer, or servers chosen for this.
    Recommended: the same servers, listed in the tip.
@@ -286,4 +353,5 @@ test in the interop job answers it.
    cannot be done short of a new account key. Recommended: say so where
    devices are linked.
 7. **Whether to start**, and whether stage 0's three remaining items go in
-   ahead of that decision. Recommended: yes to stage 0 now.
+   ahead of that decision. Decided on 2026-12-12: start, with stage 0
+   first; it is done.

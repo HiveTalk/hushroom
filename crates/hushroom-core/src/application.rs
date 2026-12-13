@@ -2259,6 +2259,8 @@ impl Application {
             }
             // The harness has no dialog that looks for people.
             Event::People { .. } => {}
+            // The desktop store keeps the directory for its dialog.
+            Event::KeyPackageDirectory(_) => {}
             Event::DmStarted(Ok(room)) => {
                 if std::mem::take(&mut self.starting_dm) {
                     self.pending_open = Some(room);

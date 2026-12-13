@@ -227,6 +227,38 @@ impl TipDocKeys {
     }
 }
 
+/// What turning sync on does with the tip at this device's address, from
+/// what a read of it found. The tip is last writer wins and another app of
+/// the account may have listed its groups in it, so it is never written
+/// without being read first, and never written over (Cordn multi-device
+/// 10.5: never push blind).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TipWrite {
+    /// A tip is there and opens with this account: its key and servers are
+    /// taken, and nothing is written.
+    Adopt(ParsedTipDek),
+    /// Relays answered and none holds a tip: a fresh one is published.
+    PublishFresh,
+    /// A tip is there that this account cannot open: nothing is written.
+    RefuseUnreadable,
+    /// No relay answered, so whether a tip is there is not known: nothing
+    /// is written.
+    RefuseUnreached,
+}
+
+impl TipWrite {
+    /// `answered` is how many relays answered the read; `found` is `None`
+    /// when none held a tip, else whether this account could open it.
+    pub fn decide(answered: usize, found: Option<Option<ParsedTipDek>>) -> Self {
+        match found {
+            Some(Some(parsed)) => TipWrite::Adopt(parsed),
+            Some(None) => TipWrite::RefuseUnreadable,
+            None if answered == 0 => TipWrite::RefuseUnreached,
+            None => TipWrite::PublishFresh,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedTipDek {
     pub dek_private_key_hex: String,
@@ -401,6 +433,88 @@ mod tests {
         .unwrap();
         let parsed = Tip::parse_dek_from_outer(&outer, &owner).unwrap();
         assert_eq!(parsed.dek_private_key_hex, dek.dek_private_key_hex());
+    }
+
+    #[test]
+    fn a_tip_that_is_there_is_taken_and_never_written_over() {
+        let parsed = ParsedTipDek {
+            dek_private_key_hex: "22".repeat(32),
+            relays: Vec::new(),
+            servers: vec!["https://cordn.feeds.relay.tools/".into()],
+        };
+        // Found and opened, whether one relay answered or many.
+        for answered in [0, 1, 3] {
+            assert_eq!(
+                TipWrite::decide(answered, Some(Some(parsed.clone()))),
+                TipWrite::Adopt(parsed.clone())
+            );
+            assert_eq!(
+                TipWrite::decide(answered, Some(None)),
+                TipWrite::RefuseUnreadable
+            );
+        }
+        // Not there: written only when some relay said so.
+        assert_eq!(TipWrite::decide(0, None), TipWrite::RefuseUnreached);
+        assert_eq!(TipWrite::decide(2, None), TipWrite::PublishFresh);
+    }
+
+    /// A tip as cordn.net writes it, listing a group and the meta document
+    /// beside the key, opens here and gives the key and servers.
+    #[test]
+    fn a_tip_listing_documents_gives_its_key_and_servers() {
+        let owner = NostrKeys::generate();
+        let eph = NostrKeys::generate();
+        let dek = "33".repeat(32);
+        let inner = NostrEvent::build_signed(
+            &owner,
+            1_700_000_000,
+            TIP_INNER_KIND,
+            vec![
+                vec!["x".into(), "aa".repeat(32), "group".into(), "gid-1".into()],
+                vec!["x".into(), "bb".repeat(32), "meta".into()],
+                vec!["dek".into(), dek.clone()],
+                vec!["server".into(), "https://cordn.feeds.relay.tools/".into()],
+            ],
+            "",
+        )
+        .unwrap();
+        let sealed = owner
+            .nip44_encrypt(owner.public_key_bytes(), &inner.serialize_for_client())
+            .unwrap();
+        let outer = NostrEvent::build_signed(
+            &eph,
+            1_700_000_000,
+            TIP_OUTER_KIND,
+            vec![vec!["d".into(), "web-d".into()]],
+            sealed,
+        )
+        .unwrap();
+        let parsed = Tip::parse_dek_from_outer(&outer, &owner).unwrap();
+        assert_eq!(parsed.dek_private_key_hex, dek);
+        assert_eq!(parsed.servers, vec!["https://cordn.feeds.relay.tools/"]);
+        // Another account cannot open it.
+        assert!(Tip::parse_dek_from_outer(&outer, &NostrKeys::generate()).is_none());
+    }
+
+    /// cordn.net's pairing code, as its `buildConnectionString` writes it:
+    /// base64 of `{"naddr": ..., "ephemeralPrivateKey": ...}`.
+    #[test]
+    fn a_pairing_code_from_cordn_net_reads() {
+        let naddr = Naddr {
+            kind: u32::from(TIP_OUTER_KIND),
+            pubkey_hex: "4c".repeat(32),
+            identifier: "web-d".into(),
+            relays: vec!["wss://newlay.relay.tools".into()],
+        };
+        let json = format!(
+            "{{\"naddr\":\"{}\",\"ephemeralPrivateKey\":\"{}\"}}",
+            naddr.encode().unwrap(),
+            "ab".repeat(32)
+        );
+        let code = B64.encode(json);
+        let parsed = decode_connection_string(&code).unwrap();
+        assert_eq!(parsed.naddr, naddr);
+        assert_eq!(parsed.ephemeral_private_key_hex, "ab".repeat(32));
     }
 
     #[test]

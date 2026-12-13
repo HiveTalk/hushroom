@@ -288,7 +288,16 @@ today when one account is on two devices through a backup, and a staged
 plan with the decisions it needs are in [multi-device](multi-device.md).
 Until that work is done, a backup restored on a second device is a copy
 of the account, not a linked device, and the two copies break each other's
-groups as soon as either changes a group.
+groups as soon as either changes a group. Taken up again on 2026-12-12,
+starting with stage 0.
+
+- **A message from another member's two devices at one key number** (spec
+  10.1; possible once that member uses one account on two devices, as
+  cordn.net allows) is still taken as a lost message: the timeline says so
+  and the group is marked stale until a message opens, though this device
+  is not behind for it. A message from this account's own other device is
+  no longer counted so (2026-12-12). Left for stage 3, where messages that
+  will not open are handled as the spec has them.
 
 Left open in merging a backup, found by a review on 2026-12-06 and not
 fixed, because each needs the backup to say more than it does:

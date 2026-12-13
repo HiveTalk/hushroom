@@ -48,6 +48,9 @@ impl Asked {
 /// The most acknowledgements one request carries; the reference coordinator
 /// refuses a request with more.
 pub const ACKS_PER_REQUEST: usize = 500;
+/// The most identities one `kp_list` request names with `search`; the
+/// reference coordinator refuses a request with more.
+pub const KP_SEARCH_MOST: usize = 500;
 /// The most groups one request names; the reference coordinator refuses a
 /// request with more. An account with more groups than this on one
 /// coordinator reads them in parts.
@@ -264,6 +267,57 @@ impl CordnCoordinatorApi {
             .all(|page: KpListOutput| page.key_packages)
             .await?;
         Ok(KpListOutput { key_packages })
+    }
+
+    /// The newest key packages the coordinator lists, of everyone, one
+    /// page of at most `limit` and newest first.
+    ///
+    /// The page's continuation is not followed: this is a look at who can
+    /// be invited, not a roster. It goes out under the key that reads
+    /// groups and names no one, as [`Self::kp_list`] does. A coordinator
+    /// from before bounded pages ignores `limit` and answers with every
+    /// package, oldest first; the newest `limit` of those are kept.
+    pub async fn kp_list_page(&self, limit: usize) -> Result<Vec<KeyPackageMeta>, ContextVmError> {
+        let tool = tools::KP_LIST;
+        let opts = CallOptions::from_config(&ContextVmClient_default_cfg(true), true);
+        let raw = self
+            .ephemeral
+            .call(tool, json!({ "limit": limit }), Some(opts))
+            .await?;
+        let page: KpListOutput = serde_json::from_value(raw)
+            .map_err(|e| ContextVmError::Protocol(format!("decode {tool}: {e}")))?;
+        let mut listed = page.key_packages;
+        listed.sort_by_key(|k| std::cmp::Reverse(k.at));
+        listed.truncate(limit);
+        Ok(listed)
+    }
+
+    /// The key packages the coordinator lists for the people named, as
+    /// lowercase hex, every page of them, newest first.
+    ///
+    /// Naming people goes out under the account's key, as
+    /// [`Self::kp_list_own`] does: the key that reads groups never asks
+    /// for one identity. At most [`KP_SEARCH_MOST`] are named a request,
+    /// and a coordinator from before `search` answers with everyone's, so
+    /// what comes back is kept only where it is someone named.
+    pub async fn kp_list_named(
+        &self,
+        people: &[String],
+    ) -> Result<Vec<KeyPackageMeta>, ContextVmError> {
+        let mut found = Vec::new();
+        for part in people.chunks(KP_SEARCH_MOST) {
+            let wanted: HashSet<&str> = part.iter().map(String::as_str).collect();
+            let listed = Pages::new(&self.stable, tools::KP_LIST, json!({ "search": part }))
+                .all(|page: KpListOutput| page.key_packages)
+                .await?;
+            found.extend(
+                listed
+                    .into_iter()
+                    .filter(|k| wanted.contains(k.pk.to_ascii_lowercase().as_str())),
+            );
+        }
+        found.sort_by_key(|k| std::cmp::Reverse(k.at));
+        Ok(found)
     }
 
     /// This account's own key packages on the coordinator, newest first.
