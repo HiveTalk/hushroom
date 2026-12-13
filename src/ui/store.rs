@@ -497,6 +497,13 @@ pub struct HushroomStore {
     pub new_dm_show_advanced: bool,
     /// Coordinator pubkey (hex) chosen in the New DM dialog; `None` = default.
     pub new_dm_coordinator: Option<String>,
+    /// Who the New DM dialog offers to message: `None` until the latest
+    /// look has been answered. See `views::people_directory`.
+    pub people_directory: Option<hushroom_core::people_directory::Directory>,
+    /// The latest look at who can be messaged, counted so that an answer to
+    /// an earlier one is dropped; `None` when none is wanted.
+    pub people_directory_asked: Option<u64>,
+    pub people_directory_count: u64,
     pub code_snippet_open: bool,
     pub composer_plus_open: bool,
     pub sign_in_tab: SignInTab,
@@ -608,6 +615,8 @@ pub struct HushroomStore {
     pub create_group_name_input: Entity<InputState>,
     pub create_group_topic_input: Entity<InputState>,
     pub new_dm_pubkey_input: Entity<InputState>,
+    pub people_directory_filter: Entity<InputState>,
+    pub people_directory_scroll: Entity<SmoothScrollState>,
     pub add_coord_pubkey_input: Entity<InputState>,
     pub add_coord_label_input: Entity<InputState>,
     pub add_coord_relay_input: Entity<InputState>,
@@ -892,6 +901,8 @@ impl HushroomStore {
         let create_group_name_input = single_input("e.g. Weekend Builders", cx);
         let create_group_topic_input = single_input("Optional topic or description", cx);
         let new_dm_pubkey_input = single_input("Recipient npub1... or hex pubkey", cx);
+        let people_directory_filter = single_input("Filter by name or key", cx);
+        let people_directory_scroll = observed_scroll(false, cx);
         let add_coord_pubkey_input = single_input("Coordinator npub1... or hex pubkey", cx);
         let add_coord_label_input = single_input("Display label (optional)", cx);
         let add_coord_relay_input = single_input("wss://relay.example.com", cx);
@@ -1094,6 +1105,9 @@ impl HushroomStore {
             create_group_coordinator: None,
             new_dm_show_advanced: false,
             new_dm_coordinator: None,
+            people_directory: None,
+            people_directory_asked: None,
+            people_directory_count: 0,
             code_snippet_open: false,
             composer_plus_open: false,
             sign_in_tab: SignInTab::NewIdentity,
@@ -1175,6 +1189,8 @@ impl HushroomStore {
             create_group_name_input,
             create_group_topic_input,
             new_dm_pubkey_input,
+            people_directory_filter,
+            people_directory_scroll,
             add_coord_pubkey_input,
             add_coord_label_input,
             add_coord_relay_input,
@@ -1302,6 +1318,7 @@ impl HushroomStore {
             self.create_group_show_advanced = false;
             self.new_dm_coordinator = None;
             self.new_dm_show_advanced = false;
+            self.forget_people_directory();
         }
         if matches!(
             &action,
@@ -1319,8 +1336,12 @@ impl HushroomStore {
             self.events_page = None;
         }
         let is_send = matches!(action, Action::Send);
+        let opens_new_dm = matches!(action, Action::OpenJoinServer) && self.join_tab == JoinTab::NewDm;
         let effects = self.app.dispatch(action);
         self.run_effects(effects, cx);
+        if opens_new_dm {
+            self.look_up_people_directory(cx);
+        }
         let started = self
             .app
             .state
@@ -1564,6 +1585,9 @@ impl HushroomStore {
                                     }
                                     let (title, detail) = error_toast(msg);
                                     toast_error(title, detail, cx);
+                                }
+                                Event::KeyPackageDirectory(found) => {
+                                    store.people_directory_came(found.clone());
                                 }
                                 Event::GroupDone(said) => {
                                     toast_success(said.clone(), None::<String>, cx);

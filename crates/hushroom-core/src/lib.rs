@@ -35,6 +35,7 @@ mod message_search;
 pub mod meter;
 pub mod network;
 pub mod noise;
+pub mod people_directory;
 pub mod picture;
 pub mod push_to_talk;
 mod reference_text;

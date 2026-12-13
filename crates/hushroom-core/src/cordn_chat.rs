@@ -87,6 +87,7 @@ mod calendar;
 pub use calendar::{UNREADABLE_EVENT, event_draft, event_draft_changing, event_line};
 pub use hushroom_cordn::chat::calendar::EventDraft;
 mod commands;
+mod directory;
 mod expressions;
 use expressions::{ExpressionSource, expression_file};
 use timeline::TimelineWindow;
@@ -219,6 +220,12 @@ pub enum CordnCommand {
     StartDm {
         target: String,
         coordinator: Option<String>,
+    },
+    /// Look at who has a key package on the account's coordinators: one
+    /// page from each, asked at once. The answer comes as
+    /// [`Event::KeyPackageDirectory`] carrying `request`.
+    KeyPackageDirectory {
+        request: u64,
     },
     InviteMembers {
         room: String,

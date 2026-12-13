@@ -2245,6 +2245,12 @@ pub enum Event {
     },
     /// The DM that was asked for, by room id, or why it couldn't start.
     DmStarted(Result<String, String>),
+    /// The people who can be messaged, as [`CordnCommand::KeyPackageDirectory`]
+    /// found them on the account's coordinators. A request can be answered
+    /// more than once, as names and pictures come in.
+    ///
+    /// [`CordnCommand::KeyPackageDirectory`]: crate::cordn_chat::CordnCommand::KeyPackageDirectory
+    KeyPackageDirectory(crate::people_directory::Directory),
     /// Whether a member was removed from a group, or why not.
     PersonSaved(Result<(), String>),
     /// A conversation's pinned messages, the latest pinned first, or why

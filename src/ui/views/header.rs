@@ -27,6 +27,7 @@ use hushroom_core::{
 use crate::ui::{
     store::{HushroomStore, lookup_room_invite_link},
     theme::HushroomPalette,
+    views::people_directory,
     views::common::{attach_tooltip, icon_btn, invite_copy_label, popover_icon_trigger, render_avatar},
 };
 
@@ -389,6 +390,24 @@ pub fn render_header(
         };
 
         // Invite members popover content
+        let listed_ids: std::collections::HashSet<String> = addable_contacts
+            .iter()
+            .map(|c| c.id.to_ascii_lowercase())
+            .collect();
+        // Built only while the popover shows: each row asks for its picture.
+        let invite_directory = add_people_open.then(|| {
+            let typed = invite_input.read(cx).content.trim().to_owned();
+            people_directory::render_invite_directory(
+                store.read(cx),
+                store,
+                &rid,
+                &listed_ids,
+                &typed,
+                is_admin && !add_people_adding,
+                &p,
+                cx,
+            )
+        }).flatten();
         let invite_row_count = addable_contacts.len();
         let invite_rows: Vec<gpui::AnyElement> = addable_contacts
             .into_iter()
@@ -576,6 +595,7 @@ pub fn render_header(
                     )
                     .into_any_element()
             })
+            .when_some(invite_directory, |d, list| d.child(list))
             .child(
                 div()
                     .w_full()
@@ -1045,6 +1065,7 @@ pub fn render_header(
                             if open {
                                 st.pins_open = false;
                                 st.dispatch(Action::OpenAddPeople, cx);
+                                st.look_up_people_directory(cx);
                                 let q = st.invite_member_input.read(cx).content.to_string();
                                 if !q.trim().is_empty() {
                                     st.dispatch(Action::AddPeopleQuery(q), cx);
@@ -1060,6 +1081,7 @@ pub fn render_header(
                                 }
                             } else {
                                 st.app.state.add_people = None;
+                                st.forget_people_directory();
                             }
                             cx.notify();
                         });

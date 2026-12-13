@@ -29,7 +29,7 @@ use crate::ui::{
         call_stage,
         common::{invite_copy_label, SegmentedTab, copy_with_toast, render_avatar, segmented_tabs, short_id},
         message_row::render_video_controls_bar,
-        profile_card,
+        people_directory, profile_card,
     },
 };
 
@@ -784,6 +784,7 @@ pub fn render_dialogs(
                             ),
                     )
                 })
+                .child(people_directory::render_people_directory(s, store, &p, cx))
                 .child(coordinator_disclosure(
                     "dm",
                     s.new_dm_show_advanced,
@@ -978,6 +979,11 @@ pub fn render_dialogs(
                                         2 => JoinTab::NewDm,
                                         _ => JoinTab::AddCoordinator,
                                     };
+                                    if s.join_tab == JoinTab::NewDm
+                                        && s.people_directory_asked.is_none()
+                                    {
+                                        s.look_up_people_directory(cx);
+                                    }
                                     cx.notify();
                                 });
                             },

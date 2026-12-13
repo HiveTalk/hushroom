@@ -25,6 +25,9 @@ impl Cordn {
                 target,
                 coordinator,
             } => self.on_start_dm(target, coordinator, events).await,
+            CordnCommand::KeyPackageDirectory { request } => {
+                self.on_key_package_directory(request, events)
+            }
             CordnCommand::InviteMembers { room, targets } => {
                 self.on_invite_members(room, targets, events).await
             }
