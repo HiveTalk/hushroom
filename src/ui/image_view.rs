@@ -699,6 +699,8 @@ fn shown_view(
                     .absolute()
                     .top_3()
                     .left_3()
+                    // A click on it is not a click on the backdrop.
+                    .occlude()
                     .px_2()
                     .py_1()
                     .rounded_md()
