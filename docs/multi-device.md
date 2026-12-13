@@ -1,7 +1,7 @@
 # Multi-device: a proposal
 
 Status: decided on 2026-12-13 and being built; written 2026-12-06. Nothing here is built,
-apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published), [stage 2](#stage-2-publish), [stage 3](#stage-3-read-in-the-right-order), [stage 4](#stage-4-forks-and-repair), the account's key package in
+apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published), [stage 2](#stage-2-publish), [stage 3](#stage-3-read-in-the-right-order), [stage 4](#stage-4-forks-and-repair), the account's key package and deleting old documents in
 [stage 5](#stage-5-the-rest) and the question about
 another device's key package
 ([what goes wrong today](#what-goes-wrong-today), point 3). The decisions
@@ -395,7 +395,9 @@ Left for later stages:
   device ends on the commit the coordinator took first.
 - This device's own last-resort key package was not published in the meta
   document, only carried forward; since [stage 5](#stage-5-the-rest) it is.
-- Old documents are not deleted from the servers (spec 12).
+- Old documents were not deleted from the servers (spec 12); since
+  [stage 5](#stage-5-the-rest) a device deletes what it uploaded once
+  nothing needs it.
 - A document the tip lists that cannot be fetched holds every publish back,
   on every Hushroom device, until it can be: the spec's rule (never push
   without having taken the tip in). If a server drops a document for good,
@@ -664,6 +666,54 @@ Left for later:
   in. Tested in `two_devices_that_each_made_a_package_settle_on_the_one_served`,
   with the claims a store from before this stage is given when it is first
   opened (`a_store_from_before_claims_claims_its_last_resort_packages`).
+
+Deleting old documents, built on 2026-12-14 (`runtime/md_cleanup.rs`):
+
+- Each device notes what it uploads (`md.uploads`): the address, the
+  server, the group and epoch, and the throwaway key that signed it, and
+  which of them went out with a tip that was published.
+- With the multi-device sync, it deletes from the server (BUD-02, signed
+  by the key that uploaded it):
+  - a meta document ten minutes after it first saw the tip list another
+    (`CLEANUP_GRACE_MS`), for a device that read the tip before and is
+    fetching it; the tombstones in it are not lost, the newer one carries
+    them (spec 12);
+  - a group document 64 epochs or more behind the tip's for its group
+    (`KEEP_EPOCHS`), as far as a device catching up walks back; one
+    further back than that is caught up by the single document (spec 8.5);
+  - a document that went out with no tip, its publish having started
+    again, ten minutes after it was uploaded.
+- Just before, it reads the tip, and deletes nothing it lists, whatever
+  this device took in last. Nothing is deleted with sync off, or while the
+  tip cannot be read. A blob the server no longer has counts as deleted; a
+  delete that fails five times is given up.
+- Tests: `tests/multi_device.rs` (an old meta document is kept for ten
+  minutes, then deleted, and the current one kept; one the tip lists again
+  is not deleted; nothing with sync off; of a group's documents, all but
+  the last 64 epochs' are deleted and a device linked after still takes
+  the group in; a document no tip listed is deleted after ten minutes; a
+  device away while a link of its group's chain was deleted takes the
+  tip's document, reads on, and publishes). Each fails with its part
+  switched off. The test media server refuses a
+  delete not signed by the key that uploaded the blob.
+
+Left for later:
+
+- Only what a device uploaded since this stage is deleted, and only by
+  that device: documents from before, and those of a device that is no
+  longer used, stay.
+- The documents of a group the account left stay.
+- They are noted under the throwaway key that signed them. A new pairing
+  code (spec 11) brings a new key, and documents uploaded under the old one
+  are then left as they are unless that stage deletes them first.
+- The reference client's `walkGroupChain` throws when a link of the chain
+  cannot be fetched, where Hushroom stops the walk and takes the tip's
+  document (spec 8.5). A reference device more than 64 epochs behind a
+  group whose older documents were deleted fails to catch that group up.
+  Worth reporting upstream.
+- Deleting has been tried against the test media server only. Whether the
+  servers in use, cordn.net's included, take a delete signed by the
+  throwaway key is not known.
 
 ## What is not known
 

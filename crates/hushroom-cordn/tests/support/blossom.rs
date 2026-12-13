@@ -2,7 +2,9 @@
 //!
 //! It keeps each blob in memory under the SHA-256 of its bytes, takes one by
 //! `PUT /upload` and gives it back by `GET /<sha256>`. It checks no
-//! authorization: it is where blobs are kept, not the thing under test.
+//! authorization for those: it is where blobs are kept, not the thing under
+//! test. `DELETE /<sha256>` (BUD-02) removes one only when the request is
+//! signed by the key that uploaded it, as servers do.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -27,11 +29,13 @@ pub async fn start_recording() -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let store: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
+    let uploaders: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
     let base_url = format!("http://127.0.0.1:{port}");
     let base_clone = base_url.clone();
     tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let store = store.clone();
+            let uploaders = uploaders.clone();
             let signers = signers.clone();
             let base = base_clone.clone();
             tokio::spawn(async move {
@@ -82,10 +86,11 @@ pub async fn start_recording() -> (String, Arc<Mutex<Vec<String>>>) {
                         )
                         .await;
                 } else if method == "PUT" && path == "/upload" {
-                    if let Some(pubkey) = auth_pubkey(&head) {
-                        signers.lock().unwrap().push(pubkey);
-                    }
                     let sha = hex::encode(Sha256::digest(body));
+                    if let Some(pubkey) = auth_pubkey(&head) {
+                        signers.lock().unwrap().push(pubkey.clone());
+                        uploaders.lock().unwrap().insert(sha.clone(), pubkey);
+                    }
                     store.lock().unwrap().insert(sha.clone(), body.to_vec());
                     let resp_body = format!(
                         "{{\"url\":\"{base}/{sha}\",\"sha256\":\"{sha}\",\"size\":{}}}",
@@ -95,6 +100,22 @@ pub async fn start_recording() -> (String, Arc<Mutex<Vec<String>>>) {
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                         resp_body.len(),
                         resp_body
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                } else if method == "DELETE" {
+                    let key = path.trim_start_matches('/').to_string();
+                    let owner = uploaders.lock().unwrap().get(&key).cloned();
+                    let status = match owner {
+                        None => "404 Not Found",
+                        Some(owner) if auth_pubkey(&head).as_deref() == Some(owner.as_str()) => {
+                            store.lock().unwrap().remove(&key);
+                            uploaders.lock().unwrap().remove(&key);
+                            "200 OK"
+                        }
+                        Some(_) => "401 Unauthorized",
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     );
                     let _ = socket.write_all(resp.as_bytes()).await;
                 } else if method == "GET" {

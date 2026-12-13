@@ -294,8 +294,8 @@ cannot be removed short of a new account) and asks that the pairing code
 be kept secret and the account not be used on a device with sync off.
 The account's one last-resort key package, shared through the meta
 document (stage 5), is built too, so an invitation opens on whichever
-linked device reads it; a new pairing code and deleting old documents
-are not. A backup restored on a second device is
+linked device reads it, and so is deleting old documents from the media
+servers; a new pairing code is not. A backup restored on a second device is
 still a copy of the account, not a linked device: pairing is what links
 it.
 

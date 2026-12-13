@@ -58,12 +58,12 @@ pub(super) const CHAIN_DEPTH: usize = 64;
 const MD_LOCK: &str = "\u{0}multi-device";
 
 /// What the relays hold of the tip.
-struct TipRead {
+pub(super) struct TipRead {
     /// How many relays answered.
     answered: usize,
     outer: Option<NostrEvent>,
     /// Its contents, when it opens with this account.
-    contents: Option<TipContents>,
+    pub(super) contents: Option<TipContents>,
 }
 
 /// How documents are opened: with the tip's DEK, or, for a tip from
@@ -176,7 +176,7 @@ impl AccountRuntime {
     }
 
     /// What the relays hold of the tip now.
-    async fn read_tip(&self, cfg: &StoredMdConfig) -> Result<TipRead, RuntimeError> {
+    pub(super) async fn read_tip(&self, cfg: &StoredMdConfig) -> Result<TipRead, RuntimeError> {
         let eph =
             NostrKeys::parse_secret(&cfg.eph_hex).map_err(|e| RuntimeError::Key(e.to_string()))?;
         let relays = self.effective_tip_relays(&cfg.relays);
@@ -871,7 +871,13 @@ impl AccountRuntime {
                         ..doc
                     };
                     let address = self
-                        .upload_document(&Document::Group(doc.clone()), &sealer, &eph, &mut servers)
+                        .upload_document(
+                            &Document::Group(doc.clone()),
+                            epoch,
+                            &sealer,
+                            &eph,
+                            &mut servers,
+                        )
                         .await?;
                     last = Some(address.clone());
                     let group = self.document_group(&doc).ok();
@@ -909,7 +915,13 @@ impl AccountRuntime {
                     ..MetaDocument::new(Vec::new(), now_unix_millis())
                 };
                 let address = self
-                    .upload_document(&Document::Meta(meta.clone()), &sealer, &eph, &mut servers)
+                    .upload_document(
+                        &Document::Meta(meta.clone()),
+                        0,
+                        &sealer,
+                        &eph,
+                        &mut servers,
+                    )
                     .await?;
                 next.meta = Some(address.clone());
                 out.meta = Some(address);
@@ -948,6 +960,15 @@ impl AccountRuntime {
             if let Err(e) = self.relays.publish(&relays, event, WAIT).await {
                 return deferred(&format!("no relay took the tip ({e})"));
             }
+
+            // What went out with the tip is no longer a leftover of a publish
+            // that started again.
+            let sent: Vec<String> = staged
+                .iter()
+                .map(|(_, address, ..)| address.clone())
+                .chain(out.meta.clone())
+                .collect();
+            self.note_documents_listed(&sent)?;
 
             // Recorded as taken in, so this device does not fetch back what
             // it sent; the commit points sent are done with.
@@ -1128,6 +1149,7 @@ impl AccountRuntime {
     async fn upload_document(
         &self,
         doc: &Document,
+        epoch: u64,
         sealer: &Sealer,
         eph: &NostrKeys,
         servers: &mut Vec<String>,
@@ -1158,6 +1180,8 @@ impl AccountRuntime {
                     errors.push(format!("{server}: kept other bytes than were sent"));
                 }
                 Ok(_) => {
+                    // Kept to be deleted once nothing needs it (12).
+                    self.note_document_uploaded(doc, epoch, &address, &server, eph)?;
                     let took = servers.remove(at);
                     servers.insert(0, took);
                     return Ok(address);

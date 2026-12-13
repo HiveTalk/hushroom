@@ -16,6 +16,8 @@ use url::Url;
 pub const AUTH_TTL_SECS: i64 = 5 * 60;
 pub const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a delete may take.
+const DELETE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Error)]
 pub enum BlossomError {
@@ -187,6 +189,47 @@ impl BlossomClient {
         let hash = hex::encode(Sha256::digest(blob));
         let auth = Self::auth_event(keys, "upload", server, Some(&hash), "Upload a document")?;
         self.upload_with_auth(server, blob, &hash, &auth).await
+    }
+
+    /// Deletes a blob (BUD-02), the request signed by `keys`, which has to
+    /// be the key that uploaded it. A blob the server no longer has counts
+    /// as deleted.
+    pub async fn delete_signed_by(
+        &self,
+        server_url: &str,
+        sha256_hex: &str,
+        keys: &NostrKeys,
+    ) -> Result<(), BlossomError> {
+        let server = server_url.trim_end_matches('/');
+        let auth = Self::auth_event(
+            keys,
+            "delete",
+            server,
+            Some(sha256_hex),
+            "Delete a document",
+        )?;
+        let res = self
+            .http
+            .delete(format!("{server}/{sha256_hex}"))
+            .header(AUTHORIZATION, Self::auth_header(&auth))
+            // Short: deletes run with the periodic sync, and one that
+            // fails is tried at the next.
+            .timeout(DELETE_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| BlossomError::Failed {
+                message: format!("Blossom delete on {server} failed: {e}"),
+                status: None,
+            })?;
+        let status = res.status().as_u16();
+        if (200..300).contains(&status) || status == 404 {
+            Ok(())
+        } else {
+            Err(BlossomError::Failed {
+                message: format!("Blossom delete on {server} failed ({status})"),
+                status: Some(status),
+            })
+        }
     }
 
     async fn upload_with_auth(

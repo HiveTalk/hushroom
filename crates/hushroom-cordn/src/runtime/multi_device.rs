@@ -475,6 +475,11 @@ impl AccountRuntime {
         }
         let _ = self.sync_folders().await;
         let _ = self.sync_read_marks().await;
+        // Last, as nothing waits on it: what this device uploaded and
+        // nothing needs any more (12).
+        if let Err(e) = self.clean_up_documents().await {
+            tracing::debug!(%e, "old documents not deleted");
+        }
         Ok(())
     }
 

@@ -65,6 +65,29 @@ pub struct StoredMdState {
     pub last_meta: Option<crate::md::MetaDocument>,
 }
 
+/// A document this device put on a server for the account's other devices,
+/// remembered until it is deleted there (Cordn multi-device 12).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredUpload {
+    pub address: String,
+    pub server: String,
+    /// The group of a group document; empty for a meta document.
+    pub gid: String,
+    pub epoch: u64,
+    /// The public key that signed the upload, the only one that can delete
+    /// it.
+    pub uploader: String,
+    pub uploaded_ms: i64,
+    /// Went out with a tip that was published, alone or in the chain of a
+    /// document that did.
+    pub listed: bool,
+    /// When this device first saw the tip list another meta document.
+    pub gone_ms: Option<i64>,
+    /// Deletes that failed.
+    pub tries: u32,
+}
+
 /// Commit points of this device's own commits not yet published: the state
 /// just after a commit landed, at its cursor (Cordn multi-device 8.5, 10).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2558,6 +2581,19 @@ impl CordnStore {
     pub fn save_md_outbox(&self, outbox: &StoredMdOutbox) -> Result<(), StoreError> {
         let bytes = serde_json::to_vec(outbox).unwrap_or_default();
         self.set_kv("md.outbox", &bytes)
+    }
+
+    /// The documents this device uploaded and has not deleted yet.
+    pub fn load_md_uploads(&self) -> Result<Vec<StoredUpload>, StoreError> {
+        match self.get_kv("md.uploads")? {
+            Some(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    pub fn save_md_uploads(&self, uploads: &[StoredUpload]) -> Result<(), StoreError> {
+        let bytes = serde_json::to_vec(uploads).unwrap_or_default();
+        self.set_kv("md.uploads", &bytes)
     }
 
     pub fn load_md_hold(&self, gid: &str) -> Result<Option<StoredHold>, StoreError> {
