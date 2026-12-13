@@ -226,6 +226,11 @@ pub struct Layout {
     pub style_profile: StyleProfile,
     pub boost_gems: Option<bool>,
     pub strip_tracking: Option<bool>,
+    /// Pictures in messages load as they show; off, each waits for its
+    /// Load button. On unless turned off.
+    pub media_auto_load: Option<bool>,
+    /// Profile pictures, group pictures and banners load. On unless turned off.
+    pub load_avatars: Option<bool>,
     /// How copied group invite links are presented: cordn.net web link, a
     /// custom `cordn-web` prefix, or the bare `cordn1` code.
     pub invite_link_style: InviteLinkStyle,
@@ -370,6 +375,15 @@ impl Layout {
     pub fn effective_share_resolution(&self) -> hushroom_core::voice::Resolution {
         self.share_resolution
             .unwrap_or(hushroom_core::voice::Resolution::Source)
+    }
+
+    /// What is fetched without being asked for, as the switches in
+    /// Settings → Preferences say.
+    pub fn media_privacy(&self) -> hushroom_core::chat::MediaPrivacy {
+        hushroom_core::chat::MediaPrivacy {
+            auto_load: self.media_auto_load.unwrap_or(true),
+            avatars: self.load_avatars.unwrap_or(true),
+        }
     }
 
     pub fn effective_share_fps(&self) -> u32 {

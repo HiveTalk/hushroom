@@ -2734,6 +2734,48 @@ fn mentions_go_as_the_persons_address() {
 }
 
 #[test]
+fn avatars_turned_off_are_let_go_and_not_asked_for_until_turned_on() {
+    let mut app = connected();
+    let arrive = |app: &mut Application, url: &str| {
+        app.apply(Event::Picture {
+            url: url.into(),
+            picture: Arc::new(Picture::default()),
+        });
+    };
+    let asked = |effects: &[Effect], url: &str| {
+        effects.iter().any(|effect| {
+            matches!(effect, Effect::Backend(Command::Pictures(urls)) if urls.iter().any(|u| u == url))
+        })
+    };
+    arrive(&mut app, "ann.png");
+    assert!(app.state.pictures.contains_key("ann.png"));
+
+    let off = chat::MediaPrivacy {
+        avatars: false,
+        ..Default::default()
+    };
+    let effects = app.dispatch(Action::MediaPrivacy(off));
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::Backend(Command::MediaPrivacy(m)) if *m == off)),
+        "the backend is told"
+    );
+    assert!(app.state.pictures.is_empty(), "the avatars here go at once");
+    let effects = app.dispatch(Action::LoadPictures(vec!["bob.png".into()]));
+    assert!(!asked(&effects, "bob.png"), "none is asked for");
+    arrive(&mut app, "bob.png");
+    assert!(
+        app.state.pictures.is_empty(),
+        "one asked for before doesn't show"
+    );
+
+    app.dispatch(Action::MediaPrivacy(chat::MediaPrivacy::default()));
+    let effects = app.dispatch(Action::LoadPictures(vec!["bob.png".into()]));
+    assert!(asked(&effects, "bob.png"), "asked for once they're on again");
+}
+
+#[test]
 fn pictures_off_screen_go_once_many_have_arrived() {
     let mut app = connected();
     app.apply(Event::Timeline {

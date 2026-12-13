@@ -256,10 +256,15 @@ How references and their media are fetched is in
 - **Profile lookups lost `AUTH`.** They moved to the pool with no signer. A
   discovery relay that wants `AUTH` before it answers a read now answers
   nothing; none of the four Hushroom ships with does.
-- **There is no setting for remote content.** Pictures, link previews, media
-  and now referred-to events load as a message is shown, from servers its
-  sender chose. Each tells that server an address and a time. A setting to
-  load on a click would cover them all.
+- **Remote content has two switches, and they leave some of it out
+  (2026-12-12).** Settings → Preferences has cordn.net's "Auto-load media"
+  and "Load avatars and banners". With the first off, attached pictures and
+  the pictures a message links to wait for a Load button, and custom emoji
+  in messages show as their shortcode; with the second off, initials show in
+  place of profile pictures, group pictures and banners. The events a
+  message refers to are still fetched from relays as it shows, and a video
+  still loads when it is played. Each tells that server an address and a
+  time.
 - **A link that is refused does nothing.** Only a plain web address is
   opened (`open` in `src/ui/browser.rs`); an address with a name before the
   host or an unseen character in it leaves a line in the log, and the
@@ -489,7 +494,8 @@ Licences and duplicate versions of one crate are not checked.
   from `src/routes/chat/config` in `Cordn-msg/cordn-web`).**
   Hushroom has the identity, coordinators, backup, devices, media server,
   call service and appearance pages in some form. It has nothing of the
-  last four below; the first was built on 2026-12-07:
+  last four below but the media switches; the first was built on
+  2026-12-07:
   - **Key packages: a page and a question since 2026-12-07, neither seen
     on screen by who wrote them.** The Key Packages page
     (`src/ui/views/settings/key_packages.rs`) differs from the web client's
@@ -503,9 +509,9 @@ Licences and duplicate versions of one crate are not checked.
   - **Emoji packs:** adding one by `naddr`, searching relays for packs,
     removing one. Hushroom keeps a collection of saved pictures and has
     no page for packs.
-  - **Chat and media switches:** what Enter does, reactions as rows in the
-    timeline, folding long messages, turning note cards off, loading
-    media only when asked, hiding avatars and banners.
+  - **Chat switches:** what Enter does, reactions as rows in the
+    timeline, folding long messages, turning note cards off. Loading media
+    only when asked and hiding avatars and banners came on 2026-12-12.
   - **On a coordinator's page:** the server's own name and description,
     the groups that use it, its key packages, and fetching invitations
     from it by hand.

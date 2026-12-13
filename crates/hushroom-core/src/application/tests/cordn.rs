@@ -2360,3 +2360,131 @@ fn a_group_is_made_with_its_icon_picture_admins_and_members_at_once() {
         "Bob is welcomed",
     );
 }
+
+#[test]
+fn with_auto_load_off_a_linked_picture_waits_for_its_load_button() {
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let relay = Arc::new(InMemoryRelay::new());
+    let server = runtime.block_on(async { FakeCordnServer::start(relay.clone()) });
+    let coord_pk = server.keys.public_key_hex().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let (mut alice, backend, mut events) = start_with_app(
+        runtime.clone(),
+        dir.path(),
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Alice".into(),
+        }),
+        relay.clone(),
+    );
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::AddCoordinator {
+            pubkey: coord_pk.clone(),
+            label: "Fake Coordinator".into(),
+            relays: vec!["wss://relay.local".into()],
+            is_default: true,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| a.state.cordn.as_ref().is_some_and(|s| s.coordinators.len() == 1),
+        "the coordinator is added",
+    );
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::CreateGroup {
+            name: "Builders".into(),
+            description: String::new(),
+            coordinator: Some(coord_pk.clone()),
+            voice: false,
+            icon: None,
+            picture: None,
+            members: Vec::new(),
+            admins: Vec::new(),
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| a.state.rooms.iter().any(|r| r.name == "Builders"),
+        "the group is created",
+    );
+    let room = alice
+        .state
+        .rooms
+        .iter()
+        .find(|r| r.name == "Builders")
+        .unwrap()
+        .id
+        .clone();
+    dispatch_to_backend(&mut alice, &backend, Action::SelectRoom(room.clone()));
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| a.state.room_ready && a.state.selected.as_deref() == Some(&room),
+        "the group is open",
+    );
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::MediaPrivacy(chat::MediaPrivacy {
+            auto_load: false,
+            avatars: true,
+        }),
+    );
+
+    // The test's network fetches nothing: a picture asked for fails at
+    // once, and its row says it is unavailable.
+    let text = "look https://pics.example.com/cat.png";
+    alice.dispatch(Action::SetDraft(text.into()));
+    dispatch_to_backend(&mut alice, &backend, Action::Send);
+    let row = |a: &Application| a.state.messages.iter().find(|m| m.body == text).cloned();
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| row(a).is_some_and(|m| m.delivery == chat::Delivery::Sent && m.attachments.len() == 1),
+        "the message with its linked picture is sent",
+    );
+    let sent = row(&alice).unwrap();
+    assert_eq!(sent.held_media, vec![0], "its picture waits for its button");
+
+    // Nothing asks for it while it waits.
+    let deadline = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < deadline {
+        while let Ok(ev) = events.try_recv() {
+            for effect in alice.apply(ev) {
+                if let Effect::Backend(cmd) = effect {
+                    let _ = backend.send(cmd);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let waiting = row(&alice).unwrap();
+    assert_eq!(waiting.held_media, vec![0]);
+    assert!(!waiting.attachments[0].preview_failed, "it wasn't fetched");
+
+    // Pressing Load fetches that one picture, which stays loaded.
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::LoadMedia {
+            item: sent.item.clone(),
+            index: 0,
+        },
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| row(a).is_some_and(|m| m.held_media.is_empty() && m.attachments[0].preview_failed),
+        "the picture is fetched once its button is pressed",
+    );
+}

@@ -154,6 +154,22 @@ impl Cordn {
             Command::Pictures(urls) => {
                 self.fetch_pictures(urls);
             }
+            Command::MediaPrivacy(media) => {
+                let refetch = media.auto_load != self.media_gate.privacy.auto_load;
+                self.media_gate.privacy = media;
+                // The open room's rows gain or lose their Load buttons, and
+                // its previews are queued again, or stop being.
+                if refetch && let Some(room) = self.open_room.clone() {
+                    self.publish_timeline(&room, events);
+                }
+            }
+            Command::LoadMedia { item, index } => {
+                if self.media_gate.reveal(&item, index)
+                    && let Some(room) = self.open_room.clone()
+                {
+                    self.publish_timeline(&room, events);
+                }
+            }
             Command::Expressions(shortcodes) => {
                 self.want_expressions(shortcodes);
             }

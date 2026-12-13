@@ -657,6 +657,8 @@ pub fn render_message_row(
 
                 let st_view = store.clone();
                 let view_item = msg.item.clone();
+                // Auto-load is off: its picture is fetched only when asked.
+                let held = msg.held_media.contains(&aix);
 
                 let box_el = div()
                     .id(SharedString::from(format!("att-img-{ix}-{aix}")))
@@ -672,13 +674,13 @@ pub fn render_message_row(
                         window.prevent_default();
                         cx.stop_propagation();
                         st_view.update(cx, |s, cx| {
-                            s.dispatch(
-                                Action::ViewImage {
-                                    item: view_item.clone(),
-                                    index: aix,
-                                },
-                                cx,
-                            );
+                            let item = view_item.clone();
+                            let action = if held {
+                                Action::LoadMedia { item, index: aix }
+                            } else {
+                                Action::ViewImage { item, index: aix }
+                            };
+                            s.dispatch(action, cx);
                         });
                     });
 
@@ -715,6 +717,38 @@ pub fn render_message_row(
                                     ),
                             )
                         })
+                        .into_any_element(),
+                    // Waiting for its Load button, in a box of the size the
+                    // picture will have, so the row doesn't move when it comes.
+                    None if held => box_el
+                        .w(px(disp_w))
+                        .h(px(disp_h))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
+                        .child(Icon::new(Lucide::Image).size(px(20.0)).color(p.muted))
+                        .child(
+                            div()
+                                .px(px(10.0))
+                                .py(px(4.0))
+                                .rounded_md()
+                                .border_1()
+                                .border_color(p.line)
+                                .bg(p.panel)
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(Icon::new(Lucide::Download).size(px(13.0)).color(p.text))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.text)
+                                        .child("Load media"),
+                                ),
+                        )
                         .into_any_element(),
                     // No preview yet: reserve the full dimensioned box so the
                     // row's height never changes when the preview decodes —

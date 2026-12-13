@@ -270,6 +270,8 @@ pub struct AppState {
     pub reply_ping: bool,
     /// Tracking parameters come out of the links in sent messages.
     pub strip_tracking: bool,
+    /// What is fetched from other people's servers without being asked for.
+    pub media: chat::MediaPrivacy,
     /// Nameplates aren't fetched or shown, in member lists or on the
     /// account's card.
     pub hide_nameplates: bool,
@@ -1349,6 +1351,13 @@ pub enum Action {
     ToggleReplyPing,
     /// Take tracking parameters out of links in sent messages.
     StripTracking(bool),
+    /// What is fetched without being asked for: [`AppState::media`].
+    MediaPrivacy(chat::MediaPrivacy),
+    /// Fetch the picture of an attachment that waits for its Load button.
+    LoadMedia {
+        item: String,
+        index: usize,
+    },
     /// The window gained or lost focus.
     WindowFocused(bool),
     /// Show the profile of a member of the selected room, as a card beside
@@ -1671,6 +1680,32 @@ fn is_custom_emoji(url: &str) -> bool {
 }
 
 impl Application {
+    /// Turning avatars off lets go of those already here, so initials show
+    /// at once, as on cordn.net; turning them on asks again for those on
+    /// screen.
+    fn set_media_privacy(&mut self, media: chat::MediaPrivacy) -> Vec<Effect> {
+        let before = std::mem::replace(&mut self.state.media, media);
+        if before.avatars && !media.avatars {
+            let before_count = self.state.pictures.len();
+            self.state.pictures.retain(|url, _| is_custom_emoji(url));
+            self.requested_pictures.retain(|url| is_custom_emoji(url));
+            if self.state.pictures.len() != before_count {
+                self.state.picture_changes += 1;
+            }
+        }
+        if !before.avatars && media.avatars {
+            self.pictured_rooms = None;
+            self.pictured_timeline = Arc::default();
+        }
+        if before == media || self.state.preview {
+            vec![]
+        } else {
+            vec![Effect::Backend(Command::MediaPrivacy(media))]
+        }
+    }
+}
+
+impl Application {
     pub fn dispatch(&mut self, action: Action) -> Vec<Effect> {
         // A keystroke in the composer shows no picture that wasn't on screen.
         let composing = matches!(
@@ -1745,6 +1780,9 @@ impl Application {
     /// every event.
     fn request_pictures(&mut self) -> Option<Effect> {
         self.let_go_of_effect_pictures();
+        if !self.state.media.avatars {
+            return None;
+        }
         let state = &self.state;
         let rooms_changed =
             !self
@@ -2035,6 +2073,14 @@ impl Application {
                 self.state.strip_tracking = strip;
                 vec![]
             }
+            Action::MediaPrivacy(media) => self.set_media_privacy(media),
+            Action::LoadMedia { item, index } => {
+                if self.state.preview {
+                    vec![]
+                } else {
+                    vec![Effect::Backend(Command::LoadMedia { item, index })]
+                }
+            }
             Action::WindowFocused(focused) => {
                 self.window_unfocused = !focused;
                 vec![]
@@ -2169,7 +2215,12 @@ impl Application {
                     viewer.pictures.insert(index, Some(picture));
                 }
             }
-            Event::Picture { url, picture } => self.keep_picture(url, picture),
+            // One asked for before avatars were turned off doesn't show.
+            Event::Picture { url, picture } => {
+                if self.state.media.avatars || is_custom_emoji(&url) {
+                    self.keep_picture(url, picture);
+                }
+            }
             Event::Video(video) => {
                 self.state.video = video.filter(|video| self.state.shows_room(&video.room));
             }

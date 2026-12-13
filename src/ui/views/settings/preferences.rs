@@ -6,7 +6,7 @@ use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, Progress,
     Select, Slider,
 };
-use gpui::{App, Entity, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{App, Context, Entity, FontWeight, SharedString, div, prelude::*, px};
 use hushroom_core::{
     application::Action,
     sounds::{Sound, SoundSet},
@@ -31,7 +31,10 @@ pub fn render_messages(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
     let s = store.read(cx);
 
     let strip_tracking = s.layout.strip_tracking.unwrap_or(true);
+    let media = s.layout.media_privacy();
     let st = store.clone();
+    let st_media = store.clone();
+    let st_avatars = store.clone();
 
     Card::new()
         .density(CardDensity::Compact)
@@ -50,7 +53,45 @@ pub fn render_messages(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
                 });
             },
         ))
+        .child(toggle_row(
+            "msg-auto-load",
+            "Auto-load media",
+            "Off shows a Load media button on each picture instead of fetching it, so its server doesn't learn your IP address. Custom emoji in messages show as their :shortcode:.",
+            media.auto_load,
+            &p,
+            move |checked, _, cx| {
+                st_media.update(cx, |st, cx| {
+                    st.layout.media_auto_load = Some(checked);
+                    set_media_privacy(st, cx);
+                });
+            },
+        ))
+        .child(toggle_row(
+            "msg-load-avatars",
+            "Load avatars and banners",
+            "Off shows initials in place of profile pictures, group pictures and banners.",
+            media.avatars,
+            &p,
+            move |checked, _, cx| {
+                st_avatars.update(cx, |st, cx| {
+                    st.layout.load_avatars = Some(checked);
+                    set_media_privacy(st, cx);
+                });
+            },
+        ))
         .into_any_element()
+}
+
+/// Puts the media switches as the layout now says into effect, and saves
+/// them. The next sign-in starts with them too.
+fn set_media_privacy(st: &mut HushroomStore, cx: &mut Context<HushroomStore>) {
+    let media = st.layout.media_privacy();
+    hushroom_core::chat::set_starting_media_privacy(media);
+    // Avatars turned back on are asked for again as they show.
+    st.images.forget_requested_pictures();
+    st.dispatch(Action::MediaPrivacy(media), cx);
+    st.schedule_save_layout(cx);
+    cx.notify();
 }
 
 /// Whether this system has desktop notifications: `notify` is written for
