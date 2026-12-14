@@ -726,7 +726,7 @@ Staircase app's own source was not read. What is left to see:
   group moves, `cordn_chat/rooms.rs`); collapsing it folds the rail of folders away and keeps the list, as Signal does. The coordinator rail stays the
   default. Left: the web client's own look (filter chips across the top
   of one list) was drawn and set aside; no command switches the layout;
-  a group is filed from its menu's Move to Folder or its settings, but direct messages can't be put in a folder, as the web client's can, since
+  a group is filed from its settings, and direct messages can't be put in a folder, as the web client's can, since
   Hushroom's folder list holds groups only in what it shows. Folders made
   on cordn.net don't reach Hushroom (see
   [Cordn coverage](cordn-coverage.md#where-hushroom-differs-on-purpose)).

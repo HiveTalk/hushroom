@@ -13,7 +13,7 @@ use kit::{
     icons::{Icon, Lucide},
     primitives::Side,
     scroll::SmoothScrollViewport,
-    ui::{ContextMenu, DropdownMenuItem, Pressable},
+    ui::Pressable,
 };
 
 use crate::ui::{
@@ -134,80 +134,6 @@ pub fn select_where_listed(layout: SidebarLayout, state: &AppState, action: Acti
         }
         action => action,
     }
-}
-
-/// The folders a group's menu offers to move it to, as (id, name, current),
-/// the folder ids without their room prefix; none for a DM, a group Hushroom
-/// has no folder list for, or when there are no folders.
-pub fn folder_choices(state: &AppState, room: &ChatRoom) -> Vec<(String, String, bool)> {
-    #[cfg(feature = "cordn")]
-    {
-        let Some(gid) = room.id.strip_prefix("staircase:").filter(|_| !room.direct) else {
-            return vec![];
-        };
-        let Some(snap) = state.cordn.as_ref() else {
-            return vec![];
-        };
-        let current = snap
-            .folders
-            .chats
-            .iter()
-            .find(|chat| chat.gid == gid)
-            .and_then(|chat| chat.folder_id.value.clone());
-        snap.folders
-            .live_folders()
-            .into_iter()
-            .map(|folder| {
-                let here = current.as_deref() == Some(folder.id.as_str());
-                (folder.id.clone(), folder.name.value.clone(), here)
-            })
-            .collect()
-    }
-    #[cfg(not(feature = "cordn"))]
-    {
-        let _ = (state, room);
-        vec![]
-    }
-}
-
-/// Adds a group's Move to Folder choices to its menu: each folder, and out
-/// of them all when it's in one. Picking one moves it at once.
-pub fn with_move_to_folder(
-    menu: ContextMenu,
-    store: &Entity<HushroomStore>,
-    room: &ChatRoom,
-    cx: &App,
-) -> ContextMenu {
-    let choices = folder_choices(&store.read(cx).app.state, room);
-    if choices.is_empty() {
-        return menu;
-    }
-    let filed = choices.iter().any(|(_, _, here)| *here);
-    let mut menu = menu.separator().label("Move to Folder");
-    for (id, name, here) in choices {
-        let store = store.clone();
-        let room = room.id.clone();
-        menu = menu.item(
-            DropdownMenuItem::new(name)
-                .icon(if here { Lucide::Check } else { Lucide::Folder })
-                .disabled(here)
-                .on_click(move |_, cx| {
-                    store.update(cx, |st, cx| st.move_to_folder(&room, Some(&id), cx));
-                }),
-        );
-    }
-    if filed {
-        let store = store.clone();
-        let room = room.id.clone();
-        menu = menu.item(
-            DropdownMenuItem::new("No Folder")
-                .icon(Lucide::FolderOpen)
-                .on_click(move |_, cx| {
-                    store.update(cx, |st, cx| st.move_to_folder(&room, None, cx));
-                }),
-        );
-    }
-    menu
 }
 
 /// A folder heading being dragged in the folder sections, drawn under the
@@ -965,32 +891,5 @@ mod tests {
             pick(SidebarLayout::Coordinators, "g1"),
             Action::SelectRoom(_)
         ));
-    }
-
-    #[cfg(feature = "cordn")]
-    #[test]
-    fn a_group_is_offered_each_folder_with_its_own_marked() {
-        let empty = hushroom_core::cordn_chat::CordnSnapshot::default().folders;
-        let (doc, small) = empty.create("Small", 10, "me").unwrap();
-        let (doc, big) = doc.create("Big", 11, "me").unwrap();
-        let doc = doc.move_chat("g1", Some(&big), 12, "me");
-        let mut state = AppState::default();
-        state.cordn = Some(std::sync::Arc::new(
-            hushroom_core::cordn_chat::CordnSnapshot {
-                folders: doc,
-                ..Default::default()
-            },
-        ));
-        let group = room("staircase:g1", false, None);
-        let mut offered = folder_choices(&state, &group);
-        offered.sort();
-        let mut wanted = vec![
-            (big, "Big".to_owned(), true),
-            (small, "Small".to_owned(), false),
-        ];
-        wanted.sort();
-        assert_eq!(offered, wanted);
-        // A DM is in no folder.
-        assert!(folder_choices(&state, &room("staircase:dm", true, None)).is_empty());
     }
 }

@@ -659,7 +659,7 @@ fn render_sidebar_and_dock(
                         EmptyState::new(if filter_q.is_empty() { "No Chats Here" } else { "No Matching Chats" })
                             .icon(Lucide::MessageSquare)
                             .description(if filter_q.is_empty() {
-                                "Right-click a group and pick this folder under Move to Folder."
+                                "Put a group in this folder from its channel settings."
                             } else {
                                 "Clear the filter above to see every chat here."
                             }),
@@ -2767,9 +2767,6 @@ fn render_channel_row(
     let store_edit_h = store.clone();
     let store_read = store.clone();
     let store_mute = store.clone();
-    let store_inv = store.clone();
-    let store_share = store.clone();
-    let store_code = store.clone();
     let store_leave = store.clone();
 
     let rid_sel = rid.clone();
@@ -2778,9 +2775,6 @@ fn render_channel_row(
     let rid_edit_h = rid.clone();
     let rid_read = rid.clone();
     let rid_mute = rid.clone();
-    let rid_inv = rid.clone();
-    let rid_share = rid.clone();
-    let rid_code = rid.clone();
     let rid_leave = rid.clone();
 
     let make_hover_btn = |btn_id: SharedString,
@@ -3154,46 +3148,6 @@ fn render_channel_row(
                     });
                 }),
         )
-        .item(
-            DropdownMenuItem::new("Invite Members")
-                .icon(Lucide::UserPlus)
-                .on_click(move |_, cx| {
-                    open_room_invite_popover(&store_inv, &rid_inv, cx);
-                }),
-        )
-        .item(
-            DropdownMenuItem::new(invite_copy_label(store.read(cx).layout.invite_link_style, &store.read(cx).layout.invite_link_custom))
-                .icon(Lucide::Link)
-                .on_click(move |_, cx| {
-                    store_share.update(cx, |st, cx| {
-                        st.copy_cordn_invite(rid_share.clone(), true, cx);
-                    });
-                }),
-        )
-        .item({
-            let store_sec = store.clone();
-            let rid_sec = rid.clone();
-            DropdownMenuItem::new("Security & Invite QR")
-                .icon(Lucide::Shield)
-                .on_click(move |_, cx| {
-                    store_sec.update(cx, |st, cx| {
-                        if st.app.state.selected.as_deref() != Some(rid_sec.as_str()) {
-                            st.dispatch(Action::SelectRoom(rid_sec.clone()), cx);
-                        }
-                        st.open_security_modal(cx);
-                    });
-                })
-        })
-        .item(
-            DropdownMenuItem::new("Copy cordn1 Code")
-                .icon(Lucide::Copy)
-                .on_click(move |_, cx| {
-                    store_code.update(cx, |st, cx| {
-                        st.copy_cordn_invite(rid_code.clone(), false, cx);
-                    });
-                }),
-        );
-    let ctx = chat_list::with_move_to_folder(ctx, store, room, cx)
         .separator()
         .item(
             DropdownMenuItem::new("Leave Group")
