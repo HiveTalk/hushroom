@@ -986,7 +986,9 @@ pub fn lookup(id: Option<&str>, custom: &[CustomTheme]) -> (&'static str, Hushro
     if let Some(c) = custom.iter().find(|c| c.id == id) {
         return (YAP.id, c.palette, c.name.clone());
     }
-    (DEFAULT.id, DEFAULT.palette, DEFAULT.name.to_owned())
+    // A name that is gone (a custom theme given a new id, say) comes from an
+    // earlier install, which had Yap when nothing it named was found.
+    (EARLIER_DEFAULT.id, EARLIER_DEFAULT.palette, EARLIER_DEFAULT.name.to_owned())
 }
 
 pub fn tidy_custom(custom: &mut [CustomTheme]) {

@@ -379,23 +379,41 @@ pub struct Layout {
     pub chess_bot_skill: Option<String>,
 }
 
+/// Whether an earlier Hushroom used `root`: it holds an account's folder,
+/// under its name since 0.0.8 or the one before. Nothing makes that folder
+/// before [`Layout::read`] runs; the log file, which is made first, does
+/// not count.
+fn earlier_install(root: &Path) -> bool {
+    root.join("account").exists() || root.join("staircase").is_dir()
+}
+
 impl Layout {
     pub fn read(root: &Path) -> Self {
-        Self::from_saved(std::fs::read(root.join(LAYOUT_FILE)).ok().as_deref())
+        let saved = std::fs::read(root.join(LAYOUT_FILE)).ok();
+        let layout = Self::from_saved(saved.as_deref(), earlier_install(root));
+        if saved.is_none() {
+            // Written at once, so the theme this start chose is kept even
+            // when nothing else is changed: a later start would otherwise
+            // see this install's account and take it for an earlier one.
+            layout.write(root);
+        }
+        layout
     }
 
-    /// The layout saved as `saved`, or a new install's when nothing is.
+    /// The layout saved as `saved`, or this install's first when nothing
+    /// is. `earlier_install` says whether `root` was used before.
     ///
-    /// A new install starts on [`theme::DEFAULT`], named, so that it stays
-    /// on it once saved. A saved layout that names no theme comes from an
-    /// install made when [`theme::EARLIER_DEFAULT`] was the default: it is
-    /// kept on that, which is what its owner has been seeing.
-    fn from_saved(saved: Option<&[u8]>) -> Self {
+    /// An install made since Hushroom became the default starts on
+    /// [`theme::DEFAULT`], named, so that it stays on it once saved. One
+    /// made before has [`theme::EARLIER_DEFAULT`] unless its owner picked
+    /// another, which is what they have been seeing: its layout names no
+    /// theme, or it has none, as 0.1.0 wrote it only once a setting changed.
+    fn from_saved(saved: Option<&[u8]>, earlier_install: bool) -> Self {
         let mut layout: Self = saved
             .and_then(|bytes| serde_json::from_slice(bytes).ok())
             .unwrap_or_default();
         if layout.theme.is_none() && !layout.use_anthos_palette {
-            let start = if saved.is_some() {
+            let start = if saved.is_some() || earlier_install {
                 theme::EARLIER_DEFAULT
             } else {
                 theme::DEFAULT
@@ -407,6 +425,16 @@ impl Layout {
         }
         theme::tidy_custom(&mut layout.custom_themes);
         layout
+    }
+
+    /// Deletes the custom theme `id`. When it was the one in use, the
+    /// default is shown in its place, named: an unset theme reads back as
+    /// the earlier default.
+    pub fn delete_custom_theme(&mut self, id: &str) {
+        self.custom_themes.retain(|c| c.id != id);
+        if self.theme.as_deref() == Some(id) {
+            self.theme = Some(theme::DEFAULT.id.to_owned());
+        }
     }
 
     pub fn write(&self, root: &Path) {
@@ -621,7 +649,7 @@ mod tests {
 
     #[test]
     fn a_new_install_starts_on_the_hushroom_theme_and_stays_on_it() {
-        let new = Layout::from_saved(None);
+        let new = Layout::from_saved(None, false);
         assert_eq!(new.theme.as_deref(), Some(theme::DEFAULT.id));
         assert_eq!(theme::DEFAULT.id, "hushroom");
         let (palette, _, name) = theme::resolve_layout_themes(&new);
@@ -631,7 +659,7 @@ mod tests {
         // Saved and read again, it is still Hushroom: the name is written,
         // so the next start doesn't take it for an earlier install.
         let saved = serde_json::to_vec(&new).unwrap();
-        let again = Layout::from_saved(Some(&saved));
+        let again = Layout::from_saved(Some(&saved), true);
         assert_eq!(again.theme.as_deref(), Some("hushroom"));
     }
 
@@ -639,7 +667,7 @@ mod tests {
     fn an_earlier_install_that_never_picked_a_theme_keeps_yap() {
         // What 0.1.1 and earlier save for someone who never picked one.
         for saved in [&b"{}"[..], br#"{"theme": null, "use_anthos_palette": false}"#] {
-            let layout = Layout::from_saved(Some(saved));
+            let layout = Layout::from_saved(Some(saved), true);
             assert_eq!(layout.theme.as_deref(), Some("yap"));
             let (palette, _, _) = theme::resolve_layout_themes(&layout);
             assert_eq!(palette, theme::YAP.palette);
@@ -647,16 +675,72 @@ mod tests {
     }
 
     #[test]
+    fn an_earlier_install_without_a_layout_keeps_yap() {
+        // 0.1.0 wrote layout.json only once a setting changed: an account
+        // that changed none has its folder and no layout.
+        let layout = Layout::from_saved(None, true);
+        assert_eq!(layout.theme.as_deref(), Some("yap"));
+
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("hushroom.log"), b"").unwrap();
+        assert!(!earlier_install(root.path()), "the log is made before the layout is read");
+        std::fs::create_dir(root.path().join("account")).unwrap();
+        assert!(earlier_install(root.path()));
+        let read = Layout::read(root.path());
+        assert_eq!(read.theme.as_deref(), Some("yap"));
+        // Written at once, so the next start reads the same.
+        let saved = std::fs::read(root.path().join(LAYOUT_FILE)).unwrap();
+        assert_eq!(Layout::from_saved(Some(&saved), true).theme.as_deref(), Some("yap"));
+
+        let before = tempfile::tempdir().unwrap();
+        std::fs::create_dir(before.path().join("staircase")).unwrap();
+        assert!(earlier_install(before.path()));
+    }
+
+    #[test]
+    fn a_new_install_writes_its_theme_before_an_account_is_made() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(Layout::read(root.path()).theme.as_deref(), Some("hushroom"));
+        // Signing in makes the account's folder; the next start still has
+        // the theme this one chose.
+        std::fs::create_dir(root.path().join("account")).unwrap();
+        assert_eq!(Layout::read(root.path()).theme.as_deref(), Some("hushroom"));
+    }
+
+    #[test]
+    fn deleting_the_custom_theme_in_use_shows_the_default_by_name() {
+        let custom: CustomTheme = serde_json::from_str(
+            r#"{"id": "custom:1", "name": "Mine", "base": "yap", "colours": {}}"#,
+        )
+        .unwrap();
+        let mut layout = Layout {
+            theme: Some("custom:1".to_owned()),
+            custom_themes: vec![custom.clone(), CustomTheme { id: "custom:2".to_owned(), ..custom }],
+            ..Layout::default()
+        };
+        layout.delete_custom_theme("custom:2");
+        assert_eq!(layout.theme.as_deref(), Some("custom:1"));
+        assert_eq!(layout.custom_themes.len(), 1);
+        layout.delete_custom_theme("custom:1");
+        assert!(layout.custom_themes.is_empty());
+        assert_eq!(layout.theme.as_deref(), Some("hushroom"));
+        // Saved and read again, it stays Hushroom.
+        let saved = serde_json::to_vec(&layout).unwrap();
+        assert_eq!(Layout::from_saved(Some(&saved), true).theme.as_deref(), Some("hushroom"));
+    }
+
+    #[test]
     fn a_chosen_theme_is_kept() {
         for id in ["nord", "yap", "sakura", "hushroom-light", "custom:2"] {
             let saved = format!(r#"{{"theme": "{id}"}}"#);
-            let layout = Layout::from_saved(Some(saved.as_bytes()));
+            let layout = Layout::from_saved(Some(saved.as_bytes()), true);
             assert_eq!(layout.theme.as_deref(), Some(id));
         }
         // A palette from the Anthos list is a choice too, and names no theme.
-        let anthos = Layout::from_saved(Some(
-            br#"{"theme": null, "use_anthos_palette": true, "anthos_base": "nord"}"#,
-        ));
+        let anthos = Layout::from_saved(
+            Some(br#"{"theme": null, "use_anthos_palette": true, "anthos_base": "nord"}"#),
+            true,
+        );
         assert!(anthos.use_anthos_palette);
         assert_eq!(anthos.theme, None);
     }

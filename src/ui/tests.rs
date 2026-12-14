@@ -205,7 +205,7 @@ fn all_built_in_themes_map_to_anthos_and_custom_themes_round_trip() {
     let ids: std::collections::HashSet<_> = theme::BUILT_IN.iter().map(|t| t.id).collect();
     assert_eq!(ids.len(), theme::BUILT_IN.len(), "built-in theme ids repeat");
     assert_eq!(theme::lookup(None, &[]).0, "hushroom");
-    assert_eq!(theme::lookup(Some("gone"), &[]).0, "hushroom");
+    assert_eq!(theme::lookup(Some("gone"), &[]).0, "yap");
     assert_eq!(theme::HushroomPalette::default(), theme::DEFAULT.palette);
     let navy = theme::lookup(Some("navy"), &[]);
     let navy_light = theme::lookup(Some("navy-light"), &[]);
