@@ -261,7 +261,10 @@ How references and their media are fetched is in
   and "Load avatars and banners". With the first off, attached pictures and
   the pictures a message links to wait for a Load button, and custom emoji
   in messages show as their shortcode; with the second off, initials show in
-  place of profile pictures, group pictures and banners. The events a
+  place of profile pictures, group pictures and banners. A picture you sent
+  shows without the button, read from the copy this device kept in its media
+  cache as it sent it (`PreviewJob::Kept` in `cordn_chat.rs`); one a linked
+  device sent, or whose copy the cache let go, waits like the rest. The events a
   message refers to are still fetched from relays as it shows, and a video
   still loads when it is played. Each tells that server an address and a
   time.

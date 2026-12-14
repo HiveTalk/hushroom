@@ -523,6 +523,13 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
         .find(|m| m.event_id == m_media.event_id)
         .unwrap();
     let imeta = Imeta::find(&media_row.tags).unwrap();
+    // The sender keeps a copy as it sends; the one who receives has none
+    // until it downloads, and reading the cache fetches nothing.
+    assert_eq!(
+        alice.kept_media(&imeta).await.unwrap().as_deref(),
+        Some(&secret_file[..])
+    );
+    assert_eq!(bob.kept_media(&imeta).await.unwrap(), None);
     let downloaded = bob
         .download_media(&imeta, media_row.media_key.as_deref().unwrap())
         .await

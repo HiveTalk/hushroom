@@ -616,16 +616,16 @@ impl Cordn {
                                     full_ref.url =
                                         format!("{base}/{}", full_ref.plaintext_hash_hex);
                                 }
-                                if !self.media_gate.admits(&cache_key) {
+                                let (job, held) = self.media_gate.encrypted_job(
+                                    &cache_key,
+                                    own,
+                                    full_ref,
+                                    key.clone(),
+                                );
+                                if held {
                                     row_held.push((attachments.len(), cache_key.clone()));
                                 }
-                                row_missing_jobs.push((
-                                    cache_key.clone(),
-                                    PreviewJob::Encrypted {
-                                        mref: full_ref,
-                                        key: key.clone(),
-                                    },
-                                ));
+                                row_missing_jobs.push((cache_key.clone(), job));
                             }
                             None
                         }
@@ -953,7 +953,7 @@ impl Cordn {
                     }
                     for (cache_key, job) in jobs {
                         if self.previews.peek(&cache_key).is_none()
-                            && self.media_gate.admits(&cache_key)
+                            && self.media_gate.admits_job(&cache_key, &job)
                             && !self.preview_inflight.contains(&cache_key)
                             && !self
                                 .preview_queue

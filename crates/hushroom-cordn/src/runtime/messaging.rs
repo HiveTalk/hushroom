@@ -300,23 +300,33 @@ impl AccountRuntime {
             .await
     }
 
+    /// A sealed file this device keeps in its media cache: one it sent, or
+    /// one it downloaded before. Nothing is fetched; `None` when the cache
+    /// has no copy, as for a file a linked device sent.
+    pub async fn kept_media(
+        &self,
+        media_ref: &MediaReference,
+    ) -> Result<Option<Vec<u8>>, RuntimeError> {
+        if media_ref.plaintext_hash_hex.is_empty() {
+            return Ok(None);
+        }
+        let cache = self.store.locked().media_cache();
+        let hash_hex = media_ref.plaintext_hash_hex.clone();
+        let kept = tokio::task::spawn_blocking(move || cache.load(&hash_hex))
+            .await
+            .map_err(|e| RuntimeError::Blossom(format!("media cache task failed: {e}")))?;
+        Ok(kept?)
+    }
+
     pub async fn download_media(
         &self,
         media_ref: &MediaReference,
         media_key: &[u8],
     ) -> Result<Vec<u8>, RuntimeError> {
-        let cache = self.store.locked().media_cache();
-        let hash_hex = media_ref.plaintext_hash_hex.clone();
-        let cached = tokio::task::spawn_blocking(move || {
-            let res = cache.load(&hash_hex);
-            (cache, res)
-        })
-        .await
-        .map_err(|e| RuntimeError::Blossom(format!("media cache task failed: {e}")))?;
-        let (cache, cached_res) = cached;
-        if let Some(bytes) = cached_res? {
+        if let Some(bytes) = self.kept_media(media_ref).await? {
             return Ok(bytes);
         }
+        let cache = self.store.locked().media_cache();
         let blob = self
             .blossom
             .fetch(&media_ref.url)

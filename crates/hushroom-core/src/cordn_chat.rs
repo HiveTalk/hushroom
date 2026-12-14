@@ -967,6 +967,11 @@ pub(crate) enum Done {
         cache_key: String,
         picture: Option<Arc<Picture>>,
     },
+    /// An own picture this device keeps no copy of: see [`MediaGate`].
+    NotKept {
+        room: String,
+        cache_key: String,
+    },
     PollPosted {
         room: String,
         result: Result<(), String>,
@@ -1042,6 +1047,9 @@ const PREVIEW_BATCH_DELAY: std::time::Duration = std::time::Duration::from_milli
 pub(super) enum PreviewJob {
     Encrypted { mref: MediaReference, key: Vec<u8> },
     Linked { media: MediaReference },
+    /// A picture of this account's own, read from the copy this device
+    /// keeps in its media cache and never fetched: see [`MediaGate`].
+    Kept { mref: MediaReference },
 }
 
 /// Which previews are fetched as their row shows: all of them while
@@ -1049,11 +1057,19 @@ pub(super) enum PreviewJob {
 /// Load button was pressed. Custom emoji have no button, so they wait while
 /// it is off, as on cordn.net. Every job is still built, so a press knows
 /// what to fetch.
+///
+/// A picture this account sent shows without a button while it is off, as
+/// long as this device keeps its copy: Hushroom puts a file in its media
+/// cache as it sends it, and reading that tells no server anything. One a
+/// linked device sent, or whose copy was let go, waits like the rest.
 pub(super) struct MediaGate {
     pub(super) privacy: MediaPrivacy,
     /// The cache keys of the pictures whose Load button was pressed. They
     /// stay loaded until the app closes.
     revealed: HashSet<String>,
+    /// The cache keys of this account's pictures that this device was
+    /// found to keep no copy of: they wait for their Load button.
+    not_kept: HashSet<String>,
     /// The pictures waiting for their Load button in the rows last built,
     /// by item: each attachment's index and its preview's cache key.
     pub(super) held: HashMap<String, Vec<(usize, String)>>,
@@ -1064,6 +1080,7 @@ impl MediaGate {
         Self {
             privacy,
             revealed: HashSet::new(),
+            not_kept: HashSet::new(),
             held: HashMap::new(),
         }
     }
@@ -1071,6 +1088,39 @@ impl MediaGate {
     /// Whether the preview with this cache key is fetched as it shows.
     pub(super) fn admits(&self, cache_key: &str) -> bool {
         self.privacy.auto_load || self.revealed.contains(cache_key)
+    }
+
+    /// Whether this job runs as its row shows: a fetch the gate admits, or
+    /// a read of a kept copy that hasn't been found missing.
+    pub(super) fn admits_job(&self, cache_key: &str, job: &PreviewJob) -> bool {
+        match job {
+            PreviewJob::Kept { .. } => !self.not_kept.contains(cache_key),
+            _ => self.admits(cache_key),
+        }
+    }
+
+    /// The job for a sealed picture of a message, and whether it waits for
+    /// its Load button. `own` is whether this account sent the message.
+    pub(super) fn encrypted_job(
+        &self,
+        cache_key: &str,
+        own: bool,
+        mref: MediaReference,
+        key: Vec<u8>,
+    ) -> (PreviewJob, bool) {
+        if self.admits(cache_key) {
+            return (PreviewJob::Encrypted { mref, key }, false);
+        }
+        if own && !mref.plaintext_hash_hex.is_empty() && !self.not_kept.contains(cache_key) {
+            return (PreviewJob::Kept { mref }, false);
+        }
+        (PreviewJob::Encrypted { mref, key }, true)
+    }
+
+    /// This device keeps no copy of an own picture: it waits for its Load
+    /// button from the next time its row is built.
+    pub(super) fn not_kept(&mut self, cache_key: String) {
+        self.not_kept.insert(cache_key);
     }
 
     /// The Load button of an item's attachment was pressed: its picture is
@@ -1110,7 +1160,7 @@ pub(super) fn previews_to_fetch(
                 previews.touch(cache_key);
                 continue;
             }
-            if gate.admits(cache_key)
+            if gate.admits_job(cache_key, job)
                 && !inflight.contains(cache_key)
                 && seen.insert(cache_key.clone())
             {
@@ -1791,6 +1841,16 @@ impl Cordn {
                         }
                     }
                 }
+                Done::NotKept { room, cache_key } => {
+                    self.preview_inflight.remove(&cache_key);
+                    self.media_gate.not_kept(cache_key);
+                    self.pump_preview_queue();
+                    // Built again, its row shows the Load button.
+                    if self.open_room.as_deref() == Some(room.as_str()) {
+                        self.dirty_preview_rooms.insert(room);
+                        self.schedule_preview_flush();
+                    }
+                }
                 Done::PollPosted { room, result } => {
                     let _ = events.send(Event::PollPosted { room, result });
                 }
@@ -2045,6 +2105,13 @@ impl Cordn {
                 let bytes = match job {
                     PreviewJob::Encrypted { mref, key } => rt.download_media(&mref, &key).await,
                     PreviewJob::Linked { media } => rt.download_linked_media(&media).await,
+                    PreviewJob::Kept { mref } => match rt.kept_media(&mref).await {
+                        Ok(Some(bytes)) => Ok(bytes),
+                        _ => {
+                            let _ = done_tx.send(Done::NotKept { room, cache_key });
+                            return;
+                        }
+                    },
                 };
                 // A message's custom emoji shows at expression size.
                 let expression = cache_key.starts_with("emoji:");
@@ -2698,6 +2765,76 @@ mod tests {
 
         gate.privacy.auto_load = true;
         assert_eq!(queued(&gate), vec![picture, emoji]);
+    }
+
+    /// With Auto-load media off, a picture this account sent is read from
+    /// the copy this device kept as it sent it, with no button and no
+    /// fetch; someone else's waits, and so does an own one found missing.
+    #[test]
+    fn with_auto_load_off_an_own_picture_is_read_from_the_kept_copy() {
+        let sealed = |hash: &str| MediaReference {
+            url: format!("https://blossom.example.com/{hash}"),
+            mime: "image/png".into(),
+            filename: "cat.png".into(),
+            plaintext_hash_hex: hash.into(),
+            nonce_hex: "00".into(),
+            version: "mip04-v2".into(),
+            dim: None,
+            blurhash: None,
+            thumbhash: None,
+            alt: None,
+            duration_ms: None,
+            waveform: None,
+        };
+        let gate = |auto_load| {
+            MediaGate::new(MediaPrivacy {
+                auto_load,
+                avatars: true,
+            })
+        };
+        let mut off = gate(false);
+        let mine = "aa".repeat(32);
+        let theirs = "bb".repeat(32);
+
+        let (job, held) = off.encrypted_job(&mine, true, sealed(&mine), vec![1]);
+        assert!(matches!(job, PreviewJob::Kept { .. }), "read, not fetched");
+        assert!(!held, "no Load button");
+        let (job, held) = off.encrypted_job(&theirs, false, sealed(&theirs), vec![1]);
+        assert!(matches!(job, PreviewJob::Encrypted { .. }));
+        assert!(held, "someone else's picture waits");
+
+        let (mine_job, _) = off.encrypted_job(&mine, true, sealed(&mine), vec![1]);
+        let (theirs_job, _) = off.encrypted_job(&theirs, false, sealed(&theirs), vec![1]);
+        let rows = vec![(
+            "e:1".to_owned(),
+            Vec::new(),
+            vec![(mine.clone(), mine_job), (theirs.clone(), theirs_job)],
+        )];
+        let queued = |gate: &MediaGate| -> Vec<String> {
+            previews_to_fetch(
+                &rows,
+                [0],
+                &mut PreviewCache::default(),
+                &HashSet::new(),
+                gate,
+            )
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect()
+        };
+        assert_eq!(queued(&off), vec![mine.clone()]);
+
+        // A linked device sent it, or the copy was let go: it waits too.
+        off.not_kept(mine.clone());
+        assert!(queued(&off).is_empty());
+        let (job, held) = off.encrypted_job(&mine, true, sealed(&mine), vec![1]);
+        assert!(matches!(job, PreviewJob::Encrypted { .. }));
+        assert!(held);
+
+        // With the switch on, every picture is fetched as before.
+        let (job, held) = gate(true).encrypted_job(&mine, true, sealed(&mine), vec![1]);
+        assert!(matches!(job, PreviewJob::Encrypted { .. }));
+        assert!(!held);
     }
 
     #[test]
