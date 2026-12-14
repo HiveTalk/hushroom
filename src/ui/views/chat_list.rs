@@ -3,7 +3,7 @@
 //! beside the chats of the one picked. The rows are the coordinator layout's,
 //! from `sidebar`; this module lists the chats and draws what is around them.
 
-use gpui::{App, Entity, FontWeight, Role, SharedString, Window, div, prelude::*, px};
+use gpui::{App, Entity, FontWeight, Role, SharedString, Window, div, prelude::*, px, rems};
 use hushroom_core::{
     application::{Action, AppState},
     chat::{self, ChatRoom},
@@ -154,7 +154,7 @@ impl Render for FolderDrag {
             .bg(p.panel)
             .border_1()
             .border_color(p.accent)
-            .text_size(px(11.0))
+            .text_size(rems(11.0 / 16.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.text)
             .child(self.name.to_uppercase())
@@ -415,7 +415,7 @@ pub fn render_section_header(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(11.0))
+                .text_size(rems(11.0 / 16.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.muted)
                 .truncate()
@@ -647,7 +647,8 @@ pub fn render_folder_rail(
                     )
                     .relative()
                     .w(px(60.0))
-                    .h(px(54.0))
+                    .min_h(px(54.0))
+                    .py_1()
                     .rounded(px(12.0))
                     .bg(if active {
                         p.active
@@ -673,7 +674,7 @@ pub fn render_folder_rail(
                     .child(
                         div()
                             .max_w(px(56.0))
-                            .text_size(px(10.0))
+                            .text_size(rems(10.0 / 16.0))
                             .text_color(if active { p.text } else { p.muted })
                             .truncate()
                             .child(pick.label.clone()),
