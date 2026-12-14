@@ -3261,7 +3261,11 @@ impl HushroomStore {
             self.cycle_theme(Some(id), window, cx);
             return;
         }
-        let cur_id = self.layout.theme.as_deref().unwrap_or("yap");
+        let cur_id = self.layout.theme.as_deref().unwrap_or(theme::DEFAULT.id);
+        if let Some(twin) = super::hushroom_theme::twin(cur_id) {
+            self.cycle_theme(Some(twin.to_owned()), window, cx);
+            return;
+        }
         if want_dark {
             match cur_id {
                 "catppuccin-latte" => {

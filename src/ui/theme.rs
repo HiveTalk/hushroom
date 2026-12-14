@@ -1,4 +1,4 @@
-//! Hushroom's 12 built-in color palettes, JSON custom themes (`layout.json` compatible),
+//! Hushroom's 14 built-in color palettes, JSON custom themes (`layout.json` compatible),
 //! full 12-palette Anthos Handbook `BaseColor` integration (Light & Dark), and GPUI
 //! `Theme` + `GlobalAppSettings` + `HushroomPalette` global synchronization.
 
@@ -8,6 +8,7 @@ use kit::core::{
 };
 use gpui::{App, Global, Hsla, SharedString, rgb, rgba};
 
+use super::hushroom_theme::{HUSHROOM, HUSHROOM_LIGHT};
 use super::layout_prefs::Layout;
 
 /// All color tokens defining Hushroom's 4-tier layered surface architecture.
@@ -88,7 +89,7 @@ palette_tokens!(
 
 impl Default for HushroomPalette {
     fn default() -> Self {
-        YAP.palette
+        DEFAULT.palette
     }
 }
 
@@ -112,14 +113,14 @@ pub struct BuiltInTheme {
     pub palette: HushroomPalette,
 }
 
-const fn hex_rgb(v: u32) -> Hsla {
+pub(crate) const fn hex_rgb(v: u32) -> Hsla {
     let r = ((v >> 16) & 0xff) as f32 / 255.0;
     let g = ((v >> 8) & 0xff) as f32 / 255.0;
     let b = (v & 0xff) as f32 / 255.0;
     rgba_f32_to_hsla(r, g, b, 1.0)
 }
 
-const fn hex_rgba(v: u32) -> Hsla {
+pub(crate) const fn hex_rgba(v: u32) -> Hsla {
     let r = ((v >> 24) & 0xff) as f32 / 255.0;
     let g = ((v >> 16) & 0xff) as f32 / 255.0;
     let b = ((v >> 8) & 0xff) as f32 / 255.0;
@@ -733,7 +734,15 @@ pub const NAVY_LIGHT: BuiltInTheme = BuiltInTheme {
     },
 };
 
-pub const BUILT_IN: [BuiltInTheme; 12] = [
+/// The theme of a new install, and of a layout that names none.
+pub const DEFAULT: BuiltInTheme = HUSHROOM;
+
+/// The theme everyone had before [`DEFAULT`] was Hushroom's own, which an
+/// earlier install that never picked one keeps.
+pub const EARLIER_DEFAULT: BuiltInTheme = YAP;
+
+pub const BUILT_IN: [BuiltInTheme; 14] = [
+    HUSHROOM,
     YAP,
     BONFIRE,
     CATPPUCCIN_MOCHA,
@@ -742,6 +751,7 @@ pub const BUILT_IN: [BuiltInTheme; 12] = [
     GRUVBOX_DARK,
     TOKYO_NIGHT,
     NAVY,
+    HUSHROOM_LIGHT,
     CATPPUCCIN_LATTE,
     ROSE_PINE_DAWN,
     SAKURA,
@@ -968,7 +978,7 @@ impl<'de> serde::Deserialize<'de> for CustomTheme {
 
 pub fn lookup(id: Option<&str>, custom: &[CustomTheme]) -> (&'static str, HushroomPalette, String) {
     let Some(id) = id else {
-        return (YAP.id, YAP.palette, YAP.name.to_owned());
+        return (DEFAULT.id, DEFAULT.palette, DEFAULT.name.to_owned());
     };
     if let Some(b) = BUILT_IN.iter().find(|b| b.id == id) {
         return (b.id, b.palette, b.name.to_owned());
@@ -976,7 +986,9 @@ pub fn lookup(id: Option<&str>, custom: &[CustomTheme]) -> (&'static str, Hushro
     if let Some(c) = custom.iter().find(|c| c.id == id) {
         return (YAP.id, c.palette, c.name.clone());
     }
-    (YAP.id, YAP.palette, YAP.name.to_owned())
+    // A name that is gone (a custom theme given a new id, say) comes from an
+    // earlier install, which had Yap when nothing it named was found.
+    (EARLIER_DEFAULT.id, EARLIER_DEFAULT.palette, EARLIER_DEFAULT.name.to_owned())
 }
 
 pub fn tidy_custom(custom: &mut [CustomTheme]) {
