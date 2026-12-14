@@ -275,6 +275,11 @@ How references and their media are fetched is in
 - **What a system's save box does with a sender's file name was not
   tried.** The name is cleaned before it is offered (`shown_file_name` in
   the Cordn crate's `codec/imeta.rs`), tested on names only.
+- **A save cut short by a crash leaves a hidden file.** A saved attachment
+  is written to `.hushroom-*.part` beside the chosen name and renamed when
+  done (`part_file.rs` in the Cordn crate); if Hushroom is killed partway,
+  that file stays, the owner's alone, and a synced folder such as iCloud
+  Drive or Dropbox may copy it. Nothing clears it at the next start.
 - **A reference opens on njump.me.** That page is someone else's, and opening
   it tells them which event was opened. It is the same page the Git cards
   use; one constant each in `chat_markdown.rs` and `reference_cards.rs`.

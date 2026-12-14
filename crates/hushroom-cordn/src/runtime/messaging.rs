@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::codec::media::MediaOpener;
-use std::path::{Path, PathBuf};
-use tokio::io::AsyncWriteExt;
+use crate::part_file::PartFile;
+use std::path::Path;
 
 /// Said when a message is larger than a coordinator takes.
 pub const TOO_LONG_MESSAGE: &str = "This message is too long to send. A coordinator takes about 1 MB at most; send it in parts or as a file.";
@@ -381,15 +381,7 @@ impl AccountRuntime {
         media_key: &[u8],
         dest: &Path,
     ) -> Result<(), SaveMediaError> {
-        let dir = match dest.parent() {
-            Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
-            _ => PathBuf::from("."),
-        };
-        let part = tempfile::Builder::new()
-            .prefix(".hushroom-")
-            .suffix(".part")
-            .tempfile_in(&dir)
-            .map_err(SaveMediaError::Write)?;
+        let mut part = PartFile::beside(dest).map_err(SaveMediaError::Write)?;
         let cache = self.store.locked().media_cache();
         let kept_small = !media_ref.plaintext_hash_hex.is_empty()
             && cache
@@ -400,11 +392,8 @@ impl AccountRuntime {
         } else {
             None
         };
-        let mut file = tokio::fs::File::from_std(part.reopen().map_err(SaveMediaError::Write)?);
         if let Some(bytes) = kept {
-            file.write_all(&bytes)
-                .await
-                .map_err(SaveMediaError::Write)?;
+            part.write(&bytes).await.map_err(SaveMediaError::Write)?;
         } else {
             let mut opener = MediaOpener::new(media_key, media_ref)
                 .map_err(|e| SaveMediaError::Download(e.to_string()))?;
@@ -427,19 +416,13 @@ impl AccountRuntime {
                 opener
                     .update(&piece, &mut plain)
                     .map_err(|e| SaveMediaError::Download(e.to_string()))?;
-                file.write_all(&plain)
-                    .await
-                    .map_err(SaveMediaError::Write)?;
+                part.write(&plain).await.map_err(SaveMediaError::Write)?;
             }
             opener
                 .finish()
                 .map_err(|e| SaveMediaError::Download(e.to_string()))?;
         }
-        file.sync_all().await.map_err(SaveMediaError::Write)?;
-        drop(file);
-        part.persist(dest)
-            .map_err(|e| SaveMediaError::Write(e.error))?;
-        Ok(())
+        part.keep().await.map_err(SaveMediaError::Write)
     }
 
     /// A picture or video that an event a message refers to shows, from the

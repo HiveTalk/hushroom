@@ -972,11 +972,13 @@ impl Cordn {
                 // A linked picture or video is held whole anyway, within its
                 // limit; it still takes its name only once it is written.
                 MediaKey::Linked => match rt.download_linked_media(&mref).await {
-                    Ok(bytes) => tokio::task::spawn_blocking(move || write_whole(&path, &bytes))
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .ok_or(WRITE_FAILED),
+                    Ok(bytes) => tokio::task::spawn_blocking(move || {
+                        hushroom_cordn::part_file::write_whole(&path, &bytes)
+                    })
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .ok_or(WRITE_FAILED),
                     Err(_) => Err(FETCH_FAILED),
                 },
             };
@@ -1080,22 +1082,4 @@ impl Cordn {
             }
         });
     }
-}
-
-/// Writes `bytes` to `path` through a hidden file beside it, so a failed
-/// write leaves nothing under the name.
-fn write_whole(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let dir = match path.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir,
-        _ => std::path::Path::new("."),
-    };
-    let mut part = tempfile::Builder::new()
-        .prefix(".hushroom-")
-        .suffix(".part")
-        .tempfile_in(dir)?;
-    part.write_all(bytes)?;
-    part.as_file().sync_all()?;
-    part.persist(path).map_err(|e| e.error)?;
-    Ok(())
 }
