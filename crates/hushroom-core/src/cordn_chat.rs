@@ -883,6 +883,12 @@ fn saved_account_from(pubkey: &str, details: &ProfileDetails) -> crate::chat::Sa
     }
 }
 
+/// Removes the small copy of the account's picture kept for the sign-in
+/// screen under `root`: Load avatars and banners was turned off.
+pub fn forget_kept_picture(root: &Path) {
+    own_picture::forget(&data_dir(root));
+}
+
 /// How the identity under `root` keeps the key that opens it.
 pub fn key_storage(root: &Path) -> hushroom_cordn::device_key::KeyStorage {
     hushroom_cordn::device_key::key_storage(&data_dir(root))
@@ -937,6 +943,31 @@ pub(crate) fn open_error_text(error: &RuntimeError) -> String {
 
 /// Open or sign into the Cordn runtime for `start`.
 pub(crate) async fn open(
+    root: &Path,
+    start: &Start,
+    transport: TransportOverride,
+    events: &UnboundedSender<Event>,
+) -> Result<Arc<AccountRuntime>, RuntimeError> {
+    let dir = data_dir(root);
+    // Anything but a resume may put another account in the folder's place.
+    let before = (!matches!(start, Start::Restore))
+        .then(|| hushroom_cordn::store::restorable_identity(&dir).map(|found| found.pubkey));
+    let runtime = open_start(root, start, transport, events).await?;
+    if let Some(before) = before {
+        forget_other_accounts_picture(&dir, before.as_deref(), &runtime.pubkey_hex());
+    }
+    Ok(runtime)
+}
+
+/// Removes the copy of the picture of the account the folder `dir` held,
+/// `before`, once the account `now` has taken its place.
+fn forget_other_accounts_picture(dir: &Path, before: Option<&str>, now: &str) {
+    if before.is_none_or(|before| !before.eq_ignore_ascii_case(now)) {
+        own_picture::forget(dir);
+    }
+}
+
+async fn open_start(
     root: &Path,
     start: &Start,
     transport: TransportOverride,
@@ -2291,39 +2322,25 @@ impl Cordn {
         if !self.media_gate.privacy.avatars {
             return;
         }
-        // The account's own picture is also kept small and unsealed, for
-        // the sign-in screen: see `own_picture`.
-        let own_picture = self
+        let own = self
             .runtime
             .store_profile(&self.runtime.pubkey_hex())
             .ok()
             .flatten()
-            .and_then(|p| p.details.picture)
-            .filter(|url| urls.contains(url));
-        for url in urls {
-            if !url.starts_with("http://") && !url.starts_with("https://") {
-                continue;
-            }
+            .and_then(|p| p.details.picture);
+        let dir = self.runtime.data_dir();
+        for (url, keep_in) in pictures_to_fetch(true, urls, own.as_deref(), &dir) {
             if !self.avatar_inflight.insert(url.clone()) {
                 continue;
             }
             let rt = self.runtime.clone();
             let done_tx = self.done_tx.clone();
-            // Once per picture: a copy already kept is not made again.
-            let keep_in = (own_picture.as_ref() == Some(&url))
-                .then(|| self.runtime.data_dir())
-                .filter(|dir| own_picture::find(dir, &url).is_none());
             self.tasks.spawn(async move {
                 let picture = match rt.blossom_client().fetch(&url).await {
                     Ok(bytes) if bytes.len() <= PREVIEW_MAX_BYTES => {
-                        let kept_url = url.clone();
+                        let fetched = url.clone();
                         tokio::task::spawn_blocking(move || {
-                            if let Some(dir) = keep_in
-                                && let Err(error) = own_picture::keep(&dir, &kept_url, &bytes)
-                            {
-                                tracing::debug!(%error, "the own picture was not kept for sign-in");
-                            }
-                            decode_preview(&bytes)
+                            picture_fetched(&fetched, &bytes, keep_in.as_deref())
                         })
                         .await
                         .ok()
@@ -2366,6 +2383,39 @@ impl Cordn {
                     .map(|s| (*s).to_owned())
             })
     }
+}
+
+/// Which of `urls` a fetch of pictures asks for, with avatars on or not:
+/// the web addresses, none with avatars off. The account's own picture
+/// `own` comes with the account folder `dir` to keep a small copy of it in
+/// for the sign-in screen, until one is kept (see `own_picture`).
+fn pictures_to_fetch(
+    avatars: bool,
+    urls: Vec<String>,
+    own: Option<&str>,
+    dir: &Path,
+) -> Vec<(String, Option<PathBuf>)> {
+    if !avatars {
+        return Vec::new();
+    }
+    urls.into_iter()
+        .filter(|url| url.starts_with("http://") || url.starts_with("https://"))
+        .map(|url| {
+            let keep_in = own_picture::keep_in(dir, own, &url);
+            (url, keep_in)
+        })
+        .collect()
+}
+
+/// The picture fetched from `url`, decoded for showing, with a small copy
+/// kept in `keep_in` first when that is given.
+fn picture_fetched(url: &str, bytes: &[u8], keep_in: Option<&Path>) -> Option<Picture> {
+    if let Some(dir) = keep_in
+        && let Err(error) = own_picture::keep(dir, url, bytes)
+    {
+        tracing::debug!(%error, "the own picture was not kept for sign-in");
+    }
+    decode_preview(bytes)
 }
 
 fn search_people_in(runtime: &AccountRuntime, query: &str) -> Vec<Contact> {
@@ -2791,6 +2841,83 @@ mod attachment_failure_tests {
 mod tests {
     use super::*;
     use hushroom_cordn::codec::envelope::Envelope;
+
+    /// Fetching pictures keeps a copy of the account's own one, and of no
+    /// other, once, and nothing with avatars off.
+    #[test]
+    fn a_fetch_keeps_only_the_own_picture_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = "https://example.com/me.png";
+        let other = "https://example.com/them.png";
+        let urls = || vec![own.to_owned(), other.to_owned(), "emoji:x".to_owned()];
+        let png = {
+            let mut out = Vec::new();
+            image::DynamicImage::new_rgba8(8, 8)
+                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+                .unwrap();
+            out
+        };
+        let fetch = |avatars: bool| {
+            for (url, keep_in) in pictures_to_fetch(avatars, urls(), Some(own), dir.path()) {
+                assert!(picture_fetched(&url, &png, keep_in.as_deref()).is_some());
+            }
+        };
+        let kept = || std::fs::read_dir(dir.path()).unwrap().count();
+
+        assert!(pictures_to_fetch(false, urls(), Some(own), dir.path()).is_empty());
+        fetch(false);
+        assert_eq!(kept(), 0, "nothing with avatars off");
+
+        let asked = pictures_to_fetch(true, urls(), Some(own), dir.path());
+        assert_eq!(
+            asked,
+            vec![
+                (own.to_owned(), Some(dir.path().to_path_buf())),
+                (other.to_owned(), None),
+            ]
+        );
+        fetch(true);
+        assert_eq!(kept(), 1, "only the own picture");
+        assert!(own_picture::find(dir.path(), own).is_some());
+        assert_eq!(own_picture::find(dir.path(), other), None);
+
+        assert!(
+            pictures_to_fetch(true, urls(), Some(own), dir.path())
+                .iter()
+                .all(|(_, keep_in)| keep_in.is_none()),
+            "made once"
+        );
+        assert!(
+            pictures_to_fetch(true, urls(), None, dir.path())
+                .iter()
+                .all(|(_, keep_in)| keep_in.is_none()),
+            "none without an own picture"
+        );
+    }
+
+    /// Another account signed in removes the copy of the picture of the one
+    /// before; the same account signing in again keeps it.
+    #[test]
+    fn another_account_takes_the_copy_of_the_picture_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = {
+            let mut out = Vec::new();
+            image::DynamicImage::new_rgba8(4, 4)
+                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+                .unwrap();
+            out
+        };
+        let url = "https://example.com/me.png";
+        own_picture::keep(dir.path(), url, &png).unwrap();
+        forget_other_accounts_picture(dir.path(), Some("AB"), "ab");
+        assert!(own_picture::find(dir.path(), url).is_some());
+        forget_other_accounts_picture(dir.path(), Some("ab"), "cd");
+        assert_eq!(own_picture::find(dir.path(), url), None);
+
+        own_picture::keep(dir.path(), url, &png).unwrap();
+        forget_other_accounts_picture(dir.path(), None, "cd");
+        assert_eq!(own_picture::find(dir.path(), url), None);
+    }
 
     /// The sign-in screen names the saved account by its display name, its
     /// name when that is all it has, and otherwise only by its npub; blank

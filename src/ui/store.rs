@@ -55,13 +55,14 @@ use crate::{
 /// Max backend events applied in one GPUI tick before redrawing.
 const EVENT_BATCH: usize = 256;
 
+/// See `HushroomStore::saved_picture`.
+type SavedPicture = (PathBuf, Option<std::time::SystemTime>, Option<Arc<RenderImage>>);
+
 /// What the sign-in screen knows of the account saved in the folder.
 #[derive(Clone, Default)]
 struct SavedHere {
     resumable: bool,
     account: Option<Arc<chat::SavedAccount>>,
-    /// Its kept picture, decoded once.
-    picture: Option<Arc<RenderImage>>,
 }
 
 /// Events sent from platform OS threads (notifications, tray, single-instance listener, keybinds)
@@ -559,6 +560,11 @@ pub struct HushroomStore {
     /// Whether the folder holds an account to resume, and whose, which the
     /// sign-in screen asks each time it draws: see `can_restore`.
     saved_account: crate::ui::kept::Kept<SavedHere>,
+    /// The saved account's kept picture, decoded once per copy: the copy's
+    /// file and when it was written, and the image drawn from it (none when
+    /// it would not decode). Kept apart from `saved_account`, which is read
+    /// again after every action.
+    saved_picture: std::cell::RefCell<Option<SavedPicture>>,
     /// The saved account is there and its key does not open it, so the
     /// sign-in screen offers to set it aside.
     pub locked_account: bool,
@@ -1187,6 +1193,7 @@ impl HushroomStore {
             reveal_secret_key: false,
             sign_in_error: None,
             saved_account: Default::default(),
+            saved_picture: Default::default(),
             locked_account: false,
             confirm_set_aside: false,
             confirm_remove_coordinator: None,
@@ -1374,19 +1381,46 @@ impl HushroomStore {
     }
 
     /// Whose account Resume Session would open, from what its folder keeps
-    /// unsealed: read with [`Self::can_restore`], in the same open of the
-    /// database, and kept as long.
+    /// unsealed: read with [`Self::can_restore`], which checks that the key
+    /// opens the saved secret, in the same open of the database, and kept
+    /// as long.
     pub fn saved_account(&self) -> Option<Arc<chat::SavedAccount>> {
         self.saved_here().account
     }
 
     /// The saved account's picture, from the small copy its folder keeps:
-    /// none with Load avatars and banners off.
+    /// none with Load avatars and banners off, when nothing is read. A copy
+    /// is decoded once; the image of one no longer shown leaves the GPU
+    /// atlas with the next frame.
     pub fn saved_account_picture(&self) -> Option<Arc<RenderImage>> {
-        if !self.app.state.media.avatars {
+        let file = if self.app.state.media.avatars {
+            self.saved_here()
+                .account
+                .and_then(|account| account.picture_file.clone())
+        } else {
+            None
+        };
+        let mut kept = self.saved_picture.borrow_mut();
+        let let_go = |kept: &mut Option<SavedPicture>| {
+            if let Some((_, _, Some(image))) = kept.take() {
+                self.images.retire(image);
+            }
+        };
+        let Some(file) = file else {
+            let_go(&mut kept);
             return None;
+        };
+        let written = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+        if let Some((path, at, image)) = kept.as_ref()
+            && *path == file
+            && *at == written
+        {
+            return image.clone();
         }
-        self.saved_here().picture
+        let_go(&mut kept);
+        let image = super::images::path_to_thumbnail(&file, 96);
+        *kept = Some((file, written, image.clone()));
+        image
     }
 
     fn saved_here(&self) -> SavedHere {
@@ -1396,14 +1430,9 @@ impl HushroomStore {
             let account = chat::saved_account(&self.root).map(Arc::new);
             let resumable = account.is_some()
                 || (!cfg!(feature = "cordn") && chat::can_restore(&self.root));
-            let picture = account
-                .as_ref()
-                .and_then(|account| account.picture_file.as_deref())
-                .and_then(|file| super::images::path_to_thumbnail(file, 96));
             SavedHere {
                 resumable,
                 account,
-                picture,
             }
         })
     }

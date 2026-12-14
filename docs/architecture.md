@@ -211,8 +211,10 @@ opens the file. What follows from that:
   device keeps (names, picture addresses) are plain in its database, and a
   96-pixel copy of the account's own picture, `own-picture-<hash>.png`, is
   kept beside it once the picture has been fetched with Load avatars and
-  banners on. The sign-in screen reads these to name the saved account
-  without its key or a fetch (`saved_account` in `cordn_chat.rs`).
+  banners on; turning that off removes it, as does another account
+  signing in. The sign-in screen names the saved account from these, with
+  no fetch, in the same reading that checks that `master.key` opens the
+  account's sealed secret (`saved_account` in `cordn_chat.rs`).
 
 In memory, the types that hold MLS secrets (the epoch's secrets, the secret
 tree, path secrets, private keys, a key package's private part, a group's

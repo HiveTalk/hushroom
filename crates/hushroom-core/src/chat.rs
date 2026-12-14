@@ -3125,8 +3125,10 @@ pub fn can_restore(root: &std::path::Path) -> bool {
     }
 }
 
-/// Whose account the sign-in screen offers to resume, from what its folder
-/// keeps unsealed: nothing is fetched or decrypted for it.
+/// Whose account the sign-in screen offers to resume: its public key, own
+/// profile and picture copy are kept unsealed, and are read with the check
+/// that `master.key` opens the saved secret, which [`can_restore`] has
+/// always made. Nothing is fetched for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedAccount {
     /// The account's own profile name, when this device keeps one.
@@ -3155,6 +3157,15 @@ pub fn saved_account(root: &std::path::Path) -> Option<SavedAccount> {
         let _ = root;
         None
     }
+}
+
+/// Removes the small copy of the saved account's picture its folder keeps
+/// for the sign-in screen: Load avatars and banners was turned off.
+pub fn forget_kept_picture(root: &std::path::Path) {
+    #[cfg(feature = "cordn")]
+    crate::cordn_chat::forget_kept_picture(root);
+    #[cfg(not(feature = "cordn"))]
+    let _ = root;
 }
 
 /// A new message that should notify the person, by their notification settings on its
