@@ -2104,14 +2104,15 @@ pub fn render_dialogs(
                 let sharp = viewer.sharp.as_ref().filter(|sharp| front && sharp.index == ix);
                 let shown = sharp.and_then(|sharp| sharp.picture.as_ref()).unwrap_or(pic);
                 // The larger copy is its own image already, made as it was
-                // decoded; it stays out of the cache and its budget.
+                // decoded; it stays out of the cache and its budget. Without
+                // one, the copy at viewing size is drawn.
                 let image = match crate::ui::images::shown_image(shown) {
                     Some(image) => image,
-                    None => store.clone().update(cx, |st, _| st.images.get_picture(shown))?,
+                    None => store.clone().update(cx, |st, _| st.images.get_picture(pic))?,
                 };
                 let sharpen = front.then(|| image_view::Sharpen {
                     original: sent_long_side(att.dimensions, pic),
-                    asked: sharp.map_or(0, |sharp| sharp.side),
+                    asked: sharp.map_or(0, |sharp| sharp.side.max(sharp.asked)),
                 });
                 Some(image_view::Staged {
                     item: viewer.item.clone(),

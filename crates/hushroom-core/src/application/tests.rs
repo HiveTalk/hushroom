@@ -2868,6 +2868,28 @@ fn a_zoomed_picture_is_decoded_again_larger_and_let_go_with_it() {
     assert_eq!(app.dispatch(sharpen(0, 3072)).len(), 1);
     app.dispatch(Action::CloseImage);
     assert!(app.state.viewer.is_none());
+
+    // Opened again while that decode is on its way: the new one waits for it.
+    app.dispatch(Action::ViewImage {
+        item: "e:m".into(),
+        index: 0,
+    });
+    app.apply(Event::Image {
+        room: "dm".into(),
+        item: "e:m".into(),
+        index: 0,
+        picture: Ok(Arc::new(Picture::default())),
+    });
+    assert!(
+        app.dispatch(sharpen(0, 2560)).is_empty(),
+        "the closed viewer's decode is on its way"
+    );
+    // It is of the same picture and larger, so it is kept, and nothing
+    // smaller is decoded after it.
+    assert!(sharp_comes(&mut app, 0, 3072).is_empty());
+    assert_eq!(held(&app), Some((0, 2560, true)));
+    assert!(app.dispatch(sharpen(0, 3072)).is_empty(), "as large is held");
+    assert_eq!(app.dispatch(sharpen(0, 3584)).len(), 1);
 }
 
 fn member(id: &str, name: &str) -> ChatMember {

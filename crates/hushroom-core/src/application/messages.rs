@@ -301,7 +301,6 @@ impl Application {
                     index,
                     pictures: HashMap::new(),
                     sharp: None,
-                    sharp_loading: None,
                 });
             }
         }
@@ -325,7 +324,7 @@ impl Application {
             || viewer
                 .sharp
                 .as_ref()
-                .is_some_and(|sharp| sharp.index == index && sharp.side >= side)
+                .is_some_and(|sharp| sharp.index == index && sharp.side.max(sharp.asked) >= side)
         {
             return vec![];
         }
@@ -343,13 +342,13 @@ impl Application {
         };
         // One decode at a time: the largest wanted is asked for when the
         // one on its way comes.
-        if viewer.sharp_loading.is_some() {
+        if self.sharp_loading.is_some() {
             viewer.sharp = Some(sharp);
             return vec![];
         }
         sharp.asked = side;
         viewer.sharp = Some(sharp);
-        viewer.sharp_loading = Some((index, side));
+        self.sharp_loading = Some((room.clone(), item.clone(), index, side));
         vec![Effect::Backend(Command::SharpImage {
             room,
             item,

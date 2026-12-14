@@ -188,10 +188,6 @@ pub struct Viewer {
     /// viewing size. Only one is held, and it goes when another picture
     /// comes to the front or the viewer closes.
     pub sharp: Option<Sharp>,
-    /// The attachment and long side being decoded larger, if one is. One
-    /// at a time, whichever picture it is of, so zooming in fast or moving
-    /// to the next picture decodes no two at once.
-    pub sharp_loading: Option<(usize, u32)>,
 }
 
 /// A larger decode of the viewer's picture in front: see [`Viewer::sharp`].
@@ -1492,6 +1488,12 @@ pub struct Application {
     /// [`AppState::seen`] is still to be checked against the selected room's
     /// timeline, once it comes.
     placing_seen: bool,
+    /// The picture being decoded larger for the viewer, if one is: its room,
+    /// message, attachment and long side. One at a time, whichever picture
+    /// it is of and whether or not the viewer is still open, so zooming in
+    /// fast, moving to another picture or opening the viewer again decodes
+    /// no two at once.
+    sharp_loading: Option<(String, String, usize, u32)>,
 }
 
 struct Seeking {
@@ -2265,30 +2267,40 @@ impl Application {
                 side,
                 picture,
             } => {
-                if self.state.selected.as_ref() == Some(&room)
-                    && let Some(viewer) = &mut self.state.viewer
-                    && viewer.item == item
-                    && viewer.sharp_loading == Some((index, side))
-                {
-                    viewer.sharp_loading = None;
-                    let Some(sharp) = &mut viewer.sharp else {
-                        return vec![];
-                    };
-                    if sharp.index == index && picture.is_some() {
-                        sharp.picture = picture;
-                    }
-                    // Zoomed in further, or another picture zoomed, while
-                    // it was decoded.
-                    if sharp.side > sharp.asked {
-                        sharp.asked = sharp.side;
-                        viewer.sharp_loading = Some((sharp.index, sharp.side));
-                        return vec![Effect::Backend(Command::SharpImage {
-                            room,
-                            item,
-                            index: sharp.index,
-                            side: sharp.side,
-                        })];
-                    }
+                let decoded = (room, item, index, side);
+                if self.sharp_loading.as_ref() != Some(&decoded) {
+                    return vec![];
+                }
+                self.sharp_loading = None;
+                let (room, item, index, side) = decoded;
+                let Some(selected) = self.state.selected.clone() else {
+                    return vec![];
+                };
+                let Some(viewer) = &mut self.state.viewer else {
+                    return vec![];
+                };
+                let shown = selected == room && viewer.item == item;
+                let Some(sharp) = &mut viewer.sharp else {
+                    return vec![];
+                };
+                // Of the picture in front, it is kept, even when asked for
+                // by a viewer closed since; nothing smaller is asked for.
+                if shown && sharp.index == index && picture.is_some() {
+                    sharp.picture = picture;
+                    sharp.asked = sharp.asked.max(side);
+                }
+                // Zoomed in further, or another picture zoomed, while it was
+                // decoded.
+                if sharp.side > sharp.asked {
+                    sharp.asked = sharp.side;
+                    let (item, index, side) = (viewer.item.clone(), sharp.index, sharp.side);
+                    self.sharp_loading = Some((selected.clone(), item.clone(), index, side));
+                    return vec![Effect::Backend(Command::SharpImage {
+                        room: selected,
+                        item,
+                        index,
+                        side,
+                    })];
                 }
             }
             // One asked for before avatars were turned off doesn't show.

@@ -247,8 +247,8 @@ How references and their media are fetched is in
   image as it is decoded, off the window's thread (`set_shown_pixels`), and
   drawn from outside the image cache, so it is held once, 4 bytes a pixel:
   48 MiB at the most, and as much again for its texture on the GPU. One
-  decode runs at a time, whichever picture it is of; the largest asked for
-  meanwhile is decoded next. It goes when another picture comes to the
+  decode runs at a time, whichever picture it is of and even across
+  closing the viewer; the largest asked for meanwhile is decoded next. It goes when another picture comes to the
   front or the viewer closes, at a frame asked for then. A sealed photo is
   read from the media cache; a picture a message links to is fetched from
   its host again. At 100% on a Retina screen a large photo is
