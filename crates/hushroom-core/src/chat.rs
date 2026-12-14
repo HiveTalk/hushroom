@@ -2660,6 +2660,16 @@ pub(crate) fn decode_preview(data: &[u8]) -> Option<Picture> {
     decode_kept_picture(data, PREVIEW_WIDTH, PREVIEW_HEIGHT, Kept::Nowhere, 0)
 }
 
+/// The still in `data`, or an animation's first frame, with the same limits
+/// as [`decode_preview`], fitted to `width` by `height` and turned upright.
+#[cfg(feature = "cordn")]
+pub(crate) fn decode_still_picture(data: &[u8], width: u32, height: u32) -> Option<image::RgbaImage> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()
+        .ok()?;
+    decode_still(reader, width, height)
+}
+
 /// Decode a custom emoji or inline GIF at the size expressions show, as a
 /// still like [`decode_preview`].
 #[cfg(any(feature = "cordn", test))]
@@ -3136,6 +3146,49 @@ pub fn can_restore(root: &std::path::Path) -> bool {
         let _ = root;
         false
     }
+}
+
+/// Whose account the sign-in screen offers to resume: its public key, own
+/// profile and picture copy are kept unsealed, and are read with the check
+/// that `master.key` opens the saved secret, which [`can_restore`] has
+/// always made. Nothing is fetched for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedAccount {
+    /// The account's own profile name, when this device keeps one.
+    pub name: Option<String>,
+    /// The account's `npub1…`, shortened to its two ends.
+    pub short_npub: String,
+    /// Its profile picture's address, a plain column in the database; only
+    /// cached copies of the picture itself are sealed. Used to find
+    /// [`Self::picture_file`].
+    pub picture: Option<String>,
+    /// The small unsealed copy of that picture this device kept when it was
+    /// last fetched, if there is one.
+    pub picture_file: Option<std::path::PathBuf>,
+}
+
+/// The account saved under `root` when it can be resumed, as
+/// [`can_restore`] says, with what the sign-in screen shows of it. Always
+/// `None` without Cordn, where `can_restore` answers alone.
+pub fn saved_account(root: &std::path::Path) -> Option<SavedAccount> {
+    #[cfg(feature = "cordn")]
+    {
+        crate::cordn_chat::saved_account(root)
+    }
+    #[cfg(not(feature = "cordn"))]
+    {
+        let _ = root;
+        None
+    }
+}
+
+/// Removes the small copy of the saved account's picture its folder keeps
+/// for the sign-in screen: Load avatars and banners was turned off.
+pub fn forget_kept_picture(root: &std::path::Path) {
+    #[cfg(feature = "cordn")]
+    crate::cordn_chat::forget_kept_picture(root);
+    #[cfg(not(feature = "cordn"))]
+    let _ = root;
 }
 
 /// A new message that should notify the person, by their notification settings on its

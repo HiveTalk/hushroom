@@ -29,6 +29,7 @@ own=(
   crates/hushroom-core/src/cordn_chat/calendar.rs
   crates/hushroom-core/src/cordn_chat/directory.rs
   crates/hushroom-core/src/cordn_chat/key_package_answers.rs
+  crates/hushroom-core/src/cordn_chat/own_picture.rs
   crates/hushroom-core/src/cordn_chat/reminders.rs
   crates/hushroom-core/src/cordn_chat/reference_cards.rs
   crates/hushroom-core/src/cordn_chat/search.rs

@@ -36,6 +36,10 @@ pub fn render_sign_in(
 
     let tab = s.sign_in_tab;
     let can_restore = s.can_restore();
+    let saved_account = if can_restore { s.saved_account() } else { None };
+    // Asked even when nothing can be resumed, so a picture shown before
+    // is let go.
+    let saved_picture = s.saved_account_picture();
     let error = s.sign_in_error.clone().or_else(|| s.app.state.notice.clone());
     let locked_account = s.locked_account;
     let store_set_aside = store.clone();
@@ -588,9 +592,7 @@ pub fn render_sign_in(
                 .when(can_restore, |d| {
                     let sr = store_restore_saved.clone();
                     d.child(
-                        Item::new("signin-resume-item", "Saved Identity Available")
-                            .icon(Lucide::Shield)
-                            .description("Resume your encrypted local session.")
+                        saved_identity_item(saved_account.as_deref(), saved_picture, theme.background, &p)
                             .trailing(
                                 Button::new("btn-resume-saved", "Resume Session")
                                     .size(ButtonSize::Sm)
@@ -781,4 +783,42 @@ pub fn render_sign_in(
                 .children(right_col),
         )
         .into_any_element()
+}
+
+/// The card that offers the saved account, named from what its folder keeps
+/// unsealed, read with the check that its key opens it: its profile name
+/// over its short npub, with the small copy of its picture kept in its
+/// folder or else its initials; its npub alone when it has no name; or,
+/// when nothing can be read, only that an identity is saved. Nothing is
+/// fetched for it.
+fn saved_identity_item(
+    account: Option<&hushroom_core::chat::SavedAccount>,
+    picture: Option<std::sync::Arc<gpui::RenderImage>>,
+    ring_bg: gpui::Hsla,
+    p: &HushroomPalette,
+) -> Item {
+    const FALLBACK_TITLE: &str = "Saved Identity Available";
+    const FALLBACK_TEXT: &str = "Resume your encrypted local session.";
+    let Some(account) = account else {
+        return Item::new("signin-resume-item", FALLBACK_TITLE)
+            .icon(Lucide::Shield)
+            .description(FALLBACK_TEXT);
+    };
+    let item = Item::new(
+        "signin-resume-item",
+        account.name.clone().unwrap_or_else(|| FALLBACK_TITLE.to_owned()),
+    )
+    .description(account.short_npub.clone());
+    match (picture, account.name.as_deref()) {
+        (None, None) => item.icon(Lucide::Shield),
+        (picture, name) => item.leading(crate::ui::views::common::render_avatar(
+            picture,
+            name.unwrap_or_default(),
+            32.0,
+            None,
+            None,
+            ring_bg,
+            p,
+        )),
+    }
 }

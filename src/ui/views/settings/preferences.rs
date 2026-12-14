@@ -76,6 +76,11 @@ pub fn render_messages(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
             move |checked, _, cx| {
                 st_avatars.update(cx, |st, cx| {
                     st.layout.load_avatars = Some(checked);
+                    if !checked {
+                        // The copy of the account's picture the sign-in
+                        // screen shows goes too.
+                        hushroom_core::chat::forget_kept_picture(&st.root);
+                    }
                     set_media_privacy(st, cx);
                 });
             },
