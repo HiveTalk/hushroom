@@ -381,10 +381,27 @@ pub struct Layout {
 
 impl Layout {
     pub fn read(root: &Path) -> Self {
-        let mut layout: Self = std::fs::read(root.join(LAYOUT_FILE))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        Self::from_saved(std::fs::read(root.join(LAYOUT_FILE)).ok().as_deref())
+    }
+
+    /// The layout saved as `saved`, or a new install's when nothing is.
+    ///
+    /// A new install starts on [`theme::DEFAULT`], named, so that it stays
+    /// on it once saved. A saved layout that names no theme comes from an
+    /// install made when [`theme::EARLIER_DEFAULT`] was the default: it is
+    /// kept on that, which is what its owner has been seeing.
+    fn from_saved(saved: Option<&[u8]>) -> Self {
+        let mut layout: Self = saved
+            .and_then(|bytes| serde_json::from_slice(bytes).ok())
             .unwrap_or_default();
+        if layout.theme.is_none() && !layout.use_anthos_palette {
+            let start = if saved.is_some() {
+                theme::EARLIER_DEFAULT
+            } else {
+                theme::DEFAULT
+            };
+            layout.theme = Some(start.id.to_owned());
+        }
         if layout.sidebar_width.is_some_and(|w| w < 220.0) {
             layout.sidebar_width = Some(272.0);
         }
@@ -601,6 +618,48 @@ impl Layout {
 mod tests {
     use super::*;
     use crate::build_info::Channel;
+
+    #[test]
+    fn a_new_install_starts_on_the_hushroom_theme_and_stays_on_it() {
+        let new = Layout::from_saved(None);
+        assert_eq!(new.theme.as_deref(), Some(theme::DEFAULT.id));
+        assert_eq!(theme::DEFAULT.id, "hushroom");
+        let (palette, _, name) = theme::resolve_layout_themes(&new);
+        assert_eq!(palette, theme::DEFAULT.palette);
+        assert_eq!(name, "Hushroom");
+
+        // Saved and read again, it is still Hushroom: the name is written,
+        // so the next start doesn't take it for an earlier install.
+        let saved = serde_json::to_vec(&new).unwrap();
+        let again = Layout::from_saved(Some(&saved));
+        assert_eq!(again.theme.as_deref(), Some("hushroom"));
+    }
+
+    #[test]
+    fn an_earlier_install_that_never_picked_a_theme_keeps_yap() {
+        // What 0.1.1 and earlier save for someone who never picked one.
+        for saved in [&b"{}"[..], br#"{"theme": null, "use_anthos_palette": false}"#] {
+            let layout = Layout::from_saved(Some(saved));
+            assert_eq!(layout.theme.as_deref(), Some("yap"));
+            let (palette, _, _) = theme::resolve_layout_themes(&layout);
+            assert_eq!(palette, theme::YAP.palette);
+        }
+    }
+
+    #[test]
+    fn a_chosen_theme_is_kept() {
+        for id in ["nord", "yap", "sakura", "hushroom-light", "custom:2"] {
+            let saved = format!(r#"{{"theme": "{id}"}}"#);
+            let layout = Layout::from_saved(Some(saved.as_bytes()));
+            assert_eq!(layout.theme.as_deref(), Some(id));
+        }
+        // A palette from the Anthos list is a choice too, and names no theme.
+        let anthos = Layout::from_saved(Some(
+            br#"{"theme": null, "use_anthos_palette": true, "anthos_base": "nord"}"#,
+        ));
+        assert!(anthos.use_anthos_palette);
+        assert_eq!(anthos.theme, None);
+    }
 
     #[test]
     fn enter_follows_the_chosen_rule_on_any_device() {

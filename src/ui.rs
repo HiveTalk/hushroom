@@ -15,6 +15,7 @@ pub mod assets;
 pub mod browser;
 pub mod cordn_theme;
 pub mod emoji_catalog;
+pub mod hushroom_theme;
 pub mod image_view;
 pub mod images;
 pub mod kept;

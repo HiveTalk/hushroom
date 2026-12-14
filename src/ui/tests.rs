@@ -201,7 +201,12 @@ fn image_cache_plays_an_animation_a_frame_at_a_time() {
 
 #[test]
 fn all_built_in_themes_map_to_anthos_and_custom_themes_round_trip() {
-    assert_eq!(theme::BUILT_IN.len(), 12);
+    assert_eq!(theme::BUILT_IN.len(), 14);
+    let ids: std::collections::HashSet<_> = theme::BUILT_IN.iter().map(|t| t.id).collect();
+    assert_eq!(ids.len(), theme::BUILT_IN.len(), "built-in theme ids repeat");
+    assert_eq!(theme::lookup(None, &[]).0, "hushroom");
+    assert_eq!(theme::lookup(Some("gone"), &[]).0, "hushroom");
+    assert_eq!(theme::HushroomPalette::default(), theme::DEFAULT.palette);
     let navy = theme::lookup(Some("navy"), &[]);
     let navy_light = theme::lookup(Some("navy-light"), &[]);
     assert_eq!((navy.0, navy.1.dark), ("navy", true));
@@ -1760,4 +1765,69 @@ fn a_zoomed_copy_is_made_ready_to_draw_as_it_is_decoded() {
     let cache = ImageCache::default();
     cache.retire(image);
     assert_eq!(cache.pending_drop_count(), 1);
+}
+
+#[test]
+fn the_hushroom_themes_pair_and_read_at_wcag_aa() {
+    use super::hushroom_theme::{HUSHROOM, HUSHROOM_LIGHT, twin};
+    use kit::wcag_contrast;
+
+    assert!(HUSHROOM.palette.dark);
+    assert!(!HUSHROOM_LIGHT.palette.dark);
+    assert_eq!(twin(HUSHROOM.id), Some(HUSHROOM_LIGHT.id));
+    assert_eq!(twin(HUSHROOM_LIGHT.id), Some(HUSHROOM.id));
+    assert_eq!(twin("yap"), None);
+    for bt in [HUSHROOM, HUSHROOM_LIGHT] {
+        assert!(theme::BUILT_IN.iter().any(|t| t.id == bt.id));
+        let p = bt.palette;
+        // Every color that is drawn as text, on every surface text sits on.
+        let surfaces = [
+            ("rail", p.rail),
+            ("sidebar", p.sidebar),
+            ("panel", p.panel),
+            ("chat", p.chat),
+            ("raised", p.raised),
+            ("field", p.field),
+            ("sunken", p.sunken),
+            ("hover", p.hover),
+            ("button_default", p.button_default),
+        ];
+        let texts = [
+            ("text", p.text),
+            ("secondary", p.secondary),
+            ("muted", p.muted),
+            ("accent", p.accent),
+            ("link", p.link),
+            ("live", p.live),
+            ("loud", p.loud),
+            ("danger", p.danger),
+        ];
+        for (fg_name, fg) in texts {
+            for (bg_name, bg) in surfaces {
+                let ratio = wcag_contrast(fg, bg);
+                assert!(
+                    ratio >= 4.5,
+                    "{}: {fg_name} on {bg_name} is {ratio:.2}, under 4.5",
+                    bt.id
+                );
+            }
+        }
+        // Text on a selected row and on the filled colors.
+        for (name, fg, bg) in [
+            ("text on active", p.text, p.active),
+            ("on_accent on accent", p.on_accent, p.accent),
+            ("on_accent on accent_hover", p.on_accent, p.accent_hover),
+            ("on_danger on danger", p.on_danger, p.danger),
+            ("on_danger on danger_hover", p.on_danger, p.danger_hover),
+            ("text on button_default_hover", p.text, p.button_default_hover),
+        ] {
+            let ratio = wcag_contrast(fg, bg);
+            assert!(ratio >= 4.5, "{}: {name} is {ratio:.2}, under 4.5", bt.id);
+        }
+        // Faint is for hints and timestamps; it still reads at 3:1.
+        for (bg_name, bg) in surfaces {
+            let ratio = wcag_contrast(p.faint, bg);
+            assert!(ratio >= 3.0, "{}: faint on {bg_name} is {ratio:.2}", bt.id);
+        }
+    }
 }

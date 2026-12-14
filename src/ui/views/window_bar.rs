@@ -537,7 +537,7 @@ fn render_theme_studio_popover(
     let use_anthos = s.layout.use_anthos_palette;
     let anthos_dark = s.layout.anthos_is_dark();
     let cur_anthos_base = s.layout.anthos_base;
-    let cur_yap_id = s.layout.theme.clone().unwrap_or_else(|| "yap".to_owned());
+    let cur_yap_id = s.layout.theme.clone().unwrap_or_else(|| theme::DEFAULT.id.to_owned());
     let cur_radius = s.layout.radius_preset;
     let cur_density = s.layout.message_density;
     let cur_style = s.layout.client_style;

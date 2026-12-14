@@ -47,7 +47,10 @@ coordinator rail), `timeline`, `composer`, `inbox`, `call_stage`,
 `chat_markdown`, `activities` — rendered from `AppState` and
 notifying through `cx.notify()`. Shared pieces are in `common.rs`; colours and
 styles are `HushroomPalette`/`ClientStyle`/`CustomTheme` in
-[`src/ui/theme.rs`](../src/ui/theme.rs).
+[`src/ui/theme.rs`](../src/ui/theme.rs). The default theme, Hushroom, and its
+light twin are in [`src/ui/hushroom_theme.rs`](../src/ui/hushroom_theme.rs); a
+new install starts on it, and an install whose `layout.json` names no theme
+stays on Yap, the default before it.
 
 The rest of `src/` is the desktop shell: `main.rs` parses arguments and starts
 the runtime, `tray.rs`/`notify.rs`/`notify_macos.rs`/`autostart.rs`/
