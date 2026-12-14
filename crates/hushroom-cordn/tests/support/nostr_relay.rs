@@ -8,6 +8,7 @@
 //! under test.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
@@ -19,16 +20,27 @@ use tokio_tungstenite::tungstenite::Message;
 struct Shared {
     stored: Mutex<Vec<Arc<Value>>>,
     live: broadcast::Sender<Arc<Value>>,
+    /// Keeps what it is sent without saying `OK`, as a slow relay seems.
+    quiet: Arc<AtomicBool>,
 }
 
 /// Starts the relay on a free local port and gives its `ws://` address. It
 /// runs until the test's runtime ends.
+#[allow(dead_code)]
 pub async fn start() -> String {
+    start_switchable().await.0
+}
+
+/// [`start`], with a switch that, while on, has the relay keep the events
+/// it is sent without answering `OK`.
+pub async fn start_switchable() -> (String, Arc<AtomicBool>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let quiet = Arc::new(AtomicBool::new(false));
     let shared = Arc::new(Shared {
         stored: Mutex::new(Vec::new()),
         live: broadcast::channel(4096).0,
+        quiet: quiet.clone(),
     });
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
@@ -40,7 +52,7 @@ pub async fn start() -> String {
             });
         }
     });
-    format!("ws://{addr}")
+    (format!("ws://{addr}"), quiet)
 }
 
 async fn serve(ws: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>, shared: Arc<Shared>) {
@@ -74,7 +86,9 @@ async fn serve(ws: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>, sh
                         if fresh {
                             let _ = shared.live.send(event);
                         }
-                        replies.push(json!(["OK", id, true, ""]));
+                        if !shared.quiet.load(Ordering::SeqCst) {
+                            replies.push(json!(["OK", id, true, ""]));
+                        }
                     }
                     Some("REQ") if parts.len() >= 2 => {
                         let sub = parts[1].as_str().unwrap_or_default().to_string();

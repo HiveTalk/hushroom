@@ -20,7 +20,7 @@ use hushroom_cordn::nostr::NostrKeys;
 use hushroom_cordn::nostr::relay::RelayPool;
 use hushroom_cordn::nostr::signer::AccountSigner;
 use hushroom_cordn::runtime::{
-    AccountRuntime, BEHIND_CHANGE_ERROR, FORK_ADOPTED_NOTICE, FORK_KEPT_NOTICE,
+    AccountRuntime, BEHIND_CHANGE_ERROR, CLEANUP_GRACE_MS, FORK_ADOPTED_NOTICE, FORK_KEPT_NOTICE,
     LOST_TO_SIBLING_NOTICE, Repair, SIBLING_SEND_NOTICE, TransportOverride, UNDONE_CHANGE_NOTICE,
     UNREADABLE_EVENT_PREFIX,
 };
@@ -42,6 +42,8 @@ struct Fleet {
     relay: Arc<InMemoryRelay>,
     _coordinator: Arc<FakeCordnServer>,
     tip_relay: String,
+    /// While on, the tip relay keeps what it is sent without answering.
+    tip_quiet: Arc<std::sync::atomic::AtomicBool>,
     media: String,
     eph: NostrKeys,
     d_tag: String,
@@ -95,6 +97,7 @@ async fn fleet() -> Fleet {
     bob.poll_inbox().await.unwrap();
     let welcomes = bob.store_pending_welcomes().unwrap();
     bob.accept_welcome(&welcomes[0]).await.unwrap();
+    let (tip_relay, tip_quiet) = nostr_relay::start_switchable().await;
     Fleet {
         owner,
         desktop,
@@ -103,7 +106,8 @@ async fn fleet() -> Fleet {
         coordinator_pk,
         relay,
         _coordinator: coordinator,
-        tip_relay: nostr_relay::start().await,
+        tip_relay,
+        tip_quiet,
         media,
         signers,
         eph: NostrKeys::generate(),
@@ -2613,4 +2617,335 @@ async fn removing_a_one_use_package_does_not_stop_taking_in_the_others_word() {
     let mut both = vec![fleet.coordinator_pk.clone(), second_pk];
     both.sort();
     assert_eq!(laptop.store_key_package_claims(&ours).unwrap(), both);
+}
+
+impl Fleet {
+    /// Whether the media server still has `address`.
+    async fn on_server(&self, address: &str) -> bool {
+        BlossomClient::new()
+            .unwrap()
+            .fetch(&format!("{}/{address}", self.media))
+            .await
+            .is_ok()
+    }
+
+    /// Publishes `contents` as the tip `device` follows, after whatever is
+    /// there, as another app of the account would.
+    async fn relist(&self, device: &AccountRuntime, contents: &TipContents) {
+        let cfg = device.md_config().unwrap();
+        let eph = NostrKeys::parse_secret(&cfg.eph_hex).unwrap();
+        let (found, _) = RelayPool::new(None)
+            .query_replaceable_with_answered(
+                std::slice::from_ref(&self.tip_relay),
+                eph.public_key_hex(),
+                TIP_OUTER_KIND,
+                &cfg.d_tag,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+        let at = found.expect("a tip").created_at + 1;
+        let tip = Tip::build(&self.owner, &eph, &cfg.d_tag, contents, at).unwrap();
+        RelayPool::new(None)
+            .publish(
+                std::slice::from_ref(&self.tip_relay),
+                tip,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+    }
+
+    /// The desktop leaves a group of its own making: the meta document
+    /// changes. Gives the tip's meta document after.
+    async fn new_meta(&self, name: &str) -> String {
+        let gid = self
+            .desktop
+            .create_group(Some(&self.coordinator_pk), name, "", vec![], None)
+            .await
+            .unwrap()
+            .gid;
+        self.desktop.publish_multi_device().await.unwrap();
+        self.desktop.leave_group(&gid).await.unwrap();
+        self.desktop.publish_multi_device().await.unwrap();
+        self.tip_now(&self.desktop).await.meta.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn an_old_meta_document_is_deleted_a_while_after_the_tip_moves_past_it() {
+    let fleet = fleet().await;
+    fleet.turn_on_sync(&fleet.desktop).await;
+    // Turning sync on sends one already, with the account's key package.
+    let at_start = fleet.tip_now(&fleet.desktop).await.meta;
+    let first = fleet.new_meta("One").await;
+    let second = fleet.new_meta("Two").await;
+    assert_ne!(first, second);
+
+    // Just replaced: kept, for a device that read the tip before.
+    let now = now_ms();
+    let done = fleet.desktop.clean_up_documents_as_of(now).await.unwrap();
+    assert!(done.deleted.is_empty(), "{done:?}");
+    assert!(fleet.on_server(&first).await);
+    let done = fleet
+        .desktop
+        .clean_up_documents_as_of(now + CLEANUP_GRACE_MS)
+        .await
+        .unwrap();
+    let mut gone = done.deleted.clone();
+    gone.sort();
+    let mut want: Vec<String> = at_start.into_iter().chain([first.clone()]).collect();
+    want.sort();
+    assert_eq!(gone, want);
+    assert!(!fleet.on_server(&first).await);
+    assert!(fleet.on_server(&second).await);
+    // Deleted once: nothing is left to do.
+    let done = fleet
+        .desktop
+        .clean_up_documents_as_of(now + 2 * CLEANUP_GRACE_MS)
+        .await
+        .unwrap();
+    assert!(
+        done.deleted.is_empty() && done.failed.is_empty(),
+        "{done:?}"
+    );
+}
+
+#[tokio::test]
+async fn nothing_the_tip_lists_is_deleted() {
+    let fleet = fleet().await;
+    fleet.turn_on_sync(&fleet.desktop).await;
+    let first = fleet.new_meta("One").await;
+    fleet.new_meta("Two").await;
+    let now = now_ms();
+    fleet.desktop.clean_up_documents_as_of(now).await.unwrap();
+
+    // Another app of the account lists the first meta document again; the
+    // desktop has not read that tip.
+    let mut contents = fleet.tip_now(&fleet.desktop).await;
+    contents.meta = Some(first.clone());
+    fleet.relist(&fleet.desktop, &contents).await;
+    let done = fleet
+        .desktop
+        .clean_up_documents_as_of(now + CLEANUP_GRACE_MS)
+        .await
+        .unwrap();
+    // The one sent when sync was turned on may go; the one listed stays.
+    assert!(!done.deleted.contains(&first), "{done:?}");
+    assert!(fleet.on_server(&first).await);
+}
+
+#[tokio::test]
+async fn nothing_is_deleted_with_sync_off() {
+    let fleet = fleet().await;
+    fleet.turn_on_sync(&fleet.desktop).await;
+    let first = fleet.new_meta("One").await;
+    fleet.new_meta("Two").await;
+    let now = now_ms();
+    fleet.desktop.clean_up_documents_as_of(now).await.unwrap();
+    fleet.desktop.disable_multi_device().unwrap();
+    let done = fleet
+        .desktop
+        .clean_up_documents_as_of(now + CLEANUP_GRACE_MS)
+        .await
+        .unwrap();
+    assert!(done.deleted.is_empty(), "{done:?}");
+    assert!(fleet.on_server(&first).await);
+}
+
+/// Group documents far enough behind the tip go and the rest stay. The
+/// real window is `KEEP_EPOCHS`; a small one stands in for it here, as a
+/// thousand commits would make the test slow.
+#[tokio::test]
+async fn a_groups_documents_far_behind_the_tip_are_deleted_and_the_rest_kept() {
+    const KEEP: u64 = 2;
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let mut sent = vec![
+        fleet.tip_now(&fleet.desktop).await.groups[0]
+            .address
+            .clone(),
+    ];
+    for n in 0..=KEEP + 1 {
+        fleet
+            .desktop
+            .update_group_metadata(&gid, Some(&format!("Name {n}")), None)
+            .await
+            .unwrap();
+        fleet.desktop.publish_multi_device().await.unwrap();
+        sent.push(
+            fleet.tip_now(&fleet.desktop).await.groups[0]
+                .address
+                .clone(),
+        );
+    }
+    // With the real window, a few epochs behind is nowhere near far enough.
+    let done = fleet
+        .desktop
+        .clean_up_documents_as_of(now_ms())
+        .await
+        .unwrap();
+    assert!(done.deleted.is_empty(), "{done:?}");
+    for address in &sent {
+        assert!(fleet.on_server(address).await);
+    }
+
+    // One document an epoch: the last KEEP stay, the three before them go.
+    let done = fleet
+        .desktop
+        .clean_up_documents_keeping(now_ms(), KEEP)
+        .await
+        .unwrap();
+    let mut gone = done.deleted.clone();
+    gone.sort();
+    let mut want = sent[..3].to_vec();
+    want.sort();
+    assert_eq!(gone, want);
+    for (i, address) in sent.iter().enumerate() {
+        assert_eq!(fleet.on_server(address).await, i >= 3, "document {i}");
+    }
+
+    // A device linked now still takes the group in.
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+    assert_eq!(
+        name(&laptop, &gid).as_deref(),
+        Some(format!("Name {}", KEEP + 1).as_str())
+    );
+}
+
+/// A document whose publish started again went out with no tip: it is
+/// deleted once the minutes a device could be fetching it are past.
+#[tokio::test]
+async fn a_document_no_tip_listed_is_deleted_after_a_while() {
+    let fleet = fleet().await;
+    fleet.turn_on_sync(&fleet.desktop).await;
+    let cfg = fleet.desktop.md_config().unwrap();
+    let eph = NostrKeys::parse_secret(&cfg.eph_hex).unwrap();
+    let left = BlossomClient::new()
+        .unwrap()
+        .upload_signed_by(
+            &fleet.media,
+            b"a document of a publish that started again",
+            &eph,
+        )
+        .await
+        .unwrap()
+        .sha256_hex;
+    let now = now_ms();
+    {
+        let store = CordnStore::open(fleet.dirs[0].path()).unwrap();
+        let mut uploads = store.load_md_uploads().unwrap();
+        uploads.push(hushroom_cordn::store::StoredUpload {
+            address: left.clone(),
+            server: fleet.media.clone(),
+            gid: fleet.gid.clone(),
+            epoch: 1,
+            uploader: eph.public_key_hex().to_string(),
+            uploaded_ms: now,
+            ..Default::default()
+        });
+        store.save_md_uploads(&uploads).unwrap();
+    }
+    let done = fleet.desktop.clean_up_documents_as_of(now).await.unwrap();
+    assert!(done.deleted.is_empty(), "{done:?}");
+    let done = fleet
+        .desktop
+        .clean_up_documents_as_of(now + CLEANUP_GRACE_MS)
+        .await
+        .unwrap();
+    assert_eq!(done.deleted, std::slice::from_ref(&left));
+    assert!(!fleet.on_server(&left).await);
+}
+
+/// A device away while documents of its group were deleted walks back as
+/// far as the chain goes and takes the tip's document: it goes on, and
+/// nothing holds its publishing back (Cordn multi-device 8.5, 12).
+#[tokio::test]
+async fn a_device_whose_chain_has_a_deleted_link_catches_up_from_the_tip() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+    let start = epoch(&laptop, &gid);
+
+    let mut sent = Vec::new();
+    for name in ["One", "Two", "Three"] {
+        fleet.rename(&fleet.desktop, name).await;
+        bob_says(&fleet, &format!("in {name}")).await;
+        fleet.desktop.catch_up_group(&gid).await.unwrap();
+        fleet.desktop.publish_multi_device().await.unwrap();
+        sent.push(
+            fleet.tip_now(&fleet.desktop).await.groups[0]
+                .address
+                .clone(),
+        );
+    }
+    // The document between gone from the server.
+    let cfg = fleet.desktop.md_config().unwrap();
+    let eph = NostrKeys::parse_secret(&cfg.eph_hex).unwrap();
+    BlossomClient::new()
+        .unwrap()
+        .delete_signed_by(&fleet.media, &sent[1], &eph)
+        .await
+        .unwrap();
+    assert!(!fleet.on_server(&sent[1]).await);
+    bob_says(&fleet, "after the third").await;
+
+    let read = laptop.reconcile_tip().await.unwrap();
+    assert!(read.found);
+    assert!(read.unresolved.is_empty(), "{read:?}");
+    assert_eq!(epoch(&laptop, &gid), start + 3);
+    laptop.catch_up_group(&gid).await.unwrap();
+    assert!(texts(&laptop, &gid).contains(&"after the third".to_string()));
+    assert!(
+        CordnStore::open(fleet.dirs.last().unwrap().path())
+            .unwrap()
+            .load_md_hold(&gid)
+            .unwrap()
+            .is_none(),
+        "the group is held"
+    );
+    laptop
+        .update_group_metadata(&gid, Some("From the laptop"), None)
+        .await
+        .unwrap();
+    let published = laptop.publish_multi_device().await.unwrap();
+    assert!(published.deferred.is_none(), "{published:?}");
+    assert_eq!(published.groups.len(), 1);
+}
+
+/// A tip a relay kept without answering in time still names its documents:
+/// they are not taken for leftovers of a publish that stopped, and are
+/// kept as long as any group document is.
+#[tokio::test]
+async fn documents_of_a_tip_no_relay_answered_for_are_kept() {
+    let fleet = fleet().await;
+    fleet.turn_on_sync(&fleet.desktop).await;
+    fleet.tip_quiet.store(true, Ordering::SeqCst);
+    fleet.rename(&fleet.desktop, "Quiet").await;
+    let published = fleet.desktop.publish_multi_device().await.unwrap();
+    assert!(published.deferred.is_some(), "{published:?}");
+    fleet.tip_quiet.store(false, Ordering::SeqCst);
+    // The relay kept the tip all the same.
+    let quiet = fleet.tip_now(&fleet.desktop).await.groups[0]
+        .address
+        .clone();
+
+    // The device reads its own document back, and the group moves on.
+    fleet.rename(&fleet.desktop, "Loud").await;
+    let published = fleet.desktop.publish_multi_device().await.unwrap();
+    assert!(published.deferred.is_none(), "{published:?}");
+    assert_ne!(fleet.tip_now(&fleet.desktop).await.groups[0].address, quiet);
+    let now = now_ms();
+    fleet.desktop.clean_up_documents_as_of(now).await.unwrap();
+    let done = fleet
+        .desktop
+        .clean_up_documents_as_of(now + CLEANUP_GRACE_MS)
+        .await
+        .unwrap();
+    assert!(!done.deleted.contains(&quiet), "{done:?}");
+    assert!(fleet.on_server(&quiet).await);
 }

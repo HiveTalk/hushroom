@@ -80,12 +80,14 @@ pub use directory::{
     DIRECTORY_PAGE, DIRECTORY_WAIT, KeyPackageDirectory, ListedPerson, merge_directory,
 };
 mod forks;
+mod md_cleanup;
 mod md_documents;
 mod md_key_package;
 mod repair;
 pub use forks::{FORK_ADOPTED_NOTICE, FORK_KEPT_NOTICE, FORK_NOTICE_EVENT_PREFIX};
 pub use repair::{REPAIR_AFTER, Repair};
 mod messaging;
+pub use md_cleanup::{CLEANUP_GRACE_MS, DocumentCleanup, KEEP_EPOCHS};
 pub use md_documents::{TipPublish, TipReconcile};
 mod multi_device;
 pub use catch_up::{SIBLING_SEND_NOTICE, UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE};

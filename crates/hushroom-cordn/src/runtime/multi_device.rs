@@ -189,7 +189,7 @@ impl AccountRuntime {
             self.store.locked().save_md_config(&cfg)?;
         }
         if real {
-            let _ = Box::pin(self.sync_multi_device_all()).await;
+            let _ = Box::pin(self.sync_multi_device_parts()).await;
         }
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         Ok(conn)
@@ -237,7 +237,7 @@ impl AccountRuntime {
             last_synced_at: Some(now_unix_secs()),
         };
         self.store.locked().save_md_config(&cfg)?;
-        let _ = Box::pin(self.sync_multi_device_all()).await;
+        let _ = Box::pin(self.sync_multi_device_parts()).await;
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         Ok(())
     }
@@ -455,6 +455,19 @@ impl AccountRuntime {
     }
 
     pub async fn sync_multi_device_all(&self) -> Result<(), RuntimeError> {
+        self.sync_multi_device_parts().await?;
+        // Last, as nothing waits on it: what this device uploaded and
+        // nothing needs any more (12).
+        if let Err(e) = self.clean_up_documents().await {
+            tracing::debug!(%e, "old documents not deleted");
+        }
+        Ok(())
+    }
+
+    /// [`Self::sync_multi_device_all`] but for deleting old documents,
+    /// which can take a while and which turning sync on and pairing do not
+    /// wait for.
+    async fn sync_multi_device_parts(&self) -> Result<(), RuntimeError> {
         // Taking the tip in is part of publishing, which sends only what
         // this device has that the tip does not.
         match self.publish_multi_device().await {
