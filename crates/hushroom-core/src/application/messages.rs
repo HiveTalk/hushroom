@@ -288,16 +288,73 @@ impl Application {
         match &mut self.state.viewer {
             // Stepping to another image of the message keeps the ones that
             // have loaded.
-            Some(viewer) if viewer.item == item => viewer.index = index,
+            Some(viewer) if viewer.item == item => {
+                // The larger copy is of the picture that was in front.
+                if viewer.sharp.as_ref().is_some_and(|sharp| sharp.index != index) {
+                    viewer.sharp = None;
+                }
+                viewer.index = index;
+            }
             viewer => {
                 *viewer = Some(Viewer {
                     item,
                     index,
                     pictures: HashMap::new(),
+                    sharp: None,
                 });
             }
         }
         self.load_image()
+    }
+
+    /// Asks for the picture in front decoded again with its long side at
+    /// most `side` pixels, when no copy as large is held or on its way.
+    pub(super) fn sharpen_image(&mut self, item: String, index: usize, side: u32) -> Vec<Effect> {
+        let side = side.min(chat::SHARP_VIEW_MOST);
+        let Some(room) = self.state.selected.clone() else {
+            return vec![];
+        };
+        let Some(viewer) = &mut self.state.viewer else {
+            return vec![];
+        };
+        if self.state.preview
+            || viewer.item != item
+            || viewer.index != index
+            || !matches!(viewer.pictures.get(&index), Some(Some(Ok(_))))
+            || viewer
+                .sharp
+                .as_ref()
+                .is_some_and(|sharp| sharp.index == index && sharp.side.max(sharp.asked) >= side)
+        {
+            return vec![];
+        }
+        // What was held stays in front until the larger one comes.
+        let (held, asked) = viewer
+            .sharp
+            .take()
+            .filter(|sharp| sharp.index == index)
+            .map_or((None, 0), |sharp| (sharp.picture, sharp.asked));
+        let mut sharp = Sharp {
+            index,
+            side,
+            asked,
+            picture: held,
+        };
+        // One decode at a time: the largest wanted is asked for when the
+        // one on its way comes.
+        if self.sharp_loading.is_some() {
+            viewer.sharp = Some(sharp);
+            return vec![];
+        }
+        sharp.asked = side;
+        viewer.sharp = Some(sharp);
+        self.sharp_loading = Some((room.clone(), item.clone(), index, side));
+        vec![Effect::Backend(Command::SharpImage {
+            room,
+            item,
+            index,
+            side,
+        })]
     }
 
     pub(super) fn earlier(&mut self) -> Vec<Effect> {

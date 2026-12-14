@@ -2744,6 +2744,188 @@ fn stepping_through_a_messages_images_keeps_the_ones_that_have_loaded() {
     assert_eq!(loaded(&app), ("e:m".into(), 0, vec![]));
 }
 
+/// Zoomed past its viewing size, the picture in front is decoded again
+/// larger, once for each size asked; the copy goes when another picture
+/// comes to the front or the viewer closes.
+#[test]
+fn a_zoomed_picture_is_decoded_again_larger_and_let_go_with_it() {
+    let mut app = connected();
+    let image = |name: &str| chat::Attachment {
+        name: name.into(),
+        size: None,
+        image: true,
+        dimensions: None,
+        preview: None,
+        preview_failed: false,
+        placement: chat::Placement::Message,
+        gif: None,
+        spoiler: false,
+        video: false,
+        url: None,
+        description: None,
+    };
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![ChatMessage {
+            id: "e:m".into(),
+            item: "e:m".into(),
+            attachments: vec![image("one.jpg"), image("two.jpg")],
+            ..Default::default()
+        }]),
+    });
+    let sharpen = |index, side| Action::SharpenImage {
+        item: "e:m".into(),
+        index,
+        side,
+    };
+    let sharp_comes = |app: &mut Application, index, side| {
+        app.apply(Event::SharpImage {
+            room: "dm".into(),
+            item: "e:m".into(),
+            index,
+            side,
+            picture: Some(Arc::new(Picture::default())),
+        })
+    };
+    let held = |app: &Application| {
+        app.state
+            .viewer
+            .as_ref()
+            .and_then(|viewer| viewer.sharp.as_ref())
+            .map(|sharp| (sharp.index, sharp.side, sharp.picture.is_some()))
+    };
+
+    app.dispatch(Action::ViewImage {
+        item: "e:m".into(),
+        index: 0,
+    });
+    assert!(
+        app.dispatch(sharpen(0, 3072)).is_empty(),
+        "nothing to decode again before the picture is here"
+    );
+    app.apply(Event::Image {
+        room: "dm".into(),
+        item: "e:m".into(),
+        index: 0,
+        picture: Ok(Arc::new(Picture::default())),
+    });
+    assert!(matches!(
+        app.dispatch(sharpen(0, 3072)).as_slice(),
+        [Effect::Backend(Command::SharpImage { index: 0, side: 3072, .. })]
+    ));
+    assert!(app.dispatch(sharpen(0, 2560)).is_empty(), "as large is on its way");
+    assert!(app.dispatch(sharpen(1, 3072)).is_empty(), "only the picture in front");
+    // Zoomed in fast: one decode at a time, the largest asked for next.
+    assert!(app.dispatch(sharpen(0, 3328)).is_empty(), "one is being decoded");
+    assert!(app.dispatch(sharpen(0, 3584)).is_empty(), "one is being decoded");
+    assert!(sharp_comes(&mut app, 0, 2048).is_empty());
+    assert_eq!(held(&app), Some((0, 3584, false)), "not the size asked");
+    assert!(matches!(
+        sharp_comes(&mut app, 0, 3072).as_slice(),
+        [Effect::Backend(Command::SharpImage { index: 0, side: 3584, .. })]
+    ));
+    assert_eq!(held(&app), Some((0, 3584, true)), "held until the larger comes");
+    assert!(sharp_comes(&mut app, 0, 3584).is_empty());
+    assert_eq!(held(&app), Some((0, 3584, true)));
+    assert!(app.dispatch(sharpen(0, 3584)).is_empty(), "as large is held");
+
+    // Larger still, and capped: the copy held stays until the new one comes.
+    assert!(matches!(
+        app.dispatch(sharpen(0, 9000)).as_slice(),
+        [Effect::Backend(Command::SharpImage { side: chat::SHARP_VIEW_MOST, .. })]
+    ));
+    assert_eq!(held(&app), Some((0, chat::SHARP_VIEW_MOST, true)));
+
+    // Another picture in front lets it go, and so does closing. Its decode
+    // still on the way, the next picture's waits for it.
+    app.dispatch(Action::ViewImage {
+        item: "e:m".into(),
+        index: 1,
+    });
+    assert_eq!(held(&app), None);
+    app.apply(Event::Image {
+        room: "dm".into(),
+        item: "e:m".into(),
+        index: 1,
+        picture: Ok(Arc::new(Picture::default())),
+    });
+    assert!(
+        app.dispatch(sharpen(1, 3072)).is_empty(),
+        "the last picture's decode is on its way"
+    );
+    assert!(matches!(
+        sharp_comes(&mut app, 0, chat::SHARP_VIEW_MOST).as_slice(),
+        [Effect::Backend(Command::SharpImage { index: 1, side: 3072, .. })]
+    ));
+    assert_eq!(held(&app), Some((1, 3072, false)), "one that comes late is not kept");
+    assert!(sharp_comes(&mut app, 1, 3072).is_empty());
+    assert_eq!(held(&app), Some((1, 3072, true)));
+    app.dispatch(Action::ViewImage {
+        item: "e:m".into(),
+        index: 0,
+    });
+    assert_eq!(held(&app), None);
+    assert_eq!(app.dispatch(sharpen(0, 3072)).len(), 1);
+    app.dispatch(Action::CloseImage);
+    assert!(app.state.viewer.is_none());
+
+    // Opened again while that decode is on its way: the new one waits for it.
+    app.dispatch(Action::ViewImage {
+        item: "e:m".into(),
+        index: 0,
+    });
+    app.apply(Event::Image {
+        room: "dm".into(),
+        item: "e:m".into(),
+        index: 0,
+        picture: Ok(Arc::new(Picture::default())),
+    });
+    assert!(
+        app.dispatch(sharpen(0, 2560)).is_empty(),
+        "the closed viewer's decode is on its way"
+    );
+    // It is of the same picture and larger, so it is kept, and nothing
+    // smaller is decoded after it.
+    assert!(sharp_comes(&mut app, 0, 3072).is_empty());
+    assert_eq!(held(&app), Some((0, 2560, true)));
+    assert!(app.dispatch(sharpen(0, 3072)).is_empty(), "as large is held");
+    assert_eq!(app.dispatch(sharpen(0, 3584)).len(), 1);
+
+    // An answer with nothing, as for a message that is gone, ends the wait
+    // all the same: the next is asked for at once.
+    app.dispatch(Action::ViewImage {
+        item: "e:m".into(),
+        index: 1,
+    });
+    app.apply(Event::Image {
+        room: "dm".into(),
+        item: "e:m".into(),
+        index: 1,
+        picture: Ok(Arc::new(Picture::default())),
+    });
+    assert!(app.dispatch(sharpen(1, 2048)).is_empty(), "one is on its way");
+    let nothing = app.apply(Event::SharpImage {
+        room: "dm".into(),
+        item: "e:m".into(),
+        index: 0,
+        side: 3584,
+        picture: None,
+    });
+    assert!(matches!(
+        nothing.as_slice(),
+        [Effect::Backend(Command::SharpImage { index: 1, side: 2048, .. })]
+    ));
+    assert!(app.apply(Event::SharpImage {
+        room: "dm".into(),
+        item: "e:m".into(),
+        index: 1,
+        side: 2048,
+        picture: None,
+    })
+    .is_empty());
+    assert_eq!(app.dispatch(sharpen(1, 2560)).len(), 1, "nothing is left waiting");
+}
+
 fn member(id: &str, name: &str) -> ChatMember {
     ChatMember {
         bot: false,

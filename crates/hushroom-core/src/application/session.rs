@@ -55,6 +55,8 @@ impl Application {
         self.state.online = false;
         self.state.sending.clear();
         self.state.loading_history = false;
+        // A zoomed picture's decode on its way won't answer now.
+        self.sharp_loading = None;
         if self.state.account.is_some() && (self.state.notice.is_none() || was_busy) {
             self.state.notice = Some(STOPPED.into());
         }

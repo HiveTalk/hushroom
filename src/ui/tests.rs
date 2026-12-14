@@ -21,7 +21,7 @@ use hushroom_core::{
 };
 
 use super::{
-    images::{CACHED_URL_IMAGES, ImageCache, picture_to_render_image},
+    images::{CACHED_URL_IMAGES, ImageCache, make_shown_pixels, picture_to_render_image, shown_image},
     layout_prefs::{AnthosBaseChoice, InputMode, Layout, MessageDensity, RadiusChoice},
     store::{
         InboxTab, RightInspectorTab, SettingsSection, SwitcherFilter, HushroomStore, device_rows,
@@ -1734,4 +1734,28 @@ fn chat_bubble_text_is_readable_in_every_theme() {
             );
         }
     }
+}
+
+#[test]
+fn a_zoomed_copy_is_made_ready_to_draw_as_it_is_decoded() {
+    // The viewer's larger copy is one image, made off the window's thread:
+    // no RGBA copy is kept beside it and the image cache never holds it.
+    hushroom_core::chat::set_shown_pixels(make_shown_pixels);
+    let mut png = Vec::new();
+    RgbaImage::from_pixel(4, 2, image::Rgba([10, 20, 30, 255]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let picture = hushroom_core::chat::decode_shown_picture(&png, 4096).unwrap();
+    let image = shown_image(&picture).expect("made as the UI's own image");
+    assert_eq!(image.as_bytes(0).unwrap(), &[30, 20, 10, 255].repeat(8)[..]);
+    assert!(
+        std::ptr::eq(image.as_bytes(0).unwrap(), &*picture.rgba),
+        "the picture's pixels are the image's, not a copy"
+    );
+    assert!(shown_image(&decode_picture(&png, 4, 2).unwrap()).is_none());
+
+    // Let go, it waits for the next frame to leave the GPU atlas.
+    let cache = ImageCache::default();
+    cache.retire(image);
+    assert_eq!(cache.pending_drop_count(), 1);
 }

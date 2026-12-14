@@ -235,6 +235,26 @@ How references and their media are fetched is in
   before, one taller than wide was cut off top and bottom. The cause was
   read from GPUI's code and what is tested is where a picture is put inside
   a box. To check: enlarge a phone's video and open a phone's photo.
+- **A photo zoomed past its viewing size is decoded again larger
+  (2026-12-13), not seen on screen.** The viewer holds a picture at
+  1920 by 1200 at most (`VIEW_WIDTH`, `VIEW_HEIGHT`). Zoomed past 100% so
+  far that this copy would be stretched on the screen's pixels, the picture
+  in front is decoded again, off the window's thread, with its long side
+  as many pixels as it is drawn across, in steps of 512, at most as large
+  as sent and 4096 (`sharper_side` in `src/ui/image_view.rs`,
+  `Viewer::sharp`), and to 12 Mi pixels at most (`SHARP_VIEW_PIXELS`), so
+  a square photo is held at 3547 a side. It is made into the window's own
+  image as it is decoded, off the window's thread (`set_shown_pixels`), and
+  drawn from outside the image cache, so it is held once, 4 bytes a pixel:
+  48 MiB at the most, and as much again for its texture on the GPU. One
+  decode runs at a time, whichever picture it is of and even across
+  closing the viewer; the largest asked for meanwhile is decoded next. It goes when another picture comes to the
+  front or the viewer closes, at a frame asked for then. A sealed photo is
+  read from the media cache; a picture a message links to is fetched from
+  its host again. At 100% on a Retina screen a large photo is
+  still drawn from the smaller copy, a little soft; decoding it larger
+  there too would cost that memory for every photo opened. To check: zoom
+  a phone's photo to 300% and see it sharpen a moment after.
 - **A linked video is held whole in memory before it plays,** as a sealed
   one is, and fetched again each time it is played. Past 100 MB it is
   refused and the card's link is the way to it. Playing while it downloads

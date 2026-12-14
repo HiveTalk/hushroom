@@ -25,6 +25,12 @@ pub const FOUND_PICTURES: usize = 4;
 /// costs at most about 9 MiB while it's open.
 pub const VIEW_WIDTH: u32 = 1920;
 pub const VIEW_HEIGHT: u32 = 1200;
+/// The longest side the viewer decodes a picture again at when it is zoomed
+/// past its viewing size, held only while that picture is in front.
+pub const SHARP_VIEW_MOST: u32 = 4096;
+/// The most pixels of that copy: a 4:3 photo at 4096, 48 MiB, held once in
+/// memory and once on the GPU. A squarer one is decoded a little smaller.
+pub const SHARP_VIEW_PIXELS: u64 = 4096 * 3072;
 
 /// Only Discord says what people are doing.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -1163,7 +1169,29 @@ pub fn set_pixel_buffers(make: MakePixels) {
     let _ = MAKE_PIXELS.set(make);
 }
 
+/// Makes a buffer the UI draws from as it is, taking `rgba` without a copy:
+/// see [`set_shown_pixels`].
+pub type MakeShownPixels = fn(u32, u32, Vec<u8>) -> Box<dyn PixelBuffer>;
+
+static MAKE_SHOWN_PIXELS: std::sync::OnceLock<MakeShownPixels> = std::sync::OnceLock::new();
+
+/// Makes the pixels of a picture decoded only to be shown
+/// ([`decode_shown_picture`]) with `make`, on the thread that decodes it.
+/// `make` may put them in its own order, so such a picture's bytes are for
+/// the UI that made them; without it they stay RGBA.
+pub fn set_shown_pixels(make: MakeShownPixels) {
+    let _ = MAKE_SHOWN_PIXELS.set(make);
+}
+
 impl Pixels {
+    /// Pixels for [`decode_shown_picture`]: see [`set_shown_pixels`].
+    fn shown(width: u32, height: u32, rgba: Vec<u8>) -> Self {
+        match MAKE_SHOWN_PIXELS.get() {
+            Some(make) => Self(make(width, height, rgba)),
+            None => Self(Box::new(rgba)),
+        }
+    }
+
     pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Self {
         match MAKE_PIXELS.get() {
             Some(make) => Self(make(width, height, &rgba)),
@@ -2058,6 +2086,15 @@ pub enum Command {
         item: String,
         index: usize,
     },
+    /// Decode an image attachment again with its long side at most `side`
+    /// pixels, for the viewer zoomed past its viewing size; it arrives as
+    /// [`Event::SharpImage`].
+    SharpImage {
+        room: String,
+        item: String,
+        index: usize,
+        side: u32,
+    },
     /// Play an attachment's video where its poster shows, at most `width`
     /// by `height` pixels, on `speakers`, stopping any other; it goes as
     /// [`Event::Video`].
@@ -2378,6 +2415,15 @@ pub enum Event {
         index: usize,
         picture: Result<Arc<Picture>, &'static str>,
     },
+    /// An image [`Command::SharpImage`] asked for; none when it couldn't be
+    /// had, and the viewer keeps the one it shows.
+    SharpImage {
+        room: String,
+        item: String,
+        index: usize,
+        side: u32,
+        picture: Option<Arc<Picture>>,
+    },
     /// A new message to notify the person of.
     Notify(Notification),
     /// A calendar event this account means to go to is about to start.
@@ -2638,7 +2684,7 @@ fn decode_kept_picture(
     kept: Kept<'_>,
     most_animation_file: usize,
 ) -> Option<Picture> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(data))
+    let reader = image::ImageReader::new(std::io::Cursor::new(data))
         .with_guessed_format()
         .ok()?;
     if (!matches!(kept, Kept::Nowhere) || data.len() <= most_animation_file)
@@ -2647,6 +2693,22 @@ fn decode_kept_picture(
     {
         return Some(animation);
     }
+    let picture = decode_still(reader, width, height)?;
+    Some(Picture {
+        width: picture.width(),
+        height: picture.height(),
+        rgba: Pixels::new(picture.width(), picture.height(), picture.into_raw()),
+        animation: None,
+    })
+}
+
+/// A still picture, or an animation's first frame, fitted to `width` by
+/// `height` and turned the way its EXIF orientation says.
+fn decode_still(
+    mut reader: image::ImageReader<std::io::Cursor<&[u8]>>,
+    width: u32,
+    height: u32,
+) -> Option<image::RgbaImage> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
@@ -2668,14 +2730,45 @@ fn decode_kept_picture(
         decoded.thumbnail(width, height)
     } else {
         decoded
-    }
-    .into_rgba8();
+    };
+    Some(picture.into_rgba8())
+}
+
+/// The picture in `data` decoded again for the viewer's zoom, still, with
+/// its long side at most `side` and [`SHARP_VIEW_PIXELS`] pixels in all.
+/// Its pixels are made as [`set_shown_pixels`] says, here, so the UI draws
+/// them with no copy of its own and none made on its thread.
+pub fn decode_shown_picture(data: &[u8], side: u32) -> Option<Picture> {
+    let reader = || {
+        image::ImageReader::new(std::io::Cursor::new(data))
+            .with_guessed_format()
+            .ok()
+    };
+    let (width, height) = reader()?.into_dimensions().ok()?;
+    let fit = shown_side(width, height, side);
+    let picture = decode_still(reader()?, fit, fit)?;
+    let (width, height) = (picture.width(), picture.height());
     Some(Picture {
-        width: picture.width(),
-        height: picture.height(),
-        rgba: Pixels::new(picture.width(), picture.height(), picture.into_raw()),
+        width,
+        height,
+        rgba: Pixels::shown(width, height, picture.into_raw()),
         animation: None,
     })
+}
+
+/// The long side [`decode_shown_picture`] fits a `width` by `height`
+/// picture to: `side` at most, and less when that would be more than
+/// [`SHARP_VIEW_PIXELS`].
+fn shown_side(width: u32, height: u32, side: u32) -> u32 {
+    let long = f64::from(width.max(height));
+    let area = f64::from(width) * f64::from(height);
+    let most = SHARP_VIEW_PIXELS as f64;
+    let by_area = if area > most {
+        long * (most / area).sqrt()
+    } else {
+        long
+    };
+    (by_area.floor() as u32).clamp(1, side.max(1))
 }
 
 /// An SVG drawn to fit `width` by `height`, keeping its shape. Only for Discord's
@@ -3537,6 +3630,25 @@ mod tests {
         assert_eq!((preview.width, preview.height), (550, 344));
         let expression = decode_expression_preview(&png(800, 500)).unwrap();
         assert_eq!((expression.width, expression.height), (160, 100));
+    }
+
+    #[test]
+    fn a_zoomed_copy_is_capped_by_its_side_and_its_pixels() {
+        // A 4:3 or 3:2 photo keeps the whole side; a squarer one is held
+        // to the same number of pixels; a small one never grows.
+        assert_eq!(shown_side(4000, 3000, SHARP_VIEW_MOST), 4000);
+        assert_eq!(shown_side(8192, 6144, SHARP_VIEW_MOST), 4096);
+        assert_eq!(shown_side(6000, 4000, SHARP_VIEW_MOST), 4096);
+        let square = shown_side(6000, 6000, SHARP_VIEW_MOST);
+        assert_eq!(square, 3547);
+        assert!(u64::from(square) * u64::from(square) <= SHARP_VIEW_PIXELS);
+        assert_eq!(shown_side(6000, 4000, 2048), 2048);
+        assert_eq!(shown_side(800, 500, SHARP_VIEW_MOST), 800);
+
+        let shown = decode_shown_picture(&png(1200, 1000), 600).unwrap();
+        assert_eq!((shown.width, shown.height), (600, 500));
+        assert_eq!(shown.rgba.len(), 600 * 500 * 4);
+        assert!(shown.animation.is_none());
     }
 
     #[test]
