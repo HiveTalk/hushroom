@@ -1057,6 +1057,9 @@ impl Cordn {
             match rt.enable_multi_device().await {
                 Ok(uri) => {
                     let _ = done_tx.send(Done::PairingReady(SecretString::new(uri)));
+                    // Shown now; the sync after, with its deletes, can
+                    // take a while.
+                    let _ = done_tx.send(Done::RefreshSnapshot);
                     let _ = rt.sync_multi_device_all().await;
                     let _ = done_tx.send(Done::RefreshSnapshot);
                 }
@@ -1075,6 +1078,9 @@ impl Cordn {
         self.tasks.spawn(async move {
             match rt.pair_multi_device(&connection_string).await {
                 Ok(()) => {
+                    // Shown now; the sync after, with its deletes, can
+                    // take a while.
+                    let _ = done_tx.send(Done::RefreshSnapshot);
                     let _ = rt.sync_multi_device_all().await;
                     let _ = done_tx.send(Done::RefreshSnapshot);
                 }

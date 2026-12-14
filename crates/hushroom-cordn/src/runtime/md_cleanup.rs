@@ -62,8 +62,11 @@ impl AccountRuntime {
         let store = self.store.locked();
         let mut uploads = store.load_md_uploads()?;
         // One record a server: the same document on two servers is two
-        // blobs to delete.
-        uploads.retain(|u| !(u.address == address && u.server == server));
+        // blobs to delete. Sent again where it was, it stays as sent as it
+        // was.
+        let same = |u: &StoredUpload| u.address == address && u.server == server;
+        let sent = uploads.iter().any(|u| same(u) && u.sent);
+        uploads.retain(|u| !same(u));
         uploads.push(StoredUpload {
             address: address.to_string(),
             server: server.to_string(),
@@ -71,6 +74,7 @@ impl AccountRuntime {
             epoch,
             uploader: uploader.public_key_hex().to_string(),
             uploaded_ms: now_unix_millis(),
+            sent,
             ..StoredUpload::default()
         });
         store.save_md_uploads(&uploads)?;
