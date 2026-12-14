@@ -1402,7 +1402,6 @@ impl HushroomStore {
             self.events_page = None;
         }
         let is_send = matches!(action, Action::Send);
-        let pins = matches!(action, Action::Pin { .. });
         let opens_directory = matches!(action, Action::OpenJoinServer)
             .then(|| match self.join_tab {
                 JoinTab::NewDm => Some(crate::ui::views::people_directory::DirectoryPlace::NewDm),
@@ -1414,10 +1413,7 @@ impl HushroomStore {
             .flatten();
         let effects = self.app.dispatch(action);
         self.run_effects(effects, cx);
-        if pins && !self.preview && self.layout.pinned != self.app.state.pinned {
-            self.layout.pinned = self.app.state.pinned.clone();
-            self.schedule_save_layout(cx);
-        }
+        self.keep_pins(cx);
         if let Some(place) = opens_directory {
             self.look_up_people_directory(place, cx);
         }
@@ -1866,6 +1862,7 @@ impl HushroomStore {
                             }
                         }
                         store.run_effects(all_effects, cx);
+                        store.keep_pins(cx);
                         store.after_state_change(cx);
                         cx.notify();
                     })
@@ -3071,6 +3068,15 @@ impl HushroomStore {
                 let _ = tx_status.send(UiWakeEvent::KeybindStatus(status));
             },
         ));
+    }
+
+    /// Saves the pinned DMs and groups when pinning, leaving or a new room
+    /// list changed them.
+    fn keep_pins(&mut self, cx: &mut Context<Self>) {
+        if !self.preview && self.layout.pinned != self.app.state.pinned {
+            self.layout.pinned = self.app.state.pinned.clone();
+            self.schedule_save_layout(cx);
+        }
     }
 
     pub fn schedule_save_layout(&mut self, cx: &mut Context<Self>) {

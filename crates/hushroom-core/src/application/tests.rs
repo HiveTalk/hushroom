@@ -687,6 +687,52 @@ fn pinned_groups_come_first_in_their_coordinators_list_and_category() {
 }
 
 #[test]
+fn a_group_left_or_gone_loses_its_pin_and_one_not_listed_yet_keeps_it() {
+    let mut app = connected();
+    // Pins kept from before start, as layout.json gives them, name rooms
+    // not listed yet.
+    app.state.pinned = vec!["general".into(), "games".into(), "later".into()];
+    let rooms = owned(&app.state.rooms);
+    let servers = owned(&app.state.servers);
+    // A list that comes empty, as when the store can't be read, drops none.
+    app.apply(Event::Rooms(RoomIndex {
+        rooms: vec![],
+        servers: servers.clone(),
+    }));
+    app.apply(Event::Rooms(RoomIndex {
+        rooms: rooms.clone(),
+        servers: servers.clone(),
+    }));
+    assert_eq!(app.state.pinned, ["general", "games", "later"]);
+
+    // Leaving a group unpins it, so it doesn't come back pinned if
+    // rejoined.
+    app.dispatch(Action::AskLeaveGroup("general".into()));
+    app.dispatch(Action::Leave);
+    app.apply(Event::Left {
+        place: "general".into(),
+        result: Ok(()),
+    });
+    assert_eq!(app.state.pinned, ["games", "later"]);
+
+    // One that leaves the list some other way loses its pin too; the one
+    // never listed keeps it.
+    let without_games = rooms.iter().filter(|room| room.id != "games").cloned();
+    app.apply(Event::Rooms(RoomIndex {
+        rooms: without_games.collect(),
+        servers,
+    }));
+    assert_eq!(app.state.pinned, ["later"]);
+
+    // And a pin whose room isn't listed still unpins.
+    app.dispatch(Action::Pin {
+        room: "later".into(),
+        pinned: false,
+    });
+    assert!(app.state.pinned.is_empty());
+}
+
+#[test]
 fn the_preview_offers_no_pinning_of_groups() {
     let mut app = connected();
     app.state.preview = true;

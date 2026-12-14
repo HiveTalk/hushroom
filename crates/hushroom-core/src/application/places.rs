@@ -125,7 +125,11 @@ impl Application {
             return;
         };
         match result {
-            Ok(()) => self.state.leave = None,
+            Ok(()) => {
+                self.state.leave = None;
+                // Rejoined later, it isn't pinned.
+                self.state.pinned.retain(|id| *id != place);
+            }
             Err(error) => {
                 dialog.leaving = false;
                 dialog.error = Some(error);
