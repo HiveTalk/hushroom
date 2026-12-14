@@ -108,12 +108,10 @@ const TRAY_ICON: bool = cfg!(any(target_os = "linux", windows));
 pub fn render_chat(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
     let layout = &store.read(cx).layout;
-    let show_reactions = layout.show_reactions.unwrap_or(true);
     let collapse_long = layout.collapse_long_messages.unwrap_or(true);
     let embedded_notes = layout.embedded_notes.unwrap_or(true);
     let enter_key = layout.enter_key;
 
-    let st_reactions = store.clone();
     let st_collapse = store.clone();
     let st_embeds = store.clone();
     let st_enter = store.clone();
@@ -177,19 +175,6 @@ pub fn render_chat(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement 
                 .child(enter_sel)
                 .child(div().text_xs().text_color(p.muted).child(enter_note)),
         )
-        .child(toggle_row(
-            "chat-show-reactions",
-            "Show reactions",
-            "Show the reactions under each message. Off hides them; reacting still works and still sends.",
-            show_reactions,
-            &p,
-            move |checked, _, cx| {
-                st_reactions.update(cx, |st, cx| {
-                    st.layout.show_reactions = Some(checked);
-                    remeasure_timeline(st, cx);
-                });
-            },
-        ))
         .child(toggle_row(
             "chat-collapse-long",
             "Collapse long messages",

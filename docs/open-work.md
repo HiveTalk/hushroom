@@ -521,13 +521,13 @@ Licences and duplicate versions of one crate are not checked.
   - **Emoji packs:** adding one by `naddr`, searching relays for packs,
     removing one. Hushroom keeps a collection of saved pictures and has
     no page for packs.
-  - **Chat and media switches:** reactions as rows in the timeline. What
+  - **Chat and media switches:** cordn.net's "Show reactions in the
+    timeline", which adds a row to the timeline for each reaction as it
+    happened, is not built, by choice (2026-12-13): Hushroom shows
+    reactions only under the message, always, and has no switch for them. What
     Enter does, folding long messages and turning note cards off came on
     2026-12-13, in a Chat card under Settings → Messages
-    (`render_chat` in `src/ui/views/settings/preferences.rs`). Its
-    "Show reactions" switch is not cordn.net's: Hushroom shows no
-    reactions as rows, so the switch hides the reactions under each
-    message instead. Loading media only when asked and hiding avatars and
+    (`render_chat` in `src/ui/views/settings/preferences.rs`). Loading media only when asked and hiding avatars and
     banners came on 2026-12-12, as "Auto-load media" and "Load avatars and
     banners" under Messages, Privacy & Media.
   - **On a coordinator's page:** the server's own name and description,

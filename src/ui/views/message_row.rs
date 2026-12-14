@@ -127,7 +127,6 @@ pub fn render_message_row(
         video_state,
         video_popout_open,
         client_style,
-        show_reactions,
         collapse_long,
         expanded,
     ) = {
@@ -155,7 +154,6 @@ pub fn render_message_row(
             s.app.state.video.clone(),
             s.video_popout_open,
             s.layout.client_style,
-            s.layout.show_reactions.unwrap_or(true),
             s.layout.collapse_long_messages.unwrap_or(true),
             s.expanded_messages.contains(&msg.item),
         )
@@ -1271,8 +1269,7 @@ pub fn render_message_row(
     // Reactions strip: renders custom emoji & shrunk GIF images inside reaction pills when present,
     // or standard Unicode reaction pills. All reaction pills display who reacted via tooltip and
     // toggle/undo the reaction on click.
-    // Turned off in settings they don't show; reacting still works.
-    let reactions_el: Option<gpui::AnyElement> = (show_reactions && !msg.reactions.is_empty()).then(|| {
+    let reactions_el: Option<gpui::AnyElement> = (!msg.reactions.is_empty()).then(|| {
         let mut resolved_reaction_imgs: Vec<Option<Arc<gpui::RenderImage>>> =
             Vec::with_capacity(msg.reactions.len());
         {
