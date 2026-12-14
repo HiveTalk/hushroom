@@ -1125,3 +1125,97 @@ async fn cordn_wire_interop_authenticated_data_and_dynamic_stream_resubscribe() 
 
     bob_loop.abort();
 }
+
+/// A file's caption carries its custom emoji as cordn.net sends them: an
+/// `emoji-media` tag on the file's own message, sealed under the same key as
+/// the file, so the member who opens the file opens the emoji too; other
+/// tags the caption names ride along.
+#[tokio::test]
+async fn a_files_caption_carries_its_custom_emoji() {
+    let relay = Arc::new(InMemoryRelay::new());
+    let coord = FakeCordnServer::start(relay.clone());
+    let coord_pk = coord.keys.public_key_hex().to_string();
+    let blossom_url = blossom::start().await;
+    let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+    for d in &dirs {
+        CordnStore::open(d.path())
+            .unwrap()
+            .set_blossom_servers(std::slice::from_ref(&blossom_url))
+            .unwrap();
+    }
+    let alice = AccountRuntime::create_identity(
+        dirs[0].path(),
+        Some("Alice"),
+        TransportOverride::Fixed(relay.clone()),
+    )
+    .unwrap();
+    let bob = AccountRuntime::create_identity(
+        dirs[1].path(),
+        Some("Bob"),
+        TransportOverride::Fixed(relay.clone()),
+    )
+    .unwrap();
+    for rt in [&alice, &bob] {
+        rt.add_coordinator(&coord_pk, Some("Local"), vec![], true)
+            .unwrap();
+        rt.reconcile_key_packages(&coord_pk).await.unwrap();
+    }
+    let created = alice
+        .create_group(Some(&coord_pk), "Captions", "", vec![], None)
+        .await
+        .unwrap();
+    alice
+        .invite_members(&created.gid, &[bob.pubkey_hex()])
+        .await
+        .unwrap();
+    bob.poll_inbox().await.unwrap();
+    let welcome = bob.store_pending_welcomes().unwrap().remove(0);
+    bob.accept_welcome(&welcome).await.unwrap();
+    alice.catch_up_group(&created.gid).await.unwrap();
+
+    let party = b"party emoji picture".to_vec();
+    let caption = hushroom_cordn::runtime::Caption {
+        text: "second photo :party:".into(),
+        emoji: vec![hushroom_cordn::runtime::EmojiFile {
+            shortcode: "party".into(),
+            filename: "party.png".into(),
+            mime: "image/png".into(),
+            bytes: party.clone(),
+        }],
+        tags: vec![vec![
+            "emoji".into(),
+            "party".into(),
+            "https://pics.example.com/party.png".into(),
+        ]],
+    };
+    let sent = alice
+        .send_media_captioned(
+            &created.gid,
+            "two.png",
+            "image/png",
+            b"second photo",
+            None,
+            caption,
+            None,
+        )
+        .await
+        .unwrap();
+
+    bob.catch_up_group(&created.gid).await.unwrap();
+    let row = bob
+        .store_messages(&created.gid)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.event_id == sent.event_id)
+        .unwrap();
+    assert_eq!(row.content, "second photo :party:");
+    assert!(Imeta::find(&row.tags).is_some(), "the file is the message");
+    assert!(
+        row.tags
+            .iter()
+            .any(|t| t.first().map(String::as_str) == Some("emoji") && t[1] == "party")
+    );
+    let emoji = EmojiMedia::find(&row.tags).remove("party").unwrap();
+    let key = row.media_key.as_deref().unwrap();
+    assert_eq!(bob.download_media(&emoji.media, key).await.unwrap(), party);
+}

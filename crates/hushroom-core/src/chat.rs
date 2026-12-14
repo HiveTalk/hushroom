@@ -361,16 +361,15 @@ impl From<PathBuf> for OutgoingFile {
 
 /// The caption each full-size file of a message goes with, in order, where
 /// each file is a message of its own (one `imeta` each), as cordn.net sends
-/// them. The first carries the message's text, unless that text goes in a
-/// message of its own (`text_apart`: the custom emoji it names need tags the
-/// file's message can't carry), or the file has a caption of its own; every
-/// other file carries its own caption.
-pub fn file_captions(body: &str, files: &[OutgoingFile], text_apart: bool) -> Vec<String> {
+/// them. The first carries the message's text, with the custom emoji it
+/// names, unless the file has a caption of its own; every other file carries
+/// its own caption.
+pub fn file_captions(body: &str, files: &[OutgoingFile]) -> Vec<String> {
     files
         .iter()
         .enumerate()
         .map(|(index, file)| {
-            if index == 0 && file.caption.is_empty() && !text_apart {
+            if index == 0 && file.caption.is_empty() {
                 body.to_owned()
             } else {
                 file.caption.clone()
@@ -380,10 +379,10 @@ pub fn file_captions(body: &str, files: &[OutgoingFile], text_apart: bool) -> Ve
 }
 
 /// Whether a message's text needs a message of its own, besides its files':
-/// when no full-size file carries it.
-pub fn text_goes_apart(body: &str, files: &[OutgoingFile], text_apart: bool) -> bool {
-    let carried = !text_apart && files.first().is_some_and(|file| file.caption.is_empty());
-    !carried && (!body.trim().is_empty() || text_apart)
+/// when there is text and no full-size file carries it.
+pub fn text_goes_apart(body: &str, files: &[OutgoingFile]) -> bool {
+    let carried = files.first().is_some_and(|file| file.caption.is_empty());
+    !carried && !body.trim().is_empty()
 }
 
 /// A file size as people read it: bytes, KB, then MB.
@@ -3244,8 +3243,8 @@ mod tests {
     #[test]
     fn the_text_captions_the_first_file_and_the_rest_carry_their_own() {
         let one = [outgoing("a.png", "")];
-        assert_eq!(file_captions("hi", &one, false), ["hi"]);
-        assert!(!text_goes_apart("hi", &one, false), "the file carries it");
+        assert_eq!(file_captions("hi", &one), ["hi"]);
+        assert!(!text_goes_apart("hi", &one), "the file carries it");
 
         let several = [
             outgoing("a.png", ""),
@@ -3253,40 +3252,40 @@ mod tests {
             outgoing("c.png", ""),
         ];
         assert_eq!(
-            file_captions("hi", &several, false),
+            file_captions("hi", &several),
             ["hi", "second", ""],
             "cordn.net puts the text on the first file, not the last"
         );
-        assert!(!text_goes_apart("hi", &several, false));
+        assert!(!text_goes_apart("hi", &several));
 
         assert_eq!(
-            file_captions("", &several, false),
+            file_captions("", &several),
             ["", "second", ""],
             "no text leaves the first file bare"
         );
-        assert!(!text_goes_apart("", &several, false));
-        assert!(!text_goes_apart("  ", &[], false), "nothing to send apart");
-        assert!(text_goes_apart("hi", &[], false), "text alone is a message");
+        assert!(!text_goes_apart("", &several));
+        assert!(!text_goes_apart("  ", &[]), "nothing to send apart");
+        assert!(text_goes_apart("hi", &[]), "text alone is a message");
     }
 
+    /// Custom emoji in the text no longer send it apart: the first file's
+    /// message carries their tags, as cordn.net sends them.
     #[test]
-    fn text_with_custom_emoji_goes_apart_from_the_files() {
-        let several = [outgoing("a.png", ""), outgoing("b.png", "second")];
+    fn text_with_custom_emoji_rides_on_the_first_file() {
+        let several = [outgoing("a.png", ""), outgoing("b.png", "second :cat:")];
         assert_eq!(
-            file_captions("hi :cat:", &several, true),
-            ["", "second"],
-            "the text isn't sent twice"
+            file_captions("hi :party:", &several),
+            ["hi :party:", "second :cat:"]
         );
-        assert!(text_goes_apart("hi :cat:", &several, true));
-        assert!(text_goes_apart("", &several, true), "the emoji tags still go");
+        assert!(!text_goes_apart("hi :party:", &several));
     }
 
     #[test]
     fn a_first_file_with_its_own_caption_sends_the_text_apart() {
         let files = [outgoing("a.png", "own"), outgoing("b.png", "")];
-        assert_eq!(file_captions("hi", &files, false), ["own", ""]);
-        assert!(text_goes_apart("hi", &files, false));
-        assert!(!text_goes_apart("", &files, false));
+        assert_eq!(file_captions("hi", &files), ["own", ""]);
+        assert!(text_goes_apart("hi", &files));
+        assert!(!text_goes_apart("", &files));
     }
 
     #[test]

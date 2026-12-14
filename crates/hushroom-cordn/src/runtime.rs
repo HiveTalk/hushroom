@@ -91,6 +91,7 @@ mod messaging;
 pub use md_cleanup::{CLEANUP_GRACE_MS, DocumentCleanup, KEEP_EPOCHS};
 pub use md_documents::{TipPublish, TipReconcile};
 pub use md_rotation::SYNC_STOPPED_SHOW_AFTER_MS;
+pub use messaging::{Caption, EmojiFile};
 pub use messaging::{SAVE_FROM_CACHE_MOST, SaveMediaError};
 mod multi_device;
 pub use catch_up::{SIBLING_SEND_NOTICE, UNREADABLE_EVENT_PREFIX, UNREADABLE_NOTICE};
