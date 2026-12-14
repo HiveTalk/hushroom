@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::chat::OutgoingFile;
+use hushroom_cordn::runtime::{Caption, EmojiFile};
 use hushroom_cordn::runtime::SaveMediaError;
 
 /// How long signing out waits for the coordinators to take the account's
@@ -413,6 +414,11 @@ impl Cordn {
         // files aren't kept, so each is fetched again to send.
         let known_sources: HashMap<String, ExpressionSource> = Nip30::extract_shortcodes(&body)
             .into_iter()
+            .chain(
+                files
+                    .iter()
+                    .flat_map(|file| Nip30::extract_shortcodes(&file.caption)),
+            )
             .filter_map(|sc| Some((sc.clone(), self.expression_source(&sc)?)))
             .collect();
         let mut known_emoji_urls: HashMap<String, String> = HashMap::new();
@@ -435,8 +441,13 @@ impl Cordn {
         self.tasks.spawn(async move {
             let mut send_err: Option<String> = None;
             let mut final_body = body.clone();
-            let mut extra_tags: Vec<Vec<String>> = Vec::new();
-            let mut attached_shortcodes: HashSet<String> = HashSet::new();
+            // The `emoji-media` tags of the files shrunk inline: they go with
+            // the text, which names them.
+            let mut inline_tags: Vec<Vec<String>> = Vec::new();
+            let mut inline_shortcodes: HashSet<String> = HashSet::new();
+            // Each named emoji's picture, fetched once for the whole send:
+            // the text and every caption that names it use the same.
+            let mut emoji_files: HashMap<String, Option<(String, Vec<u8>)>> = HashMap::new();
 
             let (inline_files, full_files): (Vec<_>, Vec<_>) =
                 files.into_iter().partition(|f| f.shrink_inline);
@@ -459,8 +470,8 @@ impl Cordn {
                             .await
                         {
                             Ok(tag) => {
-                                extra_tags.push(tag);
-                                attached_shortcodes.insert(shortcode.clone());
+                                inline_tags.push(tag);
+                                inline_shortcodes.insert(shortcode.clone());
                                 let token = format!(":{shortcode}:");
                                 if !final_body.contains(&token) {
                                     if !final_body.is_empty() && !final_body.ends_with(' ')
@@ -492,44 +503,13 @@ impl Cordn {
                 }
             }
 
-            // 2. Scan `final_body` for `:shortcode:` tokens and attach their `emoji-media` / `emoji` tags.
-            if send_err.is_none() {
-                for sc in Nip30::extract_shortcodes(&final_body) {
-                    if !attached_shortcodes.insert(sc.clone()) {
-                        continue;
-                    }
-                    let source = known_sources.get(&sc).cloned().or_else(|| {
-                        known_emoji_urls
-                            .get(&sc)
-                            .map(|url| ExpressionSource::Url(url.clone()))
-                    });
-                    let resolved = expression_file(&rt, &sc, source.as_ref()).await;
-                    if let Some((mime, bytes)) = resolved {
-                        let ext = match mime.as_str() {
-                            "image/gif" => "gif",
-                            "image/webp" => "webp",
-                            "image/jpeg" => "jpg",
-                            _ => "png",
-                        };
-                        let filename = format!("{sc}.{ext}");
-                        if let Ok(tag) = rt
-                            .prepare_emoji_media_tag(&gid, &sc, &filename, &mime, &bytes)
-                            .await
-                        {
-                            extra_tags.push(tag);
-                        }
-                    }
-                    if let Some(url) = known_emoji_urls.get(&sc) {
-                        extra_tags.push(Nip30::build_tag(&sc, url));
-                    }
-                }
-            }
-
-            // 3. Upload any full-size attachments (`imeta`), one message each,
-            // as cordn.net sends them: the first carries the text, unless
-            // custom emoji send it apart; the rest carry their own captions.
-            let text_apart = !extra_tags.is_empty();
-            let captions = crate::chat::file_captions(&final_body, &full_files, text_apart);
+            // 2. Upload any full-size attachments (`imeta`), one message each,
+            // as cordn.net sends them: the first carries the text, unless it
+            // has a caption of its own; the rest carry their own captions.
+            // Each caption's custom emoji go on its file's message, sealed
+            // under the file's key.
+            let captions = crate::chat::file_captions(&final_body, &full_files);
+            let text_apart = crate::chat::text_goes_apart(&final_body, &full_files);
             if send_err.is_none() {
                 for (idx, (file, caption)) in full_files.iter().zip(&captions).enumerate() {
                     match std::fs::read(&file.path) {
@@ -552,14 +532,33 @@ impl Cordn {
                             } else {
                                 None
                             };
+                            let carries_text = idx == 0 && !text_apart;
+                            let mut sent_caption = Caption {
+                                text: caption.clone(),
+                                ..Caption::default()
+                            };
+                            let named = caption_emoji(
+                                &rt,
+                                caption,
+                                &inline_shortcodes,
+                                &known_sources,
+                                &known_emoji_urls,
+                                &mut emoji_files,
+                            )
+                            .await;
+                            sent_caption.emoji = named.0;
+                            sent_caption.tags = named.1;
+                            if carries_text {
+                                sent_caption.tags.extend(inline_tags.drain(..));
+                            }
                             if let Err(err) = rt
-                                .send_media(
+                                .send_media_captioned(
                                     &gid,
                                     &filename,
                                     mime,
                                     &bytes,
-                                    caption,
                                     dim.as_deref(),
+                                    sent_caption,
                                     rto,
                                 )
                                 .await
@@ -588,10 +587,35 @@ impl Cordn {
                 }
             }
 
-            // 4. Send text envelope if no full-size attachment carried it (or if extra emoji tags exist).
-            if send_err.is_none()
-                && crate::chat::text_goes_apart(&final_body, &full_files, text_apart)
-                && let Err(err) = rt
+            // 3. The text as a message of its own, when no file carried it:
+            // there are none, or the first has a caption of its own.
+            if send_err.is_none() && text_apart {
+                let (emoji, mut tags) = caption_emoji(
+                    &rt,
+                    &final_body,
+                    &inline_shortcodes,
+                    &known_sources,
+                    &known_emoji_urls,
+                    &mut emoji_files,
+                )
+                .await;
+                for file in emoji {
+                    if let Ok(tag) = rt
+                        .prepare_emoji_media_tag(
+                            &gid,
+                            &file.shortcode,
+                            &file.filename,
+                            &file.mime,
+                            &file.bytes,
+                        )
+                        .await
+                    {
+                        tags.push(tag);
+                    }
+                }
+                let mut extra_tags = std::mem::take(&mut inline_tags);
+                extra_tags.append(&mut tags);
+                if let Err(err) = rt
                     .send_text_with_extra_tags(
                         &gid,
                         &final_body,
@@ -599,9 +623,11 @@ impl Cordn {
                         extra_tags,
                     )
                     .await
-            {
-                tracing::warn!(%err, "failed to send Cordn message");
-                send_err = Some("Couldn't send message. Check your connection and retry.".to_string());
+                {
+                    tracing::warn!(%err, "failed to send Cordn message");
+                    send_err =
+                        Some("Couldn't send message. Check your connection and retry.".to_string());
+                }
             }
             let _ = ev.send(Event::SendResult {
                 room,
@@ -1082,4 +1108,72 @@ impl Cordn {
             }
         });
     }
+}
+
+/// The picture of the custom emoji `shortcode` names, from where this
+/// account has it, fetched at most once a send: `fetched` keeps each answer.
+async fn named_emoji_file(
+    rt: &AccountRuntime,
+    shortcode: &str,
+    known_sources: &HashMap<String, ExpressionSource>,
+    known_urls: &HashMap<String, String>,
+    fetched: &mut HashMap<String, Option<(String, Vec<u8>)>>,
+) -> Option<(String, Vec<u8>)> {
+    if let Some(file) = fetched.get(shortcode) {
+        return file.clone();
+    }
+    let source = known_sources.get(shortcode).cloned().or_else(|| {
+        known_urls
+            .get(shortcode)
+            .map(|url| ExpressionSource::Url(url.clone()))
+    });
+    let file = expression_file(rt, shortcode, source.as_ref()).await;
+    fetched.insert(shortcode.to_owned(), file.clone());
+    file
+}
+
+/// The pictures of the custom emoji `text` names, but those in `inline`
+/// (files shrunk inline, already uploaded), and the NIP-30 `emoji` tags of
+/// those with a public address: what a message with this text carries.
+async fn caption_emoji(
+    rt: &AccountRuntime,
+    text: &str,
+    inline: &HashSet<String>,
+    known_sources: &HashMap<String, ExpressionSource>,
+    known_urls: &HashMap<String, String>,
+    fetched: &mut HashMap<String, Option<(String, Vec<u8>)>>,
+) -> (Vec<EmojiFile>, Vec<Vec<String>>) {
+    let mut emoji = Vec::new();
+    let mut tags = Vec::new();
+    let mut named = HashSet::new();
+    for sc in Nip30::extract_shortcodes(text) {
+        if inline.contains(&sc) || !named.insert(sc.clone()) {
+            continue;
+        }
+        if let Some((mime, bytes)) =
+            named_emoji_file(rt, &sc, known_sources, known_urls, fetched).await
+        {
+            emoji.push(EmojiFile {
+                filename: emoji_file_name(&sc, &mime),
+                shortcode: sc.clone(),
+                mime,
+                bytes,
+            });
+        }
+        if let Some(url) = known_urls.get(&sc) {
+            tags.push(Nip30::build_tag(&sc, url));
+        }
+    }
+    (emoji, tags)
+}
+
+/// The name an emoji's sealed picture goes under.
+fn emoji_file_name(shortcode: &str, mime: &str) -> String {
+    let ext = match mime {
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/jpeg" => "jpg",
+        _ => "png",
+    };
+    format!("{shortcode}.{ext}")
 }

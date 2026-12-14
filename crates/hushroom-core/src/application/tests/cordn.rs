@@ -2629,3 +2629,165 @@ fn with_auto_load_off_a_linked_picture_waits_for_its_load_button() {
         "the picture is fetched once its button is pressed",
     );
 }
+
+#[path = "../../../../hushroom-cordn/tests/support/blossom.rs"]
+mod blossom;
+
+/// A reply with custom emoji in its text and two files goes as two
+/// messages, as cordn.net sends it: the first file carries the text, its
+/// emoji and the reply, the second its own caption and that caption's
+/// emoji, each emoji sealed on the message that names it.
+#[test]
+fn a_draft_with_custom_emoji_and_two_files_goes_as_two_messages() {
+    use hushroom_cordn::codec::imeta::{EmojiMedia, Imeta};
+    use hushroom_cordn::codec::nip30::BuiltInPack;
+
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let relay = Arc::new(InMemoryRelay::new());
+    let server = runtime.block_on(async { FakeCordnServer::start(relay.clone()) });
+    let blossom_url = runtime.block_on(blossom::start());
+    let coord_pk = server.keys.public_key_hex().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let (mut alice, backend, mut events) = start_with_app(
+        runtime.clone(),
+        dir.path(),
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Alice".into(),
+        }),
+        relay.clone(),
+    );
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::SaveRelaySettings {
+            discovery_relays: Vec::new(),
+            search_relays: Vec::new(),
+            blossom_servers: vec![blossom_url.clone()],
+        }),
+    );
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::AddCoordinator {
+            pubkey: coord_pk.clone(),
+            label: "Fake Coordinator".into(),
+            relays: vec!["wss://relay.local".into()],
+            is_default: true,
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| a.state.cordn.as_ref().is_some_and(|s| s.coordinators.len() == 1),
+        "the coordinator is added",
+    );
+    dispatch_to_backend(
+        &mut alice,
+        &backend,
+        Action::Cordn(CordnCommand::CreateGroup {
+            name: "Photos".into(),
+            description: String::new(),
+            coordinator: Some(coord_pk.clone()),
+            voice: false,
+            icon: None,
+            picture: None,
+            members: Vec::new(),
+            admins: Vec::new(),
+        }),
+    );
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| a.state.rooms.iter().any(|r| r.name == "Photos"),
+        "the group is created",
+    );
+    let room = alice
+        .state
+        .rooms
+        .iter()
+        .find(|r| r.name == "Photos")
+        .unwrap()
+        .id
+        .clone();
+    dispatch_to_backend(&mut alice, &backend, Action::SelectRoom(room.clone()));
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| a.state.room_ready && a.state.selected.as_deref() == Some(&room),
+        "the group is open",
+    );
+
+    alice.dispatch(Action::SetDraft("first".into()));
+    dispatch_to_backend(&mut alice, &backend, Action::Send);
+    let first = |a: &Application| {
+        a.state
+            .messages
+            .iter()
+            .find(|m| m.body == "first" && m.delivery == chat::Delivery::Sent)
+            .map(|m| m.item.clone())
+    };
+    pump_until(&mut alice, &backend, &mut events, |a| first(a).is_some(), "the first message is sent");
+    let first = first(&alice).unwrap();
+
+    let (one, two) = (BuiltInPack::NAMES[0], BuiltInPack::NAMES[1]);
+    let files = tempfile::tempdir().unwrap();
+    let png = |name: &str| {
+        let path = files.path().join(name);
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 30, 30, 255]))
+            .save(&path)
+            .unwrap();
+        path
+    };
+    let (a, b) = (png("a.png"), png("b.png"));
+    let text = format!("hi :{one}:");
+    let caption = format!("second :{two}:");
+    alice.dispatch(Action::Reply(first.clone()));
+    alice.dispatch(Action::SetDraft(text.clone()));
+    alice.dispatch(Action::Stage(vec![a, b]));
+    alice.dispatch(Action::SetStagedCaption(1, caption.clone()));
+    dispatch_to_backend(&mut alice, &backend, Action::Send);
+
+    let with_files = |a: &Application| -> Vec<ChatMessage> {
+        a.state
+            .messages
+            .iter()
+            .filter(|m| !m.attachments.is_empty() && m.delivery == chat::Delivery::Sent)
+            .map(|m| (**m).clone())
+            .collect()
+    };
+    pump_until(
+        &mut alice,
+        &backend,
+        &mut events,
+        |a| with_files(a).len() == 2,
+        "both files are sent",
+    );
+    // Nothing else came of the send: the first message and the two files.
+    assert_eq!(alice.state.messages.len(), 3, "no separate text message");
+    let sent = with_files(&alice);
+    assert_eq!(sent[0].body, text);
+    assert_eq!(
+        sent[0].reply.as_ref().and_then(|r| r.item.clone()).as_deref(),
+        Some(first.as_str()),
+        "the reply rides the first file"
+    );
+    assert!(sent[0].inline_emojis.iter().any(|(sc, _)| sc == one));
+    assert_eq!(sent[1].body, caption);
+    assert!(sent[1].reply.is_none());
+    assert!(sent[1].inline_emojis.iter().any(|(sc, _)| sc == two));
+
+    // On the wire, each message has its own file and its own emoji.
+    let gid = cordn_chat::parse_room(&room).unwrap().to_owned();
+    let store = hushroom_cordn::store::CordnStore::open(&cordn_chat::data_dir(dir.path())).unwrap();
+    let stored = store.messages(&gid).unwrap();
+    let tagged = |body: &str| {
+        let m = stored.iter().find(|m| m.content == body).unwrap();
+        assert!(Imeta::find(&m.tags).is_some(), "{body} carries its file");
+        EmojiMedia::find(&m.tags).into_keys().collect::<Vec<_>>()
+    };
+    assert_eq!(tagged(&text), vec![one.to_owned()]);
+    assert_eq!(tagged(&caption), vec![two.to_owned()]);
+}

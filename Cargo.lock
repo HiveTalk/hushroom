@@ -3189,12 +3189,14 @@ name = "hushroom-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "cc",
  "chrono",
  "cxx",
  "directories",
  "futures-util",
  "gif",
+ "hex",
  "hushroom-cordn",
  "iana-time-zone",
  "image",
@@ -3210,6 +3212,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tracing",

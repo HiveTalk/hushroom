@@ -30,6 +30,24 @@ pub enum SaveMediaError {
     Write(std::io::Error),
 }
 
+/// A file's caption: its text, the pictures of the custom emoji it names,
+/// and any other tags its message carries, such as NIP-30 `emoji` tags.
+#[derive(Clone, Debug, Default)]
+pub struct Caption {
+    pub text: String,
+    pub emoji: Vec<EmojiFile>,
+    pub tags: Vec<Vec<String>>,
+}
+
+/// A custom emoji's picture, to be sealed as an `emoji-media` tag.
+#[derive(Clone, Debug)]
+pub struct EmojiFile {
+    pub shortcode: String,
+    pub filename: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
 impl AccountRuntime {
     pub async fn send_text(
         &self,
@@ -71,7 +89,21 @@ impl AccountRuntime {
         let media_key = group
             .exporter_encrypted_media()
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
-        let enc = encrypt_media(&media_key, plaintext, mime, filename)
+        self.seal_emoji(&media_key, shortcode, filename, mime, plaintext)
+            .await
+    }
+
+    /// Seals and uploads a custom emoji's picture under `media_key` and
+    /// returns its `["emoji-media", ...]` tag.
+    async fn seal_emoji(
+        &self,
+        media_key: &[u8],
+        shortcode: &str,
+        filename: &str,
+        mime: &str,
+        plaintext: &[u8],
+    ) -> Result<Vec<String>, RuntimeError> {
+        let enc = encrypt_media(media_key, plaintext, mime, filename)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let servers = {
             let store = self.store.locked();
@@ -281,6 +313,30 @@ impl AccountRuntime {
         dim: Option<&str>,
         reply_to: Option<&MessageTarget>,
     ) -> Result<MessageRecord, RuntimeError> {
+        let caption = Caption {
+            text: caption.to_owned(),
+            ..Caption::default()
+        };
+        self.send_media_captioned(gid, filename, mime, plaintext, dim, caption, reply_to)
+            .await
+    }
+
+    /// Sends a file with a caption that may name custom emoji: each emoji's
+    /// picture is sealed under the same key as the file, in the same hold
+    /// on the group, so whoever can open the file can open them, as
+    /// cordn.net sends a caption's emoji. An emoji that can't be uploaded is
+    /// left out and the file still goes.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_media_captioned(
+        &self,
+        gid: &str,
+        filename: &str,
+        mime: &str,
+        plaintext: &[u8],
+        dim: Option<&str>,
+        caption: Caption,
+        reply_to: Option<&MessageTarget>,
+    ) -> Result<MessageRecord, RuntimeError> {
         let lock = self.group_lock(gid).await;
         let _guard = lock.lock().await;
         let _ = self.catch_up_group_locked(gid).await;
@@ -319,7 +375,24 @@ impl AccountRuntime {
             duration_ms: None,
             waveform: None,
         };
-        let shape = text_outbound(caption, reply_to, vec![Imeta::build(&mref)]);
+        let mut tags = vec![Imeta::build(&mref)];
+        for emoji in &caption.emoji {
+            match self
+                .seal_emoji(
+                    &media_key,
+                    &emoji.shortcode,
+                    &emoji.filename,
+                    &emoji.mime,
+                    &emoji.bytes,
+                )
+                .await
+            {
+                Ok(tag) => tags.push(tag),
+                Err(err) => tracing::warn!(%err, "left a caption's custom emoji out"),
+            }
+        }
+        tags.extend(caption.tags);
+        let shape = text_outbound(&caption.text, reply_to, tags);
         self.send_envelope_locked(gid, shape.kind, &shape.content, shape.tags, None)
             .await
     }

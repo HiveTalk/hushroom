@@ -92,3 +92,7 @@ windows-core = "0.62"
 [dev-dependencies]
 # Animated PNGs to read frame timings from, the version the image crate uses.
 png = "0.18"
+# For the Cordn crate's test Blossom server, which keys blobs by their hash.
+base64 = "0.22"
+hex = "0.4"
+sha2 = "0.10"
