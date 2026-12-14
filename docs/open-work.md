@@ -723,7 +723,7 @@ Staircase app's own source was not read. What is left to see:
   groups in none; a folder's heading is dragged onto another's to reorder them. Folder Rail puts All, DMs, Groups and each folder where
   the coordinators were, beside the chats of the one picked, two lines a
   chat with its newest message (`last_message` on `ChatRoom`, read once a
-  group moves, `cordn_chat/rooms.rs`). The coordinator rail stays the
+  group moves, `cordn_chat/rooms.rs`); collapsing it folds the rail of folders away and keeps the list, as Signal does. The coordinator rail stays the
   default. Left: the web client's own look (filter chips across the top
   of one list) was drawn and set aside; no command switches the layout;
   a group is filed from its menu's Move to Folder or its settings, but direct messages can't be put in a folder, as the web client's can, since

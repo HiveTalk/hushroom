@@ -47,15 +47,19 @@ pub fn render_left_navigation(
     };
 
     // The folder sections have no rail; closed, they fold to a column of
-    // the chats in its place.
+    // the chats in its place. The folder rail's list stays, as Signal's
+    // does, and closing folds the rail of folders away instead.
     let rail_el = match layout {
         SidebarLayout::Coordinators => Some(super::rail::render_rail(store, window, cx)),
-        SidebarLayout::FolderRail => Some(chat_list::render_folder_rail(store, window, cx)),
+        SidebarLayout::FolderRail => {
+            sidebar_open.then(|| chat_list::render_folder_rail(store, window, cx))
+        }
         SidebarLayout::Sections => {
             (!sidebar_open).then(|| chat_list::render_avatar_column(store, window, cx))
         }
     };
     let rail_w = if rail_el.is_some() { 72.0 } else { 0.0 };
+    let sidebar_open = sidebar_open || layout == SidebarLayout::FolderRail;
     let (sidebar_el, bottom_dock_el) = render_sidebar_and_dock(store, sidebar_open, window, cx);
 
     let resize_start = resizing_state.clone();
