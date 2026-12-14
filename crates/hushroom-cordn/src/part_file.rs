@@ -92,15 +92,30 @@ fn create_part(dest: &Path) -> io::Result<(NamedTempFile, Option<Permissions>)> 
 }
 
 fn give_name(part: NamedTempFile, dest: &Path, usual: Option<Permissions>) -> io::Result<()> {
+    #[cfg(unix)]
     if let Some(usual) = usual {
-        let mode = match std::fs::metadata(dest) {
-            Ok(old) if old.is_file() => old.permissions(),
-            _ => usual,
-        };
-        part.as_file().set_permissions(mode)?;
+        // Some network shares refuse a mode. The file is whole and checked
+        // by now, so it is kept, the owner's alone, rather than lost.
+        if let Err(err) = part.as_file().set_permissions(final_mode(dest, usual)) {
+            tracing::warn!(%err, "could not give a saved file its usual mode");
+        }
     }
+    #[cfg(not(unix))]
+    let _ = usual;
     part.persist(dest).map_err(|e| e.error)?;
     Ok(())
+}
+
+/// The older file's permission bits when one is replaced, otherwise those a
+/// new file gets; never setuid, setgid or sticky.
+#[cfg(unix)]
+fn final_mode(dest: &Path, usual: Permissions) -> Permissions {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = match std::fs::metadata(dest) {
+        Ok(old) if old.is_file() => old.permissions().mode(),
+        _ => usual.mode(),
+    };
+    Permissions::from_mode(mode & 0o777)
 }
 
 #[cfg(test)]
@@ -159,5 +174,11 @@ mod tests {
         write_whole(&old, b"newer").unwrap();
         assert_eq!(std::fs::read(&old).unwrap(), b"newer");
         assert_eq!(mode(&old), 0o640, "a replaced file keeps its mode");
+
+        // Only the permission bits are carried over.
+        std::fs::set_permissions(&old, Permissions::from_mode(0o4750)).unwrap();
+        write_whole(&old, b"newest").unwrap();
+        let all = std::fs::metadata(&old).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(all, 0o750, "no setuid, setgid or sticky bit is copied");
     }
 }
