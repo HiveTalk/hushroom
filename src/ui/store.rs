@@ -1020,6 +1020,9 @@ impl HushroomStore {
         // Whether linked Nostr notes are looked up, before the backend
         // builds its first timeline.
         hushroom_core::chat::set_starting_embedded_notes(layout.embedded_notes.unwrap_or(true));
+        hushroom_core::chat::set_starting_last_messages(
+            layout.sidebar_layout == crate::ui::layout_prefs::SidebarLayout::FolderRail,
+        );
         let mut app = Application::default();
         // The saved choice, which the switch in settings shows: on unless
         // turned off. Without this it held only once the switch was turned.
@@ -3569,6 +3572,10 @@ impl HushroomStore {
         cx: &mut Context<Self>,
     ) {
         self.layout.sidebar_layout = layout;
+        // Only the folder rail's list shows each chat's newest message.
+        let wanted = layout == crate::ui::layout_prefs::SidebarLayout::FolderRail;
+        hushroom_core::chat::set_starting_last_messages(wanted);
+        self.dispatch(Action::LastMessages(wanted), cx);
         self.schedule_save_layout(cx);
         cx.notify();
     }

@@ -1303,6 +1303,8 @@ pub(crate) struct Cordn {
     /// When the timed mute ending soonest ends, as a wait for it was last
     /// started; the room list is published again then.
     mute_ends_at: Option<i64>,
+    /// Whether the room list carries each group's newest message.
+    last_messages: bool,
     /// Each group's newest shown message as the chat list reads it, with
     /// the group's last cursor it was read at, so a list published again
     /// reads only the groups that moved.
@@ -1501,6 +1503,7 @@ impl Cordn {
             reminders: reminders::Reminders::default(),
             reminders_soon: false,
             mute_ends_at: None,
+            last_messages: crate::chat::starting_last_messages(),
             last_shown: Default::default(),
         };
 

@@ -115,6 +115,19 @@ fn send_command(effects: Vec<Effect>) -> Command {
 }
 
 #[test]
+fn asking_for_last_messages_tells_the_backend_and_the_preview_asks_nothing() {
+    let mut app = connected();
+    let effects = app.dispatch(Action::LastMessages(true));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::LastMessages(true))]
+    ));
+    let mut preview = connected();
+    preview.state.preview = true;
+    assert!(preview.dispatch(Action::LastMessages(true)).is_empty());
+}
+
+#[test]
 fn turning_embedded_notes_off_tells_the_backend_and_the_preview_asks_nothing() {
     let mut app = connected();
     let effects = app.dispatch(Action::EmbeddedNotes(false));

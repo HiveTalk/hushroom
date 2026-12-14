@@ -1366,6 +1366,9 @@ pub enum Action {
     /// Whether the Nostr notes messages link to show as cards, looked up
     /// on relays: [`Command::EmbeddedNotes`].
     EmbeddedNotes(bool),
+    /// Whether the room list carries each chat's newest message:
+    /// [`Command::LastMessages`].
+    LastMessages(bool),
     /// Show the profile of a member of the selected room, as a card beside
     /// the member list or large.
     ShowProfile {
@@ -2097,6 +2100,13 @@ impl Application {
                     vec![]
                 } else {
                     vec![Effect::Backend(Command::EmbeddedNotes(shown))]
+                }
+            }
+            Action::LastMessages(wanted) => {
+                if self.state.preview {
+                    vec![]
+                } else {
+                    vec![Effect::Backend(Command::LastMessages(wanted))]
                 }
             }
             Action::ShowProfile { user, large } => self.show_profile(user, large),

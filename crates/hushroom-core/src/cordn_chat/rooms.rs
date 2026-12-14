@@ -26,22 +26,45 @@ pub(crate) struct LastShown {
 /// How long the line under a chat's name may be; the row cuts it shorter.
 const LINE_CHARS: usize = 120;
 
-/// One line saying what `m` is, for under its group's name.
-fn shown_line(m: &MessageRecord, profiles: &HashMap<String, ProfileRecord>) -> Option<Arc<str>> {
+/// How many of a group's newest messages are read for its newest shown one:
+/// deletions and edits of it come after it, so are among them.
+const LAST_WINDOW: usize = 64;
+
+/// The newest of `recent` a list of chats shows that nobody deleted, with
+/// its text as its last edit has it.
+fn newest_shown(recent: &[MessageRecord]) -> Option<(&MessageRecord, String)> {
+    let annotations = hushroom_cordn::chat::AnnotationIndex::build(recent);
+    recent
+        .iter()
+        .rev()
+        .find(|m| SHOWN_KINDS.contains(&m.kind) && !annotations.is_deleted(&m.event_id))
+        .map(|m| {
+            let content = annotations.effective_content(&m.event_id, &m.content);
+            (m, content.to_owned())
+        })
+}
+
+/// One line saying what `m` is, its text being `content` (its last edit's),
+/// for under its group's name.
+fn shown_line(
+    m: &MessageRecord,
+    content: &str,
+    profiles: &HashMap<String, ProfileRecord>,
+) -> Option<Arc<str>> {
     let text = match m.kind {
-        KIND_CHESS => parse_chess_nip64(&m.content, &m.tags)
+        KIND_CHESS => parse_chess_nip64(content, &m.tags)
             .alt
             .unwrap_or_else(|| "Chess".to_owned()),
         KIND_CALL => "Call".to_owned(),
         KIND_POLL => format!(
             "Poll: {}",
-            notification_text(&snippets::readable(&m.content, profiles))
+            notification_text(&snippets::readable(content, profiles))
         ),
         kind if hushroom_cordn::chat::calendar::is_event_kind(kind) => {
-            hushroom_cordn::chat::calendar::parse_event(kind, &m.content, &m.tags)
+            hushroom_cordn::chat::calendar::parse_event(kind, content, &m.tags)
                 .map_or_else(|| "Calendar event".to_owned(), |event| event.title)
         }
-        _ => notification_text(&snippets::readable(&m.content, profiles)),
+        _ => notification_text(&snippets::readable(content, profiles)),
     };
     let line = text.lines().map(str::trim).find(|l| !l.is_empty());
     let line = match line {
@@ -73,17 +96,42 @@ impl Cordn {
         {
             return shown.clone();
         }
-        let shown = self
-            .runtime
-            .store_latest_of_kinds(&g.gid, &SHOWN_KINDS)
-            .ok()
-            .flatten()
-            .map(|m| LastShown {
-                at: u64::try_from(m.created_at).unwrap_or(0),
-                text: shown_line(&m, profiles),
-            });
+        let shown = self.read_last_shown(&g.gid, profiles);
         cache.insert(g.gid.clone(), (g.last_cursor, shown.clone()));
         shown
+    }
+
+    /// Reads `gid`'s newest shown message that nobody deleted, as its last
+    /// edit has it.
+    fn read_last_shown(
+        &self,
+        gid: &str,
+        profiles: &HashMap<String, ProfileRecord>,
+    ) -> Option<LastShown> {
+        let recent = self
+            .runtime
+            .store_latest_messages(gid, LAST_WINDOW)
+            .unwrap_or_default();
+        let shown = |m: &MessageRecord, content: &str| LastShown {
+            at: u64::try_from(m.created_at).unwrap_or(0),
+            text: shown_line(m, content, profiles),
+        };
+        if let Some((m, content)) = newest_shown(&recent) {
+            return Some(shown(m, &content));
+        }
+        // Nothing shown among the newest: the newest before them, unless
+        // one of them deleted it.
+        let m = self
+            .runtime
+            .store_latest_of_kinds(gid, &SHOWN_KINDS)
+            .ok()
+            .flatten()?;
+        let deleted = recent.iter().any(|d| {
+            d.sender.eq_ignore_ascii_case(&m.sender)
+                && hushroom_cordn::chat::references::parse_delete(d.kind, &d.tags)
+                    .is_some_and(|del| del.target_id == m.event_id)
+        });
+        (!deleted).then(|| shown(&m, &m.content))
     }
 
     pub(super) fn room_index(&self) -> RoomIndex {
@@ -178,7 +226,11 @@ impl Cordn {
                 }
             }
 
-            let shown = self.last_shown(&g, &profiles);
+            let shown = if self.last_messages {
+                self.last_shown(&g, &profiles)
+            } else {
+                None
+            };
             // A group's own time is in seconds, or milliseconds as some
             // clients wrote it.
             let made = u64::try_from(if g.created_at > 100_000_000_000 {
@@ -408,5 +460,58 @@ impl Cordn {
             room: room.to_owned(),
             members: Ok(members),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALICE: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+
+    fn message(id: &str, kind: i32, content: &str, tags: Vec<Vec<String>>) -> MessageRecord {
+        MessageRecord {
+            gid: "g".into(),
+            cursor: 0,
+            event_id: id.into(),
+            sender: ALICE.into(),
+            kind,
+            created_at: 1,
+            at_ms: 1000,
+            direction: "in".into(),
+            content: content.into(),
+            tags,
+            media_key: None,
+        }
+    }
+
+    fn about(id: &str, kind: i32) -> Vec<Vec<String>> {
+        vec![
+            vec!["e".into(), id.into()],
+            vec!["k".into(), kind.to_string()],
+        ]
+    }
+
+    #[test]
+    fn a_deleted_message_is_not_the_newest_shown() {
+        let text = hushroom_cordn::chat::kinds::KIND_TEXT;
+        let recent = [
+            message("a", text, "kept", vec![]),
+            message("b", text, "taken back", vec![]),
+            message("d", hushroom_cordn::chat::kinds::KIND_DELETION, "", about("b", text)),
+        ];
+        let (m, content) = newest_shown(&recent).unwrap();
+        assert_eq!((m.event_id.as_str(), content.as_str()), ("a", "kept"));
+    }
+
+    #[test]
+    fn an_edited_message_shows_as_edited() {
+        let text = hushroom_cordn::chat::kinds::KIND_TEXT;
+        let recent = [
+            message("a", text, "frist", vec![]),
+            message("e", hushroom_cordn::chat::kinds::KIND_EDIT, "first", about("a", text)),
+        ];
+        let (m, content) = newest_shown(&recent).unwrap();
+        assert_eq!((m.event_id.as_str(), content.as_str()), ("a", "first"));
     }
 }
