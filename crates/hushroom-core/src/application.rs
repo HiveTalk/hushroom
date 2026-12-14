@@ -184,6 +184,21 @@ pub struct Viewer {
     /// Images at viewing size by attachment: `None` while one downloads,
     /// else the image or why it can't show.
     pub pictures: HashMap<usize, Option<Result<Arc<Picture>, &'static str>>>,
+    /// The picture in front decoded again larger, for a zoom past its
+    /// viewing size. Only one is held, and it goes when another picture
+    /// comes to the front or the viewer closes.
+    pub sharp: Option<Sharp>,
+}
+
+/// A larger decode of the viewer's picture in front: see [`Viewer::sharp`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sharp {
+    /// The attachment, by its place in the message.
+    pub index: usize,
+    /// The long side asked for, in pixels.
+    pub side: u32,
+    /// `None` while it is decoded.
+    pub picture: Option<Arc<Picture>>,
 }
 
 /// A person's profile card: beside the member list, or large over the window.
@@ -1214,6 +1229,13 @@ pub enum Action {
         item: String,
         index: usize,
     },
+    /// The viewer's picture in front is zoomed past its viewing size: decode
+    /// it again with its long side at most `side` pixels.
+    SharpenImage {
+        item: String,
+        index: usize,
+        side: u32,
+    },
     /// Play an item's video attachment where it shows, at most `width` by
     /// `height` pixels.
     PlayVideo {
@@ -1964,6 +1986,7 @@ impl Application {
             Action::SetStagedCaption(index, caption) => self.set_staged_caption(index, caption),
             Action::SaveAttachment { item, index, path } => self.save_attachment(item, index, path),
             Action::ViewImage { item, index } => self.view_image(item, index),
+            Action::SharpenImage { item, index, side } => self.sharpen_image(item, index, side),
             Action::PlayVideo {
                 item,
                 index,
@@ -2227,6 +2250,24 @@ impl Application {
                     && viewer.item == item
                 {
                     viewer.pictures.insert(index, Some(picture));
+                }
+            }
+            Event::SharpImage {
+                room,
+                item,
+                index,
+                side,
+                picture,
+            } => {
+                if self.state.selected.as_ref() == Some(&room)
+                    && let Some(viewer) = &mut self.state.viewer
+                    && viewer.item == item
+                    && let Some(sharp) = &mut viewer.sharp
+                    && sharp.index == index
+                    && sharp.side == side
+                    && picture.is_some()
+                {
+                    sharp.picture = picture;
                 }
             }
             // One asked for before avatars were turned off doesn't show.

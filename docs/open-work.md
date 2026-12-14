@@ -235,6 +235,19 @@ How references and their media are fetched is in
   before, one taller than wide was cut off top and bottom. The cause was
   read from GPUI's code and what is tested is where a picture is put inside
   a box. To check: enlarge a phone's video and open a phone's photo.
+- **A photo zoomed past its viewing size is decoded again larger
+  (2026-12-13), not seen on screen.** The viewer holds a picture at
+  1920 by 1200 at most (`VIEW_WIDTH`, `VIEW_HEIGHT`). Zoomed past 100% so
+  far that this copy would be stretched on the screen's pixels, the picture
+  in front is decoded again, off the window's thread, with its long side
+  as many pixels as it is drawn across, in steps of 512, at most as large
+  as sent and 4096 (`sharper_side` in `src/ui/image_view.rs`,
+  `Viewer::sharp`). Only that copy is held, about 45 MiB at the most, and
+  it goes with its converted image when another picture comes to the
+  front or the viewer closes. At 100% on a Retina screen a large photo is
+  still drawn from the smaller copy, a little soft; decoding it larger
+  there too would cost that memory for every photo opened. To check: zoom
+  a phone's photo to 300% and see it sharpen a moment after.
 - **A linked video is held whole in memory before it plays,** as a sealed
   one is, and fetched again each time it is played. Past 100 MB it is
   refused and the card's link is the way to it. Playing while it downloads

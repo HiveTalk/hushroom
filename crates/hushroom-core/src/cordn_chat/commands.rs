@@ -102,6 +102,12 @@ impl Cordn {
             } => self.on_save_attachment(room, item, index, path, events).await,
             Command::CopyAttachment { room, item, index } => self.on_copy_attachment(room, item, index, events).await,
             Command::ViewImage { room, item, index } => self.on_view_image(room, item, index, events).await,
+            Command::SharpImage {
+                room,
+                item,
+                index,
+                side,
+            } => self.on_sharp_image(room, item, index, side),
             Command::PlayVideo {
                 room,
                 item,
@@ -1070,6 +1076,37 @@ impl Cordn {
                 room,
                 item,
                 index,
+                picture,
+            });
+        });
+    }
+
+    /// The picture decoded again larger, off this task: a sealed one comes
+    /// from the media cache when this device keeps it, as it does once the
+    /// viewer has shown it.
+    fn on_sharp_image(&mut self, room: String, item: String, index: usize, side: u32) {
+        let Some((_, mref, Some(media_key))) = self.attachment_ref(&room, &item, index) else {
+            return;
+        };
+        let side = side.min(crate::chat::SHARP_VIEW_MOST);
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            let picture = match media_key.fetch(&rt, &mref).await {
+                Ok(bytes) => tokio::task::spawn_blocking(move || {
+                    crate::chat::decode_picture(&bytes, side, side)
+                })
+                .await
+                .ok()
+                .flatten()
+                .map(Arc::new),
+                Err(_) => None,
+            };
+            let _ = done_tx.send(Done::SharpLoaded {
+                room,
+                item,
+                index,
+                side,
                 picture,
             });
         });

@@ -25,6 +25,10 @@ pub const FOUND_PICTURES: usize = 4;
 /// costs at most about 9 MiB while it's open.
 pub const VIEW_WIDTH: u32 = 1920;
 pub const VIEW_HEIGHT: u32 = 1200;
+/// The longest side the viewer decodes a picture again at when it is zoomed
+/// past its viewing size: about 45 MiB for one such copy, held only while
+/// that picture is in front.
+pub const SHARP_VIEW_MOST: u32 = 4096;
 
 /// Only Discord says what people are doing.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -2058,6 +2062,15 @@ pub enum Command {
         item: String,
         index: usize,
     },
+    /// Decode an image attachment again with its long side at most `side`
+    /// pixels, for the viewer zoomed past its viewing size; it arrives as
+    /// [`Event::SharpImage`].
+    SharpImage {
+        room: String,
+        item: String,
+        index: usize,
+        side: u32,
+    },
     /// Play an attachment's video where its poster shows, at most `width`
     /// by `height` pixels, on `speakers`, stopping any other; it goes as
     /// [`Event::Video`].
@@ -2377,6 +2390,15 @@ pub enum Event {
         item: String,
         index: usize,
         picture: Result<Arc<Picture>, &'static str>,
+    },
+    /// An image [`Command::SharpImage`] asked for; none when it couldn't be
+    /// had, and the viewer keeps the one it shows.
+    SharpImage {
+        room: String,
+        item: String,
+        index: usize,
+        side: u32,
+        picture: Option<Arc<Picture>>,
     },
     /// A new message to notify the person of.
     Notify(Notification),

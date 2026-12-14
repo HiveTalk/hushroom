@@ -221,6 +221,34 @@ pub fn fitted(picture: Size<u32>, area: Size<Pixels>) -> Size<f32> {
     size(width * scale, height * scale)
 }
 
+/// The long side, in pixels, to decode the picture of `picture` pixels at
+/// viewing size again at, when drawn at `zoom` percent in `area` on a screen
+/// of `scale` pixels to a point it would be stretched: past 100% only, in
+/// steps of 512, and no larger than the picture as sent or
+/// [`hushroom_core::chat::SHARP_VIEW_MOST`]. `None` when the copy held or
+/// asked for is near enough.
+pub fn sharper_side(
+    picture: Size<u32>,
+    sharpen: Sharpen,
+    area: Size<Pixels>,
+    zoom: f32,
+    scale: f32,
+) -> Option<u32> {
+    if !zoom.is_finite() || zoom <= 100.0 {
+        return None;
+    }
+    let fit = fitted(picture, area);
+    let drawn = fit.width.max(fit.height) * zoom / 100.0 * scale.max(1.0);
+    let most = sharpen
+        .original
+        .unwrap_or(hushroom_core::chat::SHARP_VIEW_MOST)
+        .min(hushroom_core::chat::SHARP_VIEW_MOST);
+    let want = (((drawn / 512.0).ceil() as u32).saturating_mul(512)).min(most);
+    let have = picture.width.max(picture.height).max(sharpen.asked);
+    // A little short is not soft enough to see, and not worth a decode.
+    (want as f32 > have as f32 * 1.1).then_some(want)
+}
+
 /// Where `picture` is drawn in `area` at `zoom` percent, moved `pan` from
 /// the middle.
 pub fn placed(
@@ -274,14 +302,29 @@ pub fn contained(image: Arc<RenderImage>) -> impl IntoElement {
     .size_full()
 }
 
+/// What the picture in front could be decoded again at, for a zoom past its
+/// viewing size: see [`sharper_side`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sharpen {
+    /// The long side of the picture as it was sent, when that is larger
+    /// than its viewing size; `None` when it isn't known.
+    pub original: Option<u32>,
+    /// The long side of the larger copy held or asked for, if any.
+    pub asked: u32,
+}
+
 /// One picture in the viewer: what [`stage`] needs to draw it.
 #[derive(Clone)]
 pub struct Staged {
     pub item: String,
     pub index: usize,
+    /// What is drawn: the picture at viewing size, or a larger copy of it.
     pub image: Arc<RenderImage>,
-    /// The picture's own size, in its pixels.
+    /// The picture's size at viewing size, in its pixels, which places it
+    /// whichever copy is drawn.
     pub picture: Size<u32>,
+    /// Set for a still picture in front that can be decoded again larger.
+    pub sharpen: Option<Sharpen>,
     pub zoom: f32,
     pub pan: Point<Pixels>,
     /// Where the viewer's area is kept once it has been drawn.
@@ -298,11 +341,14 @@ pub fn stage(store: &Entity<HushroomStore>, staged: Staged) -> AnyElement {
         index,
         image,
         picture,
+        sharpen,
         zoom,
         pan,
         area,
     } = staged;
     let (across, down) = reach(zoom, picture, area.get());
+    let st_sharpen = store.clone();
+    let item_sharpen = item.clone();
     let movable = across > 0.0 || down > 0.0;
 
     // Each handler changes this picture's view in the store and redraws.
@@ -343,9 +389,22 @@ pub fn stage(store: &Entity<HushroomStore>, staged: Staged) -> AnyElement {
             // now; the image cache swaps an animation's frames in.
             canvas(
                 move |bounds, _, _| area.set(Some(bounds)),
-                move |bounds, _, window, _| {
+                move |bounds, _, window, cx| {
                     if image.frame_count() == 0 {
                         return;
+                    }
+                    // Zoomed past what its copy holds for this screen: it
+                    // is decoded again larger, off the window's thread.
+                    if let Some(sharpen) = sharpen
+                        && let Some(side) =
+                            sharper_side(picture, sharpen, bounds.size, zoom, window.scale_factor())
+                    {
+                        let (store, item) = (st_sharpen.clone(), item_sharpen.clone());
+                        cx.defer(move |cx| {
+                            store.update(cx, |s, cx| {
+                                s.dispatch(Action::SharpenImage { item, index, side }, cx)
+                            });
+                        });
                     }
                     let place = placed(bounds, picture, zoom, pan);
                     let _ = window.paint_image(
@@ -730,6 +789,47 @@ mod tests {
 
     /// Twice as wide as tall, as the area is, so at 100% it fills it.
     const PICTURE: Size<u32> = size(1200, 600);
+
+    /// A 1920 by 1200 copy of a larger photo, in a viewer of 1400 by 875
+    /// points: zoomed in on a Retina screen it is decoded again larger,
+    /// within what was sent and the cap; at 100%, or with a large enough
+    /// copy held or asked for, it is not.
+    #[test]
+    fn a_picture_zoomed_past_its_copy_is_decoded_again_larger() {
+        let picture = size(1920, 1200);
+        let area = size(px(1400.0), px(875.0));
+        let unknown = Sharpen {
+            original: None,
+            asked: 0,
+        };
+        let side = |sharpen, zoom, scale| sharper_side(picture, sharpen, area, zoom, scale);
+
+        assert_eq!(side(unknown, 100.0, 2.0), None, "only when zoomed");
+        // 1400 points at 150% on two pixels to a point: 4200 pixels, capped.
+        assert_eq!(side(unknown, 150.0, 2.0), Some(4096));
+        // On a screen of one pixel to a point: 2100, in a step of 512.
+        assert_eq!(side(unknown, 150.0, 1.0), Some(2560));
+        assert_eq!(side(unknown, 110.0, 1.0), None, "1540 is near enough");
+        let sent = Sharpen {
+            original: Some(3000),
+            asked: 0,
+        };
+        assert_eq!(side(sent, 300.0, 2.0), Some(3000), "no larger than sent");
+        let asked = Sharpen {
+            original: None,
+            asked: 4096,
+        };
+        assert_eq!(side(asked, 600.0, 2.0), None, "held or on its way");
+        let whole = Sharpen {
+            original: Some(1920),
+            asked: 0,
+        };
+        assert_eq!(
+            side(whole, 300.0, 2.0),
+            None,
+            "the copy is the whole picture"
+        );
+    }
 
     #[test]
     fn a_tall_picture_is_whole_inside_a_wide_area() {

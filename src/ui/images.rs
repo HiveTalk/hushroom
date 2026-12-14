@@ -420,6 +420,17 @@ impl ImageCache {
         None
     }
 
+    /// Lets go of the converted copy of the picture at `ptr`, so a large one
+    /// leaves memory with its owner and not when the cache next fills.
+    pub fn forget_picture(&self, ptr: usize) {
+        let mut guard = self.inner.borrow_mut();
+        let inner = &mut *guard;
+        if let Some(entry) = inner.by_ptr.remove(&ptr) {
+            inner.ptr_bytes = inner.ptr_bytes.saturating_sub(entry.shown.bytes);
+            inner.stale_images.push(entry.shown.image);
+        }
+    }
+
     /// Converts and caches an inline `Arc<Picture>` (such as a decoded attachment preview).
     pub fn get_picture(&self, pic: &Arc<Picture>) -> Option<Arc<RenderImage>> {
         let ptr = Arc::as_ptr(pic) as usize;

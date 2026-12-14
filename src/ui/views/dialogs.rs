@@ -1608,6 +1608,18 @@ pub fn render_dialogs(
         .map(|v| s.image_view.shown(&v.item, v.index))
         .unwrap_or((100.0, gpui::Point::default()));
     let image_area = s.image_area.clone();
+    // The larger copy the viewer held goes from the image cache with it.
+    let sharp_now = s
+        .app
+        .state
+        .viewer
+        .as_ref()
+        .and_then(|v| v.sharp.as_ref()?.picture.as_ref())
+        .map_or(0, |pic| std::sync::Arc::as_ptr(pic) as usize);
+    let sharp_was = s.image_sharp.replace(sharp_now);
+    if sharp_was != 0 && sharp_was != sharp_now {
+        s.images.forget_picture(sharp_was);
+    }
     let confirm_delete_open = s.app.state.confirm_delete.is_some();
     let confirm_end_poll_open = s.app.state.confirm_end_poll.is_some();
     let leave_snap = s.app.state.leave.clone();
@@ -2080,12 +2092,22 @@ pub fn render_dialogs(
             // Fetched each time it is drawn: the image cache swaps an
             // animation's frames in.
             let staged = loaded.and_then(|res| res.as_ref().ok()).and_then(|pic| {
-                let image = store.clone().update(cx, |st, _| st.images.get_picture(pic))?;
+                // In front, a still picture can be decoded again larger; the
+                // larger copy, once here, is drawn in its place.
+                let front = ix == viewer.index && pic.animation.is_none();
+                let sharp = viewer.sharp.as_ref().filter(|sharp| front && sharp.index == ix);
+                let shown = sharp.and_then(|sharp| sharp.picture.as_ref()).unwrap_or(pic);
+                let image = store.clone().update(cx, |st, _| st.images.get_picture(shown))?;
+                let sharpen = front.then(|| image_view::Sharpen {
+                    original: sent_long_side(att.dimensions, pic),
+                    asked: sharp.map_or(0, |sharp| sharp.side),
+                });
                 Some(image_view::Staged {
                     item: viewer.item.clone(),
                     index: ix,
                     image,
                     picture: gpui::size(pic.width, pic.height),
+                    sharpen,
                     zoom: image_zoom,
                     pan: image_pan,
                     area: image_area.clone(),
@@ -3336,4 +3358,22 @@ pub fn render_video_popout(
                 )),
         )
         .into_any_element()
+}
+
+/// The long side of a picture as it was sent, for the viewer to decode it
+/// again no larger: what its message says, when that is more than its copy
+/// at viewing size has; `None` when its copy was made smaller and the
+/// message doesn't say; its copy's own when that is the picture whole.
+fn sent_long_side(
+    dimensions: Option<(u32, u32)>,
+    pic: &hushroom_core::chat::Picture,
+) -> Option<u32> {
+    use hushroom_core::chat::{VIEW_HEIGHT, VIEW_WIDTH};
+    let held = pic.width.max(pic.height);
+    match dimensions.map(|(w, h)| w.max(h)) {
+        Some(sent) if sent > held => Some(sent),
+        // Fitted to the viewing size, so it was larger.
+        _ if pic.width + 1 >= VIEW_WIDTH || pic.height + 1 >= VIEW_HEIGHT => None,
+        _ => Some(held),
+    }
 }

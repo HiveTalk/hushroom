@@ -982,6 +982,13 @@ pub(crate) enum Done {
         index: usize,
         picture: Result<Arc<Picture>, &'static str>,
     },
+    SharpLoaded {
+        room: String,
+        item: String,
+        index: usize,
+        side: u32,
+        picture: Option<Arc<Picture>>,
+    },
     Saved {
         room: String,
         name: String,
@@ -1853,6 +1860,21 @@ impl Cordn {
                 }
                 Done::PollPosted { room, result } => {
                     let _ = events.send(Event::PollPosted { room, result });
+                }
+                Done::SharpLoaded {
+                    room,
+                    item,
+                    index,
+                    side,
+                    picture,
+                } => {
+                    let _ = events.send(Event::SharpImage {
+                        room,
+                        item,
+                        index,
+                        side,
+                        picture,
+                    });
                 }
                 Done::ImageLoaded {
                     room,
