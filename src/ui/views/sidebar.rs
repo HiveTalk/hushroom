@@ -21,10 +21,11 @@ use hushroom_core::{
 };
 
 use crate::ui::{
+    layout_prefs::SidebarLayout,
     store::{CallPopoverAnchor, JoinTab, SettingsSection, HushroomStore, device_rows},
     theme::HushroomPalette,
     views::{
-        call_stage,
+        call_stage, chat_list,
         common::{
             invite_copy_label,
             attach_tooltip, copy_with_toast, icon_btn, render_avatar, short_id, unread_pill,
@@ -40,12 +41,21 @@ pub fn render_left_navigation(
     let p = cx.global::<HushroomPalette>().clone();
     let resizing_state = window.use_keyed_state("sidebar-resizing", cx, |_, _| false);
     let is_resizing = *resizing_state.read(cx);
-    let (width_px, sidebar_open) = {
+    let (width_px, sidebar_open, layout) = {
         let s = store.read(cx);
-        (s.layout.sidebar_px(), s.sidebar_open)
+        (s.layout.sidebar_px(), s.sidebar_open, s.layout.sidebar_layout)
     };
 
-    let rail_el = super::rail::render_rail(store, window, cx);
+    // The folder sections have no rail; closed, they fold to a column of
+    // the chats in its place.
+    let rail_el = match layout {
+        SidebarLayout::Coordinators => Some(super::rail::render_rail(store, window, cx)),
+        SidebarLayout::FolderRail => Some(chat_list::render_folder_rail(store, window, cx)),
+        SidebarLayout::Sections => {
+            (!sidebar_open).then(|| chat_list::render_avatar_column(store, window, cx))
+        }
+    };
+    let rail_w = if rail_el.is_some() { 72.0 } else { 0.0 };
     let (sidebar_el, bottom_dock_el) = render_sidebar_and_dock(store, sidebar_open, window, cx);
 
     let resize_start = resizing_state.clone();
@@ -77,7 +87,7 @@ pub fn render_left_navigation(
             resize_start.update(cx, |r, _| *r = true);
         })
         .on_drag_move(move |frame, _, cx| {
-            let next_w = (f32::from(frame.position.x) - 72.0).clamp(220.0, 420.0);
+            let next_w = (f32::from(frame.position.x) - rail_w).clamp(220.0, 420.0);
             store_resize.update(cx, |st, cx| {
                 st.layout.sidebar_width = Some(next_w);
                 cx.notify();
@@ -91,7 +101,7 @@ pub fn render_left_navigation(
             });
         });
 
-    let total_w = if sidebar_open { 72.0 + width_px } else { 72.0 };
+    let total_w = if sidebar_open { rail_w + width_px } else { 72.0 };
 
     div()
         .id("left-nav-column")
@@ -110,7 +120,7 @@ pub fn render_left_navigation(
                 .w_full()
                 .min_h_0()
                 .flex()
-                .child(rail_el)
+                .children(rail_el)
                 .when(sidebar_open, |d| d.child(sidebar_el)),
         )
         .child(bottom_dock_el)
@@ -135,7 +145,11 @@ pub fn render_compact_navigation_drawer(
 ) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
     let drawer_w = 316.0f32.min((f32::from(window.viewport_size().width) - 36.0).max(240.0));
-    let rail_el = super::rail::render_rail(store, window, cx);
+    let rail_el = match store.read(cx).layout.sidebar_layout {
+        SidebarLayout::Coordinators => Some(super::rail::render_rail(store, window, cx)),
+        SidebarLayout::FolderRail => Some(chat_list::render_folder_rail(store, window, cx)),
+        SidebarLayout::Sections => None,
+    };
     let (sidebar_el, bottom_dock_el) = render_sidebar_and_dock(store, true, window, cx);
 
     div()
@@ -154,7 +168,7 @@ pub fn render_compact_navigation_drawer(
                 .w_full()
                 .min_h_0()
                 .flex()
-                .child(rail_el)
+                .children(rail_el)
                 .child(sidebar_el),
         )
         .child(bottom_dock_el)
@@ -212,21 +226,29 @@ fn render_sidebar_and_dock(
             .content
             .trim()
             .to_ascii_lowercase();
-        let scoped: Vec<ChatRoom> = s
-            .app
-            .state
-            .scoped_rooms()
-            .filter(|r| filter_q.is_empty() || r.name.to_ascii_lowercase().contains(&filter_q))
-            .cloned()
-            .collect();
+        let scoped: Vec<ChatRoom> = match s.layout.sidebar_layout {
+            SidebarLayout::Coordinators => s
+                .app
+                .state
+                .scoped_rooms()
+                .filter(|r| filter_q.is_empty() || r.name.to_ascii_lowercase().contains(&filter_q))
+                .cloned()
+                .collect(),
+            SidebarLayout::Sections => chat_list::listed_rooms(&s.app.state, &filter_q),
+            SidebarLayout::FolderRail => {
+                chat_list::rail_rooms(&s.app.state, &s.chat_filter, &filter_q)
+            }
+        };
         let pinned = s.app.state.pinned.clone();
         let server_info = match &nav {
             Navigation::Server(id) => s.app.state.servers.iter().find(|srv| srv.id == *id).cloned(),
             Navigation::DirectMessages => None,
         };
-        let categories = match &nav {
-            Navigation::Server(id) => s.app.categories(id),
-            Navigation::DirectMessages => vec![],
+        let categories = match (s.layout.sidebar_layout, &nav) {
+            (SidebarLayout::Sections, _) => s.app.all_categories(),
+            (SidebarLayout::FolderRail, _) => vec![],
+            (SidebarLayout::Coordinators, Navigation::Server(id)) => s.app.categories(id),
+            (SidebarLayout::Coordinators, Navigation::DirectMessages) => vec![],
         };
         let admin_rooms = s
             .app
@@ -293,8 +315,20 @@ fn render_sidebar_and_dock(
         )
     };
 
+    let (layout, layout_title, folder_place) = {
+        let s = store.read(cx);
+        let layout = s.layout.sidebar_layout;
+        let title = match layout {
+            SidebarLayout::FolderRail => chat_list::filter_title(&s.app.state, &s.chat_filter),
+            _ => "Chats".to_owned(),
+        };
+        (layout, title, chat_list::folder_place(&s.app.state))
+    };
+
     // Unified 48px Top Header Bar across DirectMessages and Coordinator Server modes
-    let top_bar: gpui::AnyElement = match &nav {
+    let top_bar: gpui::AnyElement = if layout != SidebarLayout::Coordinators {
+        chat_list::render_top_bar(store, layout, layout_title, &p, cx)
+    } else { match &nav {
         Navigation::DirectMessages => {
             let store_sw = store.clone();
             let store_top_dm = store.clone();
@@ -585,10 +619,51 @@ fn render_sidebar_and_dock(
                 .child(popper)
                 .into_any_element()
         }
-    };
+    } };
 
     // Room rows
     let mut list_items: Vec<gpui::AnyElement> = Vec::new();
+    if layout == SidebarLayout::Sections {
+        render_section_items(
+            store,
+            &mut list_items,
+            &rooms,
+            &categories,
+            folder_place.as_deref(),
+            selected_room.as_deref(),
+            &pinned,
+            &pictures,
+            &voice_state,
+            &p,
+            cx,
+        );
+    } else if layout == SidebarLayout::FolderRail {
+        for (ix, room) in rooms.iter().enumerate() {
+            let active = selected_room.as_deref() == Some(room.id.as_str());
+            list_items.push(if room.direct {
+                render_dm_row(store, ix, room, active, pinned.contains(&room.id), true, &pictures, &p, cx)
+            } else {
+                render_channel_row(store, ix, room, active, false, true, &voice_state, &p, cx)
+            });
+        }
+        if rooms.is_empty() {
+            list_items.push(
+                div()
+                    .w_full()
+                    .p_2p5()
+                    .child(
+                        EmptyState::new(if filter_q.is_empty() { "No Chats Here" } else { "No Matching Chats" })
+                            .icon(Lucide::MessageSquare)
+                            .description(if filter_q.is_empty() {
+                                "Put a group in this folder from its channel settings."
+                            } else {
+                                "Clear the filter above to see every chat here."
+                            }),
+                    )
+                    .into_any_element(),
+            );
+        }
+    } else {
     match &nav {
         Navigation::DirectMessages => {
             let store_new_dm = store.clone();
@@ -655,6 +730,7 @@ fn render_sidebar_and_dock(
                         room,
                         active,
                         is_pinned,
+false,
                         &pictures,
                         &p,
                         cx,
@@ -757,6 +833,7 @@ fn render_sidebar_and_dock(
                         room,
                         active,
                         is_admin,
+                        false,
                         &voice_state,
                         &p,
                         cx,
@@ -764,187 +841,8 @@ fn render_sidebar_and_dock(
                 }
             } else {
                 for (cix, cat) in categories.iter().enumerate() {
-                    let collapsed = store.read(cx).is_channel_collapsed(&sid, &cat.name);
-                    let store_cat = store.clone();
-                    let sid_cat = sid.clone();
-                    let cname = cat.name.clone();
-                    let hdr_row = Pressable::new(SharedString::from(format!("cat-hdr-{cix}")))
-                        .role(Role::Button)
-                        .aria_label(cat.name.clone())
-                        .open(!collapsed)
-                        .w_full()
-                        .px_3()
-                        .pt_2p5()
-                        .pb_1()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .on_click(move |_, _, cx| {
-                            store_cat.update(cx, |st, cx| {
-                                st.toggle_category_collapsed(&sid_cat, &cname, cx);
-                            });
-                        })
-                        .child(
-                            Icon::new(if collapsed {
-                                Lucide::ChevronRight
-                            } else {
-                                Lucide::ChevronDown
-                            })
-                            .size(px(12.0))
-                            .color(p.muted),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.muted)
-                                .truncate()
-                                .child(cat.name.to_uppercase()),
-                        );
-                    let hdr_el = if let Some(fid) = cat.id.strip_prefix("staircase:folder:").map(str::to_owned) {
-                        let has_cat_unread = !store.read(cx).app.unread_in_category(&cat.id).is_empty();
-                        let cat_id_mark = cat.id.clone();
-                        let cat_id_edit = cat.id.clone();
-                        let st_mark = store.clone();
-                        let st_new_c = store.clone();
-                        let sid_new_c = sid.clone();
-                        let st_ren = store.clone();
-                        let st_up = store.clone();
-                        let st_dn = store.clone();
-                        let st_del = store.clone();
-                        let fid_up = fid.clone();
-                        let fid_dn = fid.clone();
-                        let fid_del = fid.clone();
-                        let mut cmenu = ContextMenu::new(SharedString::from(format!("cat-ctx-{cix}")))
-                            .full_width(true)
-                            .trigger(hdr_row);
-                        if has_cat_unread {
-                            cmenu = cmenu
-                                .item(
-                                    DropdownMenuItem::new("Mark Category Read")
-                                        .icon(Lucide::CheckCheck)
-                                        .on_click(move |_, cx| {
-                                            st_mark.update(cx, |st, cx| {
-                                                st.dispatch(
-                                                    Action::MarkRead(cat_id_mark.clone()),
-                                                    cx,
-                                                );
-                                            });
-                                        }),
-                                )
-                                .separator();
-                        }
-                        let mut cmenu = cmenu
-                            .item(
-                                DropdownMenuItem::new("Rename Category")
-                                    .icon(Lucide::Pencil)
-                                    .on_click(move |_, cx| {
-                                        st_ren.update(cx, |st, cx| {
-                                            st.open_edit_or_overview_for_room(&cat_id_edit, cx);
-                                        });
-                                    }),
-                            )
-                            .item(
-                                DropdownMenuItem::new("Create Category")
-                                    .icon(Lucide::FolderPlus)
-                                    .on_click(move |_, cx| {
-                                        st_new_c.update(cx, |st, cx| {
-                                            st.dispatch(
-                                                Action::NewChannel {
-                                                    place: sid_new_c.clone(),
-                                                    kind: chat::ChannelKind::Category,
-                                                },
-                                                cx,
-                                            );
-                                        });
-                                    }),
-                            );
-                        if cix > 0 {
-                            cmenu = cmenu.item(
-                                DropdownMenuItem::new("Move Category Up")
-                                    .icon(Lucide::ArrowUp)
-                                    .on_click(move |_, cx| {
-                                        st_up.update(cx, |st, cx| {
-                                            if let Some(snap) = st.app.state.cordn.as_ref() {
-                                                let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
-                                                let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
-                                                let mut order: Vec<String> = snap
-                                                    .folders
-                                                    .live_folders()
-                                                    .into_iter()
-                                                    .map(|f| f.id.clone())
-                                                    .collect();
-                                                if let Some(pos) = order.iter().position(|id| id == &fid_up)
-                                                    && pos > 0
-                                                {
-                                                    order.swap(pos, pos - 1);
-                                                    let next = snap.folders.reorder(&order, stamp, by);
-                                                    st.cordn_cmd(
-                                                        CordnCommand::SaveFolders { folders: next },
-                                                        cx,
-                                                    );
-                                                }
-                                            }
-                                        });
-                                    }),
-                            );
-                        }
-                        if cix + 1 < categories.len() {
-                            cmenu = cmenu.item(
-                                DropdownMenuItem::new("Move Category Down")
-                                    .icon(Lucide::ArrowDown)
-                                    .on_click(move |_, cx| {
-                                        st_dn.update(cx, |st, cx| {
-                                            if let Some(snap) = st.app.state.cordn.as_ref() {
-                                                let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
-                                                let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
-                                                let mut order: Vec<String> = snap
-                                                    .folders
-                                                    .live_folders()
-                                                    .into_iter()
-                                                    .map(|f| f.id.clone())
-                                                    .collect();
-                                                if let Some(pos) = order.iter().position(|id| id == &fid_dn)
-                                                    && pos + 1 < order.len()
-                                                {
-                                                    order.swap(pos, pos + 1);
-                                                    let next = snap.folders.reorder(&order, stamp, by);
-                                                    st.cordn_cmd(
-                                                        CordnCommand::SaveFolders { folders: next },
-                                                        cx,
-                                                    );
-                                                }
-                                            }
-                                        });
-                                    }),
-                            );
-                        }
-                        cmenu
-                            .separator()
-                            .item(
-                                DropdownMenuItem::new("Delete Category")
-                                    .icon(Lucide::Trash2)
-                                    .destructive(true)
-                                    .on_click(move |_, cx| {
-                                        st_del.update(cx, |st, cx| {
-                                            if let Some(snap) = st.app.state.cordn.as_ref() {
-                                                let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
-                                                let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
-                                                let next = snap.folders.delete_folder(&fid_del, stamp, by);
-                                                st.cordn_cmd(
-                                                    CordnCommand::SaveFolders { folders: next },
-                                                    cx,
-                                                );
-                                            }
-                                        });
-                                    }),
-                            )
-                            .into_any_element()
-                    } else {
-                        hdr_row.into_any_element()
-                    };
+                    let (hdr_el, collapsed) =
+                        render_category_header(store, &sid, &sid, cix, categories.len(), cat, &p, cx);
                     list_items.push(hdr_el);
                     if !collapsed {
                         for (ix, room) in rooms
@@ -961,6 +859,7 @@ fn render_sidebar_and_dock(
                                 room,
                                 active,
                                 is_admin,
+                                false,
                                 &voice_state,
                                 &p,
                                 cx,
@@ -982,6 +881,7 @@ fn render_sidebar_and_dock(
                         room,
                         active,
                         is_admin,
+                        false,
                         &voice_state,
                         &p,
                         cx,
@@ -1011,6 +911,7 @@ fn render_sidebar_and_dock(
                 );
             }
         }
+    }
     }
 
     let in_call = voice_state.active();
@@ -2035,6 +1936,346 @@ fn render_sidebar_and_dock(
     (sidebar_el, bottom_dock_el)
 }
 
+/// The heading of a folder in a list of channels: folds its channels away,
+/// and its menu renames, moves and deletes it. `sid` keeps whether it is
+/// folded; a folder made from its menu is made from `place`.
+#[allow(clippy::too_many_arguments)]
+fn render_category_header(
+    store: &Entity<HushroomStore>,
+    sid: &str,
+    place: &str,
+    cix: usize,
+    count: usize,
+    cat: &hushroom_core::application::ListedCategory,
+    p: &HushroomPalette,
+    cx: &App,
+) -> (gpui::AnyElement, bool) {
+    let sid = sid.to_owned();
+    let place = place.to_owned();
+    let collapsed = store.read(cx).is_channel_collapsed(&sid, &cat.name);
+    let store_cat = store.clone();
+    let sid_cat = sid.clone();
+    let cname = cat.name.clone();
+    let hdr_row = Pressable::new(SharedString::from(format!("cat-hdr-{cix}")))
+        .role(Role::Button)
+        .aria_label(cat.name.clone())
+        .open(!collapsed)
+        .w_full()
+        .px_3()
+        .pt_2p5()
+        .pb_1()
+        .flex()
+        .items_center()
+        .gap_1()
+        .on_click(move |_, _, cx| {
+            store_cat.update(cx, |st, cx| {
+                st.toggle_category_collapsed(&sid_cat, &cname, cx);
+            });
+        })
+        .child(
+            Icon::new(if collapsed {
+                Lucide::ChevronRight
+            } else {
+                Lucide::ChevronDown
+            })
+            .size(px(12.0))
+            .color(p.muted),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .truncate()
+                .child(cat.name.to_uppercase()),
+        );
+    let hdr_el = if let Some(fid) = cat.id.strip_prefix("staircase:folder:").map(str::to_owned) {
+        let has_cat_unread = !store.read(cx).app.unread_in_category(&cat.id).is_empty();
+        let cat_id_mark = cat.id.clone();
+        let cat_id_edit = cat.id.clone();
+        let st_mark = store.clone();
+        let st_new_c = store.clone();
+        let sid_new_c = place.clone();
+        let st_ren = store.clone();
+        let st_up = store.clone();
+        let st_dn = store.clone();
+        let st_del = store.clone();
+        let fid_up = fid.clone();
+        let fid_dn = fid.clone();
+        let fid_del = fid.clone();
+        let mut cmenu = ContextMenu::new(SharedString::from(format!("cat-ctx-{cix}")))
+            .full_width(true)
+            .trigger(hdr_row);
+        if has_cat_unread {
+            cmenu = cmenu
+                .item(
+                    DropdownMenuItem::new("Mark Category Read")
+                        .icon(Lucide::CheckCheck)
+                        .on_click(move |_, cx| {
+                            st_mark.update(cx, |st, cx| {
+                                st.dispatch(
+                                    Action::MarkRead(cat_id_mark.clone()),
+                                    cx,
+                                );
+                            });
+                        }),
+                )
+                .separator();
+        }
+        let mut cmenu = cmenu
+            .item(
+                DropdownMenuItem::new("Rename Category")
+                    .icon(Lucide::Pencil)
+                    .on_click(move |_, cx| {
+                        st_ren.update(cx, |st, cx| {
+                            st.open_edit_or_overview_for_room(&cat_id_edit, cx);
+                        });
+                    }),
+            )
+            .item(
+                DropdownMenuItem::new("Create Category")
+                    .icon(Lucide::FolderPlus)
+                    .on_click(move |_, cx| {
+                        st_new_c.update(cx, |st, cx| {
+                            st.dispatch(
+                                Action::NewChannel {
+                                    place: sid_new_c.clone(),
+                                    kind: chat::ChannelKind::Category,
+                                },
+                                cx,
+                            );
+                        });
+                    }),
+            );
+        if cix > 0 {
+            cmenu = cmenu.item(
+                DropdownMenuItem::new("Move Category Up")
+                    .icon(Lucide::ArrowUp)
+                    .on_click(move |_, cx| {
+                        st_up.update(cx, |st, cx| {
+                            if let Some(snap) = st.app.state.cordn.as_ref() {
+                                let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
+                                let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
+                                let mut order: Vec<String> = snap
+                                    .folders
+                                    .live_folders()
+                                    .into_iter()
+                                    .map(|f| f.id.clone())
+                                    .collect();
+                                if let Some(pos) = order.iter().position(|id| id == &fid_up)
+                                    && pos > 0
+                                {
+                                    order.swap(pos, pos - 1);
+                                    let next = snap.folders.reorder(&order, stamp, by);
+                                    st.cordn_cmd(
+                                        CordnCommand::SaveFolders { folders: next },
+                                        cx,
+                                    );
+                                }
+                            }
+                        });
+                    }),
+            );
+        }
+        if cix + 1 < count {
+            cmenu = cmenu.item(
+                DropdownMenuItem::new("Move Category Down")
+                    .icon(Lucide::ArrowDown)
+                    .on_click(move |_, cx| {
+                        st_dn.update(cx, |st, cx| {
+                            if let Some(snap) = st.app.state.cordn.as_ref() {
+                                let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
+                                let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
+                                let mut order: Vec<String> = snap
+                                    .folders
+                                    .live_folders()
+                                    .into_iter()
+                                    .map(|f| f.id.clone())
+                                    .collect();
+                                if let Some(pos) = order.iter().position(|id| id == &fid_dn)
+                                    && pos + 1 < order.len()
+                                {
+                                    order.swap(pos, pos + 1);
+                                    let next = snap.folders.reorder(&order, stamp, by);
+                                    st.cordn_cmd(
+                                        CordnCommand::SaveFolders { folders: next },
+                                        cx,
+                                    );
+                                }
+                            }
+                        });
+                    }),
+            );
+        }
+        cmenu
+            .separator()
+            .item(
+                DropdownMenuItem::new("Delete Category")
+                    .icon(Lucide::Trash2)
+                    .destructive(true)
+                    .on_click(move |_, cx| {
+                        st_del.update(cx, |st, cx| {
+                            if let Some(snap) = st.app.state.cordn.as_ref() {
+                                let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
+                                let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
+                                let next = snap.folders.delete_folder(&fid_del, stamp, by);
+                                st.cordn_cmd(
+                                    CordnCommand::SaveFolders { folders: next },
+                                    cx,
+                                );
+                            }
+                        });
+                    }),
+            )
+            .into_any_element()
+    } else {
+        hdr_row.into_any_element()
+    };
+    (hdr_el, collapsed)
+}
+
+/// How tall a row of the folder rail's list is, and how large its picture.
+const TALL_ROW: f32 = 56.0;
+const TALL_PICTURE: f32 = 40.0;
+
+/// A row's name, with its chat's newest message under it in a tall row.
+fn with_last_message(
+    tall: bool,
+    last_message: Option<std::sync::Arc<str>>,
+    p: &HushroomPalette,
+    name: gpui::Div,
+) -> gpui::AnyElement {
+    if !tall {
+        return name.into_any_element();
+    }
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .child(name.w_full().flex_none())
+        .when_some(last_message, |d, line| {
+            d.child(
+                div()
+                    .w_full()
+                    .text_size(px(12.0))
+                    .text_color(p.muted)
+                    .truncate()
+                    .child(SharedString::from(line)),
+            )
+        })
+        .into_any_element()
+}
+
+/// The folder sections' rows: direct messages, then each folder's groups,
+/// then the groups in none, each under a heading that folds them away.
+#[allow(clippy::too_many_arguments)]
+fn render_section_items(
+    store: &Entity<HushroomStore>,
+    list_items: &mut Vec<gpui::AnyElement>,
+    rooms: &[ChatRoom],
+    categories: &[hushroom_core::application::ListedCategory],
+    place: Option<&str>,
+    selected: Option<&str>,
+    pinned: &[String],
+    pictures: &std::collections::HashMap<String, std::sync::Arc<chat::Picture>>,
+    voice_state: &voice::State,
+    p: &HushroomPalette,
+    cx: &App,
+) {
+    let dms: Vec<&ChatRoom> = rooms.iter().filter(|room| room.direct).collect();
+    if !dms.is_empty() {
+        let (header, collapsed) = chat_list::render_section_header(
+            store,
+            chat_list::DMS_SECTION,
+            "Direct Messages",
+            chat_list::unread_of(dms.iter().copied()),
+            p,
+            cx,
+        );
+        list_items.push(header);
+        if !collapsed {
+            for (ix, room) in dms.iter().enumerate() {
+                let active = selected == Some(room.id.as_str());
+                let is_pinned = pinned.contains(&room.id);
+                list_items.push(render_dm_row(
+                    store, ix, room, active, is_pinned, false, pictures, p, cx,
+                ));
+            }
+        }
+    }
+    let mut ix = 0;
+    let mut channel_row = |room: &ChatRoom, list_items: &mut Vec<gpui::AnyElement>| {
+        let active = selected == Some(room.id.as_str());
+        list_items.push(render_channel_row(
+            store, ix, room, active, false, false, voice_state, p, cx,
+        ));
+        ix += 1;
+    };
+    for (cix, cat) in categories.iter().enumerate() {
+        let (header, collapsed) = render_category_header(
+            store,
+            chat_list::SECTIONS_KEY,
+            place.unwrap_or(chat_list::SECTIONS_KEY),
+            cix,
+            categories.len(),
+            cat,
+            p,
+            cx,
+        );
+        list_items.push(header);
+        if !collapsed {
+            for room in rooms
+                .iter()
+                .filter(|room| !room.direct && room.category_id.as_deref() == Some(cat.id.as_str()))
+            {
+                channel_row(room, list_items);
+            }
+        }
+    }
+    let loose: Vec<&ChatRoom> = rooms
+        .iter()
+        .filter(|room| {
+            !room.direct
+                && !categories
+                    .iter()
+                    .any(|cat| room.category_id.as_deref() == Some(cat.id.as_str()))
+        })
+        .collect();
+    if !loose.is_empty() {
+        let (header, collapsed) = chat_list::render_section_header(
+            store,
+            chat_list::GROUPS_SECTION,
+            "Groups",
+            chat_list::unread_of(loose.iter().copied()),
+            p,
+            cx,
+        );
+        list_items.push(header);
+        if !collapsed {
+            for room in loose {
+                channel_row(room, list_items);
+            }
+        }
+    }
+    if rooms.is_empty() {
+        list_items.push(
+            div()
+                .w_full()
+                .p_2p5()
+                .child(
+                    EmptyState::new("No Chats")
+                        .icon(Lucide::MessageSquare)
+                        .description("Direct messages and groups appear here, each group under its folder."),
+                )
+                .into_any_element(),
+        );
+    }
+}
+
 /// Where the menu of `rid`'s sidebar row is open, if it is.
 fn row_menu_at(
     store: &Entity<HushroomStore>,
@@ -2145,6 +2386,7 @@ fn render_dm_row(
     room: &ChatRoom,
     active: bool,
     is_pinned: bool,
+    tall: bool,
     pictures: &std::collections::HashMap<String, std::sync::Arc<chat::Picture>>,
     p: &HushroomPalette,
     cx: &App,
@@ -2156,6 +2398,7 @@ fn render_dm_row(
     let muted = room.muted;
     let mute_tip = mute_hint(room.muted, room.muted_until, &chrono::Local::now());
     let presence = room.presence;
+    let last_message = room.last_message.clone();
     let avatar_img = room
         .avatar
         .as_deref()
@@ -2201,7 +2444,7 @@ fn render_dm_row(
                 .w_full()
                 .min_w_0()
                 .px_2()
-                .h(px(36.0))
+                .h(px(if tall { TALL_ROW } else { 36.0 }))
                 .rounded_md()
                 .flex()
                 .items_center()
@@ -2242,13 +2485,13 @@ fn render_dm_row(
                 .child(render_avatar(
                     avatar_img,
                     &rname,
-                    26.0,
+                    if tall { TALL_PICTURE } else { 26.0 },
                     None,
                     presence,
                     p.sidebar,
                     p,
                 ))
-                .child(
+                .child(with_last_message(tall, last_message.clone(), p,
                     div()
                         .flex_1()
                         .min_w_0()
@@ -2290,7 +2533,7 @@ fn render_dm_row(
                                     ),
                             )
                         }),
-                )
+                ))
                 .when(mentions > 0 || unread > 0, |d| {
                     d.child(
                         div()
@@ -2480,12 +2723,14 @@ fn render_dm_row(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_channel_row(
     store: &Entity<HushroomStore>,
     ix: usize,
     room: &ChatRoom,
     active: bool,
     _is_admin: bool,
+    tall: bool,
     voice_state: &voice::State,
     p: &HushroomPalette,
     cx: &App,
@@ -2497,6 +2742,7 @@ fn render_channel_row(
     let muted = room.muted;
     let mute_tip = mute_hint(room.muted, room.muted_until, &chrono::Local::now());
     let is_voice = room.voice;
+    let last_message = room.last_message.clone();
     let in_this_voice = voice_state.room.as_deref() == Some(rid.as_str());
     let call_timer = store.read(cx).room_call_elapsed_text(&rid);
     let p_hover = p.hover;
@@ -2621,7 +2867,21 @@ fn render_channel_row(
             crate::ui::views::group_details::group_mark(s, details, &room.name, 16.0, p)
         })
         .flatten();
-    let icon_el: gpui::AnyElement = if let Some(mark) = own_mark {
+    let tall_mark = (tall && !room.locked && !is_voice)
+        .then(|| {
+            let s = store.read(cx);
+            let details = s
+                .app
+                .state
+                .cordn
+                .as_ref()
+                .and_then(|sc| sc.room_details.get(&room.id));
+            crate::ui::views::group_details::group_mark(s, details, &room.name, TALL_PICTURE, p)
+                .unwrap_or_else(|| render_avatar(None, &room.name, TALL_PICTURE, None, None, p.sidebar, p))
+        });
+    let icon_el: gpui::AnyElement = if let Some(mark) = tall_mark {
+        mark
+    } else if let Some(mark) = own_mark {
         mark
     } else if is_voice {
         Icon::new(Lucide::Volume2)
@@ -2670,7 +2930,7 @@ fn render_channel_row(
                 .w_full()
                 .min_w_0()
                 .px_2()
-                .h(px(32.0))
+                .h(px(if tall { TALL_ROW } else { 32.0 }))
                 .rounded_md()
                 .flex()
                 .items_center()
@@ -2713,14 +2973,14 @@ fn render_channel_row(
                 })
                 .child(
                     div()
-                        .w(px(18.0))
+                        .w(px(if tall { TALL_PICTURE } else { 18.0 }))
                         .flex_shrink_0()
                         .flex()
                         .items_center()
                         .justify_center()
                         .child(icon_el),
                 )
-                .child(
+                .child(with_last_message(tall, last_message, p,
                     div()
                         .flex_1()
                         .min_w_0()
@@ -2739,7 +2999,7 @@ fn render_channel_row(
                         })
                         .truncate()
                         .child(rname),
-                )
+                ))
                 .when(has_trailing_idle, |d| {
                     d.child(
                         div()

@@ -593,6 +593,16 @@ impl AccountRuntime {
         Ok(store.latest_messages(gid, limit)?)
     }
 
+    /// A group's newest message of one of `kinds`: [`CordnStore::latest_of_kinds`].
+    pub fn store_latest_of_kinds(
+        &self,
+        gid: &str,
+        kinds: &[i32],
+    ) -> Result<Option<MessageRecord>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.latest_of_kinds(gid, kinds)?)
+    }
+
     /// One message of a group, by its event id.
     pub fn store_message(
         &self,

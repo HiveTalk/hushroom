@@ -246,6 +246,33 @@ impl Application {
         vec![]
     }
 
+    /// Every folder of the account, in its order, as a list of all its
+    /// chats heads them; empty when it has none.
+    pub fn all_categories(&self) -> Vec<ListedCategory> {
+        #[cfg(feature = "cordn")]
+        if let Some(ref snap) = self.state.cordn {
+            return snap
+                .folders
+                .live_folders()
+                .into_iter()
+                .map(|folder| {
+                    let id = crate::cordn_chat::folder_room_id(&folder.id);
+                    let empty = !self
+                        .state
+                        .rooms
+                        .iter()
+                        .any(|room| room.category_id.as_deref() == Some(id.as_str()));
+                    ListedCategory {
+                        id,
+                        name: folder.name.value.clone(),
+                        empty,
+                    }
+                })
+                .collect();
+        }
+        vec![]
+    }
+
     /// Opens the dialog that makes a channel of `kind` from a server's menu,
     /// or from a channel's, one like it in its category.
     pub(super) fn new_channel(&mut self, place: String, kind: ChannelKind) -> Vec<Effect> {

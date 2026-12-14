@@ -465,6 +465,8 @@ pub struct HushroomStore {
     pub pending_link: Option<String>,
     pub pending_invite_copy: Option<String>,
     pub sidebar_open: bool,
+    /// Which chats the folder rail shows, in that sidebar layout.
+    pub chat_filter: crate::ui::views::chat_list::ChatFilter,
     pub mobile_drawer_open: bool,
     pub theme_popover_open: bool,
     pub invite_qr_open: bool,
@@ -1111,6 +1113,7 @@ impl HushroomStore {
             pending_link: if preview { None } else { open_link },
             pending_invite_copy: None,
             sidebar_open: initial_sidebar_open,
+            chat_filter: Default::default(),
             mobile_drawer_open: false,
             theme_popover_open: false,
             invite_qr_open: false,
@@ -3556,6 +3559,16 @@ impl HushroomStore {
 
     pub fn set_density(&mut self, density: MessageDensity, cx: &mut Context<Self>) {
         self.layout.message_density = density;
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    pub fn set_sidebar_layout(
+        &mut self,
+        layout: crate::ui::layout_prefs::SidebarLayout,
+        cx: &mut Context<Self>,
+    ) {
+        self.layout.sidebar_layout = layout;
         self.schedule_save_layout(cx);
         cx.notify();
     }

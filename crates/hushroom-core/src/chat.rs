@@ -131,6 +131,12 @@ pub struct ChatRoom {
     /// When the session of a Discord voice channel with people in it
     /// started, in Unix seconds, as Discord says; its row counts from it.
     pub voice_started: Option<u64>,
+    /// When its newest shown message was sent, or it was made when it has
+    /// none, in Unix seconds: what a list of chats orders by. 0 when unknown.
+    pub last_active: u64,
+    /// Its newest shown message, as one line under its name in a list of
+    /// chats.
+    pub last_message: Option<Arc<str>>,
 }
 
 impl ChatRoom {

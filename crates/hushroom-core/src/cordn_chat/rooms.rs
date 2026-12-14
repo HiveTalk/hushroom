@@ -3,7 +3,89 @@
 
 use super::*;
 
+/// The kinds a list of chats shows as a group's newest message: what people
+/// say, not the joins and settings changes the timeline also shows.
+const SHOWN_KINDS: [i32; 7] = [
+    hushroom_cordn::chat::kinds::KIND_TEXT,
+    hushroom_cordn::chat::kinds::KIND_THREAD_REPLY,
+    KIND_POLL,
+    KIND_CHESS,
+    KIND_CALL,
+    hushroom_cordn::chat::kinds::KIND_CALENDAR_DATE,
+    hushroom_cordn::chat::kinds::KIND_CALENDAR_TIME,
+];
+
+/// A group's newest shown message as a list of chats reads it.
+#[derive(Clone, Debug)]
+pub(crate) struct LastShown {
+    /// When it was sent, in Unix seconds.
+    at: u64,
+    text: Option<Arc<str>>,
+}
+
+/// How long the line under a chat's name may be; the row cuts it shorter.
+const LINE_CHARS: usize = 120;
+
+/// One line saying what `m` is, for under its group's name.
+fn shown_line(m: &MessageRecord, profiles: &HashMap<String, ProfileRecord>) -> Option<Arc<str>> {
+    let text = match m.kind {
+        KIND_CHESS => parse_chess_nip64(&m.content, &m.tags)
+            .alt
+            .unwrap_or_else(|| "Chess".to_owned()),
+        KIND_CALL => "Call".to_owned(),
+        KIND_POLL => format!(
+            "Poll: {}",
+            notification_text(&snippets::readable(&m.content, profiles))
+        ),
+        kind if hushroom_cordn::chat::calendar::is_event_kind(kind) => {
+            hushroom_cordn::chat::calendar::parse_event(kind, &m.content, &m.tags)
+                .map_or_else(|| "Calendar event".to_owned(), |event| event.title)
+        }
+        _ => notification_text(&snippets::readable(&m.content, profiles)),
+    };
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty());
+    let line = match line {
+        Some(line) => line.to_owned(),
+        // Nothing to read: a picture or a file on its own.
+        None if m.tags.iter().any(|t| t.first().map(String::as_str) == Some("imeta")) => {
+            "Attachment".to_owned()
+        }
+        None => return None,
+    };
+    let line = match line.char_indices().nth(LINE_CHARS) {
+        Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
+        None => line,
+    };
+    Some(Arc::from(line))
+}
+
 impl Cordn {
+    /// `g`'s newest shown message, read again only when the group moved on
+    /// since it was last read.
+    fn last_shown(
+        &self,
+        g: &hushroom_cordn::store::GroupInfo,
+        profiles: &HashMap<String, ProfileRecord>,
+    ) -> Option<LastShown> {
+        let mut cache = self.last_shown.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cursor, shown)) = cache.get(&g.gid)
+            && *cursor == g.last_cursor
+        {
+            return shown.clone();
+        }
+        let shown = self
+            .runtime
+            .store_latest_of_kinds(&g.gid, &SHOWN_KINDS)
+            .ok()
+            .flatten()
+            .map(|m| LastShown {
+                at: u64::try_from(m.created_at).unwrap_or(0),
+                text: shown_line(&m, profiles),
+            });
+        cache.insert(g.gid.clone(), (g.last_cursor, shown.clone()));
+        shown
+    }
+
     pub(super) fn room_index(&self) -> RoomIndex {
         let groups = self.runtime.store_group_infos().unwrap_or_default();
         let call_msgs = self
@@ -96,6 +178,18 @@ impl Cordn {
                 }
             }
 
+            let shown = self.last_shown(&g, &profiles);
+            // A group's own time is in seconds, or milliseconds as some
+            // clients wrote it.
+            let made = u64::try_from(if g.created_at > 100_000_000_000 {
+                g.created_at / 1000
+            } else {
+                g.created_at
+            })
+            .unwrap_or(0);
+            let last_active = shown.as_ref().map_or(made, |s| s.at.max(made));
+            let last_message = shown.and_then(|s| s.text);
+
             let mute = muted_groups.get(&g.gid).copied();
             let muted = mute.is_some();
             let muted_until = mute
@@ -145,6 +239,8 @@ impl Cordn {
                 empty: false,
                 preview: None,
                 voice_started,
+                last_active,
+                last_message,
             });
 
             if !direct {

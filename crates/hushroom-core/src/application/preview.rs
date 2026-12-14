@@ -150,6 +150,22 @@ impl Application {
                     .collect(),
             );
         }
+        // Each sample's newest line, as a list of chats shows it under its
+        // name, the latest spoken in first.
+        let rooms = std::mem::take(&mut self.state.rooms);
+        self.state.rooms = rooms
+            .into_iter()
+            .enumerate()
+            .map(|(ix, room)| match self.samples.get(&room.id).and_then(|lines| lines.last()) {
+                Some(last) => {
+                    let mut room = ChatRoom::clone(&room);
+                    room.last_message = Some(Arc::from(crate::chat::notification_text(&last.body)));
+                    room.last_active = 1_000 - ix as u64;
+                    Arc::new(room)
+                }
+                None => room,
+            })
+            .collect();
         self.select("general".into())
     }
 
@@ -234,6 +250,8 @@ pub(super) fn preview_room(id: &str, name: &str, direct: bool, members: u64) -> 
         empty: false,
         preview: None,
         voice_started: None,
+        last_active: 0,
+        last_message: None,
     }
 }
 

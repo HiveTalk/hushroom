@@ -4,6 +4,7 @@
 pub mod activities;
 pub mod calendar;
 pub mod call_stage;
+pub mod chat_list;
 pub mod chat_markdown;
 pub mod common;
 pub mod composer;

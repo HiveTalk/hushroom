@@ -1,0 +1,747 @@
+//! The sidebar layouts without the coordinator rail ([`SidebarLayout`]): one
+//! list of every chat with a section for each folder, or a rail of folders
+//! beside the chats of the one picked. The rows are the coordinator layout's,
+//! from `sidebar`; this module lists the chats and draws what is around them.
+
+use gpui::{App, Entity, FontWeight, Role, SharedString, Window, div, prelude::*, px};
+use hushroom_core::{
+    application::{Action, AppState},
+    chat::{self, ChatRoom},
+};
+use kit::{
+    base::StateStyle,
+    icons::{Icon, Lucide},
+    primitives::Side,
+    scroll::SmoothScrollViewport,
+    ui::Pressable,
+};
+
+use crate::ui::{
+    layout_prefs::SidebarLayout,
+    store::{HushroomStore, JoinTab},
+    theme::HushroomPalette,
+    views::common::{attach_tooltip, icon_btn, render_avatar, unread_pill},
+};
+
+/// What the folder sections' collapsed state is kept under in the layout,
+/// beside each coordinator's categories.
+pub const SECTIONS_KEY: &str = "\u{0}chats";
+/// The collapse names of the two sections that are not folders.
+pub const DMS_SECTION: &str = "\u{0}dms";
+pub const GROUPS_SECTION: &str = "\u{0}groups";
+
+/// Which chats the folder rail shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ChatFilter {
+    #[default]
+    All,
+    Dms,
+    Groups,
+    /// The chats in one folder, by the folder's room id.
+    Folder(String),
+}
+
+impl ChatFilter {
+    pub fn admits(&self, room: &ChatRoom) -> bool {
+        match self {
+            ChatFilter::All => true,
+            ChatFilter::Dms => room.direct,
+            ChatFilter::Groups => !room.direct,
+            ChatFilter::Folder(id) => room.category_id.as_deref() == Some(id.as_str()),
+        }
+    }
+}
+
+/// Every chat the account lists whose name holds `filter_q` (lower case):
+/// direct messages first, the pinned ones first among them, then groups.
+pub fn listed_rooms(state: &AppState, filter_q: &str) -> Vec<ChatRoom> {
+    let mut rooms: Vec<ChatRoom> = state
+        .rooms
+        .iter()
+        .filter(|room| !room.unlisted && room.parent.is_none())
+        .filter(|room| filter_q.is_empty() || room.name.to_ascii_lowercase().contains(filter_q))
+        .map(|room| (**room).clone())
+        .collect();
+    // Stable: the rest keep the order the backend lists them in.
+    rooms.sort_by_key(|room| {
+        (
+            !room.direct,
+            state
+                .pinned
+                .iter()
+                .position(|id| *id == room.id)
+                .unwrap_or(usize::MAX),
+        )
+    });
+    rooms
+}
+
+/// The chats `filter` admits, as the folder rail lists them: pinned first,
+/// then the unread ones, then the latest spoken in.
+pub fn rail_rooms(state: &AppState, filter: &ChatFilter, filter_q: &str) -> Vec<ChatRoom> {
+    let mut rooms: Vec<ChatRoom> = listed_rooms(state, filter_q)
+        .into_iter()
+        .filter(|room| filter.admits(room))
+        .collect();
+    rooms.sort_by_key(|room| {
+        (
+            state
+                .pinned
+                .iter()
+                .position(|id| *id == room.id)
+                .unwrap_or(usize::MAX),
+            !(room.unread_badge() || room.mention_badge()),
+            std::cmp::Reverse(room.last_active),
+        )
+    });
+    rooms
+}
+
+/// The unread messages of `rooms` a badge counts, and whether any mention
+/// this account.
+pub fn unread_of<'a>(rooms: impl Iterator<Item = &'a ChatRoom>) -> (u64, bool) {
+    rooms.fold((0, false), |(count, mention), room| {
+        if room.mention_badge() {
+            (count + room.mentions.max(1), true)
+        } else if room.unread_badge() {
+            (count + room.unread, mention)
+        } else {
+            (count, mention)
+        }
+    })
+}
+
+/// A coordinator to make a folder from: folders are the account's, but the
+/// dialog that makes one opens from a place that can hold it.
+pub fn folder_place(state: &AppState) -> Option<String> {
+    state.servers.first().map(|server| server.id.clone())
+}
+
+/// What the folder rail's pick is called, as the list heads it.
+pub fn filter_title(state: &AppState, filter: &ChatFilter) -> String {
+    match filter {
+        ChatFilter::All => "All Chats".to_owned(),
+        ChatFilter::Dms => "Direct Messages".to_owned(),
+        ChatFilter::Groups => "Groups".to_owned(),
+        ChatFilter::Folder(id) => state
+            .rooms
+            .iter()
+            .find(|room| room.category_id.as_deref() == Some(id.as_str()))
+            .map(|room| room.category.clone())
+            .or_else(|| {
+                #[cfg(feature = "cordn")]
+                {
+                    let fid = hushroom_core::cordn_chat::parse_folder(id)?;
+                    state.cordn.as_ref().and_then(|snap| {
+                        snap.folders
+                            .live_folders()
+                            .into_iter()
+                            .find(|folder| folder.id == fid)
+                            .map(|folder| folder.name.value.clone())
+                    })
+                }
+                #[cfg(not(feature = "cordn"))]
+                None
+            })
+            .unwrap_or_else(|| "Folder".to_owned()),
+    }
+}
+
+/// The bar above the chats in the two layouts: their title and what makes
+/// something new.
+pub fn render_top_bar(
+    store: &Entity<HushroomStore>,
+    layout: SidebarLayout,
+    title: String,
+    p: &HushroomPalette,
+    cx: &App,
+) -> gpui::AnyElement {
+    let (place, inbox_open) = {
+        let s = store.read(cx);
+        (folder_place(&s.app.state), s.inbox_open)
+    };
+    let store_read = store.clone();
+    let store_group = store.clone();
+    let store_inbox = store.clone();
+    let mut buttons = div().flex().items_center().gap_0p5().child(icon_btn(
+        "chats-mark-read-btn",
+        Lucide::CheckCheck,
+        "Mark All Read",
+        false,
+        Side::Bottom,
+        p,
+        move |_, cx| {
+            store_read.update(cx, |st, cx| {
+                let unread: Vec<String> = st
+                    .app
+                    .state
+                    .rooms
+                    .iter()
+                    .filter(|room| room.unread > 0 || room.mentions > 0)
+                    .map(|room| room.id.clone())
+                    .collect();
+                for room in unread {
+                    st.dispatch(Action::MarkRead(room), cx);
+                }
+            });
+        },
+    ));
+    if layout == SidebarLayout::Sections {
+        if let Some(place) = place {
+            let store_folder = store.clone();
+            buttons = buttons.child(icon_btn(
+                "chats-new-folder-btn",
+                Lucide::FolderPlus,
+                "New Folder",
+                false,
+                Side::Bottom,
+                p,
+                move |_, cx| {
+                    store_folder.update(cx, |st, cx| {
+                        st.dispatch(
+                            Action::NewChannel {
+                                place: place.clone(),
+                                kind: chat::ChannelKind::Category,
+                            },
+                            cx,
+                        );
+                    });
+                },
+            ));
+        }
+        buttons = buttons.child(icon_btn(
+            "chats-inbox-btn",
+            Lucide::Inbox,
+            "Inbox & Invitations (Ctrl+I)",
+            inbox_open,
+            Side::Bottom,
+            p,
+            move |_, cx| {
+                store_inbox.update(cx, |st, cx| st.toggle_inbox(cx));
+            },
+        ));
+    }
+    buttons = buttons.child(icon_btn(
+        "chats-new-btn",
+        Lucide::Plus,
+        "Join Invite, Create Group, Start DM, or Add Coordinator",
+        false,
+        Side::Bottom,
+        p,
+        move |_, cx| {
+            store_group.update(cx, |st, cx| {
+                st.join_tab = JoinTab::JoinLink;
+                st.dispatch(Action::OpenJoinServer, cx);
+            });
+        },
+    ));
+    div()
+        .w_full()
+        .h(px(48.0))
+        .flex_shrink_0()
+        .pl_3()
+        .pr_2()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .border_b_1()
+        .border_color(p.line)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.text)
+                .truncate()
+                .child(title),
+        )
+        .child(buttons)
+        .into_any_element()
+}
+
+/// The heading of the direct messages or of the groups in no folder:
+/// folds them away, and shows what is unread in them while it does.
+pub fn render_section_header(
+    store: &Entity<HushroomStore>,
+    section: &'static str,
+    label: &'static str,
+    unread: (u64, bool),
+    p: &HushroomPalette,
+    cx: &App,
+) -> (gpui::AnyElement, bool) {
+    let collapsed = store.read(cx).is_channel_collapsed(SECTIONS_KEY, section);
+    let store_toggle = store.clone();
+    let header = Pressable::new(SharedString::from(format!("chats-sec-{}", label)))
+        .role(Role::Button)
+        .aria_label(label)
+        .open(!collapsed)
+        .w_full()
+        .px_3()
+        .pt_2p5()
+        .pb_1()
+        .flex()
+        .items_center()
+        .gap_1()
+        .on_click(move |_, _, cx| {
+            store_toggle.update(cx, |st, cx| {
+                st.toggle_category_collapsed(SECTIONS_KEY, section, cx);
+            });
+        })
+        .child(
+            Icon::new(if collapsed {
+                Lucide::ChevronRight
+            } else {
+                Lucide::ChevronDown
+            })
+            .size(px(12.0))
+            .color(p.muted),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .truncate()
+                .child(label.to_uppercase()),
+        )
+        .when(collapsed && unread.0 > 0, |d| {
+            d.child(unread_pill(unread.0, unread.1, p))
+        });
+    (header.into_any_element(), collapsed)
+}
+
+/// A chat's picture, or its initials: a person's for a direct message, the
+/// group's own for a group.
+fn room_picture(
+    s: &HushroomStore,
+    room: &ChatRoom,
+    size: f32,
+    p: &HushroomPalette,
+) -> gpui::AnyElement {
+    if room.direct {
+        let img = room
+            .avatar
+            .as_deref()
+            .and_then(|url| s.images.get_or_queue(url, &s.app.state.pictures));
+        return render_avatar(img, &room.name, size, None, room.presence, p.rail, p);
+    }
+    let details = s
+        .app
+        .state
+        .cordn
+        .as_ref()
+        .and_then(|snap| snap.room_details.get(&room.id));
+    crate::ui::views::group_details::group_mark(s, details, &room.name, size, p)
+        .unwrap_or_else(|| render_avatar(None, &room.name, size, None, None, p.rail, p))
+}
+
+/// The folder sections folded to a column of the chats' pictures, larger
+/// than the rows': what the sidebar shows while it is closed.
+pub fn render_avatar_column(
+    store: &Entity<HushroomStore>,
+    _window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let p = cx.global::<HushroomPalette>().clone();
+    let (tiles, scroll_state, inbox_open) = {
+        let s = store.read(cx);
+        let selected = s.app.state.selected.clone();
+        let tiles: Vec<gpui::AnyElement> = listed_rooms(&s.app.state, "")
+            .iter()
+            .enumerate()
+            .map(|(ix, room)| {
+                let active = selected.as_deref() == Some(room.id.as_str());
+                let (unread, mention) = unread_of(std::iter::once(room));
+                let in_call = !room.people.is_empty();
+                let store_sel = store.clone();
+                let rid = room.id.clone();
+                let is_voice = room.voice;
+                let tile = Pressable::new(SharedString::from(format!("chats-col-{ix}")))
+                    .role(Role::Button)
+                    .aria_label(room.name.clone())
+                    .selected(active)
+                    .state_style(StateStyle::new().selected(|st| st.border_color(p.accent)))
+                    .relative()
+                    .w(px(52.0))
+                    .h(px(52.0))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(if active {
+                        p.accent
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .on_click(move |_, _, cx| {
+                        store_sel.update(cx, |st, cx| {
+                            st.dispatch(Action::SelectRoom(rid.clone()), cx);
+                            if is_voice {
+                                st.dispatch(Action::RequestJoinVoice(rid.clone()), cx);
+                            }
+                        });
+                    })
+                    .child(room_picture(s, room, 44.0, &p))
+                    .when(unread > 0, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(-4.0))
+                                .right(px(-6.0))
+                                .child(unread_pill(unread, mention, &p)),
+                        )
+                    })
+                    .when(in_call, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .bottom(px(-2.0))
+                                .left(px(-2.0))
+                                .w(px(18.0))
+                                .h(px(18.0))
+                                .rounded_full()
+                                .border_2()
+                                .border_color(p.rail)
+                                .bg(p.live)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(Icon::new(Lucide::Phone).size(px(9.0)).color(p.on_accent)),
+                        )
+                    });
+                attach_tooltip(
+                    div()
+                        .id(SharedString::from(format!("chats-col-wrap-{ix}")))
+                        .child(tile),
+                    SharedString::from(format!("chats-col-tip-{ix}")),
+                    room.name.clone(),
+                )
+                .into_any_element()
+            })
+            .collect();
+        (tiles, s.rail_scroll.clone(), s.inbox_open)
+    };
+    let store_inbox = store.clone();
+    div()
+        .w(px(72.0))
+        .h_full()
+        .flex_shrink_0()
+        .bg(p.rail)
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(
+            div()
+                .w_full()
+                .h(px(48.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon_btn(
+                    "chats-col-inbox-btn",
+                    Lucide::Inbox,
+                    "Inbox & Invitations (Ctrl+I)",
+                    inbox_open,
+                    Side::Right,
+                    &p,
+                    move |_, cx| {
+                        store_inbox.update(cx, |st, cx| st.toggle_inbox(cx));
+                    },
+                )),
+        )
+        .child(
+            div().flex_1().w_full().min_h_0().child(
+                SmoothScrollViewport::new("chats-col-scroll", &scroll_state).child(
+                    div()
+                        .w_full()
+                        .py_2()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .children(tiles),
+                ),
+            ),
+        )
+        .into_any_element()
+}
+
+/// One pick of the folder rail.
+struct RailTile {
+    filter: ChatFilter,
+    label: String,
+    icon: Lucide,
+}
+
+/// The rail of folders: All, DMs, Groups and each folder, with what is
+/// unread in each, then making a folder, joining or making a chat, and the
+/// inbox.
+pub fn render_folder_rail(
+    store: &Entity<HushroomStore>,
+    _window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let p = cx.global::<HushroomPalette>().clone();
+    let (tiles, scroll_state, place, inbox_open, inbox_count) = {
+        let s = store.read(cx);
+        let state = &s.app.state;
+        let mut picks = vec![
+            RailTile {
+                filter: ChatFilter::All,
+                label: "All".to_owned(),
+                icon: Lucide::Layers,
+            },
+            RailTile {
+                filter: ChatFilter::Dms,
+                label: "DMs".to_owned(),
+                icon: Lucide::MessageSquare,
+            },
+            RailTile {
+                filter: ChatFilter::Groups,
+                label: "Groups".to_owned(),
+                icon: Lucide::Users,
+            },
+        ];
+        picks.extend(s.app.all_categories().into_iter().map(|cat| RailTile {
+            filter: ChatFilter::Folder(cat.id),
+            label: cat.name,
+            icon: Lucide::Folder,
+        }));
+        let listed = listed_rooms(state, "");
+        let tiles: Vec<gpui::AnyElement> = picks
+            .into_iter()
+            .enumerate()
+            .map(|(ix, pick)| {
+                let active = s.chat_filter == pick.filter;
+                let (unread, mention) =
+                    unread_of(listed.iter().filter(|room| pick.filter.admits(room)));
+                let store_pick = store.clone();
+                let filter = pick.filter.clone();
+                let tile = Pressable::new(SharedString::from(format!("folder-rail-{ix}")))
+                    .role(Role::Button)
+                    .aria_label(pick.label.clone())
+                    .selected(active)
+                    .state_style(
+                        StateStyle::new()
+                            .hover(|st| st.bg(p.hover))
+                            .selected(|st| st.bg(p.active)),
+                    )
+                    .relative()
+                    .w(px(60.0))
+                    .h(px(54.0))
+                    .rounded(px(12.0))
+                    .bg(if active {
+                        p.active
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .on_click(move |_, window, cx| {
+                        store_pick.update(cx, |st, cx| {
+                            st.chat_filter = filter.clone();
+                            if !st.sidebar_open {
+                                st.toggle_sidebar(window, cx);
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .child(Icon::new(pick.icon).size(px(20.0)).color(if active {
+                        p.accent
+                    } else {
+                        p.secondary
+                    }))
+                    .child(
+                        div()
+                            .max_w(px(56.0))
+                            .text_size(px(10.0))
+                            .text_color(if active { p.text } else { p.muted })
+                            .truncate()
+                            .child(pick.label.clone()),
+                    )
+                    .when(unread > 0, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(2.0))
+                                .right(px(2.0))
+                                .child(unread_pill(unread, mention, &p)),
+                        )
+                    });
+                attach_tooltip(
+                    div()
+                        .id(SharedString::from(format!("folder-rail-wrap-{ix}")))
+                        .child(tile),
+                    SharedString::from(format!("folder-rail-tip-{ix}")),
+                    pick.label,
+                )
+                .into_any_element()
+            })
+            .collect();
+        let inbox_count = s.pending_invite_count() as u64
+            + state
+                .rooms
+                .iter()
+                .filter(|r| r.mention_badge() || (r.direct && r.unread_badge()))
+                .count() as u64;
+        (
+            tiles,
+            s.rail_scroll.clone(),
+            folder_place(state),
+            s.inbox_open,
+            inbox_count,
+        )
+    };
+
+    let store_add = store.clone();
+    let store_inbox = store.clone();
+    div()
+        .w(px(72.0))
+        .h_full()
+        .flex_shrink_0()
+        .bg(p.rail)
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(
+            div().flex_1().w_full().min_h_0().child(
+                SmoothScrollViewport::new("folder-rail-scroll", &scroll_state).child(
+                    div()
+                        .w_full()
+                        .py_2()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_1()
+                        .children(tiles)
+                        .when_some(place, |d, place| {
+                            let store_folder = store.clone();
+                            d.child(icon_btn(
+                                "folder-rail-new-btn",
+                                Lucide::FolderPlus,
+                                "New Folder",
+                                false,
+                                Side::Right,
+                                &p,
+                                move |_, cx| {
+                                    store_folder.update(cx, |st, cx| {
+                                        st.dispatch(
+                                            Action::NewChannel {
+                                                place: place.clone(),
+                                                kind: chat::ChannelKind::Category,
+                                            },
+                                            cx,
+                                        );
+                                    });
+                                },
+                            ))
+                        }),
+                ),
+            ),
+        )
+        .child(
+            div()
+                .w_full()
+                .py_2()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .child(icon_btn(
+                    "folder-rail-add-btn",
+                    Lucide::Plus,
+                    "Join Invite, Create Group, Start DM, or Add Coordinator",
+                    false,
+                    Side::Right,
+                    &p,
+                    move |_, cx| {
+                        store_add.update(cx, |st, cx| {
+                            st.join_tab = JoinTab::JoinLink;
+                            st.dispatch(Action::OpenJoinServer, cx);
+                        });
+                    },
+                ))
+                .child(
+                    div()
+                        .relative()
+                        .child(icon_btn(
+                            "folder-rail-inbox-btn",
+                            Lucide::Inbox,
+                            "Inbox & Invitations (Ctrl+I)",
+                            inbox_open,
+                            Side::Right,
+                            &p,
+                            move |_, cx| {
+                                store_inbox.update(cx, |st, cx| st.toggle_inbox(cx));
+                            },
+                        ))
+                        .when(inbox_count > 0, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top(px(-4.0))
+                                    .right(px(-8.0))
+                                    .child(unread_pill(inbox_count, true, &p)),
+                            )
+                        }),
+                ),
+        )
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn room(id: &str, direct: bool, folder: Option<&str>) -> ChatRoom {
+        let mut room = crate::ui::tests::test_room(id, id, direct, 3);
+        room.direct = direct;
+        room.category_id = folder.map(std::sync::Arc::from);
+        room
+    }
+
+    #[test]
+    fn a_filter_admits_its_chats() {
+        let dm = room("dm", true, None);
+        let loose = room("g1", false, None);
+        let filed = room("g2", false, Some("staircase:folder:a"));
+        assert!(ChatFilter::All.admits(&dm) && ChatFilter::All.admits(&filed));
+        assert!(ChatFilter::Dms.admits(&dm) && !ChatFilter::Dms.admits(&loose));
+        assert!(ChatFilter::Groups.admits(&loose) && !ChatFilter::Groups.admits(&dm));
+        let folder = ChatFilter::Folder("staircase:folder:a".to_owned());
+        assert!(folder.admits(&filed) && !folder.admits(&loose));
+    }
+
+    #[test]
+    fn the_rail_lists_pinned_then_unread_then_latest() {
+        let mut state = AppState::default();
+        let mut old = room("old", false, None);
+        old.last_active = 10;
+        let mut new = room("new", false, None);
+        new.last_active = 20;
+        let mut unread = room("unread", false, None);
+        unread.last_active = 5;
+        unread.unread = 3;
+        let mut pinned = room("pinned", true, None);
+        pinned.last_active = 1;
+        state.pinned = vec!["pinned".to_owned()];
+        state.rooms = [old, new, unread, pinned]
+            .into_iter()
+            .map(std::sync::Arc::new)
+            .collect();
+        let order: Vec<String> = rail_rooms(&state, &ChatFilter::All, "")
+            .into_iter()
+            .map(|room| room.id)
+            .collect();
+        assert_eq!(order, ["pinned", "unread", "new", "old"]);
+    }
+}

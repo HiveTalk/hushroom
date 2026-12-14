@@ -715,17 +715,21 @@ Staircase app's own source was not read. What is left to see:
   not measured.
 
 - **A side navigation laid out as the web client's is.** Raised on
-  2026-12-07 by the person Hushroom is for, and set on 2026-12-08 to follow
-  the event cards. Hushroom's is Discord's: a rail
-  of coordinators, and beside it the groups of the one chosen. The web
-  client lists every group in one column, which the person sorts into
-  folders of their own, whatever coordinator each group is on. The idea is
-  to let the person choose between the two. Hushroom already reads and
-  writes the folder list (`chat/folders.rs`) and shows its folders as the
-  headings of a coordinator's groups, so what is missing is the one column
-  across coordinators. Nothing is designed. What is
-  reached from the window bar (the Inbox, Events, Settings) would stay
-  where it is under either.
+  2026-12-07 by the person Hushroom is for. Built on 2026-12-13 as two
+  choices beside the coordinator rail, under Settings › Appearance ›
+  Sidebar Layout (`SidebarLayout` in `layout_prefs.rs`, drawn by
+  `views/chat_list.rs` and `views/sidebar.rs`). Folder Sections is one list
+  of every chat: direct messages, then a section for each folder, then the
+  groups in none. Folder Rail puts All, DMs, Groups and each folder where
+  the coordinators were, beside the chats of the one picked, two lines a
+  chat with its newest message (`last_message` on `ChatRoom`, read once a
+  group moves, `cordn_chat/rooms.rs`). The coordinator rail stays the
+  default. Left: the web client's own look (filter chips across the top
+  of one list) was drawn and set aside; no command switches the layout;
+  direct messages can't be put in a folder, as the web client's can, since
+  Hushroom's folder list holds groups only in what it shows. Folders made
+  on cordn.net don't reach Hushroom (see
+  [Cordn coverage](cordn-coverage.md#where-hushroom-differs-on-purpose)).
 
 - **Event cards laid out as Discord's are, and a link to an event.** Raised
   on 2026-12-07 by the person Hushroom is for, with screenshots, and set on

@@ -1556,6 +1556,31 @@ impl CordnStore {
         Ok(out)
     }
 
+    /// A group's newest message of one of `kinds`, if it has one: what a
+    /// list of chats shows under the group's name.
+    pub fn latest_of_kinds(
+        &self,
+        gid: &str,
+        kinds: &[i32],
+    ) -> Result<Option<MessageRecord>, StoreError> {
+        if kinds.is_empty() {
+            return Ok(None);
+        }
+        let list = kinds
+            .iter()
+            .map(i32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut out = self.select_messages(
+            &format!(
+                "WHERE gid = ?1 AND kind IN ({list}) \
+                 ORDER BY cursor DESC, created_at DESC, rowid DESC LIMIT 1"
+            ),
+            params![gid],
+        )?;
+        Ok(out.pop())
+    }
+
     /// One message of a group, by its event id.
     pub fn message(&self, gid: &str, event_id: &str) -> Result<Option<MessageRecord>, StoreError> {
         Ok(self
