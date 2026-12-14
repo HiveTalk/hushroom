@@ -24,15 +24,29 @@ use crate::ui::{
     views::common::{attach_tooltip, icon_btn, short_id, unread_pill},
 };
 
+static NATIVE_CHROME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the window was opened with the system's title bar: the setting
+/// as it was at launch, since the window's frame is only made then.
+pub fn set_native_chrome(native: bool) {
+    NATIVE_CHROME.store(native, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn native_chrome() -> bool {
+    NATIVE_CHROME.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Hushroom's own bar. Under the system's title bar it stays as a toolbar,
+/// so what it holds (the sidebar, history, Jump To, Events, the Inbox,
+/// settings) is still there, without room for the window buttons or
+/// buttons of its own for the window.
 pub fn render_window_bar(
     store: &Entity<HushroomStore>,
     window: &Window,
     cx: &App,
 ) -> gpui::AnyElement {
     let s = store.read(cx);
-    if s.layout.system_title_bar.unwrap_or(false) {
-        return div().into_any_element();
-    }
+    let native = native_chrome();
 
     let p = cx.global::<HushroomPalette>().clone();
     let theme = cx.theme().clone();
@@ -40,7 +54,7 @@ pub fn render_window_bar(
     let is_narrow = vp.width_px < 720.0;
     let is_medium = vp.width_px < 1040.0;
     let is_macos = cfg!(target_os = "macos");
-    let macos_traffic_inset = is_macos && !window.is_fullscreen();
+    let macos_traffic_inset = is_macos && !native && !window.is_fullscreen();
 
     let signed_in = s.app.state.account.is_some() || s.app.state.preview;
     let can_back = s.app.state.can_go_back();
@@ -440,7 +454,7 @@ pub fn render_window_bar(
                         },
                     ))
                 })
-                .when(!is_macos, |d| {
+                .when(!is_macos && !native, |d| {
                     d.child(div().w(px(1.0)).h(px(15.0)).mx_1().bg(p.line))
                         .child(
                             div()

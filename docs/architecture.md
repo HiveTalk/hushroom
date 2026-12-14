@@ -40,7 +40,8 @@ SVGs).
 owns everything session-scoped: the `Application`, the `Backend` handle, the
 composer `InputState`s, the image cache, devices, keybinds, tray and
 notifications. [`src/ui/views/`](../src/ui/views) holds one module per area —
-`rail`, `sidebar`, `timeline`, `composer`, `inbox`, `call_stage`,
+`rail`, `sidebar`, `chat_list` (the sidebar layouts without the
+coordinator rail), `timeline`, `composer`, `inbox`, `call_stage`,
 `right_panels`, `group_details`, `calendar`, `events_page`, `settings`,
 `sign_in`, `dialogs`, `header`, `window_bar`, `message_row`,
 `chat_markdown`, `activities` — rendered from `AppState` and

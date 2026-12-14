@@ -181,6 +181,17 @@ impl Cordn {
             Command::Expressions(shortcodes) => {
                 self.want_expressions(shortcodes);
             }
+            Command::LastMessages(wanted) => {
+                if std::mem::replace(&mut self.last_messages, wanted) != wanted {
+                    if !wanted {
+                        self.last_shown
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clear();
+                    }
+                    self.publish_lists(events);
+                }
+            }
             Command::EmbeddedNotes(shown) => {
                 // The open room's links become cards, or cards links.
                 if std::mem::replace(&mut self.embedded_notes, shown) != shown

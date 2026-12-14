@@ -5,14 +5,13 @@
 
 use std::sync::Arc;
 
-use kit::base::resolve_viewport;
 use kit::icons::{Icon, Lucide};
 use kit::primitives::{Align, ControlSize, Side, Sizable};
 use kit::scroll::SmoothScrollViewport;
 use kit::text::Input;
 use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, DropdownMenu, DropdownMenuItem,
-    HeaderBar, HeaderSurface, MarkdownView, Popover, Pressable, QrCode, SidebarTrigger, Text,
+    HeaderBar, HeaderSurface, MarkdownView, Popover, Pressable, QrCode, Text,
     toast_error, toast_info,
 };
 use gpui::{
@@ -576,10 +575,6 @@ pub fn render_header(
             );
 
         let store_search_clear = store.clone();
-        let compact_shell =
-            crate::ui::views::common::is_compact_shell_width(resolve_viewport(window, cx).width_px);
-        let sys_titlebar = store.read(cx).layout.system_title_bar.unwrap_or(false);
-        let store_compact_nav = store.clone();
         let leading_el = div()
             .flex_1()
             .min_w_0()
@@ -587,15 +582,6 @@ pub fn render_header(
             .flex()
             .items_center()
             .gap_2()
-            .when(compact_shell && sys_titlebar, |d| {
-                d.child(
-                    SidebarTrigger::new("hdr-compact-nav-toggle").on_click(move |_, win, cx| {
-                        store_compact_nav.update(cx, |st, cx| {
-                            st.toggle_sidebar(win, cx);
-                        });
-                    }),
-                )
-            })
             .child(if is_direct {
                 Icon::new(Lucide::AtSign)
                     .size(px(17.0))

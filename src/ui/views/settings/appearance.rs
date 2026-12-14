@@ -18,7 +18,7 @@ use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prel
 use hushroom_core::clock::DateFormat;
 
 use crate::ui::{
-    layout_prefs::{AnthosBaseChoice, MessageDensity, RadiusChoice},
+    layout_prefs::{AnthosBaseChoice, MessageDensity, RadiusChoice, SidebarLayout},
     store::HushroomStore,
     theme::{self, ClientStyle, CustomTheme, HushroomPalette},
     views::{
@@ -44,6 +44,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
 
     let style = s.layout.client_style;
     let density = s.layout.message_density;
+    let sidebar_layout = s.layout.sidebar_layout;
     let radius = s.layout.radius_preset;
     let style_profile = s.layout.style_profile;
     let zoom = s.layout.zoom_pct();
@@ -62,6 +63,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
 
     let st_style = store.clone();
     let st_density = store.clone();
+    let st_sidebar = store.clone();
     let st_zoom = store.clone();
     let st_zreset = store.clone();
     let st_rad = store.clone();
@@ -815,6 +817,45 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
                 )),
             )
             .description("Cozy groups avatars and headers; Compact maximizes vertical lines."),
+        )
+        .item(
+            SettingItem::new(
+                "Sidebar Layout",
+                div().w(px(360.0)).child(segmented_tabs(
+                    "app-sidebar-layout-tabs",
+                    vec![
+                        SegmentedTab::new(
+                            "side-coords",
+                            "Coordinators",
+                            sidebar_layout == SidebarLayout::Coordinators,
+                        ),
+                        SegmentedTab::new(
+                            "side-sections",
+                            "Folder Sections",
+                            sidebar_layout == SidebarLayout::Sections,
+                        ),
+                        SegmentedTab::new(
+                            "side-rail",
+                            "Folder Rail",
+                            sidebar_layout == SidebarLayout::FolderRail,
+                        ),
+                    ],
+                    &p,
+                    move |idx, _, cx| {
+                        let next = match idx {
+                            1 => SidebarLayout::Sections,
+                            2 => SidebarLayout::FolderRail,
+                            _ => SidebarLayout::Coordinators,
+                        };
+                        st_sidebar.update(cx, |st, cx| st.set_sidebar_layout(next, cx));
+                    },
+                )),
+            )
+            .description(
+                "Coordinators lists each coordinator's channels by category. Folder Sections \
+                 lists every chat in one list, a section for each folder; Folder Rail puts your \
+                 folders where the coordinators were. Folders, pins and mutes are the same in all three.",
+            ),
         )
         .item(
             SettingItem::new(

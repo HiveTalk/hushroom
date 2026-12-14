@@ -58,6 +58,18 @@ Built since the comparison, each in 0.0.7:
   change still opens without those documents. It is one of the decisions
   listed in [multi-device](multi-device.md).
 
+- **Folders are Hushroom's own.** The web client keeps its folders, pinned
+  chats and mutes in the browser alone (`cordn-chat-group-folders:<owner>`
+  and its siblings in local storage): they reach no other device and no
+  backup, a chat may be in several folders, and a folder may hold direct
+  messages. Hushroom keeps one folder list for the account, one folder a
+  group, with the mutes in it (`chat/folders.rs`, the format of the Staircase
+  app), and its paired devices share it sealed under keys made from the
+  multi-device key (`hushroom/folders/v1` in `md.rs`). Cordn's spec says
+  nothing of folders, so neither client can read the other's: someone who
+  uses both keeps two sets. Sharing them needs a folder document in the
+  spec that both clients write.
+
 - **Blurred previews of media: left out on purpose (2026-12-07).** An
   attachment may carry `blurhash` or `thumbhash` to show while the file
   loads (`encrypted-media.md` section 5). Hushroom carries both through its

@@ -4,6 +4,7 @@
 pub mod activities;
 pub mod calendar;
 pub mod call_stage;
+pub mod chat_list;
 pub mod chat_markdown;
 pub mod common;
 pub mod composer;
@@ -190,7 +191,7 @@ impl Render for HushroomRootView {
         let theme = cx.theme().clone();
         let palette = cx.global::<HushroomPalette>().clone();
         let compact_shell = common::is_compact_shell_width(resolve_viewport(window, cx).width_px);
-        let (signed_in, show_system_titlebar, voice_stage_mode, mobile_drawer_open) = {
+        let (signed_in, voice_stage_mode, mobile_drawer_open) = {
             let s = self.store.read(cx);
             let voice_stage_mode = s.app.state.selected_room().is_some_and(|room| {
                 let in_call_here = s.app.state.voice.active()
@@ -201,7 +202,6 @@ impl Render for HushroomRootView {
             });
             (
                 s.app.state.account.is_some() || s.app.state.preview,
-                s.layout.system_title_bar.unwrap_or(false),
                 voice_stage_mode,
                 s.mobile_drawer_open,
             )
@@ -301,10 +301,9 @@ impl Render for HushroomRootView {
                 .into_any_element()
         });
 
-        let mut shell = WorkspaceShell::new("hushroom-workspace-shell").center(body);
-        if !show_system_titlebar {
-            shell = shell.top_bar(window_bar::render_window_bar(&self.store, window, cx));
-        }
+        let mut shell = WorkspaceShell::new("hushroom-workspace-shell")
+            .center(body)
+            .top_bar(window_bar::render_window_bar(&self.store, window, cx));
         if let Some(status_bar) = window_bar::render_status_bar(&self.store, window, cx) {
             shell = shell.status_bar(status_bar);
         }

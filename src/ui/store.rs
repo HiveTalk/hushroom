@@ -469,6 +469,8 @@ pub struct HushroomStore {
     pub pending_link: Option<String>,
     pub pending_invite_copy: Option<String>,
     pub sidebar_open: bool,
+    /// Which chats the folder rail shows, in that sidebar layout.
+    pub chat_filter: crate::ui::views::chat_list::ChatFilter,
     pub mobile_drawer_open: bool,
     pub theme_popover_open: bool,
     pub invite_qr_open: bool,
@@ -1022,6 +1024,9 @@ impl HushroomStore {
         // Whether linked Nostr notes are looked up, before the backend
         // builds its first timeline.
         hushroom_core::chat::set_starting_embedded_notes(layout.embedded_notes.unwrap_or(true));
+        hushroom_core::chat::set_starting_last_messages(
+            layout.sidebar_layout == crate::ui::layout_prefs::SidebarLayout::FolderRail,
+        );
         let mut app = Application::default();
         // The saved choice, which the switch in settings shows: on unless
         // turned off. Without this it held only once the switch was turned.
@@ -1116,6 +1121,7 @@ impl HushroomStore {
             pending_link: if preview { None } else { open_link },
             pending_invite_copy: None,
             sidebar_open: initial_sidebar_open,
+            chat_filter: Default::default(),
             mobile_drawer_open: false,
             theme_popover_open: false,
             invite_qr_open: false,
@@ -1367,6 +1373,11 @@ impl HushroomStore {
 
     pub fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
         self.saved_account.forget();
+        let action = crate::ui::views::chat_list::select_where_listed(
+            self.layout.sidebar_layout,
+            &self.app.state,
+            action,
+        );
         if matches!(&action, Action::ViewImage { .. } | Action::CloseImage) {
             // A picture opened again starts whole, not where it was left.
             self.image_view = ImageView::default();
@@ -2651,6 +2662,26 @@ impl HushroomStore {
         cx.notify();
     }
 
+    /// Puts the folder `moved` where `onto` is in the account's folder list,
+    /// as dropping its heading on `onto`'s does.
+    #[cfg(feature = "cordn")]
+    pub fn move_folder(&mut self, moved: &str, onto: &str, cx: &mut Context<Self>) {
+        let Some(snap) = self.app.state.cordn.as_ref() else {
+            return;
+        };
+        let order: Vec<String> = snap.folders.live_folders().into_iter().map(|f| f.id.clone()).collect();
+        let Some(order) = crate::ui::views::chat_list::reordered(&order, moved, onto) else {
+            return;
+        };
+        let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
+        let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
+        let next = snap.folders.reorder(&order, stamp, by);
+        self.cordn_cmd(chat::CordnCommand::SaveFolders { folders: next }, cx);
+    }
+
+    #[cfg(not(feature = "cordn"))]
+    pub fn move_folder(&mut self, _moved: &str, _onto: &str, _cx: &mut Context<Self>) {}
+
     pub fn open_edit_or_overview_for_room(&mut self, room_id: &str, cx: &mut Context<Self>) {
         self.synced_channel_dialog_room = None;
         self.channel_category_selected = self.app.state.rooms.iter().find(|r| r.id == room_id).and_then(|r| {
@@ -3561,6 +3592,20 @@ impl HushroomStore {
 
     pub fn set_density(&mut self, density: MessageDensity, cx: &mut Context<Self>) {
         self.layout.message_density = density;
+        self.schedule_save_layout(cx);
+        cx.notify();
+    }
+
+    pub fn set_sidebar_layout(
+        &mut self,
+        layout: crate::ui::layout_prefs::SidebarLayout,
+        cx: &mut Context<Self>,
+    ) {
+        self.layout.sidebar_layout = layout;
+        // Only the folder rail's list shows each chat's newest message.
+        let wanted = layout == crate::ui::layout_prefs::SidebarLayout::FolderRail;
+        hushroom_core::chat::set_starting_last_messages(wanted);
+        self.dispatch(Action::LastMessages(wanted), cx);
         self.schedule_save_layout(cx);
         cx.notify();
     }

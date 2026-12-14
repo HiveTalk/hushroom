@@ -79,6 +79,21 @@ pub fn enter_key_sends(mode: EnterKey, touch_primary: bool, shift: bool, seconda
     if bare_sends { !shift } else { secondary }
 }
 
+/// How the chats are listed on the left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarLayout {
+    /// A rail of coordinators, each with its channels in categories.
+    #[default]
+    Coordinators,
+    /// One list of every chat: direct messages, then a section for each
+    /// folder, then the groups in none. No coordinator rail.
+    Sections,
+    /// A rail of folders (All, DMs, Groups and each folder) beside the chats
+    /// of the one picked. No coordinator rail.
+    FolderRail,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageDensity {
@@ -237,6 +252,7 @@ pub struct Layout {
     #[serde(alias = "gif_picker_width")]
     pub picker_width: Option<f32>,
     pub sidebar_collapsed: bool,
+    pub sidebar_layout: SidebarLayout,
     pub members_hidden: bool,
     pub profile_panel_hidden: bool,
     pub status_bar_visible: Option<bool>,

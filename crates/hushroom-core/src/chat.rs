@@ -137,6 +137,12 @@ pub struct ChatRoom {
     /// When the session of a Discord voice channel with people in it
     /// started, in Unix seconds, as Discord says; its row counts from it.
     pub voice_started: Option<u64>,
+    /// When its newest shown message was sent, or it was made when it has
+    /// none, in Unix seconds: what a list of chats orders by. 0 when unknown.
+    pub last_active: u64,
+    /// Its newest shown message, as one line under its name in a list of
+    /// chats.
+    pub last_message: Option<Arc<str>>,
 }
 
 impl ChatRoom {
@@ -1868,6 +1874,20 @@ pub fn starting_embedded_notes() -> bool {
     !NO_EMBEDDED_NOTES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static LAST_MESSAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the room list carries each chat's newest message, as a backend
+/// starts: only a list that shows it asks for it, since reading it costs a
+/// look at each group. [`Command::LastMessages`] changes it afterwards.
+pub fn set_starting_last_messages(wanted: bool) {
+    LAST_MESSAGES.store(wanted, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// See [`set_starting_last_messages`].
+pub fn starting_last_messages() -> bool {
+    LAST_MESSAGES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// How loading history ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum History {
@@ -1984,6 +2004,9 @@ pub enum Command {
     /// Whether the Nostr notes messages link to show as cards, looked up
     /// on relays, from now on. Off, they stay links and nothing is looked up.
     EmbeddedNotes(bool),
+    /// Whether the room list carries each chat's newest message
+    /// ([`ChatRoom::last_message`]) from now on.
+    LastMessages(bool),
     /// Show a room.
     Open(String),
     /// Close the open room.

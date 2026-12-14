@@ -76,6 +76,8 @@ pub(crate) fn test_room(id: &str, name: &str, direct: bool, members: u64) -> Cha
         empty: false,
         preview: None,
         voice_started: None,
+        last_active: 0,
+        last_message: None,
     }
 }
 
