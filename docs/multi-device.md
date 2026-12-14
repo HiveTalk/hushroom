@@ -1,7 +1,7 @@
 # Multi-device: a proposal
 
 Status: decided on 2026-12-13 and being built; written 2026-12-06. Nothing here is built,
-apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published), [stage 2](#stage-2-publish), [stage 3](#stage-3-read-in-the-right-order), [stage 4](#stage-4-forks-and-repair), the account's key package and deleting old documents in
+apart from [stage 0](#stage-0-stop-the-damage), [stage 1](#stage-1-read-what-another-device-published), [stage 2](#stage-2-publish), [stage 3](#stage-3-read-in-the-right-order), [stage 4](#stage-4-forks-and-repair), the account's key package, deleting old documents and a new pairing code in
 [stage 5](#stage-5-the-rest) and the question about
 another device's key package
 ([what goes wrong today](#what-goes-wrong-today), point 3). The decisions
@@ -258,7 +258,9 @@ Small, and worth doing whatever is decided.
   (decision 6), the pairing code reads the groups and is kept as secret
   as the account key, and the account is not used on a device with sync
   off. The two backup notices still say a backup is a copy, and that
-  pairing is what links a device.
+  pairing is what links a device. The claim about the pairing code was
+  wrong, and stage 5 corrected it: a leaked code holds sync back and shows
+  when it runs, but does not read the groups, and it can be replaced.
 
 ### Stage 1: read what another device published
 
@@ -721,8 +723,8 @@ Left for later:
   groups that is a lot to rewrite each publish. A table a group would
   scale better.
 - They are noted under the throwaway key that signed them. A new pairing
-  code (spec 11) brings a new key, and documents uploaded under the old one
-  are then left as they are unless that stage deletes them first.
+  code (spec 11) brings a new key; the device that makes it, and each
+  device given it, keeps the old one for these deletes (below).
 - The reference client's `walkGroupChain` throws when a link of the chain
   cannot be fetched, where Hushroom stops the walk and takes the tip's
   document (spec 8.5). `KEEP_EPOCHS` is set high enough that its walk
@@ -737,6 +739,88 @@ Left for later:
   the other servers in use, cordn.net's included, take such a delete is not
   known. The test runs only when `HUSHROOM_REAL_MEDIA_SERVER` names a
   server.
+
+A new pairing code, built on 2026-12-13 (`runtime/md_rotation.rs`):
+
+- The pairing code holds where the tip is and the throwaway key that
+  writes it. The tip's contents, and the document key in them, are sealed
+  to the account's own key (spec 6, 7), so a code that leaked does not
+  read the groups. Whoever has it can put an older tip back, which holds
+  the devices' sync back, and see when they sync (spec 13). Settings said
+  until now that the code reads the groups; it now says this, and that a
+  code that leaked is replaced.
+- "Make New Pairing Code", once sync is on, asks first, since the other
+  devices stop syncing with this one until each is given the new code.
+  This device publishes what it has, reads the tip, and puts the same
+  groups, document key (or none, for a tip the reference client made) and
+  servers in a tip at a new address (`d`) under a new throwaway key (spec
+  11 has both change together). Each document the old tip lists is sent
+  again under the new key, sealed afresh so at a new address, saying the
+  same; a group's names the one it stands in for as the one before it.
+  Whoever has the old code can delete what its key uploaded (a server
+  lists a key's blobs, spec 12), and could otherwise take the new tip's
+  documents away; and a device still on the old code that changes the meta
+  document deletes the one before. Only once a relay has taken the new tip does the device
+  switch to it; the new code is shown, to be pasted on the other devices.
+  The old tip is left as it was.
+- The old code is kept (`retired` in `md.config`: its key, `d` and
+  relays), by the device that made the new code and by each device paired
+  with it after another, only to delete what the device uploaded with its
+  key once nothing needs it, and dropped once nothing it uploaded is left.
+  Nothing the old code's own tip lists is deleted, and nothing at all
+  under its key while that tip cannot be read: a device given back an
+  older code than the one it made would otherwise delete the newer tip's
+  documents, which the other devices are on. So devices still on the old
+  code go on syncing with each other. A publish that waited for the tip
+  while the code changed reads the new tip, not the old.
+- A device still on the old code learns of it as spec 11 has it: another
+  device moves a group on and that device's state never comes. When a
+  message is given up after another device's commit (the two minutes of
+  stage 3 past, and the tip read with nothing newer), the device notes
+  that sync has stopped, and Settings says so: paste the new code if one
+  was made on the other device, or there if it was made here, or turn sync
+  on wherever the account is used without it, which looks the same. The
+  chat says it too, once a stop, in a dialog that opens Settings or is
+  put off; a stop found after this one went is shown there again. The
+  chat waits 20 minutes first (`SYNC_STOPPED_SHOW_AFTER_MS`): a device
+  that committed and was shut before its tip went out looks the same until
+  its document comes. It
+  shows only once a group moves on, so it can take a while; it goes when
+  the device is paired again, makes a new code itself, turns sync off, is
+  told to dismiss it, or takes in a document that moves a group on, as
+  when the other device was only late. That last is loose: a third device
+  still on the same code can clear it too. Both sides see it: the device
+  that made the code sees the commits of one left on the old code the same
+  way.
+- Tests: `tests/multi_device.rs` (the new code differs in key and `d`, the
+  new tip lists what the old did with each document sent again, a group's
+  after the one it stands in for, the old tip is left as it was, the old
+  code's key cannot delete what the new tip lists, and a device paired with the new code gets
+  the group; no new code with sync off; a device on the old code finds
+  sync stopped, but not before the wait is over, and once paired with the
+  new code catches up, and a group it made in between reaches the other;
+  the notice can be dismissed, and goes when a late document comes; it is
+  shown over the chat once a stop, after the wait, and again for a stop
+  found later; the meta document uploaded under the old key is deleted
+  with it once the old tip lists it no more, by the device that made the
+  new code and by one paired with it; a device given back the older code
+  deletes nothing the newer tip lists; a device on the old code that
+  changes the meta document and deletes its old one leaves the new tip
+  readable by a device paired after).
+
+Left for later:
+
+- What the old tip lists stays on the servers until a device still on the
+  old code moves it on, which may be never.
+- The earlier links of a group's chain stay under the old key, so whoever
+  has the old code can still delete them. A device of this account behind
+  by a few epochs then takes the tip's document instead (spec 8.5); the
+  reference client stops at a missing link.
+- Sync found stopped after 20 minutes may still be a device that is only
+  shut; its document ends the stop when it comes.
+- Nothing tells the device that made the code which devices have taken it.
+- A new code whose tip no relay took leaves the meta document sent for it
+  on the server, under a key no device keeps.
 
 ## What is not known
 

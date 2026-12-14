@@ -1636,7 +1636,23 @@ pub fn render_dialogs(
         .cordn
         .as_ref()
         .is_some_and(|snap| !snap.multi_device_enabled);
+    // Shown once a stop, over the chat, and not over another question.
+    #[cfg(feature = "cordn")]
+    let sync_stopped = s
+        .app
+        .state
+        .cordn
+        .as_ref()
+        .filter(|_| key_package_question.is_none())
+        .and_then(|snap| {
+            crate::ui::views::settings::account::sync_stopped_to_show(
+                snap.multi_device_stopped_unshown,
+                s.sync_stopped_seen,
+                s.settings_open,
+            )
+        });
     let confirm_set_aside = s.confirm_set_aside;
+    let confirm_new_pairing_code = s.confirm_new_pairing_code;
     // The coordinator being removed, with what goes with it.
     let removing_coordinator = s.confirm_remove_coordinator.as_ref().and_then(|pk| {
         s.app
@@ -2179,6 +2195,34 @@ pub fn render_dialogs(
     #[cfg(not(feature = "cordn"))]
     let _ = confirm_set_aside;
 
+    #[cfg(feature = "cordn")]
+    if confirm_new_pairing_code {
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        nodes.push(
+            AlertDialog::new("confirm-new-pairing-code", "Make a New Pairing Code?")
+                .open(true)
+                .description(crate::ui::views::settings::account::NEW_PAIRING_CODE_NOTICE)
+                .confirm_label("Make New Code")
+                .destructive(true)
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |s, cx| {
+                        s.confirm_new_pairing_code = false;
+                        s.cordn_cmd(CordnCommand::RotatePairingCode, cx);
+                    });
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| {
+                        s.confirm_new_pairing_code = false;
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        );
+    }
+    #[cfg(not(feature = "cordn"))]
+    let _ = confirm_new_pairing_code;
+
     if let Some(coordinator) = removing_coordinator {
         let st_ok = store.clone();
         let st_cancel = store.clone();
@@ -2311,6 +2355,38 @@ pub fn render_dialogs(
                     });
                 })
                 .into_any_element(),
+        );
+    }
+
+    #[cfg(feature = "cordn")]
+    if let Some(at) = sync_stopped {
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        nodes.push(
+            AlertDialog::new(
+                "sync-stopped",
+                crate::ui::views::settings::account::SYNC_STOPPED_NOTICE.0,
+            )
+            .open(true)
+            .description(crate::ui::views::settings::account::SYNC_STOPPED_ONCE)
+            .confirm_label("Open Settings")
+            .cancel_label("Not Now")
+            .on_confirm(move |_, _, cx| {
+                st_ok.update(cx, |s, cx| {
+                    s.sync_stopped_seen = Some(at);
+                    s.cordn_cmd(CordnCommand::SyncStoppedShown, cx);
+                    s.open_settings(crate::ui::store::SettingsSection::Account, cx);
+                    cx.notify();
+                });
+            })
+            .on_cancel(move |_, _, cx| {
+                st_cancel.update(cx, |s, cx| {
+                    s.sync_stopped_seen = Some(at);
+                    s.cordn_cmd(CordnCommand::SyncStoppedShown, cx);
+                    cx.notify();
+                });
+            })
+            .into_any_element(),
         );
     }
 

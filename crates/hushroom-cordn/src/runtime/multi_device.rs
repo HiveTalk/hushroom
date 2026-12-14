@@ -33,7 +33,11 @@ impl AccountRuntime {
     pub fn disable_multi_device(&self) -> Result<(), RuntimeError> {
         let mut cfg = self.md_config()?;
         cfg.enabled = false;
-        self.store.locked().save_md_config(&cfg)?;
+        {
+            let store = self.store.locked();
+            store.save_md_config(&cfg)?;
+            store.set_md_sync_stopped(None)?;
+        }
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         Ok(())
     }
@@ -225,6 +229,10 @@ impl AccountRuntime {
                     "Multi-Device tip could not be decrypted with this account".into(),
                 )
             })?;
+        // The key of the code this device had is kept to delete what it
+        // uploaded with it (12), as when it makes a new code itself.
+        let mut before = self.md_config()?;
+        before.retire_current(&payload.ephemeral_private_key_hex);
         let cfg = StoredMdConfig {
             enabled: true,
             owner_sealed: parsed.dek_private_key_hex.is_none(),
@@ -235,8 +243,13 @@ impl AccountRuntime {
             servers: parsed.servers,
             connection_string: Some(conn_str),
             last_synced_at: Some(now_unix_secs()),
+            retired: before.retired,
         };
-        self.store.locked().save_md_config(&cfg)?;
+        {
+            let store = self.store.locked();
+            store.save_md_config(&cfg)?;
+            store.set_md_sync_stopped(None)?;
+        }
         let _ = Box::pin(self.sync_multi_device_parts()).await;
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         Ok(())
@@ -460,6 +473,11 @@ impl AccountRuntime {
         // nothing needs any more (12).
         if let Err(e) = self.clean_up_documents().await {
             tracing::debug!(%e, "old documents not deleted");
+        }
+        // Sync found stopped a while ago, not yet shown over the chat: the
+        // app reads it again, as nothing else changed to make it.
+        if self.md_sync_stopped_unshown().ok().flatten().is_some() {
+            let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         }
         Ok(())
     }

@@ -284,6 +284,19 @@ impl Cordn {
                 self.on_pair_multi_device(connection_string).await
             }
             CordnCommand::DisableMultiDevice => self.on_disable_multi_device(events),
+            CordnCommand::RotatePairingCode => self.on_rotate_pairing_code(),
+            CordnCommand::DismissSyncStopped => {
+                if let Err(e) = self.runtime.dismiss_md_sync_stopped() {
+                    let _ = events.send(Event::Error(format!("Couldn't dismiss: {e}")));
+                }
+                self.publish_snapshot(events);
+            }
+            CordnCommand::SyncStoppedShown => {
+                if let Err(e) = self.runtime.note_md_sync_stopped_shown() {
+                    tracing::debug!(%e, "sync stopped not noted as shown");
+                }
+                self.publish_snapshot(events);
+            }
             CordnCommand::RevealPairingUri { reveal } => self.on_reveal_pairing_uri(reveal, events),
             CordnCommand::SyncFoldersNow => {
                 let events = events.clone();
@@ -1050,6 +1063,9 @@ impl Cordn {
             match rt.enable_multi_device().await {
                 Ok(uri) => {
                     let _ = done_tx.send(Done::PairingReady(SecretString::new(uri)));
+                    // Shown now; the sync after, with its deletes, can
+                    // take a while.
+                    let _ = done_tx.send(Done::RefreshSnapshot);
                     let _ = rt.sync_multi_device_all().await;
                     let _ = done_tx.send(Done::RefreshSnapshot);
                 }
@@ -1068,12 +1084,33 @@ impl Cordn {
         self.tasks.spawn(async move {
             match rt.pair_multi_device(&connection_string).await {
                 Ok(()) => {
+                    // Shown now; the sync after, with its deletes, can
+                    // take a while.
+                    let _ = done_tx.send(Done::RefreshSnapshot);
                     let _ = rt.sync_multi_device_all().await;
                     let _ = done_tx.send(Done::RefreshSnapshot);
                 }
                 Err(e) => {
                     let _ = done_tx.send(Done::OperationNotice(Some(format!(
                         "Couldn't pair linked device sync: {e}"
+                    ))));
+                }
+            }
+        });
+    }
+
+    fn on_rotate_pairing_code(&mut self) {
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            match rt.rotate_pairing_code().await {
+                Ok(uri) => {
+                    let _ = done_tx.send(Done::PairingReady(SecretString::new(uri)));
+                    let _ = done_tx.send(Done::RefreshSnapshot);
+                }
+                Err(e) => {
+                    let _ = done_tx.send(Done::OperationNotice(Some(format!(
+                        "Couldn't make a new pairing code: {e}"
                     ))));
                 }
             }

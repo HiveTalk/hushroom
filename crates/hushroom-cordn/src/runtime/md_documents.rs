@@ -16,7 +16,7 @@ use crate::store::{StoredAppliedDocument, StoredCommitPoint, StoredMdState};
 use std::collections::BTreeMap;
 
 /// How long one relay or server is waited for.
-const WAIT: std::time::Duration = std::time::Duration::from_secs(6);
+pub(super) const WAIT: std::time::Duration = std::time::Duration::from_secs(6);
 
 /// What one read of the tip did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -55,13 +55,13 @@ enum Applied {
 pub(super) const CHAIN_DEPTH: usize = 64;
 
 /// The lock held while the tip is read and taken in, or written.
-const MD_LOCK: &str = "\u{0}multi-device";
+pub(super) const MD_LOCK: &str = "\u{0}multi-device";
 
 /// What the relays hold of the tip.
 pub(super) struct TipRead {
     /// How many relays answered.
-    answered: usize,
-    outer: Option<NostrEvent>,
+    pub(super) answered: usize,
+    pub(super) outer: Option<NostrEvent>,
     /// Its contents, when it opens with this account.
     pub(super) contents: Option<TipContents>,
 }
@@ -203,7 +203,7 @@ impl AccountRuntime {
     }
 
     /// Takes in every document `contents` lists that this device has not.
-    async fn take_in(
+    pub(super) async fn take_in(
         &self,
         cfg: &StoredMdConfig,
         contents: &TipContents,
@@ -310,12 +310,21 @@ impl AccountRuntime {
                 tracing::warn!(%gid, %e, "catch-up after taking a document failed");
             }
         }
+        // Another device's state reached this one: sync with it goes on,
+        // as when one whose document came late was taken for stopped (11).
+        if !out.advanced.is_empty() {
+            self.clear_md_sync_stopped()?;
+        }
         Ok(out)
     }
 
     /// Where documents are fetched from: the servers the tip lists first,
     /// then this device's own.
-    fn document_servers(&self, cfg: &StoredMdConfig, contents: &TipContents) -> Vec<String> {
+    pub(super) fn document_servers(
+        &self,
+        cfg: &StoredMdConfig,
+        contents: &TipContents,
+    ) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let own = self.store_blossom_servers().unwrap_or_default();
         for s in contents.servers.iter().chain(&cfg.servers).chain(&own) {
@@ -740,7 +749,7 @@ struct PublishPlan {
 
 /// How documents are sealed: to the tip's DEK, or, for a tip without one,
 /// to the account's own key, as the reference client seals them.
-enum Sealer {
+pub(super) enum Sealer {
     Dek(DekSeal),
     Owner,
 }
@@ -768,10 +777,17 @@ impl AccountRuntime {
                 ..TipPublish::default()
             })
         };
-        let eph =
-            NostrKeys::parse_secret(&cfg.eph_hex).map_err(|e| RuntimeError::Key(e.to_string()))?;
         let lock = self.group_lock(MD_LOCK).await;
         let _guard = lock.lock().await;
+        // Read again under the lock: a new pairing code made while this
+        // waited for it moved the tip, and the old one is read by no device
+        // that has the new code (11).
+        let cfg = self.md_config()?;
+        if !self.md_ready(&cfg) {
+            return Ok(TipPublish::default());
+        }
+        let eph =
+            NostrKeys::parse_secret(&cfg.eph_hex).map_err(|e| RuntimeError::Key(e.to_string()))?;
 
         for _ in 0..PUBLISH_ATTEMPTS {
             let tip = self.read_tip(&cfg).await?;
@@ -1147,7 +1163,7 @@ impl AccountRuntime {
     /// Seals a document and puts it on the first of `servers` that takes
     /// it, signed by the tip's throwaway key, never the account's (Cordn
     /// multi-device 12). The server that took it goes first after.
-    async fn upload_document(
+    pub(super) async fn upload_document(
         &self,
         doc: &Document,
         epoch: u64,

@@ -26,8 +26,33 @@ use crate::ui::{
 /// sentence: what linking cannot undo or protect (docs/multi-device.md).
 const MULTI_DEVICE_NOTICE: (&str, &str) = (
     "Before you link another device",
-    "A linked device cannot be removed again, short of moving to a new account, so link only devices you keep. Anyone with the pairing code can read your groups: keep it as secret as your account key. Do not use this account on a device with sync turned off; its changes leave your other devices behind.",
+    "A linked device cannot be removed again, short of moving to a new account, so link only devices you keep. Keep the pairing code private: it cannot read your groups, which also takes your account key, but whoever has it can stop your devices seeing each other's changes and see when they sync. If it leaks, make a new one. Do not use this account on a device with sync turned off; its changes leave your other devices behind.",
 );
+
+/// What the devices section says when another device's changes stopped
+/// reaching this one (Cordn multi-device 11), as a heading and a sentence.
+pub(crate) const SYNC_STOPPED_NOTICE: (&str, &str) = (
+    "Sync with another device has stopped",
+    "Another of your devices changed a group, and its changes did not reach this one. If you made a new pairing code on that device, paste it below. If you made one here, paste it on that device. If the account is in use somewhere with sync turned off, turn it on there.",
+);
+
+/// What the chat says, once, when sync is first found stopped; Settings
+/// goes on saying [`SYNC_STOPPED_NOTICE`].
+pub(crate) const SYNC_STOPPED_ONCE: &str = "Another of your devices changed a group, and its changes did not reach this one. If you made a new pairing code on that device, paste it here in Settings, under Linked Devices & Cordn Sync. If you made one here, paste it on that device. If the account is in use somewhere with sync turned off, turn it on there.";
+
+/// The stop to show over the chat, if any: one the runtime has not had
+/// shown yet, that this window has not just shown either, while Settings,
+/// which says it already, is closed.
+pub(crate) fn sync_stopped_to_show(
+    unshown: Option<i64>,
+    seen_here: Option<i64>,
+    settings_open: bool,
+) -> Option<i64> {
+    unshown.filter(|at| !settings_open && seen_here != Some(*at))
+}
+
+/// What making a new pairing code does, asked before it is made.
+pub(crate) const NEW_PAIRING_CODE_NOTICE: &str = "This makes a new pairing code and stops the old one working. Your other devices stop syncing with this one until you paste the new code on each of them. Do this if the code may have leaked.";
 
 /// What turning sync on does, said beside the button: it uses the pairing
 /// this device had, or makes one, and is not how to join another device.
@@ -103,7 +128,10 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
     let st_md_pair = store.clone();
     let st_md_sync = store.clone();
     let st_md_disable = store.clone();
+    let st_md_rotate = store.clone();
+    let st_md_dismiss = store.clone();
     let md_enabled = snap.multi_device_enabled;
+    let md_stopped = snap.multi_device_stopped;
     // The pairing URI holds a private key, so it is in the state only while
     // the person asked to see it, as the secret key is.
     let md_conn_uri = store
@@ -537,6 +565,54 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                                         .child(md_status),
                                 ),
                         )
+                        .when(md_enabled && md_stopped, |d| {
+                            d.child(
+                                div()
+                                    .w_full()
+                                    .p_2p5()
+                                    .rounded_md()
+                                    .border_1()
+                                    .border_color(p.danger)
+                                    .flex()
+                                    .items_start()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(p.text)
+                                                    .child(SYNC_STOPPED_NOTICE.0),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(p.secondary)
+                                                    .child(SYNC_STOPPED_NOTICE.1),
+                                            ),
+                                    )
+                                    .child(
+                                        Button::new("acct-md-stopped-dismiss", "Dismiss")
+                                            .size(ButtonSize::Xs)
+                                            .variant(ButtonVariant::Ghost)
+                                            .on_click(move |_, _, cx| {
+                                                st_md_dismiss.update(cx, |s, cx| {
+                                                    s.cordn_cmd(
+                                                        CordnCommand::DismissSyncStopped,
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                    ),
+                            )
+                        })
                         .when(!md_enabled, |d| {
                             d.child(
                                 div()
@@ -664,6 +740,21 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                                     .on_click(move |_, _, cx| {
                                         st_md_sync.update(cx, |s, cx| {
                                             s.cordn_cmd(CordnCommand::SyncFoldersNow, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("acct-md-rotate", "Make New Pairing Code")
+                                    .size(ButtonSize::Sm)
+                                    .variant(ButtonVariant::Secondary)
+                                    .icon(Lucide::Key)
+                                    .on_click(move |_, _, cx| {
+                                        // It stops the other devices
+                                        // syncing until each is given the
+                                        // new code, so it is asked first.
+                                        st_md_rotate.update(cx, |s, cx| {
+                                            s.confirm_new_pairing_code = true;
+                                            cx.notify();
                                         });
                                     }),
                             )
@@ -834,4 +925,23 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                 }),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sync_stopped_to_show;
+
+    #[test]
+    fn a_sync_stop_is_shown_over_the_chat_once() {
+        // Nothing stopped, or the runtime noted it shown.
+        assert_eq!(sync_stopped_to_show(None, None, false), None);
+        // A stop not yet shown, with Settings closed.
+        assert_eq!(sync_stopped_to_show(Some(5), None, false), Some(5));
+        // Settings says it already.
+        assert_eq!(sync_stopped_to_show(Some(5), None, true), None);
+        // Answered here, before the runtime has noted it.
+        assert_eq!(sync_stopped_to_show(Some(5), Some(5), false), None);
+        // Another stop, after that one went.
+        assert_eq!(sync_stopped_to_show(Some(9), Some(5), false), Some(9));
+    }
 }

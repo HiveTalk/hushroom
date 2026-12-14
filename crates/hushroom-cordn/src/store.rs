@@ -229,6 +229,40 @@ pub struct StoredMdConfig {
     /// multi-device 7). Folders and read marks, which need the key, do not
     /// sync then.
     pub owner_sealed: bool,
+    /// The pairing codes this device had before (Cordn multi-device 11),
+    /// kept only to delete what it uploaded with their keys once nothing
+    /// needs it, their own tips included (12); dropped when nothing it
+    /// noted is left.
+    pub retired: Vec<StoredRetiredCode>,
+}
+
+/// Where a pairing code this device had put its tip, and the throwaway key
+/// that writes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredRetiredCode {
+    pub eph_hex: String,
+    pub d_tag: String,
+    pub relays: Vec<String>,
+}
+
+impl StoredMdConfig {
+    /// Keeps the code this device has among those it had, before it moves
+    /// to the one whose key is `next_eph`; one it had before and takes
+    /// again is no longer retired.
+    pub fn retire_current(&mut self, next_eph: &str) {
+        if !self.eph_hex.is_empty()
+            && self.eph_hex != next_eph
+            && !self.retired.iter().any(|r| r.eph_hex == self.eph_hex)
+        {
+            self.retired.push(StoredRetiredCode {
+                eph_hex: self.eph_hex.clone(),
+                d_tag: self.d_tag.clone(),
+                relays: self.relays.clone(),
+            });
+        }
+        self.retired.retain(|r| r.eph_hex != next_eph);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2558,6 +2592,41 @@ impl CordnStore {
     pub fn save_md_config(&self, cfg: &StoredMdConfig) -> Result<(), StoreError> {
         let bytes = serde_json::to_vec(cfg).unwrap_or_default();
         self.set_kv("md.config", &bytes)
+    }
+
+    /// When this device first found that another device of the account
+    /// moved a group on and sync never brought its state, if it has not
+    /// been dealt with since.
+    pub fn md_sync_stopped(&self) -> Result<Option<i64>, StoreError> {
+        Ok(self
+            .get_kv("md.sync_stopped_ms")?
+            .and_then(|b| <[u8; 8]>::try_from(b.as_slice()).ok())
+            .map(i64::from_le_bytes))
+    }
+
+    /// Sets or forgets when sync was found stopped; forgetting it forgets
+    /// too that it was shown, so a stop found after is shown again.
+    pub fn set_md_sync_stopped(&self, at_ms: Option<i64>) -> Result<(), StoreError> {
+        match at_ms {
+            Some(at) => self.set_kv("md.sync_stopped_ms", &at.to_le_bytes()),
+            None => {
+                self.conn.execute(
+                    "DELETE FROM kv WHERE key IN ('md.sync_stopped_ms', 'md.sync_stopped_shown')",
+                    [],
+                )?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Whether the stop [`Self::md_sync_stopped`] holds was shown over the
+    /// chat already.
+    pub fn md_sync_stopped_shown(&self) -> Result<bool, StoreError> {
+        Ok(self.get_kv("md.sync_stopped_shown")?.is_some())
+    }
+
+    pub fn set_md_sync_stopped_shown(&self) -> Result<(), StoreError> {
+        self.set_kv("md.sync_stopped_shown", &[1])
     }
 
     pub fn load_md_state(&self) -> Result<StoredMdState, StoreError> {

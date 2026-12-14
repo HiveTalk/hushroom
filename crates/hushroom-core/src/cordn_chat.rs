@@ -428,6 +428,14 @@ pub enum CordnCommand {
         connection_string: String,
     },
     DisableMultiDevice,
+    /// Replace the pairing code with a new one (Cordn multi-device 11),
+    /// answered like enabling, with [`Event::PairingUri`].
+    RotatePairingCode,
+    /// Forget that sync with another device was found stopped.
+    DismissSyncStopped,
+    /// Note that the stop was shown over the chat, not to be shown there
+    /// again (Settings goes on showing it).
+    SyncStoppedShown,
     /// Show the URI another device pairs with, or stop showing it. It holds
     /// a private key, so it is answered with [`Event::PairingUri`], once,
     /// and is in no snapshot. Enabling linked devices answers the same way.
@@ -603,6 +611,12 @@ pub struct CordnSnapshot {
     pub petnames: Arc<std::collections::BTreeMap<String, String>>,
     pub multi_device_enabled: bool,
     pub multi_device_last_synced: Option<i64>,
+    /// Another device of the account moved a group on and its state never
+    /// reached this one: sync with it has stopped, as when a new pairing
+    /// code was made there (Cordn multi-device 11).
+    pub multi_device_stopped: bool,
+    /// When that was found, while it has not yet been shown over the chat.
+    pub multi_device_stopped_unshown: Option<i64>,
     pub own_name: String,
     pub own_display_name: String,
     pub own_about: String,

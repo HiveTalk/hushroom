@@ -97,6 +97,24 @@ fn give_up(hold: &mut Option<StoredHold>, cursor: i64, epoch: u64, now: i64) -> 
     false
 }
 
+/// [`give_up`], noting in `sync_stopped` when the message is given up after
+/// another device's commit: that device's state never reached this one, so
+/// sync between them has stopped (multi-device 11).
+fn give_up_after(
+    hold: &mut Option<StoredHold>,
+    cursor: i64,
+    epoch: u64,
+    now: i64,
+    sync_stopped: &mut bool,
+) -> bool {
+    let after_sibling = hold
+        .as_ref()
+        .is_some_and(|h| h.sibling_commit.is_some() && h.given_up_epoch != Some(epoch));
+    let given_up = give_up(hold, cursor, epoch, now);
+    *sync_stopped |= given_up && after_sibling;
+    given_up
+}
+
 /// Whether `row` is the line saying another device's message could not be
 /// read here.
 fn is_sibling_notice(row: &MessageRecord) -> bool {
@@ -447,6 +465,9 @@ impl AccountRuntime {
             OnUnreadable::PassOver => None,
         };
         let mut rescue = false;
+        // Another device of the account moved the group on and its state
+        // never came: sync between them has stopped (multi-device 11).
+        let mut sync_stopped = false;
         let now = now_unix_millis();
 
         for msg in sorted {
@@ -510,7 +531,13 @@ impl AccountRuntime {
                 Some(bytes) => bytes,
                 None => {
                     if on_unreadable == OnUnreadable::Hold
-                        && !give_up(&mut hold, msg.cursor, group.epoch(), now)
+                        && !give_up_after(
+                            &mut hold,
+                            msg.cursor,
+                            group.epoch(),
+                            now,
+                            &mut sync_stopped,
+                        )
                     {
                         rescue = true;
                         break;
@@ -712,7 +739,13 @@ impl AccountRuntime {
                         });
                     if lost {
                         if on_unreadable == OnUnreadable::Hold
-                            && !give_up(&mut hold, msg.cursor, epoch_before, now)
+                            && !give_up_after(
+                                &mut hold,
+                                msg.cursor,
+                                epoch_before,
+                                now,
+                                &mut sync_stopped,
+                            )
                         {
                             rescue = true;
                             break;
@@ -765,6 +798,9 @@ impl AccountRuntime {
         }
         if rescue {
             self.md_rescue.notify_one();
+        }
+        if sync_stopped {
+            self.note_md_sync_stopped(now)?;
         }
 
         let summary_changed = (
