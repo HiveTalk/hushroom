@@ -2785,7 +2785,7 @@ fn a_zoomed_picture_is_decoded_again_larger_and_let_go_with_it() {
             index,
             side,
             picture: Some(Arc::new(Picture::default())),
-        });
+        })
     };
     let held = |app: &Application| {
         app.state
@@ -2815,10 +2815,19 @@ fn a_zoomed_picture_is_decoded_again_larger_and_let_go_with_it() {
     ));
     assert!(app.dispatch(sharpen(0, 2560)).is_empty(), "as large is on its way");
     assert!(app.dispatch(sharpen(1, 3072)).is_empty(), "only the picture in front");
-    sharp_comes(&mut app, 0, 2048);
-    assert_eq!(held(&app), Some((0, 3072, false)), "not the size asked");
-    sharp_comes(&mut app, 0, 3072);
-    assert_eq!(held(&app), Some((0, 3072, true)));
+    // Zoomed in fast: one decode at a time, the largest asked for next.
+    assert!(app.dispatch(sharpen(0, 3328)).is_empty(), "one is being decoded");
+    assert!(app.dispatch(sharpen(0, 3584)).is_empty(), "one is being decoded");
+    assert!(sharp_comes(&mut app, 0, 2048).is_empty());
+    assert_eq!(held(&app), Some((0, 3584, false)), "not the size asked");
+    assert!(matches!(
+        sharp_comes(&mut app, 0, 3072).as_slice(),
+        [Effect::Backend(Command::SharpImage { index: 0, side: 3584, .. })]
+    ));
+    assert_eq!(held(&app), Some((0, 3584, true)), "held until the larger comes");
+    assert!(sharp_comes(&mut app, 0, 3584).is_empty());
+    assert_eq!(held(&app), Some((0, 3584, true)));
+    assert!(app.dispatch(sharpen(0, 3584)).is_empty(), "as large is held");
 
     // Larger still, and capped: the copy held stays until the new one comes.
     assert!(matches!(

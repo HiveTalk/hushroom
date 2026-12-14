@@ -328,17 +328,22 @@ impl Application {
         {
             return vec![];
         }
-        // What was held stays in front until the larger one comes.
-        let held = viewer
+        // What was held stays in front until the larger one comes; one
+        // decode at a time, the largest asked for meanwhile coming next.
+        let (held, loading) = viewer
             .sharp
             .take()
             .filter(|sharp| sharp.index == index)
-            .and_then(|sharp| sharp.picture);
+            .map_or((None, None), |sharp| (sharp.picture, sharp.loading));
         viewer.sharp = Some(Sharp {
             index,
             side,
+            loading: loading.or(Some(side)),
             picture: held,
         });
+        if loading.is_some() {
+            return vec![];
+        }
         vec![Effect::Backend(Command::SharpImage {
             room,
             item,

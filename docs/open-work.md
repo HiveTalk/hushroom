@@ -242,9 +242,13 @@ How references and their media are fetched is in
   in front is decoded again, off the window's thread, with its long side
   as many pixels as it is drawn across, in steps of 512, at most as large
   as sent and 4096 (`sharper_side` in `src/ui/image_view.rs`,
-  `Viewer::sharp`). Only that copy is held, about 45 MiB at the most, and
-  it goes with its converted image when another picture comes to the
-  front or the viewer closes. At 100% on a Retina screen a large photo is
+  `Viewer::sharp`). One decode runs at a time; zoomed in further
+  meanwhile, the largest size asked for is decoded next. Only that copy is
+  held, 4 bytes a pixel: 48 MiB for a 4:3 photo at 4096 and 64 MiB for a
+  square one, with as much again for its texture on the GPU. It goes, with
+  its converted image, when another picture comes to the front or the
+  viewer closes. A sealed photo is read from the media cache; a picture a
+  message links to is fetched from its host again. At 100% on a Retina screen a large photo is
   still drawn from the smaller copy, a little soft; decoding it larger
   there too would cost that memory for every photo opened. To check: zoom
   a phone's photo to 300% and see it sharpen a moment after.

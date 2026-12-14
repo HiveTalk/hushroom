@@ -195,9 +195,12 @@ pub struct Viewer {
 pub struct Sharp {
     /// The attachment, by its place in the message.
     pub index: usize,
-    /// The long side asked for, in pixels.
+    /// The largest long side asked for, in pixels.
     pub side: u32,
-    /// `None` while it is decoded.
+    /// The long side being decoded, if one is: one at a time, so zooming
+    /// in fast decodes the file once or twice and not at every step.
+    pub loading: Option<u32>,
+    /// The larger copy held, until one larger still comes.
     pub picture: Option<Arc<Picture>>,
 }
 
@@ -2264,10 +2267,22 @@ impl Application {
                     && viewer.item == item
                     && let Some(sharp) = &mut viewer.sharp
                     && sharp.index == index
-                    && sharp.side == side
-                    && picture.is_some()
+                    && sharp.loading == Some(side)
                 {
-                    sharp.picture = picture;
+                    sharp.loading = None;
+                    if picture.is_some() {
+                        sharp.picture = picture;
+                    }
+                    // Zoomed in further while it was decoded.
+                    if sharp.side > side {
+                        sharp.loading = Some(sharp.side);
+                        return vec![Effect::Backend(Command::SharpImage {
+                            room,
+                            item,
+                            index,
+                            side: sharp.side,
+                        })];
+                    }
                 }
             }
             // One asked for before avatars were turned off doesn't show.
