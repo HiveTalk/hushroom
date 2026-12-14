@@ -94,7 +94,7 @@ pub const HUSHROOM_LIGHT: BuiltInTheme = BuiltInTheme {
         text: hex_rgb(0x22163d),
         secondary: hex_rgb(0x3e3060),
         muted: hex_rgb(0x5f5186),
-        faint: hex_rgb(0x7f74a6),
+        faint: hex_rgb(0x7a6fa1),
         accent: hex_rgb(0x7b2fd9),
         accent_hover: hex_rgb(0x6a22c4),
         on_accent: hex_rgb(0xffffff),
@@ -104,7 +104,7 @@ pub const HUSHROOM_LIGHT: BuiltInTheme = BuiltInTheme {
         on_danger: hex_rgb(0xffffff),
         // Cyan and amber darkened until they read as text on the light
         // ground.
-        live: hex_rgb(0x006d80),
+        live: hex_rgb(0x006577),
         loud: hex_rgb(0x8a5000),
         link: hex_rgb(0x6526c4),
         button_default: hex_rgb(0xe5dbf9),

@@ -1790,6 +1790,7 @@ fn the_hushroom_themes_pair_and_read_at_wcag_aa() {
             ("field", p.field),
             ("sunken", p.sunken),
             ("hover", p.hover),
+            ("active", p.active),
             ("button_default", p.button_default),
         ];
         let texts = [
@@ -1812,9 +1813,8 @@ fn the_hushroom_themes_pair_and_read_at_wcag_aa() {
                 );
             }
         }
-        // Text on a selected row and on the filled colors.
+        // Text on the filled colors.
         for (name, fg, bg) in [
-            ("text on active", p.text, p.active),
             ("on_accent on accent", p.on_accent, p.accent),
             ("on_accent on accent_hover", p.on_accent, p.accent_hover),
             ("on_danger on danger", p.on_danger, p.danger),
@@ -1824,7 +1824,8 @@ fn the_hushroom_themes_pair_and_read_at_wcag_aa() {
             let ratio = wcag_contrast(fg, bg);
             assert!(ratio >= 4.5, "{}: {name} is {ratio:.2}, under 4.5", bt.id);
         }
-        // Faint is for hints and timestamps; it still reads at 3:1.
+        // Faint, for hints and timestamps, is held to 3:1, under the 4.5
+        // of body text, as Yap's is.
         for (bg_name, bg) in surfaces {
             let ratio = wcag_contrast(p.faint, bg);
             assert!(ratio >= 3.0, "{}: faint on {bg_name} is {ratio:.2}", bt.id);

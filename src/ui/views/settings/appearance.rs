@@ -344,7 +344,9 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
                                     st_del.update(cx, |st, cx| {
                                         st.layout.custom_themes.retain(|c| c.id != cid_d);
                                         if st.layout.theme.as_deref() == Some(cid_d.as_str()) {
-                                            st.layout.theme = None;
+                                            // Named, as an unset theme reads
+                                            // back as the earlier default.
+                                            st.layout.theme = Some(theme::DEFAULT.id.to_owned());
                                         }
                                         st.apply_theme_globals(window, cx);
                                         st.schedule_save_layout(cx);
