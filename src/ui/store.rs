@@ -1368,6 +1368,11 @@ impl HushroomStore {
 
     pub fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
         self.saved_account.forget();
+        let action = crate::ui::views::chat_list::select_where_listed(
+            self.layout.sidebar_layout,
+            &self.app.state,
+            action,
+        );
         if matches!(&action, Action::ViewImage { .. } | Action::CloseImage) {
             // A picture opened again starts whole, not where it was left.
             self.image_view = ImageView::default();

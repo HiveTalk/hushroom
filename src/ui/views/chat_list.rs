@@ -117,6 +117,25 @@ pub fn folder_place(state: &AppState) -> Option<String> {
     state.servers.first().map(|server| server.id.clone())
 }
 
+/// What a click on a listed chat asks for. The lists without the
+/// coordinator rail hold the chats of every coordinator and the DMs
+/// together, while a room is only selected where it's listed, so one listed
+/// elsewhere is gone to first.
+pub fn select_where_listed(layout: SidebarLayout, state: &AppState, action: Action) -> Action {
+    match action {
+        Action::SelectRoom(id)
+            if layout != SidebarLayout::Coordinators
+                && state
+                    .rooms
+                    .iter()
+                    .any(|room| room.id == id && !state.in_scope(room)) =>
+        {
+            Action::Open(id)
+        }
+        action => action,
+    }
+}
+
 /// What the folder rail's pick is called, as the list heads it.
 pub fn filter_title(state: &AppState, filter: &ChatFilter) -> String {
     match filter {
@@ -186,29 +205,31 @@ pub fn render_top_bar(
             });
         },
     ));
+    // A folder is the account's own, wherever its groups are; the dialog
+    // only needs a coordinator to hang off.
+    if let Some(place) = place {
+        let store_folder = store.clone();
+        buttons = buttons.child(icon_btn(
+            "chats-new-folder-btn",
+            Lucide::FolderPlus,
+            "New Folder",
+            false,
+            Side::Bottom,
+            p,
+            move |_, cx| {
+                store_folder.update(cx, |st, cx| {
+                    st.dispatch(
+                        Action::NewChannel {
+                            place: place.clone(),
+                            kind: chat::ChannelKind::Category,
+                        },
+                        cx,
+                    );
+                });
+            },
+        ));
+    }
     if layout == SidebarLayout::Sections {
-        if let Some(place) = place {
-            let store_folder = store.clone();
-            buttons = buttons.child(icon_btn(
-                "chats-new-folder-btn",
-                Lucide::FolderPlus,
-                "New Folder",
-                false,
-                Side::Bottom,
-                p,
-                move |_, cx| {
-                    store_folder.update(cx, |st, cx| {
-                        st.dispatch(
-                            Action::NewChannel {
-                                place: place.clone(),
-                                kind: chat::ChannelKind::Category,
-                            },
-                            cx,
-                        );
-                    });
-                },
-            ));
-        }
         buttons = buttons.child(icon_btn(
             "chats-inbox-btn",
             Lucide::Inbox,
@@ -743,5 +764,34 @@ mod tests {
             .map(|room| room.id)
             .collect();
         assert_eq!(order, ["pinned", "unread", "new", "old"]);
+    }
+
+    #[test]
+    fn a_chat_listed_elsewhere_is_gone_to_in_the_new_layouts() {
+        let mut state = AppState::default();
+        state.rooms = [room("dm", true, None), room("g1", false, None)]
+            .into_iter()
+            .map(std::sync::Arc::new)
+            .collect();
+        state.servers = vec![std::sync::Arc::new(hushroom_core::chat::ChatServer {
+            id: "coord".to_owned(),
+            channels: vec!["g1".to_owned()],
+            ..Default::default()
+        })];
+        state.navigation = hushroom_core::application::Navigation::DirectMessages;
+        let pick = |layout, id: &str| {
+            select_where_listed(layout, &state, Action::SelectRoom(id.to_owned()))
+        };
+        assert!(matches!(pick(SidebarLayout::Sections, "g1"), Action::Open(id) if id == "g1"));
+        assert!(matches!(pick(SidebarLayout::FolderRail, "g1"), Action::Open(id) if id == "g1"));
+        // Where it's listed already, or in the coordinator rail, it's selected.
+        assert!(matches!(
+            pick(SidebarLayout::Sections, "dm"),
+            Action::SelectRoom(_)
+        ));
+        assert!(matches!(
+            pick(SidebarLayout::Coordinators, "g1"),
+            Action::SelectRoom(_)
+        ));
     }
 }
