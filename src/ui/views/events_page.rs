@@ -20,7 +20,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use chrono::{Datelike, Days, Months, NaiveDate};
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, MouseButton, SharedString, Window, div,
-    prelude::*, px,
+    prelude::*, px, rems,
 };
 use hushroom_core::{
     application::Action,
@@ -723,6 +723,16 @@ pub fn render(
                                 .flex()
                                 .flex_col()
                                 .gap_1p5()
+                                // The month, its week or day, large above
+                                // what is shown, as a calendar heads its page.
+                                .child(
+                                    div()
+                                        .pb_1()
+                                        .text_size(rems(1.75))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.text)
+                                        .child(page.title()),
+                                )
                                 .children(grid)
                                 .children(sections)
                                 .child(
