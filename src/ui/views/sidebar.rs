@@ -655,7 +655,7 @@ fn render_sidebar_and_dock(
                         EmptyState::new(if filter_q.is_empty() { "No Chats Here" } else { "No Matching Chats" })
                             .icon(Lucide::MessageSquare)
                             .description(if filter_q.is_empty() {
-                                "Put a group in this folder from its channel settings."
+                                "Right-click a group and pick this folder under Move to Folder."
                             } else {
                                 "Clear the filter above to see every chat here."
                             }),
@@ -3180,7 +3180,8 @@ fn render_channel_row(
                         st.copy_cordn_invite(rid_code.clone(), false, cx);
                     });
                 }),
-        )
+        );
+    let ctx = chat_list::with_move_to_folder(ctx, store, room, cx)
         .separator()
         .item(
             DropdownMenuItem::new("Leave Group")

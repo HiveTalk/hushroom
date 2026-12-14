@@ -2657,6 +2657,25 @@ impl HushroomStore {
         cx.notify();
     }
 
+    /// Moves a Cordn group into a folder, or out of any with `None`, as the
+    /// folder picker of its settings does on saving.
+    #[cfg(feature = "cordn")]
+    pub fn move_to_folder(&mut self, room_id: &str, folder: Option<&str>, cx: &mut Context<Self>) {
+        let Some(gid) = room_id.strip_prefix("staircase:") else {
+            return;
+        };
+        let Some(snap) = self.app.state.cordn.as_ref() else {
+            return;
+        };
+        let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
+        let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
+        let next = snap.folders.move_chat(gid, folder, stamp, by);
+        self.cordn_cmd(chat::CordnCommand::SaveFolders { folders: next }, cx);
+    }
+
+    #[cfg(not(feature = "cordn"))]
+    pub fn move_to_folder(&mut self, _room_id: &str, _folder: Option<&str>, _cx: &mut Context<Self>) {}
+
     pub fn open_edit_or_overview_for_room(&mut self, room_id: &str, cx: &mut Context<Self>) {
         self.synced_channel_dialog_room = None;
         self.channel_category_selected = self.app.state.rooms.iter().find(|r| r.id == room_id).and_then(|r| {
