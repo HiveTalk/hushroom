@@ -656,7 +656,7 @@ pub fn render_advanced(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
         .child(toggle_row(
             "adv-sys-bar",
             "Use Native OS Title Bar",
-            "Replace Hushroom's 34px integrated title bar with the OS window chrome (takes effect next launch).",
+            "Use the OS window frame and title bar; Hushroom's own bar stays under it with its controls (takes effect next launch).",
             sys_bar,
             &p,
             move |checked, _, cx| {

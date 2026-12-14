@@ -78,6 +78,7 @@ pub fn run(
     let exit_reason = Rc::new(Cell::new(None::<Exit>));
     let exit_for_app = exit_reason.clone();
     let system_title_bar = layout.system_title_bar.unwrap_or(false);
+    views::window_bar::set_native_chrome(system_title_bar);
     let placement = layout.window;
 
     application()
