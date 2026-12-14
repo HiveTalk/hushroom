@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::chat::OutgoingFile;
+use hushroom_cordn::runtime::SaveMediaError;
 
 /// How long signing out waits for the coordinators to take the account's
 /// key packages back.
@@ -952,11 +953,32 @@ impl Cordn {
         };
         let rt = self.runtime.clone();
         let done_tx = self.done_tx.clone();
+        const WRITE_FAILED: &str = "Could not write the file to disk.";
+        const FETCH_FAILED: &str = "Could not download and decrypt this attachment.";
         self.tasks.spawn(async move {
-            let result = match media_key.fetch(&rt, &mref).await {
-                Ok(bytes) => std::fs::write(&path, &bytes)
-                    .map_err(|_| "Could not write the file to disk."),
-                Err(_) => Err("Could not download and decrypt this attachment."),
+            let result = match media_key {
+                // Streamed to disk as it downloads: see `save_media`.
+                MediaKey::Sealed(key) => match rt.save_media(&mref, &key, &path).await {
+                    Ok(()) => Ok(()),
+                    Err(SaveMediaError::Write(err)) => {
+                        tracing::warn!(%err, "could not write a saved attachment");
+                        Err(WRITE_FAILED)
+                    }
+                    Err(SaveMediaError::Download(err)) => {
+                        tracing::warn!(%err, "could not download a saved attachment");
+                        Err(FETCH_FAILED)
+                    }
+                },
+                // A linked picture or video is held whole anyway, within its
+                // limit; it still takes its name only once it is written.
+                MediaKey::Linked => match rt.download_linked_media(&mref).await {
+                    Ok(bytes) => tokio::task::spawn_blocking(move || write_whole(&path, &bytes))
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .ok_or(WRITE_FAILED),
+                    Err(_) => Err(FETCH_FAILED),
+                },
             };
             let _ = done_tx.send(Done::Saved { room, name, result });
         });
@@ -1058,4 +1080,22 @@ impl Cordn {
             }
         });
     }
+}
+
+/// Writes `bytes` to `path` through a hidden file beside it, so a failed
+/// write leaves nothing under the name.
+fn write_whole(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let dir = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => std::path::Path::new("."),
+    };
+    let mut part = tempfile::Builder::new()
+        .prefix(".hushroom-")
+        .suffix(".part")
+        .tempfile_in(dir)?;
+    part.write_all(bytes)?;
+    part.as_file().sync_all()?;
+    part.persist(path).map_err(|e| e.error)?;
+    Ok(())
 }

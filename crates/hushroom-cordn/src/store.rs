@@ -3389,6 +3389,14 @@ impl MediaCache {
         Ok(path)
     }
 
+    /// How large the sealed copy of a file is, when the cache has one.
+    pub fn kept_len(&self, key_hex: &str) -> Option<u64> {
+        fs::metadata(self.path_for(key_hex))
+            .ok()
+            .filter(fs::Metadata::is_file)
+            .map(|meta| meta.len())
+    }
+
     pub fn load(&self, key_hex: &str) -> Result<Option<Vec<u8>>, StoreError> {
         let path = self.path_for(key_hex);
         if !path.is_file() {

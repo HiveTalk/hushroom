@@ -357,9 +357,27 @@ impl BlossomClient {
     }
 
     pub async fn fetch(&self, url: &str) -> Result<Vec<u8>, BlossomError> {
+        let res = self.open(url, REQUEST_TIMEOUT).await?;
+        let status = res.status().as_u16();
+        let bytes = res.bytes().await.map_err(|e| BlossomError::Failed {
+            message: format!("Blossom fetch body failed: {e}"),
+            status: Some(status),
+        })?;
+        Ok(bytes.to_vec())
+    }
+
+    /// A blob's response, its status checked, to read piece by piece with
+    /// [`reqwest::Response::chunk`]. `within` bounds the whole of it, the
+    /// body read included.
+    pub async fn open(
+        &self,
+        url: &str,
+        within: Duration,
+    ) -> Result<reqwest::Response, BlossomError> {
         let res = self
             .http
             .get(url)
+            .timeout(within)
             .send()
             .await
             .map_err(|e| BlossomError::Failed {
@@ -373,11 +391,7 @@ impl BlossomClient {
                 status: Some(status),
             });
         }
-        let bytes = res.bytes().await.map_err(|e| BlossomError::Failed {
-            message: format!("Blossom fetch body failed: {e}"),
-            status: Some(status),
-        })?;
-        Ok(bytes.to_vec())
+        Ok(res)
     }
 
     pub async fn verify_roundtrip(

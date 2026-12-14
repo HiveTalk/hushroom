@@ -268,6 +268,15 @@ fetching: `https` at a public host only, the same of every redirect, no
 cookie or name sent, a picture up to 20 MB and a video up to 100 MB, and
 nothing kept on disk.
 
+Saving a sealed attachment (`AccountRuntime::save_media`) streams it: each
+piece from the media server is opened as it arrives (`MediaOpener` in
+`codec/media.rs`, ChaCha20-Poly1305 put together piece by piece) and written
+to a hidden `.part` file beside the chosen name, which takes that name only
+once the tag and the plaintext's hash have been checked. A failed save
+leaves nothing, and memory does not grow with the file. A copy the media
+cache keeps is read instead when it is 16 MB or less, since the cache seals
+each file whole.
+
 The layers depend downwards only: `nostr/` knows nothing of the layers above
 it, and neither the store nor the protocol modules name a server. Cordn
 defines no servers of its own; a deployment supplies them, and
