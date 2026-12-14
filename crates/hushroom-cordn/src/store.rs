@@ -229,10 +229,40 @@ pub struct StoredMdConfig {
     /// multi-device 7). Folders and read marks, which need the key, do not
     /// sync then.
     pub owner_sealed: bool,
-    /// The throwaway keys of pairing codes this device replaced (Cordn
-    /// multi-device 11), kept only to delete what it uploaded with them
-    /// once nothing needs it (12); dropped when nothing it noted is left.
-    pub retired_eph: Vec<String>,
+    /// The pairing codes this device had before (Cordn multi-device 11),
+    /// kept only to delete what it uploaded with their keys once nothing
+    /// needs it, their own tips included (12); dropped when nothing it
+    /// noted is left.
+    pub retired: Vec<StoredRetiredCode>,
+}
+
+/// Where a pairing code this device had put its tip, and the throwaway key
+/// that writes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredRetiredCode {
+    pub eph_hex: String,
+    pub d_tag: String,
+    pub relays: Vec<String>,
+}
+
+impl StoredMdConfig {
+    /// Keeps the code this device has among those it had, before it moves
+    /// to the one whose key is `next_eph`; one it had before and takes
+    /// again is no longer retired.
+    pub fn retire_current(&mut self, next_eph: &str) {
+        if !self.eph_hex.is_empty()
+            && self.eph_hex != next_eph
+            && !self.retired.iter().any(|r| r.eph_hex == self.eph_hex)
+        {
+            self.retired.push(StoredRetiredCode {
+                eph_hex: self.eph_hex.clone(),
+                d_tag: self.d_tag.clone(),
+                relays: self.relays.clone(),
+            });
+        }
+        self.retired.retain(|r| r.eph_hex != next_eph);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

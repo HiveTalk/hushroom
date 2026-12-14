@@ -15,6 +15,7 @@
 //!   the tip: a slow one may still keep it.
 
 use super::*;
+use crate::md::TipContents;
 use crate::md::documents::Document;
 use crate::store::StoredUpload;
 
@@ -127,7 +128,7 @@ impl AccountRuntime {
         // This device's throwaway key, and those of pairing codes it
         // replaced: each upload is deleted with the key that made it.
         let mut keys: HashMap<String, NostrKeys> = HashMap::new();
-        for secret in std::iter::once(&cfg.eph_hex).chain(&cfg.retired_eph) {
+        for secret in std::iter::once(&cfg.eph_hex).chain(cfg.retired.iter().map(|r| &r.eph_hex)) {
             if let Ok(k) = NostrKeys::parse_secret(secret) {
                 keys.insert(k.public_key_hex().to_string(), k);
             }
@@ -143,15 +144,39 @@ impl AccountRuntime {
         let Some(contents) = tip.contents else {
             return Ok(out);
         };
-        let listed: HashSet<&str> = contents
-            .groups
-            .iter()
-            .map(|e| e.address.as_str())
-            .chain(contents.meta.as_deref())
-            .collect();
+        let mut listed: HashSet<String> = listed_by(&contents);
+        // Nor anything the tip of a code this device had lists: that code
+        // may be the one the other devices use, if it was given again an
+        // older one (11). A key whose tip cannot be read deletes nothing.
+        let mut unread: HashSet<String> = HashSet::new();
+        for code in &cfg.retired {
+            let Ok(key) = NostrKeys::parse_secret(&code.eph_hex) else {
+                continue;
+            };
+            let pubkey = key.public_key_hex().to_string();
+            if !due.iter().any(|u| u.uploader == pubkey) {
+                continue;
+            }
+            let old = StoredMdConfig {
+                eph_hex: code.eph_hex.clone(),
+                d_tag: code.d_tag.clone(),
+                relays: code.relays.clone(),
+                ..cfg.clone()
+            };
+            match self.read_tip(&old).await {
+                Ok(read)
+                    if read.answered > 0 && (read.outer.is_none() || read.contents.is_some()) =>
+                {
+                    listed.extend(read.contents.as_ref().map(listed_by).unwrap_or_default());
+                }
+                _ => {
+                    unread.insert(pubkey);
+                }
+            }
+        }
         let (mut deleted, mut failed) = (Vec::new(), Vec::new());
         for u in due {
-            if listed.contains(u.address.as_str()) {
+            if listed.contains(&u.address) || unread.contains(&u.uploader) {
                 continue;
             }
             let Some(key) = keys.get(&u.uploader) else {
@@ -193,12 +218,12 @@ impl AccountRuntime {
         store.save_md_uploads(&uploads)?;
         // A replaced key nothing noted needs any more is dropped.
         let mut cfg = store.load_md_config()?;
-        let before = cfg.retired_eph.len();
-        cfg.retired_eph.retain(|secret| {
-            NostrKeys::parse_secret(secret)
+        let before = cfg.retired.len();
+        cfg.retired.retain(|code| {
+            NostrKeys::parse_secret(&code.eph_hex)
                 .is_ok_and(|k| uploads.iter().any(|u| u.uploader == k.public_key_hex()))
         });
-        if cfg.retired_eph.len() != before {
+        if cfg.retired.len() != before {
             store.save_md_config(&cfg)?;
         }
         Ok(out)
@@ -250,4 +275,14 @@ impl AccountRuntime {
         }
         Ok(due)
     }
+}
+
+/// The addresses a tip lists.
+fn listed_by(contents: &TipContents) -> HashSet<String> {
+    contents
+        .groups
+        .iter()
+        .map(|e| e.address.clone())
+        .chain(contents.meta.clone())
+        .collect()
 }

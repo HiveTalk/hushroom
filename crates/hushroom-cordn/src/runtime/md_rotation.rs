@@ -11,15 +11,21 @@
 use super::md_documents::{MD_LOCK, Sealer};
 use super::*;
 use crate::md::MetaDocument;
-use crate::md::documents::Document;
+use crate::md::documents::{Document, GroupDocument};
+
+/// How long sync is found stopped before the chat says so: a device that
+/// committed and was shut before its tip went out looks the same at first,
+/// and its document ends the stop when it comes. Settings says it at once.
+pub const SYNC_STOPPED_SHOW_AFTER_MS: i64 = 20 * 60_000;
 
 impl AccountRuntime {
     /// Moves the tip to a new address under a new throwaway key and returns
     /// the pairing code for it (11). What this device has goes out first;
-    /// the new tip lists the same documents, with the meta document sent
-    /// again under the new key, so that no device still on the old code
-    /// deletes it from under the new tip (12). The other devices stop
-    /// syncing with this one until they are paired with the new code.
+    /// the new tip lists the same documents, each sent again under the new
+    /// key, so that neither a device still on the old code nor whoever has
+    /// that code deletes them from under the new tip (12). The other
+    /// devices stop syncing with this one until they are paired with the
+    /// new code.
     pub async fn rotate_pairing_code(&self) -> Result<String, RuntimeError> {
         let cfg = self.md_config()?;
         if !self.md_ready(&cfg) {
@@ -82,12 +88,39 @@ impl AccountRuntime {
         };
         let mut next = contents.clone();
         let mut new_meta = None;
-        if let Some(address) = &contents.meta {
-            let servers = self.document_servers(&cfg, &contents);
-            let opener = match &sealer {
-                Sealer::Dek(dek) => super::md_documents::Opener::Dek(dek.clone()),
-                Sealer::Owner => super::md_documents::Opener::Owner,
+        let opener = match &sealer {
+            Sealer::Dek(dek) => super::md_documents::Opener::Dek(dek.clone()),
+            Sealer::Owner => super::md_documents::Opener::Owner,
+        };
+        let mut servers = self.document_servers(&cfg, &contents);
+        // Each document the new tip lists is sent again under the new key,
+        // sealed afresh so at a new address: whoever has the old code can
+        // delete what that key uploaded, and could otherwise take the new
+        // tip's documents away. A group's says the same, after the one it
+        // stands in for.
+        let mut new_groups = Vec::new();
+        for entry in next.groups.iter_mut() {
+            let Document::Group(doc) = self
+                .fetch_document(&servers, &entry.address, &opener)
+                .await?
+            else {
+                return Err(RuntimeError::Invalid(
+                    "a group document the tip lists is not one, so the pairing code is unchanged"
+                        .into(),
+                ));
             };
+            let doc = GroupDocument {
+                issued_at: now_unix_millis(),
+                prev: Some(entry.address.clone()),
+                ..doc
+            };
+            let epoch = self.document_group(&doc)?.epoch();
+            entry.address = self
+                .upload_document(&Document::Group(doc), epoch, &sealer, &eph, &mut servers)
+                .await?;
+            new_groups.push((entry.gid.clone(), entry.address.clone()));
+        }
+        if let Some(address) = &contents.meta {
             let Document::Meta(meta) = self.fetch_document(&servers, address, &opener).await?
             else {
                 return Err(RuntimeError::Invalid(
@@ -98,7 +131,6 @@ impl AccountRuntime {
                 issued_at: now_unix_millis(),
                 ..meta
             };
-            let mut servers = servers;
             let sent = self
                 .upload_document(
                     &Document::Meta(meta.clone()),
@@ -121,9 +153,12 @@ impl AccountRuntime {
             .await
             .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
         // Sent with a tip from here on, even if no relay says so (12).
-        if let Some((address, _)) = &new_meta {
-            self.note_documents_sent(std::slice::from_ref(address))?;
-        }
+        let sent: Vec<String> = new_groups
+            .iter()
+            .map(|(_, address)| address.clone())
+            .chain(new_meta.as_ref().map(|(address, _)| address.clone()))
+            .collect();
+        self.note_documents_sent(&sent)?;
         self.relays
             .publish(&relays, event, super::md_documents::WAIT)
             .await
@@ -144,21 +179,20 @@ impl AccountRuntime {
         {
             let store = self.store.locked();
             let mut cfg = store.load_md_config()?;
-            let old = std::mem::replace(&mut cfg.eph_hex, eph.secret_hex());
-            if !old.is_empty() && !cfg.retired_eph.contains(&old) {
-                cfg.retired_eph.push(old);
-            }
+            cfg.retire_current(&eph.secret_hex());
+            cfg.eph_hex = eph.secret_hex();
             cfg.d_tag = d_tag;
             cfg.relays = relays;
             cfg.connection_string = Some(code.clone());
             cfg.last_synced_at = Some(now_unix_secs());
             store.save_md_config(&cfg)?;
+            let mut state = store.load_md_state()?;
             if let Some((address, meta)) = new_meta {
-                let mut state = store.load_md_state()?;
                 state.meta = Some(address);
                 state.last_meta = Some(meta);
-                store.save_md_state(&state)?;
             }
+            state.groups.extend(new_groups);
+            store.save_md_state(&state)?;
             store.set_md_sync_stopped(None)?;
         }
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
@@ -174,13 +208,24 @@ impl AccountRuntime {
         Ok(self.store.locked().md_sync_stopped()?)
     }
 
-    /// When sync was found stopped, if it was and that has not been shown
-    /// over the chat yet: it is shown there once a stop, and stays in
-    /// Settings until it goes.
+    /// When sync was found stopped, if it was, [`SYNC_STOPPED_SHOW_AFTER_MS`]
+    /// ago or more, and that has not been shown over the chat yet: it is
+    /// shown there once a stop, and stays in Settings until it goes.
     pub fn md_sync_stopped_unshown(&self) -> Result<Option<i64>, RuntimeError> {
+        self.md_sync_stopped_unshown_as_of(now_unix_millis())
+    }
+
+    /// [`Self::md_sync_stopped_unshown`] as if it were `now_ms`, for tests.
+    #[doc(hidden)]
+    pub fn md_sync_stopped_unshown_as_of(&self, now_ms: i64) -> Result<Option<i64>, RuntimeError> {
         let store = self.store.locked();
         Ok(match store.md_sync_stopped()? {
-            Some(at) if !store.md_sync_stopped_shown()? => Some(at),
+            Some(at)
+                if now_ms.saturating_sub(at) >= SYNC_STOPPED_SHOW_AFTER_MS
+                    && !store.md_sync_stopped_shown()? =>
+            {
+                Some(at)
+            }
             _ => None,
         })
     }

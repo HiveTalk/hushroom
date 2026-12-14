@@ -21,8 +21,8 @@ use hushroom_cordn::nostr::relay::RelayPool;
 use hushroom_cordn::nostr::signer::AccountSigner;
 use hushroom_cordn::runtime::{
     AccountRuntime, BEHIND_CHANGE_ERROR, CLEANUP_GRACE_MS, FORK_ADOPTED_NOTICE, FORK_KEPT_NOTICE,
-    LOST_TO_SIBLING_NOTICE, Repair, SIBLING_SEND_NOTICE, TransportOverride, UNDONE_CHANGE_NOTICE,
-    UNREADABLE_EVENT_PREFIX,
+    LOST_TO_SIBLING_NOTICE, Repair, SIBLING_SEND_NOTICE, SYNC_STOPPED_SHOW_AFTER_MS,
+    TransportOverride, UNDONE_CHANGE_NOTICE, UNREADABLE_EVENT_PREFIX,
 };
 use hushroom_cordn::store::CordnStore;
 
@@ -3016,10 +3016,24 @@ async fn a_new_pairing_code_moves_the_tip_and_leaves_the_old_one() {
         Some(code.as_str())
     );
 
-    // The same groups, document key and servers; the meta document sent
-    // again under the new key, saying the same.
+    // The same groups, document key and servers; each document sent again
+    // under the new key, saying the same, a group's after the one it
+    // stands in for.
     let (_, after) = fleet.tip_at(&code).await.expect("the new tip");
-    assert_eq!(after.groups, before.groups);
+    let gids = |t: &TipContents| t.groups.iter().map(|e| e.gid.clone()).collect::<Vec<_>>();
+    assert_eq!(gids(&after), gids(&before));
+    for (was, is) in before.groups.iter().zip(&after.groups) {
+        assert_ne!(was.address, is.address);
+        let (Document::Group(was_doc), Document::Group(is_doc)) = (
+            fleet.document(&fleet.desktop, &was.address).await,
+            fleet.document(&fleet.desktop, &is.address).await,
+        ) else {
+            panic!("not group documents");
+        };
+        assert_eq!(is_doc.prev.as_deref(), Some(was.address.as_str()));
+        assert_eq!(is_doc.client_state, was_doc.client_state);
+        assert_eq!(is_doc.cursor, was_doc.cursor);
+    }
     assert_eq!(after.dek_private_key_hex, before.dek_private_key_hex);
     assert_eq!(after.servers, before.servers);
     let new_meta = after.meta.clone().unwrap();
@@ -3121,40 +3135,48 @@ async fn sync_found_stopped_can_be_dismissed() {
 }
 
 /// What a device uploaded under the code it replaced is still deleted once
-/// nothing needs it, with the key it was uploaded with.
+/// nothing needs it, with the key it was uploaded with; what the old tip
+/// lists is not, while it lists it.
 #[tokio::test]
 async fn a_document_sent_under_a_replaced_code_is_still_deleted() {
-    let fleet = fleet().await;
-    fleet.turn_on_sync(&fleet.desktop).await;
+    let mut fleet = fleet().await;
+    let old_code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&old_code).await.unwrap();
     // Turning sync on sends one already, with the account's key package.
     let at_start = fleet.tip_now(&fleet.desktop).await.meta;
     let old_meta = fleet.tombstone_on(&fleet.desktop, "Left").await;
     let old_key = NostrKeys::parse_secret(&fleet.desktop.md_config().unwrap().eph_hex).unwrap();
     fleet.desktop.rotate_pairing_code().await.unwrap();
-    assert_eq!(fleet.desktop.md_config().unwrap().retired_eph.len(), 1);
+    assert_eq!(fleet.desktop.md_config().unwrap().retired.len(), 1);
 
+    // The old tip lists it still: it stays.
     let now = now_ms();
     fleet.desktop.clean_up_documents_as_of(now).await.unwrap();
-    assert!(fleet.on_server(&old_meta).await);
     let done = fleet
         .desktop
         .clean_up_documents_as_of(now + CLEANUP_GRACE_MS)
         .await
         .unwrap();
-    let mut gone = done.deleted.clone();
-    gone.sort();
-    let mut want: Vec<String> = at_start.into_iter().chain([old_meta.clone()]).collect();
-    want.sort();
-    assert_eq!(gone, want);
+    assert_eq!(done.deleted, at_start.into_iter().collect::<Vec<_>>());
+    assert!(fleet.on_server(&old_meta).await);
+
+    // The laptop, on the old code, moves the old tip on.
+    fleet.tombstone_on(&laptop, "Gone").await;
+    let done = fleet
+        .desktop
+        .clean_up_documents_as_of(now + 2 * CLEANUP_GRACE_MS)
+        .await
+        .unwrap();
+    assert_eq!(done.deleted, vec![old_meta.clone()]);
     assert!(!fleet.on_server(&old_meta).await);
-    // The group's document, sent under the old key and listed still, stays,
-    // and so does the key it needs.
-    let tip = fleet.tip_now(&fleet.desktop).await;
-    assert!(fleet.on_server(&tip.groups[0].address).await);
-    assert_eq!(
-        fleet.desktop.md_config().unwrap().retired_eph,
-        vec![old_key.secret_hex()]
-    );
+    // The group's document, sent under the old key and listed still by the
+    // old tip, stays, and so does the key it needs.
+    let (_, old_tip) = fleet.tip_at(&old_code).await.unwrap();
+    assert!(fleet.on_server(&old_tip.groups[0].address).await);
+    let retired = fleet.desktop.md_config().unwrap().retired;
+    assert_eq!(retired.len(), 1);
+    assert_eq!(retired[0].eph_hex, old_key.secret_hex());
 }
 
 /// A device still on the old code that changes the meta document deletes
@@ -3202,12 +3224,14 @@ async fn a_device_given_a_new_code_deletes_what_it_sent_under_the_old() {
     let laptop = fleet.laptop().await;
     laptop.pair_multi_device(&old_code).await.unwrap();
     let laptops = fleet.tombstone_on(&laptop, "Left").await;
+    // One the old tip lists, which stays.
+    let listed = fleet.tombstone_on(&laptop, "Also").await;
     let code = fleet.desktop.rotate_pairing_code().await.unwrap();
     laptop.pair_multi_device(&code).await.unwrap();
-    assert_eq!(laptop.md_config().unwrap().retired_eph.len(), 1);
+    assert_eq!(laptop.md_config().unwrap().retired.len(), 1);
     // Pairing again with the same code retires nothing.
     laptop.pair_multi_device(&code).await.unwrap();
-    assert_eq!(laptop.md_config().unwrap().retired_eph.len(), 1);
+    assert_eq!(laptop.md_config().unwrap().retired.len(), 1);
 
     let now = now_ms();
     laptop.clean_up_documents_as_of(now).await.unwrap();
@@ -3217,6 +3241,7 @@ async fn a_device_given_a_new_code_deletes_what_it_sent_under_the_old() {
         .unwrap();
     assert!(done.deleted.contains(&laptops), "{done:?}");
     assert!(!fleet.on_server(&laptops).await);
+    assert!(fleet.on_server(&listed).await);
 }
 
 /// Sync taken for stopped, because another device's document came after
@@ -3255,7 +3280,10 @@ async fn sync_found_stopped_is_shown_once_a_stop() {
     let old_code = fleet.turn_on_sync(&fleet.desktop).await;
     let laptop = fleet.laptop().await;
     laptop.pair_multi_device(&old_code).await.unwrap();
-    assert_eq!(laptop.md_sync_stopped_unshown().unwrap(), None);
+    assert_eq!(
+        laptop.md_sync_stopped_unshown_as_of(i64::MAX).unwrap(),
+        None
+    );
     // Nothing to note shown yet.
     laptop.note_md_sync_stopped_shown().unwrap();
 
@@ -3270,9 +3298,19 @@ async fn sync_found_stopped_is_shown_once_a_stop() {
     };
     let code = fleet.desktop.rotate_pairing_code().await.unwrap();
     let first = stop("first").await;
-    assert_eq!(laptop.md_sync_stopped_unshown().unwrap(), Some(first));
+    // Not before the wait: a device shut before its tip went out looks the
+    // same for a while.
+    let later = first + SYNC_STOPPED_SHOW_AFTER_MS;
+    assert_eq!(
+        laptop.md_sync_stopped_unshown_as_of(later - 1).unwrap(),
+        None
+    );
+    assert_eq!(
+        laptop.md_sync_stopped_unshown_as_of(later).unwrap(),
+        Some(first)
+    );
     laptop.note_md_sync_stopped_shown().unwrap();
-    assert_eq!(laptop.md_sync_stopped_unshown().unwrap(), None);
+    assert_eq!(laptop.md_sync_stopped_unshown_as_of(later).unwrap(), None);
     assert_eq!(laptop.md_sync_stopped().unwrap(), Some(first));
 
     // Paired with the new code, then left behind by another.
@@ -3280,5 +3318,85 @@ async fn sync_found_stopped_is_shown_once_a_stop() {
     assert_eq!(laptop.md_sync_stopped().unwrap(), None);
     fleet.desktop.rotate_pairing_code().await.unwrap();
     let second = stop("second").await;
-    assert_eq!(laptop.md_sync_stopped_unshown().unwrap(), Some(second));
+    assert_eq!(
+        laptop
+            .md_sync_stopped_unshown_as_of(second + SYNC_STOPPED_SHOW_AFTER_MS)
+            .unwrap(),
+        Some(second)
+    );
+}
+
+/// Whoever has the old code can delete what its key uploaded, but nothing
+/// the new tip lists: each is sent again under the new key.
+#[tokio::test]
+async fn the_old_code_cannot_delete_what_the_new_tip_lists() {
+    let mut fleet = fleet().await;
+    let old_code = fleet.turn_on_sync(&fleet.desktop).await;
+    fleet.tombstone_on(&fleet.desktop, "Left").await;
+    let code = fleet.desktop.rotate_pairing_code().await.unwrap();
+    let old_key = NostrKeys::parse_secret(
+        &decode_connection_string(&old_code)
+            .unwrap()
+            .ephemeral_private_key_hex,
+    )
+    .unwrap();
+    let (_, tip) = fleet.tip_at(&code).await.unwrap();
+    assert!(!tip.groups.is_empty());
+    let blossom = BlossomClient::new().unwrap();
+    for address in tip
+        .groups
+        .iter()
+        .map(|e| &e.address)
+        .chain(tip.meta.as_ref())
+    {
+        assert!(
+            blossom
+                .delete_signed_by(&fleet.media, address, &old_key)
+                .await
+                .is_err(),
+            "{address} went with the old key"
+        );
+        assert!(fleet.on_server(address).await);
+    }
+    // A device paired with the new code reads it all.
+    let tablet = fleet.laptop().await;
+    tablet.pair_multi_device(&code).await.unwrap();
+    let read = tablet.reconcile_tip().await.unwrap();
+    assert!(read.unresolved.is_empty(), "{read:?}");
+    assert_eq!(
+        name(&tablet, &fleet.gid).as_deref(),
+        name(&fleet.desktop, &fleet.gid).as_deref()
+    );
+}
+
+/// A device given back an older code than the one it made deletes nothing
+/// the newer tip lists, which the other devices may be on.
+#[tokio::test]
+async fn an_older_code_given_again_deletes_nothing_the_newer_tip_lists() {
+    let mut fleet = fleet().await;
+    let old_code = fleet.turn_on_sync(&fleet.desktop).await;
+    let code = fleet.desktop.rotate_pairing_code().await.unwrap();
+    let (_, newer) = fleet.tip_at(&code).await.unwrap();
+    fleet.desktop.pair_multi_device(&old_code).await.unwrap();
+
+    let now = now_ms();
+    fleet.desktop.clean_up_documents_as_of(now).await.unwrap();
+    let done = fleet
+        .desktop
+        .clean_up_documents_as_of(now + CLEANUP_GRACE_MS)
+        .await
+        .unwrap();
+    for address in newer
+        .groups
+        .iter()
+        .map(|e| &e.address)
+        .chain(newer.meta.as_ref())
+    {
+        assert!(!done.deleted.contains(address), "{done:?}");
+        assert!(fleet.on_server(address).await);
+    }
+    let tablet = fleet.laptop().await;
+    tablet.pair_multi_device(&code).await.unwrap();
+    let read = tablet.reconcile_tip().await.unwrap();
+    assert!(read.unresolved.is_empty(), "{read:?}");
 }
