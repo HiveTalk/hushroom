@@ -257,8 +257,6 @@ pub struct Layout {
     pub date_format: Option<i32>,
     pub text_size: Option<i32>,
     pub message_density: MessageDensity,
-    /// The reactions under each message show. On unless turned off.
-    pub show_reactions: Option<bool>,
     /// A long message shows cut short, with Show more. On unless turned off.
     pub collapse_long_messages: Option<bool>,
     /// A Nostr note a message links to shows as a card, looked up on
@@ -619,7 +617,12 @@ mod tests {
     #[test]
     fn the_chat_display_switches_are_on_until_turned_off_and_are_kept() {
         let unset: Layout = serde_json::from_str("{}").unwrap();
-        assert_eq!(unset.show_reactions, None);
+        // 0.1.0 saved a Show reactions switch, which is gone: a file that
+        // has it still reads.
+        let old: Layout =
+            serde_json::from_str(r#"{"show_reactions": false, "embedded_notes": false}"#)
+                .unwrap();
+        assert_eq!(old.embedded_notes, Some(false));
         assert_eq!(unset.collapse_long_messages, None);
         assert_eq!(unset.embedded_notes, None);
         let chosen = Layout {
