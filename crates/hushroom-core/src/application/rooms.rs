@@ -13,7 +13,8 @@ pub enum MenuChoice {
     Profile,
     /// Open the DM with someone.
     Message,
-    /// Keep a DM at the top of the DM list on this device, or stop.
+    /// Keep a DM at the top of the DM list, or a group at the top of its
+    /// coordinator's list and category, on this device; or stop.
     Pin,
     Unpin,
     /// Start a DM's call, or join the one going on.
@@ -197,7 +198,9 @@ impl AppState {
         if room.person.is_some() {
             choices.push(MenuChoice::Profile);
         }
-        if room.direct && !room.request && !self.preview {
+        // Any listed conversation but a thread, groups too, as cordn.net
+        // pins any chat to the top of its list.
+        if !room.request && room.parent.is_none() && !self.preview {
             choices.push(if self.pinned.contains(&room.id) {
                 MenuChoice::Unpin
             } else {
@@ -492,18 +495,13 @@ impl Application {
             .collect()
     }
 
-    /// Pins a listed DM to the top of the DM list, or unpins it.
+    /// Pins a listed DM or group to the top of its list, or unpins it.
+    /// Unpinning needs no menu: a room no longer listed unpins too.
     pub(super) fn pin(&mut self, room: String, pinned: bool) -> Vec<Effect> {
-        let choice = if pinned {
-            MenuChoice::Pin
-        } else {
-            MenuChoice::Unpin
-        };
-        if self.state.menu_choices(&room).contains(&choice) {
+        if !pinned {
             self.state.pinned.retain(|id| *id != room);
-            if pinned {
-                self.state.pinned.push(room);
-            }
+        } else if self.state.menu_choices(&room).contains(&MenuChoice::Pin) {
+            self.state.pinned.push(room);
         }
         vec![]
     }
@@ -767,7 +765,28 @@ impl Application {
     /// Shows the lists the backend sent, leaving a server or conversation
     /// that disappeared.
     pub(super) fn show_lists(&mut self) -> Vec<Effect> {
+        // The pinned rooms listed until now. One the new list leaves out was
+        // left or removed, and loses its pin; one never listed yet, as at
+        // start, keeps it, and so does every one when the list comes empty,
+        // as it does when the store can't be read.
+        let was_listed: Vec<String> = if self.listed_rooms.is_empty() {
+            vec![]
+        } else {
+            self.state
+                .pinned
+                .iter()
+                .filter(|id| self.state.rooms.iter().any(|room| room.id == **id))
+                .cloned()
+                .collect()
+        };
         let rooms = chat::sync_list(&mut self.state.rooms, self.listed_rooms.iter());
+        if !was_listed.is_empty() {
+            let gone: Vec<&String> = was_listed
+                .iter()
+                .filter(|id| !self.state.rooms.iter().any(|room| room.id == **id))
+                .collect();
+            self.state.pinned.retain(|id| !gone.contains(&id));
+        }
         let servers = chat::sync_list(&mut self.state.servers, self.listed_servers.iter());
         if rooms || servers {
             self.state.list_changes = self.state.list_changes.wrapping_add(1);

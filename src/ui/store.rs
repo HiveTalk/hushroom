@@ -1036,6 +1036,11 @@ impl HushroomStore {
         // And what loads without being asked for, before anything does.
         hushroom_core::chat::set_starting_media_privacy(layout.media_privacy());
         app.dispatch(Action::MediaPrivacy(layout.media_privacy()));
+        // The DMs and groups pinned on this device, kept in layout.json.
+        // Set as they are: the rooms they name aren't listed yet.
+        if !preview {
+            app.state.pinned = layout.pinned.clone();
+        }
         let initial_sidebar_open = !layout.sidebar_collapsed;
         let initial_share_res = layout.effective_share_resolution();
         let initial_share_fps = layout.effective_share_fps();
@@ -1419,6 +1424,7 @@ impl HushroomStore {
             .flatten();
         let effects = self.app.dispatch(action);
         self.run_effects(effects, cx);
+        self.keep_pins(cx);
         if let Some(place) = opens_directory {
             self.look_up_people_directory(place, cx);
         }
@@ -1867,6 +1873,7 @@ impl HushroomStore {
                             }
                         }
                         store.run_effects(all_effects, cx);
+                        store.keep_pins(cx);
                         store.after_state_change(cx);
                         cx.notify();
                     })
@@ -3092,6 +3099,15 @@ impl HushroomStore {
                 let _ = tx_status.send(UiWakeEvent::KeybindStatus(status));
             },
         ));
+    }
+
+    /// Saves the pinned DMs and groups when pinning, leaving or a new room
+    /// list changed them.
+    fn keep_pins(&mut self, cx: &mut Context<Self>) {
+        if !self.preview && self.layout.pinned != self.app.state.pinned {
+            self.layout.pinned = self.app.state.pinned.clone();
+            self.schedule_save_layout(cx);
+        }
     }
 
     pub fn schedule_save_layout(&mut self, cx: &mut Context<Self>) {

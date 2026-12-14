@@ -2760,6 +2760,12 @@ fn render_channel_row(
     let p_hover = p.hover;
     let group_id = SharedString::from(format!("ch-row-grp-{ix}"));
     let menu_at = row_menu_at(store, &rid, cx);
+    // Read here, not passed in, so every list that draws a channel row
+    // shows its pin.
+    let (is_pinned, can_pin) = {
+        let state = &store.read(cx).app.state;
+        (state.pinned.contains(&rid), !state.preview)
+    };
 
     let store_sel = store.clone();
     let store_chat = store.clone();
@@ -2916,8 +2922,12 @@ fn render_channel_row(
 
     let show_live_fallback =
         call_timer.is_none() && (in_this_voice || (is_voice && !room.people.is_empty()));
-    let has_trailing_idle =
-        call_timer.is_some() || show_live_fallback || mentions > 0 || unread > 0 || muted;
+    let has_trailing_idle = call_timer.is_some()
+        || show_live_fallback
+        || mentions > 0
+        || unread > 0
+        || muted
+        || is_pinned;
 
     let row = div()
         .id(SharedString::from(format!("ch-row-wrap-{ix}")))
@@ -3024,6 +3034,9 @@ fn render_channel_row(
                             })
                             .when(show_live_fallback, |dd| {
                                 dd.child(Badge::mono("LIVE").variant(BadgeVariant::Success))
+                            })
+                            .when(is_pinned, |dd| {
+                                dd.child(Icon::new(Lucide::Pin).size(px(11.0)).color(p.accent))
                             })
                             .when(muted, |dd| {
                                 dd.child(Icon::new(Lucide::BellOff).size(px(12.0)).color(p.faint))
@@ -3134,6 +3147,25 @@ fn render_channel_row(
                         } else {
                             st.mute_dialog_room = Some(rid_mute.clone());
                         }
+                    });
+                }),
+        );
+    }
+    if can_pin {
+        let store_pin = store.clone();
+        let rid_pin = rid.clone();
+        ctx = ctx.item(
+            DropdownMenuItem::new(if is_pinned { "Unpin from Top" } else { "Pin to Top" })
+                .icon(if is_pinned { Lucide::PinOff } else { Lucide::Pin })
+                .on_click(move |_, cx| {
+                    store_pin.update(cx, |st, cx| {
+                        st.dispatch(
+                            Action::Pin {
+                                room: rid_pin.clone(),
+                                pinned: !is_pinned,
+                            },
+                            cx,
+                        );
                     });
                 }),
         );
