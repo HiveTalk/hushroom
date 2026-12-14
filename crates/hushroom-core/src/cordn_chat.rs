@@ -93,6 +93,7 @@ use expressions::{ExpressionSource, expression_file};
 use timeline::TimelineWindow;
 use crate::chat::VoicePlayback;
 mod key_package_answers;
+mod own_picture;
 mod reference_cards;
 mod reminders;
 mod rooms;
@@ -847,19 +848,26 @@ pub fn can_restore(root: &Path) -> bool {
     hushroom_cordn::can_restore(&data_dir(root))
 }
 
-/// Whose identity is saved under `root`, read without its key: see
-/// [`hushroom_cordn::store::saved_identity`].
+/// The identity saved under `root` when it can be resumed (exactly when
+/// [`can_restore`] says so), with what the sign-in screen shows of it: see
+/// [`hushroom_cordn::store::restorable_identity`]. One open of the database
+/// answers both.
 pub fn saved_account(root: &Path) -> Option<crate::chat::SavedAccount> {
-    hushroom_cordn::store::saved_identity(&data_dir(root)).and_then(|found| {
-        saved_account_from(&found.pubkey, &found.details)
-    })
+    let dir = data_dir(root);
+    let found = hushroom_cordn::store::restorable_identity(&dir)?;
+    let mut account = saved_account_from(&found.pubkey, &found.details);
+    account.picture_file = account
+        .picture
+        .as_deref()
+        .and_then(|url| own_picture::find(&dir, url));
+    Some(account)
 }
 
 /// What the sign-in screen shows of the account `pubkey` whose own profile
-/// is `details`: its display name, else its name, and its npub. `None` for
-/// a key that is not one.
-fn saved_account_from(pubkey: &str, details: &ProfileDetails) -> Option<crate::chat::SavedAccount> {
-    let npub = encode_npub(pubkey)?;
+/// is `details`: its display name, else its name, and its npub (or the key
+/// as it is, should it not make one).
+fn saved_account_from(pubkey: &str, details: &ProfileDetails) -> crate::chat::SavedAccount {
+    let npub = encode_npub(pubkey).unwrap_or_else(|| pubkey.to_owned());
     let filled = |value: &Option<String>| {
         value
             .as_deref()
@@ -867,11 +875,12 @@ fn saved_account_from(pubkey: &str, details: &ProfileDetails) -> Option<crate::c
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
     };
-    Some(crate::chat::SavedAccount {
+    crate::chat::SavedAccount {
         name: filled(&details.display_name).or_else(|| filled(&details.name)),
         short_npub: short_npub(&npub),
         picture: filled(&details.picture),
-    })
+        picture_file: None,
+    }
 }
 
 /// How the identity under `root` keeps the key that opens it.
@@ -2282,6 +2291,15 @@ impl Cordn {
         if !self.media_gate.privacy.avatars {
             return;
         }
+        // The account's own picture is also kept small and unsealed, for
+        // the sign-in screen: see `own_picture`.
+        let own_picture = self
+            .runtime
+            .store_profile(&self.runtime.pubkey_hex())
+            .ok()
+            .flatten()
+            .and_then(|p| p.details.picture)
+            .filter(|url| urls.contains(url));
         for url in urls {
             if !url.starts_with("http://") && !url.starts_with("https://") {
                 continue;
@@ -2291,14 +2309,26 @@ impl Cordn {
             }
             let rt = self.runtime.clone();
             let done_tx = self.done_tx.clone();
+            // Once per picture: a copy already kept is not made again.
+            let keep_in = (own_picture.as_ref() == Some(&url))
+                .then(|| self.runtime.data_dir())
+                .filter(|dir| own_picture::find(dir, &url).is_none());
             self.tasks.spawn(async move {
                 let picture = match rt.blossom_client().fetch(&url).await {
                     Ok(bytes) if bytes.len() <= PREVIEW_MAX_BYTES => {
-                        tokio::task::spawn_blocking(move || decode_preview(&bytes))
-                            .await
-                            .ok()
-                            .flatten()
-                            .map(Arc::new)
+                        let kept_url = url.clone();
+                        tokio::task::spawn_blocking(move || {
+                            if let Some(dir) = keep_in
+                                && let Err(error) = own_picture::keep(&dir, &kept_url, &bytes)
+                            {
+                                tracing::debug!(%error, "the own picture was not kept for sign-in");
+                            }
+                            decode_preview(&bytes)
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(Arc::new)
                     }
                     _ => None,
                 };
@@ -2769,7 +2799,7 @@ mod tests {
     fn a_saved_account_is_named_as_its_own_profile_says() {
         let pubkey = "ab".repeat(32);
         let npub = encode_npub(&pubkey).unwrap();
-        let shown = |details: ProfileDetails| saved_account_from(&pubkey, &details).unwrap();
+        let shown = |details: ProfileDetails| saved_account_from(&pubkey, &details);
 
         let both = shown(ProfileDetails {
             name: Some("alice".into()),
@@ -2796,13 +2826,17 @@ mod tests {
         assert_eq!(nothing.name, None);
         assert_eq!(nothing.short_npub, both.short_npub);
 
-        assert_eq!(saved_account_from("not a key", &ProfileDetails::default()), None);
+        assert_eq!(
+            saved_account_from("not a key", &ProfileDetails::default()).short_npub,
+            "not a key"
+        );
     }
 
     /// Read from the folder as sign-in finds it: nothing before an account
-    /// is made, its name after, and still once the key file is gone.
+    /// is made, its name and the copy of its own picture after, and nothing
+    /// once its key file is gone, as resuming could not open it.
     #[test]
-    fn the_saved_account_is_read_from_the_folder_without_its_key() {
+    fn the_saved_account_is_read_from_the_folder_as_resume_would_open_it() {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(saved_account(root.path()), None);
 
@@ -2812,17 +2846,39 @@ mod tests {
             store.set_account(&keys, 1).unwrap();
             let alice = ProfileDetails {
                 name: Some("Alice".into()),
+                picture: Some("https://example.com/alice.png".into()),
                 ..Default::default()
             };
             store.upsert_profile(keys.public_key_hex(), &alice, 1).unwrap();
         }
         let npub = encode_npub(keys.public_key_hex()).unwrap();
-        std::fs::remove_file(data_dir(root.path()).join("master.key")).unwrap();
 
         let found = saved_account(root.path()).unwrap();
         assert_eq!(found.name.as_deref(), Some("Alice"));
         assert_eq!(found.short_npub, short_npub(&npub));
-        assert_eq!(found.picture, None);
+        assert_eq!(found.picture.as_deref(), Some("https://example.com/alice.png"));
+        assert_eq!(found.picture_file, None, "no copy until it is fetched");
+
+        // A copy kept of another picture is not hers.
+        let one_pixel = {
+            let mut out = Vec::new();
+            image::DynamicImage::new_rgba8(1, 1)
+                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+                .unwrap();
+            out
+        };
+        let dir = data_dir(root.path());
+        own_picture::keep(&dir, "https://example.com/old.png", &one_pixel).unwrap();
+        assert_eq!(saved_account(root.path()).unwrap().picture_file, None);
+        own_picture::keep(&dir, "https://example.com/alice.png", &one_pixel).unwrap();
+        assert_eq!(
+            saved_account(root.path()).unwrap().picture_file,
+            Some(own_picture::path(&dir, "https://example.com/alice.png"))
+        );
+
+        std::fs::remove_file(dir.join("master.key")).unwrap();
+        assert_eq!(saved_account(root.path()), None);
+        assert!(!can_restore(root.path()));
     }
 
     #[test]

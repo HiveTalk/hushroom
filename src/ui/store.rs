@@ -60,6 +60,8 @@ const EVENT_BATCH: usize = 256;
 struct SavedHere {
     resumable: bool,
     account: Option<Arc<chat::SavedAccount>>,
+    /// Its kept picture, decoded once.
+    picture: Option<Arc<RenderImage>>,
 }
 
 /// Events sent from platform OS threads (notifications, tray, single-instance listener, keybinds)
@@ -1371,21 +1373,37 @@ impl HushroomStore {
         self.saved_here().resumable
     }
 
-    /// Whose account Resume Session would open, as far as the folder tells
-    /// without its key: read with [`Self::can_restore`] and kept as long.
+    /// Whose account Resume Session would open, from what its folder keeps
+    /// unsealed: read with [`Self::can_restore`], in the same open of the
+    /// database, and kept as long.
     pub fn saved_account(&self) -> Option<Arc<chat::SavedAccount>> {
         self.saved_here().account
     }
 
+    /// The saved account's picture, from the small copy its folder keeps:
+    /// none with Load avatars and banners off.
+    pub fn saved_account_picture(&self) -> Option<Arc<RenderImage>> {
+        if !self.app.state.media.avatars {
+            return None;
+        }
+        self.saved_here().picture
+    }
+
     fn saved_here(&self) -> SavedHere {
         self.saved_account.get_or(|| {
-            let resumable = chat::can_restore(&self.root);
+            // One read of the folder says both whether it can be resumed
+            // and whose it is.
+            let account = chat::saved_account(&self.root).map(Arc::new);
+            let resumable = account.is_some()
+                || (!cfg!(feature = "cordn") && chat::can_restore(&self.root));
+            let picture = account
+                .as_ref()
+                .and_then(|account| account.picture_file.as_deref())
+                .and_then(|file| super::images::path_to_thumbnail(file, 96));
             SavedHere {
                 resumable,
-                account: resumable
-                    .then(|| chat::saved_account(&self.root))
-                    .flatten()
-                    .map(Arc::new),
+                account,
+                picture,
             }
         })
     }

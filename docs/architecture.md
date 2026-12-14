@@ -207,6 +207,12 @@ opens the file. What follows from that:
   keep out a program already running as this user: Windows and the Secret
   Service give an item to any of the user's programs, and macOS asks first.
 - Settings, Advanced, shows under the data folder which of the two holds.
+- Not everything is sealed. The account's public key and the profiles the
+  device keeps (names, picture addresses) are plain in its database, and a
+  96-pixel copy of the account's own picture, `own-picture-<hash>.png`, is
+  kept beside it once the picture has been fetched with Load avatars and
+  banners on. The sign-in screen reads these to name the saved account
+  without its key or a fetch (`saved_account` in `cordn_chat.rs`).
 
 In memory, the types that hold MLS secrets (the epoch's secrets, the secret
 tree, path secrets, private keys, a key package's private part, a group's

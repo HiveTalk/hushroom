@@ -2637,6 +2637,16 @@ pub(crate) fn decode_preview(data: &[u8]) -> Option<Picture> {
     decode_kept_picture(data, PREVIEW_WIDTH, PREVIEW_HEIGHT, Kept::Nowhere, 0)
 }
 
+/// The still in `data`, or an animation's first frame, with the same limits
+/// as [`decode_preview`], fitted to `width` by `height` and turned upright.
+#[cfg(feature = "cordn")]
+pub(crate) fn decode_still_picture(data: &[u8], width: u32, height: u32) -> Option<image::RgbaImage> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()
+        .ok()?;
+    decode_still(reader, width, height)
+}
+
 /// Decode a custom emoji or inline GIF at the size expressions show, as a
 /// still like [`decode_preview`].
 #[cfg(any(feature = "cordn", test))]
@@ -3115,21 +3125,26 @@ pub fn can_restore(root: &std::path::Path) -> bool {
     }
 }
 
-/// Whose account the sign-in screen offers to resume, as far as this device
-/// tells without opening it.
+/// Whose account the sign-in screen offers to resume, from what its folder
+/// keeps unsealed: nothing is fetched or decrypted for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedAccount {
     /// The account's own profile name, when this device keeps one.
     pub name: Option<String>,
     /// The account's `npub1…`, shortened to its two ends.
     pub short_npub: String,
-    /// Its profile picture's address. Only the address is kept unsealed;
-    /// the picture would have to be fetched.
+    /// Its profile picture's address, a plain column in the database; only
+    /// cached copies of the picture itself are sealed. Used to find
+    /// [`Self::picture_file`].
     pub picture: Option<String>,
+    /// The small unsealed copy of that picture this device kept when it was
+    /// last fetched, if there is one.
+    pub picture_file: Option<std::path::PathBuf>,
 }
 
-/// The account saved under `root`, read without its key (see
-/// [`SavedAccount`]). `None` when there is none, or it cannot be read.
+/// The account saved under `root` when it can be resumed, as
+/// [`can_restore`] says, with what the sign-in screen shows of it. Always
+/// `None` without Cordn, where `can_restore` answers alone.
 pub fn saved_account(root: &std::path::Path) -> Option<SavedAccount> {
     #[cfg(feature = "cordn")]
     {

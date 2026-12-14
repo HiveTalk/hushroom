@@ -675,6 +675,17 @@ impl AccountRuntime {
         Ok(store.profiles()?)
     }
 
+    /// The profile this device keeps for `pubkey`, if any.
+    pub fn store_profile(&self, pubkey: &str) -> Result<Option<ProfileRecord>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(store.profile(pubkey)?)
+    }
+
+    /// The account's folder: its database, key file and media.
+    pub fn data_dir(&self) -> std::path::PathBuf {
+        self.store.locked().root_dir().to_path_buf()
+    }
+
     pub fn store_pending_welcomes(&self) -> Result<Vec<WelcomeRecord>, RuntimeError> {
         let store = self.store.locked();
         Ok(store.pending_welcomes()?)

@@ -581,35 +581,47 @@ pub fn adopt_database_name(dir: &Path) -> Result<bool, StoreError> {
     Ok(true)
 }
 
-/// Whose account is saved in `dir`, as far as the database tells without its
-/// key: the account's public key and what its own profile last said.
+/// The account saved in `dir` that a resume would open: its public key and
+/// what its own profile last said on this device.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedIdentity {
     /// Lowercase hex.
     pub pubkey: String,
-    /// Empty when this device keeps no profile for the account.
+    /// Empty when this device keeps no profile for the account. Only the
+    /// name, display name and picture address are read.
     pub details: ProfileDetails,
 }
 
-/// The account saved in `dir`, read without `master.key`: the public key
-/// and the account's own profile are kept unsealed, and nothing sealed is
-/// read. The account the store holds is the one a resume opens; it keeps
-/// one at a time. `None` when there is no database or no account in it.
-pub fn saved_identity(dir: &Path) -> Option<SavedIdentity> {
-    use rusqlite::OpenFlags;
+/// The account in `dir` when it can be resumed: `master.key` opens its
+/// saved secret, as [`can_restore`] asks. The public key and the account's
+/// own profile are plain columns, read on the same connection; nothing
+/// sealed is opened beyond that check, and nothing is written, though
+/// opening the database may leave SQLite's empty `-wal` and `-shm` files
+/// beside it. The store keeps one account at a time, so this is the one a
+/// resume opens.
+pub fn restorable_identity(dir: &Path) -> Option<SavedIdentity> {
+    if !dir.join("master.key").is_file() {
+        return None;
+    }
+    let master_key = crate::device_key::read_master_key(dir).ok()?;
     let db_path = crate::device_key::database_path(dir);
     if !db_path.is_file() {
         return None;
     }
-    // Read-only, so that looking changes nothing in the folder.
-    let conn = Connection::open_with_flags(
-        &db_path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .ok()?;
-    let pubkey: String = conn
-        .query_row("SELECT pubkey FROM accounts LIMIT 1", [], |r| r.get(0))
+    let conn = Connection::open(&db_path).ok()?;
+    let (sealed, pubkey): (Vec<u8>, String) = conn
+        .query_row("SELECT secret_enc, pubkey FROM accounts LIMIT 1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .ok()?;
+    let plain = open_with_key(&master_key, &sealed)
+        .map(Zeroizing::new)
+        .ok()?;
+    if <[u8; 32]>::try_from(plain.as_slice()).is_err()
+        && serde_json::from_slice::<StoredAccountAuth>(&plain).is_err()
+    {
+        return None;
+    }
     let pubkey = pubkey.to_ascii_lowercase();
     let details = conn
         .query_row(
@@ -633,20 +645,7 @@ pub fn saved_identity(dir: &Path) -> Option<SavedIdentity> {
 
 /// Returns `true` when `<dir>` contains an initialized, restorable account.
 pub fn can_restore(dir: &Path) -> bool {
-    if !dir.join("master.key").is_file() {
-        return false;
-    }
-    let Ok(master_key) = crate::device_key::read_master_key(dir) else {
-        return false;
-    };
-    let Some(sealed) = saved_account(dir) else {
-        return false;
-    };
-    let Ok(plain) = open_with_key(&master_key, &sealed).map(Zeroizing::new) else {
-        return false;
-    };
-    <[u8; 32]>::try_from(plain.as_slice()).is_ok()
-        || serde_json::from_slice::<StoredAccountAuth>(&plain).is_ok()
+    restorable_identity(dir).is_some()
 }
 
 impl CordnStore {
@@ -4080,13 +4079,13 @@ mod tests {
         assert!(can_restore(dir.path()));
     }
 
-    /// Whose account a folder holds is read without its key: the public key
-    /// and the account's own profile, not anyone else's, and nothing is
-    /// written while looking.
+    /// The account a resume would open is read with the check that says it
+    /// can be: its public key and its own profile, not anyone else's; and
+    /// none once its key file is gone.
     #[test]
-    fn the_saved_identity_is_read_without_the_key() {
+    fn the_restorable_identity_is_the_saved_account_and_its_own_profile() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(saved_identity(dir.path()), None);
+        assert_eq!(restorable_identity(dir.path()), None);
         assert!(
             !crate::device_key::database_path(dir.path()).exists(),
             "looking makes no database"
@@ -4098,7 +4097,7 @@ mod tests {
             let store = CordnStore::open(dir.path()).unwrap();
             store.set_account(&keys, 1).unwrap();
         }
-        let found = saved_identity(dir.path()).unwrap();
+        let found = restorable_identity(dir.path()).unwrap();
         assert_eq!(found.pubkey, own);
         assert_eq!(found.details, ProfileDetails::default());
 
@@ -4116,8 +4115,7 @@ mod tests {
                 .unwrap();
             store.upsert_profile(&own, &profile("alice"), 3).unwrap();
         }
-        fs::remove_file(dir.path().join("master.key")).unwrap();
-        let found = saved_identity(dir.path()).unwrap();
+        let found = restorable_identity(dir.path()).unwrap();
         assert_eq!(found.pubkey, own);
         assert_eq!(found.details.name.as_deref(), Some("alice"));
         assert_eq!(found.details.display_name.as_deref(), Some("alice D"));
@@ -4126,6 +4124,11 @@ mod tests {
             Some("https://example.com/alice.png")
         );
         assert_eq!(found.details.about, None, "only what the card shows");
+        assert!(can_restore(dir.path()));
+
+        fs::remove_file(dir.path().join("master.key")).unwrap();
+        assert_eq!(restorable_identity(dir.path()), None);
+        assert!(!can_restore(dir.path()));
     }
 
     #[test]
