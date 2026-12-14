@@ -614,6 +614,91 @@ fn pinned_dms_come_first_in_the_order_pinned() {
 }
 
 #[test]
+fn pinned_groups_come_first_in_their_coordinators_list_and_category() {
+    let mut app = connected();
+    let in_category = |id: &str, name: &str, category: &str| ChatRoom {
+        category: category.into(),
+        ..preview_room(id, name, false, 3)
+    };
+    app.apply(Event::Rooms(RoomIndex {
+        rooms: vec![
+            preview_room("dm", "DM", true, 2),
+            in_category("general", "general", "Text"),
+            in_category("games", "games", "Text"),
+            in_category("news", "news", "Text"),
+            ChatRoom {
+                voice: true,
+                ..in_category("lounge", "Lounge", "Voice")
+            },
+            in_category("party", "party", "Voice"),
+        ],
+        servers: vec![ChatServer {
+            id: "friends".into(),
+            name: "Friends".into(),
+            channels: ["general", "games", "news", "lounge", "party"]
+                .map(String::from)
+                .into(),
+            ..Default::default()
+        }],
+    }));
+    app.dispatch(Action::Navigate(Navigation::Server("friends".into())));
+    let order = |app: &Application| -> Vec<String> {
+        app.state.scoped_rooms().map(|r| r.id.clone()).collect()
+    };
+    let in_order = |app: &Application, category: &str| -> Vec<String> {
+        app.state
+            .scoped_rooms()
+            .filter(|r| r.category == category)
+            .map(|r| r.id.clone())
+            .collect()
+    };
+    assert_eq!(order(&app), ["general", "games", "news", "lounge", "party"]);
+    // A group offers pinning as a DM does, a voice channel too: it is a
+    // group with a chat of its own.
+    assert!(app.state.menu_choices("news").contains(&MenuChoice::Pin));
+    assert!(app.state.menu_choices("party").contains(&MenuChoice::Pin));
+    app.dispatch(Action::Pin {
+        room: "news".into(),
+        pinned: true,
+    });
+    app.dispatch(Action::Pin {
+        room: "party".into(),
+        pinned: true,
+    });
+    assert_eq!(app.state.pinned, ["news", "party"]);
+    assert!(app.state.menu_choices("news").contains(&MenuChoice::Unpin));
+    assert_eq!(order(&app), ["news", "party", "general", "games", "lounge"]);
+    // Each category lists its pinned groups first, the rest as they were.
+    assert_eq!(in_order(&app, "Text"), ["news", "general", "games"]);
+    assert_eq!(in_order(&app, "Voice"), ["party", "lounge"]);
+    app.dispatch(Action::Pin {
+        room: "news".into(),
+        pinned: false,
+    });
+    assert_eq!(app.state.pinned, ["party"]);
+    assert_eq!(in_order(&app, "Text"), ["general", "games", "news"]);
+    // DMs and groups share the one list, each sorted in its own place.
+    app.dispatch(Action::Pin {
+        room: "dm".into(),
+        pinned: true,
+    });
+    assert_eq!(app.state.pinned, ["party", "dm"]);
+    assert_eq!(order(&app), ["party", "general", "games", "news", "lounge"]);
+}
+
+#[test]
+fn the_preview_offers_no_pinning_of_groups() {
+    let mut app = connected();
+    app.state.preview = true;
+    assert!(!app.state.menu_choices("general").contains(&MenuChoice::Pin));
+    app.dispatch(Action::Pin {
+        room: "general".into(),
+        pinned: true,
+    });
+    assert!(app.state.pinned.is_empty());
+}
+
+#[test]
 fn room_membership_loss_moves_selection_and_server_loss_returns_to_dms() {
     let mut app = connected();
     app.dispatch(Action::Navigate(Navigation::Server("friends".into())));
@@ -2046,11 +2131,11 @@ fn menus_offer_what_fits_their_conversation_or_server() {
     );
     assert_eq!(
         app.state.menu_choices("general"),
-        [MarkRead, Invite, LeaveGroup, CopyLink, CopyId]
+        [MarkRead, Pin, Invite, LeaveGroup, CopyLink, CopyId]
     );
     assert_eq!(
         app.state.menu_choices("lounge"),
-        [JoinVoice, Invite, LeaveGroup, CopyLink, CopyId]
+        [JoinVoice, Pin, Invite, LeaveGroup, CopyLink, CopyId]
     );
     assert_eq!(
         app.state.menu_choices("friends"),

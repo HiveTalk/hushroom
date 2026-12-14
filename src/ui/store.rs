@@ -1031,6 +1031,11 @@ impl HushroomStore {
         // And what loads without being asked for, before anything does.
         hushroom_core::chat::set_starting_media_privacy(layout.media_privacy());
         app.dispatch(Action::MediaPrivacy(layout.media_privacy()));
+        // The DMs and groups pinned on this device, kept in layout.json.
+        // Set as they are: the rooms they name aren't listed yet.
+        if !preview {
+            app.state.pinned = layout.pinned.clone();
+        }
         let initial_sidebar_open = !layout.sidebar_collapsed;
         let initial_share_res = layout.effective_share_resolution();
         let initial_share_fps = layout.effective_share_fps();
@@ -1397,6 +1402,7 @@ impl HushroomStore {
             self.events_page = None;
         }
         let is_send = matches!(action, Action::Send);
+        let pins = matches!(action, Action::Pin { .. });
         let opens_directory = matches!(action, Action::OpenJoinServer)
             .then(|| match self.join_tab {
                 JoinTab::NewDm => Some(crate::ui::views::people_directory::DirectoryPlace::NewDm),
@@ -1408,6 +1414,10 @@ impl HushroomStore {
             .flatten();
         let effects = self.app.dispatch(action);
         self.run_effects(effects, cx);
+        if pins && !self.preview && self.layout.pinned != self.app.state.pinned {
+            self.layout.pinned = self.app.state.pinned.clone();
+            self.schedule_save_layout(cx);
+        }
         if let Some(place) = opens_directory {
             self.look_up_people_directory(place, cx);
         }

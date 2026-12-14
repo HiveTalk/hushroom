@@ -13,7 +13,8 @@ pub enum MenuChoice {
     Profile,
     /// Open the DM with someone.
     Message,
-    /// Keep a DM at the top of the DM list on this device, or stop.
+    /// Keep a DM at the top of the DM list, or a group at the top of its
+    /// coordinator's list and category, on this device; or stop.
     Pin,
     Unpin,
     /// Start a DM's call, or join the one going on.
@@ -197,7 +198,9 @@ impl AppState {
         if room.person.is_some() {
             choices.push(MenuChoice::Profile);
         }
-        if room.direct && !room.request && !self.preview {
+        // Any listed conversation but a thread, groups too, as cordn.net
+        // pins any chat to the top of its list.
+        if !room.request && room.parent.is_none() && !self.preview {
             choices.push(if self.pinned.contains(&room.id) {
                 MenuChoice::Unpin
             } else {
@@ -492,7 +495,7 @@ impl Application {
             .collect()
     }
 
-    /// Pins a listed DM to the top of the DM list, or unpins it.
+    /// Pins a listed DM or group to the top of its list, or unpins it.
     pub(super) fn pin(&mut self, room: String, pinned: bool) -> Vec<Effect> {
         let choice = if pinned {
             MenuChoice::Pin

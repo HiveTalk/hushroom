@@ -267,8 +267,9 @@ pub struct AppState {
     /// The events of each group that has any, by room id: those not
     /// cancelled when the group's events were last read, past ones too.
     pub calendars: std::collections::BTreeMap<String, Vec<crate::calendar_event::Listed>>,
-    /// DMs pinned to the top of the DM list on this device, by room id, the
-    /// first pinned first.
+    /// DMs pinned to the top of the DM list, and groups to the top of
+    /// their coordinator's list and category, on this device, by room id,
+    /// the first pinned first.
     pub pinned: Vec<String>,
     pub person_dialog: Option<PersonDialog>,
     /// The join dialog, while it's open.
@@ -662,8 +663,9 @@ impl AppState {
     /// server hides, and the channels it leaves off a list of those this
     /// account follows, with their threads. It finds the server once, so it
     /// suits going through every room, as [`Self::in_scope`] for each
-    /// doesn't with many servers. Among the DMs, the pinned ones come
-    /// first, the first pinned first.
+    /// doesn't with many servers. The pinned ones come first, the first
+    /// pinned first, the DMs among the DMs and the channels among a
+    /// server's, so also within each of its categories.
     pub fn scoped_rooms(&self) -> impl Iterator<Item = &ChatRoom> {
         let server = match &self.navigation {
             Navigation::DirectMessages => None,
@@ -688,7 +690,6 @@ impl AppState {
             })
             .map(|room| room.parent.as_deref().unwrap_or(&room.id))
             .collect();
-        let dms = channels.is_none();
         let mut rooms: Vec<&ChatRoom> = self
             .rooms
             .iter()
@@ -704,12 +705,14 @@ impl AppState {
                 }
             })
             .collect();
-        if dms && !self.pinned.is_empty() {
-            // Stable: the rest keep their order.
+        if !self.pinned.is_empty() {
+            // Stable: the rest keep their order. A thread goes with its
+            // channel.
             rooms.sort_by_key(|room| {
+                let id = room.parent.as_deref().unwrap_or(&room.id);
                 self.pinned
                     .iter()
-                    .position(|id| *id == room.id)
+                    .position(|pinned| pinned == id)
                     .unwrap_or(usize::MAX)
             });
         }
