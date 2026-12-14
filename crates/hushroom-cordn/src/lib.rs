@@ -16,6 +16,7 @@ mod locks;
 pub mod md;
 pub mod mls;
 pub mod nostr;
+pub mod part_file;
 pub mod runtime;
 pub mod secret;
 pub mod store;

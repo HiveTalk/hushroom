@@ -530,6 +530,26 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
         Some(&secret_file[..])
     );
     assert_eq!(bob.kept_media(&imeta).await.unwrap(), None);
+    // Saved as it downloads, through a hidden file that takes the name only
+    // once the blob is authenticated; a failed save leaves nothing, and an
+    // older file under the name stays as it was.
+    let saves = tempfile::tempdir().unwrap();
+    let saved = saves.path().join("secret.txt");
+    let bob_key = media_row.media_key.as_deref().unwrap();
+    bob.save_media(&imeta, bob_key, &saved).await.unwrap();
+    assert_eq!(std::fs::read(&saved).unwrap(), secret_file);
+    std::fs::write(&saved, b"older").unwrap();
+    let wrong_key = vec![0u8; bob_key.len()];
+    assert!(matches!(
+        bob.save_media(&imeta, &wrong_key, &saved).await,
+        Err(hushroom_cordn::runtime::SaveMediaError::Download(_))
+    ));
+    assert_eq!(std::fs::read(&saved).unwrap(), b"older");
+    assert_eq!(
+        std::fs::read_dir(saves.path()).unwrap().count(),
+        1,
+        "no part file is left behind"
+    );
     let downloaded = bob
         .download_media(&imeta, media_row.media_key.as_deref().unwrap())
         .await

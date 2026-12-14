@@ -2,9 +2,33 @@
 //! and media, each sealed in an envelope and committed to the group's stream.
 
 use super::*;
+use crate::codec::media::MediaOpener;
+use crate::part_file::PartFile;
+use std::path::Path;
 
 /// Said when a message is larger than a coordinator takes.
 pub const TOO_LONG_MESSAGE: &str = "This message is too long to send. A coordinator takes about 1 MB at most; send it in parts or as a file.";
+
+/// The largest kept copy [`AccountRuntime::save_media`] reads instead of
+/// downloading: the cache seals a file whole, so it is read whole.
+pub const SAVE_FROM_CACHE_MOST: u64 = 16 * 1024 * 1024;
+
+/// How long a save may download for in all: a large file on a slow link
+/// takes longer than a picture's two minutes.
+const SAVE_WITHIN: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// How long a save waits for the next piece before it gives up.
+const SAVE_STALL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Why [`AccountRuntime::save_media`] saved nothing.
+#[derive(Debug, Error)]
+pub enum SaveMediaError {
+    /// The file could not be fetched, or it was not the one the message
+    /// sealed.
+    #[error("{0}")]
+    Download(String),
+    #[error("{0}")]
+    Write(std::io::Error),
+}
 
 impl AccountRuntime {
     pub async fn send_text(
@@ -343,6 +367,62 @@ impl AccountRuntime {
         })
         .await
         .map_err(|e| RuntimeError::Blossom(format!("media decrypt task failed: {e}")))?
+    }
+
+    /// Saves a sealed file to `dest` as it downloads: each piece is opened
+    /// and written to a hidden file beside `dest`, which takes its name only
+    /// once the whole blob has been authenticated, so what is held stays
+    /// the same whatever the file's size and a failed save leaves nothing.
+    /// A copy this device keeps is used when it is small; the cache seals
+    /// each file whole, so a large one is downloaded again instead.
+    pub async fn save_media(
+        &self,
+        media_ref: &MediaReference,
+        media_key: &[u8],
+        dest: &Path,
+    ) -> Result<(), SaveMediaError> {
+        let mut part = PartFile::beside(dest).map_err(SaveMediaError::Write)?;
+        let cache = self.store.locked().media_cache();
+        let kept_small = !media_ref.plaintext_hash_hex.is_empty()
+            && cache
+                .kept_len(&media_ref.plaintext_hash_hex)
+                .is_some_and(|len| len <= SAVE_FROM_CACHE_MOST);
+        let kept = if kept_small {
+            self.kept_media(media_ref).await.ok().flatten()
+        } else {
+            None
+        };
+        if let Some(bytes) = kept {
+            part.write(&bytes).await.map_err(SaveMediaError::Write)?;
+        } else {
+            let mut opener = MediaOpener::new(media_key, media_ref)
+                .map_err(|e| SaveMediaError::Download(e.to_string()))?;
+            let mut res = self
+                .blossom
+                .open(&media_ref.url, SAVE_WITHIN)
+                .await
+                .map_err(|e| SaveMediaError::Download(e.to_string()))?;
+            let mut plain = Vec::new();
+            loop {
+                let piece = tokio::time::timeout(SAVE_STALL, res.chunk())
+                    .await
+                    .map_err(|_| {
+                        SaveMediaError::Download("the media server stopped sending".into())
+                    })?
+                    .map_err(|e| SaveMediaError::Download(e.to_string()))?;
+                let Some(piece) = piece else {
+                    break;
+                };
+                opener
+                    .update(&piece, &mut plain)
+                    .map_err(|e| SaveMediaError::Download(e.to_string()))?;
+                part.write(&plain).await.map_err(SaveMediaError::Write)?;
+            }
+            opener
+                .finish()
+                .map_err(|e| SaveMediaError::Download(e.to_string()))?;
+        }
+        part.keep().await.map_err(SaveMediaError::Write)
     }
 
     /// A picture or video that an event a message refers to shows, from the
