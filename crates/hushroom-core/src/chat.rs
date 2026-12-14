@@ -3115,6 +3115,33 @@ pub fn can_restore(root: &std::path::Path) -> bool {
     }
 }
 
+/// Whose account the sign-in screen offers to resume, as far as this device
+/// tells without opening it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedAccount {
+    /// The account's own profile name, when this device keeps one.
+    pub name: Option<String>,
+    /// The account's `npub1…`, shortened to its two ends.
+    pub short_npub: String,
+    /// Its profile picture's address. Only the address is kept unsealed;
+    /// the picture would have to be fetched.
+    pub picture: Option<String>,
+}
+
+/// The account saved under `root`, read without its key (see
+/// [`SavedAccount`]). `None` when there is none, or it cannot be read.
+pub fn saved_account(root: &std::path::Path) -> Option<SavedAccount> {
+    #[cfg(feature = "cordn")]
+    {
+        crate::cordn_chat::saved_account(root)
+    }
+    #[cfg(not(feature = "cordn"))]
+    {
+        let _ = root;
+        None
+    }
+}
+
 /// A new message that should notify the person, by their notification settings on its
 /// network.
 #[derive(Clone, Debug, PartialEq, Eq)]

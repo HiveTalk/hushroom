@@ -847,6 +847,33 @@ pub fn can_restore(root: &Path) -> bool {
     hushroom_cordn::can_restore(&data_dir(root))
 }
 
+/// Whose identity is saved under `root`, read without its key: see
+/// [`hushroom_cordn::store::saved_identity`].
+pub fn saved_account(root: &Path) -> Option<crate::chat::SavedAccount> {
+    hushroom_cordn::store::saved_identity(&data_dir(root)).and_then(|found| {
+        saved_account_from(&found.pubkey, &found.details)
+    })
+}
+
+/// What the sign-in screen shows of the account `pubkey` whose own profile
+/// is `details`: its display name, else its name, and its npub. `None` for
+/// a key that is not one.
+fn saved_account_from(pubkey: &str, details: &ProfileDetails) -> Option<crate::chat::SavedAccount> {
+    let npub = encode_npub(pubkey)?;
+    let filled = |value: &Option<String>| {
+        value
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    Some(crate::chat::SavedAccount {
+        name: filled(&details.display_name).or_else(|| filled(&details.name)),
+        short_npub: short_npub(&npub),
+        picture: filled(&details.picture),
+    })
+}
+
 /// How the identity under `root` keeps the key that opens it.
 pub fn key_storage(root: &Path) -> hushroom_cordn::device_key::KeyStorage {
     hushroom_cordn::device_key::key_storage(&data_dir(root))
@@ -2734,6 +2761,69 @@ mod attachment_failure_tests {
 mod tests {
     use super::*;
     use hushroom_cordn::codec::envelope::Envelope;
+
+    /// The sign-in screen names the saved account by its display name, its
+    /// name when that is all it has, and otherwise only by its npub; blank
+    /// names count as none.
+    #[test]
+    fn a_saved_account_is_named_as_its_own_profile_says() {
+        let pubkey = "ab".repeat(32);
+        let npub = encode_npub(&pubkey).unwrap();
+        let shown = |details: ProfileDetails| saved_account_from(&pubkey, &details).unwrap();
+
+        let both = shown(ProfileDetails {
+            name: Some("alice".into()),
+            display_name: Some(" Alice ".into()),
+            picture: Some("https://example.com/a.png".into()),
+            ..Default::default()
+        });
+        assert_eq!(both.name.as_deref(), Some("Alice"));
+        assert_eq!(both.picture.as_deref(), Some("https://example.com/a.png"));
+        assert!(both.short_npub.starts_with(&npub[..10]), "{}", both.short_npub);
+        assert!(both.short_npub.ends_with(&npub[npub.len() - 6..]));
+        assert!(both.short_npub.contains('…'));
+
+        let name_only = shown(ProfileDetails {
+            name: Some("alice".into()),
+            display_name: Some("  ".into()),
+            picture: Some(String::new()),
+            ..Default::default()
+        });
+        assert_eq!(name_only.name.as_deref(), Some("alice"));
+        assert_eq!(name_only.picture, None);
+
+        let nothing = shown(ProfileDetails::default());
+        assert_eq!(nothing.name, None);
+        assert_eq!(nothing.short_npub, both.short_npub);
+
+        assert_eq!(saved_account_from("not a key", &ProfileDetails::default()), None);
+    }
+
+    /// Read from the folder as sign-in finds it: nothing before an account
+    /// is made, its name after, and still once the key file is gone.
+    #[test]
+    fn the_saved_account_is_read_from_the_folder_without_its_key() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(saved_account(root.path()), None);
+
+        let keys = hushroom_cordn::nostr::NostrKeys::generate();
+        {
+            let store = hushroom_cordn::store::CordnStore::open(data_dir(root.path())).unwrap();
+            store.set_account(&keys, 1).unwrap();
+            let alice = ProfileDetails {
+                name: Some("Alice".into()),
+                ..Default::default()
+            };
+            store.upsert_profile(keys.public_key_hex(), &alice, 1).unwrap();
+        }
+        let npub = encode_npub(keys.public_key_hex()).unwrap();
+        std::fs::remove_file(data_dir(root.path()).join("master.key")).unwrap();
+
+        let found = saved_account(root.path()).unwrap();
+        assert_eq!(found.name.as_deref(), Some("Alice"));
+        assert_eq!(found.short_npub, short_npub(&npub));
+        assert_eq!(found.picture, None);
+    }
 
     #[test]
     fn with_auto_load_off_no_preview_is_queued_until_its_load_button_is_pressed() {

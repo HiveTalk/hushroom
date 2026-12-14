@@ -55,6 +55,13 @@ use crate::{
 /// Max backend events applied in one GPUI tick before redrawing.
 const EVENT_BATCH: usize = 256;
 
+/// What the sign-in screen knows of the account saved in the folder.
+#[derive(Clone, Default)]
+struct SavedHere {
+    resumable: bool,
+    account: Option<Arc<chat::SavedAccount>>,
+}
+
 /// Events sent from platform OS threads (notifications, tray, single-instance listener, keybinds)
 /// onto GPUI's foreground main task.
 #[derive(Clone, Debug)]
@@ -547,9 +554,9 @@ pub struct HushroomStore {
     pub event_to_cancel: Option<crate::ui::views::calendar::EventToCancel>,
     pub reveal_secret_key: bool,
     pub sign_in_error: Option<String>,
-    /// Whether the folder holds an account to resume, which the sign-in
-    /// screen asks each time it draws: see `can_restore`.
-    saved_account: crate::ui::kept::Kept<bool>,
+    /// Whether the folder holds an account to resume, and whose, which the
+    /// sign-in screen asks each time it draws: see `can_restore`.
+    saved_account: crate::ui::kept::Kept<SavedHere>,
     /// The saved account is there and its key does not open it, so the
     /// sign-in screen offers to set it aside.
     pub locked_account: bool,
@@ -1361,8 +1368,26 @@ impl HushroomStore {
     /// until an action, something from the backend, or setting the account
     /// aside could have changed it.
     pub fn can_restore(&self) -> bool {
-        self.saved_account
-            .get_or(|| chat::can_restore(&self.root))
+        self.saved_here().resumable
+    }
+
+    /// Whose account Resume Session would open, as far as the folder tells
+    /// without its key: read with [`Self::can_restore`] and kept as long.
+    pub fn saved_account(&self) -> Option<Arc<chat::SavedAccount>> {
+        self.saved_here().account
+    }
+
+    fn saved_here(&self) -> SavedHere {
+        self.saved_account.get_or(|| {
+            let resumable = chat::can_restore(&self.root);
+            SavedHere {
+                resumable,
+                account: resumable
+                    .then(|| chat::saved_account(&self.root))
+                    .flatten()
+                    .map(Arc::new),
+            }
+        })
     }
 
     pub fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {

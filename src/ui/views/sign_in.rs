@@ -36,6 +36,7 @@ pub fn render_sign_in(
 
     let tab = s.sign_in_tab;
     let can_restore = s.can_restore();
+    let saved_account = if can_restore { s.saved_account() } else { None };
     let error = s.sign_in_error.clone().or_else(|| s.app.state.notice.clone());
     let locked_account = s.locked_account;
     let store_set_aside = store.clone();
@@ -588,9 +589,7 @@ pub fn render_sign_in(
                 .when(can_restore, |d| {
                     let sr = store_restore_saved.clone();
                     d.child(
-                        Item::new("signin-resume-item", "Saved Identity Available")
-                            .icon(Lucide::Shield)
-                            .description("Resume your encrypted local session.")
+                        saved_identity_item(saved_account.as_deref(), theme.background, &p)
                             .trailing(
                                 Button::new("btn-resume-saved", "Resume Session")
                                     .size(ButtonSize::Sm)
@@ -781,4 +780,43 @@ pub fn render_sign_in(
                 .children(right_col),
         )
         .into_any_element()
+}
+
+/// The card that offers the saved account, named as far as this device
+/// tells without opening it: its profile name over its short npub, with its
+/// initials; its npub alone when it has no name; or, when nothing can be
+/// read, only that an identity is saved. Its picture is not shown: this
+/// device keeps it only sealed, and fetching it would reach the picture's
+/// server before the person chose to sign in.
+fn saved_identity_item(
+    account: Option<&hushroom_core::chat::SavedAccount>,
+    ring_bg: gpui::Hsla,
+    p: &HushroomPalette,
+) -> Item {
+    const FALLBACK_TITLE: &str = "Saved Identity Available";
+    const FALLBACK_TEXT: &str = "Resume your encrypted local session.";
+    match account {
+        Some(account) => {
+            let item = Item::new(
+                "signin-resume-item",
+                account.name.clone().unwrap_or_else(|| FALLBACK_TITLE.to_owned()),
+            )
+            .description(account.short_npub.clone());
+            match account.name.as_deref() {
+                Some(name) => item.leading(crate::ui::views::common::render_avatar(
+                    None,
+                    name,
+                    32.0,
+                    None,
+                    None,
+                    ring_bg,
+                    p,
+                )),
+                None => item.icon(Lucide::Shield),
+            }
+        }
+        None => Item::new("signin-resume-item", FALLBACK_TITLE)
+            .icon(Lucide::Shield)
+            .description(FALLBACK_TEXT),
+    }
 }

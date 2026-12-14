@@ -581,6 +581,56 @@ pub fn adopt_database_name(dir: &Path) -> Result<bool, StoreError> {
     Ok(true)
 }
 
+/// Whose account is saved in `dir`, as far as the database tells without its
+/// key: the account's public key and what its own profile last said.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedIdentity {
+    /// Lowercase hex.
+    pub pubkey: String,
+    /// Empty when this device keeps no profile for the account.
+    pub details: ProfileDetails,
+}
+
+/// The account saved in `dir`, read without `master.key`: the public key
+/// and the account's own profile are kept unsealed, and nothing sealed is
+/// read. The account the store holds is the one a resume opens; it keeps
+/// one at a time. `None` when there is no database or no account in it.
+pub fn saved_identity(dir: &Path) -> Option<SavedIdentity> {
+    use rusqlite::OpenFlags;
+    let db_path = crate::device_key::database_path(dir);
+    if !db_path.is_file() {
+        return None;
+    }
+    // Read-only, so that looking changes nothing in the folder.
+    let conn = Connection::open_with_flags(
+        &db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    let pubkey: String = conn
+        .query_row("SELECT pubkey FROM accounts LIMIT 1", [], |r| r.get(0))
+        .ok()?;
+    let pubkey = pubkey.to_ascii_lowercase();
+    let details = conn
+        .query_row(
+            "SELECT name, display_name, picture FROM profiles WHERE pubkey = ?1",
+            params![pubkey],
+            |r| {
+                Ok(ProfileDetails {
+                    name: r.get(0)?,
+                    display_name: r.get(1)?,
+                    picture: r.get(2)?,
+                    ..Default::default()
+                })
+            },
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    Some(SavedIdentity { pubkey, details })
+}
+
 /// Returns `true` when `<dir>` contains an initialized, restorable account.
 pub fn can_restore(dir: &Path) -> bool {
     if !dir.join("master.key").is_file() {
@@ -4028,6 +4078,54 @@ mod tests {
             assert_eq!(store.pending_join_requests().unwrap().len(), 1);
         }
         assert!(can_restore(dir.path()));
+    }
+
+    /// Whose account a folder holds is read without its key: the public key
+    /// and the account's own profile, not anyone else's, and nothing is
+    /// written while looking.
+    #[test]
+    fn the_saved_identity_is_read_without_the_key() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(saved_identity(dir.path()), None);
+        assert!(
+            !crate::device_key::database_path(dir.path()).exists(),
+            "looking makes no database"
+        );
+
+        let keys = NostrKeys::generate();
+        let own = keys.public_key_hex().to_owned();
+        {
+            let store = CordnStore::open(dir.path()).unwrap();
+            store.set_account(&keys, 1).unwrap();
+        }
+        let found = saved_identity(dir.path()).unwrap();
+        assert_eq!(found.pubkey, own);
+        assert_eq!(found.details, ProfileDetails::default());
+
+        {
+            let store = CordnStore::open(dir.path()).unwrap();
+            let profile = |name: &str| ProfileDetails {
+                name: Some(name.into()),
+                display_name: Some(format!("{name} D")),
+                picture: Some(format!("https://example.com/{name}.png")),
+                about: Some("about".into()),
+                ..Default::default()
+            };
+            store
+                .upsert_profile(&"bb".repeat(32), &profile("bob"), 2)
+                .unwrap();
+            store.upsert_profile(&own, &profile("alice"), 3).unwrap();
+        }
+        fs::remove_file(dir.path().join("master.key")).unwrap();
+        let found = saved_identity(dir.path()).unwrap();
+        assert_eq!(found.pubkey, own);
+        assert_eq!(found.details.name.as_deref(), Some("alice"));
+        assert_eq!(found.details.display_name.as_deref(), Some("alice D"));
+        assert_eq!(
+            found.details.picture.as_deref(),
+            Some("https://example.com/alice.png")
+        );
+        assert_eq!(found.details.about, None, "only what the card shows");
     }
 
     #[test]

@@ -6,36 +6,39 @@
 //! asked once and kept here; the code that changes what the answer depends
 //! on says so with `forget`.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 
-pub struct Kept<T: Copy>(Cell<Option<T>>);
+/// Cloned for each reader, so an answer that is more than a few bytes is
+/// best kept behind an `Arc`.
+pub struct Kept<T: Clone>(RefCell<Option<T>>);
 
-impl<T: Copy> Default for Kept<T> {
+impl<T: Clone> Default for Kept<T> {
     fn default() -> Self {
-        Self(Cell::new(None))
+        Self(RefCell::new(None))
     }
 }
 
-impl<T: Copy> Kept<T> {
+impl<T: Clone> Kept<T> {
     /// The answer kept, or the one `ask` gives, which is then kept.
     pub fn get_or(&self, ask: impl FnOnce() -> T) -> T {
-        if let Some(kept) = self.0.get() {
-            return kept;
+        if let Some(kept) = self.0.borrow().as_ref() {
+            return kept.clone();
         }
         let answer = ask();
-        self.0.set(Some(answer));
+        *self.0.borrow_mut() = Some(answer.clone());
         answer
     }
 
     /// The answer may have changed: the next `get_or` asks again.
     pub fn forget(&self) {
-        self.0.set(None);
+        self.0.borrow_mut().take();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     #[test]
     fn an_answer_is_asked_for_once_until_it_is_forgotten() {
