@@ -386,9 +386,10 @@ pub struct HushroomStore {
     /// The viewer's area in the window as last drawn, which the view is kept
     /// inside.
     pub image_area: Rc<Cell<Option<Bounds<gpui::Pixels>>>>,
-    /// The address of the viewer's larger copy last drawn, if any: its
-    /// converted image is let go as soon as the viewer stops holding it.
-    pub image_sharp: Cell<usize>,
+    /// The viewer's larger copy last drawn, if any: drawn from outside the
+    /// image cache, and taken out of the GPU atlas as soon as the viewer
+    /// stops holding it.
+    pub image_sharp: std::cell::RefCell<Option<Arc<RenderImage>>>,
     pub emoji_list: Arc<Vec<EmojiEntry>>,
     pub devices: VoiceDeviceCatalog,
     pub exit_reason: Rc<Cell<Option<super::Exit>>>,
@@ -1044,7 +1045,7 @@ impl HushroomStore {
             images: ImageCache::default(),
             image_view: ImageView::default(),
             image_area: Rc::new(Cell::new(None)),
-            image_sharp: Cell::new(0),
+            image_sharp: std::cell::RefCell::new(None),
             emoji_list: Arc::new(emoji_catalog::catalog()),
             devices: VoiceDeviceCatalog::default(),
             exit_reason,

@@ -2836,19 +2836,36 @@ fn a_zoomed_picture_is_decoded_again_larger_and_let_go_with_it() {
     ));
     assert_eq!(held(&app), Some((0, chat::SHARP_VIEW_MOST, true)));
 
-    // Another picture in front lets it go, and so does closing.
+    // Another picture in front lets it go, and so does closing. Its decode
+    // still on the way, the next picture's waits for it.
     app.dispatch(Action::ViewImage {
         item: "e:m".into(),
         index: 1,
     });
     assert_eq!(held(&app), None);
-    sharp_comes(&mut app, 0, chat::SHARP_VIEW_MOST);
-    assert_eq!(held(&app), None, "one that comes late is not kept");
+    app.apply(Event::Image {
+        room: "dm".into(),
+        item: "e:m".into(),
+        index: 1,
+        picture: Ok(Arc::new(Picture::default())),
+    });
+    assert!(
+        app.dispatch(sharpen(1, 3072)).is_empty(),
+        "the last picture's decode is on its way"
+    );
+    assert!(matches!(
+        sharp_comes(&mut app, 0, chat::SHARP_VIEW_MOST).as_slice(),
+        [Effect::Backend(Command::SharpImage { index: 1, side: 3072, .. })]
+    ));
+    assert_eq!(held(&app), Some((1, 3072, false)), "one that comes late is not kept");
+    assert!(sharp_comes(&mut app, 1, 3072).is_empty());
+    assert_eq!(held(&app), Some((1, 3072, true)));
     app.dispatch(Action::ViewImage {
         item: "e:m".into(),
         index: 0,
     });
-    app.dispatch(sharpen(0, 3072));
+    assert_eq!(held(&app), None);
+    assert_eq!(app.dispatch(sharpen(0, 3072)).len(), 1);
     app.dispatch(Action::CloseImage);
     assert!(app.state.viewer.is_none());
 }

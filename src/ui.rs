@@ -80,6 +80,10 @@ pub fn run(
     let system_title_bar = layout.system_title_bar.unwrap_or(false);
     let placement = layout.window;
 
+    // The viewer's larger copy of a zoomed photo is made ready to draw as
+    // it is decoded, off the window's thread.
+    hushroom_core::chat::set_shown_pixels(images::make_shown_pixels);
+
     application()
         .with_assets(assets::asset_source())
         .run(move |cx| {

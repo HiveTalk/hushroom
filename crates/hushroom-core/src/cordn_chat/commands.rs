@@ -1094,7 +1094,7 @@ impl Cordn {
         self.tasks.spawn(async move {
             let picture = match media_key.fetch(&rt, &mref).await {
                 Ok(bytes) => tokio::task::spawn_blocking(move || {
-                    crate::chat::decode_picture(&bytes, side, side)
+                    crate::chat::decode_shown_picture(&bytes, side)
                 })
                 .await
                 .ok()

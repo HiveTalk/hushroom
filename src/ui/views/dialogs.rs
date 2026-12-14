@@ -1608,17 +1608,23 @@ pub fn render_dialogs(
         .map(|v| s.image_view.shown(&v.item, v.index))
         .unwrap_or((100.0, gpui::Point::default()));
     let image_area = s.image_area.clone();
-    // The larger copy the viewer held goes from the image cache with it.
+    // The larger copy the viewer held leaves the GPU atlas with it, at a
+    // frame asked for now, so an idle window lets it go too.
     let sharp_now = s
         .app
         .state
         .viewer
         .as_ref()
         .and_then(|v| v.sharp.as_ref()?.picture.as_ref())
-        .map_or(0, |pic| std::sync::Arc::as_ptr(pic) as usize);
-    let sharp_was = s.image_sharp.replace(sharp_now);
-    if sharp_was != 0 && sharp_was != sharp_now {
-        s.images.forget_picture(sharp_was);
+        .and_then(|pic| crate::ui::images::shown_image(pic));
+    let sharp_was = s.image_sharp.replace(sharp_now.clone());
+    if let Some(was) = sharp_was
+        && !sharp_now
+            .as_ref()
+            .is_some_and(|now| std::sync::Arc::ptr_eq(now, &was))
+    {
+        s.images.retire(was);
+        window.request_animation_frame();
     }
     let confirm_delete_open = s.app.state.confirm_delete.is_some();
     let confirm_end_poll_open = s.app.state.confirm_end_poll.is_some();
@@ -2097,7 +2103,12 @@ pub fn render_dialogs(
                 let front = ix == viewer.index && pic.animation.is_none();
                 let sharp = viewer.sharp.as_ref().filter(|sharp| front && sharp.index == ix);
                 let shown = sharp.and_then(|sharp| sharp.picture.as_ref()).unwrap_or(pic);
-                let image = store.clone().update(cx, |st, _| st.images.get_picture(shown))?;
+                // The larger copy is its own image already, made as it was
+                // decoded; it stays out of the cache and its budget.
+                let image = match crate::ui::images::shown_image(shown) {
+                    Some(image) => image,
+                    None => store.clone().update(cx, |st, _| st.images.get_picture(shown))?,
+                };
                 let sharpen = front.then(|| image_view::Sharpen {
                     original: sent_long_side(att.dimensions, pic),
                     asked: sharp.map_or(0, |sharp| sharp.side),

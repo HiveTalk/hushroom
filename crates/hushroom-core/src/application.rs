@@ -188,6 +188,10 @@ pub struct Viewer {
     /// viewing size. Only one is held, and it goes when another picture
     /// comes to the front or the viewer closes.
     pub sharp: Option<Sharp>,
+    /// The attachment and long side being decoded larger, if one is. One
+    /// at a time, whichever picture it is of, so zooming in fast or moving
+    /// to the next picture decodes no two at once.
+    pub sharp_loading: Option<(usize, u32)>,
 }
 
 /// A larger decode of the viewer's picture in front: see [`Viewer::sharp`].
@@ -195,11 +199,10 @@ pub struct Viewer {
 pub struct Sharp {
     /// The attachment, by its place in the message.
     pub index: usize,
-    /// The largest long side asked for, in pixels.
+    /// The largest long side wanted, in pixels.
     pub side: u32,
-    /// The long side being decoded, if one is: one at a time, so zooming
-    /// in fast decodes the file once or twice and not at every step.
-    pub loading: Option<u32>,
+    /// The largest long side asked of the backend for it.
+    pub asked: u32,
     /// The larger copy held, until one larger still comes.
     pub picture: Option<Arc<Picture>>,
 }
@@ -2265,21 +2268,24 @@ impl Application {
                 if self.state.selected.as_ref() == Some(&room)
                     && let Some(viewer) = &mut self.state.viewer
                     && viewer.item == item
-                    && let Some(sharp) = &mut viewer.sharp
-                    && sharp.index == index
-                    && sharp.loading == Some(side)
+                    && viewer.sharp_loading == Some((index, side))
                 {
-                    sharp.loading = None;
-                    if picture.is_some() {
+                    viewer.sharp_loading = None;
+                    let Some(sharp) = &mut viewer.sharp else {
+                        return vec![];
+                    };
+                    if sharp.index == index && picture.is_some() {
                         sharp.picture = picture;
                     }
-                    // Zoomed in further while it was decoded.
-                    if sharp.side > side {
-                        sharp.loading = Some(sharp.side);
+                    // Zoomed in further, or another picture zoomed, while
+                    // it was decoded.
+                    if sharp.side > sharp.asked {
+                        sharp.asked = sharp.side;
+                        viewer.sharp_loading = Some((sharp.index, sharp.side));
                         return vec![Effect::Backend(Command::SharpImage {
                             room,
                             item,
-                            index,
+                            index: sharp.index,
                             side: sharp.side,
                         })];
                     }

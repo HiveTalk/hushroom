@@ -301,6 +301,7 @@ impl Application {
                     index,
                     pictures: HashMap::new(),
                     sharp: None,
+                    sharp_loading: None,
                 });
             }
         }
@@ -328,22 +329,27 @@ impl Application {
         {
             return vec![];
         }
-        // What was held stays in front until the larger one comes; one
-        // decode at a time, the largest asked for meanwhile coming next.
-        let (held, loading) = viewer
+        // What was held stays in front until the larger one comes.
+        let (held, asked) = viewer
             .sharp
             .take()
             .filter(|sharp| sharp.index == index)
-            .map_or((None, None), |sharp| (sharp.picture, sharp.loading));
-        viewer.sharp = Some(Sharp {
+            .map_or((None, 0), |sharp| (sharp.picture, sharp.asked));
+        let mut sharp = Sharp {
             index,
             side,
-            loading: loading.or(Some(side)),
+            asked,
             picture: held,
-        });
-        if loading.is_some() {
+        };
+        // One decode at a time: the largest wanted is asked for when the
+        // one on its way comes.
+        if viewer.sharp_loading.is_some() {
+            viewer.sharp = Some(sharp);
             return vec![];
         }
+        sharp.asked = side;
+        viewer.sharp = Some(sharp);
+        viewer.sharp_loading = Some((index, side));
         vec![Effect::Backend(Command::SharpImage {
             room,
             item,

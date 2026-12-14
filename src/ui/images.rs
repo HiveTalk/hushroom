@@ -50,6 +50,50 @@ pub fn picture_to_render_image(picture: &Picture) -> Option<Arc<RenderImage>> {
     bgra_render_image(picture.width, picture.height, &picture.rgba)
 }
 
+/// A picture's pixels made into a [`RenderImage`] on the thread that
+/// decoded it: the viewer's larger copy of a zoomed photo. Its bytes are
+/// BGRA, and the window draws them with no copy of its own.
+pub struct ShownImage(Arc<RenderImage>);
+
+impl hushroom_core::chat::PixelBuffer for ShownImage {
+    fn bytes(&self) -> &[u8] {
+        self.0.as_bytes(0).unwrap_or_default()
+    }
+}
+
+/// Makes a picture decoded only to be shown ([`hushroom_core::chat::set_shown_pixels`])
+/// a [`ShownImage`], swapping its channels in place.
+pub fn make_shown_pixels(
+    width: u32,
+    height: u32,
+    mut rgba: Vec<u8>,
+) -> Box<dyn hushroom_core::chat::PixelBuffer> {
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4));
+    if width == 0 || height == 0 || expected != Some(rgba.len()) {
+        return Box::new(rgba);
+    }
+    for px in rgba.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    match image::RgbaImage::from_raw(width, height, rgba) {
+        Some(frame) => Box::new(ShownImage(Arc::new(RenderImage::new(smallvec![
+            image::Frame::new(frame)
+        ])))),
+        None => Box::new(Vec::<u8>::new()),
+    }
+}
+
+/// The image a picture's pixels were made into, when they were made as a
+/// [`ShownImage`].
+pub fn shown_image(picture: &Picture) -> Option<Arc<RenderImage>> {
+    picture
+        .rgba
+        .buffer::<ShownImage>()
+        .map(|shown| shown.0.clone())
+}
+
 /// Converts a raw decoded `image::DynamicImage` (e.g. a local staged image file)
 /// into a cached thumbnail [`RenderImage`] sized within `max_dim`.
 pub fn path_to_thumbnail(path: &Path, max_dim: u32) -> Option<Arc<RenderImage>> {
@@ -420,15 +464,10 @@ impl ImageCache {
         None
     }
 
-    /// Lets go of the converted copy of the picture at `ptr`, so a large one
-    /// leaves memory with its owner and not when the cache next fills.
-    pub fn forget_picture(&self, ptr: usize) {
-        let mut guard = self.inner.borrow_mut();
-        let inner = &mut *guard;
-        if let Some(entry) = inner.by_ptr.remove(&ptr) {
-            inner.ptr_bytes = inner.ptr_bytes.saturating_sub(entry.shown.bytes);
-            inner.stale_images.push(entry.shown.image);
-        }
+    /// Hands `image`, drawn from outside the cache, to the next frame to
+    /// take out of the GPU atlas.
+    pub fn retire(&self, image: Arc<RenderImage>) {
+        self.inner.borrow_mut().stale_images.push(image);
     }
 
     /// Converts and caches an inline `Arc<Picture>` (such as a decoded attachment preview).
