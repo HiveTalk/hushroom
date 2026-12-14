@@ -1084,17 +1084,27 @@ impl Cordn {
     /// The picture decoded again larger, off this task: a sealed one comes
     /// from the media cache when this device keeps it, as it does once the
     /// viewer has shown it.
+    /// Always answers, with no picture when there is none to decode: the
+    /// viewer asks for one decode at a time and waits for this.
     fn on_sharp_image(&mut self, room: String, item: String, index: usize, side: u32) {
+        let done_tx = self.done_tx.clone();
         let Some((_, mref, Some(media_key))) = self.attachment_ref(&room, &item, index) else {
+            let _ = done_tx.send(Done::SharpLoaded {
+                room,
+                item,
+                index,
+                side,
+                picture: None,
+            });
             return;
         };
-        let side = side.min(crate::chat::SHARP_VIEW_MOST);
+        // Answered with the side asked, which the viewer waits on.
+        let most = side.min(crate::chat::SHARP_VIEW_MOST);
         let rt = self.runtime.clone();
-        let done_tx = self.done_tx.clone();
         self.tasks.spawn(async move {
             let picture = match media_key.fetch(&rt, &mref).await {
                 Ok(bytes) => tokio::task::spawn_blocking(move || {
-                    crate::chat::decode_shown_picture(&bytes, side)
+                    crate::chat::decode_shown_picture(&bytes, most)
                 })
                 .await
                 .ok()

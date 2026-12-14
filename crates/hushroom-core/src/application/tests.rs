@@ -2890,6 +2890,40 @@ fn a_zoomed_picture_is_decoded_again_larger_and_let_go_with_it() {
     assert_eq!(held(&app), Some((0, 2560, true)));
     assert!(app.dispatch(sharpen(0, 3072)).is_empty(), "as large is held");
     assert_eq!(app.dispatch(sharpen(0, 3584)).len(), 1);
+
+    // An answer with nothing, as for a message that is gone, ends the wait
+    // all the same: the next is asked for at once.
+    app.dispatch(Action::ViewImage {
+        item: "e:m".into(),
+        index: 1,
+    });
+    app.apply(Event::Image {
+        room: "dm".into(),
+        item: "e:m".into(),
+        index: 1,
+        picture: Ok(Arc::new(Picture::default())),
+    });
+    assert!(app.dispatch(sharpen(1, 2048)).is_empty(), "one is on its way");
+    let nothing = app.apply(Event::SharpImage {
+        room: "dm".into(),
+        item: "e:m".into(),
+        index: 0,
+        side: 3584,
+        picture: None,
+    });
+    assert!(matches!(
+        nothing.as_slice(),
+        [Effect::Backend(Command::SharpImage { index: 1, side: 2048, .. })]
+    ));
+    assert!(app.apply(Event::SharpImage {
+        room: "dm".into(),
+        item: "e:m".into(),
+        index: 1,
+        side: 2048,
+        picture: None,
+    })
+    .is_empty());
+    assert_eq!(app.dispatch(sharpen(1, 2560)).len(), 1, "nothing is left waiting");
 }
 
 fn member(id: &str, name: &str) -> ChatMember {

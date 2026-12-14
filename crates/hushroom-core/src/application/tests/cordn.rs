@@ -411,6 +411,50 @@ fn an_admin_renames_a_dm_and_its_field_starts_from_its_own_name() {
 }
 
 #[test]
+fn a_larger_decode_of_a_picture_that_is_gone_is_answered_with_none() {
+    // The viewer waits for each answer before it asks again, so one for a
+    // message the backend doesn't have must still come.
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let relay = Arc::new(InMemoryRelay::new());
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, backend, mut events) = start_with_app(
+        runtime,
+        dir.path(),
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Alice".into(),
+        }),
+        relay,
+    );
+    let _ = backend.send(Command::SharpImage {
+        room: "c:gone".into(),
+        item: "e:gone".into(),
+        index: 0,
+        side: 2048,
+    });
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        assert!(Instant::now() < deadline, "no answer to a larger decode");
+        match events.try_recv() {
+            Ok(Event::SharpImage {
+                room,
+                item,
+                index,
+                side,
+                picture,
+            }) => {
+                assert_eq!((room.as_str(), item.as_str(), index, side), ("c:gone", "e:gone", 0, 2048));
+                assert!(picture.is_none());
+                break;
+            }
+            Ok(event) => {
+                app.apply(event);
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+}
+
+#[test]
 fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
     let runtime = Arc::new(BackgroundRuntime::new().unwrap());
     let relay = Arc::new(InMemoryRelay::new());
