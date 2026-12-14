@@ -555,6 +555,9 @@ pub struct HushroomStore {
     pub confirm_remove_coordinator: Option<String>,
     /// Making a new pairing code was asked for and waits to be confirmed.
     pub confirm_new_pairing_code: bool,
+    /// The sync stop last shown over the chat, by when it was found, so it
+    /// is not shown again before the runtime has noted it.
+    pub sync_stopped_seen: Option<i64>,
     /// How the account's key is kept, as Settings says it. Read from the data
     /// folder when Settings opens or changes section, never while drawing.
     pub key_storage_line: Option<&'static str>,
@@ -1174,6 +1177,7 @@ impl HushroomStore {
             confirm_set_aside: false,
             confirm_remove_coordinator: None,
             confirm_new_pairing_code: false,
+            sync_stopped_seen: None,
             key_storage_line: None,
             sign_in_busy: false,
             author_display_name: None,

@@ -291,6 +291,12 @@ impl Cordn {
                 }
                 self.publish_snapshot(events);
             }
+            CordnCommand::SyncStoppedShown => {
+                if let Err(e) = self.runtime.note_md_sync_stopped_shown() {
+                    tracing::debug!(%e, "sync stopped not noted as shown");
+                }
+                self.publish_snapshot(events);
+            }
             CordnCommand::RevealPairingUri { reveal } => self.on_reveal_pairing_uri(reveal, events),
             CordnCommand::SyncFoldersNow => {
                 let events = events.clone();

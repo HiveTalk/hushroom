@@ -36,6 +36,21 @@ pub(crate) const SYNC_STOPPED_NOTICE: (&str, &str) = (
     "Another of your devices changed a group, and its changes did not reach this one. If you made a new pairing code on that device, paste it below. If you made one here, paste it on that device. If the account is in use somewhere with sync turned off, turn it on there.",
 );
 
+/// What the chat says, once, when sync is first found stopped; Settings
+/// goes on saying [`SYNC_STOPPED_NOTICE`].
+pub(crate) const SYNC_STOPPED_ONCE: &str = "Another of your devices changed a group, and its changes did not reach this one. If you made a new pairing code on that device, paste it here in Settings, under Linked Devices & Cordn Sync. If you made one here, paste it on that device. If the account is in use somewhere with sync turned off, turn it on there.";
+
+/// The stop to show over the chat, if any: one the runtime has not had
+/// shown yet, that this window has not just shown either, while Settings,
+/// which says it already, is closed.
+pub(crate) fn sync_stopped_to_show(
+    unshown: Option<i64>,
+    seen_here: Option<i64>,
+    settings_open: bool,
+) -> Option<i64> {
+    unshown.filter(|at| !settings_open && seen_here != Some(*at))
+}
+
 /// What making a new pairing code does, asked before it is made.
 pub(crate) const NEW_PAIRING_CODE_NOTICE: &str = "This makes a new pairing code and stops the old one working. Your other devices stop syncing with this one until you paste the new code on each of them. Do this if the code may have leaked.";
 
@@ -910,4 +925,23 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                 }),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sync_stopped_to_show;
+
+    #[test]
+    fn a_sync_stop_is_shown_over_the_chat_once() {
+        // Nothing stopped, or the runtime noted it shown.
+        assert_eq!(sync_stopped_to_show(None, None, false), None);
+        // A stop not yet shown, with Settings closed.
+        assert_eq!(sync_stopped_to_show(Some(5), None, false), Some(5));
+        // Settings says it already.
+        assert_eq!(sync_stopped_to_show(Some(5), None, true), None);
+        // Answered here, before the runtime has noted it.
+        assert_eq!(sync_stopped_to_show(Some(5), Some(5), false), None);
+        // Another stop, after that one went.
+        assert_eq!(sync_stopped_to_show(Some(9), Some(5), false), Some(9));
+    }
 }

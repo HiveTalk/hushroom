@@ -433,6 +433,9 @@ pub enum CordnCommand {
     RotatePairingCode,
     /// Forget that sync with another device was found stopped.
     DismissSyncStopped,
+    /// Note that the stop was shown over the chat, not to be shown there
+    /// again (Settings goes on showing it).
+    SyncStoppedShown,
     /// Show the URI another device pairs with, or stop showing it. It holds
     /// a private key, so it is answered with [`Event::PairingUri`], once,
     /// and is in no snapshot. Enabling linked devices answers the same way.
@@ -612,6 +615,8 @@ pub struct CordnSnapshot {
     /// reached this one: sync with it has stopped, as when a new pairing
     /// code was made there (Cordn multi-device 11).
     pub multi_device_stopped: bool,
+    /// When that was found, while it has not yet been shown over the chat.
+    pub multi_device_stopped_unshown: Option<i64>,
     pub own_name: String,
     pub own_display_name: String,
     pub own_about: String,

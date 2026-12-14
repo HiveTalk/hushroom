@@ -774,7 +774,9 @@ A new pairing code, built on 2026-12-13 (`runtime/md_rotation.rs`):
   stage 3 past, and the tip read with nothing newer), the device notes
   that sync has stopped, and Settings says so: paste the new code if one
   was made on the other device, or there if it was made here, or turn sync
-  on wherever the account is used without it, which looks the same. It
+  on wherever the account is used without it, which looks the same. The
+  chat says it too, once a stop, in a dialog that opens Settings or is
+  put off; a stop found after this one went is shown there again. It
   shows only once a group moves on, so it can take a while; it goes when
   the device is paired again, makes a new code itself, turns sync off, is
   told to dismiss it, or takes in a document that moves a group on, as
@@ -788,7 +790,8 @@ A new pairing code, built on 2026-12-13 (`runtime/md_rotation.rs`):
   the group; no new code with sync off; a device on the old code finds
   sync stopped, but not before the wait is over, and once paired with the
   new code catches up, and a group it made in between reaches the other;
-  the notice can be dismissed, and goes when a late document comes; the
+  the notice can be dismissed, and goes when a late document comes; it is
+  shown over the chat once a stop, and again for a stop found later; the
   meta document uploaded under the old key is deleted with it, by the
   device that made the new code and by one paired with it; a device on
   the old code that changes the meta document and deletes its old one
@@ -801,7 +804,6 @@ Left for later:
   the new tip only past `KEEP_EPOCHS` epochs, which a device that far
   behind would not be.
 - Nothing tells the device that made the code which devices have taken it.
-- The notice that sync stopped is in Settings only.
 - A new code whose tip no relay took leaves the meta document sent for it
   on the server, under a key no device keeps.
 

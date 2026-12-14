@@ -2574,15 +2574,29 @@ impl CordnStore {
             .map(i64::from_le_bytes))
     }
 
+    /// Sets or forgets when sync was found stopped; forgetting it forgets
+    /// too that it was shown, so a stop found after is shown again.
     pub fn set_md_sync_stopped(&self, at_ms: Option<i64>) -> Result<(), StoreError> {
         match at_ms {
             Some(at) => self.set_kv("md.sync_stopped_ms", &at.to_le_bytes()),
             None => {
-                self.conn
-                    .execute("DELETE FROM kv WHERE key = 'md.sync_stopped_ms'", [])?;
+                self.conn.execute(
+                    "DELETE FROM kv WHERE key IN ('md.sync_stopped_ms', 'md.sync_stopped_shown')",
+                    [],
+                )?;
                 Ok(())
             }
         }
+    }
+
+    /// Whether the stop [`Self::md_sync_stopped`] holds was shown over the
+    /// chat already.
+    pub fn md_sync_stopped_shown(&self) -> Result<bool, StoreError> {
+        Ok(self.get_kv("md.sync_stopped_shown")?.is_some())
+    }
+
+    pub fn set_md_sync_stopped_shown(&self) -> Result<(), StoreError> {
+        self.set_kv("md.sync_stopped_shown", &[1])
     }
 
     pub fn load_md_state(&self) -> Result<StoredMdState, StoreError> {

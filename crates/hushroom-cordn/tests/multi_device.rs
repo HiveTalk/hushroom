@@ -3244,3 +3244,41 @@ async fn sync_found_stopped_goes_when_the_late_document_comes() {
     assert_eq!(laptop.md_sync_stopped().unwrap(), None);
     assert_eq!(name(&laptop, &gid).as_deref(), Some("Moved"));
 }
+
+/// Sync found stopped is shown over the chat once a stop: noted shown, it
+/// is not again, while Settings goes on saying it; once it goes, a stop
+/// found later is shown again.
+#[tokio::test]
+async fn sync_found_stopped_is_shown_once_a_stop() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let old_code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&old_code).await.unwrap();
+    assert_eq!(laptop.md_sync_stopped_unshown().unwrap(), None);
+    // Nothing to note shown yet.
+    laptop.note_md_sync_stopped_shown().unwrap();
+
+    let stop = async |n: &str| {
+        fleet.rename(&fleet.desktop, n).await;
+        fleet.desktop.publish_multi_device().await.unwrap();
+        bob_says(&fleet, n).await;
+        laptop.catch_up_group(&gid).await.unwrap();
+        laptop.age_md_hold(&gid, 121_000).unwrap();
+        laptop.reconcile_tip().await.unwrap();
+        laptop.md_sync_stopped().unwrap().expect("sync stopped")
+    };
+    let code = fleet.desktop.rotate_pairing_code().await.unwrap();
+    let first = stop("first").await;
+    assert_eq!(laptop.md_sync_stopped_unshown().unwrap(), Some(first));
+    laptop.note_md_sync_stopped_shown().unwrap();
+    assert_eq!(laptop.md_sync_stopped_unshown().unwrap(), None);
+    assert_eq!(laptop.md_sync_stopped().unwrap(), Some(first));
+
+    // Paired with the new code, then left behind by another.
+    laptop.pair_multi_device(&code).await.unwrap();
+    assert_eq!(laptop.md_sync_stopped().unwrap(), None);
+    fleet.desktop.rotate_pairing_code().await.unwrap();
+    let second = stop("second").await;
+    assert_eq!(laptop.md_sync_stopped_unshown().unwrap(), Some(second));
+}

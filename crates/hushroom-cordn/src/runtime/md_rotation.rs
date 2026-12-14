@@ -174,6 +174,30 @@ impl AccountRuntime {
         Ok(self.store.locked().md_sync_stopped()?)
     }
 
+    /// When sync was found stopped, if it was and that has not been shown
+    /// over the chat yet: it is shown there once a stop, and stays in
+    /// Settings until it goes.
+    pub fn md_sync_stopped_unshown(&self) -> Result<Option<i64>, RuntimeError> {
+        let store = self.store.locked();
+        Ok(match store.md_sync_stopped()? {
+            Some(at) if !store.md_sync_stopped_shown()? => Some(at),
+            _ => None,
+        })
+    }
+
+    /// Notes that the stop was shown over the chat, if there is one.
+    pub fn note_md_sync_stopped_shown(&self) -> Result<(), RuntimeError> {
+        {
+            let store = self.store.locked();
+            if store.md_sync_stopped()?.is_none() {
+                return Ok(());
+            }
+            store.set_md_sync_stopped_shown()?;
+        }
+        let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
+        Ok(())
+    }
+
     /// Forgets that sync was found stopped.
     pub fn dismiss_md_sync_stopped(&self) -> Result<(), RuntimeError> {
         self.store.locked().set_md_sync_stopped(None)?;
