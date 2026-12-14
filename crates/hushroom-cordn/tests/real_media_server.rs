@@ -5,16 +5,37 @@
 //!
 //! It does nothing unless `HUSHROOM_REAL_MEDIA_SERVER` names the server, so
 //! that nothing reaches a real server unasked. It touches only the one blob
-//! it uploads, and stores nothing. Run it with the whole workspace
-//! (`cargo test --workspace --test real_media_server`): built alone, this
-//! crate's HTTP client has no root certificates, which the app's other
-//! crates bring in.
+//! it uploads, and stores nothing. It runs with this crate built alone
+//! (`cargo test -p hushroom-cordn --test real_media_server`), whose HTTP
+//! client brings its own root certificates, as the app's has.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hushroom_cordn::blossom::BlossomClient;
 use hushroom_cordn::md::{DekSeal, Document, MetaDocument, document_address};
 use hushroom_cordn::nostr::NostrKeys;
+
+/// Built alone, this crate's HTTP client trusts the same certificate
+/// authorities as the app's, so it reaches a real server; it only reads the
+/// server's front page.
+#[tokio::test]
+async fn the_crate_alone_reaches_a_real_server_over_tls() {
+    let Ok(server) = std::env::var("HUSHROOM_REAL_MEDIA_SERVER") else {
+        eprintln!("HUSHROOM_REAL_MEDIA_SERVER not set: skipped");
+        return;
+    };
+    // Installs the crate's TLS provider, as the app does.
+    BlossomClient::new().unwrap();
+    if let Err(e) = reqwest::Client::new().get(&server).send().await {
+        let mut chain = format!("{e}");
+        let mut src = std::error::Error::source(&e);
+        while let Some(s) = src {
+            chain.push_str(&format!(" <- {s}"));
+            src = s.source();
+        }
+        panic!("server not reached: {chain}");
+    }
+}
 
 #[tokio::test]
 async fn a_document_signed_by_the_throwaway_key_is_deleted_by_it() {
