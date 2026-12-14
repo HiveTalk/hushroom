@@ -2673,6 +2673,26 @@ impl HushroomStore {
         self.cordn_cmd(chat::CordnCommand::SaveFolders { folders: next }, cx);
     }
 
+    /// Puts the folder `moved` where `onto` is in the account's folder list,
+    /// as dropping its heading on `onto`'s does.
+    #[cfg(feature = "cordn")]
+    pub fn move_folder(&mut self, moved: &str, onto: &str, cx: &mut Context<Self>) {
+        let Some(snap) = self.app.state.cordn.as_ref() else {
+            return;
+        };
+        let order: Vec<String> = snap.folders.live_folders().into_iter().map(|f| f.id.clone()).collect();
+        let Some(order) = crate::ui::views::chat_list::reordered(&order, moved, onto) else {
+            return;
+        };
+        let stamp = (hushroom_core::clock::now_ms() / 1000) as i64;
+        let by = snap.pubkey_hex.get(..8).unwrap_or("hushroom");
+        let next = snap.folders.reorder(&order, stamp, by);
+        self.cordn_cmd(chat::CordnCommand::SaveFolders { folders: next }, cx);
+    }
+
+    #[cfg(not(feature = "cordn"))]
+    pub fn move_folder(&mut self, _moved: &str, _onto: &str, _cx: &mut Context<Self>) {}
+
     #[cfg(not(feature = "cordn"))]
     pub fn move_to_folder(&mut self, _room_id: &str, _folder: Option<&str>, _cx: &mut Context<Self>) {}
 

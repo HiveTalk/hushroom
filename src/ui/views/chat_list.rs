@@ -210,6 +210,76 @@ pub fn with_move_to_folder(
     menu
 }
 
+/// A folder heading being dragged in the folder sections, drawn under the
+/// pointer as its name.
+#[derive(Clone)]
+pub struct FolderDrag {
+    id: String,
+    name: SharedString,
+}
+
+impl Render for FolderDrag {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let p = cx.global::<HushroomPalette>();
+        div()
+            .px_2p5()
+            .py_1()
+            .rounded_md()
+            .bg(p.panel)
+            .border_1()
+            .border_color(p.accent)
+            .text_size(px(11.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.text)
+            .child(self.name.to_uppercase())
+    }
+}
+
+/// The folder order once `moved` is dropped on `onto`: in `onto`'s place,
+/// so after it going down and before it going up. None when nothing moves.
+pub fn reordered(order: &[String], moved: &str, onto: &str) -> Option<Vec<String>> {
+    let from = order.iter().position(|id| id == moved)?;
+    let to = order.iter().position(|id| id == onto)?;
+    if from == to {
+        return None;
+    }
+    let mut next = order.to_vec();
+    let id = next.remove(from);
+    next.insert(to, id);
+    Some(next)
+}
+
+/// Makes a folder's heading draggable onto another folder's, which moves it
+/// there in the account's folder list.
+pub fn draggable_folder(
+    store: &Entity<HushroomStore>,
+    folder: &str,
+    name: &str,
+    cix: usize,
+    heading: gpui::AnyElement,
+    p: &HushroomPalette,
+) -> gpui::AnyElement {
+    let drag = FolderDrag {
+        id: folder.to_owned(),
+        name: SharedString::from(name.to_owned()),
+    };
+    let onto = folder.to_owned();
+    let store = store.clone();
+    let accent = p.accent;
+    div()
+        .id(SharedString::from(format!("folder-drag-{cix}")))
+        .w_full()
+        .border_t_2()
+        .border_color(gpui::transparent_black())
+        .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
+        .drag_over::<FolderDrag>(move |style, _, _, _| style.border_color(accent))
+        .on_drop(move |drag: &FolderDrag, _, cx| {
+            store.update(cx, |st, cx| st.move_folder(&drag.id, &onto, cx));
+        })
+        .child(heading)
+        .into_any_element()
+}
+
 /// What the folder rail's pick is called, as the list heads it.
 pub fn filter_title(state: &AppState, filter: &ChatFilter) -> String {
     match filter {
@@ -802,6 +872,15 @@ mod tests {
         room.direct = direct;
         room.category_id = folder.map(std::sync::Arc::from);
         room
+    }
+
+    #[test]
+    fn a_dropped_folder_takes_the_place_of_the_one_it_lands_on() {
+        let order: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        assert_eq!(reordered(&order, "a", "c").unwrap(), ["b", "c", "a", "d"]);
+        assert_eq!(reordered(&order, "d", "b").unwrap(), ["a", "d", "b", "c"]);
+        assert!(reordered(&order, "b", "b").is_none());
+        assert!(reordered(&order, "x", "b").is_none());
     }
 
     #[test]

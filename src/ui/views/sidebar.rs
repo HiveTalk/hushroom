@@ -2133,6 +2133,14 @@ fn render_category_header(
     } else {
         hdr_row.into_any_element()
     };
+    // In the folder sections a folder's heading is dragged onto another's
+    // to put it there.
+    let hdr_el = match cat.id.strip_prefix("staircase:folder:") {
+        Some(fid) if sid == chat_list::SECTIONS_KEY => {
+            chat_list::draggable_folder(store, fid, &cat.name, cix, hdr_el, p)
+        }
+        _ => hdr_el,
+    };
     (hdr_el, collapsed)
 }
 

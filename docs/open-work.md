@@ -720,7 +720,7 @@ Staircase app's own source was not read. What is left to see:
   Sidebar Layout (`SidebarLayout` in `layout_prefs.rs`, drawn by
   `views/chat_list.rs` and `views/sidebar.rs`). Folder Sections is one list
   of every chat: direct messages, then a section for each folder, then the
-  groups in none. Folder Rail puts All, DMs, Groups and each folder where
+  groups in none; a folder's heading is dragged onto another's to reorder them. Folder Rail puts All, DMs, Groups and each folder where
   the coordinators were, beside the chats of the one picked, two lines a
   chat with its newest message (`last_message` on `ChatRoom`, read once a
   group moves, `cordn_chat/rooms.rs`). The coordinator rail stays the
