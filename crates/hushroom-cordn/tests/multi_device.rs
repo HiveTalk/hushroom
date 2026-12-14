@@ -3192,3 +3192,55 @@ async fn a_device_on_the_old_code_deletes_nothing_the_new_tip_needs() {
     let published = tablet.publish_multi_device().await.unwrap();
     assert!(published.deferred.is_none(), "{published:?}");
 }
+
+/// A device given another's new code keeps the key of the code it had, to
+/// delete what it uploaded with it once nothing needs it.
+#[tokio::test]
+async fn a_device_given_a_new_code_deletes_what_it_sent_under_the_old() {
+    let mut fleet = fleet().await;
+    let old_code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&old_code).await.unwrap();
+    let laptops = fleet.tombstone_on(&laptop, "Left").await;
+    let code = fleet.desktop.rotate_pairing_code().await.unwrap();
+    laptop.pair_multi_device(&code).await.unwrap();
+    assert_eq!(laptop.md_config().unwrap().retired_eph.len(), 1);
+    // Pairing again with the same code retires nothing.
+    laptop.pair_multi_device(&code).await.unwrap();
+    assert_eq!(laptop.md_config().unwrap().retired_eph.len(), 1);
+
+    let now = now_ms();
+    laptop.clean_up_documents_as_of(now).await.unwrap();
+    let done = laptop
+        .clean_up_documents_as_of(now + CLEANUP_GRACE_MS)
+        .await
+        .unwrap();
+    assert!(done.deleted.contains(&laptops), "{done:?}");
+    assert!(!fleet.on_server(&laptops).await);
+}
+
+/// Sync taken for stopped, because another device's document came after
+/// the wait for it, is no longer once the document comes.
+#[tokio::test]
+async fn sync_found_stopped_goes_when_the_late_document_comes() {
+    let mut fleet = fleet().await;
+    let gid = fleet.gid.clone();
+    let code = fleet.turn_on_sync(&fleet.desktop).await;
+    let laptop = fleet.laptop().await;
+    laptop.pair_multi_device(&code).await.unwrap();
+
+    // The desktop renames and is gone before it publishes.
+    fleet.rename(&fleet.desktop, "Moved").await;
+    bob_says(&fleet, "in the new epoch").await;
+    laptop.catch_up_group(&gid).await.unwrap();
+    laptop.age_md_hold(&gid, 121_000).unwrap();
+    laptop.reconcile_tip().await.unwrap();
+    assert!(laptop.md_sync_stopped().unwrap().is_some());
+
+    // It comes back and publishes; the laptop takes it in.
+    fleet.desktop.publish_multi_device().await.unwrap();
+    let read = laptop.reconcile_tip().await.unwrap();
+    assert_eq!(read.advanced, vec![gid.clone()]);
+    assert_eq!(laptop.md_sync_stopped().unwrap(), None);
+    assert_eq!(name(&laptop, &gid).as_deref(), Some("Moved"));
+}

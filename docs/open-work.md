@@ -292,10 +292,11 @@ share the groups and their state through the tip, as Cordn's multi-device
 spec has it, and Settings says what linking cannot undo (a linked device
 cannot be removed short of a new account) and asks that the pairing code
 be kept private and the account not be used on a device with sync off.
-All of stage 5 is built too: the account's one last-resort key package,
-shared through the meta document, so an invitation opens on whichever
-linked device reads it; deleting old documents from the media servers;
-and making a new pairing code when one has leaked. A backup restored on a second device is
+The parts of stage 5 are built too, with what is left of each listed in
+[multi-device](multi-device.md): the account's one last-resort key
+package, shared through the meta document, so an invitation opens on
+whichever linked device reads it; deleting old documents from the media
+servers; and making a new pairing code when one has leaked. A backup restored on a second device is
 still a copy of the account, not a linked device: pairing is what links
 it.
 

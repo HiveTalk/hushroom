@@ -310,6 +310,11 @@ impl AccountRuntime {
                 tracing::warn!(%gid, %e, "catch-up after taking a document failed");
             }
         }
+        // Another device's state reached this one: sync with it goes on,
+        // as when one whose document came late was taken for stopped (11).
+        if !out.advanced.is_empty() {
+            self.clear_md_sync_stopped()?;
+        }
         Ok(out)
     }
 

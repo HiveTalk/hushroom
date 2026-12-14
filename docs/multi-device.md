@@ -723,10 +723,8 @@ Left for later:
   groups that is a lot to rewrite each publish. A table a group would
   scale better.
 - They are noted under the throwaway key that signed them. A new pairing
-  code (spec 11) brings a new key; the device that makes it keeps the old
-  one for these deletes (below), but another device given the new code
-  keeps no key it did not make, so what it uploaded under the old code
-  stays.
+  code (spec 11) brings a new key; the device that makes it, and each
+  device given it, keeps the old one for these deletes (below).
 - The reference client's `walkGroupChain` throws when a link of the chain
   cannot be fetched, where Hushroom stops the walk and takes the tip's
   document (spec 8.5). `KEEP_EPOCHS` is set high enough that its walk
@@ -762,10 +760,14 @@ A new pairing code, built on 2026-12-13 (`runtime/md_rotation.rs`):
   otherwise list. Only once a relay has taken the new tip does the device
   switch to it; the new code is shown, to be pasted on the other devices.
   The old tip is left as it was.
-- The old throwaway key is kept (`retired_eph` in `md.config`) only to
-  delete what this device uploaded with it, once nothing needs it, and
-  dropped once nothing it uploaded is left. A publish that waited for the
-  tip while the code changed reads the new tip, not the old.
+- The old throwaway key is kept (`retired_eph` in `md.config`), by the
+  device that made the new code and by each device paired with it after
+  another, only to delete what the device uploaded with it once nothing
+  needs it, and dropped once nothing it uploaded is left. So the old
+  tip's meta document goes some ten minutes after a device moves to the
+  new code, and devices still on the old code then stop syncing with each
+  other as well. A publish that waited for the tip while the code changed
+  reads the new tip, not the old.
 - A device still on the old code learns of it as spec 11 has it: another
   device moves a group on and that device's state never comes. When a
   message is given up after another device's commit (the two minutes of
@@ -774,18 +776,23 @@ A new pairing code, built on 2026-12-13 (`runtime/md_rotation.rs`):
   was made on the other device, or there if it was made here, or turn sync
   on wherever the account is used without it, which looks the same. It
   shows only once a group moves on, so it can take a while; it goes when
-  the device is paired again, makes a new code itself, turns sync off, or
-  is told to dismiss it. Both sides see it: the device that made the code
-  sees the commits of one left on the old code the same way.
+  the device is paired again, makes a new code itself, turns sync off, is
+  told to dismiss it, or takes in a document that moves a group on, as
+  when the other device was only late. That last is loose: a third device
+  still on the same code can clear it too. Both sides see it: the device
+  that made the code sees the commits of one left on the old code the same
+  way.
 - Tests: `tests/multi_device.rs` (the new code differs in key and `d`, the
   new tip lists what the old did with the meta document sent again, the
   old tip is left as it was, and a device paired with the new code gets
   the group; no new code with sync off; a device on the old code finds
   sync stopped, but not before the wait is over, and once paired with the
   new code catches up, and a group it made in between reaches the other;
-  the notice can be dismissed; the meta document uploaded under the old
-  key is deleted with it; a device on the old code that changes the meta
-  document and deletes its old one leaves the new tip readable).
+  the notice can be dismissed, and goes when a late document comes; the
+  meta document uploaded under the old key is deleted with it, by the
+  device that made the new code and by one paired with it; a device on
+  the old code that changes the meta document and deletes its old one
+  leaves the new tip readable by a device paired after).
 
 Left for later:
 
@@ -794,6 +801,9 @@ Left for later:
   the new tip only past `KEEP_EPOCHS` epochs, which a device that far
   behind would not be.
 - Nothing tells the device that made the code which devices have taken it.
+- The notice that sync stopped is in Settings only.
+- A new code whose tip no relay took leaves the meta document sent for it
+  on the server, under a key no device keeps.
 
 ## What is not known
 

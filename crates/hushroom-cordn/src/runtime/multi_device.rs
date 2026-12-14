@@ -229,7 +229,16 @@ impl AccountRuntime {
                     "Multi-Device tip could not be decrypted with this account".into(),
                 )
             })?;
-        let retired_eph = self.md_config()?.retired_eph;
+        // The key of the code this device had is kept to delete what it
+        // uploaded with it (12), as when it makes a new code itself.
+        let before = self.md_config()?;
+        let mut retired_eph = before.retired_eph;
+        if !before.eph_hex.is_empty()
+            && before.eph_hex != payload.ephemeral_private_key_hex
+            && !retired_eph.contains(&before.eph_hex)
+        {
+            retired_eph.push(before.eph_hex);
+        }
         let cfg = StoredMdConfig {
             enabled: true,
             owner_sealed: parsed.dek_private_key_hex.is_none(),

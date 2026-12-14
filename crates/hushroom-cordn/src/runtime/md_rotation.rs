@@ -181,6 +181,19 @@ impl AccountRuntime {
         Ok(())
     }
 
+    /// Forgets that sync was found stopped, if it was, and says so.
+    pub(super) fn clear_md_sync_stopped(&self) -> Result<(), RuntimeError> {
+        {
+            let store = self.store.locked();
+            if store.md_sync_stopped()?.is_none() {
+                return Ok(());
+            }
+            store.set_md_sync_stopped(None)?;
+        }
+        let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
+        Ok(())
+    }
+
     pub(super) fn note_md_sync_stopped(&self, at_ms: i64) -> Result<(), RuntimeError> {
         {
             let store = self.store.locked();
