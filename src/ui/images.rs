@@ -554,6 +554,15 @@ impl ImageCache {
         self.inner.borrow_mut().requested.clear();
     }
 
+    /// Forgets that these pictures were asked for: they failed, and may be
+    /// asked for again when they show.
+    pub fn forget_requested(&self, urls: &[String]) {
+        let mut inner = self.inner.borrow_mut();
+        for url in urls {
+            inner.requested.remove(url);
+        }
+    }
+
     /// Drains newly requested picture URLs so the store can dispatch `Action::LoadPictures`.
     pub fn take_pending(&self) -> Vec<String> {
         std::mem::take(&mut self.inner.borrow_mut().pending_fetch)

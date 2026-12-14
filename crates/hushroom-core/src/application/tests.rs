@@ -3029,6 +3029,184 @@ fn avatars_turned_off_are_let_go_and_not_asked_for_until_turned_on() {
     assert!(asked(&effects, "bob.png"), "asked for once they're on again");
 }
 
+/// Whether `effects` ask the backend for the picture at `url`.
+fn asks_for_picture(effects: &[Effect], url: &str) -> bool {
+    effects.iter().any(|effect| {
+        matches!(effect, Effect::Backend(Command::Pictures(urls)) if urls.iter().any(|u| u == url))
+    })
+}
+
+fn picture_failed(app: &mut Application, url: &str, transient: bool) {
+    app.apply(Event::PictureFailed {
+        url: url.into(),
+        transient,
+    });
+}
+
+/// After the wait of the `nth` passing failure, from now, with a second to
+/// spare.
+fn after_backoff(nth: usize) -> std::time::Instant {
+    std::time::Instant::now() + picture_retry::BACKOFF[nth] + std::time::Duration::from_secs(1)
+}
+
+#[test]
+fn an_avatar_that_failed_for_now_is_asked_for_again_after_a_while() {
+    let mut app = connected();
+    let load = |app: &mut Application| app.dispatch(Action::LoadPictures(vec!["bob.png".into()]));
+    assert!(asks_for_picture(&load(&mut app), "bob.png"));
+    picture_failed(&mut app, "bob.png", true);
+    assert!(!asks_for_picture(&load(&mut app), "bob.png"), "not at once");
+    let due = app.next_picture_retry().expect("a retry is due later");
+    assert!(due > std::time::Instant::now() + std::time::Duration::from_secs(20));
+
+    app.release_pictures(std::time::Instant::now());
+    assert!(app.take_released_pictures().is_empty(), "not yet");
+    assert!(!asks_for_picture(&load(&mut app), "bob.png"));
+
+    app.release_pictures(after_backoff(0));
+    assert_eq!(
+        app.take_released_pictures(),
+        ["bob.png"],
+        "the window forgets it asked"
+    );
+    assert_eq!(app.next_picture_retry(), None, "no other retry is waiting");
+    assert!(
+        asks_for_picture(&load(&mut app), "bob.png"),
+        "asked for again as it shows"
+    );
+    app.apply(Event::Picture {
+        url: "bob.png".into(),
+        picture: Arc::new(Picture::default()),
+    });
+    assert!(app.state.pictures.contains_key("bob.png"));
+}
+
+#[test]
+fn a_failing_avatar_waits_longer_each_time_and_then_is_left() {
+    let mut app = connected();
+    let load = |app: &mut Application| app.dispatch(Action::LoadPictures(vec!["bob.png".into()]));
+    load(&mut app);
+    for nth in 0..picture_retry::BACKOFF.len() {
+        let failed_at = std::time::Instant::now();
+        picture_failed(&mut app, "bob.png", true);
+        let due = app.next_picture_retry().expect("a retry is due");
+        let wait = due - failed_at;
+        assert!(
+            wait >= picture_retry::BACKOFF[nth]
+                && wait < picture_retry::BACKOFF[nth] + std::time::Duration::from_secs(5),
+            "failure {nth} waits {wait:?}"
+        );
+        app.release_pictures(after_backoff(nth));
+        assert_eq!(app.take_released_pictures(), ["bob.png"]);
+        assert!(asks_for_picture(&load(&mut app), "bob.png"), "retry {nth}");
+    }
+    picture_failed(&mut app, "bob.png", true);
+    assert_eq!(app.next_picture_retry(), None, "no more retries this run");
+    app.release_pictures(after_backoff(2) + picture_retry::BACKOFF[2]);
+    assert!(app.take_released_pictures().is_empty());
+    assert!(!asks_for_picture(&load(&mut app), "bob.png"));
+}
+
+#[test]
+fn a_refused_avatar_is_not_asked_for_again_even_once_off_screen() {
+    let mut app = connected();
+    let load = |app: &mut Application| app.dispatch(Action::LoadPictures(vec!["gone.png".into()]));
+    load(&mut app);
+    picture_failed(&mut app, "gone.png", false);
+    assert_eq!(app.next_picture_retry(), None, "no retry is waiting");
+    // As keeping many pictures does, once it's off screen.
+    app.requested_pictures.remove("gone.png");
+    assert!(!asks_for_picture(&load(&mut app), "gone.png"));
+    app.release_pictures(after_backoff(2));
+    assert!(!asks_for_picture(&load(&mut app), "gone.png"));
+}
+
+#[test]
+fn an_avatar_waiting_for_its_retry_is_not_asked_for_early_once_off_screen() {
+    let mut app = connected();
+    let load = |app: &mut Application| app.dispatch(Action::LoadPictures(vec!["bob.png".into()]));
+    load(&mut app);
+    picture_failed(&mut app, "bob.png", true);
+    app.requested_pictures.remove("bob.png");
+    assert!(!asks_for_picture(&load(&mut app), "bob.png"));
+}
+
+#[test]
+fn a_second_failure_while_waiting_keeps_one_retry() {
+    let mut app = connected();
+    let load = |app: &mut Application| app.dispatch(Action::LoadPictures(vec!["bob.png".into()]));
+    load(&mut app);
+    picture_failed(&mut app, "bob.png", true);
+    let due = app.next_picture_retry();
+    picture_failed(&mut app, "bob.png", true);
+    assert_eq!(app.next_picture_retry(), due, "the same retry");
+    app.release_pictures(after_backoff(0));
+    assert_eq!(app.take_released_pictures(), ["bob.png"]);
+    load(&mut app);
+    let failed_at = std::time::Instant::now();
+    picture_failed(&mut app, "bob.png", true);
+    let wait = app.next_picture_retry().unwrap() - failed_at;
+    assert!(
+        wait < picture_retry::BACKOFF[2],
+        "counted as the second failure, not the third: {wait:?}"
+    );
+}
+
+#[test]
+fn avatars_that_failed_together_are_let_go_together() {
+    let mut app = connected();
+    let urls: Vec<String> = (0..50).map(|index| format!("{index}.png")).collect();
+    app.dispatch(Action::LoadPictures(urls.clone()));
+    for url in &urls {
+        picture_failed(&mut app, url, true);
+    }
+    app.release_pictures(app.next_picture_retry().unwrap());
+    assert_eq!(app.take_released_pictures().len(), urls.len());
+    assert_eq!(app.next_picture_retry(), None, "one wake-up for them all");
+}
+
+#[test]
+fn with_avatars_off_no_retry_waits_and_turned_on_they_start_afresh() {
+    let mut app = connected();
+    let load = |app: &mut Application| app.dispatch(Action::LoadPictures(vec!["bob.png".into()]));
+    load(&mut app);
+    picture_failed(&mut app, "bob.png", false);
+    app.dispatch(Action::MediaPrivacy(chat::MediaPrivacy {
+        avatars: false,
+        ..Default::default()
+    }));
+    assert_eq!(app.next_picture_retry(), None);
+    app.release_pictures(after_backoff(2));
+    assert!(!asks_for_picture(&load(&mut app), "bob.png"), "off asks for none");
+    app.dispatch(Action::MediaPrivacy(chat::MediaPrivacy::default()));
+    assert!(
+        asks_for_picture(&load(&mut app), "bob.png"),
+        "turning them on again tries even a refused one afresh"
+    );
+}
+
+#[test]
+fn a_picture_on_screen_outside_the_rows_is_asked_for_again_when_let_go() {
+    let mut app = connected();
+    let emoji = "https://cdn.discordapp.com/emojis/7.png";
+    app.state.messages = Arc::new(vec![Arc::new(ChatMessage {
+        item: "m1".into(),
+        emoji: vec![hushroom_core_emoji(emoji)],
+        ..Default::default()
+    })]);
+    app.visible_messages = vec!["m1".into()];
+    let effects = app.dispatch(Action::RetryPictures);
+    assert!(asks_for_picture(&effects, emoji), "asked for as it shows");
+    picture_failed(&mut app, emoji, true);
+    assert!(!asks_for_picture(&app.dispatch(Action::RetryPictures), emoji));
+    app.release_pictures(after_backoff(0));
+    let effects = app.dispatch(Action::RetryPictures);
+    assert!(
+        asks_for_picture(&effects, emoji),
+        "still on screen, it's asked for again"
+    );
+}
+
 #[test]
 fn pictures_off_screen_go_once_many_have_arrived() {
     let mut app = connected();

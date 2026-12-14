@@ -23,6 +23,7 @@ mod join;
 mod members;
 mod messages;
 mod place_search;
+mod picture_retry;
 mod places;
 mod polls;
 mod preview;
@@ -1279,6 +1280,9 @@ pub enum Action {
     /// Download pictures that show outside the state, such as the emoji
     /// picker's; see [`Command::Pictures`].
     LoadPictures(Vec<String>),
+    /// Let go of the pictures that failed and are due to be asked for again;
+    /// see [`Application::next_picture_retry`].
+    RetryPictures,
     /// Fetch custom emoji and GIFs as they first show; see
     /// [`Command::Expressions`].
     LoadExpressions(Vec<String>),
@@ -1441,8 +1445,14 @@ pub struct Application {
     samples: HashMap<String, Vec<Arc<ChatMessage>>>,
     /// How often this device added each reaction.
     reaction_uses: HashMap<String, u32>,
-    /// Pictures asked for once; they aren't asked for again.
+    /// Pictures asked for once; they aren't asked for again, unless one
+    /// that failed is let go by `picture_retries`.
     requested_pictures: HashSet<String>,
+    /// Pictures that failed to come, and when each may be asked for again.
+    picture_retries: picture_retry::PictureRetries,
+    /// Pictures let go to be asked for again, for the window to forget it
+    /// asked for them; see [`Application::take_released_pictures`].
+    released_pictures: Vec<String>,
     /// Custom emoji pictures the picker asked for and let go of before they
     /// came: their downloads were called off, and one that comes all the same
     /// isn't kept.
@@ -1725,6 +1735,8 @@ impl Application {
             let before_count = self.state.pictures.len();
             self.state.pictures.retain(|url, _| is_custom_emoji(url));
             self.requested_pictures.retain(|url| is_custom_emoji(url));
+            // Turned back on, they're asked for afresh.
+            self.picture_retries.retain(is_custom_emoji);
             if self.state.pictures.len() != before_count {
                 self.state.picture_changes += 1;
             }
@@ -1809,6 +1821,36 @@ impl Application {
         }
     }
 
+    /// When a picture that failed may next be asked for again: the window
+    /// then dispatches [`Action::RetryPictures`]. None while no picture
+    /// waits for its retry.
+    pub fn next_picture_retry(&self) -> Option<std::time::Instant> {
+        self.picture_retries.next()
+    }
+
+    /// The pictures let go to be asked for again since the last call: the
+    /// window forgets it asked for them, so those that show are asked for.
+    pub fn take_released_pictures(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.released_pictures)
+    }
+
+    /// Lets go of the failed pictures due by `now`: those on screen are
+    /// asked for again, the window's rows' through
+    /// [`Application::take_released_pictures`], the others' at once.
+    fn release_pictures(&mut self, now: std::time::Instant) {
+        let released = self.picture_retries.release(now);
+        if released.is_empty() {
+            return;
+        }
+        for url in &released {
+            self.requested_pictures.remove(url);
+        }
+        self.released_pictures.extend(released);
+        // So that those still on screen are gone through again.
+        self.pictured_rooms = None;
+        self.pictured_timeline = Arc::default();
+    }
+
     /// Asks for the server icons and avatars on screen that weren't asked
     /// for before; see [`pictures_on_screen`]. The timeline, which can hold
     /// thousands of messages, and the rooms in scope, which can be thousands
@@ -1839,7 +1881,7 @@ impl Application {
         // Virtualized UI rows request their own avatars; this covers profiles,
         // calls and the custom emoji in nearby messages.
         for url in pictures_on_screen(state, timeline, false, rooms_changed) {
-            if !self.requested_pictures.contains(url) {
+            if !self.requested_pictures.contains(url) && !self.picture_retries.held_back(url) {
                 self.requested_pictures.insert(url.to_owned());
                 self.let_go_emoji.remove(url);
                 wanted.push(url.to_owned());
@@ -2025,6 +2067,10 @@ impl Application {
             },
             Action::JumpToPresent => self.jump_to_present(),
             Action::LoadPictures(urls) => self.load_pictures(urls),
+            Action::RetryPictures => {
+                self.release_pictures(std::time::Instant::now());
+                vec![]
+            }
             Action::LoadExpressions(shortcodes) => {
                 if shortcodes.is_empty() || self.state.preview {
                     vec![]
@@ -2305,9 +2351,14 @@ impl Application {
             }
             // One asked for before avatars were turned off doesn't show.
             Event::Picture { url, picture } => {
+                self.picture_retries.came(&url);
                 if self.state.media.avatars || is_custom_emoji(&url) {
                     self.keep_picture(url, picture);
                 }
+            }
+            Event::PictureFailed { url, transient } => {
+                self.picture_retries
+                    .failed(url, transient, std::time::Instant::now());
             }
             Event::Video(video) => {
                 self.state.video = video.filter(|video| self.state.shows_room(&video.room));

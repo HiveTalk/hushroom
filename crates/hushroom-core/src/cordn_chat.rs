@@ -995,9 +995,11 @@ pub(crate) enum Done {
         result: Result<(), &'static str>,
     },
     Copied(Result<Vec<u8>, &'static str>),
+    /// A picture [`Command::Pictures`] asked for, or, when it didn't come,
+    /// whether asking again later may bring it.
     PictureFetched {
         url: String,
-        picture: Option<Arc<Picture>>,
+        picture: Result<Arc<Picture>, bool>,
     },
     InviteLink {
         room: String,
@@ -1897,9 +1899,10 @@ impl Cordn {
                 }
                 Done::PictureFetched { url, picture } => {
                     self.avatar_inflight.remove(&url);
-                    if let Some(picture) = picture {
-                        let _ = events.send(Event::Picture { url, picture });
-                    }
+                    let _ = events.send(match picture {
+                        Ok(picture) => Event::Picture { url, picture },
+                        Err(transient) => Event::PictureFailed { url, transient },
+                    });
                 }
                 Done::InviteLink { room, link } => match link {
                     Ok(url) => {
@@ -2267,13 +2270,18 @@ impl Cordn {
             self.tasks.spawn(async move {
                 let picture = match rt.blossom_client().fetch(&url).await {
                     Ok(bytes) if bytes.len() <= PREVIEW_MAX_BYTES => {
-                        tokio::task::spawn_blocking(move || decode_preview(&bytes))
-                            .await
-                            .ok()
-                            .flatten()
-                            .map(Arc::new)
+                        match tokio::task::spawn_blocking(move || decode_preview(&bytes)).await {
+                            Ok(Some(picture)) => Ok(Arc::new(picture)),
+                            // It won't decode, however often it's asked for.
+                            Ok(None) => Err(false),
+                            Err(_) => Err(true),
+                        }
                     }
-                    _ => None,
+                    // Too large: it won't be smaller next time.
+                    Ok(_) => Err(false),
+                    Err(hushroom_cordn::blossom::BlossomError::Failed { status, .. }) => {
+                        Err(picture_failure_is_transient(status))
+                    }
                 };
                 let _ = done_tx.send(Done::PictureFetched { url, picture });
             });
@@ -2616,6 +2624,16 @@ fn new_poll_to_draft(poll: &NewPoll) -> PollDraft {
 /// Why an attachment could not go up, in words that say what happened:
 /// when every Blossom server refused it for size, how big it is against
 /// the largest limit any of them advertised.
+/// Whether a picture that failed to download with this HTTP status may come
+/// if asked for again later: with none, the network failed or it timed out;
+/// with a success, the body broke off; a server error, a timeout or "too many
+/// requests" passes. Any other refusal, such as 404, stands.
+fn picture_failure_is_transient(status: Option<u16>) -> bool {
+    status.is_none_or(|status| {
+        (200..300).contains(&status) || status >= 500 || matches!(status, 408 | 425 | 429)
+    })
+}
+
 fn attachment_failure_message(filename: &str, bytes: u64, detail: &str) -> String {
     let size = crate::chat::file_size(bytes);
     if detail.contains("will not take a file this big") {
@@ -2701,6 +2719,25 @@ pub fn parse_chess_nip64(content: &str, tags: &[Vec<String>]) -> ChessNip64 {
         alt: tag_val("alt"),
         game_id: tag_val("d"),
         wire_json: tag_val("hushroom-chess"),
+    }
+}
+
+#[cfg(test)]
+mod picture_failure_tests {
+    use super::picture_failure_is_transient;
+
+    #[test]
+    fn network_failures_and_busy_servers_are_tried_again() {
+        for status in [None, Some(200), Some(408), Some(429), Some(500), Some(503)] {
+            assert!(picture_failure_is_transient(status), "{status:?}");
+        }
+    }
+
+    #[test]
+    fn refusals_are_not_tried_again() {
+        for status in [Some(400), Some(401), Some(403), Some(404), Some(410)] {
+            assert!(!picture_failure_is_transient(status), "{status:?}");
+        }
     }
 }
 

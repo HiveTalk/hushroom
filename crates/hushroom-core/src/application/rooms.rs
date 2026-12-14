@@ -539,6 +539,8 @@ impl Application {
             .into_iter()
             // With avatars off, none is asked for, nor marked as asked.
             .filter(|url| avatars || super::is_custom_emoji(url))
+            // One that failed waits for its retry, or isn't asked for again.
+            .filter(|url| !self.picture_retries.held_back(url))
             .filter(|url| self.requested_pictures.insert(url.clone()))
             .collect();
         for url in &wanted {

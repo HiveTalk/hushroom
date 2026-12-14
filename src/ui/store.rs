@@ -695,6 +695,9 @@ pub struct HushroomStore {
     _meter_task: Option<Task<()>>,
     _layout_save_task: Option<Task<()>>,
     _call_clock_task: Option<Task<()>>,
+    /// The one timer for the next picture that failed to be asked for
+    /// again, and when it fires; none while no picture waits for its retry.
+    _picture_retry_task: Option<(Instant, Task<()>)>,
     _video_pump_task: Option<Task<()>>,
     _nip46_qr_task: Option<Task<()>>,
     _update_install_task: Option<Task<()>>,
@@ -1285,6 +1288,7 @@ impl HushroomStore {
             _meter_task: None,
             _layout_save_task: None,
             _call_clock_task: None,
+            _picture_retry_task: None,
             _video_pump_task: None,
             _nip46_qr_task: None,
             _update_install_task: None,
@@ -1975,6 +1979,8 @@ impl HushroomStore {
     }
 
     fn after_state_change(&mut self, cx: &mut Context<Self>) {
+        self.sync_picture_retries(cx);
+
         // Sync tray unread badge and call status
         if let Some(ref tray) = self.tray {
             let unread = self
@@ -3745,6 +3751,38 @@ impl HushroomStore {
             return self.author_avatar.clone();
         }
         None
+    }
+
+    /// Forgets asking for the pictures that failed and were let go, so those
+    /// that show are asked for again, and keeps one timer for the next to be
+    /// let go. With no picture waiting for its retry there's none: a picture
+    /// fails at most four times a run, so this never wakes the app for long.
+    fn sync_picture_retries(&mut self, cx: &mut Context<Self>) {
+        let released = self.app.take_released_pictures();
+        if !released.is_empty() {
+            self.images.forget_requested(&released);
+            cx.notify();
+        }
+        let next = self.app.next_picture_retry();
+        if self._picture_retry_task.as_ref().map(|(at, _)| *at) == next {
+            return;
+        }
+        // Replacing the task drops, and so cancels, the one before.
+        self._picture_retry_task = next.map(|at| {
+            let bg = cx.background_executor().clone();
+            let task = cx.spawn(async move |this, cx| {
+                bg.timer(at.saturating_duration_since(Instant::now())).await;
+                // Not through `dispatch`, which syncs all the rest of the
+                // window: only the pictures changed.
+                let _ = this.update(cx, |store, cx| {
+                    store._picture_retry_task = None;
+                    let effects = store.app.dispatch(Action::RetryPictures);
+                    store.run_effects(effects, cx);
+                    store.sync_picture_retries(cx);
+                });
+            });
+            (at, task)
+        });
     }
 
     pub fn flush_pending_pictures(&mut self, pending: Vec<String>, cx: &mut Context<Self>) {

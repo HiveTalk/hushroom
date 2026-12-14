@@ -1965,7 +1965,7 @@ pub struct SendOptions {
 pub enum Command {
     Voice(voice::Command),
     /// Download icons and avatars by address. Each that arrives comes back
-    /// as [`Event::Picture`]; one that fails doesn't.
+    /// as [`Event::Picture`]; one that fails as [`Event::PictureFailed`].
     Pictures(Vec<String>),
     /// Fetch the pictures of custom emoji and GIFs by shortcode, as they
     /// first show: none is fetched before. Each that arrives comes with the
@@ -2515,6 +2515,14 @@ pub enum Event {
     Picture {
         url: String,
         picture: Arc<Picture>,
+    },
+    /// A picture [`Command::Pictures`] asked for didn't come. `transient`
+    /// when asking again later may bring it: the network or the server
+    /// failed for now, rather than refusing it, or it's too large or won't
+    /// decode.
+    PictureFailed {
+        url: String,
+        transient: bool,
     },
     Connected {
         user: String,

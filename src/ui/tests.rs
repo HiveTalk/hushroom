@@ -544,6 +544,20 @@ fn right_inspector_tabs_switcher_filters_and_settings_metadata_are_complete() {
 }
 
 #[test]
+fn a_picture_forgotten_after_failing_is_queued_again_when_it_shows() {
+    let cache = ImageCache::default();
+    let pictures = std::collections::HashMap::new();
+    let url = "https://example.com/failed.png";
+    assert!(cache.get_or_queue(url, &pictures).is_none());
+    assert_eq!(cache.take_pending(), [url]);
+    assert!(cache.get_or_queue(url, &pictures).is_none());
+    assert!(cache.take_pending().is_empty(), "asked for once");
+    cache.forget_requested(&[url.to_owned()]);
+    assert!(cache.get_or_queue(url, &pictures).is_none());
+    assert_eq!(cache.take_pending(), [url], "asked for again");
+}
+
+#[test]
 fn image_cache_supports_readonly_render_lookups_and_queues_missing_urls() {
     let cache = ImageCache::default();
     let mut pictures = std::collections::HashMap::new();
