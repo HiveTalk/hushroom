@@ -454,6 +454,7 @@ pub enum CordnCommand {
         about: String,
         picture: Option<String>,
         nip05: Option<String>,
+        banner: Option<String>,
     },
     /// Show the account's secret key, or stop showing it. Answered with
     /// [`Event::SecretKey`], once; the key is in no snapshot.
@@ -623,6 +624,7 @@ pub struct CordnSnapshot {
     pub own_about: String,
     pub own_picture: Option<String>,
     pub own_nip05: Option<String>,
+    pub own_banner: Option<String>,
     pub emoji_packs: Vec<EmojiPack>,
     pub user_gifs: Vec<UserGif>,
     pub custom_emoji_pictures: HashMap<String, Arc<Picture>>,

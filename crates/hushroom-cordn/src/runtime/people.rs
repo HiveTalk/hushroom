@@ -12,6 +12,7 @@ impl AccountRuntime {
             "picture": details.picture,
             "about": details.about,
             "nip05": details.nip05,
+            "banner": details.banner,
             "lud16": details.lud16,
         })
         .to_string();
