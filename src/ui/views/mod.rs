@@ -33,7 +33,7 @@ use kit::primitives::{ModalLayout, ModalPortal, Side, ensure_focus_keybindings};
 use kit::text::ensure_input_keybindings;
 use kit::ui::{Toaster, WorkspaceShell};
 use gpui::{
-    Context, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton,
+    Context, Entity, ExternalPaths, FocusHandle, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton,
     Render, Window, div, prelude::*,
 };
 use hushroom_core::application::Action;
@@ -258,6 +258,16 @@ impl Render for HushroomRootView {
                                     .min_h_0()
                                     .overflow_hidden()
                                     .bg(palette.chat)
+                                    .drag_over::<ExternalPaths>({
+                                        let tint = palette.chat.blend(palette.accent_soft);
+                                        move |style, _, _, _| style.bg(tint)
+                                    })
+                                    .on_drop({
+                                        let store = self.store.clone();
+                                        move |paths: &ExternalPaths, _, cx| {
+                                            composer::stage_dropped(&store, paths, cx)
+                                        }
+                                    })
                                     .flex()
                                     .flex_col()
                                     .child(timeline::render_timeline(&self.store, window, cx))

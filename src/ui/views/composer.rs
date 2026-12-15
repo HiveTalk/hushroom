@@ -162,6 +162,20 @@ pub fn ensure_composer_keybindings(cx: &mut App) {
     ]);
 }
 
+/// Stages files dropped on the chat for the next message, or says why
+/// they can't go with it. The whole chat column takes drops, not only the
+/// composer, so a file needn't land exactly on the text box.
+pub(crate) fn stage_dropped(store: &Entity<HushroomStore>, paths: &ExternalPaths, cx: &mut App) {
+    let files: Vec<_> = paths.paths().to_vec();
+    store.update(cx, |s, cx| {
+        if let Some(refusal) = s.app.state.drop_refusal(&files) {
+            toast_error(refusal.title(), Some(refusal.help()), cx);
+            return;
+        }
+        s.dispatch(Action::Stage(files), cx);
+    });
+}
+
 pub fn render_composer(
     store: &Entity<HushroomStore>,
     window: &mut Window,
@@ -1199,16 +1213,7 @@ pub fn render_composer(
         .pt_1()
         .flex()
         .flex_col()
-        .on_drop(move |paths: &ExternalPaths, _, cx| {
-            let files: Vec<_> = paths.paths().to_vec();
-            store_drop.update(cx, |s, cx| {
-                if let Some(refusal) = s.app.state.drop_refusal(&files) {
-                    toast_error(refusal.title(), Some(refusal.help()), cx);
-                    return;
-                }
-                s.dispatch(Action::Stage(files), cx);
-            });
-        })
+        .on_drop(move |paths: &ExternalPaths, _, cx| stage_dropped(&store_drop, paths, cx))
         .when(show_floating_hint, |d| {
             d.child(
                 div()

@@ -1378,6 +1378,12 @@ pub fn render_call_chat_drawer(
                     .overflow_hidden()
                     .flex()
                     .flex_col()
+                    .on_drop({
+                        let store = store.clone();
+                        move |paths: &gpui::ExternalPaths, _, cx| {
+                            super::composer::stage_dropped(&store, paths, cx)
+                        }
+                    })
                     .child(timeline_el),
             )
             .child(composer_el);
