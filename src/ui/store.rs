@@ -485,6 +485,9 @@ pub struct HushroomStore {
     pub theme_popover_open: bool,
     pub invite_qr_open: bool,
     pub security_modal_open: bool,
+    /// The room whose group details dialog is open, from its name in the
+    /// chat header.
+    pub room_details_open: Option<String>,
     pub mute_dialog_room: Option<String>,
     /// The sidebar row whose menu is open, and the point it opens at: a
     /// right-click and the row's ⋮ button both open it through this.
@@ -694,6 +697,7 @@ pub struct HushroomStore {
     pub profile_about_input: Entity<InputState>,
     pub profile_avatar_input: Entity<InputState>,
     pub profile_nip05_input: Entity<InputState>,
+    pub profile_banner_input: Entity<InputState>,
     pub export_passphrase_input: Entity<InputState>,
     pub md_conn_input: Entity<InputState>,
     pub add_relay_input: Entity<InputState>,
@@ -996,6 +1000,7 @@ impl HushroomStore {
         let profile_about_input = multi_input("Tell people about yourself...", cx);
         let profile_avatar_input = single_input("https://... avatar URL", cx);
         let profile_nip05_input = single_input("name@domain.com", cx);
+        let profile_banner_input = single_input("https://... banner URL", cx);
         let export_passphrase_input = single_input("Passphrase for backup encryption", cx);
         let md_conn_input = single_input("Pairing code", cx);
         let add_relay_input = single_input("wss://...", cx);
@@ -1146,6 +1151,7 @@ impl HushroomStore {
             theme_popover_open: false,
             invite_qr_open: false,
             security_modal_open: false,
+            room_details_open: None,
             mute_dialog_room: None,
             room_row_menu: None,
             switcher_filter: SwitcherFilter::All,
@@ -1295,6 +1301,7 @@ impl HushroomStore {
             profile_about_input,
             profile_avatar_input,
             profile_nip05_input,
+            profile_banner_input,
             export_passphrase_input,
             md_conn_input,
             add_relay_input,
@@ -2184,6 +2191,12 @@ impl HushroomStore {
             {
                 let v = nip.clone();
                 self.profile_nip05_input.update(cx, |s, cx| s.set_content(v, cx));
+            }
+            if self.profile_banner_input.read(cx).content.is_empty()
+                && let Some(ref banner) = snap.own_banner
+            {
+                let v = banner.clone();
+                self.profile_banner_input.update(cx, |s, cx| s.set_content(v, cx));
             }
         }
 

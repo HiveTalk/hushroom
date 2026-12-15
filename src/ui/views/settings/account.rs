@@ -68,6 +68,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
         a_in,
         av_in,
         nip_in,
+        banner_in,
         exp_in,
         md_in,
         imp_path_in,
@@ -88,6 +89,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
             s.profile_about_input.clone(),
             s.profile_avatar_input.clone(),
             s.profile_nip05_input.clone(),
+            s.profile_banner_input.clone(),
             s.export_passphrase_input.clone(),
             s.md_conn_input.clone(),
             s.backup_path_input.clone(),
@@ -191,6 +193,13 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                         )),
                 )
                 .child(labeled_field(
+                    "Banner Image URL",
+                    Input::new("acct-banner")
+                        .state(&banner_in)
+                        .placeholder("https://..."),
+                    &p,
+                ))
+                .child(labeled_field(
                     "About / Bio",
                     Textarea::new("acct-about")
                         .state(&a_in)
@@ -209,6 +218,8 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                                 let about = st.profile_about_input.read(cx).content.trim().to_owned();
                                 let av = st.profile_avatar_input.read(cx).content.trim().to_owned();
                                 let nip = st.profile_nip05_input.read(cx).content.trim().to_owned();
+                                let banner =
+                                    st.profile_banner_input.read(cx).content.trim().to_owned();
                                 st.cordn_cmd(
                                     CordnCommand::SaveProfile {
                                         display_name,
@@ -216,6 +227,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                                         about,
                                         picture: (!av.is_empty()).then_some(av),
                                         nip05: (!nip.is_empty()).then_some(nip),
+                                        banner: (!banner.is_empty()).then_some(banner),
                                     },
                                     cx,
                                 );

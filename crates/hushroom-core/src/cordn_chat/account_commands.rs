@@ -332,8 +332,9 @@ impl Cordn {
                 about,
                 picture,
                 nip05,
+                banner,
             } => {
-                self.on_save_profile(display_name, name, about, picture, nip05, events)
+                self.on_save_profile(display_name, name, about, picture, nip05, banner, events)
                     .await
             }
             CordnCommand::RevealSecretKey { reveal } => {
@@ -1149,15 +1150,25 @@ impl Cordn {
         about: String,
         picture: Option<String>,
         nip05: Option<String>,
+        banner: Option<String>,
         events: &UnboundedSender<Event>,
     ) {
         let rt = self.runtime.clone();
+        // The lightning address has no field here, so it stays as it was
+        // rather than being published empty.
+        let lud16 = rt
+            .store_profile(&rt.pubkey_hex())
+            .ok()
+            .flatten()
+            .and_then(|own| own.details.lud16);
         let details = ProfileDetails {
             display_name: Some(display_name).filter(|s| !s.is_empty()),
             name: Some(name).filter(|s| !s.is_empty()),
             about: Some(about).filter(|s| !s.is_empty()),
             picture: picture.filter(|s| !s.is_empty()),
             nip05: nip05.filter(|s| !s.is_empty()),
+            banner: banner.filter(|s| !s.is_empty()),
+            lud16,
             ..Default::default()
         };
         let ev = events.clone();

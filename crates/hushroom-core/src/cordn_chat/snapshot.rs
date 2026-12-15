@@ -220,6 +220,7 @@ impl Cordn {
                 .unwrap_or_default(),
             own_picture: own_profile.and_then(|p| p.details.picture.clone()),
             own_nip05: own_profile.and_then(|p| p.details.nip05.clone()),
+            own_banner: own_profile.and_then(|p| p.details.banner.clone()),
             emoji_packs: self.emoji_packs.clone(),
             user_gifs: self.user_gifs.clone(),
             custom_emoji_pictures: self.custom_emoji_pictures.clone(),
