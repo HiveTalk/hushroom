@@ -151,7 +151,10 @@ How Hushroom looks for a release and installs one is in
 [packaging](packaging.md#newer-releases). Left open on 2026-12-08, most
 pressing first:
 
-- **Nobody has seen an update install.** Releases carry a signature made
+- **An update installing has been seen only on Windows,** by one user
+  outside the project who reports **Update and Restart** working there
+  ([Windows](windows-beta.md)). Nobody working on Hushroom has seen one
+  install on any system. Releases carry a signature made
   with Hushroom's own key since 0.0.6, and 0.0.7 (2026-12-08) is the first
   release a released copy could move to. The signature on 0.0.7's
   `SHA256SUMS.txt` was checked by hand against `packaging/keys/stable.pub`,
@@ -480,11 +483,15 @@ Licences and duplicate versions of one crate are not checked.
     pressing one shows the refusal as an error. The link in the same box
     is how such a member brings someone in, and that box does not say so.
 
-- **A group's details, its admins and its sync state (built on 2026-12-07,
-  in 0.0.7, and not seen on screen by who wrote them):** making a member an
+- **A group's details, its admins and its sync state.** Making a member an
   admin or taking that away from the member's menu, and the Details tab
   beside the member list (`src/ui/views/group_details.rs`) with **Sync Now**
-  and **Clear Notices**. Set beside the page the reference web client has
+  and **Clear Notices**, came in 0.0.7. 0.1.2 added the Group Details
+  dialog, opened from a group's name in the chat header, which was seen on
+  screen on macOS on 2026-12-15; its banner's menu was not tried. Approving
+  join requests by itself, per group, has been built since 2026-12-12
+  (`CordnCommand::SetAutoApprove`), with its switch in both places. Set
+  beside the page the reference web client has
   for each group (`src/routes/chat/[id]/info` in `Cordn-msg/cordn-web`),
   not done, each a piece of its own:
   - **Asking to be let back in.** The web client's "Ask to rejoin" sends
@@ -493,8 +500,6 @@ Licences and duplicate versions of one crate are not checked.
     state. Hushroom keeps no earlier states of a group to replay from, and
     whether it takes an invitation into a group it still holds has not
     been tried. This is the way back for the member described above.
-  - **Approving join requests by itself**, per group, as the web client's
-    switch does.
   - The list of saved states and the list of each unreadable message, which
     the web client shows under Advanced: Hushroom keeps neither, only one
     line in the timeline for each run of unreadable messages.
@@ -568,6 +573,57 @@ is not for a desktop client are in [Cordn coverage](cordn-coverage.md).
 What the web client (`Cordn-msg/cordn-web`) has is under "Other Cordn
 clients" above, and is not repeated here.
 
+### Draft specs open on 2026-12-15
+
+Looked at again on 2026-12-15: `master` is at `d4f50a14` (2026-12-08), a
+release of the coordinator and server packages, and no file under `spec/`
+has changed since `0a96e5b7`. The new spec work is in pull requests on
+`Cordn-msg/cordn`, all drafts and none merged. None is worth building on
+before it is merged and a coordinator runs it.
+
+- **Live signals and typing indicators**
+  ([cordn#19](https://github.com/Cordn-msg/cordn/pull/19)
+  `spec/applications/live-signals.md`,
+  [cordn#21](https://github.com/Cordn-msg/cordn/pull/21)
+  `typing-indicators.md`, stacked on
+  [cordn#19](https://github.com/Cordn-msg/cordn/pull/19)). Signals that are
+  never stored: the coordinator gains `msg_post_live`, `msg_post_live_many`
+  (up to 500 a call) and an `include_live` flag on `msg_sub_many`, whose
+  frames carry no cursor. A signal is a NIP-01-shaped envelope sealed with
+  the current epoch's key, with `mls_sig`, a signature by the sender's MLS
+  leaf key (label `cordn-live-signal-v1`, over `[gid, id]`), in place of
+  `sig`. Typing is kind `20001` with a `state` tag of `start` or `stop`,
+  `start` repeated about every 10 s and dropped about 30 s after the last.
+  Hushroom draws a typing line over the composer, but a Cordn room drops
+  `Command::Typing` (`cordn_chat/commands.rs`), so nothing is sent or shown.
+  Building it needs the leaf-key signature, live frames read from the stream
+  without moving its place, and the leases.
+  [cordn#19](https://github.com/Cordn-msg/cordn/pull/19)'s description names
+  presence and call presence as later uses of the same signals, which bears
+  on declining a call ([above](#controls-waiting-for-a-cordn-design)).
+
+- **Braid** ([cordn#20](https://github.com/Cordn-msg/cordn/pull/20)
+  `spec/applications/braid.md`). One chat carried by several ordinary
+  groups, its strands, each on its own coordinator, named in a new field at
+  the end of each strand's group settings. Strands are kept apart on
+  purpose; a message goes to each with the same envelope id. Hushroom writes
+  back the fields at the end of a group's settings as they came (`trailing`
+  in `mls/extensions.rs`), so an edit here keeps another client's braid. It
+  reads none of it, so a braid shows here as several chats, each with its
+  own copy of every message.
+
+- **Coordinator handoff**
+  ([cordn#7](https://github.com/Cordn-msg/cordn/pull/7), open since
+  2026-09-24). Still open, and the braid is offered beside it as the smaller
+  way to survive a coordinator going away. Which Cordn takes is not settled;
+  see [below](#what-hushroom-does-not-have).
+
+- **Kinds and tags from the command-line client**
+  ([cordn#18](https://github.com/Cordn-msg/cordn/pull/18)). `sendMessage`
+  takes a kind and tags, so the reference client can send reactions (kind
+  7), pin changes (kind 1011) and `e`, `q` and `p` tags. Once it is merged,
+  `tests/interop_reference.rs` could run those against it too.
+
 ### What Hushroom does not have
 
 - **More than one device** (`spec/applications/multi-device.md`). The
@@ -586,12 +642,15 @@ clients" above, and is not repeated here.
   which names the coordinator in use and the ones the group may fall back
   to. Hushroom keeps those bytes and writes them back when it changes a
   group's settings (`mls/extensions.rs`), and reads none of them. It does
-  not follow a group whose admins move it, try a fallback when a
-  coordinator stops answering, write the `prev` tags the draft links
-  messages with, or look for gaps. A group moved by another client would
-  go quiet in Hushroom, which would go on reading and posting at the old
-  coordinator. Whether any client makes such a move today was not checked.
-  Worth waiting for the draft to be merged before building on it.
+  not follow a group whose admins move it, try a fallback when a coordinator
+  stops answering, write the `prev` tags the draft links messages with, or
+  look for gaps. A group moved by another client would go quiet in Hushroom,
+  which would go on reading and posting at the old coordinator. Whether any
+  client makes such a move today was not checked. Worth waiting for the
+  draft to be merged before building on it; since 2026-12-15 the braid draft
+  ([cordn#20](https://github.com/Cordn-msg/cordn/pull/20),
+  [above](#draft-specs-open-on-2026-12-15)) is offered as the other way to
+  the same end.
 
 ### Left open by what was built in 0.0.7
 
@@ -674,12 +733,15 @@ clients" above, and is not repeated here.
 `tests/interop_reference.rs` runs joining a group from either side,
 messages, the live stream, a last-resort package used twice, a change of
 admins, competing commits and files against the reference client and
-coordinator. The rest of what Hushroom has of the specs
-([Cordn coverage](cordn-coverage.md)) was found in the code and is run
-only against Hushroom itself: reads in pages and requests
-split at 500, requests to join and declining one, the `after` hint on an
-invitation, the check of a published key package against its signer, and
-requests to a coordinator gift-wrapped by default.
+coordinator. The rest of what Hushroom has of the specs ([Cordn
+coverage](cordn-coverage.md)) was found in the code and is run only against
+Hushroom itself: reads in pages and requests split at 500, requests to join
+and declining one, the `after` hint on an invitation, the check of a
+published key package against its signer, and requests to a coordinator
+gift-wrapped by default. Reactions, pins, replies and mentions are not run
+against it because its client sent only plain messages;
+[cordn#18](https://github.com/Cordn-msg/cordn/pull/18), not merged on
+2026-12-15, lets it send them.
 
 ## Names left from Staircase
 

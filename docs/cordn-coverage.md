@@ -9,6 +9,10 @@ The comparison was made on 2026-12-07 against `Cordn-msg/cordn` at
 application specs (`spec/applications/`), the coordinator's contracts
 (`packages/core/src/contracts.ts`), and the command-line client
 (`packages/cli`). Each item was then looked for in Hushroom's code.
+Looked at again on 2026-12-15: no file under `spec/` had changed on
+`master`. The drafts in open pull requests then (live signals, typing
+indicators, a braid of groups across coordinators, coordinator handoff) are
+in [open work](open-work.md#draft-specs-open-on-2026-12-15).
 
 ## What Hushroom has
 
