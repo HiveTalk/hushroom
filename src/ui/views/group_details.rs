@@ -11,7 +11,8 @@ use hushroom_core::application::{Action, ChannelAsk};
 use hushroom_core::chat::{CordnCommand, CordnProfileCard, CordnRoomDetails};
 use kit::icons::{Icon, Lucide};
 use kit::ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ModalShell, Pressable, Switch,
+    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ContextMenu, DropdownMenuItem,
+    ModalShell, Pressable, Switch,
 };
 
 use crate::ui::{
@@ -601,11 +602,13 @@ const DIALOG_MARK: f32 = 44.0;
 /// this device has followed it, as the Cordn web app's group page shows
 /// them. `None` while the group's details are not known. `id_shown` is
 /// whether the group ID is revealed; `dialogs.rs` hides it again whenever
-/// the dialog is closed.
+/// the dialog is closed. `whole_banner` is whether the group's picture is
+/// shown whole rather than cropped to a banner; it too resets on close.
 pub fn render_dialog(
     store: &Entity<HushroomStore>,
     room_id: &str,
     id_shown: &Entity<bool>,
+    whole_banner: &Entity<bool>,
     p: &HushroomPalette,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -631,7 +634,7 @@ pub fn render_dialog(
     let banner_image = details
         .picture_url()
         .and_then(|url| s.images.get_or_queue(url, &s.app.state.pictures));
-    let banner = profile_card::banner(details.picture_url(), banner_image, p);
+    let banner = banner_with_menu(details.picture_url(), banner_image, whole_banner, p, cx);
     let mark = group_mark(s, Some(details), &name, DIALOG_MARK, p)
         .unwrap_or_else(|| render_avatar(None, &name, DIALOG_MARK, Some(10.0), None, p.chat, p));
 
@@ -1097,12 +1100,113 @@ pub fn render_dialog(
     )
 }
 
+/// The longest the group's picture is drawn when shown whole.
+const WHOLE_BANNER_MAX_HEIGHT: f32 = 560.0;
+
+/// The width the dialog's content has, inside its padding.
+const DIALOG_CONTENT_WIDTH: f32 = DIALOG_WIDTH - 48.0;
+
+/// How tall to draw a `width` by `height` picture whole across the
+/// dialog, no taller than [`WHOLE_BANNER_MAX_HEIGHT`].
+fn whole_banner_height(width: u32, height: u32) -> f32 {
+    if width == 0 || height == 0 {
+        return WHOLE_BANNER_MAX_HEIGHT;
+    }
+    (DIALOG_CONTENT_WIDTH * height as f32 / width as f32).min(WHOLE_BANNER_MAX_HEIGHT)
+}
+
+/// The group's picture across the top of the dialog: cropped to a banner,
+/// or whole when `whole` says so. Clicking it switches between the two; a
+/// right click also offers to open the picture in the browser or copy its
+/// address.
+fn banner_with_menu(
+    url: Option<&str>,
+    image: Option<std::sync::Arc<gpui::RenderImage>>,
+    whole: &Entity<bool>,
+    p: &HushroomPalette,
+    cx: &App,
+) -> AnyElement {
+    let Some(url) = url.map(str::to_owned) else {
+        return profile_card::banner(None, image, p);
+    };
+    let show_whole = *whole.read(cx);
+    let drawn = match image.clone().filter(|_| show_whole) {
+        Some(image) => {
+            let size = image.size(0);
+            let height = whole_banner_height(size.width.0 as u32, size.height.0 as u32);
+            div()
+                .relative()
+                .w_full()
+                .h(px(height))
+                .flex_shrink_0()
+                .rounded_t_lg()
+                .overflow_hidden()
+                .bg(p.sunken)
+                .child(crate::ui::image_view::contained(image))
+                .into_any_element()
+        }
+        None => profile_card::banner(Some(&url), image, p),
+    };
+    let toggle = whole.clone();
+    let trigger = div()
+        .id("room-details-banner")
+        .w_full()
+        .on_click(move |_, _, cx| {
+            toggle.update(cx, |w, cx| {
+                *w = !*w;
+                cx.notify();
+            });
+        })
+        .child(drawn);
+    let toggle_menu = whole.clone();
+    let open_url = url.clone();
+    ContextMenu::new("room-details-banner-ctx")
+        .full_width(true)
+        .trigger(trigger)
+        .item(
+            DropdownMenuItem::new(if show_whole {
+                "Show as Banner"
+            } else {
+                "View Whole Image"
+            })
+            .icon(if show_whole {
+                Lucide::Minimize2
+            } else {
+                Lucide::Maximize2
+            })
+            .on_click(move |_, cx| {
+                toggle_menu.update(cx, |w, cx| {
+                    *w = !*w;
+                    cx.notify();
+                });
+            }),
+        )
+        .item(
+            DropdownMenuItem::new("Open in Browser")
+                .icon(Lucide::ExternalLink)
+                .on_click(move |_, _| crate::ui::browser::open(&open_url)),
+        )
+        .item(
+            DropdownMenuItem::new("Copy Image Link")
+                .icon(Lucide::Copy)
+                .on_click(move |_, cx| copy_with_toast("Image link", url.clone(), cx)),
+        )
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn keys(names: &[&str]) -> Vec<String> {
         names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn a_whole_banner_keeps_its_shape_up_to_the_limit() {
+        assert_eq!(whole_banner_height(1000, 500), DIALOG_CONTENT_WIDTH / 2.0);
+        assert_eq!(whole_banner_height(500, 2000), WHOLE_BANNER_MAX_HEIGHT);
+        assert_eq!(whole_banner_height(0, 0), WHOLE_BANNER_MAX_HEIGHT);
     }
 
     #[test]

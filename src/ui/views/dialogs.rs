@@ -42,9 +42,17 @@ pub fn render_dialogs(
     let duration_state = window.use_keyed_state("mute-duration-sel", cx, |_, _| 3600i64);
     let prof_qr_open_state = window.use_keyed_state("prof-qr-open", cx, |_, _| false);
     let room_details_id_shown = window.use_keyed_state("room-details-id-shown", cx, |_, _| false);
-    // However the group details dialog closed, its group ID is hidden again.
-    if store.read(cx).room_details_open.is_none() && *room_details_id_shown.read(cx) {
-        room_details_id_shown.update(cx, |shown, _| *shown = false);
+    let room_details_whole_banner =
+        window.use_keyed_state("room-details-whole-banner", cx, |_, _| false);
+    // However the group details dialog closed, its group ID is hidden again
+    // and its picture back to a banner.
+    if store.read(cx).room_details_open.is_none() {
+        if *room_details_id_shown.read(cx) {
+            room_details_id_shown.update(cx, |shown, _| *shown = false);
+        }
+        if *room_details_whole_banner.read(cx) {
+            room_details_whole_banner.update(cx, |whole, _| *whole = false);
+        }
     }
     let s = store.read(cx);
 
@@ -354,6 +362,7 @@ pub fn render_dialogs(
             store,
             &rid,
             &room_details_id_shown,
+            &room_details_whole_banner,
             &p,
             cx,
         ));
