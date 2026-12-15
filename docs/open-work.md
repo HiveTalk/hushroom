@@ -153,8 +153,9 @@ pressing first:
 
 - **An update installing has been seen only on Windows,** by one user
   outside the project who reports **Update and Restart** working there
-  ([Windows](windows-beta.md)). Nobody working on Hushroom has seen one
-  install on any system. Releases carry a signature made
+  ([Windows](windows-beta.md#what-one-user-reports)). Nobody working on
+  Hushroom has seen one install on any system. Releases carry a signature
+  made
   with Hushroom's own key since 0.0.6, and 0.0.7 (2026-12-08) is the first
   release a released copy could move to. The signature on 0.0.7's
   `SHA256SUMS.txt` was checked by hand against `packaging/keys/stable.pub`,
@@ -565,6 +566,9 @@ Licences and duplicate versions of one crate are not checked.
 
 ## The Cordn repository, set beside Hushroom
 
+Looked at again on 2026-12-15: `master` was at `d4f50a14`, and no file
+under `spec/` had changed since the reading below.
+
 Read on 2026-12-07 from `Cordn-msg/cordn` at `0a96e5b7`: the four core
 specs (`spec/00.md` to `03.md`), the six application specs
 (`spec/applications/`), the coordinator's contracts
@@ -575,46 +579,6 @@ list. What Hushroom has of them, where it differs on purpose and what
 is not for a desktop client are in [Cordn coverage](cordn-coverage.md).
 What the web client (`Cordn-msg/cordn-web`) has is under "Other Cordn
 clients" above, and is not repeated here.
-
-### Draft specs open on 2026-12-15
-
-Looked at again on 2026-12-15: `master` is at `d4f50a14` (2026-12-08), a
-release of the coordinator and server packages, and no file under `spec/`
-has changed since `0a96e5b7`. The new spec work is in pull requests on
-`Cordn-msg/cordn`, all drafts and none merged. None is worth building on
-before it is merged and a coordinator runs it.
-
-- **Live signals and typing indicators**
-  ([cordn#19](https://github.com/Cordn-msg/cordn/pull/19)
-  `spec/applications/live-signals.md`,
-  [cordn#21](https://github.com/Cordn-msg/cordn/pull/21)
-  `typing-indicators.md`, stacked on
-  [cordn#19](https://github.com/Cordn-msg/cordn/pull/19)). Signals that are
-  never stored: the coordinator gains `msg_post_live`, `msg_post_live_many`
-  (up to 500 a call) and an `include_live` flag on `msg_sub_many`, whose
-  frames carry no cursor. A signal is a NIP-01-shaped envelope sealed with
-  the current epoch's key, with `mls_sig`, a signature by the sender's MLS
-  leaf key (label `cordn-live-signal-v1`, over `[gid, id]`), in place of
-  `sig`. Typing is kind `20001` with a `state` tag of `start` or `stop`,
-  `start` repeated about every 10 s and dropped about 30 s after the last.
-  Hushroom draws a typing line over the composer, but a Cordn room drops
-  `Command::Typing` (`cordn_chat/commands.rs`), so nothing is sent or shown.
-  Building it needs the leaf-key signature, live frames read from the stream
-  without moving its place, and the leases.
-  [cordn#19](https://github.com/Cordn-msg/cordn/pull/19)'s description names
-  presence and call presence as later uses of the same signals, which bears
-  on declining a call ([above](#controls-waiting-for-a-cordn-design)).
-
-
-- **Coordinator handoff**
-  ([cordn#7](https://github.com/Cordn-msg/cordn/pull/7), open since
-  2026-09-24). Still open; see [below](#what-hushroom-does-not-have).
-
-- **Kinds and tags from the command-line client**
-  ([cordn#18](https://github.com/Cordn-msg/cordn/pull/18)). `sendMessage`
-  takes a kind and tags, so the reference client can send reactions (kind
-  7), pin changes (kind 1011) and `e`, `q` and `p` tags. Once it is merged,
-  `tests/interop_reference.rs` could run those against it too.
 
 ### What Hushroom does not have
 
@@ -634,12 +598,12 @@ before it is merged and a coordinator runs it.
   which names the coordinator in use and the ones the group may fall back
   to. Hushroom keeps those bytes and writes them back when it changes a
   group's settings (`mls/extensions.rs`), and reads none of them. It does
-  not follow a group whose admins move it, try a fallback when a coordinator
-  stops answering, write the `prev` tags the draft links messages with, or
-  look for gaps. A group moved by another client would go quiet in Hushroom,
-  which would go on reading and posting at the old coordinator. Whether any
-  client makes such a move today was not checked. Worth waiting for the
-  draft to be merged before building on it.
+  not follow a group whose admins move it, try a fallback when a
+  coordinator stops answering, write the `prev` tags the draft links
+  messages with, or look for gaps. A group moved by another client would
+  go quiet in Hushroom, which would go on reading and posting at the old
+  coordinator. Whether any client makes such a move today was not checked.
+  Worth waiting for the draft to be merged before building on it.
 
 ### Left open by what was built in 0.0.7
 
@@ -722,15 +686,12 @@ before it is merged and a coordinator runs it.
 `tests/interop_reference.rs` runs joining a group from either side,
 messages, the live stream, a last-resort package used twice, a change of
 admins, competing commits and files against the reference client and
-coordinator. The rest of what Hushroom has of the specs ([Cordn
-coverage](cordn-coverage.md)) was found in the code and is run only against
-Hushroom itself: reads in pages and requests split at 500, requests to join
-and declining one, the `after` hint on an invitation, the check of a
-published key package against its signer, and requests to a coordinator
-gift-wrapped by default. Reactions, pins, replies and mentions are not run
-against it because its client sent only plain messages;
-[cordn#18](https://github.com/Cordn-msg/cordn/pull/18), not merged on
-2026-12-15, lets it send them.
+coordinator. The rest of what Hushroom has of the specs
+([Cordn coverage](cordn-coverage.md)) was found in the code and is run
+only against Hushroom itself: reads in pages and requests
+split at 500, requests to join and declining one, the `after` hint on an
+invitation, the check of a published key package against its signer, and
+requests to a coordinator gift-wrapped by default.
 
 ## Names left from Staircase
 
