@@ -6,9 +6,11 @@ it anyone has seen.
 Written again on 2026-12-08 from the code and the release workflow. CI
 builds Hushroom on Windows and runs its tests there for every push, and each
 release carries an installer and a ZIP. **Nobody working on Hushroom has
-started either on a Windows PC**, so everything below is what the code
-does, and [what nobody has checked](#what-nobody-has-checked) is most of
-it. This page used to walk through the earlier client's cross-build from
+started either on a Windows PC.** [One person outside the
+project](#what-one-user-reports) has used Hushroom on Windows since 0.0.7
+and reports no problems. Beyond what they report, everything below is what
+the code does, and [what nobody has checked](#what-nobody-has-checked) is
+most of it. This page used to walk through the earlier client's cross-build from
 Linux and its tests under Wine; what became of those is
 [at the end](#what-this-page-used-to-describe).
 
@@ -46,9 +48,10 @@ The key that seals the account's folder is itself sealed with a device key
 kept in Windows Credential Manager, as a generic credential named "Hushroom
 storage key" (`src/keychain.rs`). How that works, and what happens when the
 credential is missing, is in
-[architecture](architecture.md#where-things-live). The calls have been
-compiled by CI and never run: this is the first thing to look at on a real
-PC, since a fault there keeps a person out of their account
+[architecture](architecture.md#where-things-live). Releases have sealed the
+key this way since 0.0.6, so the one user's restarts and update without
+trouble suggest that the key is stored and read again; nobody has looked in
+Credential Manager. A fault there keeps a person out of their account
 ([open work](open-work.md#the-account-key-and-the-keychain)).
 
 ## Updating
@@ -56,8 +59,8 @@ PC, since a fault there keeps a person out of their account
 A copy the installer put in place updates itself from Settings, About: it
 downloads the next release's installer, checks it against the release's
 signed sums, quits, runs the installer silently and starts again
-([packaging](packaging.md#updating-itself)). This has not been seen to
-work.
+([packaging](packaging.md#updating-itself)). One user has updated this way
+and reports it working; nobody working on Hushroom has seen it.
 
 ## Notifications
 
@@ -102,15 +105,23 @@ cargo build --locked --release --bin hushroom
 
 That is what CI and the releases run ([building](building.md#windows)).
 
+## What one user reports
+
+One person outside the project has used Hushroom on Windows since 0.0.7.
+As of 2026-12-15 they have installed it with the installer, updated it
+with **Update and Restart**, and restarted it, and report no problems so
+far. Nobody working on Hushroom has seen their PC, and which releases they
+updated between is not recorded.
+
 ## What nobody has checked
 
-On a real Windows PC, none of this has been looked at:
+On a real Windows PC, nobody working on Hushroom has looked at any of
+this. The [one user's report](#what-one-user-reports) covers installing,
+updating and restarting in everyday use:
 
-- that the installer installs, starts Hushroom, and uninstalls cleanly, and
-  what SmartScreen shows;
-- that the account's key is stored in Credential Manager at a first start
-  and read at the second;
-- **Update and Restart** from one release to the next;
+- what SmartScreen shows, and that uninstalling is clean;
+- the "Hushroom storage key" credential itself, and what a start does when
+  it is missing;
 - a toast's name, icon and picture, a click bringing the window forward,
   Focus assist and Do Not Disturb, and Hushroom in Settings, System,
   Notifications;

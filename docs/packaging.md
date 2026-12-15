@@ -49,7 +49,10 @@ The AppImage is put together in the workflow: the program as
 `usr/bin/hushroom`, the desktop entry
 `packaging/linux/org.hivetalk.Hushroom.desktop`, `packaging/icon.svg`, the
 AppStream metainfo `packaging/linux/org.hivetalk.Hushroom.metainfo.xml` and
-an `AppRun` that starts the program, packed by `appimagetool`.
+an `AppRun` that starts the program, packed by `appimagetool`. The
+AppImage's own icon, `.DirIcon`, is `packaging/linux/org.hivetalk.Hushroom.png`,
+`icon.svg` drawn at 256 pixels: `appimagetool` warns about an SVG there, and
+says a future version will refuse to build with one.
 
 - **Nothing is bundled but the program.** It uses the libraries of the
   system it runs on, which have to be at least as new as the runner's:
@@ -327,7 +330,8 @@ icon into `hushroom.exe`, for Explorer and shortcuts. Whether the window
 takes it from there for its title bar and the taskbar was not looked up.
 After changing `icon.svg`, run `scripts/make-windows-icon` (it needs
 ImageMagick) to draw `hushroom.ico` again, and `scripts/make-macos-icon` on
-a Mac for `packaging/macos/hushroom.icns`; the README's picture is drawn by
+a Mac for `packaging/macos/hushroom.icns` and the AppImage's
+`packaging/linux/org.hivetalk.Hushroom.png`; the README's picture is drawn by
 hand.
 
 ## Left from the earlier client
