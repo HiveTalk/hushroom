@@ -11,8 +11,8 @@ application specs (`spec/applications/`), the coordinator's contracts
 (`packages/cli`). Each item was then looked for in Hushroom's code.
 Looked at again on 2026-12-15: no file under `spec/` had changed on
 `master`. The drafts in open pull requests then (live signals, typing
-indicators, a braid of groups across coordinators, coordinator handoff) are
-in [open work](open-work.md#draft-specs-open-on-2026-12-15).
+indicators, coordinator handoff) are in
+[open work](open-work.md#draft-specs-open-on-2026-12-15).
 
 ## What Hushroom has
 
@@ -80,6 +80,14 @@ Built since the comparison, each in 0.0.7:
   codec (`codec/imeta.rs`), sends neither, and shows neither. The web
   client and the command-line client do the same, so nobody would see one
   that Hushroom sent, and nobody sends one for Hushroom to show.
+
+- **Braids: not built, by decision (2026-12-15).** The braid draft
+  ([cordn#20](https://github.com/Cordn-msg/cordn/pull/20)) carries one chat
+  in several groups, each on its own coordinator. Hushroom will not build
+  it. It still writes back the fields at the end of a group's settings as
+  they came (`trailing` in `mls/extensions.rs`), so editing a group here
+  keeps another client's braid; a braided chat shows here as separate
+  groups.
 
 ## Not for a desktop client
 

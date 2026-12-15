@@ -602,21 +602,10 @@ before it is merged and a coordinator runs it.
   presence and call presence as later uses of the same signals, which bears
   on declining a call ([above](#controls-waiting-for-a-cordn-design)).
 
-- **Braid** ([cordn#20](https://github.com/Cordn-msg/cordn/pull/20)
-  `spec/applications/braid.md`). One chat carried by several ordinary
-  groups, its strands, each on its own coordinator, named in a new field at
-  the end of each strand's group settings. Strands are kept apart on
-  purpose; a message goes to each with the same envelope id. Hushroom writes
-  back the fields at the end of a group's settings as they came (`trailing`
-  in `mls/extensions.rs`), so an edit here keeps another client's braid. It
-  reads none of it, so a braid shows here as several chats, each with its
-  own copy of every message.
 
 - **Coordinator handoff**
   ([cordn#7](https://github.com/Cordn-msg/cordn/pull/7), open since
-  2026-09-24). Still open, and the braid is offered beside it as the smaller
-  way to survive a coordinator going away. Which Cordn takes is not settled;
-  see [below](#what-hushroom-does-not-have).
+  2026-09-24). Still open; see [below](#what-hushroom-does-not-have).
 
 - **Kinds and tags from the command-line client**
   ([cordn#18](https://github.com/Cordn-msg/cordn/pull/18)). `sendMessage`
@@ -647,10 +636,7 @@ before it is merged and a coordinator runs it.
   look for gaps. A group moved by another client would go quiet in Hushroom,
   which would go on reading and posting at the old coordinator. Whether any
   client makes such a move today was not checked. Worth waiting for the
-  draft to be merged before building on it; since 2026-12-15 the braid draft
-  ([cordn#20](https://github.com/Cordn-msg/cordn/pull/20),
-  [above](#draft-specs-open-on-2026-12-15)) is offered as the other way to
-  the same end.
+  draft to be merged before building on it.
 
 ### Left open by what was built in 0.0.7
 
