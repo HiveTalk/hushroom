@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Draws packaging/macos/hushroom.icns from packaging/icon.svg, at every size
 # macOS asks for, from 16 px in Finder lists to 1024 px on Retina displays.
+# It also writes the 256 px drawing to packaging/linux/org.hivetalk.Hushroom.png,
+# the AppImage's icon: appimagetool wants a PNG for .DirIcon, not an SVG.
 #
 # AppKit draws the SVG, through the few lines of Swift below, so this needs
 # only the Xcode Command Line Tools the build already needs. iconutil ships
@@ -52,3 +54,4 @@ icon_512x512@2x.png 1024
 SIZES
 
 iconutil -c icns "$iconset" -o packaging/macos/hushroom.icns
+cp "$iconset/icon_256x256.png" packaging/linux/org.hivetalk.Hushroom.png
