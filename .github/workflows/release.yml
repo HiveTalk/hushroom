@@ -154,6 +154,7 @@ jobs:
           bin="target/${{ matrix.target }}/release/hushroom"
           mkdir -p dist AppDir/usr/bin AppDir/usr/share/applications \
                    AppDir/usr/share/icons/hicolor/scalable/apps \
+                   AppDir/usr/share/icons/hicolor/256x256/apps \
                    AppDir/usr/share/metainfo
           tar_stage="Hushroom-${ver}-linux-x86_64"
           mkdir -p "$tar_stage"
@@ -165,7 +166,10 @@ jobs:
           install -m 644 packaging/linux/org.hivetalk.Hushroom.desktop AppDir/usr/share/applications/org.hivetalk.Hushroom.desktop
           install -m 644 packaging/linux/org.hivetalk.Hushroom.desktop AppDir/org.hivetalk.Hushroom.desktop
           install -m 644 packaging/icon.svg AppDir/usr/share/icons/hicolor/scalable/apps/org.hivetalk.Hushroom.svg
-          install -m 644 packaging/icon.svg AppDir/org.hivetalk.Hushroom.svg
+          install -m 644 packaging/linux/org.hivetalk.Hushroom.png AppDir/usr/share/icons/hicolor/256x256/apps/org.hivetalk.Hushroom.png
+          # The AppImage's own icon is a PNG: appimagetool takes no SVG for
+          # .DirIcon, and file managers draw it from there.
+          install -m 644 packaging/linux/org.hivetalk.Hushroom.png AppDir/org.hivetalk.Hushroom.png
           install -m 644 packaging/linux/org.hivetalk.Hushroom.metainfo.xml AppDir/usr/share/metainfo/org.hivetalk.Hushroom.metainfo.xml
           cat > AppDir/AppRun <<'EOF'
           #!/bin/sh
@@ -174,7 +178,7 @@ jobs:
           EOF
           chmod +x AppDir/AppRun
 
-          ln -sf org.hivetalk.Hushroom.svg AppDir/.DirIcon
+          ln -sf org.hivetalk.Hushroom.png AppDir/.DirIcon
           curl -fsSL -o appimagetool.AppImage \
             "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
           chmod +x appimagetool.AppImage
