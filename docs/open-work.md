@@ -151,7 +151,11 @@ How Hushroom looks for a release and installs one is in
 [packaging](packaging.md#newer-releases). Left open on 2026-12-08, most
 pressing first:
 
-- **Nobody has seen an update install.** Releases carry a signature made
+- **An update installing has been seen only on Windows,** by one user
+  outside the project who reports **Update and Restart** working there
+  ([Windows](windows-beta.md#what-one-user-reports)). Nobody working on
+  Hushroom has seen one install on any system. Releases carry a signature
+  made
   with Hushroom's own key since 0.0.6, and 0.0.7 (2026-12-08) is the first
   release a released copy could move to. The signature on 0.0.7's
   `SHA256SUMS.txt` was checked by hand against `packaging/keys/stable.pub`,
@@ -483,11 +487,15 @@ Licences and duplicate versions of one crate are not checked.
     pressing one shows the refusal as an error. The link in the same box
     is how such a member brings someone in, and that box does not say so.
 
-- **A group's details, its admins and its sync state (built on 2026-12-07,
-  in 0.0.7, and not seen on screen by who wrote them):** making a member an
+- **A group's details, its admins and its sync state.** Making a member an
   admin or taking that away from the member's menu, and the Details tab
   beside the member list (`src/ui/views/group_details.rs`) with **Sync Now**
-  and **Clear Notices**. Set beside the page the reference web client has
+  and **Clear Notices**, came in 0.0.7. 0.1.2 added the Group Details
+  dialog, opened from a group's name in the chat header, which was seen on
+  screen on macOS on 2026-12-15; its banner's menu was not tried. Approving
+  join requests by itself, per group, has been built since 2026-12-12
+  (`CordnCommand::SetAutoApprove`), with its switch in both places. Set
+  beside the page the reference web client has
   for each group (`src/routes/chat/[id]/info` in `Cordn-msg/cordn-web`),
   not done, each a piece of its own:
   - **Asking to be let back in.** The web client's "Ask to rejoin" sends
@@ -496,8 +504,6 @@ Licences and duplicate versions of one crate are not checked.
     state. Hushroom keeps no earlier states of a group to replay from, and
     whether it takes an invitation into a group it still holds has not
     been tried. This is the way back for the member described above.
-  - **Approving join requests by itself**, per group, as the web client's
-    switch does.
   - The list of saved states and the list of each unreadable message, which
     the web client shows under Advanced: Hushroom keeps neither, only one
     line in the timeline for each run of unreadable messages.
@@ -559,6 +565,9 @@ Licences and duplicate versions of one crate are not checked.
   - **Backup:** leaving message history out of an export.
 
 ## The Cordn repository, set beside Hushroom
+
+Looked at again on 2026-12-15: `master` was at `d4f50a14`, and no file
+under `spec/` had changed since the reading below.
 
 Read on 2026-12-07 from `Cordn-msg/cordn` at `0a96e5b7`: the four core
 specs (`spec/00.md` to `03.md`), the six application specs
