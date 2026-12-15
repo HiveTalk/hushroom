@@ -412,6 +412,10 @@ impl Render for HushroomRootView {
                             s.security_modal_open = false;
                             cx.notify();
                             true
+                        } else if s.room_details_open.is_some() {
+                            s.room_details_open = None;
+                            cx.notify();
+                            true
                         } else if s.emoji_picker.is_some() {
                             s.emoji_picker = None;
                             cx.notify();

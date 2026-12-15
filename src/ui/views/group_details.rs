@@ -6,15 +6,21 @@
 //! The member menu's admin items are decided here too, so that what is
 //! offered follows the same rule as what the runtime will do.
 
-use gpui::{AnyElement, Entity, FontWeight, div, prelude::*, px};
-use hushroom_core::chat::{CordnCommand, CordnRoomDetails};
-use kit::icons::Lucide;
-use kit::ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Switch};
+use gpui::{AnyElement, App, Entity, FontWeight, Role, SharedString, div, prelude::*, px};
+use hushroom_core::application::{Action, ChannelAsk};
+use hushroom_core::chat::{CordnCommand, CordnProfileCard, CordnRoomDetails};
+use kit::icons::{Icon, Lucide};
+use kit::ui::{
+    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ModalShell, Pressable, Switch,
+};
 
 use crate::ui::{
     store::HushroomStore,
     theme::HushroomPalette,
-    views::common::{copy_with_toast, render_avatar, save_file_async, short_id},
+    views::{
+        common::{copy_with_toast, render_avatar, save_file_async, short_id},
+        profile_card,
+    },
 };
 
 /// A group's own mark at `size`: its picture once that is fetched, or its
@@ -338,53 +344,14 @@ pub fn render(
             details.gid.clone(),
         ))
         .when(is_admin, |d| {
-            let st_auto = store.clone();
-            let rid_auto = room_id.to_owned();
-            let auto_approve_val = details.auto_approve;
-            d.child(
-                div()
-                    .w_full()
-                    .pt_1()
-                    .pb_0p5()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(p.text)
-                                    .child("Auto-approve join requests"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.0))
-                                    .text_color(p.muted)
-                                    .child("Admit everyone who asks to join with a valid key package, including those already waiting."),
-                            ),
-                    )
-                    .child(
-                        Switch::new("group-details-auto-approve")
-                            .checked(details.auto_approve)
-                            .on_click(move |_, _, cx| {
-                                st_auto.update(cx, |s, cx| {
-                                    s.cordn_cmd(
-                                        CordnCommand::SetAutoApprove {
-                                            room: rid_auto.clone(),
-                                            enabled: !auto_approve_val,
-                                        },
-                                        cx,
-                                    );
-                                });
-                            }),
-                    ),
-            )
+            d.child(auto_approve_row(
+                store,
+                room_id,
+                details.auto_approve,
+                true,
+                "group-details-auto-approve",
+                p,
+            ))
         })
         .child(div().pt_2().child(heading("SYNC")))
         .map(|d| {
@@ -531,6 +498,605 @@ pub fn render(
         .into_any_element()
 }
 
+/// The switch that admits everyone who asks to join with a valid key
+/// package, as this device's settings for the group hold it. Someone who may
+/// not add people sees it, but cannot turn it.
+pub fn auto_approve_row(
+    store: &Entity<HushroomStore>,
+    room_id: &str,
+    enabled: bool,
+    may_change: bool,
+    id: &'static str,
+    p: &HushroomPalette,
+) -> AnyElement {
+    let st_auto = store.clone();
+    let rid_auto = room_id.to_owned();
+    div()
+        .w_full()
+        .pt_1()
+        .pb_0p5()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.text)
+                        .child("Auto-approve join requests"),
+                )
+                .child(div().text_size(px(10.0)).text_color(p.muted).child(
+                    "Admit everyone who asks to join with a valid key package, including those already waiting.",
+                )),
+        )
+        .child(
+            Switch::new(id)
+                .checked(enabled)
+                .disabled(!may_change)
+                .on_click(move |_, _, cx| {
+                    st_auto.update(cx, |s, cx| {
+                        s.cordn_cmd(
+                            CordnCommand::SetAutoApprove {
+                                room: rid_auto.clone(),
+                                enabled: !enabled,
+                            },
+                            cx,
+                        );
+                    });
+                }),
+        )
+        .into_any_element()
+}
+
+/// An admin as the details dialog lists them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdminRow {
+    pub key: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub nip05: Option<String>,
+}
+
+/// The admins a group names, each with the name and picture Hushroom knows
+/// them by (`known`, by hex key) and the NIP-05 address their profile gives
+/// (`cards`, by hex key in lower case). Someone unknown is shown by key.
+pub fn admin_rows(
+    admins: &[String],
+    known: impl Fn(&str) -> Option<(String, Option<String>)>,
+    cards: &std::collections::HashMap<String, CordnProfileCard>,
+) -> Vec<AdminRow> {
+    admins
+        .iter()
+        .map(|key| {
+            let (name, avatar) = known(key)
+                .filter(|(name, _)| !name.trim().is_empty())
+                .unwrap_or_else(|| (short_id(key), None));
+            let nip05 = cards
+                .get(&key.to_ascii_lowercase())
+                .and_then(|card| card.nip05.clone());
+            AdminRow {
+                key: key.clone(),
+                name,
+                avatar,
+                nip05,
+            }
+        })
+        .collect()
+}
+
+/// How wide the group details dialog is, as wide as the window allows.
+const DIALOG_WIDTH: f32 = 760.0;
+/// How large the group's own mark is beside its name in the dialog.
+const DIALOG_MARK: f32 = 44.0;
+
+/// The group details dialog for `room_id`, opened from the room's name in
+/// the chat header: the group's picture across its top, then what its
+/// settings say of it, its admins, how it takes join requests, and how far
+/// this device has followed it, as the Cordn web app's group page shows
+/// them. `None` while the group's details are not known. `id_shown` is
+/// whether the group ID is revealed; `dialogs.rs` hides it again whenever
+/// the dialog is closed.
+pub fn render_dialog(
+    store: &Entity<HushroomStore>,
+    room_id: &str,
+    id_shown: &Entity<bool>,
+    p: &HushroomPalette,
+    cx: &App,
+) -> Option<AnyElement> {
+    let s = store.read(cx);
+    let sc = s.app.state.cordn.as_ref()?;
+    let gid = room_id.strip_prefix("staircase:").unwrap_or(room_id);
+    let details = sc
+        .room_details
+        .get(room_id)
+        .or_else(|| sc.room_details.get(gid))?;
+    let room = s.app.state.rooms.iter().find(|r| r.id == room_id);
+    let name = room.map(|r| r.name.clone()).unwrap_or_default();
+    let members = room.map(|r| r.members).unwrap_or(0);
+    let description = sc
+        .room_descriptions
+        .get(room_id)
+        .or_else(|| sc.room_descriptions.get(gid))
+        .map(|d| d.trim().to_owned())
+        .unwrap_or_default();
+    let is_admin = sc.admin_rooms.contains(room_id) || sc.admin_rooms.contains(gid);
+    let shown = *id_shown.read(cx);
+
+    let banner_image = details
+        .picture_url()
+        .and_then(|url| s.images.get_or_queue(url, &s.app.state.pictures));
+    let banner = profile_card::banner(details.picture_url(), banner_image, p);
+    let mark = group_mark(s, Some(details), &name, DIALOG_MARK, p)
+        .unwrap_or_else(|| render_avatar(None, &name, DIALOG_MARK, Some(10.0), None, p.chat, p));
+
+    let own_key = sc.pubkey_hex.clone();
+    let admins = admin_rows(
+        &details.admins,
+        |key| {
+            if key.eq_ignore_ascii_case(&own_key) {
+                let own = if sc.own_display_name.trim().is_empty() {
+                    sc.own_name.clone()
+                } else {
+                    sc.own_display_name.clone()
+                };
+                return Some((own, sc.own_picture.clone()));
+            }
+            s.app
+                .state
+                .person(key)
+                .map(|member| (member.name, member.avatar))
+                .or_else(|| {
+                    sc.contacts
+                        .iter()
+                        .find(|c| c.id.eq_ignore_ascii_case(key))
+                        .map(|c| (c.name.clone(), c.avatar.clone()))
+                })
+        },
+        &sc.profile_cards,
+    );
+    // This account's own address is its own, not among others' profiles.
+    let admins: Vec<_> = admins
+        .into_iter()
+        .map(|mut admin| {
+            if admin.key.eq_ignore_ascii_case(&own_key) && admin.nip05.is_none() {
+                admin.nip05 = sc.own_nip05.clone().filter(|n| !n.trim().is_empty());
+            }
+            admin
+        })
+        .collect();
+    let admin_images: Vec<_> = admins
+        .iter()
+        .map(|a| s.resolve_peer_avatar_image(&a.key, a.avatar.as_deref(), None))
+        .collect();
+    let waiting = sc
+        .join_requests
+        .iter()
+        .filter(|r| r.gid.eq_ignore_ascii_case(&details.gid))
+        .count();
+
+    // A card of its own for each part, as the web app has them.
+    let section = |title: &'static str, about: &'static str| {
+        div()
+            .w_full()
+            .p_4()
+            .rounded_lg()
+            .bg(p.sunken)
+            .border_1()
+            .border_color(p.line)
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.text)
+                            .child(title),
+                    )
+                    .child(div().text_xs().text_color(p.muted).child(about)),
+            )
+    };
+    // One fact in a tile, with what it is above it.
+    let tile = |label: &'static str, value: AnyElement| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(p.line)
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(p.muted)
+                    .child(label),
+            )
+            .child(value)
+    };
+    let value = |text: String| {
+        div()
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(p.text)
+            .child(text)
+            .into_any_element()
+    };
+    let tiles = |left: AnyElement, right: AnyElement| {
+        div()
+            .w_full()
+            .flex()
+            .items_start()
+            .gap_3()
+            .child(left)
+            .child(right)
+    };
+
+    // The group at a glance, under its picture.
+    let role = match details.status.as_str() {
+        "removed" => Badge::new("Removed").variant(BadgeVariant::Destructive),
+        "left" => Badge::new("Left").variant(BadgeVariant::Outline),
+        _ if is_admin => Badge::new("Admin").variant(BadgeVariant::Outline),
+        _ => Badge::new("Member").variant(BadgeVariant::Outline),
+    };
+    let heading = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(mark)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.text)
+                        .truncate()
+                        .child(name.clone()),
+                )
+                .when(members > 0, |d| {
+                    d.child(
+                        Badge::new(format!(
+                            "{members} {}",
+                            if members == 1 { "member" } else { "members" }
+                        ))
+                        .variant(BadgeVariant::Secondary),
+                    )
+                })
+                .child(role),
+        )
+        .when(!description.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_sm()
+                    .text_color(p.secondary)
+                    .child(description.clone()),
+            )
+        });
+
+    // What the group's settings carry, and where it lives.
+    let id_toggle = id_shown.clone();
+    let gid_copy = details.gid.clone();
+    let group_id = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .child(
+            div()
+                .text_xs()
+                .text_color(if shown { p.text } else { p.muted })
+                .child(if shown {
+                    details.gid.clone()
+                } else {
+                    "Hidden until revealed".to_owned()
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .gap_1p5()
+                .child(
+                    Button::new("room-details-show-id", if shown { "Hide" } else { "Show" })
+                        .size(ButtonSize::Xs)
+                        .variant(ButtonVariant::Ghost)
+                        .icon(if shown { Lucide::EyeOff } else { Lucide::Eye })
+                        .on_click(move |_, _, cx| {
+                            id_toggle.update(cx, |shown, cx| {
+                                *shown = !*shown;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    Button::new("room-details-copy-id", "Copy")
+                        .size(ButtonSize::Xs)
+                        .variant(ButtonVariant::Ghost)
+                        .icon(Lucide::Copy)
+                        .on_click(move |_, _, cx| {
+                            copy_with_toast("group ID", gid_copy.clone(), cx)
+                        }),
+                ),
+        )
+        .into_any_element();
+    let coordinator_key = details.coordinator.clone();
+    let coordinator = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(value(if details.coordinator_label.is_empty() {
+            short_id(&details.coordinator)
+        } else {
+            details.coordinator_label.clone()
+        }))
+        .when(!details.coordinator.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(details.coordinator.clone()),
+            )
+            .child(
+                div().child(
+                    Button::new("room-details-copy-coordinator", "Copy Key")
+                        .size(ButtonSize::Xs)
+                        .variant(ButtonVariant::Ghost)
+                        .icon(Lucide::Copy)
+                        .on_click(move |_, _, cx| {
+                            copy_with_toast("coordinator key", coordinator_key.clone(), cx)
+                        }),
+                ),
+            )
+        })
+        .into_any_element();
+    let created = u64::try_from(details.created_at).unwrap_or(0);
+    let since = if created > 0 {
+        format!(
+            "{} · {}",
+            hushroom_core::clock::day(created),
+            hushroom_core::clock::time(created)
+        )
+    } else {
+        "Not known".to_owned()
+    };
+    let st_edit = store.clone();
+    let rid_edit = room_id.to_owned();
+    let metadata = section(
+        "Metadata",
+        "What the group's settings carry, as every member sees them.",
+    )
+    .child(tiles(
+        tile("GROUP ID", group_id).into_any_element(),
+        tile("COORDINATOR", coordinator).into_any_element(),
+    ))
+    .child(tiles(
+        tile("ON THIS DEVICE SINCE", value(since)).into_any_element(),
+        tile("CURRENT EPOCH", value(details.epoch.to_string())).into_any_element(),
+    ))
+    .when(is_admin, |d| {
+        d.child(
+            div().child(
+                Button::new("room-details-edit", "Edit Name & Description")
+                    .size(ButtonSize::Sm)
+                    .variant(ButtonVariant::Secondary)
+                    .icon(Lucide::Pencil)
+                    .on_click(move |_, _, cx| {
+                        st_edit.update(cx, |s, cx| {
+                            s.room_details_open = None;
+                            s.dispatch(Action::AskChannel(ChannelAsk::Edit(rid_edit.clone())), cx);
+                        });
+                    }),
+            ),
+        )
+    });
+
+    // Who may change the group.
+    let admin_list = section(
+        "Admins",
+        "Who may add and remove people and change these details. None named means every member may.",
+    )
+    .map(|d| {
+        if admins.is_empty() {
+            return d.child(
+                div()
+                    .text_xs()
+                    .text_color(p.secondary)
+                    .child("This group names no admins: every member is one."),
+            );
+        }
+        d.children(admins.into_iter().zip(admin_images).enumerate().map(
+            |(ix, (admin, image))| {
+                let st_profile = store.clone();
+                let key = admin.key.clone();
+                Pressable::new(SharedString::from(format!("room-details-admin-{ix}")))
+                    .role(Role::Button)
+                    .aria_label(admin.name.clone())
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(p.line)
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .on_click(move |_, _, cx| {
+                        st_profile.update(cx, |s, cx| {
+                            s.room_details_open = None;
+                            s.dispatch(
+                                Action::ShowProfile {
+                                    user: key.clone(),
+                                    large: false,
+                                },
+                                cx,
+                            );
+                        });
+                    })
+                    .child(Icon::new(Lucide::Shield).size(px(14.0)).color(p.muted))
+                    .child(render_avatar(
+                        image,
+                        &admin.name,
+                        32.0,
+                        None,
+                        None,
+                        p.sunken,
+                        p,
+                    ))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(p.text)
+                                    .truncate()
+                                    .child(admin.name),
+                            )
+                            .when_some(admin.nip05, |d, nip05| {
+                                d.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.muted)
+                                        .truncate()
+                                        .child(nip05),
+                                )
+                            }),
+                    )
+                    .into_any_element()
+            },
+        ))
+    });
+
+    // How the group takes people who ask to join.
+    let join_requests = section(
+        "Join requests",
+        "Requests are approved while this device is online.",
+    )
+    .child(auto_approve_row(
+        store,
+        room_id,
+        details.auto_approve,
+        is_admin,
+        "room-details-auto-approve",
+        p,
+    ))
+    .when(!is_admin, |d| {
+        d.child(
+            div()
+                .text_size(px(10.0))
+                .text_color(p.faint)
+                .child("Only an admin of the group can change this."),
+        )
+    })
+    .when(waiting > 0, |d| {
+        d.child(
+            div()
+                .text_xs()
+                .text_color(p.secondary)
+                .child(if waiting == 1 {
+                    "One request to join is waiting in the Inbox.".to_owned()
+                } else {
+                    format!("{waiting} requests to join are waiting in the Inbox.")
+                }),
+        )
+    });
+
+    // How far this device has followed the group.
+    let (status, warn) = sync_status(details);
+    let st_sync = store.clone();
+    let rid_sync = room_id.to_owned();
+    let state = section(
+        "Group state",
+        "How far this device has followed the group's stream.",
+    )
+    .child(
+        div()
+            .text_xs()
+            .text_color(if warn { p.danger } else { p.secondary })
+            .child(status),
+    )
+    .child(tiles(
+        tile("JOINED AT EPOCH", value(details.join_epoch.to_string())).into_any_element(),
+        tile("CURRENT EPOCH", value(details.epoch.to_string())).into_any_element(),
+    ))
+    .child(tiles(
+        tile(
+            "LAST POSITION KNOWN",
+            value(details.last_cursor.to_string()),
+        )
+        .into_any_element(),
+        tile("READ TO POSITION", value(details.fetch_cursor.to_string())).into_any_element(),
+    ))
+    .child(
+        div().child(
+            Button::new("room-details-sync-now", "Sync Now")
+                .size(ButtonSize::Sm)
+                .variant(ButtonVariant::Secondary)
+                .icon(Lucide::RefreshCw)
+                .disabled(details.status != "active")
+                .on_click(move |_, _, cx| {
+                    st_sync.update(cx, |s, cx| {
+                        s.cordn_cmd(
+                            CordnCommand::SyncGroup {
+                                room: rid_sync.clone(),
+                            },
+                            cx,
+                        );
+                    });
+                }),
+        ),
+    );
+
+    let st_close = store.clone();
+    Some(
+        ModalShell::new("room-details-modal")
+            .open(true)
+            .width(px(DIALOG_WIDTH))
+            .title("Group Details")
+            .show_close_button(true)
+            .on_open_change(move |open, _, cx| {
+                if !open {
+                    st_close.update(cx, |s, cx| {
+                        s.room_details_open = None;
+                        cx.notify();
+                    });
+                }
+            })
+            .child(banner)
+            .child(heading)
+            .child(metadata)
+            .child(admin_list)
+            .child(join_requests)
+            .child(state)
+            .into_any_element(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -583,6 +1149,38 @@ mod tests {
         assert!(warn && said.contains("position 388"), "{said}");
         details.status = "removed".into();
         assert!(sync_status(&details).0.starts_with("You were removed"));
+    }
+
+    #[test]
+    fn admins_are_listed_by_name_with_their_address_where_known() {
+        let ann = "AA".repeat(32);
+        let bob = "bb".repeat(32);
+        let mut cards = std::collections::HashMap::new();
+        cards.insert(
+            ann.to_ascii_lowercase(),
+            CordnProfileCard {
+                nip05: Some("ann@example.com".into()),
+                ..Default::default()
+            },
+        );
+        let known = |key: &str| {
+            key.eq_ignore_ascii_case(&ann).then(|| {
+                (
+                    "Ann".to_owned(),
+                    Some("https://example.com/a.png".to_owned()),
+                )
+            })
+        };
+        let rows = admin_rows(&[ann.clone(), bob.clone()], known, &cards);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "Ann");
+        assert_eq!(rows[0].nip05.as_deref(), Some("ann@example.com"));
+        assert!(rows[0].avatar.is_some());
+        // Someone Hushroom does not know is shown by key, with no address.
+        assert_eq!(rows[1].key, bob);
+        assert_eq!(rows[1].name, short_id(&bob));
+        assert_eq!(rows[1].nip05, None);
+        assert!(admin_rows(&[], known, &cards).is_empty());
     }
 
     #[test]

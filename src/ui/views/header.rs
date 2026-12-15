@@ -233,6 +233,13 @@ pub fn render_header(
                 crate::ui::views::group_details::group_mark(s, details, &room.name, 20.0, &p)
             })
             .flatten();
+        let has_details = !is_direct && !is_voice_room && {
+            let s = store.read(cx);
+            s.app.state.cordn.as_ref().is_some_and(|sc| {
+                let gid = room.id.strip_prefix("staircase:").unwrap_or(&room.id);
+                sc.room_details.contains_key(&room.id) || sc.room_details.contains_key(gid)
+            })
+        };
         let is_encrypted = room.encrypted;
         let member_count = room.members;
         let (in_call_here, cam_active, call_elapsed, call_timer) = {
@@ -601,14 +608,40 @@ pub fn render_header(
                     .text_color(p.muted)
                     .into_any_element()
             })
-            .child(
+            .child(if has_details {
+                // A Cordn group's name opens its details.
+                let st_details = store.clone();
+                let rid_details = rid.clone();
+                Pressable::new("hdr-room-name")
+                    .role(Role::Button)
+                    .aria_label("Group Details")
+                    .min_w_0()
+                    .px_1()
+                    .rounded_sm()
+                    .on_click(move |_, _, cx| {
+                        st_details.update(cx, |st, cx| {
+                            st.room_details_open = Some(rid_details.clone());
+                            cx.notify();
+                        });
+                    })
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.text)
+                            .truncate()
+                            .child(room_title),
+                    )
+                    .into_any_element()
+            } else {
                 div()
                     .text_sm()
                     .font_weight(FontWeight::BOLD)
                     .text_color(p.text)
                     .truncate()
-                    .child(room_title),
-            )
+                    .child(room_title)
+                    .into_any_element()
+            })
             .when(in_call_here || call_timer.is_some(), |d| {
                 let st_expand = store.clone();
                 let elapsed_chip = call_timer.clone().unwrap_or_else(|| call_elapsed.clone());

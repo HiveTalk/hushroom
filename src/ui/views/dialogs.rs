@@ -41,6 +41,11 @@ pub fn render_dialogs(
     let p = cx.global::<HushroomPalette>().clone();
     let duration_state = window.use_keyed_state("mute-duration-sel", cx, |_, _| 3600i64);
     let prof_qr_open_state = window.use_keyed_state("prof-qr-open", cx, |_, _| false);
+    let room_details_id_shown = window.use_keyed_state("room-details-id-shown", cx, |_, _| false);
+    // However the group details dialog closed, its group ID is hidden again.
+    if store.read(cx).room_details_open.is_none() && *room_details_id_shown.read(cx) {
+        room_details_id_shown.update(cx, |shown, _| *shown = false);
+    }
     let s = store.read(cx);
 
     let mut nodes: Vec<gpui::AnyElement> = Vec::new();
@@ -341,6 +346,17 @@ pub fn render_dialogs(
                 )
                 .into_any_element(),
         );
+    }
+
+    // 1a. Group details, from the room's name in the chat header.
+    if let Some(rid) = s.room_details_open.clone() {
+        nodes.extend(crate::ui::views::group_details::render_dialog(
+            store,
+            &rid,
+            &room_details_id_shown,
+            &p,
+            cx,
+        ));
     }
 
     // 1b. Security, MLS Ratchet & Invite QR Modal (opened from Top-Left Server Dropdown / E2EE Shield)

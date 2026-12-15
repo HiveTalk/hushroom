@@ -485,6 +485,9 @@ pub struct HushroomStore {
     pub theme_popover_open: bool,
     pub invite_qr_open: bool,
     pub security_modal_open: bool,
+    /// The room whose group details dialog is open, from its name in the
+    /// chat header.
+    pub room_details_open: Option<String>,
     pub mute_dialog_room: Option<String>,
     /// The sidebar row whose menu is open, and the point it opens at: a
     /// right-click and the row's ⋮ button both open it through this.
@@ -1148,6 +1151,7 @@ impl HushroomStore {
             theme_popover_open: false,
             invite_qr_open: false,
             security_modal_open: false,
+            room_details_open: None,
             mute_dialog_room: None,
             room_row_menu: None,
             switcher_filter: SwitcherFilter::All,
