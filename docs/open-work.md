@@ -192,8 +192,11 @@ How the key is kept is in [architecture](architecture.md). Left open on
 2026-12-05, most pressing first:
 
 - **Unverified on real systems.** The Windows Credential Manager and Secret
-  Service calls in `src/keychain.rs` have been compiled by CI and never run:
-  nobody has started a build that seals on Windows or Linux. Check there
+  Service calls in `src/keychain.rs` have been compiled by CI. On Windows,
+  one user outside the project has run sealing releases since 0.0.7,
+  restarted and updated, and reports no problems
+  ([Windows](windows-beta.md#what-one-user-reports)); nobody has started a
+  build that seals on Linux, or looked at the credential on Windows. Check
   that a first start stores "Hushroom storage key", that a second start
   reads it, and what KWallet or KeePassXC as the Secret Service, and a Linux
   session with none, do. Also unseen: the macOS prompt after an update of an
