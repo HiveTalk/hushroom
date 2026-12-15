@@ -17,6 +17,15 @@ use hushroom_cordn::{
     runtime::TransportOverride,
 };
 
+/// How long a step may take before the test gives up.
+const STEP_WAIT: Duration = Duration::from_secs(15);
+
+/// How long a step that derives a backup key may take. Exporting or
+/// restoring a backup runs PBKDF2 for 600,000 rounds, which an unoptimised
+/// test build does in about 5 s on an M-series Mac and well past 15 s on a
+/// busy CI runner.
+const BACKUP_KEY_WAIT: Duration = Duration::from_secs(90);
+
 fn pump_until(
     app: &mut Application,
     backend: &Backend,
@@ -24,7 +33,18 @@ fn pump_until(
     predicate: impl Fn(&Application) -> bool,
     what: &str,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    pump_until_within(app, backend, events, predicate, what, STEP_WAIT);
+}
+
+fn pump_until_within(
+    app: &mut Application,
+    backend: &Backend,
+    events: &mut UnboundedReceiver<Event>,
+    predicate: impl Fn(&Application) -> bool,
+    what: &str,
+    wait: Duration,
+) {
+    let deadline = Instant::now() + wait;
     while !predicate(app) {
         if Instant::now() >= deadline {
             panic!("timed out waiting for: {what}");
@@ -67,18 +87,24 @@ fn start_with_app(
             _ => None,
         })
         .expect("Action::CordnStart emits Effect::Start");
+    // Restoring a backup derives its key before the account is there.
+    let wait = match &start {
+        Start::Cordn(CordnStart::RestoreBackup { .. }) => BACKUP_KEY_WAIT,
+        _ => STEP_WAIT,
+    };
     let (backend, mut events) = Backend::start_with_cordn_transport(
         runtime,
         dir.to_path_buf(),
         start,
         TransportOverride::Fixed(relay),
     );
-    pump_until(
+    pump_until_within(
         &mut app,
         &backend,
         &mut events,
         |a| a.state.cordn.is_some() && a.state.account.is_some(),
         "initial staircase connection",
+        wait,
     );
     (app, backend, events)
 }
@@ -973,12 +999,13 @@ fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
             .ok()
             .filter(|json| serde_json::from_str::<serde_json::Value>(json).is_ok())
     };
-    pump_until(
+    pump_until_within(
         &mut alice,
         &alice_backend,
         &mut alice_events,
         |_| read_backup().is_some(),
         "alice backup exported",
+        BACKUP_KEY_WAIT,
     );
     let backup_json = read_backup().unwrap();
     let expected_npub = alice.state.cordn.as_ref().unwrap().npub.clone();
