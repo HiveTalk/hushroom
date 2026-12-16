@@ -1488,9 +1488,8 @@ pub struct Application {
     focusing: bool,
     /// Searches look in every conversation; see [`Action::SearchEverywhere`].
     search_everywhere: bool,
-    /// The last message read in the selected room when it was opened, while
-    /// the first message after it is still to be found.
-    read_marker: Option<String>,
+    /// The opening read boundary, until its row reaches the timeline.
+    read_marker: Option<ReadMarker>,
     /// [`AppState::seen`] is still to be checked against the selected room's
     /// timeline, once it comes.
     placing_seen: bool,
@@ -1500,6 +1499,11 @@ pub struct Application {
     /// fast, moving to another picture or opening the viewer again decodes
     /// no two at once.
     sharp_loading: Option<(String, String, usize, u32)>,
+}
+
+enum ReadMarker {
+    After(String),
+    At(String),
 }
 
 struct Seeking {
@@ -2260,6 +2264,14 @@ impl Application {
                 chat::share_list(&mut self.listed_servers, index.servers);
                 return self.show_lists();
             }
+            Event::ReadProgress { room, unread, mentions } => {
+                if let Some(entry) = self.listed_rooms.iter_mut().find(|r| r.id == room) {
+                    let entry = Arc::make_mut(entry);
+                    entry.unread = unread;
+                    entry.mentions = mentions;
+                    return self.show_lists();
+                }
+            }
             Event::Image {
                 room,
                 item,
@@ -2376,6 +2388,11 @@ impl Application {
                     self.state.calendars.remove(&room);
                 } else {
                     self.state.calendars.insert(room, events);
+                }
+            }
+            Event::FirstUnread { room, item } => {
+                if self.state.selected.as_ref() == Some(&room) && !self.state.room_ready {
+                    self.read_marker = Some(ReadMarker::At(item));
                 }
             }
             Event::Timeline { room, messages } => {
@@ -2583,7 +2600,14 @@ impl Application {
 
     /// Reports the timeline items currently in or near the UI's viewport, and
     /// whether the viewport is following the newest message.
-    pub fn set_visible_messages(&mut self, items: Vec<String>, at_end: bool) -> Vec<Effect> {
+    pub fn set_visible_messages(
+        &mut self,
+        items: Vec<String>,
+        at_end: bool,
+        read_through: Option<String>,
+    ) -> Vec<Effect> {
+        self.state.reading = at_end && !self.state.detached;
+        self.read_latest();
         let items_changed = self.visible_messages != items;
         if items_changed {
             self.visible_messages = items.clone();
@@ -2593,11 +2617,19 @@ impl Application {
         if !self.state.preview
             && let Some(room) = self.state.selected.clone()
         {
+            let load_later = self.state.detached && !self.state.loading_later
+                && !self.focusing
+                && (at_end || items.last() == self.state.messages.last().map(|m| &m.item));
             effects.push(Effect::Backend(Command::VisibleMessages {
-                room,
+                room: room.clone(),
                 items,
-                at_end,
+                at_end: self.state.reading,
+                read_through,
             }));
+            if load_later {
+                self.state.loading_later = true;
+                effects.push(Effect::Backend(Command::Later(room)));
+            }
         }
         if items_changed {
             effects.extend(self.request_pictures());

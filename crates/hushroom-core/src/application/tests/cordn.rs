@@ -12,10 +12,86 @@ use crate::{
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 use hushroom_cordn::{
+    chat::kinds::{KIND_REACTION, KIND_TEXT},
     contextvm::client::test_support::{FakeCordnServer, InMemoryRelay},
     instance,
-    runtime::TransportOverride,
+    runtime::{AccountRuntime, TransportOverride},
+    store::{CordnStore, MessageRecord},
 };
+
+#[tokio::test]
+async fn a_busy_channel_reopens_at_the_first_unread_row_until_scrolled_to_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let relay = Arc::new(InMemoryRelay::new());
+    let server = FakeCordnServer::start(relay.clone());
+    let pk = server.keys.public_key_hex();
+    let rt = AccountRuntime::create_identity(dir.path(), None, TransportOverride::Fixed(relay)).unwrap();
+    rt.add_coordinator(pk, None, vec![], true).unwrap();
+    let mut group = rt.create_group(Some(pk), "Busy", "", vec![], None).await.unwrap();
+    let room = cordn_chat::room_id(&group.gid);
+    // The receipt falls on a folded reaction. This backlog is larger
+    // than even the 3,000-record opening cap.
+    let rows: Vec<_> = (1..=3352).map(|cursor| MessageRecord {
+        gid: group.gid.clone(),
+        cursor,
+        event_id: cursor.to_string(),
+        sender: pk.to_owned(),
+        kind: if cursor == 2 { KIND_REACTION } else { KIND_TEXT },
+        created_at: cursor,
+        at_ms: cursor * 1000,
+        direction: "inbound".into(),
+        content: "hello".into(),
+        tags: vec![],
+        media_key: None,
+    }).collect();
+    group.last_cursor = 3352;
+    group.last_read_cursor = 2;
+    group.unread_count = 3350;
+    let store = CordnStore::open(dir.path()).unwrap();
+    store.insert_messages(&rows).unwrap();
+    store.save_group(&group).unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut backend = cordn_chat::Cordn::connect(rt.clone(), &tx).await;
+    let mut app = Application::default();
+    let mut drain = |app: &mut Application| {
+        while let Ok(event) = rx.try_recv() {
+            app.apply(event);
+        }
+    };
+    drain(&mut app);
+    for (first, last_read) in [(3, 2), (501, 500)] {
+        app.dispatch(Action::Open(room.clone()));
+        backend.command(Command::Open(room.clone()), &tx).await;
+        drain(&mut app);
+        assert_eq!(app.state.first_unread, Some(format!("s:{first}")));
+        assert_eq!(store.group_info(&group.gid).unwrap().unwrap().last_read_cursor, last_read);
+        assert!(!app.state.caught_up);
+        let at_end = first == 501;
+        if !at_end {
+            assert!(app.state.detached);
+            let last = app.state.messages.last().unwrap().item.clone();
+            for effect in app.set_visible_messages(vec![last], true, None) {
+                if let Effect::Backend(cmd) = effect {
+                    backend.command(cmd, &tx).await;
+                }
+            }
+            drain(&mut app);
+            assert!(app.state.message("s:500").is_some());
+            assert!(!app.state.caught_up, "a page end isn't the channel end");
+        }
+        let past = (!at_end).then(|| "s:500".to_owned());
+        let visible = if at_end { "s:3352" } else { "s:501" };
+        for effect in app.set_visible_messages(vec![visible.to_owned()], at_end, past) {
+            if let Effect::Backend(cmd) = effect {
+                backend.command(cmd, &tx).await;
+            }
+        }
+        drain(&mut app);
+        assert_eq!(app.state.caught_up, at_end);
+    }
+    assert_eq!(app.state.unread_jump, 2);
+    assert_eq!(store.group_info(&group.gid).unwrap().unwrap().unread_count, 0);
+}
 
 fn pump_until(
     app: &mut Application,

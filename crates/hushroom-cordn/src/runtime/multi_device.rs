@@ -427,7 +427,7 @@ impl AccountRuntime {
             let store = self.store.locked();
             let before = store.read_mark_rows()?;
             let changed = if read_marks::ahead(&remote_doc, &before) {
-                store.raise_read_marks(&remote_doc)?
+                store.raise_read_marks(&remote_doc, self.signer.pubkey_hex())?
             } else {
                 Vec::new()
             };
@@ -771,7 +771,7 @@ impl AccountRuntime {
                                     let changed_gids = rt
                                         .store
                                         .locked()
-                                        .raise_read_marks(&doc)
+                                        .raise_read_marks(&doc, rt.signer.pubkey_hex())
                                         .unwrap_or_default();
                                     for gid in changed_gids {
                                         let _ = rt.events_tx.send(RuntimeEvent::GroupUpdated { gid });
@@ -808,5 +808,13 @@ impl AccountRuntime {
         let store = self.store.locked();
         store.mark_group_read(gid)?;
         Ok(())
+    }
+
+    pub fn mark_group_read_through(&self, gid: &str, event_id: &str) -> Result<bool, RuntimeError> {
+        let store = self.store.locked();
+        let Some(row) = store.message(gid, event_id)? else {
+            return Ok(false);
+        };
+        Ok(store.advance_read_mark(gid, row.cursor, self.signer.pubkey_hex())?)
     }
 }

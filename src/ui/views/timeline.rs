@@ -342,7 +342,7 @@ pub fn render_timeline_with_options(
                     .justify_between()
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
-                    .child("You have unread messages above")
+                    .child("You have unread messages")
                     .child(
                         div()
                             .id("jump-unread-btn")

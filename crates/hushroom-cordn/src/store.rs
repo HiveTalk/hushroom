@@ -1,8 +1,9 @@
 //! Encrypted SQLite local store, kept in the account's folder.
 
 use crate::chat::folders::FolderDoc;
-use crate::chat::kinds::KIND_SYSTEM;
+use crate::chat::kinds::{self, KIND_SYSTEM};
 use crate::chat::read_marks::{self, ReadMarkRow, ReadMarksDoc};
+use crate::chat::{mentions, references};
 use crate::codec::backup::{
     BACKUP_MAGIC, BackupAccount, BackupCoordinator, BackupDocument, BackupExtension, BackupGroup,
     BackupGroupExtension, BackupManifest, BackupMessage, SCHEMA_VERSION,
@@ -353,6 +354,44 @@ pub struct MessageRecord {
     pub content: String,
     pub tags: Vec<Vec<String>>,
     pub media_key: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+    Message,
+    Mention,
+    Reaction,
+}
+
+impl MessageRecord {
+    /// Shared by unread counts, read receipts and desktop notifications.
+    pub fn activity(&self, own_pk: &str) -> Option<Activity> {
+        if self.sender.eq_ignore_ascii_case(own_pk)
+            || matches!(self.direction.as_str(), "out" | "outbound")
+        {
+            return None;
+        }
+        if self.kind == kinds::KIND_REACTION {
+            // A reaction's p tag names the author, not an @mention.
+            let reaction = references::parse_reaction(self.kind, &self.content, &self.tags)?;
+            return reaction
+                .target_pubkey
+                .eq_ignore_ascii_case(own_pk)
+                .then_some(Activity::Reaction);
+        }
+        if !kinds::is_primary(self.kind) || self.kind == KIND_SYSTEM {
+            return None;
+        }
+        let mentioned = references::parse_mentions(&self.tags, &self.content)
+            .iter()
+            .chain(mentions::pubkeys_in(&self.content).iter())
+            .any(|pk| pk.eq_ignore_ascii_case(own_pk));
+        Some(if mentioned {
+            Activity::Mention
+        } else {
+            Activity::Message
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1444,53 +1483,71 @@ impl CordnStore {
 
     /// Advances `last_read_cursor` (and clears or trims `unread_count`) for any local group
     /// whose 16-hex key in `doc` has a higher remote cursor. Returns updated group IDs.
-    pub fn raise_read_marks(&self, doc: &ReadMarksDoc) -> Result<Vec<String>, StoreError> {
+    pub fn raise_read_marks(
+        &self,
+        doc: &ReadMarksDoc,
+        own_pk: &str,
+    ) -> Result<Vec<String>, StoreError> {
         if doc.marks.is_empty() {
             return Ok(Vec::new());
         }
         let mut stmt = self
             .conn
-            .prepare("SELECT gid, last_cursor, last_read_cursor, unread_count FROM groups")?;
-        let existing: Vec<(String, i64, i64, i64)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .prepare("SELECT gid, last_read_cursor FROM groups")?;
+        let existing: Vec<(String, i64)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<Vec<_>, _>>()?;
 
         let mut changed = Vec::new();
-        for (gid, last_cursor, cur_read, cur_unread) in existing {
+        for (gid, cur_read) in existing {
             let Some(mark) = doc.marks.get(&read_marks::key(&gid)) else {
                 continue;
             };
             if mark.cursor <= cur_read {
                 continue;
             }
-            if mark.cursor >= last_cursor || cur_unread <= 0 {
-                self.conn.execute(
-                    "UPDATE groups
-                     SET last_read_cursor = MAX(last_read_cursor, ?1),
-                         unread_count = 0,
-                         mention_count = 0
-                     WHERE gid = ?2",
-                    params![mark.cursor, gid],
-                )?;
-            } else {
-                let remaining_unread: i64 = self.conn.query_row(
-                    "SELECT COUNT(*) FROM messages WHERE gid = ?1 AND cursor > ?2 AND direction = 'in'",
-                    params![gid, mark.cursor],
-                    |r| r.get(0),
-                )?;
-                let capped = remaining_unread.min(cur_unread).max(0);
-                self.conn.execute(
-                    "UPDATE groups
-                     SET last_read_cursor = MAX(last_read_cursor, ?1),
-                         unread_count = ?2,
-                         mention_count = CASE WHEN ?2 = 0 THEN 0 ELSE mention_count END
-                     WHERE gid = ?3",
-                    params![mark.cursor, capped, gid],
-                )?;
+            if self.advance_read_mark(&gid, mark.cursor, own_pk)? {
+                changed.push(gid);
             }
-            changed.push(gid);
         }
         Ok(changed)
+    }
+
+    /// Only count rows crossed by this scroll, not the entire remaining history.
+    pub(crate) fn advance_read_mark(
+        &self,
+        gid: &str,
+        cursor: i64,
+        own_pk: &str,
+    ) -> Result<bool, StoreError> {
+        let Some(group) = self.group_info(gid)? else {
+            return Ok(false);
+        };
+        if cursor <= group.last_read_cursor {
+            return Ok(false);
+        }
+        let (mut unread, mut mentions) = (group.unread_count, group.mention_count);
+        if cursor >= group.last_cursor {
+            (unread, mentions) = (0, 0);
+        } else if unread > 0 {
+            for row in self.select_messages(
+                "WHERE gid = ?1 AND cursor > ?2 AND cursor <= ?3",
+                params![gid, group.last_read_cursor, cursor],
+            )? {
+                if let Some(activity) = row.activity(own_pk) {
+                    unread = unread.saturating_sub(1);
+                    if activity == Activity::Mention {
+                        mentions = mentions.saturating_sub(1);
+                    }
+                }
+            }
+        }
+        self.conn.execute(
+            "UPDATE groups SET last_read_cursor = ?1, unread_count = ?2, mention_count = ?3
+             WHERE gid = ?4",
+            params![cursor, unread, mentions.min(unread), gid],
+        )?;
+        Ok(true)
     }
 
     pub fn set_group_status(&self, gid: &str, status: &str) -> Result<(), StoreError> {
@@ -1603,6 +1660,22 @@ impl CordnStore {
         )?;
         out.reverse();
         Ok(out)
+    }
+
+    pub(crate) fn message_page(
+        &self,
+        gid: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<MessageRecord>, StoreError> {
+        self.select_messages(
+            "WHERE gid = ?1 ORDER BY cursor, created_at, rowid LIMIT ?2 OFFSET ?3",
+            params![
+                gid,
+                i64::try_from(limit).unwrap_or(i64::MAX),
+                i64::try_from(offset).unwrap_or(i64::MAX)
+            ],
+        )
     }
 
     /// A group's newest message of one of `kinds`, if it has one: what a
@@ -4076,7 +4149,9 @@ mod tests {
                     day: read_marks::day_of(1_700_000_000_000),
                 },
             );
-            let raised = store.raise_read_marks(&ReadMarksDoc { marks }).unwrap();
+            let raised = store
+                .raise_read_marks(&ReadMarksDoc { marks }, "me")
+                .unwrap();
             assert_eq!(raised, vec![g1.clone()]);
             let reloaded = store.load_group(&g1).unwrap().unwrap();
             assert_eq!(reloaded.last_read_cursor, 10);

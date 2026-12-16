@@ -20,6 +20,8 @@ const MOST_OPENING_WINDOW: usize = 3000;
 pub(crate) enum TimelineWindow {
     /// The newest this many, as a conversation opens or steps back.
     Latest(usize),
+    /// A long unread backlog: start at the receipt and grow toward the present.
+    Page { offset: usize, limit: usize },
     /// This message and every one after it: once a window is loaded, it
     /// keeps its oldest message while new ones come, so rows are added
     /// below and none drop off the top.
@@ -31,6 +33,10 @@ pub(crate) enum TimelineWindow {
 impl TimelineWindow {
     pub(super) fn opening() -> Self {
         Self::Latest(TIMELINE_WINDOW)
+    }
+
+    pub(super) fn present(&self) -> bool {
+        !matches!(self, Self::Page { .. })
     }
 }
 
@@ -100,22 +106,34 @@ impl Cordn {
     /// The open room's window as it opens: its newest messages, and back
     /// to its first unread one when that is further.
     pub(super) fn open_window_for(&self, gid: &str, last_read_cursor: i64) -> TimelineWindow {
-        let unread = if last_read_cursor > 0 {
-            self.runtime
-                .store_messages_after_cursor_count(gid, last_read_cursor)
-                .unwrap_or(0)
-        } else {
-            0
-        };
-        TimelineWindow::Latest(
-            TIMELINE_WINDOW.max((unread + AROUND_MARGIN).min(MOST_OPENING_WINDOW)),
-        )
+        let unread = self.runtime
+            .store_messages_after_cursor_count(gid, last_read_cursor)
+            .unwrap_or(0);
+        if unread + AROUND_MARGIN > MOST_OPENING_WINDOW {
+            let count = self.runtime.store_message_count(gid).unwrap_or(unread);
+            return TimelineWindow::Page {
+                offset: count.saturating_sub(unread + AROUND_MARGIN),
+                limit: TIMELINE_WINDOW,
+            };
+        }
+        TimelineWindow::Latest(TIMELINE_WINDOW.max(unread + AROUND_MARGIN))
     }
 
     /// The stored messages of the open room's window, oldest first. A
     /// window of the newest settles to the oldest message it loaded.
     fn open_window_messages(&mut self, gid: &str) -> Vec<MessageRecord> {
         match self.open_window.clone() {
+            TimelineWindow::Page { offset, limit } => {
+                let mut msgs = self.runtime
+                    .store_message_page(gid, offset, limit + 1)
+                    .unwrap_or_default();
+                if msgs.len() > limit {
+                    msgs.pop();
+                } else if let Some(first) = msgs.first() {
+                    self.open_window = TimelineWindow::From(first.event_id.clone());
+                }
+                msgs
+            }
             TimelineWindow::Latest(limit) => {
                 let msgs = self
                     .runtime
@@ -150,6 +168,7 @@ impl Cordn {
         let count = || self.runtime.store_message_count(gid).unwrap_or(0);
         match &self.open_window {
             TimelineWindow::All => true,
+            TimelineWindow::Page { offset, .. } => *offset == 0,
             TimelineWindow::Latest(limit) => count() <= *limit,
             TimelineWindow::From(oldest) => self
                 .runtime
@@ -162,7 +181,11 @@ impl Cordn {
 
     /// Widens the open room's window by a page of older messages.
     pub(super) fn open_window_step_back(&mut self, gid: &str) {
-        if let TimelineWindow::From(oldest) = &self.open_window {
+        if let TimelineWindow::Page { offset, limit } = &mut self.open_window {
+            let earlier = (*offset).min(TIMELINE_PAGE);
+            *offset -= earlier;
+            *limit += earlier;
+        } else if let TimelineWindow::From(oldest) = &self.open_window {
             let shown = self
                 .runtime
                 .store_messages_since_count(gid, oldest)
@@ -176,18 +199,19 @@ impl Cordn {
     /// Widens the open room's window back to `event_id`, with some before
     /// it, when it doesn't reach that far.
     pub(super) fn open_window_reach(&mut self, gid: &str, event_id: &str) {
-        let TimelineWindow::From(oldest) = &self.open_window else {
-            return;
-        };
         let since = |id: &str| {
             self.runtime
                 .store_messages_since_count(gid, id)
                 .ok()
                 .flatten()
         };
-        if let (Some(needed), Some(shown)) = (since(event_id), since(oldest))
-            && needed > shown
-        {
+        let shown = match &self.open_window {
+            TimelineWindow::All => return,
+            TimelineWindow::From(oldest) => since(oldest).unwrap_or(0),
+            TimelineWindow::Latest(limit) => *limit,
+            TimelineWindow::Page { .. } => 0,
+        };
+        if let Some(needed) = since(event_id) && needed > shown {
             self.open_window = TimelineWindow::Latest(needed + AROUND_MARGIN);
         }
     }
@@ -198,6 +222,12 @@ impl Cordn {
             .into_iter()
             .map(Arc::new)
             .collect();
+        if self.visible_items.is_none() && let Some(item) = &self.open_unread_hint {
+            let _ = events.send(Event::FirstUnread {
+                room: room.to_owned(),
+                item: item.clone(),
+            });
+        }
         let _ = events.send(Event::Timeline {
             room: room.to_owned(),
             messages,
@@ -297,9 +327,12 @@ impl Cordn {
 
         let mut timeline = Vec::new();
         let mut rows_missing: Vec<(String, Vec<String>, Vec<(String, PreviewJob)>)> = Vec::new();
-        let mut unread_hint_item: Option<String> = None;
+        let mut unread_start = None;
 
         for m in &stored {
+            if m.cursor > group_info.last_read_cursor && unread_start.is_none() {
+                unread_start = Some(timeline.len());
+            }
             if m.kind == KIND_CALL {
                 if let Some(ann) = CallAnnouncement::decode(m.kind, &m.tags) {
                     let own = m.sender.eq_ignore_ascii_case(&own_pk);
@@ -887,14 +920,6 @@ impl Cordn {
                 crate::application::compose::has_markdown(&body) || !inline_emojis.is_empty();
 
             let row_item = item_id(&m.event_id);
-            if unread_hint_item.is_none()
-                && group_info.last_read_cursor > 0
-                && m.cursor > group_info.last_read_cursor
-                && !own
-            {
-                unread_hint_item = Some(row_item.clone());
-            }
-
             timeline.push(ChatMessage {
                 id: row_item.clone(),
                 item: row_item.clone(),
@@ -943,7 +968,14 @@ impl Cordn {
 
         if for_open_room {
             self.open_missing_previews = rows_missing;
-            self.open_unread_hint = unread_hint_item;
+            self.open_unread_hint = unread_start
+                .filter(|_| group_info.unread_count > 0)
+                .and_then(|start| {
+                    timeline[start..].iter().find(|row| {
+                        !row.own && row.notice.as_ref().is_none_or(|n| n.kind != NoticeKind::SyncIssue)
+                    })
+                })
+                .map(|row| row.item.clone());
             self.schedule_open_previews();
         } else {
             for (idx, (_, present_keys, jobs)) in rows_missing.into_iter().enumerate() {

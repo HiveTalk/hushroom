@@ -774,7 +774,7 @@ struct TimelineViewportPass {
     min_ix: Option<usize>,
     max_ix: Option<usize>,
     defer_scheduled: bool,
-    last_sent: Option<(String, String, String, bool)>,
+    last_sent: Option<(String, String, String, bool, Option<String>)>,
 }
 
 impl HushroomStore {
@@ -2116,6 +2116,7 @@ impl HushroomStore {
             });
             self.timeline_list = new_timeline_list();
             self.timeline_list_sync = (0, None, None);
+            self.timeline_viewport.replace(TimelineViewportPass::default());
             // The room's jumps are counted from nothing again.
             self.synced_jump_seq = NO_JUMP_SEEN;
             self.message_details = None;
@@ -3962,7 +3963,21 @@ impl HushroomStore {
         let first_item = first_msg.item.clone();
         let last_item = last_msg.item.clone();
         let at_end = list.is_following_tail();
-        let key = (room, first_item.clone(), last_item.clone(), at_end);
+        if at_end && self.app.state.detached {
+            // The end of a page isn't the end of the channel. Keep this
+            // row anchored when the next page is appended.
+            list.pause_following_tail();
+        }
+        // Rendered rows include 400px of overdraw. Only advance through rows
+        // actually scrolled off the top, never ones preloaded below the fold.
+        let read_through = if at_end || self.app.state.selected_room().is_none_or(|r| r.unread == 0) {
+            None
+        } else {
+            list.logical_scroll_top().item_ix.checked_sub(1)
+                .and_then(|ix| messages.get(ix))
+                .map(|msg| msg.item.clone())
+        };
+        let key = (room, first_item.clone(), last_item.clone(), at_end, read_through.clone());
         {
             let mut vp = self.timeline_viewport.borrow_mut();
             if vp.last_sent.as_ref() == Some(&key) {
@@ -3975,7 +3990,11 @@ impl HushroomStore {
         } else {
             vec![first_item, last_item]
         };
-        let effects = self.app.set_visible_messages(items, at_end);
+        let caught_up = self.app.state.caught_up;
+        let effects = self.app.set_visible_messages(items, at_end, read_through);
+        if caught_up != self.app.state.caught_up {
+            cx.notify();
+        }
         self.run_effects(effects, cx);
         // Scrolled up to the oldest loaded: the page before it loads. One
         // that failed loads again only when asked.

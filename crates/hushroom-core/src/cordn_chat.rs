@@ -35,7 +35,7 @@ use hushroom_cordn::{
     runtime::{AccountRuntime, CoordinatorPurge, RuntimeError, RuntimeEvent, TransportOverride},
     secret::SecretString,
     store::{
-        CoordinatorRecord, GroupRecord, JoinRequestRecord, MessageRecord, ProfileRecord,
+        Activity, CoordinatorRecord, GroupRecord, JoinRequestRecord, MessageRecord, ProfileRecord,
         WelcomeRecord,
     },
 };
@@ -1740,7 +1740,8 @@ impl Cordn {
                     }
                     let rid = room_id(&gid);
                     let is_open = self.open_room.as_deref() == Some(rid.as_str());
-                    if is_open {
+                    let following = is_open && self.visible_items.as_ref().is_some_and(|v| v.2);
+                    if following {
                         let _ = self.runtime.mark_group_read(&gid);
                     }
                     self.publish_lists(events);
@@ -1762,30 +1763,27 @@ impl Cordn {
                     }
                     if is_open {
                         self.publish_timeline(&rid, events);
-                        if self.runtime.md_config().map(|c| c.enabled).unwrap_or(false) {
+                        if following && self.runtime.md_config().map(|c| c.enabled).unwrap_or(false) {
                             let rt = self.runtime.clone();
                             self.tasks.spawn(async move {
                                 let _ = rt.sync_read_marks().await;
                             });
                         }
                     }
-                    if let Some(last) = messages.iter().rfind(|m| {
-                        m.direction != "out"
-                            && m.sender != self.runtime.pubkey_hex()
-                            && kinds::is_primary(m.kind)
+                    let own_pk = self.runtime.pubkey_hex();
+                    if let Some((last, activity)) = messages.iter().rev().find_map(|m| {
+                        m.activity(&own_pk).map(|activity| (m, activity))
                     }) {
                         let profiles = self.profile_map();
-                        let own_pk = self.runtime.pubkey_hex();
                         let author = display_author(&last.sender, &profiles);
                         let avatar = profiles
                             .get(&last.sender)
                             .and_then(|p| p.details.picture.clone())
                             .filter(|s| !s.is_empty());
-                        let mention = references::parse_mentions(&last.tags, &last.content)
-                            .iter()
-                            .chain(nostr_mentions::pubkeys_in(&last.content).iter())
-                            .any(|pk| pk.eq_ignore_ascii_case(&own_pk));
-                        let body = if last.kind == KIND_CHESS {
+                        let mention = activity == Activity::Mention;
+                        let body = if activity == Activity::Reaction {
+                            notification_text(&format!("Reacted {} to your message", last.content))
+                        } else if last.kind == KIND_CHESS {
                             parse_chess_nip64(&last.content, &last.tags)
                                 .alt
                                 .unwrap_or_else(|| "Chess (NIP-64)".to_owned())

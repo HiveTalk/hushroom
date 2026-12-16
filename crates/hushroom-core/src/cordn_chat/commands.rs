@@ -40,6 +40,9 @@ impl Cordn {
             Command::Around { room, item } => self.on_around(room, item, events),
             Command::Present(room) => {
                 if parse_room(&room).is_some() {
+                    if !self.open_window.present() {
+                        self.open_window = TimelineWindow::opening();
+                    }
                     self.publish_timeline(&room, events);
                 }
             }
@@ -47,8 +50,25 @@ impl Cordn {
                 room,
                 items,
                 at_end,
+                read_through,
             } => {
                 if self.open_room.as_deref() == Some(room.as_str()) {
+                    let at_end = at_end && self.open_window.present();
+                    let was_at_end = self.visible_items.as_ref().is_some_and(|v| v.2);
+                    if at_end && !was_at_end {
+                        self.on_mark_read(room.clone(), events).await;
+                    } else if !at_end
+                        && let Some(gid) = parse_room(&room)
+                        && let Some(eid) = read_through.as_deref().and_then(parse_item)
+                        && self.runtime.mark_group_read_through(gid, eid).unwrap_or(false)
+                        && let Ok(Some(info)) = self.runtime.store_group_info(gid)
+                    {
+                        let _ = events.send(Event::ReadProgress {
+                            room: room.clone(),
+                            unread: info.unread_count.into(),
+                            mentions: info.mention_count.into(),
+                        });
+                    }
                     self.visible_items = Some((room, items, at_end));
                     self.schedule_open_previews();
                 }
@@ -262,37 +282,31 @@ impl Cordn {
                 self.voice_playback = None;
                 let _ = events.send(Event::VoiceMessage(None));
             }
-            self.visible_items = None;
-            self.open_window = TimelineWindow::opening();
             self.open_missing_previews.clear();
             self.open_unread_hint = None;
             self.preview_queue.clear();
             self.dirty_preview_rooms.clear();
         }
         if let Some(gid) = parse_room(&room).map(str::to_owned) {
-            if self.open_room.as_deref() != Some(room.as_str())
-                && let Ok(Some(info)) = self.runtime.store_group_info(&gid)
+            self.visible_items = None;
+            self.open_window = TimelineWindow::opening();
+            if let Ok(Some(info)) = self.runtime.store_group_info(&gid)
+                && info.unread_count > 0
             {
                 self.open_window = self.open_window_for(&gid, info.last_read_cursor);
             }
             self.open_room = Some(room.clone());
-            // Build room & unread hint before marking read so initial preview
-            // prioritization knows where unread messages begin.
+            // Opening is not a read receipt. Wait for the laid-out viewport.
             self.publish_room(&room, events);
-            let _ = self.runtime.mark_group_read(&gid);
-            self.publish_lists(events);
-            if self.runtime.md_config().map(|c| c.enabled).unwrap_or(false) {
-                let rt = self.runtime.clone();
-                self.tasks.spawn(async move {
-                    let _ = rt.sync_read_marks().await;
-                });
+            if self.open_missing_previews.is_empty() && self.open_window.present() {
+                self.on_mark_read(room.clone(), events).await;
             }
             let _ = events.send(Event::HistoryLoaded {
                 room: room.clone(),
                 direction: Direction::Latest,
                 history: History::Loaded {
                     start: self.open_window_reaches_start(&gid),
-                    present: true,
+                    present: self.open_window.present(),
                 },
             });
             if let Ok(Some(group)) = self.runtime.store_group(&gid) {
@@ -336,21 +350,25 @@ impl Cordn {
             direction: Direction::Earlier,
             history: History::Loaded {
                 start: self.open_window_reaches_start(&gid),
-                present: true,
+                present: self.open_window.present(),
             },
             room,
         });
     }
 
     fn on_later(&mut self, room: String, events: &UnboundedSender<Event>) {
-        if parse_room(&room).is_some() {
+        if self.open_room.as_ref() == Some(&room) && let Some(gid) = parse_room(&room) {
+            if let TimelineWindow::Page { limit, .. } = &mut self.open_window {
+                *limit += timeline::TIMELINE_PAGE;
+                self.publish_timeline(&room, events);
+            }
             let _ = events.send(Event::HistoryLoaded {
-                room,
                 direction: Direction::Later,
                 history: History::Loaded {
-                    start: true,
-                    present: true,
+                    start: self.open_window_reaches_start(gid),
+                    present: self.open_window.present(),
                 },
+                room,
             });
         }
     }
@@ -369,7 +387,7 @@ impl Cordn {
                 direction: Direction::Around,
                 history: History::Loaded {
                     start: self.open_window_reaches_start(&gid),
-                    present: true,
+                    present: self.open_window.present(),
                 },
             });
             self.publish_timeline(&room, events);
