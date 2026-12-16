@@ -10,8 +10,8 @@ use crate::chat::mentions;
 use crate::chat::polls::{self, PollDefinition, PollDraft};
 use crate::chat::read_marks::{self, READ_EVENT_KIND, READ_SALT, READ_SALT_BEFORE};
 use crate::chat::references::{
-    MessageTarget, PinOp, delete_tags, edit_tags, mention_tags, parse_mentions, pin_tags,
-    reaction_tags, text_outbound,
+    MessageTarget, PinOp, delete_tags, edit_tags, mention_tags, pin_tags, reaction_tags,
+    text_outbound,
 };
 use crate::codec::Envelope;
 use crate::codec::backup::{BackupCodec, BackupDocument, BackupEnvelope, BackupLock};
@@ -591,6 +591,16 @@ impl AccountRuntime {
     ) -> Result<Vec<MessageRecord>, RuntimeError> {
         let store = self.store.locked();
         Ok(store.latest_messages(gid, limit)?)
+    }
+
+    /// A bounded window in a backlog too large to open through the present.
+    pub fn store_message_page(
+        &self,
+        gid: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<MessageRecord>, RuntimeError> {
+        Ok(self.store.locked().message_page(gid, offset, limit)?)
     }
 
     /// A group's newest message of one of `kinds`: [`CordnStore::latest_of_kinds`].

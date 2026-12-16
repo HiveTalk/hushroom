@@ -2,6 +2,7 @@
 //! commits and messages to the store, and following coordinators live.
 
 use super::*;
+use crate::store::Activity;
 
 /// What the timeline says where the stream held something this device could
 /// not read.
@@ -426,18 +427,11 @@ impl AccountRuntime {
             record.behind_cursor,
             record.branch.clone(),
         );
-        let prev_cursors = (
-            record.fetch_cursor,
-            record.last_cursor,
-            record.unread_count,
-            record.mention_count,
-        );
+        let prev_cursors = (record.fetch_cursor, record.last_cursor);
         let mut group = CordnGroup::restore_snapshot(&record.state_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
         let own_pk = self.signer.pubkey_hex();
         let mut new_rows = Vec::new();
-        let mut new_unread = 0u32;
-        let mut new_mentions = 0u32;
         // Commits of this account's whose fate the stream has yet to show.
         let mut commits = {
             let store = self.store.locked();
@@ -593,23 +587,12 @@ impl AccountRuntime {
                             .flatten()
                             .map(|k| k.to_vec());
                         let is_own = sender_identity_hex.eq_ignore_ascii_case(own_pk);
-                        let mentioned = !is_own
-                            && parse_mentions(&env.tags, &env.content)
-                                .iter()
-                                .any(|p| p.eq_ignore_ascii_case(own_pk));
-                        let env_kind = i32::from(env.kind);
-                        if !is_own && !crate::chat::kinds::is_stream_hidden(env_kind) {
-                            new_unread = new_unread.saturating_add(1);
-                            if mentioned {
-                                new_mentions = new_mentions.saturating_add(1);
-                            }
-                        }
                         new_rows.push(MessageRecord {
                             gid: gid.to_string(),
                             cursor: msg.cursor,
                             event_id: env.id,
                             sender: sender_identity_hex,
-                            kind: env_kind,
+                            kind: i32::from(env.kind),
                             created_at: env.created_at,
                             at_ms: msg.at,
                             direction: if is_own {
@@ -776,8 +759,6 @@ impl AccountRuntime {
         record.state_bytes = snap.into();
         record.member_count = group.members().len();
         record.other_member = group.other_member(own_pk);
-        record.unread_count = record.unread_count.saturating_add(new_unread);
-        record.mention_count = record.mention_count.saturating_add(new_mentions);
 
         // A held message read past (it opened, or was given up) is no longer
         // held; a hold the group's epoch has left behind is over.
@@ -820,12 +801,7 @@ impl AccountRuntime {
             prev_summary.5,
             &prev_summary.6,
         );
-        let cursors_changed = (
-            record.fetch_cursor,
-            record.last_cursor,
-            record.unread_count,
-            record.mention_count,
-        ) != prev_cursors;
+        let cursors_changed = (record.fetch_cursor, record.last_cursor) != prev_cursors;
 
         if !summary_changed && !cursors_changed && new_rows.is_empty() {
             return Ok(0);
@@ -833,6 +809,23 @@ impl AccountRuntime {
 
         let inserted = {
             let store = self.store.locked();
+            // Scrolling can advance the receipt while this batch is opening.
+            // A later reaction must not restore the old unread counts.
+            if let Some(current) = store.group_info(gid)? {
+                record.last_read_cursor = current.last_read_cursor;
+                record.unread_count = current.unread_count;
+                record.mention_count = current.mention_count;
+            }
+            for row in &new_rows {
+                if row.cursor > record.last_read_cursor
+                    && let Some(activity) = row.activity(own_pk)
+                {
+                    record.unread_count = record.unread_count.saturating_add(1);
+                    if activity == Activity::Mention {
+                        record.mention_count = record.mention_count.saturating_add(1);
+                    }
+                }
+            }
             let count = store.insert_messages(&new_rows)?;
             store.save_group(&record)?;
             count

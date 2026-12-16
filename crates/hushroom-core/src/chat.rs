@@ -2190,6 +2190,8 @@ pub enum Command {
         room: String,
         items: Vec<String>,
         at_end: bool,
+        /// Last row scrolled past, excluding the list's offscreen overdraw.
+        read_through: Option<String>,
     },
     RetrySync,
     Logout,
@@ -2545,6 +2547,18 @@ pub enum Event {
         storage: &'static str,
     },
     Rooms(RoomIndex),
+    /// Scrolling through a backlog changes only this room's counts.
+    ReadProgress {
+        room: String,
+        unread: u64,
+        mentions: u64,
+    },
+    /// The opening timeline starts its unread section at this visible item.
+    /// The stored cursor itself can belong to a folded edit or reaction.
+    FirstUnread {
+        room: String,
+        item: String,
+    },
     Timeline {
         room: String,
         /// Shared, so a backend can send rows that didn't change again

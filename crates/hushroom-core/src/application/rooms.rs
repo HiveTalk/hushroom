@@ -655,7 +655,8 @@ impl Application {
         self.focusing = false;
         self.state.first_unread = None;
         self.state.caught_up = false;
-        self.read_marker = read_marker;
+        self.state.reading = false;
+        self.read_marker = read_marker.map(ReadMarker::After);
         self.state.seen = seen;
         self.placing_seen = true;
         self.state.notice = None;

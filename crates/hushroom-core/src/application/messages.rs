@@ -674,8 +674,9 @@ impl Application {
         match direction {
             chat::Direction::Latest => {
                 // Whether there's anything before the newest page.
-                if let chat::History::Loaded { start, .. } = history {
+                if let chat::History::Loaded { start, present } = history {
                     self.state.history_start = start;
+                    self.state.detached = !present;
                 }
                 return self.latest_loaded(history);
             }
@@ -805,15 +806,21 @@ impl Application {
         // another channel, keeps the view and the window around it.
         let jumping = self.state.jump.is_some()
             || self.seeking.as_ref().is_some_and(|seeking| !seeking.unread);
-        let first = messages
-            .iter()
-            .position(|message| message.item == marker)
-            .and_then(|at| {
-                let next = messages[at + 1..].iter().position(unread)?;
-                Some(at + 1 + next)
-            });
+        let first = match &marker {
+            ReadMarker::At(item) => messages.iter().position(|m| m.item == *item),
+            ReadMarker::After(item) => messages
+                .iter()
+                .position(|m| m.item == *item)
+                .and_then(|at| {
+                    let next = messages[at + 1..].iter().position(unread)?;
+                    Some(at + 1 + next)
+                }),
+        };
         match first {
             Some(first) => {
+                if matches!(marker, ReadMarker::At(_)) {
+                    self.state.seen = first.checked_sub(1).map(|i| messages[i].item.clone());
+                }
                 self.state.first_unread = Some(messages[first].item.clone());
                 if !jumping {
                     self.state.unread_jump += 1;

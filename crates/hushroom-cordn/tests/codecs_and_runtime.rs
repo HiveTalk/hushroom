@@ -613,7 +613,7 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     charlie.accept_welcome(&c_welcomes[0]).await.unwrap();
 
     // Alice sends a message in the new epoch; Bob & Charlie both receive it
-    alice
+    let welcome = alice
         .send_text(&created.gid, "welcome charlie!", None)
         .await
         .unwrap();
@@ -632,6 +632,39 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
             .iter()
             .any(|m| m.content == "welcome charlie!")
     );
+
+    // Only the author gets an update for a reaction. It is not a mention,
+    // and a later, real mention survives a partial read through the reaction.
+    let counts = |rt: &AccountRuntime| {
+        let group = rt.store_group_info(&created.gid).unwrap().unwrap();
+        (group.unread_count, group.mention_count)
+    };
+    for rt in [&alice, &bob, &charlie] {
+        rt.mark_group_read(&created.gid).unwrap();
+    }
+    let target = MessageTarget {
+        id: welcome.event_id,
+        pubkey: welcome.sender,
+        kind: welcome.kind,
+        tags: welcome.tags,
+    };
+    let reaction = bob.send_react(&created.gid, &target, "+").await.unwrap();
+    alice.catch_up_group(&created.gid).await.unwrap();
+    charlie.catch_up_group(&created.gid).await.unwrap();
+    assert_eq!(counts(&alice), (1, 0));
+    assert_eq!(counts(&bob), (0, 0));
+    assert_eq!(counts(&charlie), (0, 0));
+    bob.send_text(&created.gid, &format!("hi nostr:{}", alice.npub()), None)
+        .await
+        .unwrap();
+    alice.catch_up_group(&created.gid).await.unwrap();
+    assert_eq!(counts(&alice), (2, 1));
+    assert!(
+        alice
+            .mark_group_read_through(&created.gid, &reaction.event_id)
+            .unwrap()
+    );
+    assert_eq!(counts(&alice), (1, 1));
 
     // Check annotation fold on Alice's view
     let alice_idx = AnnotationIndex::build(
