@@ -25,6 +25,9 @@ pub const FOUND_PICTURES: usize = 4;
 /// costs at most about 9 MiB while it's open.
 pub const VIEW_WIDTH: u32 = 1920;
 pub const VIEW_HEIGHT: u32 = 1200;
+/// Keep untrusted SVG parsing and rasterization bounded.
+const SVG_MAX_BYTES: usize = 8 * 1024 * 1024;
+const SVG_MAX_SIDE: u32 = 4096;
 /// The longest side the viewer decodes a picture again at when it is zoomed
 /// past its viewing size, held only while that picture is in front.
 pub const SHARP_VIEW_MOST: u32 = 4096;
@@ -2731,6 +2734,12 @@ fn decode_kept_picture(
     kept: Kept<'_>,
     most_animation_file: usize,
 ) -> Option<Picture> {
+    if data.len() <= SVG_MAX_BYTES
+        && looks_like_svg(data)
+        && let Some(picture) = decode_svg(data, width, height)
+    {
+        return Some(picture);
+    }
     let reader = image::ImageReader::new(std::io::Cursor::new(data))
         .with_guessed_format()
         .ok()?;
@@ -2747,6 +2756,13 @@ fn decode_kept_picture(
         rgba: Pixels::new(picture.width(), picture.height(), picture.into_raw()),
         animation: None,
     })
+}
+
+/// SVG/XML text begins with `<`, optionally after a UTF-8 BOM and whitespace.
+/// Keep this cheap sniff ahead of the raster decoder; parsing confirms SVG.
+fn looks_like_svg(data: &[u8]) -> bool {
+    let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
+    data.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'<')
 }
 
 /// A still picture, or an animation's first frame, fitted to `width` by
@@ -2818,16 +2834,26 @@ fn shown_side(width: u32, height: u32, side: u32) -> u32 {
     (by_area.floor() as u32).clamp(1, side.max(1))
 }
 
-/// An SVG drawn to fit `width` by `height`, keeping its shape. Only for Discord's
-/// own assets: [`decode_picture`] leaves SVGs out, as anyone can upload a file.
+/// An SVG drawn to fit `width` by `height`, keeping its shape. External file
+/// images are ignored; SVGs from rooms and messages are untrusted input.
 pub fn decode_svg(data: &[u8], width: u32, height: u32) -> Option<Picture> {
+    if data.len() > SVG_MAX_BYTES || width == 0 || height == 0 {
+        return None;
+    }
     use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(data, &usvg::Options::default()).ok()?;
+    // Nested mode ignores linked local files, so decoding an SVG cannot read
+    // arbitrary files from the user's machine.
+    let tree = usvg::Tree::from_data_nested(data, &usvg::Options::default()).ok()?;
     let size = tree.size();
+    let width = width.min(SVG_MAX_SIDE);
+    let height = height.min(SVG_MAX_SIDE);
     let scale = (width as f32 / size.width()).min(height as f32 / size.height());
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
     let (w, h) = (
-        ((size.width() * scale).round() as u32).max(1),
-        ((size.height() * scale).round() as u32).max(1),
+        ((size.width() * scale).round() as u32).clamp(1, width),
+        ((size.height() * scale).round() as u32).clamp(1, height),
     );
     let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
     resvg::render(
@@ -3748,11 +3774,26 @@ mod tests {
         let picture = decode_svg(svg, 128, 128).unwrap();
         assert_eq!((picture.width, picture.height), (128, 82));
         assert_eq!(&picture.rgba[..4], &[255, 0, 0, 255]);
+        let room_picture = decode_picture(svg, 128, 128).unwrap();
+        assert_eq!((room_picture.width, room_picture.height), (128, 82));
+        assert_eq!(&room_picture.rgba[..4], &[255, 0, 0, 255]);
+        let preview = decode_preview(svg).expect("room SVG previews decode");
+        assert!(preview.width <= PREVIEW_WIDTH && preview.height <= PREVIEW_HEIGHT);
+
+        let mut with_xml_prolog = b"\xef\xbb\xbf<?xml version=\"1.0\"?>\n".to_vec();
+        with_xml_prolog.extend_from_slice(svg);
+        assert!(decode_picture(&with_xml_prolog, 128, 128).is_some());
+
         assert!(decode_svg(b"<svg", 128, 128).is_none());
-        assert!(
-            decode_picture(svg, 128, 128).is_none(),
-            "only when asked for"
-        );
+        assert!(decode_svg(svg, 0, 128).is_none());
+
+        let external_image = br##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">
+            <image href="file:///etc/passwd" width="4" height="4"/></svg>"##;
+        let no_external_image = decode_svg(external_image, 4, 4).unwrap();
+        assert_eq!(&no_external_image.rgba[..4], &[0, 0, 0, 0]);
+
+        let oversized = vec![b' '; SVG_MAX_BYTES + 1];
+        assert!(decode_svg(&oversized, 128, 128).is_none());
     }
 
     #[test]
