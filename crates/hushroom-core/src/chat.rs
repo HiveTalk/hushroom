@@ -286,7 +286,8 @@ impl Staged {
             .extension()
             .and_then(|extension| extension.to_str())
             .is_some_and(|extension| {
-                ["png", "jpg", "jpeg", "gif", "webp"].contains(&extension.to_lowercase().as_str())
+                ["png", "jpg", "jpeg", "gif", "webp", "svg"]
+                    .contains(&extension.to_lowercase().as_str())
             });
         Ok(Self {
             path,
@@ -2761,6 +2762,9 @@ fn decode_kept_picture(
 /// SVG/XML text begins with `<`, optionally after a UTF-8 BOM and whitespace.
 /// Keep this cheap sniff ahead of the raster decoder; parsing confirms SVG.
 fn looks_like_svg(data: &[u8]) -> bool {
+    if data.starts_with(&[0x1f, 0x8b]) {
+        return true;
+    }
     let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
     data.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'<')
 }
@@ -3794,6 +3798,24 @@ mod tests {
 
         let oversized = vec![b' '; SVG_MAX_BYTES + 1];
         assert!(decode_svg(&oversized, 128, 128).is_none());
+    }
+
+    #[test]
+    fn an_svg_wraps_a_png_it_carries_as_data() {
+        // A one-pixel PNG inside the SVG's own document, the way favicons
+        // and badge SVGs carry the picture they round.
+        const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8\
+            z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        for link in [
+            format!(r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 4 4">
+                <image width="4" height="4" xlink:href="data:image/png;base64,{PIXEL}"/></svg>"##),
+            format!(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4">
+                <image width="4" height="4" href="data:image/png;base64,{PIXEL}"/></svg>"##),
+        ] {
+            let picture = decode_svg(link.as_bytes(), 4, 4).expect("the SVG parses");
+            let opaque = picture.rgba.chunks(4).filter(|px| px[3] > 0).count();
+            assert!(opaque > 0, "the embedded PNG drew nothing");
+        }
     }
 
     #[test]
