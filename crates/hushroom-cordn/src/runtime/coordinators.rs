@@ -163,6 +163,28 @@ impl AccountRuntime {
         Ok(())
     }
 
+    pub async fn update_coordinator_label(
+        &self,
+        pubkey: &str,
+        label: &str,
+    ) -> Result<(), RuntimeError> {
+        let pk = normalize_pubkey(pubkey)
+            .ok_or_else(|| RuntimeError::Invalid("Invalid coordinator public key".into()))?;
+        let label = label.trim();
+        if label.chars().count() > 64 || label.chars().any(char::is_control) {
+            return Err(RuntimeError::Invalid(
+                "Coordinator labels must be 64 characters or fewer and contain no control characters"
+                    .into(),
+            ));
+        }
+        {
+            let store = self.store.locked();
+            store.set_coordinator_label(&pk, label)?;
+        }
+        let _ = self.events_tx.send(RuntimeEvent::CoordinatorsChanged);
+        Ok(())
+    }
+
     pub async fn rediscover_coordinator_relays(
         &self,
         pubkey: &str,

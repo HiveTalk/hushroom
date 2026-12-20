@@ -15,8 +15,39 @@ use hushroom_core::application::{Action, Navigation};
 use crate::ui::{
     store::{JoinTab, SettingsSection, HushroomStore},
     theme::HushroomPalette,
-    views::common::{attach_tooltip, copy_with_toast, render_avatar, unread_pill},
+    views::common::{
+        attach_tooltip, copy_with_toast, fallback_avatar_color, initials, render_avatar_with_seed,
+        unread_pill,
+    },
 };
+
+/// Give coordinator fallbacks with the same initials clearly separated hues,
+/// while keeping each color deterministic for the current coordinator order.
+fn distinct_avatar_seed(
+    name: &str,
+    identity: &str,
+    used_hues: &mut std::collections::HashMap<String, Vec<f32>>,
+    p: &HushroomPalette,
+) -> String {
+    let initials = initials(name).to_string();
+    let hues = used_hues.entry(initials).or_default();
+    for suffix in 0..360 {
+        let seed = if suffix == 0 {
+            identity.to_owned()
+        } else {
+            format!("{identity}:{suffix}")
+        };
+        let hue = fallback_avatar_color(&seed, p).h;
+        if hues.iter().all(|other| {
+            let distance = (hue - *other).abs();
+            distance.min(1.0 - distance) >= 0.09
+        }) {
+            hues.push(hue);
+            return seed;
+        }
+    }
+    identity.to_owned()
+}
 
 pub fn render_rail(
     store: &Entity<HushroomStore>,
@@ -59,6 +90,7 @@ pub fn render_rail(
             .sum();
 
         let pictures = &s.app.state.pictures;
+        let mut used_avatar_hues = std::collections::HashMap::new();
         let servers_snapshot: Vec<_> = s
             .app
             .state
@@ -103,6 +135,8 @@ pub fn render_rail(
                     .icon
                     .as_deref()
                     .and_then(|u| s.images.get_or_queue(u, pictures));
+                let color_seed =
+                    distinct_avatar_seed(&srv.name, &srv.id, &mut used_avatar_hues, &p);
                 (
                     srv.clone(),
                     coord_idx,
@@ -110,6 +144,7 @@ pub fn render_rail(
                     mentions,
                     share_link,
                     icon_img,
+                    color_seed,
                 )
             })
             .collect();
@@ -138,7 +173,8 @@ pub fn render_rail(
 
     let server_tiles: Vec<gpui::AnyElement> = servers_snapshot
         .into_iter()
-        .map(|(srv, coord_idx, unread_any, mentions, share_link, icon_img)| {
+        .map(|tile| {
+            let (srv, coord_idx, unread_any, mentions, share_link, icon_img, color_seed) = tile;
             let active = selected_server.as_deref() == Some(srv.id.as_str());
             let srv_id = srv.id.clone();
             let srv_name = srv.name.clone();
@@ -228,9 +264,10 @@ pub fn render_rail(
                                         );
                                     });
                                 })
-                                .child(render_avatar(
+                                .child(render_avatar_with_seed(
                                     icon_img,
                                     &srv_name,
+                                    &color_seed,
                                     38.0,
                                     Some(9.5),
                                     None,
@@ -557,4 +594,31 @@ pub fn render_rail(
                 }),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_initials_get_visibly_separated_fallback_colors() {
+        let palette = HushroomPalette::default();
+        let mut used = std::collections::HashMap::new();
+        let first = distinct_avatar_seed(
+            "Coordinator",
+            &format!("staircase:coord:{}", "a".repeat(64)),
+            &mut used,
+            &palette,
+        );
+        let second = distinct_avatar_seed(
+            "Coordinator",
+            &format!("staircase:coord:{}", "b".repeat(64)),
+            &mut used,
+            &palette,
+        );
+        let first_hue = fallback_avatar_color(&first, &palette).h;
+        let second_hue = fallback_avatar_color(&second, &palette).h;
+        let distance = (first_hue - second_hue).abs();
+        assert!(distance.min(1.0 - distance) >= 0.09);
+    }
 }
