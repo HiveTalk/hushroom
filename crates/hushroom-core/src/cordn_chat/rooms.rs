@@ -23,18 +23,26 @@ pub(crate) struct LastShown {
     text: Option<Arc<str>>,
 }
 
-/// The coordinator's Nostr profile picture, when it has a web URL we can
-/// show as the server icon.
+/// The coordinator's picture as a server icon: the one its answers
+/// announce (CEP-35), else its Nostr profile's, when either is a web URL.
 fn coordinator_picture(
     profiles: &HashMap<String, ProfileRecord>,
+    server_infos: &HashMap<String, CoordinatorServerInfo>,
     pubkey: &str,
 ) -> Option<String> {
-    profiles
+    let web = |url: Option<&str>| {
+        url.map(str::trim)
+            .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+            .map(str::to_owned)
+    };
+    server_infos
         .get(&pubkey.to_ascii_lowercase())
-        .and_then(|profile| profile.details.picture.as_deref())
-        .map(str::trim)
-        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
-        .map(str::to_owned)
+        .and_then(|info| web(info.picture.as_deref()))
+        .or_else(|| {
+            web(profiles
+                .get(&pubkey.to_ascii_lowercase())
+                .and_then(|profile| profile.details.picture.as_deref()))
+        })
 }
 
 /// How long the line under a chat's name may be; the row cuts it shorter.
@@ -346,7 +354,7 @@ impl Cordn {
                 discord: false,
                 muted: false,
                 unavailable: false,
-                icon: coordinator_picture(&profiles, &coord_pk),
+                icon: coordinator_picture(&profiles, &self.coordinator_info, &coord_pk),
                 tag: None,
                 folder: None,
                 hide_muted: false,
@@ -380,7 +388,7 @@ impl Cordn {
                 discord: false,
                 muted: false,
                 unavailable: false,
-                icon: coordinator_picture(&profiles, &coord_pk),
+                icon: coordinator_picture(&profiles, &self.coordinator_info, &coord_pk),
                 tag: None,
                 folder: None,
                 hide_muted: false,
@@ -520,8 +528,34 @@ mod tests {
         let profiles = HashMap::from([(pk.clone(), profile)]);
 
         assert_eq!(
-            coordinator_picture(&profiles, &pk.to_ascii_uppercase()),
+            coordinator_picture(&profiles, &HashMap::new(), &pk.to_ascii_uppercase()),
             Some("https://cordn.example/icon.png".into())
+        );
+    }
+
+    #[test]
+    fn coordinator_picture_prefers_what_the_coordinator_announced() {
+        let pk = "c".repeat(64);
+        let profile = ProfileRecord {
+            pubkey: pk.clone(),
+            details: ProfileDetails {
+                picture: Some("https://cordn.example/profile.png".into()),
+                ..Default::default()
+            },
+            updated_at: 0,
+        };
+        let info = CoordinatorServerInfo {
+            picture: Some("https://cordn.example/announced.png".into()),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            coordinator_picture(
+                &HashMap::from([(pk.clone(), profile)]),
+                &HashMap::from([(pk.clone(), info)]),
+                &pk,
+            ),
+            Some("https://cordn.example/announced.png".into())
         );
     }
 
@@ -536,8 +570,19 @@ mod tests {
             },
             updated_at: 0,
         };
+        let info = CoordinatorServerInfo {
+            picture: Some("javascript:alert(1)".into()),
+            ..Default::default()
+        };
 
-        assert_eq!(coordinator_picture(&HashMap::from([(pk.clone(), profile)]), &pk), None);
+        assert_eq!(
+            coordinator_picture(
+                &HashMap::from([(pk.clone(), profile)]),
+                &HashMap::from([(pk.clone(), info)]),
+                &pk,
+            ),
+            None
+        );
     }
 
     #[test]

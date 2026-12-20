@@ -2,7 +2,7 @@
 //! and anonymous/group calls via `ephemeral` key, plus PublishedKeyPackage verification.
 
 use crate::contextvm::client::{
-    CallOptions, ContextVmClient, ContextVmError, StreamAbort, StreamItem,
+    CallOptions, ContextVmClient, ContextVmError, CoordinatorServerInfo, StreamAbort, StreamItem,
 };
 use crate::contextvm::contracts::*;
 use crate::nostr::event::NostrEvent;
@@ -219,6 +219,20 @@ impl CordnCoordinatorApi {
             stable,
             ephemeral,
             groups_per_request: GROUPS_PER_REQUEST,
+        }
+    }
+
+    /// The coordinator's self-description harvested from its answers
+    /// (CEP-35). The stable and ephemeral clients keep separate stores;
+    /// whichever answered first fills each field.
+    pub fn server_info(&self) -> CoordinatorServerInfo {
+        let stable = self.stable.server_info();
+        let ephemeral = self.ephemeral.server_info();
+        CoordinatorServerInfo {
+            name: stable.name.or(ephemeral.name),
+            about: stable.about.or(ephemeral.about),
+            website: stable.website.or(ephemeral.website),
+            picture: stable.picture.or(ephemeral.picture),
         }
     }
 
