@@ -137,7 +137,25 @@ pub fn render_avatar(
     ring_bg: Hsla,
     p: &HushroomPalette,
 ) -> gpui::AnyElement {
-    let bg = fallback_avatar_color(name, p);
+    render_avatar_with_seed(
+        img_opt, name, name, size_px, rounded_px, presence, ring_bg, p,
+    )
+}
+
+/// Renders an avatar with a stable, identity-based fallback color. The
+/// displayed initials still come from `name`; `color_seed` lets repeated
+/// names (such as coordinators both labelled "Cordn") remain distinguishable.
+pub fn render_avatar_with_seed(
+    img_opt: Option<Arc<RenderImage>>,
+    name: &str,
+    color_seed: &str,
+    size_px: f32,
+    rounded_px: Option<f32>,
+    presence: Option<Presence>,
+    ring_bg: Hsla,
+    p: &HushroomPalette,
+) -> gpui::AnyElement {
+    let bg = fallback_avatar_color(color_seed, p);
     // GPUI content masks are rectangular, so rounding a wrapper with
     // overflow_hidden cannot curve the corners of what's inside. The corner
     // radius has to ride on the painted element itself: sprites and quads

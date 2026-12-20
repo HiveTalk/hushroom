@@ -297,6 +297,10 @@ pub enum CordnCommand {
     SetDefaultCoordinator {
         pubkey: String,
     },
+    UpdateCoordinatorLabel {
+        pubkey: String,
+        label: String,
+    },
     UpdateCoordinatorRelays {
         pubkey: String,
         relays: Vec<String>,
@@ -1585,6 +1589,7 @@ impl Cordn {
 
         this.spawn_stored_expressions_harvest();
         this.fetch_missing_group_profiles();
+        this.fetch_missing_coordinator_profiles();
         this.publish_lists(events);
         this.publish_snapshot(events);
         this.watch_mute_ends();
@@ -1818,6 +1823,7 @@ impl Cordn {
                     }
                 }
                 RuntimeEvent::CoordinatorsChanged | RuntimeEvent::SettingsChanged => {
+                    self.fetch_missing_coordinator_profiles();
                     self.ensure_coordinator_watches();
                     self.publish_lists(events);
                     self.publish_snapshot(events);
@@ -2315,6 +2321,48 @@ impl Cordn {
                 }
             } else if self.profile_inflight.insert(low.clone()) {
                 missing.push(low);
+            }
+        }
+        if !missing.is_empty() {
+            let rt = self.runtime.clone();
+            self.tasks.spawn(async move {
+                let _ = rt.fetch_profiles(&missing).await;
+            });
+        }
+    }
+
+    /// Fetches profile metadata for coordinators that have no usable picture
+    /// cached, so their profile picture can appear as the server icon.
+    fn fetch_missing_coordinator_profiles(&mut self) {
+        let profiles = self.profile_map();
+        let mut coordinator_keys: Vec<String> = self
+            .runtime
+            .store_coordinators()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|coordinator| coordinator.pubkey.trim().to_ascii_lowercase())
+            .chain(
+                self.runtime
+                    .store_snapshot_groups()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|group| group.coordinator_pubkey.trim().to_ascii_lowercase()),
+            )
+            .collect();
+        coordinator_keys.sort();
+        coordinator_keys.dedup();
+        let mut missing = Vec::new();
+        for pk in coordinator_keys {
+            if pk.len() != 64 {
+                continue;
+            }
+            let has_picture = profiles
+                .get(&pk)
+                .and_then(|profile| profile.details.picture.as_deref())
+                .map(str::trim)
+                .is_some_and(|url| url.starts_with("https://") || url.starts_with("http://"));
+            if !has_picture && self.profile_inflight.insert(pk.clone()) {
+                missing.push(pk);
             }
         }
         if !missing.is_empty() {

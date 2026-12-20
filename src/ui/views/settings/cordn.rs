@@ -123,9 +123,11 @@ pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::Any
     let coords = snap.coordinators.clone();
     let health = snap.relay_health.clone();
     let editing = s.editing_coord_relays.clone();
+    let editing_label = s.editing_coord_label.clone();
     let link_style = s.layout.invite_link_style;
     let link_custom = s.layout.invite_link_custom.clone();
     let relay_edit_in = s.coord_relay_edit_input.clone();
+    let label_edit_in = s.coord_label_edit_input.clone();
     let pk_in = s.add_coord_pubkey_input.clone();
     let lbl_in = s.add_coord_label_input.clone();
     let rel_in = s.add_coord_relay_input.clone();
@@ -152,8 +154,18 @@ pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::Any
                 )
             });
             let is_editing = editing.as_deref() == Some(c.pubkey.as_str());
+            let is_editing_label = editing_label.as_deref() == Some(c.pubkey.as_str());
             let st_edit = store.clone();
             let pk_edit = c.pubkey.clone();
+            let st_edit_label = store.clone();
+            let pk_edit_label = c.pubkey.clone();
+            let label_edit_initial = c.label.clone();
+            let label_edit_in = label_edit_in.clone();
+            let label_edit_read = label_edit_in.clone();
+            let p_label = p.clone();
+            let st_save_label = store.clone();
+            let pk_save_label = c.pubkey.clone();
+            let label_input_for_save = label_edit_read.clone();
             let st_add_relay = store.clone();
             let pk_add_relay = c.pubkey.clone();
             let relays_add = c.relays.clone();
@@ -235,6 +247,70 @@ pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::Any
                         .gap_1p5()
                         .children(relay_rows),
                 )
+                .when(is_editing_label, move |card| {
+                    card.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div().flex_1().min_w_0().child(
+                                            Input::new(SharedString::from(format!(
+                                                "coord-{ix}-label-in"
+                                            )))
+                                            .state(&label_edit_in)
+                                            .placeholder("e.g. Hushwire Pro"),
+                                        ),
+                                    )
+                                    .child(
+                                        Button::new(
+                                            SharedString::from(format!(
+                                                "coord-{ix}-label-save"
+                                            )),
+                                            "Save",
+                                        )
+                                        .size(ButtonSize::Sm)
+                                        .icon(Lucide::Check)
+                                        .on_click(move |_, _, cx| {
+                                            let label = label_input_for_save
+                                                .read(cx)
+                                                .content
+                                                .trim()
+                                                .to_owned();
+                                            if label.chars().count() > 64 {
+                                                toast_error(
+                                                    "Label is too long",
+                                                    Some("Use 64 characters or fewer."),
+                                                    cx,
+                                                );
+                                                return;
+                                            }
+                                            st_save_label.update(cx, |s, cx| {
+                                                s.cordn_cmd(
+                                                    CordnCommand::UpdateCoordinatorLabel {
+                                                        pubkey: pk_save_label.clone(),
+                                                        label: label.clone(),
+                                                    },
+                                                    cx,
+                                                );
+                                                s.editing_coord_label = None;
+                                                cx.notify();
+                                            });
+                                        }),
+                                    ),
+                            )
+                            .child(div().text_xs().text_color(p_label.muted).child(
+                                "Stored on this device. Leave blank to use the shortened public key.",
+                            )),
+                    )
+                })
                 .when(is_editing, |card| {
                     card.child(
                         div()
@@ -325,6 +401,33 @@ pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::Any
                         })
                         .child(
                             Button::new(
+                                SharedString::from(format!("coord-edit-label-{ix}")),
+                                if is_editing_label { "Done" } else { "Edit Label" },
+                            )
+                            .size(ButtonSize::Xs)
+                            .variant(if is_editing_label {
+                                ButtonVariant::Default
+                            } else {
+                                ButtonVariant::Secondary
+                            })
+                            .icon(Lucide::Pencil)
+                            .on_click(move |_, _, cx| {
+                                st_edit_label.update(cx, |s, cx| {
+                                    if is_editing_label {
+                                        s.editing_coord_label = None;
+                                    } else {
+                                        s.editing_coord_relays = None;
+                                        s.editing_coord_label = Some(pk_edit_label.clone());
+                                        s.coord_label_edit_input.update(cx, |i, cx| {
+                                            i.set_content(label_edit_initial.clone(), cx)
+                                        });
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                        )
+                        .child(
+                            Button::new(
                                 SharedString::from(format!("coord-edit-relays-{ix}")),
                                 if is_editing { "Done" } else { "Edit Relays" },
                             )
@@ -337,6 +440,7 @@ pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::Any
                             .icon(Lucide::Pencil)
                             .on_click(move |_, _, cx| {
                                 st_edit.update(cx, |s, cx| {
+                                    s.editing_coord_label = None;
                                     s.editing_coord_relays = if is_editing {
                                         None
                                     } else {

@@ -417,6 +417,15 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
     for rt in [&alice, &bob, &charlie] {
         rt.add_coordinator(&coord_pk, Some("Local Fake"), vec![], true)
             .unwrap();
+        rt.update_coordinator_label(&coord_pk, "Hushwire Pro")
+            .await
+            .unwrap();
+        assert_eq!(rt.store_coordinators().unwrap()[0].label, "Hushwire Pro");
+        assert!(
+            rt.update_coordinator_label(&coord_pk, &"x".repeat(65))
+                .await
+                .is_err()
+        );
         rt.reconcile_key_packages(&coord_pk).await.unwrap();
     }
 

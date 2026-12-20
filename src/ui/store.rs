@@ -681,6 +681,9 @@ pub struct HushroomStore {
     /// key, and the relay being added to it.
     pub editing_coord_relays: Option<String>,
     pub coord_relay_edit_input: Entity<InputState>,
+    /// The coordinator label currently being edited, by its public key.
+    pub editing_coord_label: Option<String>,
+    pub coord_label_edit_input: Entity<InputState>,
     pub invite_member_input: Entity<InputState>,
     pub channel_name_input: Entity<InputState>,
     pub channel_topic_input: Entity<InputState>,
@@ -967,6 +970,7 @@ impl HushroomStore {
         let add_coord_label_input = single_input("Display label (optional)", cx);
         let add_coord_relay_input = single_input("wss://relay.example.com", cx);
         let coord_relay_edit_input = single_input("wss://relay.example.com", cx);
+        let coord_label_edit_input = single_input("e.g. Hushwire Pro", cx);
         let add_hushwire_input = single_input("https://hushwire.example.com", cx);
         let invite_member_input = single_input("npub1... or hex pubkey", cx);
         let invite_custom_origin_input = {
@@ -1287,6 +1291,8 @@ impl HushroomStore {
             add_coord_relay_input,
             editing_coord_relays: None,
             coord_relay_edit_input,
+            editing_coord_label: None,
+            coord_label_edit_input,
             invite_member_input,
             invite_custom_origin_input,
             channel_name_input,

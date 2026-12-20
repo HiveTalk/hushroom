@@ -93,6 +93,9 @@ impl Cordn {
             CordnCommand::SetDefaultCoordinator { pubkey } => {
                 self.on_set_default_coordinator(pubkey).await
             }
+            CordnCommand::UpdateCoordinatorLabel { pubkey, label } => {
+                self.on_update_coordinator_label(pubkey, label).await
+            }
             CordnCommand::UpdateCoordinatorRelays {
                 pubkey,
                 relays,
@@ -506,6 +509,20 @@ impl Cordn {
             if let Err(e) = rt.update_coordinator_relays(&pubkey, relays, pinned).await {
                 let _ = done_tx.send(Done::OperationNotice(Some(format!(
                     "Couldn't update coordinator relays: {e}"
+                ))));
+            } else {
+                let _ = done_tx.send(Done::RefreshSnapshot);
+            }
+        });
+    }
+
+    async fn on_update_coordinator_label(&mut self, pubkey: String, label: String) {
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            if let Err(e) = rt.update_coordinator_label(&pubkey, &label).await {
+                let _ = done_tx.send(Done::OperationNotice(Some(format!(
+                    "Couldn't update coordinator label: {e}"
                 ))));
             } else {
                 let _ = done_tx.send(Done::RefreshSnapshot);

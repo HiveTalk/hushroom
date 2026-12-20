@@ -1064,6 +1064,17 @@ impl CordnStore {
         Ok(())
     }
 
+    pub fn set_coordinator_label(&self, pubkey: &str, label: &str) -> Result<(), StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE coordinators SET label = ?1 WHERE pubkey = ?2",
+            params![label.trim(), pubkey.to_ascii_lowercase()],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::Invalid("Coordinator not found".into()));
+        }
+        Ok(())
+    }
+
     pub fn set_coordinator_health(
         &self,
         pubkey: &str,
@@ -4075,6 +4086,16 @@ mod tests {
         assert!(list[0].relays_pinned);
         assert_eq!(list[0].last_ok_at, Some(500));
         assert_eq!(list[0].last_error, None);
+
+        store.set_coordinator_label(&pk, " Hushwire Pro ").unwrap();
+        assert_eq!(store.coordinators().unwrap()[0].label, "Hushwire Pro");
+        store.set_coordinator_label(&pk, "").unwrap();
+        assert_eq!(store.coordinators().unwrap()[0].label, "");
+        assert!(
+            store
+                .set_coordinator_label(&"41".repeat(32), "missing")
+                .is_err()
+        );
 
         store
             .set_discovery_relays(&["wss://disc.example/".into()])

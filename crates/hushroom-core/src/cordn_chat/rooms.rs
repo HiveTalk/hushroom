@@ -23,6 +23,20 @@ pub(crate) struct LastShown {
     text: Option<Arc<str>>,
 }
 
+/// The coordinator's Nostr profile picture, when it has a web URL we can
+/// show as the server icon.
+fn coordinator_picture(
+    profiles: &HashMap<String, ProfileRecord>,
+    pubkey: &str,
+) -> Option<String> {
+    profiles
+        .get(&pubkey.to_ascii_lowercase())
+        .and_then(|profile| profile.details.picture.as_deref())
+        .map(str::trim)
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+        .map(str::to_owned)
+}
+
 /// How long the line under a chat's name may be; the row cuts it shorter.
 const LINE_CHARS: usize = 120;
 
@@ -332,7 +346,7 @@ impl Cordn {
                 discord: false,
                 muted: false,
                 unavailable: false,
-                icon: None,
+                icon: coordinator_picture(&profiles, &coord_pk),
                 tag: None,
                 folder: None,
                 hide_muted: false,
@@ -366,7 +380,7 @@ impl Cordn {
                 discord: false,
                 muted: false,
                 unavailable: false,
-                icon: None,
+                icon: coordinator_picture(&profiles, &coord_pk),
                 tag: None,
                 folder: None,
                 hide_muted: false,
@@ -490,6 +504,40 @@ mod tests {
             vec!["e".into(), id.into()],
             vec!["k".into(), kind.to_string()],
         ]
+    }
+
+    #[test]
+    fn coordinator_picture_comes_from_its_cached_profile() {
+        let pk = "a".repeat(64);
+        let profile = ProfileRecord {
+            pubkey: pk.clone(),
+            details: ProfileDetails {
+                picture: Some(" https://cordn.example/icon.png ".into()),
+                ..Default::default()
+            },
+            updated_at: 0,
+        };
+        let profiles = HashMap::from([(pk.clone(), profile)]);
+
+        assert_eq!(
+            coordinator_picture(&profiles, &pk.to_ascii_uppercase()),
+            Some("https://cordn.example/icon.png".into())
+        );
+    }
+
+    #[test]
+    fn coordinator_picture_ignores_non_web_urls() {
+        let pk = "b".repeat(64);
+        let profile = ProfileRecord {
+            pubkey: pk.clone(),
+            details: ProfileDetails {
+                picture: Some("file:///etc/passwd".into()),
+                ..Default::default()
+            },
+            updated_at: 0,
+        };
+
+        assert_eq!(coordinator_picture(&HashMap::from([(pk.clone(), profile)]), &pk), None);
     }
 
     #[test]

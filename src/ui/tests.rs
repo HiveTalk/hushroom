@@ -1391,6 +1391,19 @@ fn responsive_shell_and_inspector_breakpoints_follow_kit_rules() {
 }
 
 #[test]
+fn coordinator_rail_fallback_colors_use_identity_not_repeated_labels() {
+    use crate::ui::views::common::fallback_avatar_color;
+
+    let palette = HushroomPalette::default();
+    let first = format!("staircase:coord:{}", "a".repeat(64));
+    let second = format!("staircase:coord:{}", "b".repeat(64));
+    assert_ne!(
+        fallback_avatar_color(&first, &palette),
+        fallback_avatar_color(&second, &palette)
+    );
+}
+
+#[test]
 fn style_profile_persists_all_variants_and_defaults_on_legacy_json() {
     use kit::StyleProfile;
 

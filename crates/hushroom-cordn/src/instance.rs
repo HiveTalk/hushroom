@@ -97,11 +97,10 @@ pub const HUSHROOM: InstanceProfile = InstanceProfile {
     web_origin: HUSHROOM_WEB_ORIGIN,
     // The group's own name, carried in `m=`, is the one its admins gave it.
     welcome_group_link: "https://cordn.net/chat/cordn1qgwhwumn8ghj7cm0wfjxutnxv4jkguewwfjkccte9e6x7mmvwvqjqs8q8exe2f7vx7yu36czgajdktxveysseldw3xqhx4tp7y7wk9hpqqjrjvtxxcmk2ce395ckvepe956rgdps943rvcnr94nrgdnp8qer2vesvy6k2jv4wzt?m=eyJuYW1lIjoiV2VsY29tZSBDb3JkbiBTdGFpcmNhc2UifQ",
-    coordinator_fallback_relays: &["wss://relay.damus.io", "wss://nos.lol"],
+    coordinator_fallback_relays: &["wss://nos.lol"],
     profile_relays: &[
         "wss://relay.primal.net",
         "wss://purplepag.es",
-        "wss://relay.damus.io",
         "wss://nos.lol",
     ],
     search_relays: &["wss://search.brainstorm.world"],
@@ -150,6 +149,12 @@ mod tests {
             Some(default.label)
         );
         assert_eq!(instance.coordinator_label(&"0".repeat(64)), None);
+        assert!(!instance.profile_relays.contains(&"wss://relay.damus.io"));
+        assert!(
+            !instance
+                .coordinator_fallback_relays
+                .contains(&"wss://relay.damus.io")
+        );
         assert!(instance.call_servers.contains(&instance.call_service));
         assert!(instance.welcome_group_link.starts_with(instance.web_origin));
     }
