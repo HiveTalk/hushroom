@@ -2407,6 +2407,7 @@ impl Cordn {
             if !self.avatar_inflight.insert(url.clone()) {
                 continue;
             }
+            tracing::debug!(%url, "fetching picture");
             let rt = self.runtime.clone();
             let done_tx = self.done_tx.clone();
             self.tasks.spawn(async move {
@@ -2421,8 +2422,18 @@ impl Cordn {
                         .flatten()
                         .map(Arc::new)
                     }
-                    _ => None,
+                    Ok(bytes) => {
+                        tracing::debug!(%url, bytes = bytes.len(), "picture too large to preview");
+                        None
+                    }
+                    Err(e) => {
+                        tracing::debug!(%url, %e, "picture fetch failed");
+                        None
+                    }
                 };
+                if picture.is_none() {
+                    tracing::debug!(%url, "no picture to show for this address");
+                }
                 let _ = done_tx.send(Done::PictureFetched { url, picture });
             });
         }
