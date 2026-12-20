@@ -35,8 +35,7 @@ pub enum DirectoryPlace {
     NewDm,
     /// A group's invite popover, by the group's room id.
     Invite(String),
-    /// The Create Group form, picking its members on the coordinator it
-    /// will be on.
+    /// The Create Group form, picking members across connected coordinators.
     CreateGroup,
 }
 
@@ -56,6 +55,9 @@ impl HushroomStore {
         place: DirectoryPlace,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.people_directory_place != place {
+            self.people_directory_coordinator = None;
+        }
         self.people_directory_count += 1;
         let request = self.people_directory_count;
         self.people_directory_asked = Some(request);
@@ -182,11 +184,6 @@ impl HushroomStore {
             },
             DirectoryPlace::Invite(room) => {
                 let state = &self.app.state;
-                let coordinator = state
-                    .cordn
-                    .as_ref()
-                    .and_then(|c| c.room_details.get(room))
-                    .map(|d| d.coordinator.to_ascii_lowercase());
                 // The members are known for the room that is open.
                 let leave_out = state
                     .selected_room()
@@ -208,9 +205,9 @@ impl HushroomStore {
                     .unwrap_or_default();
                 Shown {
                     query: self.invite_member_input.read(cx).content.trim().to_owned(),
-                    // A group's members come only from its coordinator; a
-                    // group whose coordinator isn't known yet has no one.
-                    coordinator: Some(coordinator.unwrap_or_default()),
+                    // Show the whole connected network by default; a filter
+                    // can narrow the list to one coordinator.
+                    coordinator: self.people_directory_coordinator.clone(),
                     leave_out,
                 }
             }
@@ -221,17 +218,14 @@ impl HushroomStore {
                     .content
                     .trim()
                     .to_owned(),
-                // Anyone on any coordinator can be picked; the group goes
-                // on the one that can add the most of them.
-                coordinator: None,
+                coordinator: self.people_directory_coordinator.clone(),
                 leave_out: HashSet::new(),
             },
         }
     }
 
     /// The coordinator the group being made will be on, as lowercase hex:
-    /// the one picked, or else the one with key packages for the most of
-    /// the people picked, the default among those that tie.
+    /// the one picked, or else the account's default.
     pub fn create_group_hosting(&self) -> Option<String> {
         if let Some(chosen) = &self.create_group_coordinator {
             return Some(chosen.to_ascii_lowercase());
@@ -239,35 +233,9 @@ impl HushroomStore {
         let coordinators = &self.app.state.cordn.as_ref()?.coordinators;
         coordinators
             .iter()
-            .enumerate()
-            .max_by_key(|(ix, c)| {
-                (
-                    self.create_group_coverage(&c.pubkey),
-                    c.is_default,
-                    std::cmp::Reverse(*ix),
-                )
-            })
-            .map(|(_, c)| c.pubkey.to_ascii_lowercase())
-    }
-
-    /// How many of the people picked for the group being made have a key
-    /// package on `coordinator`, as far as the directory knows.
-    pub fn create_group_coverage(&self, coordinator: &str) -> usize {
-        self.create_group_missing_on(coordinator)
-            .map_or(0, |missing| self.create_group_members.len() - missing.len())
-    }
-
-    /// The people picked for the group being made that `coordinator` has
-    /// no key package for, as far as the directory knows.
-    pub fn create_group_missing_on(&self, coordinator: &str) -> Option<Vec<&DirectoryPerson>> {
-        let dir = self.people_directory.as_ref()?;
-        Some(
-            self.create_group_members
-                .iter()
-                .filter_map(|pk| dir.people.iter().find(|p| p.contact.id == *pk))
-                .filter(|p| !p.listed_on(Some(coordinator)))
-                .collect(),
-        )
+            .find(|c| c.is_default)
+            .or_else(|| coordinators.first())
+            .map(|c| c.pubkey.to_ascii_lowercase())
     }
 
     /// Picks someone to be in the group being made, or leaves them out
@@ -327,8 +295,6 @@ pub fn render_people_directory(
 ) -> gpui::AnyElement {
     let place = s.people_directory_place.clone();
     let invite = matches!(place, DirectoryPlace::Invite(_));
-    // One coordinator only: a group's, or the one a group will be on.
-    let one_coordinator = !matches!(place, DirectoryPlace::NewDm);
     let mut section = div().w_full().min_w_0().flex().flex_col().gap_2();
     let heading = |count: Option<String>| {
         let st_refresh = store.clone();
@@ -345,8 +311,8 @@ pub fn render_people_directory(
                     .text_color(p.muted)
                     .child(match place {
                         DirectoryPlace::NewDm => "MESSAGE SOMEONE",
-                        DirectoryPlace::Invite(_) => "ON THIS GROUP'S COORDINATOR",
-                        DirectoryPlace::CreateGroup => "MEMBERS",
+                        DirectoryPlace::Invite(_) => "INVITE TO GROUP",
+                        DirectoryPlace::CreateGroup => "ADD PEOPLE",
                     }),
             )
             .child(
@@ -388,7 +354,10 @@ pub fn render_people_directory(
     let shown = people_directory::view(&dir.people, options, &on.leave_out);
     let ready = shown
         .iter()
-        .filter(|p| matches!(p.state(options.coordinator), RowState::Ready(_)))
+        .filter(|person| {
+            matches!(person.state(options.coordinator), RowState::Ready(_))
+                || (person.known && (invite || place == DirectoryPlace::CreateGroup))
+        })
         .count();
     let picked = if place == DirectoryPlace::CreateGroup {
         format!(" · {} picked", s.create_group_members.len())
@@ -406,8 +375,7 @@ pub fn render_people_directory(
     );
     section = section.child(heading(Some(count)));
 
-    // Everyone, or the people known; and in New DM, which coordinator,
-    // when more than one lists anyone.
+    // Everyone, or the people known; optionally narrow to one coordinator.
     let mut pills = div().flex().flex_wrap().items_center().gap_1p5();
     for (known_only, label) in [(false, "Everyone"), (true, "Known contacts")] {
         let st = store.clone();
@@ -426,7 +394,7 @@ pub fn render_people_directory(
             },
         ));
     }
-    let many_coordinators = !one_coordinator && dir.coordinators.len() > 1;
+    let many_coordinators = dir.coordinators.len() > 1;
     if many_coordinators {
         pills = pills.child(div().w(px(1.0)).h(px(14.0)).mx_0p5().bg(p.line));
         let all = std::iter::once((None, "All coordinators".to_string())).chain(
@@ -471,9 +439,9 @@ pub fn render_people_directory(
         } else if options.known_only {
             "No known contacts yet: they are the people you have a conversation with."
         } else if place == DirectoryPlace::CreateGroup {
-            "No one else has a key package on your coordinators yet. You can make the group and invite people later."
+            "No one else is listed yet. You can make the group and invite people later."
         } else if invite {
-            "No one else has a key package on this group's coordinator yet."
+            "No one else is listed yet. Share a group link and people can publish a key package when they request to join."
         } else {
             "No one else is discoverable on your coordinators yet. Ask them to publish a key package, or paste their npub above."
         };
@@ -612,48 +580,49 @@ fn person_row(
                 detail.push("last resort".into());
             }
             if *place == DirectoryPlace::CreateGroup {
-                // Where they can be added from, the hosting one first.
-                let hosting = s.create_group_hosting();
                 let labels = s
                     .people_directory
                     .as_ref()
                     .map(|d| d.coordinators.as_slice())
                     .unwrap_or_default();
-                let mut on: Vec<(bool, String)> = person
+                let on: Vec<String> = person
                     .coordinators
                     .iter()
                     .map(|c| {
                         let c = c.to_ascii_lowercase();
-                        let label = labels
+                        labels
                             .iter()
                             .find(|(pk, _)| *pk == c)
                             .map(|(_, l)| l.clone())
-                            .unwrap_or_else(|| short_id(&c));
-                        (hosting.as_deref() == Some(c.as_str()), label)
+                            .unwrap_or_else(|| short_id(&c))
                     })
                     .collect();
-                on.sort_by_key(|(here, _)| !*here);
-                let here = on.first().is_some_and(|(here, _)| *here);
-                let names: Vec<String> = on.into_iter().map(|(_, l)| l).collect();
-                detail.push(if here {
-                    format!("on {}", names.join(", "))
-                } else {
-                    format!("only on {}", names.join(", "))
-                });
-            } else if with_coordinator {
+                if !on.is_empty() {
+                    detail.push(format!("on {}", on.join(", ")));
+                }
+            } else if with_coordinator || matches!(place, DirectoryPlace::Invite(_)) {
                 detail.push(person.coordinator_label.clone());
             }
         }
         RowState::Checking => detail.push("Checking your coordinators…".into()),
         RowState::Unanswered => detail.push("Not listed by the coordinators that answered".into()),
-        RowState::Unreachable => detail.push(
-            match place {
+        RowState::Unreachable => {
+            let detail_text = match place {
                 DirectoryPlace::NewDm => "No key package on your coordinators",
-                DirectoryPlace::Invite(_) => "No key package on this group's coordinator",
-                DirectoryPlace::CreateGroup => "No key package on your coordinators",
-            }
-            .into(),
-        ),
+                DirectoryPlace::Invite(_) | DirectoryPlace::CreateGroup
+                    if !person.coordinators.is_empty() =>
+                {
+                    "On another coordinator · can invite by private link"
+                }
+                DirectoryPlace::Invite(_) | DirectoryPlace::CreateGroup if person.known => {
+                    "No active package · will try an existing DM"
+                }
+                DirectoryPlace::Invite(_) | DirectoryPlace::CreateGroup => {
+                    "No key package on connected coordinators"
+                }
+            };
+            detail.push(detail_text.into());
+        }
     }
     let picked = *place == DirectoryPlace::CreateGroup
         && s.create_group_members.contains(&person.contact.id);
@@ -667,6 +636,11 @@ fn person_row(
         RowState::Ready(on) => Some(on.clone()),
         _ => None,
     };
+    let can_try_link = person.known
+        && matches!(
+            place,
+            DirectoryPlace::Invite(_) | DirectoryPlace::CreateGroup
+        );
     let st = store.clone();
     let place = place.clone();
     let target = person.contact.id.clone();
@@ -746,7 +720,7 @@ fn person_row(
                 })
                 .when(picked, |b| b.icon(Lucide::Check))
                 // Someone picked can always be left out again.
-                .disabled(!can_act || (!reachable && !picked))
+                .disabled(!can_act || (!reachable && !picked && !can_try_link))
                 .on_click(move |_, _, cx| {
                     if place == DirectoryPlace::CreateGroup {
                         st.update(cx, |st, cx| {
@@ -755,11 +729,11 @@ fn person_row(
                         });
                         return;
                     }
-                    let Some(on) = ready_on.clone() else {
-                        return;
-                    };
                     st.update(cx, |st, cx| match &place {
                         DirectoryPlace::NewDm => {
+                            let Some(on) = ready_on.clone() else {
+                                return;
+                            };
                             st.cordn_cmd(
                                 CordnCommand::StartDm {
                                     target: target.clone(),
@@ -771,6 +745,9 @@ fn person_row(
                             toast_info("Starting encrypted DM...", None::<&str>, cx);
                         }
                         DirectoryPlace::Invite(room) => {
+                            if !reachable && !can_try_link {
+                                return;
+                            }
                             st.cordn_cmd(
                                 CordnCommand::InviteMembers {
                                     room: room.clone(),
@@ -780,7 +757,7 @@ fn person_row(
                             );
                             toast_info(
                                 "Sending invitation...",
-                                Some("Fetching KeyPackage & posting MLS Welcome"),
+                                Some("A private join link will be sent if a direct invite is unavailable."),
                                 cx,
                             );
                         }
@@ -788,100 +765,6 @@ fn person_row(
                     });
                 }),
         )
-        .into_any_element()
-}
-
-/// The coordinator the group being made will be on, each saying how many
-/// of the people picked it can add, and who it can't.
-pub fn render_hosting_picker(
-    s: &HushroomStore,
-    store: &Entity<HushroomStore>,
-    p: &HushroomPalette,
-) -> gpui::AnyElement {
-    let coordinators = s
-        .app
-        .state
-        .cordn
-        .as_ref()
-        .map(|c| c.coordinators.as_slice())
-        .unwrap_or_default();
-    let hosting = s.create_group_hosting();
-    let mut pills = div().flex().flex_wrap().items_center().gap_1p5();
-    for (ix, c) in coordinators.iter().enumerate() {
-        let pk = c.pubkey.to_ascii_lowercase();
-        let active = hosting.as_deref() == Some(pk.as_str());
-        let picked = s.create_group_members.len();
-        let label = format!(
-            "{}{}{}",
-            if c.label.trim().is_empty() {
-                short_id(&c.npub)
-            } else {
-                c.label.trim().to_owned()
-            },
-            if c.is_default { " · default" } else { "" },
-            if picked > 0 {
-                format!(" · {} of {picked}", s.create_group_coverage(&pk))
-            } else {
-                String::new()
-            }
-        );
-        let st = store.clone();
-        let chosen = c.pubkey.clone();
-        pills = pills.child(pill(
-            SharedString::from(format!("cg-host-{ix}")),
-            label,
-            Some(coordinator_color(&pk)),
-            active,
-            p,
-            move |cx| {
-                st.update(cx, |st, cx| {
-                    st.create_group_coordinator = Some(chosen.clone());
-                    cx.notify();
-                });
-            },
-        ));
-    }
-    div()
-        .w_full()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap_1p5()
-        .child(
-            div()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(p.muted)
-                .child("HOSTING ON"),
-        )
-        .child(if coordinators.is_empty() {
-            note("Add a coordinator first, in the Coordinator tab.", p).into_any_element()
-        } else {
-            pills.into_any_element()
-        })
-        .children(hosting.as_deref().and_then(|on| {
-            let missing = s.create_group_missing_on(on)?;
-            if missing.is_empty() {
-                return None;
-            }
-            let names = missing
-                .iter()
-                .take(3)
-                .map(|p| p.contact.name.clone())
-                .collect::<Vec<_>>()
-                .join(", ");
-            let more = missing.len().saturating_sub(3);
-            Some(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(p.danger)
-                    .child(format!(
-                        "{names}{} {} no key package here and won't be added. A group lives on one coordinator: pick one they are all on, or ask them to publish a key package on this one.",
-                        if more > 0 { format!(" and {more} more") } else { String::new() },
-                        if missing.len() == 1 { "has" } else { "have" },
-                    )),
-            )
-        }))
         .into_any_element()
 }
 

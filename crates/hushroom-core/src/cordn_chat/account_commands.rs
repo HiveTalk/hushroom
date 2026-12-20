@@ -14,6 +14,38 @@ struct NewGroup {
     admins: Vec<String>,
 }
 
+fn invite_outcome_notice(added: usize, links: usize, failed: usize) -> Option<String> {
+    if links == 0 && failed == 0 {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if added > 0 {
+        parts.push(format!("Added {added} directly"));
+    }
+    if links > 0 {
+        parts.push(format!(
+            "sent private join link{} to {links} {}",
+            if links == 1 { "" } else { "s" },
+            if links == 1 { "person" } else { "people" }
+        ));
+    }
+    let mut notice = if parts.is_empty() {
+        "Some invitations could not be sent.".to_owned()
+    } else {
+        format!("{}.", parts.join(" and "))
+    };
+    if links > 0 {
+        notice.push_str(" They can accept to request to join; the group may require admin approval.");
+    }
+    if failed > 0 {
+        notice.push_str(&format!(
+            " Couldn't reach {failed} {}; share the group link directly.",
+            if failed == 1 { "person" } else { "people" }
+        ));
+    }
+    Some(notice)
+}
+
 impl Cordn {
     pub(super) async fn handle_cordn_command(
         &mut self,
@@ -583,20 +615,19 @@ impl Cordn {
                 Ok(g) => {
                     let _ = ev.send(Event::ChannelSaved(Ok(Some(room_id(&g.gid)))));
                     // Everyone picked comes in with one commit and one
-                    // welcome; the group stands whatever becomes of it.
+                    // welcome where possible; others get a private join link.
                     if !new.members.is_empty() {
-                        let notice = match rt.invite_members(&g.gid, &new.members).await {
-                            Ok(added) => {
-                                let missed = new.members.len().saturating_sub(added.len());
-                                (missed > 0).then(|| {
-                                    format!(
-                                        "Group created, but {missed} of {} people had no key package on its coordinator. Add them from the group's menu once they publish one.",
-                                        new.members.len()
-                                    )
-                                })
-                            }
+                        let notice = match rt
+                            .invite_members_with_links(&g.gid, &new.members)
+                            .await
+                        {
+                            Ok(outcome) => invite_outcome_notice(
+                                outcome.added.len(),
+                                outcome.link_sent.len(),
+                                outcome.failed.len(),
+                            ),
                             Err(e) => Some(format!(
-                                "Group created, but its members couldn't be added: {e}"
+                                "Group created, but invitations couldn't be sent: {e}"
                             )),
                         };
                         if notice.is_some() {
@@ -642,9 +673,17 @@ impl Cordn {
             return;
         };
         let ev = events.clone();
+        let done_tx = self.done_tx.clone();
         self.tasks.spawn(async move {
-            match rt.invite_members(&gid, &targets).await {
-                Ok(_) => {
+            match rt.invite_members_with_links(&gid, &targets).await {
+                Ok(outcome) => {
+                    if let Some(notice) = invite_outcome_notice(
+                        outcome.added.len(),
+                        outcome.link_sent.len(),
+                        outcome.failed.len(),
+                    ) {
+                        let _ = done_tx.send(Done::OperationNotice(Some(notice)));
+                    }
                     let _ = ev.send(Event::GroupChanged(Ok(room)));
                 }
                 Err(e) => {
