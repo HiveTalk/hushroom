@@ -25,6 +25,7 @@ use hushroom_cordn::{
         imeta::{EmojiMedia, Imeta, MediaReference},
         nip30::{BuiltInPack, EmojiPack, Nip30, PackEmoji, UserGif, sanitize_shortcode},
     },
+    contextvm::client::CoordinatorServerInfo,
     instance, links,
     mls::codecs::CordnGroup,
     nostr::{
@@ -1090,6 +1091,11 @@ pub(crate) enum Done {
         url: String,
         picture: Option<Arc<Picture>>,
     },
+    /// A coordinator's self-description as its answers last told it.
+    CoordinatorServerInfo {
+        pubkey: String,
+        info: CoordinatorServerInfo,
+    },
     InviteLink {
         room: String,
         link: Result<String, String>,
@@ -1363,6 +1369,9 @@ pub(crate) struct Cordn {
     media_gate: MediaGate,
     avatar_inflight: HashSet<String>,
     profile_inflight: HashSet<String>,
+    /// What each coordinator's answers said about itself (CEP-35 tags), by
+    /// its public key: observed, not polled for, and gone at restart.
+    coordinator_info: HashMap<String, CoordinatorServerInfo>,
     watched_coordinators: HashSet<String>,
     /// The account's key packages by coordinator, as last asked, and the
     /// count that puts the askings in order.
@@ -1582,6 +1591,7 @@ impl Cordn {
             media_gate: MediaGate::new(crate::chat::starting_media_privacy()),
             avatar_inflight: HashSet::new(),
             profile_inflight: HashSet::new(),
+            coordinator_info: HashMap::new(),
             watched_coordinators: HashSet::new(),
             key_packages: key_package_answers::Answers::default(),
             key_package_readings: key_package_answers::Readings::default(),
@@ -1607,7 +1617,7 @@ impl Cordn {
 
         this.spawn_stored_expressions_harvest();
         this.fetch_missing_group_profiles();
-        this.fetch_missing_coordinator_profiles();
+        this.fetch_missing_coordinator_profiles(true);
         this.publish_lists(events);
         this.publish_snapshot(events);
         this.watch_mute_ends();
@@ -1841,12 +1851,20 @@ impl Cordn {
                     }
                 }
                 RuntimeEvent::CoordinatorsChanged | RuntimeEvent::SettingsChanged => {
-                    self.fetch_missing_coordinator_profiles();
+                    self.fetch_missing_coordinator_profiles(false);
                     self.ensure_coordinator_watches();
                     self.publish_lists(events);
                     self.publish_snapshot(events);
                     // Another device may have muted something for a while.
                     self.watch_mute_ends();
+                }
+                RuntimeEvent::CoordinatorServerInfo { pubkey } => {
+                    let rt = self.runtime.clone();
+                    let done_tx = self.done_tx.clone();
+                    self.tasks.spawn(async move {
+                        let info = rt.coordinator_server_info(&pubkey).await;
+                        let _ = done_tx.send(Done::CoordinatorServerInfo { pubkey, info });
+                    });
                 }
                 RuntimeEvent::WelcomesUpdated
                 | RuntimeEvent::JoinRequestsUpdated
@@ -1998,6 +2016,13 @@ impl Cordn {
                     self.avatar_inflight.remove(&url);
                     if let Some(picture) = picture {
                         let _ = events.send(Event::Picture { url, picture });
+                    }
+                }
+                Done::CoordinatorServerInfo { pubkey, info } => {
+                    let pk = pubkey.trim().to_ascii_lowercase();
+                    if self.coordinator_info.get(&pk) != Some(&info) {
+                        self.coordinator_info.insert(pk, info);
+                        self.publish_lists(events);
                     }
                 }
                 Done::InviteLink { room, link } => match link {
@@ -2350,8 +2375,11 @@ impl Cordn {
     }
 
     /// Fetches profile metadata for coordinators that have no usable picture
-    /// cached, so their profile picture can appear as the server icon.
-    fn fetch_missing_coordinator_profiles(&mut self) {
+    /// cached, so their profile picture can appear as the server icon. At
+    /// session start `refresh` queues every coordinator: cordn.net refetches
+    /// them each session, which is how a coordinator's changed picture
+    /// replaces a stale cached one.
+    fn fetch_missing_coordinator_profiles(&mut self, refresh: bool) {
         let profiles = self.profile_map();
         let mut coordinator_keys: Vec<String> = self
             .runtime
@@ -2379,7 +2407,7 @@ impl Cordn {
                 .and_then(|profile| profile.details.picture.as_deref())
                 .map(str::trim)
                 .is_some_and(|url| url.starts_with("https://") || url.starts_with("http://"));
-            if !has_picture && self.profile_inflight.insert(pk.clone()) {
+            if (refresh || !has_picture) && self.profile_inflight.insert(pk.clone()) {
                 missing.push(pk);
             }
         }

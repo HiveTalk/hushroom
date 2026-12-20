@@ -363,9 +363,32 @@ impl AccountRuntime {
             cfg.clone(),
         );
         let ephemeral = ContextVmClient::new(pk.clone(), self.ephemeral.clone(), transport, cfg);
+        for client in [&stable, &ephemeral] {
+            let mut rx = client.server_info_rx();
+            let events_tx = self.events_tx.clone();
+            let coord_pk = pk.clone();
+            tokio::spawn(async move {
+                while rx.changed().await.is_ok() {
+                    let _ = events_tx.send(RuntimeEvent::CoordinatorServerInfo {
+                        pubkey: coord_pk.clone(),
+                    });
+                }
+            });
+        }
         let api = CordnCoordinatorApi::new(stable, ephemeral);
         let mut sessions = self.sessions.lock().await;
         Ok(sessions.entry(pk).or_insert(api).clone())
+    }
+
+    /// The coordinator's self-description harvested from its answers
+    /// (CEP-35): empty until one of its sessions heard the tags.
+    pub async fn coordinator_server_info(&self, coordinator_pubkey: &str) -> CoordinatorServerInfo {
+        let pk = coordinator_pubkey.trim().to_ascii_lowercase();
+        let sessions = self.sessions.lock().await;
+        match sessions.get(&pk) {
+            Some(api) => api.server_info(),
+            None => CoordinatorServerInfo::default(),
+        }
     }
 
     pub async fn publish_key_package(

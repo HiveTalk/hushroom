@@ -21,7 +21,7 @@ use crate::codec::media::{
 };
 use crate::codec::sealed::SealedPayload;
 use crate::contextvm::client::{
-    ContextVmClient, ContextVmConfig, ContextVmTransport, RelayTransport,
+    ContextVmClient, ContextVmConfig, ContextVmTransport, CoordinatorServerInfo, RelayTransport,
 };
 use crate::contextvm::contracts::{
     ConsumedJoinRequest, ConsumedWelcome, GroupCursor, GroupMessageRecord, KeyPackageMeta,
@@ -156,6 +156,11 @@ pub enum RuntimeEvent {
     KeyPackagesChanged,
     JoinRequestsUpdated,
     CoordinatorsChanged,
+    /// A coordinator's answers carried new CEP-35 metadata tags;
+    /// `coordinator_server_info` reads what it said.
+    CoordinatorServerInfo {
+        pubkey: String,
+    },
     SettingsChanged,
     ProfilesUpdated(Vec<String>),
     Notice(String),

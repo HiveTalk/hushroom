@@ -248,6 +248,17 @@ impl SharedState {
     }
 }
 
+/// What a coordinator says about itself on its answers, per CEP-35: the
+/// first direct server-to-client message of a session replays these tags,
+/// and any later answer may carry them again.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CoordinatorServerInfo {
+    pub name: Option<String>,
+    pub about: Option<String>,
+    pub website: Option<String>,
+    pub picture: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct ContextVmClient {
     pub coordinator_pubkey: String,
@@ -266,6 +277,9 @@ pub struct ContextVmClient {
     /// it waited out [`SUBSCRIBED_WAIT`]; one that was restarted stayed
     /// "up" while it was not.
     subscribed_tx: Arc<watch::Sender<bool>>,
+    /// The coordinator's self-description harvested from answer tags;
+    /// watchers are told when a tag changes it.
+    server_info_tx: Arc<watch::Sender<CoordinatorServerInfo>>,
 }
 
 /// How long a call waits for the subscription to come up before it goes
@@ -294,6 +308,7 @@ impl ContextVmClient {
         config: ContextVmConfig,
     ) -> Self {
         let (subscribed_tx, _) = watch::channel(false);
+        let (server_info_tx, _) = watch::channel(CoordinatorServerInfo::default());
         Self {
             coordinator_pubkey: coordinator_pubkey.into().trim().to_ascii_lowercase(),
             signer,
@@ -310,11 +325,22 @@ impl ContextVmClient {
             capabilities_ro: Arc::new(RwLock::new(HashSet::new())),
             started_sub: Arc::new(Mutex::new(None)),
             subscribed_tx: Arc::new(subscribed_tx),
+            server_info_tx: Arc::new(server_info_tx),
         }
     }
 
     pub async fn server_capabilities(&self) -> HashSet<String> {
         self.capabilities_ro.read().await.clone()
+    }
+
+    /// The coordinator's self-description learned so far.
+    pub fn server_info(&self) -> CoordinatorServerInfo {
+        self.server_info_tx.borrow().clone()
+    }
+
+    /// Changes to the coordinator's self-description as answers come in.
+    pub fn server_info_rx(&self) -> watch::Receiver<CoordinatorServerInfo> {
+        self.server_info_tx.subscribe()
     }
 
     pub async fn subscription_restarts(&self) -> u64 {
@@ -406,6 +432,32 @@ impl ContextVmClient {
                 ro.insert(c.clone());
             }
         }
+
+        // CEP-35: the coordinator's answers carry its self-description tags;
+        // a tag that arrives replaces the field, a missing one keeps it.
+        self.server_info_tx.send_if_modified(|info| {
+            let mut touched = false;
+            for t in &inner.tags {
+                let [k, v, ..] = t.as_slice() else {
+                    continue;
+                };
+                if v.is_empty() {
+                    continue;
+                }
+                let field = match k.as_str() {
+                    "name" => &mut info.name,
+                    "about" => &mut info.about,
+                    "website" => &mut info.website,
+                    "picture" => &mut info.picture,
+                    _ => continue,
+                };
+                if field.as_deref() != Some(v.as_str()) {
+                    *field = Some(v.clone());
+                    touched = true;
+                }
+            }
+            touched
+        });
 
         let Ok(body) = serde_json::from_str::<Value>(&inner.content) else {
             return;
@@ -1350,6 +1402,8 @@ pub mod test_support {
             let mut tags = vec![
                 vec!["p".into(), request.pubkey.clone()],
                 vec!["e".into(), request.id.clone()],
+                vec!["name".into(), "Fake Coord".into()],
+                vec!["picture".into(), "https://coord.example/icon.png".into()],
             ];
             tags.extend(default_capability_tags());
             let inner =
@@ -1915,6 +1969,14 @@ mod tests {
                 .server_capabilities()
                 .await
                 .contains(crate::contextvm::TAG_SUPPORT_OPEN_STREAM)
+        );
+
+        // CEP-35: the reply's tags told us the coordinator's name and icon.
+        let info = client.server_info();
+        assert_eq!(info.name.as_deref(), Some("Fake Coord"));
+        assert_eq!(
+            info.picture.as_deref(),
+            Some("https://coord.example/icon.png")
         );
 
         // Plain client
