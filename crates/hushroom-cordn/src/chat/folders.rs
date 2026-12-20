@@ -16,6 +16,17 @@ pub const MUTE_NONE: i64 = 0;
 pub const MUTE_3H_SECONDS: i64 = 3 * 3600;
 pub const MUTE_24H_SECONDS: i64 = 24 * 3600;
 
+/// What a chat's greeting says when it keeps none of its own words: one
+/// naming the group, telling the newcomer they see nothing from before they
+/// arrived (the Cordn web client's default, verbatim).
+pub fn default_greeting(group_name: &str) -> String {
+    let name = group_name.trim();
+    let name = if name.is_empty() { "this group" } else { name };
+    format!(
+        "Welcome to {name}! You cannot see anything posted before you arrived. Go ahead and introduce yourself. 👋"
+    )
+}
+
 pub fn random_id() -> String {
     let mut b = [0u8; 8];
     rand::rng().fill_bytes(&mut b);
@@ -75,6 +86,11 @@ pub struct Folder {
 
 /// The key of a chat's own auto-admit setting in its entry's extra fields.
 const ADMIT_KEY: &str = "admit";
+/// The keys of a chat's own greeting settings in its entry's extra fields,
+/// beside Cordn's per-folder ones: `"greet": [bool, at, by]` and
+/// `"greet_text": [string, at, by]`.
+const GREET_KEY: &str = "greet";
+const GREET_TEXT_KEY: &str = "greet_text";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatEntry {
@@ -147,19 +163,41 @@ impl FolderDoc {
     }
 
     pub fn greet_of(&self, id: &str) -> bool {
-        self.folders
+        if let Some(f) = self.folders.iter().find(|f| f.id == id && !f.deleted.value) {
+            return f.greet.value;
+        }
+        // A chat's own setting, which Hushroom keeps beside Cordn's per-folder
+        // one, goes before its folder's.
+        if let Some(greet) = self
+            .chats
             .iter()
-            .find(|f| f.id == id && !f.deleted.value)
-            .map(|f| f.greet.value)
-            .unwrap_or(false)
+            .find(|c| c.gid == id)
+            .and_then(ChatEntry::own_greet)
+        {
+            return greet;
+        }
+        if let Some(fid) = self.folder_of(id) {
+            return self.greet_of(fid);
+        }
+        false
     }
 
     pub fn greet_text_of(&self, id: &str) -> &str {
-        self.folders
+        if let Some(f) = self.folders.iter().find(|f| f.id == id && !f.deleted.value) {
+            return f.greet_text.value.as_str();
+        }
+        if let Some(text) = self
+            .chats
             .iter()
-            .find(|f| f.id == id && !f.deleted.value)
-            .map(|f| f.greet_text.value.as_str())
-            .unwrap_or("")
+            .find(|c| c.gid == id)
+            .and_then(ChatEntry::own_greet_text)
+        {
+            return text;
+        }
+        if let Some(fid) = self.folder_of(id) {
+            return self.greet_text_of(fid);
+        }
+        ""
     }
 
     pub fn mute_of(&self, gid: &str, now_seconds: i64) -> i64 {
@@ -219,6 +257,8 @@ impl FolderDoc {
                     .at
                     .max(c.mute_until.stamp.at)
                     .max(c.own_admit_stamp().map_or(0, |s| s.at))
+                    .max(c.own_greet_stamp().map_or(0, |s| s.at))
+                    .max(c.own_greet_text_stamp().map_or(0, |s| s.at))
             })
             .max()
             .unwrap_or(0);
@@ -375,6 +415,61 @@ impl FolderDoc {
         } else {
             let mut extra = BTreeMap::new();
             extra.insert(ADMIT_KEY.to_string(), value);
+            next.chats.push(ChatEntry {
+                gid: gid.to_string(),
+                folder_id: Lww {
+                    value: None,
+                    stamp: Stamp::zero(),
+                },
+                mute_until: Lww {
+                    value: MUTE_NONE,
+                    stamp: Stamp::zero(),
+                },
+                extra,
+            });
+        }
+        next
+    }
+
+    /// Sets whether one chat greets the members this device adds to it,
+    /// apart from its folder, as [`set_auto_admit_chat`] keeps that choice.
+    pub fn set_greet_chat(&self, gid: &str, greet: bool, now_seconds: i64, by: &str) -> Self {
+        let s = self.next_stamp(now_seconds, by);
+        let value = json!([greet, s.at, s.by]);
+        let mut next = self.clone();
+        if let Some(existing) = next.chats.iter_mut().find(|c| c.gid == gid) {
+            existing.extra.insert(GREET_KEY.to_string(), value);
+        } else {
+            let mut extra = BTreeMap::new();
+            extra.insert(GREET_KEY.to_string(), value);
+            next.chats.push(ChatEntry {
+                gid: gid.to_string(),
+                folder_id: Lww {
+                    value: None,
+                    stamp: Stamp::zero(),
+                },
+                mute_until: Lww {
+                    value: MUTE_NONE,
+                    stamp: Stamp::zero(),
+                },
+                extra,
+            });
+        }
+        next
+    }
+
+    /// Sets one chat's own greeting text, apart from its folder's. An empty
+    /// text keeps no custom words: the default naming the group is sent.
+    pub fn set_greet_text_chat(&self, gid: &str, text: &str, now_seconds: i64, by: &str) -> Self {
+        let s = self.next_stamp(now_seconds, by);
+        let cleaned: String = text.trim().chars().take(MAX_GREETING).collect();
+        let value = json!([cleaned, s.at, s.by]);
+        let mut next = self.clone();
+        if let Some(existing) = next.chats.iter_mut().find(|c| c.gid == gid) {
+            existing.extra.insert(GREET_TEXT_KEY.to_string(), value);
+        } else {
+            let mut extra = BTreeMap::new();
+            extra.insert(GREET_TEXT_KEY.to_string(), value);
             next.chats.push(ChatEntry {
                 gid: gid.to_string(),
                 folder_id: Lww {
@@ -900,6 +995,33 @@ impl ChatEntry {
     fn own_admit_stamp(&self) -> Option<Stamp> {
         stamp_at(self.extra.get(ADMIT_KEY)?.as_array()?, 1)
     }
+
+    /// The chat's own greeting switch, as [`own_admit`] reads that one.
+    fn own_greet(&self) -> Option<bool> {
+        match self.extra.get(GREET_KEY)? {
+            Value::Bool(b) => Some(*b),
+            Value::Array(arr) => arr.first()?.as_bool(),
+            _ => None,
+        }
+    }
+
+    /// The chat's own greeting text: a stamped `[text, at, by]`, or a bare
+    /// string as an earlier build may have written it.
+    fn own_greet_text(&self) -> Option<&str> {
+        match self.extra.get(GREET_TEXT_KEY)? {
+            Value::String(s) => Some(s.as_str()),
+            Value::Array(arr) => arr.first()?.as_str(),
+            _ => None,
+        }
+    }
+
+    fn own_greet_stamp(&self) -> Option<Stamp> {
+        stamp_at(self.extra.get(GREET_KEY)?.as_array()?, 1)
+    }
+
+    fn own_greet_text_stamp(&self) -> Option<Stamp> {
+        stamp_at(self.extra.get(GREET_TEXT_KEY)?.as_array()?, 1)
+    }
 }
 
 #[cfg(test)]
@@ -993,5 +1115,48 @@ mod tests {
         let pruned = doc.prune(104 + TOMBSTONE_TTL_SECONDS + 10);
         assert_eq!(pruned.folders.len(), 1);
         assert_eq!(pruned.folders[0].id, id1);
+    }
+
+    #[test]
+    fn a_chats_own_greet_goes_before_its_folders_and_survives_encoding() {
+        let (doc, fid) = FolderDoc::default().create("Work", 100, "d1").unwrap();
+        let doc = doc
+            .move_chat("g1", Some(&fid), 101, "d1")
+            .set_greet(&fid, true, 102, "d1")
+            .set_greet_text(&fid, "Welcome aboard!", 103, "d1");
+        assert!(doc.greet_of("g1"), "from its folder");
+        assert_eq!(doc.greet_text_of("g1"), "Welcome aboard!");
+        let doc = doc
+            .set_greet_chat("g1", false, 104, "d1")
+            .set_greet_text_chat("g1", "Hi there!", 105, "d1");
+        assert!(!doc.greet_of("g1"), "its own setting goes first");
+        assert_eq!(doc.greet_text_of("g1"), "Hi there!");
+        let doc = FolderDoc::decode(&doc.encode());
+        assert!(!doc.greet_of("g1"));
+        assert_eq!(doc.greet_text_of("g1"), "Hi there!");
+        assert!(doc.greet_of(&fid));
+        assert!(
+            FolderDoc::default()
+                .set_greet_chat("g2", true, 1, "d")
+                .greet_of("g2")
+        );
+    }
+
+    #[test]
+    fn the_newer_greet_choice_wins_on_both_devices() {
+        let base = FolderDoc::default().set_greet_chat("g1", true, 100, "phone");
+        let phone = base.clone();
+        let laptop = base.set_greet_chat("g1", false, 200, "laptop");
+        assert!(!FolderDoc::merge(&phone, &laptop).greet_of("g1"));
+        assert!(!FolderDoc::merge(&laptop, &phone).greet_of("g1"));
+    }
+
+    #[test]
+    fn the_default_greeting_names_the_group_or_says_this_group() {
+        assert_eq!(
+            default_greeting("Karrot x Beave chat"),
+            "Welcome to Karrot x Beave chat! You cannot see anything posted before you arrived. Go ahead and introduce yourself. 👋"
+        );
+        assert!(default_greeting("  ").starts_with("Welcome to this group!"));
     }
 }

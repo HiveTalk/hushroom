@@ -302,6 +302,22 @@ impl AccountRuntime {
                 }
             }
         }
+        // People who were already in the group were re-added as a repair and
+        // are not greeted; only the genuinely new are.
+        if !outcome.added.is_empty() {
+            let name = after
+                .metadata
+                .as_ref()
+                .map(|meta| meta.name.as_str())
+                .unwrap_or("");
+            if let Some(text) =
+                inbox::greeting_of(&self.store_folders().unwrap_or_default(), gid, name)
+            {
+                // Fire-and-forget: a greeting that cannot be sent must not
+                // fail the invitation.
+                let _ = self.send_text(gid, &text, None).await;
+            }
+        }
 
         let missing: Vec<String> = requested
             .into_iter()

@@ -10,7 +10,7 @@ pub mod read_marks;
 pub mod references;
 
 pub use annotations::{AnnotationIndex, ChatMessageLike, PinEntry, ReactionEntry};
-pub use folders::{ChatEntry, Folder, FolderDoc, Lww, Stamp};
+pub use folders::{ChatEntry, Folder, FolderDoc, Lww, Stamp, default_greeting};
 pub use kinds::{
     KIND_CALENDAR_DATE, KIND_CALENDAR_RSVP, KIND_CALENDAR_TIME, KIND_CALL, KIND_CHESS,
     KIND_DELETION, KIND_EDIT, KIND_PIN, KIND_POLL, KIND_POLL_RESPONSE, KIND_REACTION, KIND_SYSTEM,

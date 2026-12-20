@@ -684,6 +684,7 @@ pub fn render_right_panels(
                     member_count,
                     is_room_admin,
                     &p,
+                    cx,
                 )
             });
         // Where an admin finds what can be done with a member.

@@ -104,6 +104,12 @@ impl Cordn {
             CordnCommand::SetAutoApprove { room, enabled } => {
                 self.on_set_auto_approve(room, enabled, events)
             }
+            CordnCommand::SetGreet { room, enabled } => {
+                self.on_set_greet(room, enabled, events)
+            }
+            CordnCommand::SetGreetText { room, text } => {
+                self.on_set_greet_text(room, text, events)
+            }
             CordnCommand::PollInbox => self.on_poll_inbox().await,
             CordnCommand::DismissAnsweredJoinRequests => {
                 self.on_dismiss_answered_join_requests(events)
@@ -868,6 +874,51 @@ impl Cordn {
             Err(e) => {
                 let _ = events.send(Event::Error(format!(
                     "Couldn't update auto-approve setting: {e}"
+                )));
+            }
+        }
+    }
+
+    fn on_set_greet(&mut self, room: String, enabled: bool, events: &UnboundedSender<Event>) {
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        match self.runtime.store_folders() {
+            Ok(folders) => {
+                let stamp = (crate::clock::now_ms() / 1000) as i64;
+                let pubkey = self.runtime.pubkey_hex();
+                let by = pubkey.get(..8).unwrap_or(&pubkey);
+                let updated = folders.set_greet_chat(&gid, enabled, stamp, by);
+                self.persist_folders(updated, events);
+            }
+            Err(e) => {
+                let _ = events.send(Event::Error(format!(
+                    "Couldn't update greeting setting: {e}"
+                )));
+            }
+        }
+    }
+
+    fn on_set_greet_text(
+        &mut self,
+        room: String,
+        text: String,
+        events: &UnboundedSender<Event>,
+    ) {
+        let Some(gid) = parse_room(&room).map(str::to_owned) else {
+            return;
+        };
+        match self.runtime.store_folders() {
+            Ok(folders) => {
+                let stamp = (crate::clock::now_ms() / 1000) as i64;
+                let pubkey = self.runtime.pubkey_hex();
+                let by = pubkey.get(..8).unwrap_or(&pubkey);
+                let updated = folders.set_greet_text_chat(&gid, &text, stamp, by);
+                self.persist_folders(updated, events);
+            }
+            Err(e) => {
+                let _ = events.send(Event::Error(format!(
+                    "Couldn't update greeting text: {e}"
                 )));
             }
         }
