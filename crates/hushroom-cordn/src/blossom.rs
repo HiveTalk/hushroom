@@ -18,6 +18,8 @@ pub const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long a delete may take.
 const DELETE_TIMEOUT: Duration = Duration::from_secs(15);
+/// No chunk of a fetch's body may take longer than this once the head is in.
+const FETCH_STALL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Error)]
 pub enum BlossomError {
@@ -357,13 +359,30 @@ impl BlossomClient {
     }
 
     pub async fn fetch(&self, url: &str) -> Result<Vec<u8>, BlossomError> {
-        let res = self.open(url, REQUEST_TIMEOUT).await?;
+        let mut res = self.open(url, REQUEST_TIMEOUT).await?;
         let status = res.status().as_u16();
-        let bytes = res.bytes().await.map_err(|e| BlossomError::Failed {
-            message: format!("Blossom fetch body failed: {e}"),
-            status: Some(status),
-        })?;
-        Ok(bytes.to_vec())
+        tracing::debug!(%url, %status, "blossom head in");
+        let mut bytes = Vec::new();
+        loop {
+            // The head's clock has run out once the body starts: a chunk that
+            // never comes would hold the fetch open for good without a stall
+            // bound of its own.
+            let piece = tokio::time::timeout(FETCH_STALL, res.chunk())
+                .await
+                .map_err(|_| BlossomError::Failed {
+                    message: "Blossom fetch stalled mid-body".into(),
+                    status: Some(status),
+                })?
+                .map_err(|e| BlossomError::Failed {
+                    message: format!("Blossom fetch body failed: {e}"),
+                    status: Some(status),
+                })?;
+            let Some(piece) = piece else {
+                break;
+            };
+            bytes.extend_from_slice(&piece);
+        }
+        Ok(bytes)
     }
 
     /// A blob's response, its status checked, to read piece by piece with
