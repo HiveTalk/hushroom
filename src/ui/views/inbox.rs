@@ -109,13 +109,16 @@ pub fn render_inbox_popout(
                         let st_m = store.clone();
                         let id_o = r.id.clone();
                         let id_m = r.id.clone();
+                        let direct = r.direct;
                         div()
                             .w_full()
                             .p_2p5()
                             .rounded_lg()
-                            .bg(p.sunken)
+                            // A direct chat's row stands out: the unread
+                            // notice in the window bar is for it.
+                            .bg(if direct { p.accent_soft } else { p.sunken })
                             .border_1()
-                            .border_color(p.line)
+                            .border_color(if direct { p.accent } else { p.line })
                             .flex()
                             .items_center()
                             .justify_between()
