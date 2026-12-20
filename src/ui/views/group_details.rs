@@ -8,8 +8,9 @@
 
 use gpui::{AnyElement, App, Entity, FontWeight, Role, SharedString, div, prelude::*, px};
 use hushroom_core::application::{Action, ChannelAsk};
-use hushroom_core::chat::{CordnCommand, CordnProfileCard, CordnRoomDetails};
+use hushroom_core::chat::{CordnCommand, CordnProfileCard, CordnRoomDetails, default_greeting};
 use kit::icons::{Icon, Lucide};
+use kit::text::{Input, InputState};
 use kit::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ContextMenu, DropdownMenuItem,
     ModalShell, Pressable, Switch,
@@ -189,6 +190,7 @@ pub fn render(
     members: usize,
     is_admin: bool,
     p: &HushroomPalette,
+    cx: &App,
 ) -> AnyElement {
     let (status, warn) = sync_status(details);
     // The group at a glance: its name, what this account is in it, what it
@@ -351,6 +353,17 @@ pub fn render(
                 details.auto_approve,
                 true,
                 "group-details-auto-approve",
+                p,
+            ))
+            .child(greet_row(
+                store,
+                room_id,
+                name,
+                details.greet,
+                true,
+                "group-details-greet",
+                "group-details-greet-text",
+                &store.read(cx).greeting_input,
                 p,
             ))
         })
@@ -522,6 +535,8 @@ pub fn auto_approve_row(
         .gap_2()
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap_0p5()
@@ -537,21 +552,156 @@ pub fn auto_approve_row(
                 )),
         )
         .child(
-            Switch::new(id)
-                .checked(enabled)
-                .disabled(!may_change)
-                .on_click(move |_, _, cx| {
-                    st_auto.update(cx, |s, cx| {
-                        s.cordn_cmd(
-                            CordnCommand::SetAutoApprove {
-                                room: rid_auto.clone(),
-                                enabled: !enabled,
-                            },
-                            cx,
-                        );
-                    });
-                }),
+            div().flex_shrink_0().child(
+                Switch::new(id)
+                    .checked(enabled)
+                    .disabled(!may_change)
+                    .on_click(move |_, _, cx| {
+                        st_auto.update(cx, |s, cx| {
+                            s.cordn_cmd(
+                                CordnCommand::SetAutoApprove {
+                                    room: rid_auto.clone(),
+                                    enabled: !enabled,
+                                },
+                                cx,
+                            );
+                        });
+                    }),
+            ),
         )
+        .into_any_element()
+}
+
+/// The switch that sends one message welcoming the people a commit from
+/// this device adds to the group, as this device's settings for the group
+/// hold it, with the words it uses below when it is on. Someone who may not
+/// add people sees it, but cannot turn it or change the words.
+#[allow(clippy::too_many_arguments)]
+pub fn greet_row(
+    store: &Entity<HushroomStore>,
+    room_id: &str,
+    group_name: &str,
+    enabled: bool,
+    may_change: bool,
+    id: &'static str,
+    input_id: &'static str,
+    input: &Entity<InputState>,
+    p: &HushroomPalette,
+) -> AnyElement {
+    let st_greet = store.clone();
+    let st_save = store.clone();
+    let st_default = store.clone();
+    let in_save = input.clone();
+    let in_default = input.clone();
+    let rid_greet = room_id.to_owned();
+    let rid_save = room_id.to_owned();
+    let rid_default = room_id.to_owned();
+    div()
+        .w_full()
+        .pt_1()
+        .pb_0p5()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.text)
+                                .child("Greet new people"),
+                        )
+                        .child(div().text_size(px(10.0)).text_color(p.muted).child(
+                            "Send one welcome message to people this device invites or approves.",
+                        )),
+                )
+                .child(
+                    div().flex_shrink_0().child(
+                        Switch::new(id)
+                            .checked(enabled)
+                            .disabled(!may_change)
+                            .on_click(move |_, _, cx| {
+                                st_greet.update(cx, |s, cx| {
+                                    s.cordn_cmd(
+                                        CordnCommand::SetGreet {
+                                            room: rid_greet.clone(),
+                                            enabled: !enabled,
+                                        },
+                                        cx,
+                                    );
+                                });
+                            }),
+                    ),
+                ),
+        )
+        .when(enabled, |d| {
+            d.child(
+                Input::new(input_id)
+                    .state(input)
+                    .placeholder(default_greeting(group_name))
+                    .disabled(!may_change),
+            )
+            .when(may_change, |d| {
+                d.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap_1p5()
+                        .child(
+                            Button::new(
+                                SharedString::from(format!("{input_id}-default")),
+                                "Use default",
+                            )
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::Ghost)
+                            .on_click(move |_, _, cx| {
+                                in_default.update(cx, |i, cx| i.set_content("", cx));
+                                st_default.update(cx, |s, cx| {
+                                    s.cordn_cmd(
+                                        CordnCommand::SetGreetText {
+                                            room: rid_default.clone(),
+                                            text: String::new(),
+                                        },
+                                        cx,
+                                    );
+                                });
+                            }),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("{input_id}-save")), "Save")
+                                .size(ButtonSize::Xs)
+                                .variant(ButtonVariant::Secondary)
+                                .on_click(move |_, _, cx| {
+                                    let text = in_save.read(cx).content.trim().to_owned();
+                                    st_save.update(cx, |s, cx| {
+                                        s.cordn_cmd(
+                                            CordnCommand::SetGreetText {
+                                                room: rid_save.clone(),
+                                                text,
+                                            },
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        ),
+                )
+            })
+        })
         .into_any_element()
 }
 
@@ -1006,6 +1156,17 @@ pub fn render_dialog(
         details.auto_approve,
         is_admin,
         "room-details-auto-approve",
+        p,
+    ))
+    .child(greet_row(
+        store,
+        room_id,
+        &name,
+        details.greet,
+        is_admin,
+        "room-details-greet",
+        "room-details-greet-text",
+        &s.greeting_input,
         p,
     ))
     .when(!is_admin, |d| {

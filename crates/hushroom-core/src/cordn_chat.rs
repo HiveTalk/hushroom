@@ -86,6 +86,7 @@ mod account_commands;
 mod calendar;
 pub use calendar::{UNREADABLE_EVENT, event_draft, event_draft_changing, event_line};
 pub use hushroom_cordn::chat::calendar::EventDraft;
+pub use hushroom_cordn::chat::default_greeting;
 mod commands;
 mod directory;
 mod expressions;
@@ -272,6 +273,18 @@ pub enum CordnCommand {
     SetAutoApprove {
         room: String,
         enabled: bool,
+    },
+    /// Whether a commit from this device that adds new members sends one
+    /// message welcoming them, for one room.
+    SetGreet {
+        room: String,
+        enabled: bool,
+    },
+    /// The words a room's greeting uses; an empty text keeps the default
+    /// naming the group.
+    SetGreetText {
+        room: String,
+        text: String,
     },
     PollInbox,
     DismissAnsweredJoinRequests,
@@ -693,6 +706,11 @@ pub struct CordnRoomDetails {
     pub picture: Option<String>,
     /// Whether join requests with a valid key package are automatically admitted.
     pub auto_approve: bool,
+    /// Whether a commit from this device that adds new members sends one
+    /// message welcoming them.
+    pub greet: bool,
+    /// The greeting's own words; empty means the default naming the group.
+    pub greet_text: String,
     /// The name the group's settings give it when it has one of its own
     /// (see [`own_group_name`]): none for a DM nobody has renamed.
     pub own_name: Option<String>,

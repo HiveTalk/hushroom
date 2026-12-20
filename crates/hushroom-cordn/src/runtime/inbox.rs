@@ -123,7 +123,7 @@ impl AccountRuntime {
                 .collect();
             match api.join_request_take_many(admin_gids, consumed_j).await {
                 Ok(j_out) => {
-                    let mut to_auto_admit: Vec<(JoinRequestRecord, Option<String>)> = Vec::new();
+                    let mut to_auto_admit: Vec<JoinRequestRecord> = Vec::new();
                     {
                         let folders = self.store_folders().unwrap_or_default();
                         let store = self.store.locked();
@@ -145,17 +145,12 @@ impl AccountRuntime {
                             store.upsert_join_request(&rec)?;
                             new_joins += 1;
                             if folders.auto_admit_of(&rec.gid) {
-                                let greeting = greeting_of(&folders, &rec.gid);
-                                to_auto_admit.push((rec, greeting));
+                                to_auto_admit.push(rec);
                             }
                         }
                     }
-                    for (rec, greeting) in to_auto_admit {
-                        if self.approve_join_request(&rec).await.is_ok()
-                            && let Some(text) = greeting
-                        {
-                            let _ = self.send_envelope(&rec.gid, 1, &text, Vec::new()).await;
-                        }
+                    for rec in to_auto_admit {
+                        let _ = self.approve_join_request(&rec).await;
                     }
                 }
                 Err(e) => {
@@ -304,9 +299,9 @@ impl AccountRuntime {
         Ok(())
     }
 
-    /// Admits every join request to `gid` that waits, with its folder's
-    /// greeting, as one arriving after auto-admit was turned on would be.
-    /// Answers how many were admitted, and the first failure, if any.
+    /// Admits every join request to `gid` that waits, as one arriving after
+    /// auto-admit was turned on would be. Answers how many were admitted,
+    /// and the first failure, if any.
     pub async fn admit_pending_join_requests(
         &self,
         gid: &str,
@@ -316,16 +311,12 @@ impl AccountRuntime {
             .into_iter()
             .filter(|r| r.gid == gid)
             .collect();
-        let greeting = greeting_of(&self.store_folders().unwrap_or_default(), gid);
         let mut admitted = 0;
         let mut failure = None;
         for rec in waiting {
             match self.approve_join_request(&rec).await {
                 Ok(()) => {
                     admitted += 1;
-                    if let Some(text) = &greeting {
-                        let _ = self.send_envelope(&rec.gid, 1, text, Vec::new()).await;
-                    }
                 }
                 Err(e) => {
                     failure.get_or_insert_with(|| e.to_string());
@@ -397,6 +388,17 @@ impl AccountRuntime {
             .into_iter()
             .find(|(_, id)| id.eq_ignore_ascii_case(&req.requester_pk))
             .map(|(l, _)| l);
+        // Someone already in the group is re-added as a repair, not greeted.
+        let greeting = if existing_leaf.is_none() {
+            let name = record
+                .metadata
+                .as_ref()
+                .map(|m| m.name.as_str())
+                .unwrap_or("");
+            greeting_of(&self.store_folders().unwrap_or_default(), &req.gid, name)
+        } else {
+            None
+        };
         let commit_res = match existing_leaf {
             Some(leaf) if leaf != group.own_leaf_index() => group
                 .commit_replace_members(&[leaf], &[&kp_bytes])
@@ -435,6 +437,13 @@ impl AccountRuntime {
             },
         )
         .await?;
+        // The greeting goes out only once the commit is seen to have landed,
+        // sealed at the epoch after it, so it is the first thing the newcomer
+        // can read. Sending takes the group's lock, held until now.
+        drop(_guard);
+        if let Some(text) = greeting {
+            let _ = self.send_text(&req.gid, &text, None).await;
+        }
         let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
             gid: req.gid.clone(),
         });
@@ -465,12 +474,17 @@ impl AccountRuntime {
     // ---- Chat Sends & Media
 }
 
-/// The greeting the folder of `gid` sends those it admits, if it has one.
-fn greeting_of(folders: &FolderDoc, gid: &str) -> Option<String> {
-    let fid = folders.folder_of(gid)?;
-    folders
-        .greet_of(fid)
-        .then(|| folders.greet_text_of(fid).trim())
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string)
+/// The greeting the chat of `gid` sends the members this device adds to it,
+/// if it has one: its own or its folder's greeting switch, then its own or
+/// its folder's words, or the default naming the group.
+pub(super) fn greeting_of(folders: &FolderDoc, gid: &str, group_name: &str) -> Option<String> {
+    if !folders.greet_of(gid) {
+        return None;
+    }
+    let text = folders.greet_text_of(gid).trim();
+    Some(if text.is_empty() {
+        crate::chat::default_greeting(group_name)
+    } else {
+        text.to_string()
+    })
 }

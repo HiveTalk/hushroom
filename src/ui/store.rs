@@ -640,6 +640,11 @@ pub struct HushroomStore {
     /// person never stays in the box for the next.
     pub synced_petname: Option<(String, String)>,
     pub synced_dm_petname: Option<(String, String)>,
+    /// The room whose greeting text [`HushroomStore::greeting_input`] was
+    /// last filled with: it is filled again when the room shown changes, so
+    /// a text typed for one room never stays in the box for the next, and
+    /// what was typed is kept while the room's own text is looked at again.
+    pub synced_greet_room: Option<String>,
     pub synced_video_key: Option<(String, String, usize)>,
     pub video_popout_open: bool,
 
@@ -712,6 +717,9 @@ pub struct HushroomStore {
     pub custom_emoji_url_input: Entity<InputState>,
     pub petname_input: Entity<InputState>,
     pub dm_petname_input: Entity<InputState>,
+    /// The welcome message a Cordn group greets people this device adds to
+    /// it with, edited in the group's details.
+    pub greeting_input: Entity<InputState>,
 
     // Background task handles
     _backend_task: Option<Task<()>>,
@@ -1015,6 +1023,7 @@ impl HushroomStore {
         let custom_emoji_url_input = single_input("Image or GIF URL (https://...)", cx);
         let petname_input = single_input("Private nickname...", cx);
         let dm_petname_input = single_input("Private nickname...", cx);
+        let greeting_input = multi_input("Welcome to the group...", cx);
 
 
         let rail_scroll = observed_scroll(false, cx);
@@ -1257,6 +1266,7 @@ impl HushroomStore {
             synced_edit_item: None,
             synced_petname: None,
             synced_dm_petname: None,
+            synced_greet_room: None,
             synced_video_key: None,
             video_popout_open: false,
 
@@ -1319,6 +1329,7 @@ impl HushroomStore {
             custom_emoji_url_input,
             petname_input,
             dm_petname_input,
+            greeting_input,
 
             _backend_task: None,
             _wake_task: wake_task,
@@ -2077,6 +2088,38 @@ impl HushroomStore {
         }
     }
 
+    /// Fill [`HushroomStore::greeting_input`] with the greeting text of the
+    /// room the details dialog or panel shows, once for each room it shows.
+    /// A change the room's saved greeting sees later keeps what is typed;
+    /// saving sends it and the room's details say so.
+    #[cfg(feature = "cordn")]
+    fn sync_greet_input(&mut self, cx: &mut Context<Self>) {
+        let room = self
+            .room_details_open
+            .clone()
+            .or_else(|| self.app.state.selected.clone());
+        if self.synced_greet_room == room {
+            return;
+        }
+        self.synced_greet_room = room.clone();
+        let text = room
+            .and_then(|room| {
+                let gid = room.strip_prefix("staircase:").unwrap_or(&room).to_owned();
+                self.app
+                    .state
+                    .cordn
+                    .as_ref()
+                    .and_then(|sc| {
+                        sc.room_details
+                            .get(&room)
+                            .or_else(|| sc.room_details.get(&gid))
+                    })
+                    .map(|d| d.greet_text.clone())
+            })
+            .unwrap_or_default();
+        self.greeting_input.update(cx, |s, cx| s.set_content(text, cx));
+    }
+
     fn after_state_change(&mut self, cx: &mut Context<Self>) {
         // Sync tray unread badge and call status
         if let Some(ref tray) = self.tray {
@@ -2169,6 +2212,8 @@ impl HushroomStore {
 
         #[cfg(feature = "cordn")]
         self.sync_petname_inputs(cx);
+        #[cfg(feature = "cordn")]
+        self.sync_greet_input(cx);
 
         // Populate Cordn profile editor inputs once snapshot arrives if empty
         #[cfg(feature = "cordn")]

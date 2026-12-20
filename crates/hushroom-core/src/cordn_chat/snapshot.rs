@@ -126,6 +126,8 @@ impl Cordn {
                     icon: g.metadata.as_ref().and_then(|m| m.icon.clone()),
                     picture: g.metadata.as_ref().and_then(|m| m.image_url.clone()),
                     auto_approve: folders.auto_admit_of(&g.gid),
+                    greet: folders.greet_of(&g.gid),
+                    greet_text: folders.greet_text_of(&g.gid).to_owned(),
                     own_name: g
                         .metadata
                         .as_ref()
