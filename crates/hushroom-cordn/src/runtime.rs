@@ -72,6 +72,7 @@ mod calendar;
 mod catch_up;
 mod coordinators;
 mod groups;
+pub use groups::InviteMembersOutcome;
 mod inbox;
 mod key_packages;
 pub use key_packages::{CoordinatorKeyPackages, KeyPackageView, Reachable};

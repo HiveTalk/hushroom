@@ -3,6 +3,19 @@
 
 use super::*;
 
+/// What happened when a group invitation could not be delivered directly to
+/// every selected person: direct MLS Welcomes, private invitation links, and
+/// link deliveries that could not be sent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InviteMembersOutcome {
+    /// People added directly with an MLS Welcome.
+    pub added: Vec<String>,
+    /// People sent a private group link through an existing or new DM.
+    pub link_sent: Vec<String>,
+    /// People whose private link could not be delivered.
+    pub failed: Vec<String>,
+}
+
 impl AccountRuntime {
     pub async fn create_group(
         &self,
@@ -154,8 +167,37 @@ impl AccountRuntime {
             return Ok(record);
         }
 
+        // Prefer the coordinator the caller has in mind, but only if the
+        // target has a usable package there. In a group, people can have
+        // joined through a link and publish packages on another connected
+        // coordinator, so blindly using the group's host can strand a new DM.
+        let preferred = coordinator_pubkey
+            .map(|pk| {
+                normalize_pubkey(pk)
+                    .ok_or_else(|| RuntimeError::Invalid("Invalid coordinator pubkey".into()))
+            })
+            .transpose()?;
+        let listed = self
+            .reachable(std::slice::from_ref(&target_pk))
+            .await
+            .people
+            .into_iter()
+            .find(|person| person.pubkey.eq_ignore_ascii_case(&target_pk))
+            .ok_or_else(|| {
+                RuntimeError::Invalid(
+                    "No key package for this person on any connected coordinator".into(),
+                )
+            })?;
+        let coord = preferred
+            .filter(|pk| {
+                listed
+                    .coordinators
+                    .iter()
+                    .any(|on| on.eq_ignore_ascii_case(pk))
+            })
+            .unwrap_or(listed.coordinator);
         let created = self
-            .create_group(coordinator_pubkey, "", "", vec![target_pk.clone()], None)
+            .create_group(Some(&coord), "", "", vec![target_pk.clone()], None)
             .await?;
         if let Err(err) = self.invite_members(&created.gid, &[target_pk]).await {
             // Mark aborted group inactive so empty failed DM doesn't clutter rail.
@@ -167,6 +209,135 @@ impl AccountRuntime {
         }
         self.store_group(&created.gid)?
             .ok_or_else(|| RuntimeError::Invalid("Group disappeared after invite".into()))
+    }
+
+    /// Invites directly where the group host has a KeyPackage, then privately
+    /// sends a group link to the remaining people through an existing or newly
+    /// reachable DM. Accepting that link publishes the recipient's own
+    /// package on the group host and creates a normal, admin-reviewed join
+    /// request; it never admits a requester by itself.
+    pub async fn invite_members_with_links(
+        &self,
+        gid: &str,
+        target_pubkeys: &[String],
+    ) -> Result<InviteMembersOutcome, RuntimeError> {
+        let before = self
+            .store_group(gid)?
+            .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} not found")))?;
+        if before.status != "active" {
+            return Err(RuntimeError::Invalid(format!(
+                "Group {gid} is {}",
+                before.status
+            )));
+        }
+        let before_group = CordnGroup::restore_snapshot(&before.state_bytes)
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        let own = self.signer.pubkey_hex().to_ascii_lowercase();
+        if !before_group.is_admin(&own) {
+            return Err(RuntimeError::Invalid(
+                "Only group admins can add members".into(),
+            ));
+        }
+        let before_members: HashSet<String> = before_group
+            .members()
+            .into_iter()
+            .map(|(_, pk)| pk.to_ascii_lowercase())
+            .collect();
+
+        let mut requested = Vec::new();
+        for target in target_pubkeys {
+            if let Some((pk, _)) = links::parse_user_target(target)
+                && pk != own
+                && !requested.contains(&pk)
+            {
+                requested.push(pk);
+            }
+        }
+        if requested.is_empty() {
+            return Err(RuntimeError::Invalid(
+                "Enter at least one valid person to invite".into(),
+            ));
+        }
+
+        // A partial direct invite is useful; people without a package on the
+        // host are handled below. If delivery errored after a commit landed,
+        // read the roster below before deciding who still needs a link.
+        let direct = self.invite_members(gid, target_pubkeys).await;
+        let after = self
+            .store_group(gid)?
+            .ok_or_else(|| RuntimeError::Invalid(format!("Group {gid} disappeared")))?;
+        if after.status != "active" {
+            return Err(RuntimeError::Invalid(format!(
+                "Group {gid} is {}",
+                after.status
+            )));
+        }
+        let group = CordnGroup::restore_snapshot(&after.state_bytes)
+            .map_err(|e| RuntimeError::Mls(e.to_string()))?;
+        if !group.is_admin(&own) {
+            return Err(RuntimeError::Invalid(
+                "Only group admins can add members".into(),
+            ));
+        }
+        let current_members: HashSet<String> = group
+            .members()
+            .into_iter()
+            .map(|(_, pk)| pk.to_ascii_lowercase())
+            .collect();
+        let mut outcome = InviteMembersOutcome {
+            added: requested
+                .iter()
+                .filter(|pk| current_members.contains(*pk) && !before_members.contains(*pk))
+                .cloned()
+                .collect(),
+            ..InviteMembersOutcome::default()
+        };
+        if let Ok(added) = direct {
+            for pk in added {
+                if current_members.contains(&pk)
+                    && !before_members.contains(&pk)
+                    && !outcome.added.contains(&pk)
+                {
+                    outcome.added.push(pk);
+                }
+            }
+        }
+
+        let missing: Vec<String> = requested
+            .into_iter()
+            .filter(|pk| !current_members.contains(pk))
+            .collect();
+        if missing.is_empty() {
+            return Ok(outcome);
+        }
+        let link = match self.share_group_link(gid, true) {
+            Ok(link) => link,
+            Err(error) => {
+                outcome
+                    .failed
+                    .extend(missing.into_iter().map(|pk| format!("{pk}: {error}")));
+                return Ok(outcome);
+            }
+        };
+        let name = after
+            .metadata
+            .as_ref()
+            .map(|meta| meta.name.trim())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("this group");
+        let message = format!(
+            "You’re invited to join “{name}”. Open this link in Hushroom to request to join. Hushroom will publish your key package to the group’s coordinator when you accept; the group may require an admin to approve your request.\n\n{link}"
+        );
+        for pk in missing {
+            match self.create_dm(&pk, None).await {
+                Ok(dm) => match self.send_text(&dm.gid, &message, None).await {
+                    Ok(_) => outcome.link_sent.push(pk),
+                    Err(error) => outcome.failed.push(format!("{pk}: {error}")),
+                },
+                Err(error) => outcome.failed.push(format!("{pk}: {error}")),
+            }
+        }
+        Ok(outcome)
     }
 
     pub async fn invite_members(

@@ -643,8 +643,8 @@ pub fn render_dialogs(
             JoinTab::CreateGroup => {
                 let is_voice_group = s.create_group_is_voice;
                 let st_type = store.clone();
-                // Two columns: the group's settings, coordinator and admins
-                // beside the people to put in it, so none is out of sight.
+                // Two columns: the group's settings and admins beside the
+                // people to invite.
                 let settings = div()
                     .w(px(340.0))
                     .flex_none()
@@ -656,7 +656,7 @@ pub fn render_dialogs(
                         div()
                             .text_xs()
                             .text_color(p.muted)
-                            .child("A new MLS encrypted group, hosted on one coordinator."),
+                            .child("Start a private group and invite people from your contacts."),
                     )
                     .child(segmented_tabs(
                         "create-group-type-tabs",
@@ -710,7 +710,20 @@ pub fn render_dialogs(
                             .state(&cg_topic)
                             .placeholder("Optional topic or description"),
                     )
-                    .child(people_directory::render_hosting_picker(s, store, &p))
+                    .child(coordinator_disclosure(
+                        "group",
+                        s.create_group_show_advanced,
+                        s.create_group_coordinator.as_deref(),
+                        &coordinators,
+                        store,
+                        &p,
+                        |st: &mut HushroomStore, v: Option<String>| {
+                            st.create_group_coordinator = v
+                        },
+                        |st: &mut HushroomStore, v: bool| {
+                            st.create_group_show_advanced = v
+                        },
+                    ))
                     .child(people_directory::render_admin_picker(s, store, &p));
                 let members = div()
                     .flex_1()
@@ -737,7 +750,7 @@ pub fn render_dialogs(
                         div()
                             .text_size(px(11.0))
                             .text_color(p.muted)
-                            .child("Pick anyone with a key package on one of your coordinators. They are added as soon as the group is made, by the coordinator it is hosted on, so pick one that has them all."),
+                            .child("People without a package on the group’s coordinator get a private join link when reachable. If not, share the group link; accepting it publishes their package and requests to join."),
                     );
                 div()
                     .w_full()
@@ -1046,6 +1059,9 @@ pub fn render_dialogs(
                                         if s.people_directory_asked.is_none() {
                                             s.look_up_people_directory(place, cx);
                                         } else {
+                                            if s.people_directory_place != place {
+                                                s.people_directory_coordinator = None;
+                                            }
                                             s.people_directory_place = place;
                                             s.check_people_directory(cx);
                                         }
@@ -1725,6 +1741,19 @@ pub fn render_dialogs(
             .find(|r| r.direct && r.person.as_deref() == Some(prof.id.as_str()))
             .map(|r| r.id.clone())
     });
+    let prof_dm_coordinator = s
+        .app
+        .state
+        .selected_room()
+        .and_then(|room| {
+            s.app
+                .state
+                .cordn
+                .as_ref()?
+                .room_details
+                .get(&room.id)
+        })
+        .map(|details| details.coordinator.clone());
     let invite_dlg_snap = s.invite_dialog_room.as_ref().and_then(|rid| {
         let room = s.app.state.rooms.iter().find(|r| r.id == *rid)?;
         let link = s
@@ -1817,6 +1846,8 @@ pub fn render_dialogs(
         let prof_qr_open = *prof_qr_open_state.read(cx);
         let qr_toggle = prof_qr_open_state.clone();
         let dm_rid_call = prof_dm_room;
+        let dm_coordinator_confirm = prof_dm_coordinator.clone();
+        let dm_coordinator_call = prof_dm_coordinator.clone();
 
         nodes.push(
             Dialog::new("user-profile-dialog", "Profile")
@@ -1826,12 +1857,13 @@ pub fn render_dialogs(
                 .description(short_id(&prof.handle))
                 .confirm_label("Send 1-on-1 DM")
                 .on_confirm(move |_, _, cx| {
+                    let coordinator = dm_coordinator_confirm.clone();
                     st_ok.update(cx, |s, cx| {
                         s.dispatch(Action::CloseProfile, cx);
                         s.cordn_cmd(
                             CordnCommand::StartDm {
                                 target: uid.clone(),
-                                coordinator: None,
+                                coordinator,
                             },
                             cx,
                         );
@@ -1919,7 +1951,7 @@ pub fn render_dialogs(
                                                                     s.cordn_cmd(
                                                                         CordnCommand::StartDm {
                                                                             target: uid_c.clone(),
-                                                                            coordinator: None,
+                                                                            coordinator: dm_coordinator_call.clone(),
                                                                         },
                                                                         cx,
                                                                     );
@@ -3159,7 +3191,7 @@ fn submit_universal_invite(store: &Entity<HushroomStore>, rid: &str, cx: &mut Ap
             .update(cx, |i, cx| i.set_content("", cx));
         toast_info(
             "Sending invitation...",
-            Some("Fetching KeyPackage & posting MLS Welcome"),
+            Some("A private join link is used if a direct invite isn’t available."),
             cx,
         );
     });

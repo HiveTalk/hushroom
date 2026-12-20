@@ -1099,6 +1099,14 @@ fn render_member_row(
     let uid_copy = member.id.clone();
     let uid_kick = member.id.clone();
     let rid_kick = room_id.to_owned();
+    let dm_coordinator = store
+        .read(cx)
+        .app
+        .state
+        .cordn
+        .as_ref()
+        .and_then(|sc| sc.room_details.get(room_id))
+        .map(|details| details.coordinator.clone());
     let p_hover = p.hover;
 
     let name_color = member
@@ -1180,11 +1188,12 @@ fn render_member_row(
             DropdownMenuItem::new("Start 1-on-1 DM")
                 .icon(Lucide::MessageSquare)
                 .on_click(move |_, cx| {
+                    let coordinator = dm_coordinator.clone();
                     st_dm.update(cx, |s, cx| {
                         s.cordn_cmd(
                             CordnCommand::StartDm {
                                 target: uid_dm.clone(),
-                                coordinator: None,
+                                coordinator,
                             },
                             cx,
                         );

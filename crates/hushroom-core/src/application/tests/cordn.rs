@@ -2607,9 +2607,12 @@ fn a_group_is_made_with_its_icon_picture_admins_and_members_at_once() {
             a.state
                 .notice
                 .as_deref()
-                .is_some_and(|n| n.contains("1 of 2 people had no key package"))
+                .is_some_and(|n| {
+                    n.contains("Added 1 directly")
+                        && n.contains("share the group link directly")
+                })
         },
-        "Alice is told who couldn't be added",
+        "Alice is told to share a link with the unreachable invitee",
     );
 
     dispatch_to_backend(&mut bob, &bob_backend, Action::Cordn(CordnCommand::PollInbox));

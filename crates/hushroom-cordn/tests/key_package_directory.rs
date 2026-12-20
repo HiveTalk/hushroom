@@ -107,6 +107,86 @@ async fn everyone_on_every_coordinator_once_and_never_the_account() {
 }
 
 #[tokio::test]
+async fn dm_uses_a_reachable_coordinator_when_the_preferred_one_has_no_package() {
+    let mut world = World::new();
+    let (_one, one_pk) = world.coordinator();
+    let (_two, two_pk) = world.coordinator();
+    let alice = world.account("Alice", &[&one_pk, &two_pk]);
+    let bob = world.account("Bob", &[&two_pk]);
+    bob.reconcile_key_packages(&two_pk).await.unwrap();
+
+    let dm = alice
+        .create_dm(&bob.pubkey_hex(), Some(&one_pk))
+        .await
+        .unwrap();
+    assert_eq!(dm.coordinator_pubkey, two_pk);
+
+    let (count, _) = bob.poll_inbox().await.unwrap();
+    assert_eq!(count, 1);
+    let welcome = bob.store_pending_welcomes().unwrap().remove(0);
+    let joined = bob.accept_welcome(&welcome).await.unwrap();
+    assert_eq!(joined.gid, dm.gid);
+}
+
+#[tokio::test]
+async fn cross_coordinator_group_invite_is_sent_as_a_private_join_link() {
+    let mut world = World::new();
+    let (_host, host_pk) = world.coordinator();
+    let (_dm_server, dm_pk) = world.coordinator();
+    let alice = world.account("Alice", &[&host_pk, &dm_pk]);
+    let bob = world.account("Bob", &[&dm_pk]);
+    let charlie = world.account("Charlie", &[&host_pk]);
+    alice.reconcile_key_packages(&host_pk).await.unwrap();
+    alice.reconcile_key_packages(&dm_pk).await.unwrap();
+    bob.reconcile_key_packages(&dm_pk).await.unwrap();
+    charlie.reconcile_key_packages(&host_pk).await.unwrap();
+
+    let group = alice
+        .create_group(Some(&host_pk), "Across networks", "", vec![], None)
+        .await
+        .unwrap();
+    let outcome = alice
+        .invite_members_with_links(&group.gid, &[bob.pubkey_hex(), charlie.pubkey_hex()])
+        .await
+        .unwrap();
+    assert_eq!(outcome.added, vec![charlie.pubkey_hex()]);
+    assert_eq!(outcome.link_sent, vec![bob.pubkey_hex()]);
+    assert!(outcome.failed.is_empty());
+
+    let (count, _) = bob.poll_inbox().await.unwrap();
+    assert_eq!(
+        count, 1,
+        "the invitation DM arrives through Bob's coordinator"
+    );
+    let dm_welcome = bob.store_pending_welcomes().unwrap().remove(0);
+    let dm = bob.accept_welcome(&dm_welcome).await.unwrap();
+    bob.catch_up_group(&dm.gid).await.unwrap();
+    let message = bob
+        .store_messages(&dm.gid)
+        .unwrap()
+        .into_iter()
+        .find(|message| message.content.contains("cordn1"))
+        .expect("the private DM contains the group link");
+    let link = message
+        .content
+        .split_whitespace()
+        .find(|word| word.starts_with("https://"))
+        .expect("the invite link is clickable");
+
+    // Opening the link publishes Bob's own package on the group host, then
+    // the group admin still has to approve the resulting request.
+    bob.request_join_link(link).await.unwrap();
+    let (_, new_requests) = alice.poll_inbox().await.unwrap();
+    assert_eq!(new_requests, 1);
+    let requests = alice.store_pending_join_requests().unwrap();
+    assert_eq!(requests.len(), 1);
+    alice.approve_join_request(&requests[0]).await.unwrap();
+    assert_eq!(bob.poll_inbox().await.unwrap().0, 1);
+    let welcome = bob.store_pending_welcomes().unwrap().remove(0);
+    assert_eq!(bob.accept_welcome(&welcome).await.unwrap().gid, group.gid);
+}
+
+#[tokio::test]
 async fn one_page_is_read_and_its_continuation_left() {
     let mut world = World::new();
     let (server, pk) = world.coordinator();
