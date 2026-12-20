@@ -18,7 +18,7 @@ use hushroom_core::application::{Action, Navigation};
 
 use crate::ui::{
     Exit,
-    layout_prefs::{AnthosBaseChoice, MessageDensity, RadiusChoice},
+    layout_prefs::{AnthosBaseChoice, MessageDensity, SidebarLayout},
     store::{SettingsSection, HushroomStore},
     theme::{self, ClientStyle, HushroomPalette},
     views::common::{attach_tooltip, icon_btn, short_id, unread_pill},
@@ -538,7 +538,7 @@ fn render_theme_studio_popover(
     let anthos_dark = s.layout.anthos_is_dark();
     let cur_anthos_base = s.layout.anthos_base;
     let cur_yap_id = s.layout.theme.clone().unwrap_or_else(|| theme::DEFAULT.id.to_owned());
-    let cur_radius = s.layout.radius_preset;
+    let cur_sidebar = s.layout.sidebar_layout;
     let cur_density = s.layout.message_density;
     let cur_style = s.layout.client_style;
 
@@ -651,26 +651,28 @@ fn render_theme_studio_popover(
         palette_grid = palette_grid.child(row);
     }
 
-    // Corner radius segmented control
-    let radius_idx = RadiusChoice::ALL
-        .iter()
-        .position(|&r| r == cur_radius)
-        .unwrap_or(3);
-    let st_rad = store.clone();
-    let mut radius_seg = SegmentedControl::new("wb-radius-seg")
+    // Sidebar layout segmented control
+    let sidebar_idx = match cur_sidebar {
+        SidebarLayout::Coordinators => 0,
+        SidebarLayout::Sections => 1,
+        SidebarLayout::FolderRail => 2,
+    };
+    let st_side = store.clone();
+    let sidebar_seg = SegmentedControl::new("wb-sidebar-layout-seg")
         .with_control_size(ControlSize::Xs)
         .full_width(true)
-        .selected(radius_idx)
-        .on_select(move |idx, win, cx| {
-            if let Some(&choice) = RadiusChoice::ALL.get(idx) {
-                st_rad.update(cx, |st, cx| {
-                    st.set_radius(choice, win, cx);
-                });
-            }
+        .selected(sidebar_idx)
+        .item(SegmentItem::new("side-coords", "Coordinators"))
+        .item(SegmentItem::new("side-sections", "Folder Sections"))
+        .item(SegmentItem::new("side-rail", "Folder Rail"))
+        .on_select(move |idx, _, cx| {
+            let next = match idx {
+                1 => SidebarLayout::Sections,
+                2 => SidebarLayout::FolderRail,
+                _ => SidebarLayout::Coordinators,
+            };
+            st_side.update(cx, |st, cx| st.set_sidebar_layout(next, cx));
         });
-    for choice in RadiusChoice::ALL {
-        radius_seg = radius_seg.item(SegmentItem::new(choice.short_label(), choice.short_label()));
-    }
 
     // Message layout style & density row
     let st_den = store.clone();
@@ -752,9 +754,9 @@ fn render_theme_studio_popover(
                     div()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child("Corner Radius"),
+                        .child("Sidebar Layout"),
                 )
-                .child(radius_seg),
+                .child(sidebar_seg),
         )
         .child(
             div()
