@@ -204,6 +204,7 @@ impl Cordn {
                     .collect(),
             ),
             multi_device_enabled: md_cfg.enabled,
+            multi_device_configured: !md_cfg.eph_hex.is_empty(),
             multi_device_last_synced: md_cfg.last_synced_at,
             multi_device_stopped: md_cfg.enabled
                 && self.runtime.md_sync_stopped().ok().flatten().is_some(),
@@ -211,6 +212,13 @@ impl Cordn {
                 .enabled
                 .then(|| self.runtime.md_sync_stopped_unshown().ok().flatten())
                 .flatten(),
+            multi_device_dev_mode: md_cfg.dev_mode,
+            multi_device_dev: md_cfg
+                .dev_mode
+                .then(|| self.runtime.md_dev_info().ok())
+                .flatten(),
+            md_health: self.md_health.clone(),
+            md_health_running: self.md_health_running,
             own_name: own_profile
                 .and_then(|p| p.details.name.clone())
                 .unwrap_or_default(),

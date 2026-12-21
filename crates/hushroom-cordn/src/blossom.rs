@@ -385,6 +385,24 @@ impl BlossomClient {
         Ok(bytes)
     }
 
+    /// Whether a server answers `HEAD` for `url`, as `(status, content
+    /// length)`: a presence probe that never asks for the body (BUD-01).
+    /// Network errors come back as `Err`; a server that answers any status
+    /// at all is `Ok`, so callers see `404` rather than a refused probe.
+    pub async fn head(&self, url: &str) -> Result<(u16, Option<u64>), BlossomError> {
+        let res = self
+            .http
+            .head(url)
+            .timeout(REQUEST_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| BlossomError::Failed {
+                message: format!("Blossom head failed: {e}"),
+                status: None,
+            })?;
+        Ok((res.status().as_u16(), res.content_length()))
+    }
+
     /// A blob's response, its status checked, to read piece by piece with
     /// [`reqwest::Response::chunk`]. `within` bounds the whole of it, the
     /// body read included.

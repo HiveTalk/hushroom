@@ -17,7 +17,7 @@ use hushroom_cordn::md::{
 };
 use hushroom_cordn::mls::codecs::CordnGroup;
 use hushroom_cordn::nostr::NostrKeys;
-use hushroom_cordn::nostr::relay::RelayPool;
+use hushroom_cordn::nostr::relay::{RelayPool, now_unix_secs};
 use hushroom_cordn::nostr::signer::AccountSigner;
 use hushroom_cordn::runtime::{
     AccountRuntime, BEHIND_CHANGE_ERROR, CLEANUP_GRACE_MS, FORK_ADOPTED_NOTICE, FORK_KEPT_NOTICE,
@@ -564,6 +564,110 @@ async fn turning_sync_on_again_takes_the_tip_that_is_there() {
         .await
         .unwrap();
     assert_eq!(found.unwrap().id, tip.id, "the tip was written over");
+}
+
+#[tokio::test]
+async fn an_unlinked_device_forgets_the_pairing_and_starts_fresh() {
+    let fleet = fleet().await;
+    let desktop = &fleet.desktop;
+    fleet.desktop_publishes().await;
+    desktop
+        .pair_multi_device(&fleet.pairing_code())
+        .await
+        .unwrap();
+    let cfg = desktop.md_config().unwrap();
+    assert!(cfg.enabled && !cfg.eph_hex.is_empty());
+    let (eph, d_tag) = (cfg.eph_hex.clone(), cfg.d_tag.clone());
+
+    desktop.unlink_multi_device().unwrap();
+    let cfg = desktop.md_config().unwrap();
+    assert!(!cfg.enabled);
+    assert!(
+        cfg.eph_hex.is_empty() && cfg.d_tag.is_empty() && cfg.dek_hex.is_empty(),
+        "the pairing's keys and address were kept: {cfg:?}"
+    );
+    assert!(
+        cfg.connection_string.is_none(),
+        "the old connection string was kept"
+    );
+    assert!(
+        cfg.retired.iter().any(|r| r.eph_hex == eph),
+        "the old tip key was not kept for deleting what it uploaded"
+    );
+
+    // Enabling again makes a new pairing, not the one just let go.
+    desktop
+        .set_md_relays(vec![fleet.tip_relay.clone()])
+        .unwrap();
+    desktop.enable_multi_device().await.unwrap();
+    let cfg2 = desktop.md_config().unwrap();
+    assert!(cfg2.enabled);
+    assert_ne!(cfg2.eph_hex, eph, "the unlinked tip key came back");
+    assert_ne!(cfg2.d_tag, d_tag, "the unlinked tip address came back");
+}
+
+#[tokio::test]
+async fn the_dev_mode_setting_and_the_tip_read_history_are_kept() {
+    let fleet = fleet().await;
+    let desktop = &fleet.desktop;
+    fleet.desktop_publishes().await;
+    desktop
+        .pair_multi_device(&fleet.pairing_code())
+        .await
+        .unwrap();
+
+    desktop.set_md_dev_mode(true).unwrap();
+    assert!(desktop.md_config().unwrap().dev_mode);
+
+    // A read of the tip leaves a sighting; the same tip read again updates
+    // the sighting rather than adding another.
+    desktop.reconcile_tip().await.unwrap();
+    let info = desktop.md_dev_info().unwrap();
+    assert_eq!(info.tip_history.len(), 1);
+    assert!(!info.tip_history[0].event_id.is_empty());
+    assert!(info.tip_history[0].opened);
+    assert_eq!(info.tip_history[0].groups, 1);
+    let seen_ms = info.tip_history[0].seen_ms;
+
+    desktop.reconcile_tip().await.unwrap();
+    let info = desktop.md_dev_info().unwrap();
+    assert_eq!(info.tip_history.len(), 1, "the same tip was listed twice");
+    assert!(info.tip_history[0].seen_ms >= seen_ms);
+
+    // A different tip is another entry, newest first: one published newer
+    // than this device's own, which wins otherwise.
+    let newer = TipContents {
+        groups: Vec::new(),
+        meta: None,
+        dek_private_key_hex: Some(fleet.dek.dek_private_key_hex()),
+        servers: vec![fleet.media.clone()],
+    };
+    let tip = Tip::build(
+        &fleet.owner,
+        &fleet.eph,
+        &fleet.d_tag,
+        &newer,
+        now_unix_secs() + 60,
+    )
+    .unwrap();
+    RelayPool::new(None)
+        .publish(
+            std::slice::from_ref(&fleet.tip_relay),
+            tip.clone(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+    desktop.reconcile_tip().await.unwrap();
+    let info = desktop.md_dev_info().unwrap();
+    assert_eq!(info.tip_history.len(), 2);
+    assert_eq!(
+        info.tip_history[0].event_id, tip.id,
+        "the newer read did not move to the front"
+    );
+
+    desktop.set_md_dev_mode(false).unwrap();
+    assert!(!desktop.md_config().unwrap().dev_mode);
 }
 
 // Stage 2: each device publishes what it has for the others.
