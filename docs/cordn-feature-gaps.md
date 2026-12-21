@@ -1,12 +1,12 @@
 # Cordn Feature Gap Analysis: Hushroom vs Protocol Spec & Web Client
 
-This document details the features defined in the Cordn protocol specifications ([`spec/`](/Users/bk/github/cordn/spec)) and implemented in the original reference web client ([`Cordn-msg/cordn-web`](https://github.com/Cordn-msg/cordn-web) / `cordn.net`) that are currently missing or incomplete in **Hushroom**.
+This document details the features defined in the Cordn protocol specifications (`spec/` in the `Cordn-msg/cordn` repository) and implemented in the original reference web client ([`Cordn-msg/cordn-web`](https://github.com/Cordn-msg/cordn-web) / `cordn.net`) that are currently missing or incomplete in **Hushroom**.
 
 ---
 
 ## 1. Multi-Device State Synchronization (Full Spec Gap)
 
-*References: [`spec/applications/multi-device.md`](/Users/bk/github/cordn/spec/applications/multi-device.md), Hushroom [`docs/multi-device.md`](/Users/bk/github/hushroom/docs/multi-device.md)*
+*References: `spec/applications/multi-device.md` in `Cordn-msg/cordn`, Hushroom [`docs/multi-device.md`](multi-device.md)*
 
 - **Protocol Spec & Cordn Web:**
   - All devices belonging to an account share a **single MLS leaf** per group (one `ClientState`, one membership, shared per-epoch secrets).
