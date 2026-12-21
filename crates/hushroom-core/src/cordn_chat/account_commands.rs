@@ -14,7 +14,12 @@ struct NewGroup {
     admins: Vec<String>,
 }
 
-fn invite_outcome_notice(added: usize, links: usize, failed: usize) -> Option<String> {
+fn invite_outcome_notice(
+    added: usize,
+    links: usize,
+    failed: usize,
+    auto_admit: bool,
+) -> Option<String> {
     if links == 0 && failed == 0 {
         return None;
     }
@@ -35,7 +40,13 @@ fn invite_outcome_notice(added: usize, links: usize, failed: usize) -> Option<St
         format!("{}.", parts.join(" and "))
     };
     if links > 0 {
-        notice.push_str(" They can accept to request to join; the group may require admin approval.");
+        if auto_admit {
+            notice.push_str(" They'll join once they accept.");
+        } else {
+            notice.push_str(
+                " They can accept to request to join; the group may require admin approval.",
+            );
+        }
     }
     if failed > 0 {
         notice.push_str(&format!(
@@ -623,6 +634,10 @@ impl Cordn {
                     // Everyone picked comes in with one commit and one
                     // welcome where possible; others get a private join link.
                     if !new.members.is_empty() {
+                        let auto_admit = rt
+                            .store_folders()
+                            .map(|f| f.auto_admit_of(&g.gid))
+                            .unwrap_or(false);
                         let notice = match rt
                             .invite_members_with_links(&g.gid, &new.members)
                             .await
@@ -631,6 +646,7 @@ impl Cordn {
                                 outcome.added.len(),
                                 outcome.link_sent.len(),
                                 outcome.failed.len(),
+                                auto_admit,
                             ),
                             Err(e) => Some(format!(
                                 "Group created, but invitations couldn't be sent: {e}"
@@ -681,12 +697,17 @@ impl Cordn {
         let ev = events.clone();
         let done_tx = self.done_tx.clone();
         self.tasks.spawn(async move {
+            let auto_admit = rt
+                .store_folders()
+                .map(|f| f.auto_admit_of(&gid))
+                .unwrap_or(false);
             match rt.invite_members_with_links(&gid, &targets).await {
                 Ok(outcome) => {
                     if let Some(notice) = invite_outcome_notice(
                         outcome.added.len(),
                         outcome.link_sent.len(),
                         outcome.failed.len(),
+                        auto_admit,
                     ) {
                         let _ = done_tx.send(Done::OperationNotice(Some(notice)));
                     }

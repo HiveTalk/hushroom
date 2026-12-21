@@ -341,9 +341,19 @@ impl AccountRuntime {
             .map(|meta| meta.name.trim())
             .filter(|name| !name.is_empty())
             .unwrap_or("this group");
-        let message = format!(
-            "You’re invited to join “{name}”. Open this link in Hushroom to request to join. Hushroom will publish your key package to the group’s coordinator when you accept; the group may require an admin to approve your request.\n\n{link}"
-        );
+        let auto_admit = self
+            .store_folders()
+            .map(|folders| folders.auto_admit_of(gid))
+            .unwrap_or(false);
+        let message = if auto_admit {
+            format!(
+                "You’re invited to join “{name}”. Open this link in Hushroom to join; Hushroom will publish your key package to the group’s coordinator when you accept.\n\n{link}"
+            )
+        } else {
+            format!(
+                "You’re invited to join “{name}”. Open this link in Hushroom to request to join. Hushroom will publish your key package to the group’s coordinator when you accept; the group may require an admin to approve your request.\n\n{link}"
+            )
+        };
         for pk in missing {
             match self.create_dm(&pk, None).await {
                 Ok(dm) => match self.send_text(&dm.gid, &message, None).await {
