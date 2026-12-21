@@ -7,7 +7,7 @@
 
 use std::{collections::HashSet, rc::Rc};
 
-use gpui::{App, Entity, FontWeight, Hsla, SharedString, div, prelude::*, px};
+use gpui::{App, Entity, FontWeight, Hsla, SharedString, div, prelude::*, px, rems};
 use hushroom_core::{
     application::Action,
     chat::{Contact, CordnCommand},
@@ -497,7 +497,7 @@ pub fn render_people_directory(
     let mut frame = div()
         .relative()
         .w_full()
-        .rounded_md()
+        .rounded(p.scaled_radius(rems(0.375)))
         .border_1()
         .border_color(p.line)
         .bg(p.sunken)
@@ -650,7 +650,7 @@ fn person_row(
         .w_full()
         .h(px(ROW_HEIGHT))
         .px_2()
-        .rounded_md()
+        .rounded(p.scaled_radius(rems(0.375)))
         .flex()
         .items_center()
         .gap_2()
@@ -694,7 +694,7 @@ fn person_row(
                                 div()
                                     .flex_none()
                                     .px_1()
-                                    .rounded_sm()
+                                    .rounded(p.scaled_radius(rems(0.25)))
                                     .bg(p.accent_soft)
                                     .text_size(px(9.0))
                                     .text_color(p.accent)

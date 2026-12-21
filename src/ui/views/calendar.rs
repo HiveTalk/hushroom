@@ -13,6 +13,7 @@ use std::sync::{
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Timelike};
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, MouseButton, SharedString, div, prelude::*, px,
+    rems,
 };
 use hushroom_core::{
     application::Action,
@@ -1051,7 +1052,7 @@ pub fn row(
         .w_full()
         .min_w_0()
         .p_2()
-        .rounded_md()
+        .rounded(p.scaled_radius(rems(0.375)))
         .bg(p.sunken)
         .border_1()
         .border_color(p.line)

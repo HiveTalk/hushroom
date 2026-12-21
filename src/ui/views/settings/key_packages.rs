@@ -2,7 +2,7 @@
 //! inviting this account, and what this device holds to open the
 //! invitation with.
 
-use gpui::{App, Entity, SharedString, div, prelude::*};
+use gpui::{App, Entity, SharedString, div, prelude::*, rems};
 use hushroom_core::chat::{CoordinatorKeyPackages, CordnCommand, CordnCoordinator, KeyPackageView};
 use kit::icons::Lucide;
 use kit::ui::{Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity};
@@ -124,7 +124,7 @@ fn package_row(
         .w_full()
         .px_2p5()
         .py_1p5()
-        .rounded_md()
+        .rounded(p.scaled_radius(rems(0.375)))
         .bg(p.sunken)
         .border_1()
         .border_color(p.line)

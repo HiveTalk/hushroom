@@ -12,7 +12,7 @@ use kit::ui::{
     Kbd, ModalShell, Pressable, QrCode, SearchInput, Switch, toast_error,
     toast_info,
 };
-use gpui::{
+use gpui::{rems, 
     App, Entity, FontWeight, KeyDownEvent, MouseButton, Role, SharedString, Window, div,
     prelude::*, px,
 };
@@ -124,7 +124,7 @@ pub fn render_dialogs(
                 .w_full()
                 .py_4()
                 .px_3()
-                .rounded_lg()
+                .rounded(p.scaled_radius(rems(0.5)))
                 .bg(p.sunken)
                 .border_1()
                 .border_color(p.line)
@@ -187,7 +187,7 @@ pub fn render_dialogs(
                         .w_full()
                         .px_3()
                         .py_1p5()
-                        .rounded_md()
+                        .rounded(p.scaled_radius(rems(0.375)))
                         .bg(if is_highlighted {
                             p.active
                         } else {
@@ -455,7 +455,7 @@ pub fn render_dialogs(
                     div()
                         .w_full()
                         .py_3()
-                        .rounded_lg()
+                        .rounded(p.scaled_radius(rems(0.5)))
                         .bg(p.sunken)
                         .border_1()
                         .border_color(p.line)
@@ -480,7 +480,7 @@ pub fn render_dialogs(
             .child(
                 div()
                     .w_full()
-                    .rounded_lg()
+                    .rounded(p.scaled_radius(rems(0.5)))
                     .bg(p.sunken)
                     .border_1()
                     .border_color(p.line)
@@ -1325,7 +1325,7 @@ pub fn render_dialogs(
                             let dur_st = duration_state.clone();
                             Pressable::new(format!("mute-opt-{secs}"))
                                 .p_2()
-                                .rounded_md()
+                                .rounded(p.scaled_radius(rems(0.375)))
                                 .bg(if is_selected { p.accent_soft } else { p.sunken })
                                 .border_1()
                                 .border_color(if is_selected { p.accent } else { p.line })
@@ -1583,7 +1583,7 @@ pub fn render_dialogs(
                                                         .w_full()
                                                         .px_2()
                                                         .py_1p5()
-                                                        .rounded_md()
+                                                        .rounded(p.scaled_radius(rems(0.375)))
                                                         .bg(if chosen {
                                                             p.accent_soft
                                                         } else {
@@ -2007,7 +2007,7 @@ pub fn render_dialogs(
                                                 div()
                                                     .w_full()
                                                     .p_2p5()
-                                                    .rounded_lg()
+                                                    .rounded(p.scaled_radius(rems(0.5)))
                                                     .bg(p.sunken)
                                                     .border_1()
                                                     .border_color(p.line)
@@ -2057,7 +2057,7 @@ pub fn render_dialogs(
                                                 div()
                                                     .w_full()
                                                     .p_2p5()
-                                                    .rounded_lg()
+                                                    .rounded(p.scaled_radius(rems(0.5)))
                                                     .bg(p.sunken)
                                                     .border_1()
                                                     .border_color(p.line)
@@ -2671,7 +2671,7 @@ pub fn render_dialogs(
                                 div()
                                     .w_full()
                                     .p_2p5()
-                                    .rounded_lg()
+                                    .rounded(p.scaled_radius(rems(0.5)))
                                     .bg(p.sunken)
                                     .border_1()
                                     .border_color(p.line)
@@ -2814,7 +2814,7 @@ pub fn render_dialogs(
                         .child(
                             div()
                                 .w_full()
-                                .rounded_lg()
+                                .rounded(p.scaled_radius(rems(0.5)))
                                 .bg(p.sunken)
                                 .border_1()
                                 .border_color(p.line)
@@ -2946,7 +2946,7 @@ fn render_category_picker(
                     Pressable::new("cat-opt-none")
                         .px_2p5()
                         .py_1p5()
-                        .rounded_md()
+                        .rounded(p.scaled_radius(rems(0.375)))
                         .bg(if is_none_selected { p.accent_soft } else { p.sunken })
                         .border_1()
                         .border_color(if is_none_selected { p.accent } else { p.line })
@@ -2981,7 +2981,7 @@ fn render_category_picker(
                     Pressable::new(format!("cat-opt-{fid}"))
                         .px_2p5()
                         .py_1p5()
-                        .rounded_md()
+                        .rounded(p.scaled_radius(rems(0.375)))
                         .bg(if is_selected { p.accent_soft } else { p.sunken })
                         .border_1()
                         .border_color(if is_selected { p.accent } else { p.line })
@@ -3058,7 +3058,7 @@ fn coordinator_disclosure(
                 .w_full()
                 .px_2()
                 .py_1p5()
-                .rounded_md()
+                .rounded(p.scaled_radius(rems(0.375)))
                 .bg(p.sunken)
                 .flex()
                 .items_center()
@@ -3106,7 +3106,7 @@ fn coordinator_disclosure(
                 .w_full()
                 .px_2()
                 .py_1p5()
-                .rounded_md()
+                .rounded(p.scaled_radius(rems(0.375)))
                 .bg(p.sunken)
                 .flex()
                 .items_center()
@@ -3160,7 +3160,7 @@ fn coordinator_disclosure(
                 .w_full()
                 .px_2()
                 .py_1p5()
-                .rounded_md()
+                .rounded(p.scaled_radius(rems(0.375)))
                 .flex()
                 .items_center()
                 .gap_1p5()
@@ -3181,7 +3181,7 @@ fn coordinator_disclosure(
             d.child(
                 div()
                     .w_full()
-                    .rounded_md()
+                    .rounded(p.scaled_radius(rems(0.375)))
                     .border_1()
                     .border_color(p.line)
                     .p_1()
@@ -3373,7 +3373,7 @@ pub fn render_video_popout(
                 .id("video-popout-shell")
                 .w(px(modal_w))
                 .h(px(modal_h))
-                .rounded_xl()
+                .rounded(p.scaled_radius(rems(0.75)))
                 .overflow_hidden()
                 .border_1()
                 .border_color(gpui::white().opacity(0.14))

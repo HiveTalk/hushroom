@@ -8,7 +8,7 @@ use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity,
     DescriptionList, DescriptionText, QrCode, Tag, Textarea, toast_error,
 };
-use gpui::{App, Entity, FontWeight, div, prelude::*, px};
+use gpui::{rems, App, Entity, FontWeight, div, prelude::*, px};
 use hushroom_core::chat::{InviteLinkStyle, CordnCommand};
 
 use crate::ui::{
@@ -285,7 +285,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                             div()
                                 .w_full()
                                 .p_2p5()
-                                .rounded_md()
+                                .rounded(p.scaled_radius(rems(0.375)))
                                 .bg(p.sunken)
                                 .border_1()
                                 .border_color(p.line)
@@ -341,7 +341,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                             div()
                                 .w_full()
                                 .p_2p5()
-                                .rounded_md()
+                                .rounded(p.scaled_radius(rems(0.375)))
                                 .bg(p.sunken)
                                 .border_1()
                                 .border_color(p.line)
@@ -388,7 +388,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                             div()
                                 .w_full()
                                 .p_2p5()
-                                .rounded_md()
+                                .rounded(p.scaled_radius(rems(0.375)))
                                 .bg(p.sunken)
                                 .border_1()
                                 .border_color(p.line)
@@ -544,7 +544,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                             div()
                                 .w_full()
                                 .p_2p5()
-                                .rounded_md()
+                                .rounded(p.scaled_radius(rems(0.375)))
                                 .border_1()
                                 .border_color(p.danger)
                                 .flex()
@@ -590,7 +590,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                                 div()
                                     .w_full()
                                     .p_2p5()
-                                    .rounded_md()
+                                    .rounded(p.scaled_radius(rems(0.375)))
                                     .border_1()
                                     .border_color(p.danger)
                                     .flex()
@@ -646,7 +646,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                             d.child(
                                 div()
                                     .p_2p5()
-                                    .rounded_md()
+                                    .rounded(p.scaled_radius(rems(0.375)))
                                     .bg(p.sunken)
                                     .border_1()
                                     .border_color(p.line)
@@ -1033,7 +1033,7 @@ fn md_dev_panel(
         .w_full()
         .min_w_0()
         .p_2p5()
-        .rounded_md()
+        .rounded(p.scaled_radius(rems(0.375)))
         .bg(p.sunken)
         .border_1()
         .border_color(p.line)

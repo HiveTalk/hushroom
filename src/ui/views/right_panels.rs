@@ -13,7 +13,7 @@ use kit::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, ContextMenu,
     DropdownMenuItem,
 };
-use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
+use gpui::{rems, App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
 use hushroom_core::{
     application::Action,
     chat::{self, ChatMember, Role, CordnCommand},
@@ -229,7 +229,7 @@ pub fn render_right_panels(
             div()
                 .w_full()
                 .p_3()
-                .rounded_lg()
+                .rounded(p.scaled_radius(rems(0.5)))
                 .bg(p.sunken)
                 .border_1()
                 .border_color(p.line)
@@ -513,7 +513,7 @@ pub fn render_right_panels(
                                         .id(SharedString::from(format!("sr-hit-{ix}")))
                                         .w_full()
                                         .p_2()
-                                        .rounded_md()
+                                        .rounded(p.scaled_radius(rems(0.375)))
                                         .bg(p.sunken)
                                         .border_1()
                                         .border_color(p.line)
@@ -841,7 +841,7 @@ pub fn render_right_panels(
                                     div()
                                         .w_full()
                                         .h(px(68.0))
-                                        .rounded_t_lg()
+                                        .rounded_tl(p.scaled_radius(rems(0.5))).rounded_tr(p.scaled_radius(rems(0.5)))
                                         .bg(p.accent_soft),
                                 )
                                 .child(
@@ -1002,7 +1002,7 @@ pub fn render_right_panels(
                                         div()
                                             .w_full()
                                             .p_2p5()
-                                            .rounded_lg()
+                                            .rounded(p.scaled_radius(rems(0.5)))
                                             .bg(p.sunken)
                                             .border_1()
                                             .border_color(p.line)
@@ -1052,7 +1052,7 @@ pub fn render_right_panels(
                                         div()
                                             .w_full()
                                             .p_2p5()
-                                            .rounded_lg()
+                                            .rounded(p.scaled_radius(rems(0.5)))
                                             .bg(p.sunken)
                                             .border_1()
                                             .border_color(p.line)
@@ -1121,7 +1121,7 @@ fn render_member_row(
         .w_full()
         .px_2()
         .py_1p5()
-        .rounded_md()
+        .rounded(p.scaled_radius(rems(0.375)))
         .flex()
         .items_center()
         .gap_2()

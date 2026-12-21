@@ -15,7 +15,7 @@ use kit::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, HeaderBar, HeaderSurface, SearchInput,
     Separator, Sidebar, SidebarGroup, SidebarMenuButton, Switch,
 };
-use gpui::{App, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{rems, App, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 use hushroom_core::application::Action;
 
 use crate::ui::{
@@ -269,7 +269,7 @@ pub fn render_settings_modal(
                 .max_w_full()
                 .h(px(700.0))
                 .max_h_full()
-                .rounded_xl()
+                .rounded(p.scaled_radius(rems(0.75)))
                 .overflow_hidden()
                 .bg(p.chat)
                 .border_1()

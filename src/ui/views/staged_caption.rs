@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, KeyDownEvent, Window, div, img, prelude::*, px,
+    rems,
 };
 use hushroom_core::{application::Action, chat};
 use kit::icons::{Icon, Lucide};
@@ -184,7 +185,7 @@ impl CaptionEditor {
                     div()
                         .size(px(56.0))
                         .flex_shrink_0()
-                        .rounded_md()
+                        .rounded(p.scaled_radius(rems(0.375)))
                         .bg(p.sunken)
                         .overflow_hidden()
                         .flex()

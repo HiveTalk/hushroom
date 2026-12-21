@@ -6,7 +6,7 @@
 
 use kit::icons::{Icon, Lucide};
 use kit::ui::{Button, ButtonSize, ButtonVariant};
-use gpui::{
+use gpui::{rems, 
     App, Entity, FontWeight, ListOffset, MouseButton, Window, div, list, prelude::*, px, svg,
 };
 use hushroom_core::application::Action;
@@ -348,7 +348,7 @@ pub fn render_timeline_with_options(
                             .id("jump-unread-btn")
                             .px_2()
                             .py_0p5()
-                            .rounded_sm()
+                            .rounded(p.scaled_radius(rems(0.25)))
                             .bg(p.on_accent.opacity(0.15))
                             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                 window.prevent_default();

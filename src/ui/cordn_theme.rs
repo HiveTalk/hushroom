@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use gpui::{Context, Hsla, SharedString, rgb};
+use kit::core::StyleProfile;
 use kit::ui::{toast_error, toast_success};
 use kit::wcag_contrast;
 
@@ -137,6 +138,7 @@ pub fn palette_from_tokens(
         (hex(0x2f8f5b), hex(0xd9733a))
     };
     Ok(HushroomPalette {
+        style_profile: StyleProfile::Crisp,
         dark,
         rail: shade(background, if dark { -0.025 } else { -0.035 }),
         sidebar: background,

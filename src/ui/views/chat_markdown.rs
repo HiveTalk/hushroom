@@ -23,7 +23,7 @@ use kit::ui::{
     Button, ButtonSize, ButtonVariant, CodeBlock, InlineMarkdownPalette, MarkdownListKind,
     Separator, parse_inline_markdown_spans, styled_inline_markdown,
 };
-use gpui::{
+use gpui::{rems, 
     AnyElement, App, Entity, FontWeight, HighlightStyle, Hsla, MouseButton, RenderImage,
     SharedString, StyledText, div, img, prelude::*, px,
 };
@@ -576,7 +576,7 @@ pub fn render_chat_message_content(
                         .id(SharedString::from(format!("spoiler-txt-{ix}-{six}")))
                         .px_2()
                         .py_0p5()
-                        .rounded_sm()
+                        .rounded(p.scaled_radius(rems(0.25)))
                         .bg(if shown { p.raised } else { p.sunken })
                         .border_1()
                         .border_color(p.line)
@@ -1033,7 +1033,7 @@ fn render_blocks_into(
                             .flex_wrap()
                             .items_center()
                             .text_sm()
-                            .line_height(px(21.0))
+                            .line_height(p.scaled_leading(px(21.0)))
                             .text_color(base_fg)
                             .children(render_inline_line_with_emojis(
                                 &line,
@@ -1063,7 +1063,7 @@ fn render_blocks_into(
                             .flex_wrap()
                             .items_center()
                             .text_sm()
-                            .line_height(px(20.0))
+                            .line_height(p.scaled_leading(px(20.0)))
                             .text_color(theme.muted_foreground)
                             .children(render_inline_line_with_emojis(
                                 &line,
@@ -1205,7 +1205,7 @@ fn render_callout_block(kind: String, lines: &[String], theme: &Theme) -> AnyEle
                 .flex_wrap()
                 .items_center()
                 .text_xs()
-                .line_height(px(18.0))
+                .line_height(px(18.0 * theme.profile.body_leading_scale()))
                 .text_color(theme.foreground)
                 .children(parts),
         );
@@ -1215,7 +1215,7 @@ fn render_callout_block(kind: String, lines: &[String], theme: &Theme) -> AnyEle
         .min_w_0()
         .px_3()
         .py_2()
-        .rounded(theme.radius_md())
+        .rounded(theme.control_radius(theme.radius_md()))
         .bg(bg_tone)
         .flex()
         .items_stretch()
@@ -1335,7 +1335,7 @@ fn render_commit_header_card(
         .max_w(px(560.0))
         .px_3()
         .py_2()
-        .rounded_lg()
+        .rounded(p.scaled_radius(rems(0.5)))
         .bg(p.panel)
         .border_1()
         .border_color(p.line)
@@ -1371,7 +1371,7 @@ fn render_commit_header_card(
                             div()
                                 .px_1p5()
                                 .py_0p5()
-                                .rounded_sm()
+                                .rounded(p.scaled_radius(rems(0.25)))
                                 .bg(p.sunken)
                                 .border_1()
                                 .border_color(p.line)
@@ -1485,7 +1485,7 @@ fn render_git_card(
         .mt_1()
         .max_w(px(460.0))
         .p_3()
-        .rounded_lg()
+        .rounded(p.scaled_radius(rems(0.5)))
         .bg(p.panel)
         .border_1()
         .border_color(p.line)
@@ -1644,7 +1644,7 @@ fn render_git_list_card(
         .id(SharedString::from(format!("git-list-card-{msg_ix}")))
         .mt_1()
         .max_w(px(460.0))
-        .rounded_lg()
+        .rounded(p.scaled_radius(rems(0.5)))
         .bg(p.panel)
         .border_1()
         .border_color(p.line)
@@ -1704,7 +1704,7 @@ fn render_embed_card(
         .max_w(px(460.0))
         .px_3()
         .py_2()
-        .rounded_lg()
+        .rounded(p.scaled_radius(rems(0.5)))
         .bg(p.panel)
         .border_1()
         .border_color(p.line)
@@ -1762,7 +1762,7 @@ fn render_embed_card(
             d.child(
                 div()
                     .text_xs()
-                    .line_height(px(18.0))
+                    .line_height(p.scaled_leading(px(18.0)))
                     .text_color(p.secondary)
                     .child(emb.description.clone()),
             )
@@ -1797,7 +1797,7 @@ fn render_table_block(headers: &[String], rows: &[Vec<String>], theme: &Theme) -
     let mut tbl = div()
         .w_full()
         .min_w_0()
-        .rounded(theme.radius_md())
+        .rounded(theme.control_radius(theme.radius_md()))
         .border_1()
         .border_color(theme.border)
         .overflow_hidden()
@@ -1822,7 +1822,7 @@ fn render_table_block(headers: &[String], rows: &[Vec<String>], theme: &Theme) -
                     .flex_1()
                     .min_w_0()
                     .text_xs()
-                    .line_height(px(17.0))
+                    .line_height(px(17.0 * theme.profile.body_leading_scale()))
                     .text_color(theme.foreground)
                     .child(styled_inline_markdown(cell, theme, false)),
             );
@@ -1882,7 +1882,7 @@ fn render_list_block(
             .flex_wrap()
             .items_center()
             .text_sm()
-            .line_height(px(21.0))
+            .line_height(px(21.0 * theme.profile.body_leading_scale()))
             .text_color(base_fg)
             .children(item_parts);
         list = list.child(

@@ -16,7 +16,7 @@ use kit::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ContextMenu, DropdownMenu,
     DropdownMenuItem, Popover, Pressable, SegmentItem, SegmentedControl, Slider, Switch, Text,
 };
-use gpui::{
+use gpui::{rems, 
     App, AvailableSpace, Bounds, ContentMask, Context, Entity, FontWeight, Hsla, MouseButton,
     Render, RenderImage, Role, SharedString, Window, canvas, div, fill, hsla, linear_color_stop,
     linear_gradient, point, prelude::*, px, relative, size, svg,
@@ -513,7 +513,7 @@ pub fn render_full_call_stage_view(
                         div()
                             .px_1p5()
                             .py_0p5()
-                            .rounded_sm()
+                            .rounded(p.scaled_radius(rems(0.25)))
                             .bg(p.live.opacity(0.14))
                             .flex_shrink_0()
                             .child(
@@ -533,7 +533,7 @@ pub fn render_full_call_stage_view(
                                     .role(Role::Button)
                                     .aria_label("End-to-End Encrypted (MLS)")
                                     .p_1()
-                                    .rounded_sm()
+                                    .rounded(p.scaled_radius(rems(0.25)))
                                     .on_click(move |_, _, cx| {
                                         st_sec.update(cx, |s, cx| s.open_security_modal(cx));
                                     })
@@ -569,7 +569,7 @@ pub fn render_full_call_stage_view(
                                 )
                                 .px_2()
                                 .py_1()
-                                .rounded_md()
+                                .rounded(p.scaled_radius(rems(0.375)))
                                 .bg(if !show_non_video {
                                     p.accent_soft
                                 } else {
@@ -677,7 +677,7 @@ pub fn render_full_call_stage_view(
                         .relative()
                         .w(px(30.0))
                         .h(px(30.0))
-                        .rounded_md()
+                        .rounded(p.scaled_radius(rems(0.375)))
                         .bg(if call_chat_open {
                             p.active
                         } else {
@@ -839,7 +839,7 @@ pub fn render_full_call_stage_view(
                     .relative()
                     .w(px(220.0))
                     .h(px(140.0))
-                    .rounded(theme.radius_lg())
+                    .rounded(theme.control_radius(theme.radius_lg()))
                     .bg(card_bg)
                     .border_1()
                     .border_color(p.line)
@@ -855,7 +855,7 @@ pub fn render_full_call_stage_view(
                             .left_2()
                             .px_2()
                             .py_0p5()
-                            .rounded_md()
+                            .rounded(p.scaled_radius(rems(0.375)))
                             .bg(hsla(0.0, 0.0, 0.0, 0.58))
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -1055,7 +1055,7 @@ pub fn render_in_room_call_stage(
                     div()
                         .px_1p5()
                         .py(px(1.5))
-                        .rounded(theme.radius_sm())
+                        .rounded(theme.control_radius(theme.radius_sm()))
                         .bg(theme.surface_sunken())
                         .border_1()
                         .border_color(theme.border)
@@ -1450,7 +1450,7 @@ fn render_participant_grid(
             .h_full()
             .min_w_0()
             .min_h_0()
-            .rounded(theme.radius_lg())
+            .rounded(theme.control_radius(theme.radius_lg()))
             .when(is_dark, |d| {
                 d.bg(linear_gradient(
                     180.0,
@@ -1878,7 +1878,7 @@ fn render_stage_tile(
     let st_vol_open = store.clone();
     let pid_for_vol = tile.person_id.clone();
 
-    let outer_r = theme.radius_lg();
+    let outer_r = theme.control_radius(theme.radius_lg());
     let border_col = if tile.speaking {
         p.live
     } else if is_focused {
@@ -1953,7 +1953,7 @@ fn render_stage_tile(
                                 .aria_label(label)
                                 .h(px(btn_h))
                                 .px(px(if is_thumb { 10.0 } else { 14.0 }))
-                                .rounded_md()
+                                .rounded(p.scaled_radius(rems(0.375)))
                                 .bg(btn_bg)
                                 .border_1()
                                 .border_color(p.line.opacity(0.6))
@@ -1999,7 +1999,7 @@ fn render_stage_tile(
                                             .aria_label("Start watching multiple streams")
                                             .w(px(btn_h))
                                             .h(px(btn_h))
-                                            .rounded_md()
+                                            .rounded(p.scaled_radius(rems(0.375)))
                                             .bg(btn_bg)
                                             .border_1()
                                             .border_color(p.line.opacity(0.6))
@@ -2136,7 +2136,7 @@ fn render_stage_tile(
                                 )))
                                 .h(px(22.0))
                                 .px_1p5()
-                                .rounded_md()
+                                .rounded(p.scaled_radius(rems(0.375)))
                                 .bg(p_stop_bg)
                                 .border_1()
                                 .border_color(p.line.opacity(0.6))
@@ -2179,7 +2179,7 @@ fn render_stage_tile(
                 .max_w(px(if is_thumb { 134.0 } else { 220.0 }))
                 .px_2()
                 .py_0p5()
-                .rounded_md()
+                .rounded(p.scaled_radius(rems(0.375)))
                 .bg(hsla(0.0, 0.0, 0.05, 0.72))
                 .flex()
                 .items_center()
@@ -2688,7 +2688,7 @@ pub fn render_call_controls_bar(
             .w(px(38.0))
             .h(px(34.0))
             .flex_shrink_0()
-            .rounded_lg()
+            .rounded(p.scaled_radius(rems(0.5)))
             .bg(bg)
             .hover(move |st| st.bg(hover_bg))
             .flex()
@@ -2818,7 +2818,7 @@ pub fn render_call_controls_bar(
             div()
                 .px_1()
                 .py_1()
-                .rounded_xl()
+                .rounded(p.scaled_radius(rems(0.75)))
                 .bg(p.panel)
                 .border_1()
                 .border_color(p.line)
@@ -2883,7 +2883,7 @@ pub fn render_call_controls_bar(
             div()
                 .px_1()
                 .py_1()
-                .rounded_xl()
+                .rounded(p.scaled_radius(rems(0.75)))
                 .bg(p.panel)
                 .border_1()
                 .border_color(p.line)
@@ -2918,7 +2918,7 @@ pub fn render_call_controls_bar(
                 .w(px(56.0))
                 .h(px(40.0))
                 .flex_shrink_0()
-                .rounded_xl()
+                .rounded(p.scaled_radius(rems(0.75)))
                 .bg(p.danger)
                 .hover(move |st| st.bg(p.danger.opacity(0.85)))
                 .flex()
@@ -3061,7 +3061,7 @@ pub fn build_share_menu_content(
             .w_full()
             .px_2p5()
             .py_1p5()
-            .rounded_md()
+            .rounded(p.scaled_radius(rems(0.375)))
             .bg(if active { p.accent_soft } else { p.panel })
             .border_1()
             .border_color(if active { p.accent } else { p.line })
@@ -3127,7 +3127,7 @@ pub fn build_share_menu_content(
             div()
                 .w_full()
                 .p_2p5()
-                .rounded_md()
+                .rounded(p.scaled_radius(rems(0.375)))
                 .bg(p.sunken)
                 .text_xs()
                 .text_color(p.muted)
@@ -3180,7 +3180,7 @@ pub fn build_share_menu_content(
             div()
                 .w_full()
                 .h(px(216.0))
-                .rounded_md()
+                .rounded(p.scaled_radius(rems(0.375)))
                 .border_1()
                 .border_color(p.line)
                 .bg(p.sunken)
@@ -3352,7 +3352,7 @@ pub fn build_call_link_card_content(
                     div()
                         .px_1p5()
                         .py(px(1.5))
-                        .rounded_sm()
+                        .rounded(p.scaled_radius(rems(0.25)))
                         .bg(p.sunken)
                         .border_1()
                         .border_color(p.line)
@@ -3369,7 +3369,7 @@ pub fn build_call_link_card_content(
             div()
                 .w_full()
                 .p_2()
-                .rounded_md()
+                .rounded(p.scaled_radius(rems(0.375)))
                 .bg(p.sunken)
                 .border_1()
                 .border_color(p.line)
@@ -3419,7 +3419,7 @@ pub fn build_call_link_card_content(
                 div()
                     .w_full()
                     .p_2p5()
-                    .rounded_md()
+                    .rounded(p.scaled_radius(rems(0.375)))
                     .bg(p.sunken)
                     .border_1()
                     .border_color(p.live.opacity(0.35))
@@ -3469,7 +3469,7 @@ pub fn build_call_link_card_content(
                                 div()
                                     .px_1p5()
                                     .py_0p5()
-                                    .rounded_sm()
+                                    .rounded(p.scaled_radius(rems(0.25)))
                                     .bg(p.panel)
                                     .text_center()
                                     .text_size(px(11.5))
@@ -3492,7 +3492,7 @@ pub fn build_call_link_card_content(
                     .w_full()
                     .px_2()
                     .py_1p5()
-                    .rounded_md()
+                    .rounded(p.scaled_radius(rems(0.375)))
                     .bg(p.sunken)
                     .text_size(px(11.0))
                     .text_color(p.secondary)
@@ -3588,7 +3588,7 @@ pub fn render_fullscreen_call_portal(
                             div()
                                 .px_1p5()
                                 .py(px(1.5))
-                                .rounded(theme.radius_sm())
+                                .rounded(theme.control_radius(theme.radius_sm()))
                                 .bg(theme.surface_sunken())
                                 .border_1()
                                 .border_color(theme.border)
@@ -3859,7 +3859,7 @@ pub fn render_stream_pip(
         .left(px(pos_x))
         .w(px(PIP_W))
         .h(px(PIP_H))
-        .rounded_xl()
+        .rounded(p.scaled_radius(rems(0.75)))
         .overflow_hidden()
         .bg(gpui::black())
         .border_2()
@@ -3914,7 +3914,7 @@ pub fn render_stream_pip(
                 .max_w(px(230.0))
                 .px_1()
                 .py_0p5()
-                .rounded_sm()
+                .rounded(p.scaled_radius(rems(0.25)))
                 .invisible()
                 .group_hover("pip-hover-grp", |st| st.visible())
                 .flex()
@@ -3958,7 +3958,7 @@ pub fn render_stream_pip(
                         .id("pip-viewer-count")
                         .px_1p5()
                         .h(px(24.0))
-                        .rounded_md()
+                        .rounded(p.scaled_radius(rems(0.375)))
                         .flex()
                         .items_center()
                         .gap_1()
@@ -3977,7 +3977,7 @@ pub fn render_stream_pip(
                         .id("pip-popout-btn")
                         .w(px(26.0))
                         .h(px(24.0))
-                        .rounded_md()
+                        .rounded(p.scaled_radius(rems(0.375)))
                         .bg(hsla(0.0, 0.0, 1.0, 0.14))
                         .hover(|st| st.bg(hsla(0.0, 0.0, 1.0, 0.28)))
                         .flex()
@@ -3999,7 +3999,7 @@ pub fn render_stream_pip(
                         .id("pip-stop-watching-btn")
                         .w(px(26.0))
                         .h(px(24.0))
-                        .rounded_md()
+                        .rounded(p.scaled_radius(rems(0.375)))
                         .bg(hsla(0.0, 0.0, 0.94, 0.92))
                         .hover(|st| st.bg(gpui::white()))
                         .flex()
@@ -4340,7 +4340,7 @@ pub fn render_incoming_call_banner(
         .right(px(20.0))
         .w(px(300.0))
         .p_3()
-        .rounded_xl()
+        .rounded(p.scaled_radius(rems(0.75)))
         .bg(p.panel)
         .border_2()
         .border_color(p.live)

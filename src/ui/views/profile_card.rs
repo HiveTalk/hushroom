@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Entity, FontWeight, RenderImage, Role, SharedString, div, img, prelude::*, px,
+    AnyElement, Entity, FontWeight, RenderImage, Role, SharedString, div, img, prelude::*, px, rems,
 };
 use hushroom_core::application::{Action, CommonGroup};
 use kit::base::StateStyle;
@@ -43,14 +43,16 @@ pub fn banner(
         .w_full()
         .h(px(height))
         .flex_shrink_0()
-        .rounded_t_lg()
+        .rounded_tl(p.scaled_radius(rems(0.5)))
+        .rounded_tr(p.scaled_radius(rems(0.5)))
         .overflow_hidden()
         .bg(p.accent_soft)
         .when_some(image, |strip, image| {
             strip.child(
                 img(image)
                     .size_full()
-                    .rounded_t_lg()
+                    .rounded_tl(p.scaled_radius(rems(0.5)))
+                    .rounded_tr(p.scaled_radius(rems(0.5)))
                     .object_fit(gpui::ObjectFit::Cover),
             )
         })
@@ -144,7 +146,7 @@ pub fn groups_in_common(
                 .w_full()
                 .px_3()
                 .py_2()
-                .rounded_lg()
+                .rounded(p.scaled_radius(rems(0.5)))
                 .bg(p.sunken)
                 .border_1()
                 .border_color(p.line)
@@ -189,7 +191,7 @@ fn group_row(
             .w(px(GROUP_PICTURE))
             .h(px(GROUP_PICTURE))
             .flex_shrink_0()
-            .rounded_lg()
+            .rounded(p.scaled_radius(rems(0.5)))
             .bg(p.raised)
             .flex()
             .items_center()
@@ -218,7 +220,7 @@ fn group_row(
         .w_full()
         .px_2()
         .py_2()
-        .rounded_lg()
+        .rounded(p.scaled_radius(rems(0.5)))
         .border_1()
         .border_color(p.line)
         .flex()

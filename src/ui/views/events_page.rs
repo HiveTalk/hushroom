@@ -531,7 +531,7 @@ pub fn render(
                         .id(SharedString::from(format!("events-page-day-{day}")))
                         .w_full()
                         .h(px(44.0))
-                        .rounded_lg()
+                        .rounded(p.scaled_radius(rems(0.5)))
                         .border_1()
                         .border_color(if day == today && !chosen {
                             p.accent
@@ -578,7 +578,7 @@ pub fn render(
         div()
             .w_full()
             .p_2()
-            .rounded_xl()
+            .rounded(p.scaled_radius(rems(0.75)))
             .bg(p.sunken)
             .border_1()
             .border_color(p.line)

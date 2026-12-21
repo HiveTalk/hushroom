@@ -6,7 +6,9 @@ use kit::core::{
     Appearance, BaseColor, GlobalAppSettings, RadiusPreset, StyleProfile, Theme as AnthosTheme,
     ThemeMode,
 };
-use gpui::{App, Global, Hsla, SharedString, rgb, rgba};
+use gpui::{
+    AbsoluteLength, App, DefiniteLength, Global, Hsla, SharedString, px, rems, rgb, rgba,
+};
 
 use super::hushroom_theme::{HUSHROOM, HUSHROOM_LIGHT};
 use super::layout_prefs::Layout;
@@ -52,9 +54,24 @@ pub struct HushroomPalette {
     pub reply_spine: Hsla,
     pub tooltip: Hsla,
     pub avatar: Hsla,
+    /// The active [`StyleProfile`], baked in by [`Self::with_style_profile`] so
+    /// views can scale radii and leading without carrying the theme around.
+    /// Not a color token — `palette_tokens!` does not list it and themes do
+    /// not persist it.
+    pub style_profile: StyleProfile,
 }
 
 impl Global for HushroomPalette {}
+
+/// Multiplies a length by a profile factor, keeping `Rems` as `Rems` so
+/// window zoom (`rem_size`) still applies and `Fraction` passes through.
+fn scale_definite(length: DefiniteLength, factor: f32) -> DefiniteLength {
+    match length {
+        DefiniteLength::Absolute(AbsoluteLength::Pixels(p)) => px(f32::from(p) * factor).into(),
+        DefiniteLength::Absolute(AbsoluteLength::Rems(r)) => rems(r.0 * factor).into(),
+        fraction @ DefiniteLength::Fraction(_) => fraction,
+    }
+}
 
 /// Names every color of a [`HushroomPalette`] by its field name, so a saved
 /// custom theme keeps all of them and not only the six the editor shows.
@@ -198,6 +215,7 @@ pub const YAP: BuiltInTheme = BuiltInTheme {
     id: "yap",
     name: "Yap",
     palette: HushroomPalette {
+    style_profile: StyleProfile::Crisp,
         dark: true,
         rail: hex_rgb(0x111215),
         sidebar: hex_rgb(0x17181c),
@@ -243,6 +261,7 @@ pub const BONFIRE: BuiltInTheme = BuiltInTheme {
     id: "bonfire",
     name: "Bonfire",
     palette: HushroomPalette {
+    style_profile: StyleProfile::Crisp,
         dark: true,
         rail: hex_rgb(0x121214),
         sidebar: hex_rgb(0x121214),
@@ -288,6 +307,7 @@ pub const CATPPUCCIN_MOCHA: BuiltInTheme = BuiltInTheme {
     id: "catppuccin-mocha",
     name: "Catppuccin Mocha",
     palette: HushroomPalette {
+    style_profile: StyleProfile::Crisp,
         dark: true,
         rail: hex_rgb(0x11111b),
         sidebar: hex_rgb(0x181825),
@@ -333,6 +353,7 @@ pub const DRACULA: BuiltInTheme = BuiltInTheme {
     id: "dracula",
     name: "Dracula",
     palette: HushroomPalette {
+    style_profile: StyleProfile::Crisp,
         dark: true,
         rail: hex_rgb(0x191a21),
         sidebar: hex_rgb(0x21222c),
@@ -378,6 +399,7 @@ pub const NORD: BuiltInTheme = BuiltInTheme {
     id: "nord",
     name: "Nord",
     palette: HushroomPalette {
+    style_profile: StyleProfile::Crisp,
         dark: true,
         rail: hex_rgb(0x242932),
         sidebar: hex_rgb(0x292e39),
@@ -423,6 +445,7 @@ pub const GRUVBOX_DARK: BuiltInTheme = BuiltInTheme {
     id: "gruvbox-dark",
     name: "Gruvbox Dark",
     palette: HushroomPalette {
+    style_profile: StyleProfile::Crisp,
         dark: true,
         rail: hex_rgb(0x1d2021),
         sidebar: hex_rgb(0x222424),
@@ -468,6 +491,7 @@ pub const TOKYO_NIGHT: BuiltInTheme = BuiltInTheme {
     id: "tokyo-night",
     name: "Tokyo Night",
     palette: HushroomPalette {
+    style_profile: StyleProfile::Crisp,
         dark: true,
         rail: hex_rgb(0x13131a),
         sidebar: hex_rgb(0x16161e),
@@ -513,6 +537,7 @@ pub const NAVY: BuiltInTheme = BuiltInTheme {
     id: "navy",
     name: "Navy",
     palette: HushroomPalette {
+    style_profile: StyleProfile::Crisp,
         dark: true,
         rail: hex_rgb(0x0d1422),
         sidebar: hex_rgb(0x101a2b),
@@ -558,6 +583,7 @@ pub const CATPPUCCIN_LATTE: BuiltInTheme = BuiltInTheme {
     id: "catppuccin-latte",
     name: "Catppuccin Latte",
     palette: HushroomPalette {
+    style_profile: StyleProfile::Crisp,
         dark: false,
         rail: hex_rgb(0xdce0e8),
         sidebar: hex_rgb(0xe6e9ef),
@@ -603,6 +629,7 @@ pub const ROSE_PINE_DAWN: BuiltInTheme = BuiltInTheme {
     id: "rose-pine-dawn",
     name: "Rose Pine Dawn",
     palette: HushroomPalette {
+    style_profile: StyleProfile::Crisp,
         dark: false,
         rail: hex_rgb(0xdfdad9),
         sidebar: hex_rgb(0xf2e9e1),
@@ -648,6 +675,7 @@ pub const SAKURA: BuiltInTheme = BuiltInTheme {
     id: "sakura",
     name: "Sakura",
     palette: HushroomPalette {
+    style_profile: StyleProfile::Crisp,
         dark: false,
         rail: hex_rgb(0xf6dbe5),
         sidebar: hex_rgb(0xfcecf2),
@@ -693,6 +721,7 @@ pub const NAVY_LIGHT: BuiltInTheme = BuiltInTheme {
     id: "navy-light",
     name: "Navy Light",
     palette: HushroomPalette {
+    style_profile: StyleProfile::Crisp,
         dark: false,
         rail: hex_rgb(0xe1e8f4),
         sidebar: hex_rgb(0xeef2f9),
@@ -818,6 +847,43 @@ impl HushroomPalette {
         }
     }
 
+    /// This palette as the given [`StyleProfile`] paints it: its border and
+    /// edge tokens softened or reinforced, and under Glass its raised
+    /// surfaces translucent, so the views painted straight from the palette
+    /// show the profile too. Kit components scale the same factors off
+    /// [`AnthosTheme`] at their own call sites — apply this to the palette
+    /// handed to views, never to the one a theme is converted from, or the
+    /// scale lands twice.
+    pub fn with_style_profile(mut self, profile: StyleProfile) -> Self {
+        self.style_profile = profile;
+        let scale = |c: Hsla| c.opacity((c.a * profile.border_alpha_scale()).clamp(0.0, 1.0));
+        self.line = scale(self.line);
+        self.edge = scale(self.edge);
+        self.outline = scale(self.outline);
+        self.outline_chat = scale(self.outline_chat);
+        self.outline_field = scale(self.outline_field);
+        if profile == StyleProfile::Glass {
+            self.raised = self.raised.opacity(if self.dark { 0.72 } else { 0.82 });
+        }
+        self
+    }
+
+    /// A corner radius under the profile's radius scale — `rems` stay `rems`
+    /// so window zoom still applies. `rounded(p.scaled_radius(rems(0.5)))`.
+    pub fn scaled_radius(&self, length: impl Into<AbsoluteLength>) -> AbsoluteLength {
+        match length.into() {
+            AbsoluteLength::Pixels(p) => {
+                px(f32::from(p) * self.style_profile.radius_scale()).into()
+            }
+            AbsoluteLength::Rems(r) => rems(r.0 * self.style_profile.radius_scale()).into(),
+        }
+    }
+
+    /// A line height under the profile's body leading scale.
+    pub fn scaled_leading(&self, length: impl Into<DefiniteLength>) -> DefiniteLength {
+        scale_definite(length.into(), self.style_profile.body_leading_scale())
+    }
+
     /// Synthesizes a 4-tier [`HushroomPalette`] directly from an [`kit::core::Theme`]
     /// so every Anthos Handbook `BaseColor` palette (in both Light and Dark appearances)
     /// drives Hushroom's rail, sidebar, timeline, and composer with 100% token fidelity.
@@ -845,6 +911,7 @@ impl HushroomPalette {
         let row_hover = t.muted.opacity(if dark { 0.42 } else { 0.55 });
         Self {
             dark,
+            style_profile: t.profile,
             rail,
             sidebar: t.sidebar,
             panel: t.popover,
@@ -1103,13 +1170,15 @@ pub fn resolve_layout_themes(layout: &Layout) -> (HushroomPalette, AnthosTheme, 
             .with_profile(profile);
         anthos_theme.font_sans = SharedString::from("DM Sans");
         anthos_theme.font_mono = SharedString::from("Consolas");
-        let palette = HushroomPalette::from_anthos_theme(&anthos_theme);
+        let palette = HushroomPalette::from_anthos_theme(&anthos_theme).with_style_profile(profile);
         let name = base.variant_name(appearance).to_owned();
         (palette, anthos_theme, name)
     } else {
-        let (_, palette, name) = lookup(layout.theme.as_deref(), &layout.custom_themes);
-        let anthos_theme = to_anthos_theme_with_profile(&palette, base, radius, profile);
-        (palette, anthos_theme, name)
+        let (_, raw_palette, name) = lookup(layout.theme.as_deref(), &layout.custom_themes);
+        // The theme is converted from the palette as saved; the profile is
+        // scaled onto the copy the views get, so it is not counted twice.
+        let anthos_theme = to_anthos_theme_with_profile(&raw_palette, base, radius, profile);
+        (raw_palette.with_style_profile(profile), anthos_theme, name)
     }
 }
 

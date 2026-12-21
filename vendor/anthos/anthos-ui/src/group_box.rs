@@ -131,10 +131,10 @@ impl RenderOnce for GroupBox {
             .gap_3()
             .when(self.variant == GroupBoxVariant::Outline, |d| {
                 d.p_4()
-                    .rounded(theme.radius_lg())
+                    .rounded(theme.control_radius(theme.radius_lg()))
                     .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.card)
+                    .border_color(theme.effective_border())
+                    .bg(theme.card_surface_bg())
             })
             .when(self.variant == GroupBoxVariant::Fill, |d| {
                 d.p_4()

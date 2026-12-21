@@ -6,7 +6,7 @@ use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, Progress,
     Select, Slider,
 };
-use gpui::{App, Context, Entity, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{rems, App, Context, Entity, FontWeight, SharedString, div, prelude::*, px};
 use hushroom_core::{
     application::Action,
     sounds::{Sound, SoundSet},
@@ -531,7 +531,7 @@ pub fn render_keybinds(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
             div()
                 .w_full()
                 .p_2p5()
-                .rounded_lg()
+                .rounded(p.scaled_radius(rems(0.5)))
                 .bg(p.sunken)
                 .border_1()
                 .border_color(p.line)
@@ -852,7 +852,7 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
                     div()
                         .w_full()
                         .p_3()
-                        .rounded_lg()
+                        .rounded(p.scaled_radius(rems(0.5)))
                         .bg(p.sunken)
                         .border_1()
                         .border_color(p.line)
@@ -948,7 +948,7 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
                     div()
                         .w_full()
                         .p_3()
-                        .rounded_lg()
+                        .rounded(p.scaled_radius(rems(0.5)))
                         .bg(p.sunken)
                         .border_1()
                         .border_color(p.line)

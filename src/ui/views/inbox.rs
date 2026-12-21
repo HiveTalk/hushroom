@@ -8,7 +8,7 @@ use kit::icons::{Icon, Lucide};
 use kit::primitives::Side;
 use kit::scroll::SmoothScrollViewport;
 use kit::ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Text};
-use gpui::{
+use gpui::{rems, 
     App, Entity, FontWeight, MouseButton, SharedString, Window, anchored, deferred, div, point,
     prelude::*, px,
 };
@@ -113,7 +113,7 @@ pub fn render_inbox_popout(
                         div()
                             .w_full()
                             .p_2p5()
-                            .rounded_lg()
+                            .rounded(p.scaled_radius(rems(0.5)))
                             // A direct chat's row stands out: the unread
                             // notice in the window bar is for it.
                             .bg(if direct { p.accent_soft } else { p.sunken })
@@ -190,7 +190,7 @@ pub fn render_inbox_popout(
                         div()
                             .w_full()
                             .p_2p5()
-                            .rounded_lg()
+                            .rounded(p.scaled_radius(rems(0.5)))
                             .bg(p.sunken)
                             .border_1()
                             .border_color(p.line)
@@ -249,7 +249,7 @@ pub fn render_inbox_popout(
                                 .w_full()
                                 .px_2p5()
                                 .py_1p5()
-                                .rounded_lg()
+                                .rounded(p.scaled_radius(rems(0.5)))
                                 .bg(p.sunken)
                                 .border_1()
                                 .border_color(p.line)
@@ -305,7 +305,7 @@ pub fn render_inbox_popout(
                             div()
                                 .w_full()
                                 .p_2p5()
-                                .rounded_lg()
+                                .rounded(p.scaled_radius(rems(0.5)))
                                 .bg(p.sunken)
                                 .border_1()
                                 .border_color(p.line)
@@ -409,7 +409,7 @@ pub fn render_inbox_popout(
                             div()
                                 .w_full()
                                 .p_2p5()
-                                .rounded_lg()
+                                .rounded(p.scaled_radius(rems(0.5)))
                                 .bg(p.sunken)
                                 .border_1()
                                 .border_color(p.accent.opacity(0.4))
@@ -510,7 +510,7 @@ pub fn render_inbox_popout(
         .right_4()
         .w(px(420.0))
         .h(px(470.0))
-        .rounded_xl()
+        .rounded(p.scaled_radius(rems(0.75)))
         .bg(p.panel)
         .border_1()
         .border_color(p.line)

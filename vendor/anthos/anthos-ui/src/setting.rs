@@ -230,7 +230,10 @@ impl RenderOnce for SettingGroup {
             let row = div()
                 .w_full()
                 .min_w_0()
-                .when(!is_last, |d| d.border_b_1().border_color(theme.border.opacity(0.65)))
+                .when(!is_last, |d| {
+                    let border = theme.effective_border();
+                    d.border_b_1().border_color(border.opacity(border.a * 0.65))
+                })
                 .child(item);
             gbox = gbox.child(row);
         }
@@ -333,7 +336,7 @@ impl RenderOnce for SettingPage {
             .min_w_0()
             .pb_3()
             .border_b_1()
-            .border_color(theme.border)
+            .border_color(theme.effective_border())
             .flex()
             .items_start()
             .justify_between()

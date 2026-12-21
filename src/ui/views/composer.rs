@@ -14,7 +14,7 @@ use kit::primitives::{Align, Side};
 use kit::scroll::SmoothScrollViewport;
 use kit::text::{Input, ensure_input_keybindings};
 use kit::ui::{Button, ButtonSize, ButtonVariant, Popover, Text, toast_error, toast_success};
-use gpui::{
+use gpui::{rems, 
     App, Context, CursorStyle, Entity, EntityInputHandler, ExternalPaths, FontWeight, Global,
     KeyBinding, KeyDownEvent, MouseButton, RenderImage, Role, SharedString, Window, div, img,
     prelude::*, px,
@@ -258,7 +258,7 @@ pub fn render_composer(
                     .min_h(px(54.0))
                     .px_3()
                     .py_2p5()
-                    .rounded_lg()
+                    .rounded(p.scaled_radius(rems(0.5)))
                     .bg(p.sunken)
                     .border_1()
                     .border_color(p.line)
@@ -298,7 +298,7 @@ pub fn render_composer(
                     .w_full()
                     .px_2p5()
                     .py_1p5()
-                    .rounded_md()
+                    .rounded(p.scaled_radius(rems(0.375)))
                     .bg(if active {
                         p.active
                     } else {
@@ -353,7 +353,7 @@ pub fn render_composer(
                 .w_full()
                 .mb_1()
                 .p_1p5()
-                .rounded_lg()
+                .rounded(p.scaled_radius(rems(0.5)))
                 .bg(p.panel)
                 .border_1()
                 .border_color(p.line)
@@ -409,7 +409,7 @@ pub fn render_composer(
                         Some(ri) => img(ri.clone())
                             .w(px(20.0))
                             .h(px(20.0))
-                            .rounded_sm()
+                            .rounded(p.scaled_radius(rems(0.25)))
                             .object_fit(gpui::ObjectFit::Contain)
                             .into_any_element(),
                         None => Icon::new(Lucide::Sparkles)
@@ -423,7 +423,7 @@ pub fn render_composer(
                             .w_full()
                             .px_2p5()
                             .py_1()
-                            .rounded_md()
+                            .rounded(p.scaled_radius(rems(0.375)))
                             .bg(if active {
                                 p.active
                             } else {
@@ -459,7 +459,7 @@ pub fn render_composer(
                                 div()
                                     .px_1p5()
                                     .py_0p5()
-                                    .rounded_sm()
+                                    .rounded(p.scaled_radius(rems(0.25)))
                                     .bg(p.sunken)
                                     .text_size(px(10.0))
                                     .text_color(p.accent)
@@ -476,7 +476,7 @@ pub fn render_composer(
                             .w_full()
                             .px_2p5()
                             .py_1()
-                            .rounded_md()
+                            .rounded(p.scaled_radius(rems(0.375)))
                             .bg(if active {
                                 p.active
                             } else {
@@ -517,7 +517,7 @@ pub fn render_composer(
                 .w_full()
                 .mb_1()
                 .p_1p5()
-                .rounded_lg()
+                .rounded(p.scaled_radius(rems(0.5)))
                 .bg(p.panel)
                 .border_1()
                 .border_color(p.line)
@@ -651,7 +651,7 @@ pub fn render_composer(
                     })
                     .w(px(192.0))
                     .p_2()
-                    .rounded_lg()
+                    .rounded(p.scaled_radius(rems(0.5)))
                     .bg(p.panel)
                     .border_1()
                     .border_color(if is_shrunk { p.accent } else { p.line })
@@ -662,7 +662,7 @@ pub fn render_composer(
                         div()
                             .w_full()
                             .h(px(84.0))
-                            .rounded_md()
+                            .rounded(p.scaled_radius(rems(0.375)))
                             .bg(p.sunken)
                             .overflow_hidden()
                             .flex()
@@ -691,7 +691,7 @@ pub fn render_composer(
                                     div()
                                         .px_1p5()
                                         .py_0p5()
-                                        .rounded_sm()
+                                        .rounded(p.scaled_radius(rems(0.25)))
                                         .bg(p.accent.opacity(0.18))
                                         .text_size(px(9.5))
                                         .font_weight(FontWeight::SEMIBOLD)
@@ -707,7 +707,7 @@ pub fn render_composer(
                                 .w_full()
                                 .px_2()
                                 .py_1()
-                                .rounded_md()
+                                .rounded(p.scaled_radius(rems(0.375)))
                                 .bg(if is_shrunk {
                                     p.accent.opacity(0.18)
                                 } else {
@@ -944,7 +944,7 @@ pub fn render_composer(
             .w_full()
             .px_2p5()
             .py_1p5()
-            .rounded_md()
+            .rounded(p.scaled_radius(rems(0.375)))
             .cursor(CursorStyle::PointingHand)
             .hover(move |s| s.bg(p.hover))
             .flex()
@@ -976,7 +976,7 @@ pub fn render_composer(
                     .w_full()
                     .px_2()
                     .py_1()
-                    .rounded_md()
+                    .rounded(p.scaled_radius(rems(0.375)))
                     .cursor(CursorStyle::PointingHand)
                     .hover(move |s| s.bg(p.hover))
                     .flex()
@@ -1017,7 +1017,7 @@ pub fn render_composer(
                         .w_full()
                         .px_2p5()
                         .py_1p5()
-                        .rounded_md()
+                        .rounded(p.scaled_radius(rems(0.375)))
                         .cursor(CursorStyle::PointingHand)
                         .hover(move |s| s.bg(p.hover))
                         .flex()
@@ -1149,7 +1149,7 @@ pub fn render_composer(
         colon_candidates.len()
     };
 
-    let outer_r = cx.theme().radius_lg();
+    let outer_r = cx.theme().control_radius(cx.theme().radius_lg());
     let inner_r = cx.theme().concentric_radius(outer_r, px(4.0));
     let ring_color = cx.theme().ring;
     let is_focused = composer_input.read(cx).focus_handle.is_focused(window);
@@ -1230,7 +1230,7 @@ pub fn render_composer(
                         div().when(!typing_line.is_empty(), |chip| {
                             chip.px_2()
                                 .py_0p5()
-                                .rounded_sm()
+                                .rounded(p.scaled_radius(rems(0.25)))
                                 .bg(p.chat.opacity(0.92))
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight::MEDIUM)
@@ -1245,7 +1245,7 @@ pub fn render_composer(
                                 .flex_shrink_0()
                                 .px_2()
                                 .py_0p5()
-                                .rounded_sm()
+                                .rounded(p.scaled_radius(rems(0.25)))
                                 .bg(p.chat.opacity(0.92))
                                 .text_size(px(10.5))
                                 .text_color(p.faint)
@@ -1797,7 +1797,7 @@ fn build_expression_picker_popover(
     let mode_bar = div()
         .w_full()
         .p_1()
-        .rounded_lg()
+        .rounded(p.scaled_radius(rems(0.5)))
         .bg(p.sunken)
         .border_1()
         .border_color(p.line)
@@ -1813,7 +1813,7 @@ fn build_expression_picker_popover(
                 .flex_1()
                 .py_1()
                 .px_2()
-                .rounded_md()
+                .rounded(p.scaled_radius(rems(0.375)))
                 .bg(if active {
                     p.panel
                 } else {
@@ -1901,7 +1901,7 @@ fn build_expression_picker_popover(
         div()
             .w_full()
             .p_2()
-            .rounded_lg()
+            .rounded(p.scaled_radius(rems(0.5)))
             .bg(p.sunken)
             .border_1()
             .border_color(p.line)
@@ -2039,7 +2039,7 @@ fn build_expression_picker_popover(
                 .w_full()
                 .px_1()
                 .py_0p5()
-                .rounded_md()
+                .rounded(p.scaled_radius(rems(0.375)))
                 .bg(p.sunken)
                 .flex()
                 .items_center()
@@ -2057,7 +2057,7 @@ fn build_expression_picker_popover(
                                     .id(SharedString::from(format!("ecat-btn-{cix}")))
                                     .w(px(36.0))
                                     .h(px(28.0))
-                                    .rounded_md()
+                                    .rounded(p.scaled_radius(rems(0.375)))
                                     .bg(if active {
                                         p.active
                                     } else {
@@ -2181,7 +2181,7 @@ fn build_expression_picker_popover(
                                                                         ))
                                                                         .w(px(34.0))
                                                                         .h(px(34.0))
-                                                                        .rounded_md()
+                                                                        .rounded(p.scaled_radius(rems(0.375)))
                                                                         .bg(p.sunken)
                                                                         .flex()
                                                                         .items_center()
@@ -2274,7 +2274,7 @@ fn build_expression_picker_popover(
                                                             )))
                                                             .w(px(32.0))
                                                             .h(px(32.0))
-                                                            .rounded_md()
+                                                            .rounded(p.scaled_radius(rems(0.375)))
                                                             .flex()
                                                             .items_center()
                                                             .justify_center()
@@ -2357,7 +2357,7 @@ fn build_expression_picker_popover(
                                         .id(SharedString::from(format!("sticker-tile-{six}")))
                                         .w(px(82.0))
                                         .p_1p5()
-                                        .rounded_lg()
+                                        .rounded(p.scaled_radius(rems(0.5)))
                                         .bg(p.sunken)
                                         .border_1()
                                         .border_color(p.line)
@@ -2444,7 +2444,7 @@ fn build_expression_picker_popover(
             let size_toggle_bar = div()
                 .w_full()
                 .p_1p5()
-                .rounded_lg()
+                .rounded(p.scaled_radius(rems(0.5)))
                 .bg(p.sunken)
                 .border_1()
                 .border_color(if gif_shrink_inline { p.accent } else { p.line })
@@ -2603,7 +2603,7 @@ fn build_expression_picker_popover(
                                                 .id(SharedString::from(format!("gif-tile-{gix}")))
                                                 .w(px(114.0))
                                                 .p_1p5()
-                                                .rounded_lg()
+                                                .rounded(p.scaled_radius(rems(0.5)))
                                                 .bg(p.sunken)
                                                 .border_1()
                                                 .border_color(p.line)
@@ -2666,7 +2666,7 @@ fn build_expression_picker_popover(
                                                     div()
                                                         .w_full()
                                                         .h(px(74.0))
-                                                        .rounded_md()
+                                                        .rounded(p.scaled_radius(rems(0.375)))
                                                         .bg(p.panel)
                                                         .overflow_hidden()
                                                         .flex()
@@ -2712,7 +2712,7 @@ fn build_expression_picker_popover(
                                                         .child(
                                                             div()
                                                                 .px_1()
-                                                                .rounded_sm()
+                                                                .rounded(p.scaled_radius(rems(0.25)))
                                                                 .bg(if gif_shrink_inline {
                                                                     p.accent.opacity(0.2)
                                                                 } else {
@@ -2867,7 +2867,7 @@ fn nostr_build_gifs(
                         .id(SharedString::from(format!("nostr-build-gif-{ix}")))
                         .w(px(112.0))
                         .h(px(84.0))
-                        .rounded_md()
+                        .rounded(p.scaled_radius(rems(0.375)))
                         .overflow_hidden()
                         .bg(p.sunken)
                         .border_1()
