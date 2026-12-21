@@ -64,6 +64,35 @@ pub struct StoredMdState {
     /// republish carries forward what this device does not change, such as
     /// another app's last-resort key package (Cordn multi-device 4.2).
     pub last_meta: Option<crate::md::MetaDocument>,
+    /// The tips this device has read, newest first: what the dev-mode
+    /// panel's transition history shows. Bounded by [`MD_TIP_HISTORY_KEPT`].
+    #[serde(default)]
+    pub tip_history: Vec<StoredTipObs>,
+}
+
+/// The most tip reads the dev-mode history keeps.
+pub const MD_TIP_HISTORY_KEPT: usize = 20;
+
+/// One read of the tip, as the dev-mode history shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredTipObs {
+    /// When this device read it, Unix milliseconds.
+    pub seen_ms: i64,
+    /// The outer tip event's id; empty when the relays that answered held
+    /// none, or none answered.
+    pub event_id: String,
+    /// The outer event's `created_at`, in seconds.
+    pub tip_created_at: Option<i64>,
+    /// Group documents it listed.
+    pub groups: usize,
+    /// Whether it named a meta document.
+    pub meta: bool,
+    /// Whether it opened with this account. A tip that does not is not
+    /// this account's to follow.
+    pub opened: bool,
+    /// How many of the asked relays answered at all.
+    pub answered: usize,
 }
 
 /// A document this device put on a server for the account's other devices,
@@ -218,6 +247,9 @@ pub struct StoredCommitPoint {
 #[serde(default)]
 pub struct StoredMdConfig {
     pub enabled: bool,
+    /// The dev-mode panel in Settings stays open while this is set: the
+    /// tip, its read history and the relay/document probes it can run.
+    pub dev_mode: bool,
     pub dek_hex: String,
     pub eph_hex: String,
     pub d_tag: String,

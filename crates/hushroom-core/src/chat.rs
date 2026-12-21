@@ -1924,6 +1924,10 @@ pub use crate::cordn_chat::{
     CordnCoordinator, CordnJoinRequest, CordnProfileCard, CordnRoomDetails, CordnSnapshot, CordnStart,
     CordnWelcome, RelayHealth, RelayState, CoordinatorKeyPackages, KeyPackageView, EventDraft, event_draft, event_draft_changing, default_greeting,
 };
+/// What the dev-mode panel and the health check show, from the runtime's
+/// [`CordnSnapshot`] fields.
+#[cfg(feature = "cordn")]
+pub use hushroom_cordn::runtime::{MdDevInfo, MdHealth};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Start {

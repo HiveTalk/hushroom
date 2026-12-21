@@ -94,6 +94,7 @@ impl AccountRuntime {
         let _guard = lock.lock().await;
         let read_at = now_unix_millis();
         let tip = self.read_tip(&cfg).await?;
+        self.note_tip_seen(read_at, &tip);
         if tip.answered == 0 {
             return Ok(TipReconcile::default());
         }

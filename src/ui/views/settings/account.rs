@@ -17,11 +17,12 @@ use crate::ui::{
     views::{
         common::{
             SegmentedTab, copy_with_toast, pick_file_async, render_avatar, save_file_async,
-            segmented_tabs,
+            segmented_tabs, short_id,
         },
-        settings::labeled_field,
+        settings::{labeled_field, toggle_row},
     },
 };
+use hushroom_core::chat::MdHealth;
 /// What the devices section says above its controls, as a heading and a
 /// sentence: what linking cannot undo or protect (docs/multi-device.md).
 const MULTI_DEVICE_NOTICE: (&str, &str) = (
@@ -53,6 +54,9 @@ pub(crate) fn sync_stopped_to_show(
 
 /// What making a new pairing code does, asked before it is made.
 pub(crate) const NEW_PAIRING_CODE_NOTICE: &str = "This makes a new pairing code and stops the old one working. Your other devices stop syncing with this one until you paste the new code on each of them. Do this if the code may have leaked.";
+
+/// What unlinking this device does, asked before it is done.
+pub(crate) const UNLINK_DEVICE_NOTICE: &str = "This stops syncing on this device and forgets the whole pairing it held: the sync key's address, its throwaway key and the document key. Turning sync on again starts a fresh pairing; it does not resume this one. Your other devices keep syncing with each other. If this device should sync again, paste a pairing code from one of them.";
 
 /// What turning sync on does, said beside the button: it uses the pairing
 /// this device had, or makes one, and is not how to join another device.
@@ -132,6 +136,10 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
     let st_md_disable = store.clone();
     let st_md_rotate = store.clone();
     let st_md_dismiss = store.clone();
+    let st_md_unlink = store.clone();
+    let st_md_dev = store.clone();
+    let st_md_health = store.clone();
+    let st_md_debug = store.clone();
     let md_enabled = snap.multi_device_enabled;
     let md_stopped = snap.multi_device_stopped;
     // The pairing URI holds a private key, so it is in the state only while
@@ -700,7 +708,27 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                                 .state(&md_in)
                                 .placeholder("Paste the pairing code from another Hushroom device"),
                             &p,
-                        )),
+                        ))
+                        .child(toggle_row(
+                            "acct-md-dev-mode",
+                            "Developer Mode",
+                            "Show what this device reads and writes for sync, and check its relays and document servers, when troubleshooting.",
+                            snap.multi_device_dev_mode,
+                            &p,
+                            move |on, _, cx| {
+                                st_md_dev.update(cx, |s, cx| {
+                                    s.cordn_cmd(CordnCommand::SetMdDevMode { on }, cx);
+                                });
+                            },
+                        ))
+                        .when(snap.multi_device_dev_mode, |d| {
+                            d.child(md_dev_panel(
+                                &snap,
+                                &p,
+                                st_md_health.clone(),
+                                st_md_debug.clone(),
+                            ))
+                        }),
                 )
                 .footer(
                     div()
@@ -778,6 +806,22 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                                     .on_click(move |_, _, cx| {
                                         st_md_disable.update(cx, |s, cx| {
                                             s.cordn_cmd(CordnCommand::DisableMultiDevice, cx);
+                                        });
+                                    }),
+                            )
+                        })
+                        // A pairing that is off can still be let go, which is
+                        // how a link made by mistake is taken back.
+                        .when(snap.multi_device_configured, |d| {
+                            d.child(
+                                Button::new("acct-md-unlink", "Unlink This Device")
+                                    .size(ButtonSize::Sm)
+                                    .variant(ButtonVariant::Ghost)
+                                    .icon(Lucide::Trash)
+                                    .on_click(move |_, _, cx| {
+                                        st_md_unlink.update(cx, |s, cx| {
+                                            s.confirm_unlink_device = true;
+                                            cx.notify();
                                         });
                                     }),
                             )
@@ -937,6 +981,494 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                 }),
         )
         .into_any_element()
+}
+
+/// A label/value row inside the dev-mode panel.
+fn dev_row(label: &str, value: impl Into<gpui::SharedString>, p: &HushroomPalette) -> gpui::Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .items_start()
+        .gap_3()
+        .child(
+            div()
+                .w(px(110.0))
+                .flex_shrink_0()
+                .text_xs()
+                .text_color(p.muted)
+                .child(label.to_owned()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_xs()
+                .text_color(p.text)
+                .child(value.into()),
+        )
+}
+
+/// A small heading over a dev-mode section.
+fn dev_heading(title: &str, p: &HushroomPalette) -> gpui::Div {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::BOLD)
+        .text_color(p.secondary)
+        .child(title.to_owned())
+}
+
+/// The dev-mode panel: what this device reads and writes for sync, its
+/// tip-read history, and the relay and document-server probes of the
+/// health check.
+fn md_dev_panel(
+    snap: &hushroom_core::chat::CordnSnapshot,
+    p: &HushroomPalette,
+    st_health: Entity<HushroomStore>,
+    st_debug: Entity<HushroomStore>,
+) -> gpui::AnyElement {
+    let dev = snap.multi_device_dev.clone().unwrap_or_default();
+    let empty = dev.d_tag.is_empty() && dev.eph_pubkey.is_none();
+    div()
+        .w_full()
+        .min_w_0()
+        .p_2p5()
+        .rounded_md()
+        .bg(p.sunken)
+        .border_1()
+        .border_color(p.line)
+        .flex()
+        .flex_col()
+        .gap_2()
+        .when(empty, |d| {
+            d.child(
+                div()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child("No sync key is set up on this device: turn sync on or pair first."),
+            )
+        })
+        .when(!empty, |d| {
+            d.child(dev_heading("This Device", p))
+                .child(dev_row(
+                    "Tip key",
+                    dev.eph_pubkey
+                        .as_deref()
+                        .map(short_id)
+                        .unwrap_or_else(|| "—".to_owned()),
+                    p,
+                ))
+                .child(dev_row(
+                    "Tip address",
+                    if dev.d_tag.is_empty() {
+                        "—".to_owned()
+                    } else {
+                        short_id(&dev.d_tag)
+                    },
+                    p,
+                ))
+                .child(dev_row(
+                    "Sealing",
+                    if dev.owner_sealed {
+                        "account key only (no document key)"
+                    } else {
+                        "document key"
+                    },
+                    p,
+                ))
+                .child(dev_row(
+                    "Last synced",
+                    dev.last_synced_at
+                        .filter(|ts| *ts > 0)
+                        .and_then(|ts| u64::try_from(ts).ok())
+                        .map(|ts| {
+                            format!(
+                                "{}, {}",
+                                hushroom_core::clock::day(ts),
+                                hushroom_core::clock::time(ts)
+                            )
+                        })
+                        .unwrap_or_else(|| "never".to_owned()),
+                    p,
+                ))
+                .child(dev_row(
+                    "Tip relays",
+                    if dev.relays.is_empty() {
+                        "the live relay set".to_owned()
+                    } else {
+                        dev.relays.join("\n")
+                    },
+                    p,
+                ))
+                .child(dev_row(
+                    "Doc servers",
+                    if dev.servers.is_empty() {
+                        "the account's Blossom servers".to_owned()
+                    } else {
+                        dev.servers.join("\n")
+                    },
+                    p,
+                ))
+                .child(dev_row("Old tip keys", dev.retired_keys.to_string(), p))
+                .child(dev_heading("Taken In So Far", p))
+                .child(dev_row("Group documents", dev.docs_taken_in.to_string(), p))
+                .child(dev_row("Removed", dev.docs_removed.to_string(), p))
+                .child(dev_row(
+                    "Meta document",
+                    dev.meta_address
+                        .as_deref()
+                        .map(short_id)
+                        .unwrap_or_else(|| "none".to_owned()),
+                    p,
+                ))
+                .child(dev_row(
+                    "Owed republish",
+                    dev.outbox_commit_points.to_string(),
+                    p,
+                ))
+                .child(dev_row(
+                    "Uploads tracked",
+                    dev.uploads_tracked.to_string(),
+                    p,
+                ))
+                .when(!dev.held_groups.is_empty(), |d| {
+                    d.child(dev_row(
+                        "Held groups",
+                        dev.held_groups
+                            .iter()
+                            .map(|g| short_id(g))
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                        p,
+                    ))
+                })
+        })
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Button::new(
+                        "acct-md-health",
+                        if snap.md_health_running {
+                            "Checking…"
+                        } else {
+                            "Check Health"
+                        },
+                    )
+                    .size(ButtonSize::Xs)
+                    .variant(ButtonVariant::Secondary)
+                    .icon(Lucide::Activity)
+                    .disabled(snap.md_health_running)
+                    .on_click(move |_, _, cx| {
+                        st_health.update(cx, |s, cx| {
+                            s.cordn_cmd(CordnCommand::CheckMdHealth, cx);
+                        });
+                    }),
+                )
+                .child(
+                    Button::new("acct-md-debug-copy", "Copy Debug Info")
+                        .size(ButtonSize::Xs)
+                        .variant(ButtonVariant::Ghost)
+                        .icon(Lucide::Copy)
+                        .on_click(move |_, _, cx| {
+                            st_debug.update(cx, |s, cx| {
+                                if let Some(snap) = s.app.state.cordn.as_ref() {
+                                    copy_with_toast("debug info", md_debug_text(snap), cx);
+                                }
+                            });
+                        }),
+                ),
+        )
+        .when_some(snap.md_health.as_ref(), |d, result| match result {
+            Err(e) => d.child(
+                div()
+                    .text_xs()
+                    .text_color(p.danger)
+                    .child(format!("Health check: {e}")),
+            ),
+            Ok(health) => d.child(md_health_block(health, p)),
+        })
+        .when(!dev.tip_history.is_empty(), |d| {
+            d.child(dev_heading("Tip Reads", p)).children(
+                dev.tip_history.iter().map(|obs| {
+                    let when = u64::try_from(obs.seen_ms / 1000)
+                        .map(|ts| {
+                            format!(
+                                "{}, {}",
+                                hushroom_core::clock::day(ts),
+                                hushroom_core::clock::time(ts)
+                            )
+                        })
+                        .unwrap_or_else(|_| obs.seen_ms.to_string());
+                    let what = if obs.event_id.is_empty() {
+                        if obs.answered > 0 {
+                            "no tip".to_owned()
+                        } else {
+                            format!("{} relays silent", obs.answered)
+                        }
+                    } else if obs.opened {
+                        format!(
+                            "{} · {} docs{}",
+                            short_id(&obs.event_id),
+                            obs.groups,
+                            if obs.meta { " + meta" } else { "" }
+                        )
+                    } else {
+                        format!("{} · not this account's", short_id(&obs.event_id))
+                    };
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .flex_shrink_0()
+                                .child(when),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(p.text)
+                                .truncate()
+                                .child(what),
+                        )
+                }),
+            )
+        })
+        .into_any_element()
+}
+
+/// The health check's answers: the tip on each relay, then each document
+/// address on each server.
+fn md_health_block(health: &MdHealth, p: &HushroomPalette) -> gpui::Div {
+    let coherent = health
+        .relays
+        .iter()
+        .filter_map(|r| r.event_id.as_deref())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .child(dev_heading("Health Check", p))
+        .children(health.relays.iter().map(|r| {
+            let (mark, color) = if r.event_id.is_some() {
+                ("✓", p.live)
+            } else if r.answered {
+                ("·", p.secondary)
+            } else {
+                ("✗", p.danger)
+            };
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().text_xs().text_color(color).child(mark))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(p.text)
+                        .truncate()
+                        .child(r.relay.clone()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .flex_shrink_0()
+                        .child(match (&r.event_id, r.created_at) {
+                            (Some(id), Some(at)) => format!(
+                                "{} @ {}",
+                                short_id(id),
+                                u64::try_from(at)
+                                    .map(|ts| hushroom_core::clock::time(ts).to_string())
+                                    .unwrap_or_else(|_| at.to_string())
+                            ),
+                            (Some(id), None) => short_id(id),
+                            _ if r.answered => "no tip".to_owned(),
+                            _ => "no answer".to_owned(),
+                        }),
+                )
+        }))
+        .when_some(health.tip.as_ref(), |d, tip| {
+            d.child(
+                div()
+                    .text_xs()
+                    .text_color(if coherent > 1 { p.danger } else { p.muted })
+                    .child(if coherent > 1 {
+                        format!(
+                            "The relays do not agree: {coherent} different tips are out."
+                        )
+                    } else {
+                        format!(
+                            "Tip {}: {} group documents{} · {} servers.",
+                            short_id(&tip.event_id),
+                            tip.groups.len(),
+                            if tip.meta.is_some() { " + meta" } else { "" },
+                            tip.servers.len()
+                        )
+                    }),
+            )
+        })
+        .when(!health.blobs.is_empty(), |d| {
+            d.child(dev_heading("Documents", p))
+                .children(health.blobs.iter().map(|b| {
+                    let ok = b.status.is_some_and(|s| (200..300).contains(&s));
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(if ok { p.live } else { p.danger })
+                                .child(if ok { "✓" } else { "✗" }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text)
+                                .truncate()
+                                .flex_shrink_0()
+                                .w(px(150.0))
+                                .child(short_id(&b.address)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .truncate()
+                                .flex_shrink_0()
+                                .w(px(80.0))
+                                .child(b.gid.as_deref().map(short_id).unwrap_or_else(|| {
+                                    "meta".to_owned()
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .truncate()
+                                .child(b.server.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .flex_shrink_0()
+                                .child(match (b.status, b.size) {
+                                    (Some(s), Some(n)) => format!("{s} · {} B", n),
+                                    (Some(s), None) => s.to_string(),
+                                    _ => b
+                                        .error
+                                        .clone()
+                                        .unwrap_or_else(|| "unreachable".to_owned()),
+                                }),
+                        )
+                }))
+        })
+}
+
+/// The debug report `Copy Debug Info` puts on the clipboard: the device's
+/// sync setup and the last health check's answers, as plain text.
+fn md_debug_text(snap: &hushroom_core::chat::CordnSnapshot) -> String {
+    let dev = snap.multi_device_dev.clone().unwrap_or_default();
+    let mut out = String::from("Hushroom multi-device debug info\n");
+    out.push_str(&format!(
+        "enabled={} configured={} stopped={}\n",
+        snap.multi_device_enabled, snap.multi_device_configured, snap.multi_device_stopped
+    ));
+    out.push_str(&format!(
+        "tip_key={} tip_address={} sealing={} last_synced={:?}\n",
+        dev.eph_pubkey.as_deref().unwrap_or("none"),
+        if dev.d_tag.is_empty() { "none" } else { &dev.d_tag },
+        if dev.owner_sealed { "owner" } else { "dek" },
+        dev.last_synced_at
+    ));
+    out.push_str(&format!(
+        "tip_relays={:?}\ndoc_servers={:?}\n",
+        dev.relays, dev.servers
+    ));
+    out.push_str(&format!(
+        "docs_in={} removed={} meta={} outbox={} uploads={} held={:?} old_keys={}\n",
+        dev.docs_taken_in,
+        dev.docs_removed,
+        dev.meta_address.as_deref().unwrap_or("none"),
+        dev.outbox_commit_points,
+        dev.uploads_tracked,
+        dev.held_groups,
+        dev.retired_keys
+    ));
+    if !dev.tip_history.is_empty() {
+        out.push_str("tip reads (newest first):\n");
+        for obs in &dev.tip_history {
+            out.push_str(&format!(
+                "  {} event={} tip_at={:?} docs={} meta={} opened={} answered={}\n",
+                obs.seen_ms, obs.event_id, obs.tip_created_at, obs.groups, obs.meta,
+                obs.opened, obs.answered
+            ));
+        }
+    }
+    if let Some(result) = &snap.md_health {
+        match result {
+            Err(e) => out.push_str(&format!("health check failed: {e}\n")),
+            Ok(health) => {
+                out.push_str("health check:\n");
+                for r in &health.relays {
+                    out.push_str(&format!(
+                        "  relay {} answered={} event={} at={:?}\n",
+                        r.relay,
+                        r.answered,
+                        r.event_id.as_deref().unwrap_or("none"),
+                        r.created_at
+                    ));
+                }
+                if let Some(tip) = &health.tip {
+                    out.push_str(&format!(
+                        "  tip {} at={} docs={} meta={:?} servers={:?} dek={}\n",
+                        tip.event_id,
+                        tip.created_at,
+                        tip.groups.len(),
+                        tip.meta,
+                        tip.servers,
+                        tip.has_document_key
+                    ));
+                }
+                for b in &health.blobs {
+                    out.push_str(&format!(
+                        "  doc {} {} on {} status={:?} size={:?} err={:?}\n",
+                        b.address,
+                        b.gid.as_deref().unwrap_or("meta"),
+                        b.server,
+                        b.status,
+                        b.size,
+                        b.error
+                    ));
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]

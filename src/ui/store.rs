@@ -579,6 +579,9 @@ pub struct HushroomStore {
     pub confirm_remove_coordinator: Option<String>,
     /// Making a new pairing code was asked for and waits to be confirmed.
     pub confirm_new_pairing_code: bool,
+    /// Unlinking this device from sync was asked for and waits to be
+    /// confirmed.
+    pub confirm_unlink_device: bool,
     /// The sync stop last shown over the chat, by when it was found, so it
     /// is not shown again before the runtime has noted it.
     pub sync_stopped_seen: Option<i64>,
@@ -1228,6 +1231,7 @@ impl HushroomStore {
             confirm_set_aside: false,
             confirm_remove_coordinator: None,
             confirm_new_pairing_code: false,
+            confirm_unlink_device: false,
             sync_stopped_seen: None,
             key_storage_line: None,
             sign_in_busy: false,

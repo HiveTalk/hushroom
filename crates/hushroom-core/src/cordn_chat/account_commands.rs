@@ -336,6 +336,9 @@ impl Cordn {
                 self.on_pair_multi_device(connection_string).await
             }
             CordnCommand::DisableMultiDevice => self.on_disable_multi_device(events),
+            CordnCommand::UnlinkMultiDevice => self.on_unlink_multi_device(events),
+            CordnCommand::SetMdDevMode { on } => self.on_set_md_dev_mode(on, events),
+            CordnCommand::CheckMdHealth => self.on_check_md_health(events),
             CordnCommand::RotatePairingCode => self.on_rotate_pairing_code(),
             CordnCommand::DismissSyncStopped => {
                 if let Err(e) = self.runtime.dismiss_md_sync_stopped() {
@@ -1255,6 +1258,40 @@ impl Cordn {
             let _ = events.send(Event::PairingUri(None));
             self.publish_snapshot(events);
         }
+    }
+
+    fn on_unlink_multi_device(&mut self, events: &UnboundedSender<Event>) {
+        if let Err(e) = self.runtime.unlink_multi_device() {
+            let _ = events.send(Event::Error(format!("Couldn't unlink this device: {e}")));
+        } else {
+            let _ = events.send(Event::PairingUri(None));
+            // The health check's answers were of the pairing just dropped.
+            self.md_health = None;
+            self.publish_snapshot(events);
+        }
+    }
+
+    fn on_set_md_dev_mode(&mut self, on: bool, events: &UnboundedSender<Event>) {
+        if let Err(e) = self.runtime.set_md_dev_mode(on) {
+            let _ = events.send(Event::Error(format!(
+                "Couldn't change the dev-mode setting: {e}"
+            )));
+        }
+        self.publish_snapshot(events);
+    }
+
+    fn on_check_md_health(&mut self, events: &UnboundedSender<Event>) {
+        if self.md_health_running {
+            return;
+        }
+        self.md_health_running = true;
+        self.publish_snapshot(events);
+        let rt = self.runtime.clone();
+        let done_tx = self.done_tx.clone();
+        self.tasks.spawn(async move {
+            let result = rt.md_health().await.map_err(|e| e.to_string());
+            let _ = done_tx.send(Done::MdHealth(result));
+        });
     }
 
     fn on_reveal_pairing_uri(&mut self, reveal: bool, events: &UnboundedSender<Event>) {

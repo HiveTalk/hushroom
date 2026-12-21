@@ -447,6 +447,17 @@ pub enum CordnCommand {
         connection_string: String,
     },
     DisableMultiDevice,
+    /// Stop syncing and drop the whole pairing this device holds, so a
+    /// later link or code starts a fresh setup.
+    UnlinkMultiDevice,
+    /// Whether the dev-mode panel stays open in Settings.
+    SetMdDevMode {
+        on: bool,
+    },
+    /// Run the dev-mode health check: the tip on every relay, every
+    /// document address on every server. Answered in the snapshot's
+    /// `md_health`.
+    CheckMdHealth,
     /// Replace the pairing code with a new one (Cordn multi-device 11),
     /// answered like enabling, with [`Event::PairingUri`].
     RotatePairingCode,
@@ -630,6 +641,9 @@ pub struct CordnSnapshot {
     /// They stay on this device and are never published.
     pub petnames: Arc<std::collections::BTreeMap<String, String>>,
     pub multi_device_enabled: bool,
+    /// Whether this device holds a pairing at all, on or off: unlinking it
+    /// can be offered either way.
+    pub multi_device_configured: bool,
     pub multi_device_last_synced: Option<i64>,
     /// Another device of the account moved a group on and its state never
     /// reached this one: sync with it has stopped, as when a new pairing
@@ -637,6 +651,15 @@ pub struct CordnSnapshot {
     pub multi_device_stopped: bool,
     /// When that was found, while it has not yet been shown over the chat.
     pub multi_device_stopped_unshown: Option<i64>,
+    /// Whether the dev-mode panel stays open in Settings.
+    pub multi_device_dev_mode: bool,
+    /// What the dev-mode panel shows of this device's sync state, only
+    /// while dev mode is on.
+    pub multi_device_dev: Option<hushroom_cordn::runtime::MdDevInfo>,
+    /// The last health check's result, or the error it ended with.
+    pub md_health: Option<Result<hushroom_cordn::runtime::MdHealth, String>>,
+    /// Whether a health check is running.
+    pub md_health_running: bool,
     pub own_name: String,
     pub own_display_name: String,
     pub own_about: String,
@@ -1134,6 +1157,8 @@ pub(crate) enum Done {
     KeyPackages(u64, Vec<CoordinatorKeyPackages>),
     /// Linked devices were just enabled: the URI to pair the next one with.
     PairingReady(SecretString),
+    /// The dev-mode health check's result, or the error it ended with.
+    MdHealth(Result<hushroom_cordn::runtime::MdHealth, String>),
     OperationNotice(Option<String>),
 }
 
@@ -1377,6 +1402,10 @@ pub(crate) struct Cordn {
     /// count that puts the askings in order.
     key_packages: key_package_answers::Answers,
     key_package_readings: key_package_answers::Readings,
+    /// The dev-mode health check's last result, kept until the next one
+    /// finishes or the pairing is unlinked.
+    md_health: Option<Result<hushroom_cordn::runtime::MdHealth, String>>,
+    md_health_running: bool,
     emoji_packs: Vec<EmojiPack>,
     user_gifs: Vec<UserGif>,
     custom_emoji_pictures: HashMap<String, Arc<Picture>>,
@@ -1595,6 +1624,8 @@ impl Cordn {
             watched_coordinators: HashSet::new(),
             key_packages: key_package_answers::Answers::default(),
             key_package_readings: key_package_answers::Readings::default(),
+            md_health: None,
+            md_health_running: false,
             emoji_packs: vec![BuiltInPack::pack()],
             user_gifs: Vec::new(),
             custom_emoji_pictures,
@@ -2137,6 +2168,11 @@ impl Cordn {
                 }
                 Done::PairingReady(uri) => {
                     let _ = events.send(Event::PairingUri(Some(uri)));
+                }
+                Done::MdHealth(result) => {
+                    self.md_health = Some(result);
+                    self.md_health_running = false;
+                    self.publish_snapshot(events);
                 }
                 Done::OperationNotice(Some(msg)) => {
                     let _ = events.send(Event::Error(msg));

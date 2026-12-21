@@ -1712,6 +1712,7 @@ pub fn render_dialogs(
         });
     let confirm_set_aside = s.confirm_set_aside;
     let confirm_new_pairing_code = s.confirm_new_pairing_code;
+    let confirm_unlink_device = s.confirm_unlink_device;
     // The coordinator being removed, with what goes with it.
     let removing_coordinator = s.confirm_remove_coordinator.as_ref().and_then(|pk| {
         s.app
@@ -2313,6 +2314,34 @@ pub fn render_dialogs(
     }
     #[cfg(not(feature = "cordn"))]
     let _ = confirm_new_pairing_code;
+
+    #[cfg(feature = "cordn")]
+    if confirm_unlink_device {
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        nodes.push(
+            AlertDialog::new("confirm-unlink-device", "Unlink This Device?")
+                .open(true)
+                .description(crate::ui::views::settings::account::UNLINK_DEVICE_NOTICE)
+                .confirm_label("Unlink This Device")
+                .destructive(true)
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |s, cx| {
+                        s.confirm_unlink_device = false;
+                        s.cordn_cmd(CordnCommand::UnlinkMultiDevice, cx);
+                    });
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| {
+                        s.confirm_unlink_device = false;
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        );
+    }
+    #[cfg(not(feature = "cordn"))]
+    let _ = confirm_unlink_device;
 
     if let Some(coordinator) = removing_coordinator {
         let st_ok = store.clone();

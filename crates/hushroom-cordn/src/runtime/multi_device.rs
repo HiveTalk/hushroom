@@ -1,8 +1,106 @@
 //! Linked devices: the multi-device tip, pairing, and the folders and read marks
 //! it carries between an account's devices.
 
+use super::md_documents::{TipRead, WAIT};
 use super::*;
 use crate::md::TipWrite;
+use crate::nostr::event::NostrEvent;
+use crate::store::{MD_TIP_HISTORY_KEPT, StoredTipObs};
+
+/// What the dev-mode panel shows of this device's sync setup, all of it
+/// read from the local stores: nothing here leaves the device.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MdDevInfo {
+    /// Whether sync is on.
+    pub enabled: bool,
+    /// The public half of the throwaway key that signs the tip.
+    pub eph_pubkey: Option<String>,
+    /// The tip's addressable `d` tag.
+    pub d_tag: String,
+    /// The relays the tip is published to and read from; empty means the
+    /// live relay set is used.
+    pub relays: Vec<String>,
+    /// The document servers this device uploads to.
+    pub servers: Vec<String>,
+    /// Whether the tip carries no document key (7).
+    pub owner_sealed: bool,
+    /// When a tip last came or went, Unix seconds.
+    pub last_synced_at: Option<i64>,
+    /// Earlier tip keys kept for deleting what they uploaded.
+    pub retired_keys: usize,
+    /// Group documents taken in at their addresses.
+    pub docs_taken_in: usize,
+    /// Tombstones recorded against them.
+    pub docs_removed: usize,
+    /// The meta document last taken in or published, as an address.
+    pub meta_address: Option<String>,
+    /// Outbound commits and removals still owed a republish.
+    pub outbox_commit_points: usize,
+    /// Uploaded documents not yet deleted under this device's key.
+    pub uploads_tracked: usize,
+    /// Groups held from apply by unconfirmed outbound commits (8.4).
+    pub held_groups: Vec<String>,
+    /// The tips this device has read, newest first.
+    pub tip_history: Vec<StoredTipObs>,
+}
+
+/// What the dev-mode health check reads: each tip relay's copy of the
+/// tip, the newest tip opened, and a `HEAD` of every address the tip
+/// names on every document server (BUD-01). It reads only.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MdHealth {
+    /// Each asked relay's answer, in the order asked.
+    pub relays: Vec<MdRelayProbe>,
+    /// The newest tip any relay answered with. None when none answered.
+    pub tip: Option<MdTip>,
+    /// Each document address on each document server.
+    pub blobs: Vec<MdBlobProbe>,
+}
+
+/// What one relay answered for the tip.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MdRelayProbe {
+    pub relay: String,
+    /// Whether the relay answered at all.
+    pub answered: bool,
+    /// The tip event it holds, when it does.
+    pub event_id: Option<String>,
+    /// That event's `created_at`, Unix seconds.
+    pub created_at: Option<i64>,
+}
+
+/// The newest tip, opened with this account.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MdTip {
+    /// The outer tip event's id and `created_at`.
+    pub event_id: String,
+    pub created_at: i64,
+    /// Each group's document address, as `(gid, address)`.
+    pub groups: Vec<(String, String)>,
+    /// The meta document's address, when listed.
+    pub meta: Option<String>,
+    /// The document servers the tip advertises.
+    pub servers: Vec<String>,
+    /// Whether it carries the document key.
+    pub has_document_key: bool,
+}
+
+/// Whether one document address answered `HEAD` on one server.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MdBlobProbe {
+    pub server: String,
+    /// The document's sha256 address.
+    pub address: String,
+    /// The group it is for, or none for the meta document.
+    pub gid: Option<String>,
+    /// The HTTP status the server answered, when it answered.
+    pub status: Option<u16>,
+    /// The blob's `Content-Length`, when the server sent one.
+    pub size: Option<u64>,
+    /// The network error instead of a status, when the server never
+    /// answered.
+    pub error: Option<String>,
+}
 
 impl AccountRuntime {
     pub fn store_folders(&self) -> Result<FolderDoc, RuntimeError> {
@@ -40,6 +138,226 @@ impl AccountRuntime {
         }
         let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
         Ok(())
+    }
+
+    /// Whether the dev-mode panel stays open in Settings.
+    pub fn set_md_dev_mode(&self, on: bool) -> Result<(), RuntimeError> {
+        let mut cfg = self.md_config()?;
+        cfg.dev_mode = on;
+        self.store.locked().save_md_config(&cfg)?;
+        let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
+        Ok(())
+    }
+
+    /// Stops syncing and drops the whole pairing this device holds: the
+    /// tip's address, its throwaway key and the document key, so a later
+    /// link or pairing code starts a fresh setup rather than resuming
+    /// this one. What this device uploaded still gets deleted under the
+    /// retired key when nothing needs it (12); the account's other
+    /// devices keep syncing on. Link again with a connection string.
+    pub fn unlink_multi_device(&self) -> Result<(), RuntimeError> {
+        let mut cfg = self.md_config()?;
+        cfg.retire_current("");
+        cfg.enabled = false;
+        cfg.dek_hex.clear();
+        cfg.eph_hex.clear();
+        cfg.d_tag.clear();
+        cfg.relays.clear();
+        cfg.servers.clear();
+        cfg.connection_string = None;
+        cfg.owner_sealed = false;
+        cfg.last_synced_at = None;
+        {
+            let store = self.store.locked();
+            store.save_md_config(&cfg)?;
+            store.set_md_sync_stopped(None)?;
+        }
+        let _ = self.events_tx.send(RuntimeEvent::SettingsChanged);
+        Ok(())
+    }
+
+    /// What the dev-mode panel shows, all of it read from the local
+    /// stores: nothing here leaves the device.
+    pub fn md_dev_info(&self) -> Result<MdDevInfo, RuntimeError> {
+        let cfg = self.md_config()?;
+        let store = self.store.locked();
+        let state = store.load_md_state().unwrap_or_default();
+        let outbox = store.load_md_outbox().unwrap_or_default();
+        let uploads = store.load_md_uploads().unwrap_or_default();
+        let held_groups = store.md_held_groups().unwrap_or_default();
+        Ok(MdDevInfo {
+            enabled: cfg.enabled,
+            eph_pubkey: NostrKeys::parse_secret(&cfg.eph_hex)
+                .ok()
+                .map(|k| k.public_key_hex().to_string()),
+            d_tag: cfg.d_tag.clone(),
+            relays: cfg.relays.clone(),
+            servers: cfg.servers.clone(),
+            owner_sealed: cfg.owner_sealed,
+            last_synced_at: cfg.last_synced_at,
+            retired_keys: cfg.retired.len(),
+            docs_taken_in: state.groups.len(),
+            docs_removed: state.removed.len(),
+            meta_address: state.meta.clone(),
+            outbox_commit_points: outbox.commit_points.values().map(Vec::len).sum(),
+            uploads_tracked: uploads.len(),
+            held_groups,
+            tip_history: state.tip_history,
+        })
+    }
+
+    /// The dev-mode health check: each tip relay is asked for the tip, the
+    /// newest answer is opened, and every address it names is `HEAD`ed on
+    /// every document server (BUD-01). It reads only — nothing is
+    /// published, uploaded or deleted — so it is safe to run whenever.
+    pub async fn md_health(&self) -> Result<MdHealth, RuntimeError> {
+        let cfg = self.md_config()?;
+        if cfg.eph_hex.is_empty() || cfg.d_tag.is_empty() {
+            return Err(RuntimeError::Invalid(
+                "no sync tip is set up to check".into(),
+            ));
+        }
+        let eph = NostrKeys::parse_secret(&cfg.eph_hex)
+            .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+        let eph_pub = eph.public_key_hex().to_string();
+        let mut relays = self.effective_tip_relays(&cfg.relays);
+        if relays.is_empty() {
+            return Err(RuntimeError::Invalid("no relays to check".into()));
+        }
+        relays.dedup();
+        let mut join = tokio::task::JoinSet::new();
+        for relay in relays {
+            let pool = self.relays.clone();
+            let (pk, d_tag) = (eph_pub.clone(), cfg.d_tag.clone());
+            join.spawn(async move {
+                let out = pool
+                    .query_replaceable_with_answered(
+                        std::slice::from_ref(&relay),
+                        &pk,
+                        TIP_OUTER_KIND,
+                        &d_tag,
+                        WAIT,
+                    )
+                    .await;
+                (relay, out)
+            });
+        }
+        let mut probes = Vec::new();
+        let mut newest: Option<NostrEvent> = None;
+        while let Some(done) = join.join_next().await {
+            let Ok((relay, out)) = done else {
+                continue;
+            };
+            let (outer, answered) = out.unwrap_or_default();
+            if let Some(outer) = &outer
+                && newest
+                    .as_ref()
+                    .is_none_or(|n| (outer.created_at, &outer.id) > (n.created_at, &n.id))
+            {
+                newest = Some(outer.clone());
+            }
+            probes.push(MdRelayProbe {
+                relay,
+                answered: answered > 0,
+                event_id: outer.as_ref().map(|o| o.id.clone()),
+                created_at: outer.map(|o| o.created_at),
+            });
+        }
+        probes.sort_by(|a, b| a.relay.cmp(&b.relay));
+        let contents = match &newest {
+            Some(outer) => Tip::open_with_signer(outer, &self.signer).await,
+            None => None,
+        };
+        let mut blobs = Vec::new();
+        if let Some(contents) = &contents {
+            let servers = self.document_servers(&cfg, contents);
+            let mut join = tokio::task::JoinSet::new();
+            for (gid, address) in contents
+                .groups
+                .iter()
+                .map(|g| (Some(g.gid.clone()), g.address.clone()))
+                .chain(contents.meta.iter().map(|m| (None, m.clone())))
+            {
+                for server in &servers {
+                    let blossom = self.blossom.clone();
+                    let url = format!("{server}/{address}");
+                    let (server, address, gid) = (server.clone(), address.clone(), gid.clone());
+                    join.spawn(async move {
+                        let (status, size, error) = match blossom.head(&url).await {
+                            Ok((status, size)) => (Some(status), size, None),
+                            Err(e) => (None, None, Some(e.to_string())),
+                        };
+                        MdBlobProbe {
+                            server,
+                            address,
+                            gid,
+                            status,
+                            size,
+                            error,
+                        }
+                    });
+                }
+            }
+            while let Some(done) = join.join_next().await {
+                if let Ok(probe) = done {
+                    blobs.push(probe);
+                }
+            }
+            blobs.sort_by(|a, b| {
+                (a.gid.as_deref().unwrap_or(""), &a.address, &a.server).cmp(&(
+                    b.gid.as_deref().unwrap_or(""),
+                    &b.address,
+                    &b.server,
+                ))
+            });
+        }
+        Ok(MdHealth {
+            relays: probes,
+            tip: contents.as_ref().map(|c| MdTip {
+                event_id: newest.as_ref().map(|o| o.id.clone()).unwrap_or_default(),
+                created_at: newest.as_ref().map(|o| o.created_at).unwrap_or_default(),
+                groups: c
+                    .groups
+                    .iter()
+                    .map(|g| (g.gid.clone(), g.address.clone()))
+                    .collect(),
+                meta: c.meta.clone(),
+                servers: c.servers.clone(),
+                has_document_key: c.dek_private_key_hex.is_some(),
+            }),
+            blobs,
+        })
+    }
+
+    /// What a dev-mode sighting of the tip leaves in the history: the
+    /// newest first, the same tip seen again updating rather than
+    /// repeating. `seen_ms` is the read's own timestamp.
+    pub(super) fn note_tip_seen(&self, seen_ms: i64, tip: &TipRead) {
+        let obs = StoredTipObs {
+            seen_ms,
+            event_id: tip.outer.as_ref().map(|o| o.id.clone()).unwrap_or_default(),
+            tip_created_at: tip.outer.as_ref().map(|o| o.created_at),
+            groups: tip.contents.as_ref().map(|c| c.groups.len()).unwrap_or(0),
+            meta: tip.contents.as_ref().is_some_and(|c| c.meta.is_some()),
+            opened: tip.outer.is_some() && tip.contents.is_some(),
+            answered: tip.answered,
+        };
+        let store = self.store.locked();
+        let Ok(mut state) = store.load_md_state() else {
+            return;
+        };
+        if let Some(first) = state.tip_history.first_mut()
+            && !obs.event_id.is_empty()
+            && first.event_id == obs.event_id
+        {
+            first.seen_ms = obs.seen_ms;
+            first.answered = obs.answered;
+            let _ = store.save_md_state(&state);
+            return;
+        }
+        state.tip_history.insert(0, obs);
+        state.tip_history.truncate(MD_TIP_HISTORY_KEPT);
+        let _ = store.save_md_state(&state);
     }
 
     pub(super) fn effective_tip_relays(&self, configured: &[String]) -> Vec<String> {
@@ -235,6 +553,7 @@ impl AccountRuntime {
         before.retire_current(&payload.ephemeral_private_key_hex);
         let cfg = StoredMdConfig {
             enabled: true,
+            dev_mode: before.dev_mode,
             owner_sealed: parsed.dek_private_key_hex.is_none(),
             dek_hex: parsed.dek_private_key_hex.unwrap_or_default(),
             eph_hex: payload.ephemeral_private_key_hex,
