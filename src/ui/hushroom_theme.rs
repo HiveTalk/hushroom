@@ -14,12 +14,15 @@
 //!
 //! [`Layout::read`]: super::layout_prefs::Layout::read
 
+use kit::core::StyleProfile;
+
 use super::theme::{BuiltInTheme, HushroomPalette, hex_rgb, hex_rgba};
 
 pub const HUSHROOM: BuiltInTheme = BuiltInTheme {
     id: "hushroom",
     name: "Hushroom",
     palette: HushroomPalette {
+        style_profile: StyleProfile::Crisp,
         dark: true,
         rail: hex_rgb(0x100a1f),
         sidebar: hex_rgb(0x160f2b),
@@ -73,6 +76,7 @@ pub const HUSHROOM_LIGHT: BuiltInTheme = BuiltInTheme {
     id: "hushroom-light",
     name: "Hushroom Light",
     palette: HushroomPalette {
+        style_profile: StyleProfile::Crisp,
         dark: false,
         rail: hex_rgb(0xe8dffa),
         sidebar: hex_rgb(0xf0eafd),

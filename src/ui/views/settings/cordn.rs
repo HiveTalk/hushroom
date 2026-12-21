@@ -6,7 +6,7 @@ use kit::text::Input;
 use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, toast_error,
 };
-use gpui::{App, Entity, SharedString, div, prelude::*};
+use gpui::{rems, App, Entity, SharedString, div, prelude::*};
 use std::collections::HashMap;
 use hushroom_core::chat::{CordnCommand, RelayHealth, RelayState};
 
@@ -60,7 +60,7 @@ fn relay_row(
         .w_full()
         .px_2p5()
         .py_1p5()
-        .rounded_md()
+        .rounded(p.scaled_radius(rems(0.375)))
         .bg(p.sunken)
         .border_1()
         .border_color(p.line)
@@ -878,7 +878,7 @@ pub fn render_relays(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElemen
                                 .w_full()
                                 .px_2p5()
                                 .py_1p5()
-                                .rounded_md()
+                                .rounded(p.scaled_radius(rems(0.375)))
                                 .bg(p.sunken)
                                 .border_1()
                                 .border_color(p.line)

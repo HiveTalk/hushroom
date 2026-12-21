@@ -14,7 +14,7 @@ use kit::ui::{
     HeaderBar, HeaderSurface, MarkdownView, Popover, Pressable, QrCode, Text,
     toast_error, toast_info,
 };
-use gpui::{
+use gpui::{rems, 
     App, Entity, FontWeight, MouseButton, RenderImage, Role, SharedString, div, prelude::*, px,
     svg,
 };
@@ -314,7 +314,7 @@ pub fn render_header(
                                     .id(SharedString::from(format!("pin-card-{ix}")))
                                     .w_full()
                                     .p_2()
-                                    .rounded_md()
+                                    .rounded(p.scaled_radius(rems(0.375)))
                                     .bg(p.sunken)
                                     .border_1()
                                     .border_color(p.line)
@@ -522,7 +522,7 @@ pub fn render_header(
                                 .w_full()
                                 .px_2()
                                 .py_1()
-                                .rounded_md()
+                                .rounded(p.scaled_radius(rems(0.375)))
                                 .bg(p.sunken)
                                 .border_1()
                                 .border_color(p.line)
@@ -617,7 +617,7 @@ pub fn render_header(
                     .aria_label("Group Details")
                     .min_w_0()
                     .px_1()
-                    .rounded_sm()
+                    .rounded(p.scaled_radius(rems(0.25)))
                     .on_click(move |_, _, cx| {
                         st_details.update(cx, |st, cx| {
                             st.room_details_open = Some(rid_details.clone());
@@ -657,7 +657,7 @@ pub fn render_header(
                         .flex_shrink_0()
                         .px_2()
                         .py_0p5()
-                        .rounded_sm()
+                        .rounded(p.scaled_radius(rems(0.25)))
                         .bg(p.live.opacity(0.14))
                         .border_1()
                         .border_color(p.live.opacity(0.35))
@@ -685,7 +685,7 @@ pub fn render_header(
                                 .role(Role::Button)
                                 .aria_label("End-to-end encrypted (MLS)")
                                 .p_1()
-                                .rounded_sm()
+                                .rounded(p.scaled_radius(rems(0.25)))
                                 .on_click(move |_, _, cx| {
                                     st_sec.update(cx, |st, cx| {
                                         st.open_security_modal(cx);
@@ -1021,7 +1021,7 @@ pub fn render_header(
                             .id("hdr-overflow-btn")
                             .w(px(28.0))
                             .h(px(28.0))
-                            .rounded_md()
+                            .rounded(p.scaled_radius(rems(0.375)))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1146,7 +1146,7 @@ pub fn render_header(
                     .w(px(if narrow_header { 144.0 } else { 210.0 }))
                     .h(px(28.0))
                     .px_2p5()
-                    .rounded_md()
+                    .rounded(p.scaled_radius(rems(0.375)))
                     .bg(p.field)
                     .border_1()
                     .border_color(p.outline_field)
@@ -1186,7 +1186,7 @@ pub fn render_header(
                                 .w(px(16.0))
                                 .h(px(16.0))
                                 .flex_shrink_0()
-                                .rounded_sm()
+                                .rounded(p.scaled_radius(rems(0.25)))
                                 .flex()
                                 .items_center()
                                 .justify_center()

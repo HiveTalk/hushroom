@@ -526,7 +526,7 @@ pub fn render_sign_in(
                                     div()
                                         .size(px(42.0))
                                         .flex_shrink_0()
-                                        .rounded(theme.radius_lg())
+                                        .rounded(theme.control_radius(theme.radius_lg()))
                                         .bg(p.accent_soft)
                                         .border_1()
                                         .border_color(theme.primary.opacity(0.35))

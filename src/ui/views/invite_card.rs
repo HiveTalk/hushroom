@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use gpui::{AnyElement, App, Entity, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, App, Entity, FontWeight, SharedString, div, prelude::*, px, rems};
 use hushroom_core::cordn::links::{self, CordnLink};
 use kit::icons::Lucide;
 use kit::ui::{Button, ButtonSize, ButtonVariant};
@@ -266,7 +266,7 @@ pub fn render(
         .mt_1()
         .max_w(px(440.0))
         .p_3()
-        .rounded_lg()
+        .rounded(p.scaled_radius(rems(0.5)))
         .border_1()
         .border_color(p.line)
         .bg(p.sunken)

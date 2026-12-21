@@ -236,7 +236,7 @@ pub fn render_rail(
                                 .w(px(44.0))
                                 .h(px(44.0))
                                 .p(px(1.0))
-                                .rounded(px(if active { 13.0 } else { 12.0 }))
+                                .rounded(p.scaled_radius(px(if active { 13.0 } else { 12.0 })))
                                 .border_2()
                                 .border_color(if active {
                                     p.accent
@@ -417,7 +417,7 @@ pub fn render_rail(
                                 )
                                 .w(px(42.0))
                                 .h(px(42.0))
-                                .rounded(px(12.0))
+                                .rounded(p.scaled_radius(px(12.0)))
                                 .bg(if nav_is_dm { p.active } else { p.raised })
                                 .border_2()
                                 .border_color(if nav_is_dm {
@@ -501,7 +501,7 @@ pub fn render_rail(
                                 .aria_label("Join Invite, Create Group, Start DM, or Add Coordinator")
                                 .w(px(42.0))
                                 .h(px(42.0))
-                                .rounded(px(12.0))
+                                .rounded(p.scaled_radius(px(12.0)))
                                 .bg(p.raised)
                                 .border_2()
                                 .border_color(gpui::transparent_black())
@@ -554,7 +554,7 @@ pub fn render_rail(
                                 )
                                 .w(px(42.0))
                                 .h(px(42.0))
-                                .rounded(px(12.0))
+                                .rounded(p.scaled_radius(px(12.0)))
                                 .bg(if inbox_open { p.active } else { p.raised })
                                 .border_2()
                                 .border_color(if inbox_open {

@@ -150,7 +150,7 @@ impl Render for FolderDrag {
         div()
             .px_2p5()
             .py_1()
-            .rounded_md()
+            .rounded(p.scaled_radius(rems(0.375)))
             .bg(p.panel)
             .border_1()
             .border_color(p.accent)
@@ -649,7 +649,7 @@ pub fn render_folder_rail(
                     .w(px(60.0))
                     .min_h(px(54.0))
                     .py_1()
-                    .rounded(px(12.0))
+                    .rounded(p.scaled_radius(px(12.0)))
                     .bg(if active {
                         p.active
                     } else {

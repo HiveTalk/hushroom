@@ -1438,7 +1438,18 @@ fn style_profile_applies_to_anthos_theme_while_preserving_hushroom_surface_token
         let (pal, anthos_theme, _) = theme::resolve_layout_themes(&yap_layout);
         assert_eq!(anthos_theme.profile, profile);
         assert_eq!(anthos_theme.background, pal.chat);
-        assert_eq!(anthos_theme.card, pal.raised);
+        // The palette the views get is profile-scaled; the theme keeps the
+        // raw tokens and scales them at its own call sites.
+        let expected_raised = if profile == StyleProfile::Glass {
+            anthos_theme.card.opacity(0.72)
+        } else {
+            anthos_theme.card
+        };
+        assert_eq!(pal.raised, expected_raised);
+        let expected_line_a =
+            (anthos_theme.border.a * profile.border_alpha_scale()).clamp(0.0, 1.0);
+        assert!((pal.line.a - expected_line_a).abs() < 1e-4);
+        assert_eq!(pal.style_profile, profile);
         assert_eq!(anthos_theme.popover, pal.panel);
         assert_eq!(anthos_theme.sidebar, pal.sidebar);
         assert!(anthos_theme.is_dark);

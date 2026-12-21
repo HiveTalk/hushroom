@@ -6,7 +6,7 @@
 //! The member menu's admin items are decided here too, so that what is
 //! offered follows the same rule as what the runtime will do.
 
-use gpui::{AnyElement, App, Entity, FontWeight, Role, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, App, Entity, FontWeight, Role, SharedString, div, prelude::*, px, rems};
 use hushroom_core::application::{Action, ChannelAsk};
 use hushroom_core::chat::{CordnCommand, CordnProfileCard, CordnRoomDetails, default_greeting};
 use kit::icons::{Icon, Lucide};
@@ -204,7 +204,7 @@ pub fn render(
     let summary = div()
         .w_full()
         .p_3()
-        .rounded_lg()
+        .rounded(p.scaled_radius(rems(0.5)))
         .bg(p.sunken)
         .border_1()
         .border_color(p.line)
@@ -838,7 +838,7 @@ pub fn render_dialog(
         div()
             .w_full()
             .p_4()
-            .rounded_lg()
+            .rounded(p.scaled_radius(rems(0.5)))
             .bg(p.sunken)
             .border_1()
             .border_color(p.line)
@@ -866,7 +866,7 @@ pub fn render_dialog(
             .flex_1()
             .min_w_0()
             .p_3()
-            .rounded_md()
+            .rounded(p.scaled_radius(rems(0.375)))
             .border_1()
             .border_color(p.line)
             .flex()
@@ -1089,7 +1089,7 @@ pub fn render_dialog(
                     .w_full()
                     .px_3()
                     .py_2()
-                    .rounded_md()
+                    .rounded(p.scaled_radius(rems(0.375)))
                     .border_1()
                     .border_color(p.line)
                     .flex()
@@ -1300,7 +1300,8 @@ fn banner_with_menu(
                 .w_full()
                 .h(px(height))
                 .flex_shrink_0()
-                .rounded_t_lg()
+                .rounded_tl(p.scaled_radius(rems(0.5)))
+                .rounded_tr(p.scaled_radius(rems(0.5)))
                 .overflow_hidden()
                 .bg(p.sunken)
                 .child(crate::ui::image_view::contained(image))

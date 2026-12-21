@@ -14,7 +14,7 @@ use kit::ui::{
     Slider, Switch, Text,
 };
 use kit::{StyleProfile, wcag_contrast};
-use gpui::{App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
+use gpui::{rems, App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
 use hushroom_core::clock::DateFormat;
 
 use crate::ui::{
@@ -139,7 +139,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
                 .id(SharedString::from(format!("myc-sw-{ix}-{}", sw.id)))
                 .h(px(36.0))
                 .px_2p5()
-                .rounded_md()
+                .rounded(p.scaled_radius(rems(0.375)))
                 .bg(if sel { p.accent_soft } else { p.sunken })
                 .border_1()
                 .border_color(if sel { p.accent } else { p.line })
@@ -262,7 +262,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
             div()
                 .w_full()
                 .p_2()
-                .rounded_md()
+                .rounded(p.scaled_radius(rems(0.375)))
                 .bg(p.sunken)
                 .border_1()
                 .border_color(if is_sel { p.accent } else { p.line })
@@ -377,7 +377,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
                         .items_center()
                         .justify_between()
                         .p_2()
-                        .rounded_md()
+                        .rounded(p.scaled_radius(rems(0.375)))
                         .bg(p.sunken)
                         .border_1()
                         .border_color(p.line)
@@ -542,7 +542,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
                         .w_full()
                         .px_3()
                         .py_2()
-                        .rounded_md()
+                        .rounded(p.scaled_radius(rems(0.375)))
                         .bg(p.sunken)
                         .border_1()
                         .border_color(p.line)
@@ -560,7 +560,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
                                     div()
                                         .px_2()
                                         .py_0p5()
-                                        .rounded_sm()
+                                        .rounded(p.scaled_radius(rems(0.25)))
                                         .bg(p.accent)
                                         .child(
                                             Text::label("Aa")

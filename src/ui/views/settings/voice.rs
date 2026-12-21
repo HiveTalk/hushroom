@@ -8,7 +8,7 @@ use kit::ui::{
     Alert, Badge, Button, ButtonSize, ButtonVariant, Card, CardDensity, Progress, SegmentItem,
     SegmentedControl, Select, Slider, TabsList,
 };
-use gpui::{App, Entity, FontWeight, div, img, prelude::*, px};
+use gpui::{rems, App, Entity, FontWeight, div, img, prelude::*, px};
 use hushroom_core::{
     application::Action,
     noise::{Strength, Suppressor},
@@ -387,7 +387,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
                         .w_full()
                         .max_w(px(360.0))
                         .h(px(202.0))
-                        .rounded_lg()
+                        .rounded(p.scaled_radius(rems(0.5)))
                         .overflow_hidden()
                         .bg(p.sunken)
                         .border_1()

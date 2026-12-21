@@ -8,7 +8,7 @@ use kit::core::ActiveTheme;
 use kit::icons::{Icon, Lucide};
 use kit::primitives::{ControlSize, Side, Sizable};
 use kit::ui::{SegmentItem, SegmentedControl, Text, Tooltip, toast_success};
-use gpui::{
+use gpui::{rems, 
     App, Context, ElementId, Entity, FontWeight, Hsla, IntoElement, MouseButton, RenderImage,
     SharedString, Window, div, img, prelude::*, px,
 };
@@ -161,7 +161,7 @@ pub fn render_avatar_with_seed(
     // radius has to ride on the painted element itself: sprites and quads
     // rasterize their radii in the shader, exactly like zed's own Avatar.
     let round_image = |element: gpui::Div| match rounded_px {
-        Some(r) => element.rounded(px(r)),
+        Some(r) => element.rounded(p.scaled_radius(px(r))),
         None => element.rounded_full(),
     };
     let inner = match img_opt {
@@ -176,7 +176,7 @@ pub fn render_avatar_with_seed(
                 .aspect_square()
                 .object_fit(gpui::ObjectFit::Cover);
             match rounded_px {
-                Some(r) => image.rounded(px(r)).into_any_element(),
+                Some(r) => image.rounded(p.scaled_radius(px(r))).into_any_element(),
                 None => image.rounded_full().into_any_element(),
             }
         }
@@ -261,7 +261,7 @@ fn icon_btn_box(
         .id(id)
         .w(px(28.0))
         .h(px(28.0))
-        .rounded_md()
+        .rounded(p.scaled_radius(rems(0.375)))
         .flex()
         .items_center()
         .justify_center()
