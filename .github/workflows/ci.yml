@@ -160,14 +160,29 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       # The tests pass without doing anything when no checkout is named, so
-      # a run that skipped is a failure here.
+      # a run that skipped is a failure here. They run one at a time: each
+      # test keeps a live world (node reference client + coordinator +
+      # relay) and parallel worlds on a shared runner starve the pushed
+      # stream beyond its budgets.
       - name: Run Hushroom against the reference client
         shell: bash
         env:
           HUSHROOM_CORDN_REFERENCE: ${{ github.workspace }}/cordn-reference
         run: |
-          cargo test --locked -p hushroom-cordn --test interop_reference -- --nocapture 2>&1 | tee interop.log
+          cargo test --locked -p hushroom-cordn --test interop_reference -- --nocapture --test-threads=1 2>&1 | tee interop.log
           if grep -q '^skipped:' interop.log; then
             echo "the interop tests did not run" >&2
             exit 1
           fi
+
+      # On failure the panic body and the reference client's stderr live in
+      # interop.log only; keep it so a refusal like "ok:false" stays
+      # diagnosable after the run ends.
+      - name: Keep the interop log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: interop-log
+          path: interop.log
+          retention-days: 14
+          if-no-files-found: ignore
