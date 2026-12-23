@@ -284,6 +284,32 @@ async fn a_paired_device_gets_the_group_and_reads_and_sends_in_it() {
     assert!(again.seeded.is_empty() && again.advanced.is_empty() && again.unresolved.is_empty());
 }
 
+/// A pairing code's tip is sealed to the account that made it: another
+/// account's device cannot open it, is told so without guessing at
+/// damage, and stays unpaired.
+#[tokio::test]
+async fn a_pairing_code_of_another_account_is_refused() {
+    let fleet = fleet().await;
+    fleet.desktop_publishes().await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let stranger = AccountRuntime::create_identity(
+        dir.path(),
+        None,
+        TransportOverride::Fixed(fleet.relay.clone()),
+    )
+    .unwrap();
+    let err = stranger
+        .pair_multi_device(&fleet.pairing_code())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("another account"), "{err}");
+    let cfg = stranger.md_config().unwrap();
+    assert!(!cfg.enabled);
+    assert!(cfg.connection_string.is_none());
+    assert!(cfg.dek_hex.is_empty());
+}
+
 #[tokio::test]
 async fn a_siblings_commit_is_taken_from_its_document_and_never_undone() {
     let mut fleet = fleet().await;

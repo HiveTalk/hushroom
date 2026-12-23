@@ -846,10 +846,11 @@ impl AccountRuntime {
         let _guard = lock.lock().await;
         {
             let store = self.store.locked();
-            if store.load_group(gid)?.is_none() {
+            let Some(group) = store.load_group(gid)? else {
                 return Err(RuntimeError::Invalid(format!("Group {gid} not found")));
-            }
+            };
             store.set_group_status(gid, "left")?;
+            store.clear_sent_join_request(&group.coordinator_pubkey, gid)?;
         }
         let _ = self.events_tx.send(RuntimeEvent::GroupUpdated {
             gid: gid.to_string(),
@@ -860,26 +861,54 @@ impl AccountRuntime {
 
     pub async fn request_join_link(&self, input: &str) -> Result<GroupRef, RuntimeError> {
         let parsed = links::parse(input);
-        let group_ref = match parsed.link {
-            Some(CordnLink::Group { reference, .. }) => reference,
+        let (group_ref, name) = match parsed.link {
+            Some(CordnLink::Group {
+                reference,
+                metadata,
+                ..
+            }) => (reference, metadata.and_then(|m| m.name)),
             _ => {
                 return Err(RuntimeError::Invalid(parsed.error.unwrap_or_else(|| {
                     "Enter a valid cordn1... invite code or Cordn web link".into()
                 })));
             }
         };
-        let coord_pk = group_ref
-            .coordinator_pubkey
-            .clone()
-            .unwrap_or(self.default_coordinator_pubkey()?);
-        if !group_ref.relays.is_empty() {
-            let _ = self.add_coordinator(&coord_pk, None, group_ref.relays.clone(), false);
+        if self
+            .store_group_info(&group_ref.gid)?
+            .is_some_and(|g| g.status == "active")
+        {
+            return Err(RuntimeError::Invalid("You are already in this room".into()));
+        }
+        let coord_pk = match group_ref.coordinator_pubkey.clone() {
+            Some(pk) => pk,
+            None => self.default_coordinator_pubkey()?,
+        };
+        // A coordinator the account already has keeps its label, pinned
+        // relays and default flag: joining its room only needs the session.
+        if !group_ref.relays.is_empty()
+            && !self
+                .store_coordinators()?
+                .iter()
+                .any(|c| c.pubkey.eq_ignore_ascii_case(&coord_pk))
+        {
+            self.add_coordinator(&coord_pk, None, group_ref.relays.clone(), false)?;
         }
         let kp = self.publish_key_package(&coord_pk, false).await?;
         let api = self.session(&coord_pk).await?;
         api.join_request_store(&group_ref.gid, &kp.kp_ref)
             .await
             .map_err(|e| RuntimeError::Coordinator(e.to_string()))?;
+        // Only a request the coordinator took is remembered: the welcome
+        // its approval sends is then answered without asking again.
+        {
+            let store = self.store.locked();
+            store.save_sent_join_request(&crate::store::SentJoinRequest {
+                coordinator: coord_pk,
+                gid: group_ref.gid.clone(),
+                name,
+            })?;
+        }
+        let _ = self.events_tx.send(RuntimeEvent::SentJoinRequestsUpdated);
         Ok(group_ref)
     }
 

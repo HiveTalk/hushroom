@@ -7,6 +7,13 @@ use crate::md::TipWrite;
 use crate::nostr::event::NostrEvent;
 use crate::store::{MD_TIP_HISTORY_KEPT, StoredTipObs};
 
+/// What a pairing code's tip says when it cannot be opened with the
+/// account in use: it may belong to another account, or be damaged —
+/// the message does not claim which.
+const UNREADABLE_PAIRING_TIP: &str = "This sync tip could not be opened with the current \
+     Cordn account. If the pairing code belongs to another account, sign into that account \
+     first or use a code from a device signed into this one.";
+
 /// What the dev-mode panel shows of this device's sync setup, all of it
 /// read from the local stores: nothing here leaves the device.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -496,9 +503,7 @@ impl AccountRuntime {
                         })?;
                 }
                 TipWrite::RefuseUnreadable => {
-                    return Err(RuntimeError::Invalid(
-                        "this device's sync key cannot be opened with this account, so sync stays off: pair with another device's code instead".into(),
-                    ));
+                    return Err(RuntimeError::Invalid(UNREADABLE_PAIRING_TIP.into()));
                 }
                 TipWrite::RefuseUnreached => {
                     return Err(RuntimeError::Invalid(
@@ -542,11 +547,7 @@ impl AccountRuntime {
         })?;
         let parsed = Tip::open_with_signer(&outer, &self.signer)
             .await
-            .ok_or_else(|| {
-                RuntimeError::Invalid(
-                    "Multi-Device tip could not be decrypted with this account".into(),
-                )
-            })?;
+            .ok_or_else(|| RuntimeError::Invalid(UNREADABLE_PAIRING_TIP.into()))?;
         // The key of the code this device had is kept to delete what it
         // uploaded with it (12), as when it makes a new code itself.
         let mut before = self.md_config()?;
@@ -554,6 +555,7 @@ impl AccountRuntime {
         let cfg = StoredMdConfig {
             enabled: true,
             dev_mode: before.dev_mode,
+            account: before.account.clone(),
             owner_sealed: parsed.dek_private_key_hex.is_none(),
             dek_hex: parsed.dek_private_key_hex.unwrap_or_default(),
             eph_hex: payload.ephemeral_private_key_hex,

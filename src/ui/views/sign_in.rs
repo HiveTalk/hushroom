@@ -1,26 +1,27 @@
 //! Cordn onboarding & sign-in view modeled after Anthos Handbook's
 //! `routes/blocks/auth_blocks.rs` (`login-04` split-column enterprise card).
 
-use kit::base::resolve_viewport;
+use kit::base::{StateStyle, resolve_viewport};
 use kit::core::{ActiveTheme, StyledExt};
-use kit::icons::Lucide;
+use kit::icons::{Icon, Lucide};
 use kit::primitives::{ControlSize, Sizable};
+use kit::scroll::SmoothScrollViewport;
 use kit::text::Input;
 use kit::ui::{
     Alert, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, DescriptionList,
-    DescriptionText, InputGroup, InputGroupButton, InputGroupIcon, Item, Label, QrCode, Separator,
-    Tag, toast_error,
+    DescriptionText, InputGroup, InputGroupButton, InputGroupIcon, Label, Pressable, QrCode,
+    Separator, Tag, toast_error,
 };
-use gpui::{App, Entity, FontWeight, SharedString, Window, div, prelude::*, px, svg};
+use gpui::{App, Entity, FontWeight, Role, SharedString, Window, div, prelude::*, px, svg};
 use hushroom_core::{
     application::Action,
-    chat::CordnStart,
+    chat::{self, CordnStart},
 };
 
 use crate::ui::{
     store::{SettingsSection, SignInTab, HushroomStore},
     theme::HushroomPalette,
-    views::common::{SegmentedTab, copy_with_toast, pick_file_async, segmented_tabs},
+    views::common::{SegmentedTab, attach_tooltip, copy_with_toast, pick_file_async, segmented_tabs},
 };
 
 pub fn render_sign_in(
@@ -35,14 +36,12 @@ pub fn render_sign_in(
     let show_split_panel = vp.width_px >= 780.0;
 
     let tab = s.sign_in_tab;
-    let can_restore = s.can_restore();
-    let saved_account = if can_restore { s.saved_account() } else { None };
-    // Asked even when nothing can be resumed, so a picture shown before
-    // is let go.
-    let saved_picture = s.saved_account_picture();
+    let accounts = s.saved_accounts();
+    let picker = !accounts.is_empty() && !s.sign_in_adding_account;
+    // Asked even with the picker showing, so pictures of accounts set
+    // aside or with avatars off are let go.
+    s.prune_saved_account_pictures(&accounts);
     let error = s.sign_in_error.clone().or_else(|| s.app.state.notice.clone());
-    let locked_account = s.locked_account;
-    let store_set_aside = store.clone();
     let reveal_secret = s.reveal_secret_key;
     let display_input = s.display_name_input.clone();
     let secret_input = s.secret_key_input.clone();
@@ -53,7 +52,6 @@ pub fn render_sign_in(
     let backup_pass_input = s.backup_passphrase_input.clone();
     let backup_secret_input = s.backup_secret_input.clone();
 
-    let store_restore_saved = store.clone();
     let store_preview = store.clone();
     let store_appear = store.clone();
     let store_tab = store.clone();
@@ -569,75 +567,77 @@ pub fn render_sign_in(
                             .description(SharedString::from(msg)),
                     )
                 })
-                .when(locked_account, |d| {
-                    d.child(
-                        Item::new("signin-set-aside-item", "Start over on this device")
-                            .icon(Lucide::Archive)
-                            .description(
-                                "Sets the saved account aside in the data folder. Nothing is deleted.",
-                            )
-                            .trailing(
-                                Button::new("btn-set-aside", "Set Aside…")
-                                    .size(ButtonSize::Sm)
-                                    .variant(ButtonVariant::Secondary)
-                                    .on_click(move |_, _, cx| {
-                                        store_set_aside.update(cx, |st, cx| {
-                                            st.confirm_set_aside = true;
-                                            cx.notify();
-                                        });
-                                    }),
-                            ),
-                    )
-                })
-                .when(can_restore, |d| {
-                    let sr = store_restore_saved.clone();
-                    d.child(
-                        saved_identity_item(saved_account.as_deref(), saved_picture, theme.background, &p)
-                            .trailing(
-                                Button::new("btn-resume-saved", "Resume Session")
-                                    .size(ButtonSize::Sm)
-                                    .icon(Lucide::ArrowRight)
-                                    .on_click(move |_, _, cx| {
-                                        sr.update(cx, |st, cx| {
-                                            st.dispatch(Action::Restore, cx);
-                                        });
-                                    }),
-                            ),
-                    )
-                })
-                .child(segmented_tabs(
-                    "signin-tabs",
-                    vec![
-                        SegmentedTab::new("tab-new-id", "New Identity", active_tab_idx == 0)
-                            .icon(Lucide::Sparkles),
-                        SegmentedTab::new("tab-nsec", "Secret Key", active_tab_idx == 1)
-                            .icon(Lucide::Key),
-                        SegmentedTab::new("tab-backup", "Restore Backup", active_tab_idx == 2)
-                            .icon(Lucide::Upload),
-                        SegmentedTab::new("tab-remote", "Remote", active_tab_idx == 3)
-                            .icon(Lucide::Smartphone),
-                    ],
-                    &p,
-                    move |idx, _, cx| {
-                        store_tab.update(cx, |st, cx| {
-                            st.sign_in_tab = match idx {
-                                0 => SignInTab::NewIdentity,
-                                1 => SignInTab::SecretKey,
-                                2 => SignInTab::RestoreBackup,
-                                _ => SignInTab::RemoteSigner,
-                            };
-                            if st.sign_in_tab == SignInTab::RemoteSigner {
-                                if st.nip46_connect_uri.is_none() {
-                                    st.start_nostrconnect_qr(cx);
+                .child(if picker {
+                    render_saved_accounts(s, &accounts, store, &theme, &p)
+                } else {
+                    let mut form = div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_4();
+                    if !accounts.is_empty() {
+                        let store_back = store.clone();
+                        let count = accounts.len();
+                        form = form.child(
+                            Pressable::new("signin-back-to-accounts")
+                                .aria_label("Back to saved identities")
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .on_click(move |_, _, cx| {
+                                    store_back.update(cx, |st, cx| {
+                                        st.sign_in_saved_accounts(cx);
+                                    });
+                                })
+                                .child(
+                                    Icon::new(Lucide::ArrowLeft)
+                                        .size(px(14.0))
+                                        .color(theme.muted_foreground),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(format!("Saved Identities ({count})")),
+                                ),
+                        );
+                    }
+                    form.child(segmented_tabs(
+                        "signin-tabs",
+                        vec![
+                            SegmentedTab::new("tab-new-id", "New Identity", active_tab_idx == 0)
+                                .icon(Lucide::Sparkles),
+                            SegmentedTab::new("tab-nsec", "Secret Key", active_tab_idx == 1)
+                                .icon(Lucide::Key),
+                            SegmentedTab::new("tab-backup", "Backup", active_tab_idx == 2)
+                                .icon(Lucide::Upload),
+                            SegmentedTab::new("tab-remote", "Remote", active_tab_idx == 3)
+                                .icon(Lucide::Smartphone),
+                        ],
+                        &p,
+                        move |idx, _, cx| {
+                            store_tab.update(cx, |st, cx| {
+                                st.sign_in_tab = match idx {
+                                    0 => SignInTab::NewIdentity,
+                                    1 => SignInTab::SecretKey,
+                                    2 => SignInTab::RestoreBackup,
+                                    _ => SignInTab::RemoteSigner,
+                                };
+                                if st.sign_in_tab == SignInTab::RemoteSigner {
+                                    if st.nip46_connect_uri.is_none() {
+                                        st.start_nostrconnect_qr(cx);
+                                    }
+                                } else {
+                                    st.stop_nostrconnect_qr();
                                 }
-                            } else {
-                                st.stop_nostrconnect_qr();
-                            }
-                            cx.notify();
-                        });
-                    },
-                ))
-                .child(tab_body),
+                                cx.notify();
+                            });
+                        },
+                    ))
+                    .child(tab_body)
+                    .into_any_element()
+                }),
         )
         .child(
             div()
@@ -785,40 +785,211 @@ pub fn render_sign_in(
         .into_any_element()
 }
 
-/// The card that offers the saved account, named from what its folder keeps
-/// unsealed, read with the check that its key opens it: its profile name
-/// over its short npub, with the small copy of its picture kept in its
-/// folder or else its initials; its npub alone when it has no name; or,
-/// when nothing can be read, only that an identity is saved. Nothing is
-/// fetched for it.
-fn saved_identity_item(
-    account: Option<&hushroom_core::chat::SavedAccount>,
-    picture: Option<std::sync::Arc<gpui::RenderImage>>,
-    ring_bg: gpui::Hsla,
+/// The picker of saved identities: each resumable account's row resumes it
+/// in one click, a locked one says why it cannot and can be set aside, and
+/// a full-width button leads to the identity form. The list scrolls inside
+/// a bounded height so the split card never overflows.
+fn render_saved_accounts(
+    s: &HushroomStore,
+    accounts: &[chat::SavedAccount],
+    store: &Entity<HushroomStore>,
+    theme: &kit::core::Theme,
     p: &HushroomPalette,
-) -> Item {
-    const FALLBACK_TITLE: &str = "Saved Identity Available";
-    const FALLBACK_TEXT: &str = "Resume your encrypted local session.";
-    let Some(account) = account else {
-        return Item::new("signin-resume-item", FALLBACK_TITLE)
-            .icon(Lucide::Shield)
-            .description(FALLBACK_TEXT);
+) -> gpui::AnyElement {
+    let rows: Vec<gpui::AnyElement> = accounts
+        .iter()
+        .map(|account| saved_account_row(s, account, store, theme, p))
+        .collect();
+    let scroll = s.saved_accounts_scroll.clone();
+    let store_add = store.clone();
+    // Sized, not just capped: a viewport whose child is asked for its
+    // intrinsic height would measure every row before scrolling.
+    let list_height = (accounts.len() as f32 * 64.0 - 8.0).clamp(56.0, 296.0);
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .w_full()
+                .h(px(list_height))
+                .max_h(px(296.0))
+                .min_h_0()
+                .overflow_hidden()
+                .child(
+                    SmoothScrollViewport::new("saved-identities-scroll", &scroll).child(
+                        div().w_full().min_w_0().flex().flex_col().gap_2().children(rows),
+                    ),
+                ),
+        )
+        .child(
+            Button::new("btn-add-identity", "Add or Import Another Identity")
+                .icon(Lucide::Plus)
+                .full_width(true)
+                .variant(ButtonVariant::Secondary)
+                .disabled(s.app.state.busy)
+                .on_click(move |_, _, cx| {
+                    store_add.update(cx, |st, cx| {
+                        st.sign_in_add_account(cx);
+                    });
+                }),
+        )
+        .into_any_element()
+}
+
+/// One saved account in the picker: its kept picture or initials, its
+/// profile name over its short npub. A resumable row is one click to
+/// `Action::Restore`; a locked row explains itself and offers Set Aside.
+fn saved_account_row(
+    s: &HushroomStore,
+    account: &chat::SavedAccount,
+    store: &Entity<HushroomStore>,
+    theme: &kit::core::Theme,
+    p: &HushroomPalette,
+) -> gpui::AnyElement {
+    let picture = s.saved_account_picture(account);
+    let title = account
+        .name
+        .clone()
+        .unwrap_or_else(|| account.short_npub.clone());
+    let subtitle = if account.name.is_some() {
+        account.short_npub.clone()
+    } else {
+        "Saved on this device".to_owned()
     };
-    let item = Item::new(
-        "signin-resume-item",
-        account.name.clone().unwrap_or_else(|| FALLBACK_TITLE.to_owned()),
-    )
-    .description(account.short_npub.clone());
-    match (picture, account.name.as_deref()) {
-        (None, None) => item.icon(Lucide::Shield),
-        (picture, name) => item.leading(crate::ui::views::common::render_avatar(
-            picture,
-            name.unwrap_or_default(),
-            32.0,
-            None,
-            None,
-            ring_bg,
-            p,
-        )),
+    let avatar = crate::ui::views::common::render_avatar(
+        picture,
+        &title,
+        34.0,
+        None,
+        None,
+        theme.background,
+        p,
+    );
+    let names = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.foreground)
+                .truncate()
+                .child(title.clone()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .truncate()
+                .child(subtitle),
+        );
+    if account.is_locked() {
+        let pubkey = account.pubkey.clone();
+        let store_aside = store.clone();
+        let reason = account
+            .locked_reason
+            .clone()
+            .unwrap_or_else(|| "This account cannot be opened on this device.".to_owned());
+        // One truncated line with the whole reason on hover: wrapping it
+        // in the row's narrow column is what made the card fill the list.
+        let reason_line = attach_tooltip(
+            div()
+                .id(SharedString::from(format!(
+                    "saved-account-reason-{}",
+                    account.pubkey
+                )))
+                .w_full()
+                .min_w_0()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .truncate()
+                .child(reason.clone()),
+            SharedString::from(format!("tip-saved-account-reason-{}", account.pubkey)),
+            SharedString::from(reason),
+        );
+        return div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .px_3()
+            .py_2p5()
+            .rounded(theme.control_radius(theme.radius_md()))
+            .bg(theme.surface_sunken().opacity(0.45))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(avatar)
+                    .child(names)
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .child(Badge::new("Locked").variant(BadgeVariant::Warning)),
+                    )
+                    .child(
+                        div().flex_shrink_0().child(
+                            Button::new(
+                                SharedString::from(format!("btn-set-aside-{}", account.pubkey)),
+                                "Set Aside…",
+                            )
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::Secondary)
+                            .disabled(s.app.state.busy)
+                            .on_click(move |_, _, cx| {
+                                store_aside.update(cx, |st, cx| {
+                                    st.confirm_set_aside = Some(pubkey.clone());
+                                    cx.notify();
+                                });
+                            }),
+                        ),
+                    ),
+            )
+            .child(reason_line)
+            .into_any_element();
     }
+    let pubkey = account.pubkey.clone();
+    let store_resume = store.clone();
+    let busy = s.app.state.busy;
+    Pressable::new(SharedString::from(format!(
+        "saved-account-{}",
+        account.pubkey
+    )))
+    .role(Role::Button)
+    .aria_label(format!("Resume {title}"))
+    .disabled(busy)
+    .w_full()
+    .min_w_0()
+    .flex()
+    .items_center()
+    .gap_3()
+    .px_3()
+    .py_2p5()
+    .rounded(theme.control_radius(theme.radius_md()))
+    .state_style(StateStyle::new().hover(move |st| st.bg(p.row_hover)))
+    .on_click(move |_, _, cx| {
+        store_resume.update(cx, |st, cx| {
+            st.dispatch(Action::Restore(pubkey.clone()), cx);
+        });
+    })
+    .child(avatar)
+    .child(names)
+    .when(account.last_used, |d| {
+        d.child(Badge::new("Recent").variant(BadgeVariant::Secondary))
+    })
+    .child(
+        Icon::new(Lucide::ArrowRight)
+            .size(px(16.0))
+            .color(theme.muted_foreground),
+    )
+    .into_any_element()
 }

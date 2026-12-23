@@ -156,6 +156,13 @@ pub enum RuntimeEvent {
     /// changed without anyone here asking: another device's came in.
     KeyPackagesChanged,
     JoinRequestsUpdated,
+    /// The joins this account sent by link and still waits on changed.
+    SentJoinRequestsUpdated,
+    /// A welcome a sent join request was waiting on arrived and its room
+    /// opened by itself.
+    RequestedRoomJoined {
+        gid: String,
+    },
     CoordinatorsChanged,
     /// A coordinator's answers carried new CEP-35 metadata tags;
     /// `coordinator_server_info` reads what it said.
@@ -188,6 +195,21 @@ const REFERENCES_KEPT: usize = 512;
 /// How many are looked for at once: a room full of references must not open
 /// a subscription for each on every relay together.
 const LOOKS_AT_ONCE: usize = 4;
+
+/// A backup opened and verified in memory, ready to be written into a
+/// store once its folder is open. Nothing on disk is touched until
+/// [`AccountRuntime::restore_backup_prepared`].
+pub struct PreparedBackupRestore {
+    doc: BackupDocument,
+    keys: NostrKeys,
+}
+
+impl PreparedBackupRestore {
+    /// The identity the backup belongs to.
+    pub fn pubkey_hex(&self) -> &str {
+        self.keys.public_key_hex()
+    }
+}
 
 pub struct AccountRuntime {
     store: Arc<StdMutex<CordnStore>>,
@@ -261,15 +283,53 @@ impl AccountRuntime {
         }
     }
 
+    /// Opens `dir` as `keys`'s account: the store's account row is
+    /// written for it when the store has none, and a store that already
+    /// belongs to another identity — or may hold its chats — is refused
+    /// before anything is written.
+    pub fn from_keys(
+        dir: impl AsRef<Path>,
+        keys: NostrKeys,
+        transport: TransportOverride,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        let store = CordnStore::open(dir)?;
+        store.check_session_owner(keys.public_key_hex())?;
+        store.set_account(&keys, now_unix_secs())?;
+        Self::from_store_and_keys(store, keys, transport)
+    }
+
+    /// Opens `dir` as a new account for `keys`, keeping `display_name`
+    /// as its profile name when one is given.
+    pub fn create_with_keys(
+        dir: impl AsRef<Path>,
+        keys: NostrKeys,
+        display_name: Option<&str>,
+        transport: TransportOverride,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        let store = CordnStore::open(dir)?;
+        store.check_session_owner(keys.public_key_hex())?;
+        store.set_account(&keys, now_unix_secs())?;
+        if let Some(name) = display_name.map(str::trim).filter(|s| !s.is_empty()) {
+            store.upsert_profile(
+                keys.public_key_hex(),
+                &ProfileDetails {
+                    name: Some(name.to_string()),
+                    display_name: Some(name.to_string()),
+                    ..Default::default()
+                },
+                now_unix_secs(),
+            )?;
+        }
+        Self::from_store_and_keys(store, keys, transport)
+    }
+
     pub fn login_secret(
         dir: impl AsRef<Path>,
         secret: &str,
         transport: TransportOverride,
     ) -> Result<Arc<Self>, RuntimeError> {
         let keys = NostrKeys::parse_secret(secret).map_err(|e| RuntimeError::Key(e.to_string()))?;
-        let store = CordnStore::open(dir)?;
-        store.set_account(&keys, now_unix_secs())?;
-        Self::from_store_and_keys(store, keys, transport)
+        Self::from_keys(dir, keys, transport)
     }
 
     pub async fn login_nip46_bunker(
@@ -294,6 +354,7 @@ impl AccountRuntime {
     ) -> Result<Arc<Self>, RuntimeError> {
         let store = CordnStore::open(dir)?;
         let cfg: Nip46SessionConfig = client.session_config();
+        store.check_session_owner(&cfg.user_pubkey)?;
         store.set_nip46_account(&cfg, now_unix_secs())?;
         Self::from_store_and_signer(store, AccountSigner::from(client), transport)
     }
@@ -303,30 +364,18 @@ impl AccountRuntime {
         display_name: Option<&str>,
         transport: TransportOverride,
     ) -> Result<Arc<Self>, RuntimeError> {
-        let keys = NostrKeys::generate();
-        let store = CordnStore::open(dir)?;
-        store.set_account(&keys, now_unix_secs())?;
-        if let Some(name) = display_name.map(str::trim).filter(|s| !s.is_empty()) {
-            store.upsert_profile(
-                keys.public_key_hex(),
-                &ProfileDetails {
-                    name: Some(name.to_string()),
-                    display_name: Some(name.to_string()),
-                    ..Default::default()
-                },
-                now_unix_secs(),
-            )?;
-        }
-        Self::from_store_and_keys(store, keys, transport)
+        Self::create_with_keys(dir, NostrKeys::generate(), display_name, transport)
     }
 
-    pub fn restore_backup(
-        dir: impl AsRef<Path>,
+    /// Opens a backup in memory and checks it belongs to one identity
+    /// before any folder is touched: the passphrase or secret key opens
+    /// it, the document decodes, and its owner, accounts and group states
+    /// are verified against the signing keys it will restore as.
+    pub fn prepare_backup_restore(
         backup_json: &str,
         passphrase: Option<&str>,
         secret_override: Option<&str>,
-        transport: TransportOverride,
-    ) -> Result<Arc<Self>, RuntimeError> {
+    ) -> Result<PreparedBackupRestore, RuntimeError> {
         let override_keys = secret_override
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -368,9 +417,39 @@ impl AccountRuntime {
                 )));
             }
         }
+        let keys = CordnStore::backup_keys(&doc, override_keys.as_ref())?;
+        CordnStore::validate_backup_owner(&doc, keys.public_key_hex())?;
+        Ok(PreparedBackupRestore { doc, keys })
+    }
+
+    /// Writes a prepared backup into `dir` and opens it as its account.
+    /// The backup was verified in memory by
+    /// [`Self::prepare_backup_restore`]; an existing store is checked
+    /// before the import touches it.
+    pub fn restore_backup_prepared(
+        dir: impl AsRef<Path>,
+        prepared: PreparedBackupRestore,
+        transport: TransportOverride,
+    ) -> Result<Arc<Self>, RuntimeError> {
         let store = CordnStore::open(dir)?;
-        let keys = store.import_backup(&doc, override_keys.as_ref(), now_unix_millis())?;
+        store.check_session_owner(prepared.pubkey_hex())?;
+        // Sync bookkeeping an unbound config left is kept aside before
+        // the import writes the backup's own, so nothing inherited
+        // stays active beside it.
+        store.archive_unbound_sync_data()?;
+        let keys = store.import_backup(&prepared.doc, Some(&prepared.keys), now_unix_millis())?;
         Self::from_store_and_keys(store, keys, transport)
+    }
+
+    pub fn restore_backup(
+        dir: impl AsRef<Path>,
+        backup_json: &str,
+        passphrase: Option<&str>,
+        secret_override: Option<&str>,
+        transport: TransportOverride,
+    ) -> Result<Arc<Self>, RuntimeError> {
+        let prepared = Self::prepare_backup_restore(backup_json, passphrase, secret_override)?;
+        Self::restore_backup_prepared(dir, prepared, transport)
     }
 
     fn from_store_and_keys(
@@ -391,6 +470,10 @@ impl AccountRuntime {
         transport_override: TransportOverride,
     ) -> Result<Arc<Self>, RuntimeError> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        // The store must provably hold only this identity's chats before
+        // a session — and its writes — are set up on it.
+        store.check_session_owner(signer.pubkey_hex())?;
+        store.archive_unbound_sync_data()?;
         if matches!(transport_override, TransportOverride::RealRelays) {
             store.ensure_default_coordinators(now_unix_millis())?;
         }

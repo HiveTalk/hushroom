@@ -1931,7 +1931,8 @@ pub use hushroom_cordn::runtime::{MdDevInfo, MdHealth};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Start {
-    Restore,
+    /// Resume the saved account `pubkey` names, in lowercase hex.
+    Restore { pubkey: String },
     #[cfg(feature = "cordn")]
     Cordn(CordnStart),
 }
@@ -2203,6 +2204,10 @@ pub enum Command {
     },
     RetrySync,
     Logout,
+    /// Stop the account's backend without signing it out: its key packages
+    /// stay published and `last-account` still names it, so it can be
+    /// resumed or switched back to.
+    Park,
 }
 
 /// A GIF Discord's picker found.
@@ -2661,6 +2666,20 @@ pub enum Event {
         own: bool,
         chess: ChessNip64,
     },
+    /// How a join by invite link [`CordnCommand::JoinByLink`] went, by the
+    /// link as it was typed: the request reached the coordinator, or why
+    /// not. Sent before the inbox poll a successful join follows.
+    ///
+    /// [`CordnCommand::JoinByLink`]: crate::cordn_chat::CordnCommand::JoinByLink
+    #[cfg(feature = "cordn")]
+    JoinLinkResult {
+        link: String,
+        result: Result<(), String>,
+    },
+    /// A room a join request by link was waiting on opened by itself once
+    /// an admin let the account in; carries its room id.
+    #[cfg(feature = "cordn")]
+    RequestedRoomJoined(String),
     LoggedOut,
 }
 
@@ -3177,31 +3196,58 @@ pub fn notification_text(markdown: &str) -> String {
     }
 }
 
-/// Whether Hushroom can start without the sign-in screen: with an identity
-/// saved on this device.
-pub fn can_restore(root: &std::path::Path) -> bool {
+/// The accounts saved on this device, for the sign-in screen's picker:
+/// every one that opens, then the locked ones. Always empty without Cordn.
+pub fn saved_accounts(root: &std::path::Path) -> Vec<SavedAccount> {
     #[cfg(feature = "cordn")]
-    if crate::cordn_chat::can_restore(root) {
-        return true;
+    {
+        crate::cordn_chat::saved_accounts(root)
     }
     #[cfg(not(feature = "cordn"))]
     {
         let _ = root;
-        true
-    }
-    #[cfg(feature = "cordn")]
-    {
-        let _ = root;
-        false
+        Vec::new()
     }
 }
 
-/// Whose account the sign-in screen offers to resume: its public key, own
-/// profile and picture copy are kept unsealed, and are read with the check
-/// that `master.key` opens the saved secret, which [`can_restore`] has
-/// always made. Nothing is fetched for it.
+/// The account `last-account` names when it still opens; always `None`
+/// without Cordn.
+pub fn last_account(root: &std::path::Path) -> Option<String> {
+    #[cfg(feature = "cordn")]
+    {
+        crate::cordn_chat::last_account(root)
+    }
+    #[cfg(not(feature = "cordn"))]
+    {
+        let _ = root;
+        None
+    }
+}
+
+/// The account a start resumes without asking: `last-account`'s when it
+/// still opens, else a sole resumable legacy account's while no
+/// `accounts/` folder exists. Always `None` without Cordn.
+pub fn startup_account(root: &std::path::Path) -> Option<String> {
+    #[cfg(feature = "cordn")]
+    {
+        crate::cordn_chat::startup_account(root)
+    }
+    #[cfg(not(feature = "cordn"))]
+    {
+        let _ = root;
+        None
+    }
+}
+
+/// Whose account the sign-in screen offers to resume. Its public key, own
+/// profile and picture copy are kept unsealed; a locked account still
+/// shows them, with [`Self::locked_reason`] saying why it cannot open.
+/// Nothing is fetched for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedAccount {
+    /// The account's public key in lowercase hex, which `Start::Restore`
+    /// and `Action::Restore` name it by.
+    pub pubkey: String,
     /// The account's own profile name, when this device keeps one.
     pub name: Option<String>,
     /// The account's `npub1…`, shortened to its two ends.
@@ -3213,24 +3259,21 @@ pub struct SavedAccount {
     /// The small unsealed copy of that picture this device kept when it was
     /// last fetched, if there is one.
     pub picture_file: Option<std::path::PathBuf>,
+    /// Why the account cannot be opened, when its key or chats stand in
+    /// the way; `None` when it resumes.
+    pub locked_reason: Option<String>,
+    /// `last-account` names it: the account a start resumes.
+    pub last_used: bool,
 }
 
-/// The account saved under `root` when it can be resumed, as
-/// [`can_restore`] says, with what the sign-in screen shows of it. Always
-/// `None` without Cordn, where `can_restore` answers alone.
-pub fn saved_account(root: &std::path::Path) -> Option<SavedAccount> {
-    #[cfg(feature = "cordn")]
-    {
-        crate::cordn_chat::saved_account(root)
-    }
-    #[cfg(not(feature = "cordn"))]
-    {
-        let _ = root;
-        None
+impl SavedAccount {
+    /// Whether the account's key or store keeps it from opening.
+    pub fn is_locked(&self) -> bool {
+        self.locked_reason.is_some()
     }
 }
 
-/// Removes the small copy of the saved account's picture its folder keeps
+/// Removes the small copies of saved accounts' pictures their folders keep
 /// for the sign-in screen: Load avatars and banners was turned off.
 pub fn forget_kept_picture(root: &std::path::Path) {
     #[cfg(feature = "cordn")]
@@ -3335,34 +3378,20 @@ async fn run_inner(
 ) {
     let remembered = root.join(voice::DEVICES);
     #[cfg(feature = "cordn")]
-    let cordn_runtime = match &start {
-        Start::Cordn(_) => {
-            match crate::cordn_chat::open(&root, &start, cordn_transport, &events).await {
-                Ok(rt) => Some(rt),
-                Err(error) => {
-                    let _ = events.send(Event::Error(crate::cordn_chat::open_error_text(&error)));
-                    return;
-                }
-            }
+    let cordn_runtime = match crate::cordn_chat::open(&root, &start, cordn_transport, &events).await
+    {
+        Ok(rt) => Some(rt),
+        Err(error) => {
+            let _ = events.send(Event::Error(crate::cordn_chat::open_error_text(&error)));
+            return;
         }
-        Start::Restore if crate::cordn_chat::can_restore(&root) => {
-            match crate::cordn_chat::open(&root, &start, cordn_transport, &events).await {
-                Ok(rt) => Some(rt),
-                Err(error) => {
-                    let _ = events.send(Event::Error(crate::cordn_chat::open_error_text(&error)));
-                    return;
-                }
-            }
-        }
-        _ => None,
     };
     #[cfg(not(feature = "cordn"))]
     let cordn_present = false;
     #[cfg(feature = "cordn")]
     let cordn_present = cordn_runtime.is_some();
 
-    // A sign-in either opened the account or said why not above, so only
-    // restoring with nothing saved gets here.
+    // A sign-in either opened the account or said why not above.
     if !cordn_present {
         let _ = events.send(Event::Error(
             "No saved identity was found on this device.".into(),
@@ -3380,10 +3409,16 @@ async fn run_inner(
         return;
     };
     #[cfg(feature = "cordn")]
+    let account_pubkey = cordn_runtime.as_ref().map(|rt| rt.pubkey_hex());
+    #[cfg(feature = "cordn")]
     let mut cordn = match cordn_runtime {
         Some(rt) => Some(crate::cordn_chat::Cordn::connect(rt, &events).await),
         None => None,
     };
+    // Set when the loop ends by signing out or parking: `true` for an
+    // explicit sign-out, which clears `last-account`; `false` for a park,
+    // which leaves the account resumable.
+    let mut sign_out = None::<bool>;
 
     // The actor waits on network events rather than polling the account or the UI.
     loop {
@@ -3413,6 +3448,7 @@ async fn run_inner(
                 }
                 Route::Cordn => {
                     let is_logout = matches!(command, Command::Logout);
+                    let is_park = matches!(command, Command::Park);
                     #[cfg(feature = "cordn")]
                     let ended = match cordn.as_mut() {
                         Some(sc) => !sc.command(command, &events).await,
@@ -3420,8 +3456,11 @@ async fn run_inner(
                     };
                     #[cfg(not(feature = "cordn"))]
                     let ended = false;
-                    if ended || is_logout {
-                        let _ = events.send(Event::LoggedOut);
+                    if ended || is_logout || is_park {
+                        // LoggedOut is sent once voice and sync have
+                        // stopped, below, so the next account never starts
+                        // while this one is still winding down.
+                        sign_out = Some(is_logout);
                         break;
                     }
                 }
@@ -3443,6 +3482,15 @@ async fn run_inner(
     #[cfg(feature = "cordn")]
     if let Some(sc) = cordn {
         sc.stop().await;
+    }
+    if let Some(explicit) = sign_out {
+        #[cfg(feature = "cordn")]
+        if explicit
+            && let Some(pubkey) = &account_pubkey
+        {
+            crate::cordn_chat::clear_last_account(&root, pubkey);
+        }
+        let _ = events.send(Event::LoggedOut);
     }
 }
 

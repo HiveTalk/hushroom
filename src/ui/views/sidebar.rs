@@ -627,6 +627,74 @@ fn render_sidebar_and_dock(
 
     // Room rows
     let mut list_items: Vec<gpui::AnyElement> = Vec::new();
+    // Rooms a join request still waits on lead every layout's list; they
+    // are not rooms yet, so they carry no nav, filter, unread or pin state.
+    #[cfg(feature = "cordn")]
+    if let Some(snapshot) = store.read(cx).app.state.cordn.as_ref() {
+        for request in &snapshot.sent_join_requests {
+            let name = request
+                .name
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| "Room invitation".to_owned());
+            let coordinator = request.coordinator.clone();
+            let gid = request.gid.clone();
+            let stop_store = store.clone();
+            list_items.push(
+                div()
+                    .w_full()
+                    .id(SharedString::from(format!(
+                        "sent-join-{}-{}",
+                        request.coordinator, request.gid
+                    )))
+                    .px_3()
+                    .py_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(p.text)
+                                    .truncate()
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .child("Waiting to join"),
+                            ),
+                    )
+                    .child(icon_btn(
+                        format!("stop-waiting-{}-{}", request.coordinator, request.gid),
+                        Lucide::X,
+                        "Stop waiting for this room (an invitation may still arrive)",
+                        false,
+                        Side::Top,
+                        &p,
+                        move |_, cx| {
+                            stop_store.update(cx, |st, cx| {
+                                st.cordn_cmd(
+                                    CordnCommand::StopWaitingForJoin {
+                                        coordinator: coordinator.clone(),
+                                        gid: gid.clone(),
+                                    },
+                                    cx,
+                                );
+                            });
+                        },
+                    ))
+                    .into_any_element(),
+            );
+        }
+    }
     if layout == SidebarLayout::Sections {
         render_section_items(
             store,
@@ -1542,6 +1610,48 @@ false,
                     });
                 }),
         );
+
+    // The other identities saved on this device switch in place — a park,
+    // not a sign-out — then the picker for a new or imported one.
+    #[cfg(feature = "cordn")]
+    {
+        let (can_switch, switchable) = {
+            let s = store.read(cx);
+            (
+                s.app.state.account.is_some() && !s.app.state.preview,
+                s.switchable_accounts(),
+            )
+        };
+        if can_switch {
+            for account in switchable {
+                let label = account
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| account.short_npub.clone());
+                let pk = account.pubkey.clone();
+                let st_switch = store.clone();
+                account_ctx = account_ctx.item(
+                    DropdownMenuItem::new(format!("Switch to {label}"))
+                        .icon(Lucide::Users)
+                        .on_click(move |_, cx| {
+                            st_switch.update(cx, |st, cx| {
+                                st.request_switch_account(Some(pk.clone()), cx);
+                            });
+                        }),
+                );
+            }
+            let st_switch_picker = store.clone();
+            account_ctx = account_ctx.item(
+                DropdownMenuItem::new("Switch / Add Identity…")
+                    .icon(Lucide::UserPlus)
+                    .on_click(move |_, cx| {
+                        st_switch_picker.update(cx, |st, cx| {
+                            st.request_switch_account(None, cx);
+                        });
+                    }),
+            );
+        }
+    }
 
     let quick_dev_trigger = if sidebar_open {
         attach_tooltip(

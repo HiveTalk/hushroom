@@ -15,6 +15,15 @@ pub struct DefaultCoordinator {
     pub relays: &'static [&'static str],
 }
 
+/// A community room the instance offers an account with no chats yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StarterGroup {
+    pub name: &'static str,
+    pub description: &'static str,
+    /// The room's `cordn1` invite code, `?m=` name and icon included.
+    pub link: &'static str,
+}
+
 /// What one deployment of Cordn supplies. Every list seeds a setting the
 /// person can change afterwards; none of it is part of the wire protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +36,8 @@ pub struct InstanceProfile {
     pub web_origin: &'static str,
     /// The group a new account is invited to.
     pub welcome_group_link: &'static str,
+    /// The community rooms an account with no chats yet is offered.
+    pub starter_groups: &'static [StarterGroup],
     /// Relays tried for a coordinator the account has no relays for.
     pub coordinator_fallback_relays: &'static [&'static str],
     /// Where profiles and relay lists are looked up.
@@ -71,6 +82,15 @@ impl InstanceProfile {
 /// keep working, since every known site is read.
 pub const HUSHROOM_WEB_ORIGIN: &str = "https://cordn.net/";
 
+/// The `cordn1` invite code of The Hushroom, the group a new account is
+/// invited to and the first starter room: written once so the welcome
+/// link and the starter list can never name different rooms.
+macro_rules! hushroom_group_invite {
+    () => {
+        "cordn1qgwhwumn8ghj7cm0wfjxutnhd9ex2tngd9mx2arpd34jummjvuqjqnksxlc6lcxalact8vlc64hh9x3gsd0p6kqn36f2yg984acj0l4sqqjxyve5v3jrsd3594jnxdp4956rvcec943rwvm994jngve5v5enwdp4xqmxgtqxcsp?m=eyJuYW1lIjoiVGhlIEh1c2hyb29tIiwiaWNvbiI6IkgifQ"
+    };
+}
+
 /// Hushroom's Cordn instance: what a new Hushroom account starts with. The values
 /// began as the Staircase app's defaults (`AppEnvironment.kt` and
 /// `StaircaseDefaults` upstream), so the two clients meet on the same
@@ -96,7 +116,19 @@ pub const HUSHROOM: InstanceProfile = InstanceProfile {
     ],
     web_origin: HUSHROOM_WEB_ORIGIN,
     // The group's own name, carried in `m=`, is the one its admins gave it.
-    welcome_group_link: "https://cordn.net/chat/cordn1qgwhwumn8ghj7cm0wfjxutnxv4jkguewwfjkccte9e6x7mmvwvqjqs8q8exe2f7vx7yu36czgajdktxveysseldw3xqhx4tp7y7wk9hpqqjrjvtxxcmk2ce395ckvepe956rgdps943rvcnr94nrgdnp8qer2vesvy6k2jv4wzt?m=eyJuYW1lIjoiV2VsY29tZSBDb3JkbiBTdGFpcmNhc2UifQ",
+    welcome_group_link: concat!("https://cordn.net/chat/", hushroom_group_invite!()),
+    starter_groups: &[
+        StarterGroup {
+            name: "The Hushroom",
+            description: "The community room of the Hushroom instance.",
+            link: hushroom_group_invite!(),
+        },
+        StarterGroup {
+            name: "Cordn",
+            description: "The community room of the Cordn project.",
+            link: "cordn1qgvhwumn8ghj7un9d3shjtnrdah8getcw3mx6tn0wfnsy9nhwden5te0wfjkccte9ec8y6tdv9kzumn9wspp6amnwvaz7tmrdaexgm3wvejk2ern9eex2mrp0yh8gmm0d3eszgyjw57tuclfg0gvfgxxr469gduf9tmwnrchnnsy575x82k5uq9355qzgdpcv4snqvehxuknscf3xqkngvecxvknjvfj8ykkzwfj8p3k2ct9xqerxvshng3mp?m=eyJuYW1lIjoiQ29yZG4ifQ",
+        },
+    ],
     coordinator_fallback_relays: &["wss://nos.lol"],
     profile_relays: &[
         "wss://relay.primal.net",
@@ -157,5 +189,37 @@ mod tests {
         );
         assert!(instance.call_servers.contains(&instance.call_service));
         assert!(instance.welcome_group_link.starts_with(instance.web_origin));
+    }
+
+    /// The starter rooms are the community rooms cordn.net offers a new
+    /// account: each link must parse as the group it names.
+    #[test]
+    fn the_starter_rooms_are_the_named_communities() {
+        use crate::links::{self, CordnLink};
+
+        let starter_gid = |link: &str| match links::parse(link).link {
+            Some(CordnLink::Group { reference, .. }) => reference.gid,
+            other => panic!("not a group link: {other:?}"),
+        };
+        let instance = active();
+        assert_eq!(instance.starter_groups.len(), 2);
+        assert_eq!(instance.starter_groups[0].name, "The Hushroom");
+        assert_eq!(
+            starter_gid(instance.starter_groups[0].link),
+            "b34dd864-e345-46c8-b73e-e434e374506d"
+        );
+        // The welcome link is the first starter room's, on the web.
+        assert_eq!(
+            instance.welcome_group_link,
+            format!(
+                "{}chat/{}",
+                instance.web_origin, instance.starter_groups[0].link
+            )
+        );
+        assert_eq!(instance.starter_groups[1].name, "Cordn");
+        assert_eq!(
+            starter_gid(instance.starter_groups[1].link),
+            "48ea0377-8a10-4383-9129-a928ceae0232"
+        );
     }
 }

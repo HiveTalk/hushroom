@@ -215,13 +215,21 @@ How the key is kept is in [architecture](architecture.md). Left open on
   an account folder and a cut key file, is reported as a damaged or missing key.
   Nothing copies another client's folder any more; the way out is the
   "Start over on this device" row and a backup file.
-- **The sign-in screen's "Saved Identity Available" row was not looked at**
-  after it stopped asking the disk on every draw: the answer is kept in
-  `HushroomStore::can_restore` until an action, the backend or setting the
-  account aside could have changed it (`src/ui/kept.rs`).
+- **The sign-in screen's saved-identity picker was not looked at** on a
+  real locked account: locked rows come from `inspect_account_dir` in the
+  Cordn crate. Manual checking remains for picker scrolling, a locked
+  row's reason and Set Aside, and the per-identity picture cache
+  (`HushroomStore::saved_pictures`).
+- **Two windows on one account are not kept apart.** Several windows of
+  one install share the data folder and its accounts; nothing stops two
+  of them opening the same identity at once, the race
+  [development](development.md#try-it-without-an-account) warns about.
+  Per-account window locking is deferred.
 - **A damaged account record reads as a wrong key.** `CordnStore::open`
   refuses a key that does not open the saved account, and cannot tell a
-  damaged `secret_enc` from another key. The same refusal now meets a folder
+  damaged `secret_enc` from another key — the picker now shows such a
+  folder as Locked with the reason inspection found, but opening it still
+  fails the same way. The same refusal now meets a folder
   where Umbra 0.0.4 or earlier made a new `master.key` beside an old
   database: signing in used to replace the account there.
 

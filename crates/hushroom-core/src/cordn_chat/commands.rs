@@ -176,6 +176,13 @@ impl Cordn {
                 self.tasks.abort_all();
                 return false;
             }
+            Command::Park => {
+                // Switching to another account parks this one rather than
+                // signing it out: its key packages stay published for the
+                // next resume, so only the work in flight is let go.
+                self.tasks.abort_all();
+                return false;
+            }
             Command::Cordn(sc) => {
                 self.handle_cordn_command(sc, events).await;
             }

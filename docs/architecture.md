@@ -68,7 +68,8 @@ The Cordn backend is `crates/hushroom-core/src/cordn_chat.rs` and
 `staircase:coord:<coordinator_pubkey>` server ids and `s:<rumor_id>` item ids.
 `cordn_chat.rs` holds the adapter's types and its event loop; its work is
 in `cordn_chat/` by area: `commands` (the shared `Command`s),
-`account_commands` (the ones only this network has), `snapshot`, `rooms`,
+`account_commands` (the ones only this network has), `accounts` (the
+saved identities under `accounts/`), `snapshot`, `rooms`,
 `timeline`, `expressions`, `video`, `search` (every conversation's stored
 messages), `calendar` and `reminders` (a group's events and the notice
 before one starts), `reference_cards` and `snippets` (what a referred-to
@@ -123,17 +124,74 @@ package for the join. The inviter is the member whose leaf signed the
 welcome's group information; as for every member, the name is the one that
 leaf carries.
 
-The account is kept in the folder `account` under the data folder: its
-database `hushroom.sqlite3`, its key file and its media. Up to 0.0.7 they
-were `staircase` and `staircase.sqlite3`. The first start of a later release
-that has the data folder to itself renames both (`adopt_names` in
-`cordn_chat.rs`, called from [`src/ui.rs`](../src/ui.rs) before anything
-opens the account), each with one rename and the database only after the
-writes a crash left beside it are folded in; a start that may not rename,
-or could not, reads the account under the earlier names where it is
-(`data_dir`, and `database_path` in the Cordn crate). A release from before
-the rename, started after it, finds no account and offers to make one; the
-account is untouched in `account`.
+A join asked for by link is remembered as a sent join request
+(`sent_join_requests` in the Cordn store — local to the device, never
+exported as backup or sync): the coordinator, the group and the room name
+the link carried. When the inbox is next polled, a pending welcome that
+matches one of those pairs is accepted without asking, the request is
+cleared and the room opens by itself (`accept_requested_welcomes` in
+`runtime/inbox.rs`). The match is checked again under the store lock, so a
+request stopped meanwhile — or a second poll racing the first — cannot
+open a room twice. A welcome that matches no live request, including one
+whose wait was stopped after the coordinator already approved it, stays
+pending in the Inbox like any other invitation. If the admin is offline,
+the request waits; if the Welcome arrived while this app was closed, it
+opens the room on the next poll. `stop_waiting_for_join` clears only the
+local record and sends nothing to the coordinator.
+
+Each identity keeps its own folder under `accounts/` in the data folder,
+named by its public key in lowercase hex: its database
+`hushroom.sqlite3`, its key file `master.key` and its media. Earlier
+releases kept one account in `account/` (called `staircase/` through
+0.0.7). The first start that has the data folder to itself renames the
+legacy folders (`adopt_names` and then `adopt_accounts`, in `cordn_chat`,
+called from [`src/ui.rs`](../src/ui.rs) before anything opens an
+account), each with one rename and the database only after the writes a
+crash left beside it are folded in; `adopt_accounts` moves a legacy
+account folder under `accounts/` by rename alone, never over a folder
+already there, and a start that may not rename, or could not, reads the
+account under the earlier names where it is (`target_dir`, and
+`database_path` in the Cordn crate). A release from before the rename,
+started after it, finds no account and offers to make one; the account
+is untouched in `accounts/<pubkey>/`.
+
+A `last-account` file beside `accounts/` names the identity a bare start
+resumes. The sign-in screen lists every saved identity instead, the last
+used first, each read where its folder keeps it (`saved_accounts` and
+`inspect_account_dir` in `cordn_chat/accounts.rs` and the Cordn crate):
+one whose key does not open it, or whose folder cannot be read as the
+identity it claims, shows locked with the reason rather than another
+account's details, and a folder named for one identity whose database
+holds another is never opened. A locked identity can be set aside from
+that row: its folder is renamed beside itself with a `.set-aside-` stamp,
+nothing is deleted, and it opens again only if it is put back and its key
+returns.
+
+Sync setup is bound to the identity the same way: a `md.config` that does
+not name the account row's public key is never this account's pairing.
+What an unbound or foreign config left beside it — the folder document
+and the sealed sync bookkeeping — is archived aside when the session
+starts, kept, and the account pairs a device again before groups sync
+through it.
+
+Switching identities parks the session rather than ending it
+(`Command::Park`): every key package stays published, the folder is
+untouched, and invitations already waiting are picked up when the
+account resumes — a parked account fetches nothing. Signing out is the
+explicit end: the device's key packages are withdrawn from the
+coordinators first — the last-resort one stays where another device of
+the account still needs it — and the `last-account` marker is cleared so
+a bare start offers the picker instead of resuming. A store found to
+hold another identity's chats or invitations is refused as Locked with
+its data kept.
+
+An account with no rooms yet sees a "No chats yet." card in place of the
+empty timeline (`render_starter_card` in `timeline.rs`): the instance's
+starter groups (`starter_groups` on `InstanceProfile` in the Cordn crate's
+`instance.rs`) can be asked to let the account in — the request is a join
+by link whose answer arrives as `Event::JoinLinkResult` — and the card's
+tiles open the join dialog on a person search, a new group or a pasted
+link.
 
 The store seals what it keeps (the account's secret key, each group's MLS
 state, messages, cached media) with one key, `master.key`, in the account's
@@ -176,10 +234,10 @@ opens the file. What follows from that:
   key, and no key is made for a folder that is already sealed: if its item
   is gone from the keychain, the folder stays shut and says so.
 - A saved account that its key does not open can be set aside from the
-  sign-in screen, after a question: its `account` folder is renamed to
-  `account.set-aside-TIME` beside itself, nothing is deleted, and an
-  identity can then be made or a backup restored. An account that opens is
-  never set aside this way.
+  sign-in screen, after a question: its folder — under `accounts/`, or a
+  legacy `account` folder — is renamed beside itself with a `.set-aside-`
+  stamp, nothing is deleted, and another identity can then be made or a
+  backup restored. An account that opens is never set aside this way.
 - The keychain is asked before the main window exists. If no answer has come
   after two seconds, a small window says that the keychain is being waited
   for; there is no time limit, because the person may be typing a password
@@ -215,10 +273,10 @@ opens the file. What follows from that:
   device keeps (names, picture addresses) are plain in its database, and a
   96-pixel copy of the account's own picture, `own-picture-<hash>.png`, is
   kept beside it once the picture has been fetched with Load avatars and
-  banners on; turning that off removes it, as does another account
-  signing in. The sign-in screen names the saved account from these, with
-  no fetch, in the same reading that checks that `master.key` opens the
-  account's sealed secret (`saved_account` in `cordn_chat.rs`).
+  banners on; turning that off removes it. The sign-in screen names each
+  saved account from these, with no fetch, in the same reading that
+  checks that `master.key` opens the account's sealed secret
+  (`saved_accounts` in `cordn_chat/accounts.rs`).
 
 In memory, the types that hold MLS secrets (the epoch's secrets, the secret
 tree, path secrets, private keys, a key package's private part, a group's

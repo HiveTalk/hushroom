@@ -48,7 +48,7 @@ Other ways to start it:
 
 | Argument | What it does |
 | --- | --- |
-| `--data-dir PATH` | Keeps the account and settings in `PATH`, not the usual folder: a second account for testing, apart from your own. It goes with `--preview` too |
+| `--data-dir PATH` | Keeps the accounts and settings in `PATH`, not the usual folder: more identities for testing, apart from your own. It goes with `--preview` too |
 | `--smoke-test` | Checks that the build's parts are linked and exits, opening no window |
 | `--audio-devices` | Lists the microphones, speakers and cameras it finds, recording nothing |
 | `--version` | Says which version it is, whether a release, a nightly or a development build, and its commit |
@@ -61,6 +61,11 @@ data, named for Hushroom (`user_directory` in
 `~/Library/Application Support/org.hivetalk.Hushroom`). Hushroom reads no other app's folder:
 an account kept by Umbra comes over as a backup file, exported there and
 restored on Hushroom's sign-in screen.
+
+One data folder holds every identity signed in on it: the sign-in screen
+resumes the last one used or lists them all, and the sidebar or Settings
+switches between them without signing out. Windows of one install share
+that folder, so they share its accounts and its `last-account` marker.
 
 Do not run two copies on one account at the same time, a development build
 beside the installed app included: each would move the same groups forward

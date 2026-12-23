@@ -9,7 +9,9 @@ use crate::codec::backup::{
     BackupGroupExtension, BackupManifest, BackupMessage, SCHEMA_VERSION,
 };
 use crate::instance;
-use crate::mls::codecs::{CordnGroup, GroupMetadata, decode_state_envelope, encode_state_envelope};
+use crate::mls::codecs::{
+    CordnGroup, GroupMetadata, decode_state_envelope, encode_state_envelope, inspect_key_package,
+};
 use crate::nostr::NostrKeys;
 use crate::nostr::nip46::Nip46SessionConfig;
 use crate::nostr::profiles::ProfileDetails;
@@ -19,7 +21,9 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use rand::RngCore;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -250,6 +254,10 @@ pub struct StoredMdConfig {
     /// The dev-mode panel in Settings stays open while this is set: the
     /// tip, its read history and the relay/document probes it can run.
     pub dev_mode: bool,
+    /// The account this pairing belongs to, stamped on save. A config
+    /// bound to another identity — or to none — is never loaded or kept.
+    #[serde(default)]
+    pub account: String,
     pub dek_hex: String,
     pub eph_hex: String,
     pub d_tag: String,
@@ -488,6 +496,16 @@ pub struct JoinRequestRecord {
     pub status: String,
 }
 
+/// A join this account asked a coordinator for by link: sent, and the
+/// welcome it earns is meant to be answered without asking again. Local
+/// to this store — never backed up or synced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentJoinRequest {
+    pub coordinator: String,
+    pub gid: String,
+    pub name: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutboundEchoRecord {
     pub sealed_b64: String,
@@ -719,6 +737,144 @@ pub fn can_restore(dir: &Path) -> bool {
     restorable_identity(dir).is_some()
 }
 
+/// Where the store's database is in `dir`: under its name, or under the
+/// earlier one in a folder that has not been brought over.
+pub fn database_path(dir: &Path) -> PathBuf {
+    crate::device_key::database_path(dir)
+}
+
+/// The identity a store folder's account row names, read plain — no key
+/// opens it — when it is a well-formed public key; `None` for anything
+/// else, including a folder with no readable row.
+pub fn saved_pubkey(dir: &Path) -> Option<String> {
+    let db_path = database_path(dir);
+    if !db_path.is_file() {
+        return None;
+    }
+    let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let pubkey: String = conn
+        .query_row("SELECT pubkey FROM accounts LIMIT 1", [], |r| r.get(0))
+        .ok()?;
+    let pubkey = pubkey.trim().to_ascii_lowercase();
+    (pubkey.len() == 64 && pubkey.bytes().all(|b| b.is_ascii_hexdigit())).then_some(pubkey)
+}
+
+/// What [`inspect_account_dir`] finds in a store folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InspectedAccount {
+    /// Lowercase hex.
+    pub pubkey: String,
+    /// Only the name, display name and picture address are read.
+    pub details: ProfileDetails,
+    /// Why the folder cannot be opened as this account when it cannot:
+    /// its key, or chats that may be another identity's. `None` when it
+    /// resumes.
+    pub locked_reason: Option<String>,
+}
+
+const NOT_THE_SAVED_SIGN_IN: &str = "Hushroom could not open the account saved on this \
+     device: the sign-in stored in it does not match the account this folder belongs to.";
+
+/// The account folder `dir` holds, read without opening it for writing
+/// and without making or changing its key or database: the plain account
+/// row and profile come off one read-only connection, then the key is
+/// checked and the store's chats verified as a session's start would.
+/// `None` when no readable account row names an identity — a folder
+/// without one is no account here, and the caller may fall back to the
+/// folder's own name.
+pub fn inspect_account_dir(dir: &Path) -> Option<InspectedAccount> {
+    let db_path = database_path(dir);
+    if !db_path.is_file() {
+        return None;
+    }
+    let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let (pubkey, sealed): (String, Vec<u8>) = conn
+        .query_row("SELECT pubkey, secret_enc FROM accounts LIMIT 1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .ok()?;
+    let pubkey = pubkey.trim().to_ascii_lowercase();
+    if pubkey.len() != 64 || !pubkey.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    // A store old enough to lack the table has no profile to show; that
+    // is not a reason the account cannot be inspected.
+    let details = conn
+        .query_row(
+            "SELECT name, display_name, picture FROM profiles WHERE pubkey = ?1",
+            params![pubkey],
+            |r| {
+                Ok(ProfileDetails {
+                    name: r.get(0)?,
+                    display_name: r.get(1)?,
+                    picture: r.get(2)?,
+                    ..Default::default()
+                })
+            },
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let found = |locked_reason| InspectedAccount {
+        pubkey: pubkey.clone(),
+        details: details.clone(),
+        locked_reason,
+    };
+    // The key is read, never made: a folder without a working one is
+    // locked, but its row and profile were still readable above.
+    let Ok(master_key) = crate::device_key::read_master_key(dir) else {
+        return Some(found(Some(locked_reason(dir).unwrap_or_else(|| {
+            naming_folder("its key could not be read".into(), dir)
+        }))));
+    };
+    // The same check `CordnStore::open` makes before anything is written.
+    if open_with_key(&master_key, &sealed).is_err() {
+        return Some(found(Some(naming_folder(NOT_THE_ACCOUNTS_KEY.into(), dir))));
+    }
+    let store = CordnStore {
+        root: dir.to_path_buf(),
+        master_key,
+        conn,
+    };
+    if let Err(error) = store.verify_session_owner(&pubkey) {
+        return Some(found(Some(naming_folder(error.to_string(), dir))));
+    }
+    match store.load_account_auth() {
+        Ok(Some(StoredAccountAuth::Local { secret })) => {
+            match NostrKeys::from_secret_bytes(secret) {
+                Ok(keys) if keys.public_key_hex().eq_ignore_ascii_case(&pubkey) => {
+                    Some(found(None))
+                }
+                _ => Some(found(Some(naming_folder(
+                    NOT_THE_SAVED_SIGN_IN.into(),
+                    dir,
+                )))),
+            }
+        }
+        Ok(Some(StoredAccountAuth::Nip46(cfg)))
+            if cfg.user_pubkey.eq_ignore_ascii_case(&pubkey) =>
+        {
+            Some(found(None))
+        }
+        Ok(Some(_)) | Ok(None) => Some(found(Some(naming_folder(
+            NOT_THE_SAVED_SIGN_IN.into(),
+            dir,
+        )))),
+        Err(error) => Some(found(Some(naming_folder(error.to_string(), dir)))),
+    }
+}
+
+/// The kv key marking that this store's group states and key packages
+/// were checked to hold only the named identity's own leaf.
+const SESSION_OWNER_MARKER: &str = "account.owner-v1";
+
+/// What a store that may hold another identity's chats or invitations
+/// says when it refuses to open: the data is kept, not deleted.
+const FOREIGN_STORE_DATA: &str = "This local store may contain chats or invitations from a \
+     different identity. Its data has been kept. Set it aside or restore a clean backup for \
+     this identity.";
+
 impl CordnStore {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, StoreError> {
         let root = root.as_ref().to_path_buf();
@@ -843,6 +999,12 @@ impl CordnStore {
                  status TEXT NOT NULL,
                  PRIMARY KEY (coordinator_pubkey, gid, requester_pk, at_ms)
              );
+             CREATE TABLE IF NOT EXISTS sent_join_requests (
+                 coordinator_pubkey TEXT NOT NULL,
+                 gid TEXT NOT NULL,
+                 name TEXT,
+                 PRIMARY KEY (coordinator_pubkey, gid)
+             );
              CREATE TABLE IF NOT EXISTS acks (
                  coordinator_pubkey TEXT NOT NULL,
                  kind TEXT NOT NULL,
@@ -935,17 +1097,38 @@ impl CordnStore {
 
     // ---- Accounts
 
+    /// The identity the account row names, if the store holds one.
+    pub fn account_pubkey(&self) -> Result<Option<String>, StoreError> {
+        self.conn
+            .query_row("SELECT pubkey FROM accounts LIMIT 1", [], |r| r.get(0))
+            .optional()
+            .map_err(Into::into)
+    }
+
+    /// Writes the account row for `pubkey`, or refuses when the store
+    /// already belongs to another identity. One statement, so the check
+    /// and the write cannot be split.
+    fn write_account(&self, pubkey: &str, enc: &[u8], created_at: i64) -> Result<(), StoreError> {
+        let written = self.conn.execute(
+            "INSERT INTO accounts (id, pubkey, secret_enc, created_at)
+             SELECT 'primary', ?1, ?2, ?3
+             WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE pubkey COLLATE NOCASE != ?1)
+             ON CONFLICT(id) DO UPDATE SET pubkey = excluded.pubkey, secret_enc = excluded.secret_enc, created_at = excluded.created_at",
+            params![pubkey, enc, created_at],
+        )?;
+        if written == 0 {
+            return Err(StoreError::Invalid(
+                "Store already belongs to another identity".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn set_account(&self, keys: &NostrKeys, created_at: i64) -> Result<(), StoreError> {
         let mut sec = *keys.secret_bytes();
         let enc = self.seal(&sec)?;
         sec.zeroize();
-        let pk = keys.public_key_hex();
-        self.conn.execute("DELETE FROM accounts", [])?;
-        self.conn.execute(
-            "INSERT INTO accounts (id, pubkey, secret_enc, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params!["primary", pk, enc, created_at],
-        )?;
-        Ok(())
+        self.write_account(keys.public_key_hex(), &enc, created_at)
     }
 
     pub fn set_nip46_account(
@@ -957,17 +1140,7 @@ impl CordnStore {
             .map_err(|e| StoreError::Crypto(e.to_string()))?;
         let enc = self.seal(&payload)?;
         payload.zeroize();
-        self.conn.execute("DELETE FROM accounts", [])?;
-        self.conn.execute(
-            "INSERT INTO accounts (id, pubkey, secret_enc, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                "primary",
-                cfg.user_pubkey.to_ascii_lowercase(),
-                enc,
-                created_at
-            ],
-        )?;
-        Ok(())
+        self.write_account(&cfg.user_pubkey.to_ascii_lowercase(), &enc, created_at)
     }
 
     pub fn load_account_auth(&self) -> Result<Option<StoredAccountAuth>, StoreError> {
@@ -1002,6 +1175,98 @@ impl CordnStore {
             }
             Some(StoredAccountAuth::Nip46(_)) | None => Ok(None),
         }
+    }
+
+    /// Verifies the store holds only this identity's chats and
+    /// invitations before a session opens on it, and marks it verified.
+    /// The account row must name `pubkey`, every group's sealed state
+    /// must open and hold `pubkey`'s own leaf — or no leaf, where the
+    /// account legitimately left or was removed — and every stored key
+    /// package must name `pubkey`'s leaf. A store that fails is refused
+    /// as [`StoreError::Locked`], its data kept for the person to set
+    /// aside.
+    pub fn check_session_owner(&self, pubkey: &str) -> Result<(), StoreError> {
+        self.verify_session_owner(pubkey)?;
+        if !self.session_owner_marker(pubkey)? {
+            self.set_kv(SESSION_OWNER_MARKER, pubkey.to_ascii_lowercase().as_bytes())?;
+        }
+        Ok(())
+    }
+
+    /// Read-only [`Self::check_session_owner`]: the same verdict without
+    /// marking the store verified, for inspection that must not write.
+    pub(crate) fn verify_session_owner(&self, pubkey: &str) -> Result<(), StoreError> {
+        // The account row is the store's declared owner; it must be this
+        // identity before anything else is believed.
+        if let Some(owner) = self.account_pubkey()?
+            && !owner.eq_ignore_ascii_case(pubkey)
+        {
+            return Err(StoreError::Locked(FOREIGN_STORE_DATA.into()));
+        }
+        if self.session_owner_marker(pubkey)? {
+            return Ok(());
+        }
+        self.scan_group_leaves(pubkey)?;
+        self.scan_key_package_owners(pubkey)
+    }
+
+    /// Whether the verified-owner marker names `pubkey`.
+    fn session_owner_marker(&self, pubkey: &str) -> Result<bool, StoreError> {
+        Ok(self
+            .get_kv(SESSION_OWNER_MARKER)?
+            .is_some_and(|b| b.eq_ignore_ascii_case(pubkey.as_bytes())))
+    }
+
+    /// Opens every group's sealed state once and refuses the store when
+    /// one cannot be opened or holds a leaf that is not `pubkey`'s own —
+    /// or no leaf where the account did not legitimately leave.
+    fn scan_group_leaves(&self, pubkey: &str) -> Result<(), StoreError> {
+        let mut stmt = self.conn.prepare("SELECT status, state_enc FROM groups")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        for row in rows {
+            let (status, state_enc) = row?;
+            let refuse = || StoreError::Locked(FOREIGN_STORE_DATA.into());
+            let state = self.open_blob(&state_enc).map_err(|_| refuse())?;
+            let group = CordnGroup::restore_snapshot(&state).map_err(|_| refuse())?;
+            match group.own_identity_hex() {
+                Some(id) if id.eq_ignore_ascii_case(pubkey) => {}
+                Some(_) => return Err(refuse()),
+                // A group this account left or was removed from holds no
+                // leaf of its own; anything else cannot be verified.
+                None if matches!(status.as_str(), "left" | "removed") => {}
+                None => return Err(refuse()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Every stored key package must name `pubkey`'s own leaf as well: a
+    /// store from before accounts were separated could hold another
+    /// identity's unpublished invitation material with no groups at all.
+    /// A schema from before key packages existed has nothing to check.
+    fn scan_key_package_owners(&self, pubkey: &str) -> Result<(), StoreError> {
+        let has_table = self.conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_schema \
+                 WHERE type = 'table' AND name = 'key_packages'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? > 0;
+        if !has_table {
+            return Ok(());
+        }
+        let mut stmt = self.conn.prepare("SELECT kp_bytes FROM key_packages")?;
+        let rows = stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+        for bytes in rows {
+            let bytes = bytes?;
+            if !inspect_key_package(&bytes)
+                .is_ok_and(|kp| kp.identity_hex.eq_ignore_ascii_case(pubkey))
+            {
+                return Err(StoreError::Locked(FOREIGN_STORE_DATA.into()));
+            }
+        }
+        Ok(())
     }
 
     // ---- Coordinators & Blossom servers
@@ -1179,7 +1444,13 @@ impl CordnStore {
              AND (is_last_resort = 0 OR kp_ref NOT IN (SELECT kp_ref FROM key_package_claims))",
             params![pk],
         )?;
-        for table in ["acks", "join_requests", "welcomes", "groups"] {
+        for table in [
+            "acks",
+            "join_requests",
+            "sent_join_requests",
+            "welcomes",
+            "groups",
+        ] {
             writes.execute(
                 &format!("DELETE FROM {table} WHERE coordinator_pubkey = ?1"),
                 params![pk],
@@ -2594,6 +2865,155 @@ impl CordnStore {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    /// Remembers that this account asked `coordinator` for `gid` by link,
+    /// so the welcome the approval sends is answered on its own.
+    pub fn save_sent_join_request(&self, r: &SentJoinRequest) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO sent_join_requests (coordinator_pubkey, gid, name)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(coordinator_pubkey, gid) DO UPDATE SET
+               name = COALESCE(excluded.name, sent_join_requests.name)",
+            params![r.coordinator.to_ascii_lowercase(), r.gid, r.name],
+        )?;
+        Ok(())
+    }
+
+    /// The join requests still unanswered: no active group for the gid
+    /// here yet, newest first.
+    pub fn sent_join_requests(&self) -> Result<Vec<SentJoinRequest>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT coordinator_pubkey, gid, name FROM sent_join_requests s
+             WHERE NOT EXISTS (SELECT 1 FROM groups g
+                               WHERE g.gid = s.gid AND g.status = 'active')
+             ORDER BY s.rowid DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(SentJoinRequest {
+                coordinator: r.get(0)?,
+                gid: r.get(1)?,
+                name: r.get(2)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Forgets a sent join request — the wait was cancelled, or the room
+    /// was joined another way.
+    pub fn clear_sent_join_request(&self, coordinator: &str, gid: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "DELETE FROM sent_join_requests
+             WHERE coordinator_pubkey = ?1 AND gid = ?2",
+            params![coordinator.to_ascii_lowercase(), gid],
+        )?;
+        Ok(())
+    }
+
+    /// Whether `w` is the pending welcome a sent join request waits on:
+    /// the same coordinator and group, this exact welcome row still
+    /// pending, and no active group for it yet. `gid` is the group the
+    /// welcome itself was read as.
+    fn is_requested_pending_welcome(
+        &self,
+        w: &WelcomeRecord,
+        gid: &str,
+    ) -> Result<bool, StoreError> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(
+                     SELECT 1 FROM sent_join_requests s
+                     JOIN welcomes w ON w.coordinator_pubkey = s.coordinator_pubkey
+                                    AND w.gid = s.gid
+                     WHERE s.coordinator_pubkey = ?1 AND s.gid = ?2
+                       AND w.kp_ref = ?3 AND w.at_ms = ?4
+                       AND w.status = 'pending'
+                       AND NOT EXISTS (SELECT 1 FROM groups g
+                                       WHERE g.gid = s.gid AND g.status = 'active'))",
+                params![w.coordinator.to_ascii_lowercase(), gid, w.kp_ref, w.at_ms],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(Into::into)
+    }
+
+    /// Whether this exact welcome row is still waiting to be answered.
+    fn welcome_is_pending(&self, w: &WelcomeRecord) -> Result<bool, StoreError> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM welcomes
+                     WHERE coordinator_pubkey = ?1 AND kp_ref = ?2
+                       AND at_ms = ?3 AND status = 'pending')",
+                params![w.coordinator.to_ascii_lowercase(), w.kp_ref, w.at_ms],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
+    }
+
+    /// Writes an accepted welcome's group, key package, welcome status,
+    /// ack and sent-request cleanup as one step, and only while the
+    /// welcome is still pending — a manual click holding a stale record,
+    /// or a second window's runtime, cannot answer it twice. `requested_only`
+    /// additionally requires the sent join request the welcome matches.
+    /// `single_use` marks the key package consumed unless it is the
+    /// account's last-resort one.
+    /// `Immediate` takes the write lock before the pending check, so the
+    /// check and the writes stay atomic across two windows on one store.
+    pub(crate) fn record_accepted_welcome(
+        &self,
+        w: &WelcomeRecord,
+        group: &GroupRecord,
+        single_use: bool,
+        requested_only: bool,
+    ) -> Result<bool, StoreError> {
+        let writes = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let pending = if requested_only {
+            self.is_requested_pending_welcome(w, &group.gid)?
+        } else {
+            self.welcome_is_pending(w)?
+        };
+        if !pending {
+            return Ok(false);
+        }
+        self.save_group(group)?;
+        if single_use {
+            self.mark_key_package_consumed(&w.kp_ref)?;
+        }
+        self.set_welcome_status(
+            &w.coordinator,
+            &w.kp_ref,
+            w.at_ms,
+            "accepted",
+            Some(&group.gid),
+        )?;
+        self.add_ack(&AckRecord {
+            coordinator: w.coordinator.clone(),
+            kind: "welcome".into(),
+            gid: String::new(),
+            ref_id: w.kp_ref.clone(),
+            at_ms: w.at_ms,
+        })?;
+        self.clear_sent_join_request(&w.coordinator, &group.gid)?;
+        writes.commit()?;
+        Ok(true)
+    }
+
+    /// Writes a declined welcome's status and ack as one step, only while
+    /// the welcome is still pending; a stale record declines nothing.
+    pub(crate) fn record_declined_welcome(&self, w: &WelcomeRecord) -> Result<bool, StoreError> {
+        let writes = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        if !self.welcome_is_pending(w)? {
+            return Ok(false);
+        }
+        self.set_welcome_status(&w.coordinator, &w.kp_ref, w.at_ms, "declined", None)?;
+        self.add_ack(&AckRecord {
+            coordinator: w.coordinator.clone(),
+            kind: "welcome".into(),
+            gid: String::new(),
+            ref_id: w.kp_ref.clone(),
+            at_ms: w.at_ms,
+        })?;
+        writes.commit()?;
+        Ok(true)
+    }
+
     pub fn add_ack(&self, ack: &AckRecord) -> Result<(), StoreError> {
         self.conn.execute(
             "INSERT OR IGNORE INTO acks (coordinator_pubkey, kind, gid, ref_id, at_ms)
@@ -2772,16 +3192,141 @@ impl CordnStore {
         self.set_kv("local_petnames", &bytes)
     }
 
-    pub fn load_md_config(&self) -> Result<StoredMdConfig, StoreError> {
+    /// The `md.config` on disk, parsed; `None` when there is none or it
+    /// does not parse (both read as the disabled default).
+    fn stored_md_config(&self) -> Result<Option<StoredMdConfig>, StoreError> {
         match self.get_kv("md.config")? {
-            Some(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
-            None => Ok(StoredMdConfig::default()),
+            Some(bytes) => Ok(Some(serde_json::from_slice(&bytes).unwrap_or_default())),
+            None => Ok(None),
+        }
+    }
+
+    /// Whether `cfg` is this store's own sync setup: bound by `account`
+    /// to the identity the account row names. An unbound or
+    /// foreign-bound config is never this account's pairing.
+    fn md_config_bound(&self, cfg: &StoredMdConfig) -> Result<bool, StoreError> {
+        Ok(match self.account_pubkey()? {
+            Some(owner) => !cfg.account.is_empty() && cfg.account.eq_ignore_ascii_case(&owner),
+            None => false,
+        })
+    }
+
+    /// Whether the `md.config` on disk is unbound or bound to another
+    /// identity: the sync bookkeeping beside it cannot be this account's.
+    /// A config that does not parse counts as unbound — it is kept aside
+    /// like any other, not mistaken for none.
+    fn md_config_untrusted(&self) -> Result<bool, StoreError> {
+        let Some(bytes) = self.get_kv("md.config")? else {
+            return Ok(false);
+        };
+        let cfg: StoredMdConfig = serde_json::from_slice(&bytes).unwrap_or_default();
+        Ok(!self.md_config_bound(&cfg)?)
+    }
+
+    pub fn load_md_config(&self) -> Result<StoredMdConfig, StoreError> {
+        let Some(cfg) = self.stored_md_config()? else {
+            return Ok(StoredMdConfig::default());
+        };
+        if self.md_config_bound(&cfg)? {
+            Ok(cfg)
+        } else {
+            if !cfg.account.is_empty() {
+                tracing::warn!(
+                    "multi-device sync settings on disk belong to another identity; ignoring them"
+                );
+            }
+            Ok(StoredMdConfig::default())
         }
     }
 
     pub fn save_md_config(&self, cfg: &StoredMdConfig) -> Result<(), StoreError> {
-        let bytes = serde_json::to_vec(cfg).unwrap_or_default();
-        self.set_kv("md.config", &bytes)
+        let mut cfg = cfg.clone();
+        match self.account_pubkey()? {
+            Some(owner) => {
+                if cfg.account.is_empty() {
+                    cfg.account = owner;
+                } else if !cfg.account.eq_ignore_ascii_case(&owner) {
+                    return Err(StoreError::Invalid(
+                        "These sync settings belong to another identity".into(),
+                    ));
+                }
+            }
+            None => {
+                return Err(StoreError::Invalid(
+                    "No account is saved for these sync settings to belong to".into(),
+                ));
+            }
+        }
+        let bytes = serde_json::to_vec(&cfg).unwrap_or_default();
+        if self.md_config_untrusted()? {
+            // What is replaced was never bound to this account: its sync
+            // bookkeeping is kept aside under archive names, not carried
+            // into the new config.
+            if self.conn.is_autocommit() {
+                self.whole(|| {
+                    self.archive_sync_kv(&[])?;
+                    self.set_kv("md.config", &bytes)
+                })
+            } else {
+                self.archive_sync_kv(&[])?;
+                self.set_kv("md.config", &bytes)
+            }
+        } else {
+            self.set_kv("md.config", &bytes)
+        }
+    }
+
+    /// Moves aside every `md.*` key — and each of `extra` — under
+    /// `archive.sync.*` names, keeping the sealed bytes as they are.
+    /// Sync bookkeeping an unbound configuration left may be another
+    /// identity's, so it is kept, never reused.
+    fn archive_sync_kv(&self, extra: &[&str]) -> Result<(), StoreError> {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let stamp = format!(
+            "{}-{}",
+            crate::nostr::relay::now_unix_millis(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        let mut keys: Vec<String> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT key FROM kv WHERE key LIKE 'md.%'")?;
+            stmt.query_map([], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        keys.extend(extra.iter().map(|k| k.to_string()));
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            let row: Option<Vec<u8>> = self
+                .conn
+                .query_row("SELECT val_enc FROM kv WHERE key = ?1", params![key], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            let Some(val_enc) = row else { continue };
+            // Plain INSERT: an archive name that already exists fails
+            // loudly rather than overwriting what was kept.
+            self.conn.execute(
+                "INSERT INTO kv (key, val_enc) VALUES (?1, ?2)",
+                params![format!("archive.sync.{stamp}.{key}"), val_enc],
+            )?;
+            self.conn
+                .execute("DELETE FROM kv WHERE key = ?1", params![key])?;
+        }
+        Ok(())
+    }
+
+    /// Moves aside the sync bookkeeping and folder labels an unbound
+    /// multi-device configuration left on disk. Called when a session
+    /// opens, before anything reads them: what was synced under a config
+    /// no account owns may be another identity's, so it is kept aside
+    /// rather than reused.
+    pub fn archive_unbound_sync_data(&self) -> Result<(), StoreError> {
+        if !self.md_config_untrusted()? {
+            return Ok(());
+        }
+        self.whole(|| self.archive_sync_kv(&["folders_doc"]))
     }
 
     /// When this device first found that another device of the account
@@ -3133,18 +3678,106 @@ impl CordnStore {
         })
     }
 
+    /// The signing keys a backup restore uses: the override when one is
+    /// given, else the key the backup itself carries.
+    pub(crate) fn backup_keys(
+        doc: &BackupDocument,
+        secret_override: Option<&NostrKeys>,
+    ) -> Result<NostrKeys, StoreError> {
+        match secret_override {
+            Some(keys) => Ok(keys.clone()),
+            None => extract_keys_from_backup(doc),
+        }
+    }
+
+    /// Checks everything a backup claims to belong to `own_pk` before a
+    /// single row is written: the manifest's owner, every account entry,
+    /// and each group's MLS state for this identity's own leaf. A backup
+    /// that fails here is refused whole.
+    pub(crate) fn validate_backup_owner(
+        doc: &BackupDocument,
+        own_pk: &str,
+    ) -> Result<(), StoreError> {
+        let own = own_pk.to_ascii_lowercase();
+        let foreign = |what: &str| {
+            StoreError::Invalid(format!("This backup's {what} belongs to another identity"))
+        };
+        let owner = doc.manifest.owner_pubkey.trim();
+        // Older backups may not name an owner at all; a named one must
+        // be this identity.
+        if !owner.is_empty() && !owner.eq_ignore_ascii_case(&own) {
+            return Err(foreign("owner"));
+        }
+        for acct in &doc.accounts {
+            let pk = acct.pubkey.trim();
+            if pk.is_empty() {
+                return Err(StoreError::Invalid(
+                    "This backup lists an account that names no identity".into(),
+                ));
+            }
+            if !pk.eq_ignore_ascii_case(&own) {
+                return Err(foreign("account"));
+            }
+        }
+        for g in &doc.groups {
+            if g.state_base64.trim().is_empty() {
+                // A group with no state is taken as nothing; one carrying
+                // history or extras has nothing to check it against this
+                // identity with, so it is refused.
+                let has_history = !g.messages.is_empty()
+                    || !g.epoch_fingerprints.is_empty()
+                    || doc
+                        .extension
+                        .as_ref()
+                        .is_some_and(|s| s.groups.contains_key(&g.id));
+                if has_history {
+                    return Err(StoreError::Invalid(format!(
+                        "This backup's group {} carries history with no state to prove it is not another identity's",
+                        g.id
+                    )));
+                }
+                continue;
+            }
+            let group = restore_backup_group(doc, g)?;
+            match group.own_identity_hex() {
+                Some(id) if id.eq_ignore_ascii_case(&own) => {}
+                Some(_) => return Err(foreign(&format!("group {}", g.id))),
+                // A backup's status is only a claim: a state holding no
+                // leaf of this identity's cannot be proven theirs,
+                // whatever status it was exported under. (A local store
+                // scan may trust "left"/"removed"; a backup may not.)
+                None => {
+                    return Err(StoreError::Invalid(format!(
+                        "This backup's group {} may belong to another identity: it holds no place for this one",
+                        g.id
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn import_backup(
         &self,
         doc: &BackupDocument,
         secret_override: Option<&NostrKeys>,
         now_ms: i64,
     ) -> Result<NostrKeys, StoreError> {
-        let keys = match secret_override {
-            Some(k) => k.clone(),
-            None => extract_keys_from_backup(doc)?,
+        let keys = Self::backup_keys(doc, secret_override)?;
+        // A store that already holds an account keeps what was set here;
+        // a fresh one takes everything the backup has.
+        let into = if self.account_pubkey()?.is_some() {
+            TakenInto::AccountInUse
+        } else {
+            TakenInto::NewStore
         };
-        self.set_account(&keys, now_ms / 1000)?;
-        self.whole(|| self.take_backup(doc, keys.public_key_hex(), now_ms, TakenInto::NewStore))?;
+        // The whole import — the account row and every record — is one
+        // transaction: a backup that fails its checks changes nothing.
+        self.whole(|| {
+            Self::validate_backup_owner(doc, keys.public_key_hex())?;
+            self.set_account(&keys, now_ms / 1000)?;
+            self.take_backup(doc, keys.public_key_hex(), now_ms, into)
+        })?;
         Ok(keys)
     }
 
@@ -3164,14 +3797,17 @@ impl CordnStore {
     /// off included. Coordinators the store does not hold are added.
     ///
     /// The merge is whole or not made: a backup with a group that cannot be
-    /// read changes nothing.
+    /// read — or that belongs to another identity — changes nothing.
     pub fn merge_backup(
         &self,
         doc: &BackupDocument,
         own_pk: &str,
         now_ms: i64,
     ) -> Result<BackupMergeStats, StoreError> {
-        self.whole(|| self.take_backup(doc, own_pk, now_ms, TakenInto::AccountInUse))
+        self.whole(|| {
+            Self::validate_backup_owner(doc, own_pk)?;
+            self.take_backup(doc, own_pk, now_ms, TakenInto::AccountInUse)
+        })
     }
 
     /// Runs `work` so that everything it writes is kept, or none of it.
@@ -3207,6 +3843,17 @@ impl CordnStore {
         into: TakenInto,
     ) -> Result<BackupMergeStats, StoreError> {
         let own_pk = own_pk.to_ascii_lowercase();
+        // An account in use only takes what is its own: the store's
+        // account row is the identity everything here belongs to.
+        if matches!(into, TakenInto::AccountInUse)
+            && !self
+                .account_pubkey()?
+                .is_some_and(|owner| owner.eq_ignore_ascii_case(&own_pk))
+        {
+            return Err(StoreError::Invalid(
+                "This store belongs to another identity".into(),
+            ));
+        }
         let mut stats = BackupMergeStats::default();
         let held_coordinators: HashSet<String> = match into {
             TakenInto::NewStore => HashSet::new(),
@@ -3240,28 +3887,7 @@ impl CordnStore {
             if !seen_groups.insert(g.id.clone()) || g.state_base64.trim().is_empty() {
                 continue;
             }
-            let ts_bytes = B64
-                .decode(&g.state_base64)
-                .map_err(|e| StoreError::Invalid(format!("Invalid group stateBase64: {e}")))?;
-            let extras = doc
-                .extension
-                .as_ref()
-                .and_then(|s| s.groups.get(&g.id))
-                .and_then(|eg| B64.decode(&eg.extras).ok())
-                .and_then(|env| decode_state_envelope(&env).ok())
-                .map(|(_, e)| e);
-            let group = if let Some(ext) = extras {
-                let merged = encode_state_envelope(&ts_bytes, &ext);
-                CordnGroup::restore_snapshot(&merged).map_err(|e| {
-                    StoreError::Invalid(format!("Failed to restore group {}: {e}", g.id))
-                })?
-            } else {
-                CordnGroup::from_ts_mls_client_state(&ts_bytes, &BTreeMap::new())
-                    .or_else(|_| CordnGroup::restore_snapshot(&ts_bytes))
-                    .map_err(|e| {
-                        StoreError::Invalid(format!("Failed to restore group {}: {e}", g.id))
-                    })?
-            };
+            let group = restore_backup_group(doc, g)?;
             let held = self.load_group(&g.id)?;
             let held_is_as_far = held
                 .as_ref()
@@ -3371,32 +3997,35 @@ impl CordnStore {
             stats.messages += self.insert_messages(&msgs)?;
         }
 
-        // The pairing as it was last set here stays, turned off included.
+        // The pairing as it was last set here stays, turned off included:
+        // a config bound to this account. Anything else on disk is not
+        // this account's pairing, so what the backup offers is kept only
+        // as a candidate — the connection string, and nothing the tip
+        // would need before it is verified to open with this account.
         let pairing_set_here =
-            matches!(into, TakenInto::AccountInUse) && self.get_kv("md.config")?.is_some();
+            matches!(into, TakenInto::AccountInUse) && !self.load_md_config()?.account.is_empty();
         if let Some(md) = doc
             .extension
             .as_ref()
             .and_then(|s| s.multi_device.as_ref())
             .filter(|_| !pairing_set_here)
+            && !md.connection.trim().is_empty()
+            && crate::md::decode_connection_string(&md.connection).is_ok()
         {
             let mut cfg = self.load_md_config().unwrap_or_default();
             cfg.enabled = true;
-            if !md.connection.trim().is_empty() {
-                cfg.connection_string = Some(md.connection.trim().to_string());
-                if let Ok(payload) = crate::md::decode_connection_string(&md.connection) {
-                    cfg.d_tag = payload.naddr.identifier;
-                    cfg.eph_hex = payload.ephemeral_private_key_hex;
-                    cfg.relays = payload.naddr.relays;
-                }
-            }
+            cfg.connection_string = Some(md.connection.trim().to_string());
+            // The document key the backup may carry was never verified
+            // against this account, and the tip's key, tag and relays are
+            // only set by pairing, which checks the tip opens with this
+            // account first.
+            cfg.dek_hex.clear();
+            cfg.eph_hex.clear();
+            cfg.d_tag.clear();
+            cfg.relays.clear();
+            cfg.owner_sealed = false;
             if !md.blossom_servers.is_empty() {
                 cfg.servers = md.blossom_servers.clone();
-            }
-            if let Some(dek) = md.extra.get("dekHex").and_then(Value::as_str)
-                && dek.len() == 64
-            {
-                cfg.dek_hex = dek.to_string();
             }
             self.save_md_config(&cfg)?;
         }
@@ -3421,6 +4050,30 @@ pub struct BackupMergeStats {
     pub coordinators: usize,
     pub groups: usize,
     pub messages: usize,
+}
+
+/// Restores one backup group's MLS state: the ts-mls bytes, merged with
+/// the extras envelope the backup's extension carries when it has one.
+fn restore_backup_group(doc: &BackupDocument, g: &BackupGroup) -> Result<CordnGroup, StoreError> {
+    let ts_bytes = B64
+        .decode(&g.state_base64)
+        .map_err(|e| StoreError::Invalid(format!("Invalid group stateBase64: {e}")))?;
+    let extras = doc
+        .extension
+        .as_ref()
+        .and_then(|s| s.groups.get(&g.id))
+        .and_then(|eg| B64.decode(&eg.extras).ok())
+        .and_then(|env| decode_state_envelope(&env).ok())
+        .map(|(_, e)| e);
+    if let Some(ext) = extras {
+        let merged = encode_state_envelope(&ts_bytes, &ext);
+        CordnGroup::restore_snapshot(&merged)
+            .map_err(|e| StoreError::Invalid(format!("Failed to restore group {}: {e}", g.id)))
+    } else {
+        CordnGroup::from_ts_mls_client_state(&ts_bytes, &BTreeMap::new())
+            .or_else(|_| CordnGroup::restore_snapshot(&ts_bytes))
+            .map_err(|e| StoreError::Invalid(format!("Failed to restore group {}: {e}", g.id)))
+    }
 }
 
 fn extract_keys_from_backup(doc: &BackupDocument) -> Result<NostrKeys, StoreError> {
@@ -4469,5 +5122,629 @@ mod tests {
 
         assert_eq!(cache.clear(), each * 2);
         assert_eq!(cache.size(), 0);
+    }
+
+    /// Saves `gid`'s MLS state for `identity` under `status`, as a group
+    /// document would carry it.
+    fn save_test_group(store: &CordnStore, gid: &str, identity: &str, status: &str) {
+        let group = CordnGroup::create(gid, identity, None).unwrap();
+        store
+            .save_group(&GroupRecord {
+                gid: gid.into(),
+                coordinator_pubkey: "cc".repeat(32),
+                epoch: group.epoch(),
+                last_cursor: 0,
+                fetch_cursor: 0,
+                join_epoch: group.epoch(),
+                status: status.into(),
+                metadata: None,
+                state_bytes: group.snapshot().unwrap().into(),
+                created_at: 0,
+                unread_count: 0,
+                mention_count: 0,
+                last_read_cursor: 0,
+                member_count: 1,
+                other_member: None,
+                behind_cursor: None,
+                branch: None,
+            })
+            .unwrap();
+    }
+
+    /// The account row names one identity and refuses another, for local
+    /// and remote sign-ins alike; same-owner writes still land.
+    #[test]
+    fn the_account_row_refuses_another_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let a = NostrKeys::generate();
+        let b = NostrKeys::generate();
+        save_test_group(&store, "g-a", a.public_key_hex(), "active");
+        assert_eq!(store.account_pubkey().unwrap(), None);
+        store.set_account(&a, 1).unwrap();
+        assert_eq!(
+            store.account_pubkey().unwrap().as_deref(),
+            Some(a.public_key_hex())
+        );
+        // The same identity rewrites, local and remote auth alike.
+        store.set_account(&a, 2).unwrap();
+        store
+            .set_nip46_account(
+                &Nip46SessionConfig {
+                    signer_pubkey: "11".repeat(32),
+                    user_pubkey: a.public_key_hex().to_string(),
+                    relays: vec![],
+                    client_secret: [7u8; 32],
+                },
+                3,
+            )
+            .unwrap();
+        store.set_account(&a, 4).unwrap();
+        // Another identity is refused, local and remote; the row and the
+        // chats stay as they were.
+        for err in [
+            store.set_account(&b, 5).unwrap_err(),
+            store
+                .set_nip46_account(
+                    &Nip46SessionConfig {
+                        signer_pubkey: "11".repeat(32),
+                        user_pubkey: b.public_key_hex().to_string(),
+                        relays: vec![],
+                        client_secret: [7u8; 32],
+                    },
+                    5,
+                )
+                .unwrap_err(),
+        ] {
+            assert!(err.to_string().contains("another identity"), "{err}");
+        }
+        assert_eq!(
+            store.account_pubkey().unwrap().as_deref(),
+            Some(a.public_key_hex())
+        );
+        assert_eq!(
+            store.load_account().unwrap().unwrap().public_key_hex(),
+            a.public_key_hex()
+        );
+        assert!(store.load_group("g-a").unwrap().is_some());
+    }
+
+    /// Sync settings are bound to the store's account: a save stamps the
+    /// owner, a foreign or absent binding is refused, and what an
+    /// unbound config left behind is archived, not reused.
+    #[test]
+    fn md_config_is_bound_to_the_store_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let a = NostrKeys::generate();
+        let b = NostrKeys::generate();
+
+        // No account yet: nothing the settings could belong to.
+        let mut cfg = StoredMdConfig {
+            enabled: true,
+            dek_hex: "ab".repeat(32),
+            ..Default::default()
+        };
+        assert!(store.save_md_config(&cfg).is_err());
+        store.set_account(&a, 1).unwrap();
+
+        // A save with no binding stamps the owner.
+        store.save_md_config(&cfg).unwrap();
+        let loaded = store.load_md_config().unwrap();
+        assert!(loaded.enabled);
+        assert_eq!(loaded.account, a.public_key_hex());
+
+        // A config bound to another identity is refused on save and
+        // reads as the disabled default.
+        cfg.account = b.public_key_hex().to_string();
+        assert!(store.save_md_config(&cfg).is_err());
+        store
+            .set_kv(
+                "md.config",
+                &serde_json::to_vec(&StoredMdConfig {
+                    account: b.public_key_hex().to_string(),
+                    enabled: true,
+                    dek_hex: "cd".repeat(32),
+                    ..Default::default()
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        store
+            .set_kv("md.state", b"another identity's sync state")
+            .unwrap();
+        let loaded = store.load_md_config().unwrap();
+        assert!(!loaded.enabled);
+        assert!(loaded.dek_hex.is_empty());
+
+        // Saving over it archives the unbound bookkeeping under names
+        // outside md.*, sealed bytes kept, and stamps this account.
+        let fresh = StoredMdConfig {
+            enabled: true,
+            dek_hex: "ef".repeat(32),
+            ..Default::default()
+        };
+        store.save_md_config(&fresh).unwrap();
+        let loaded = store.load_md_config().unwrap();
+        assert_eq!(loaded.account, a.public_key_hex());
+        assert_eq!(loaded.dek_hex, "ef".repeat(32));
+        assert!(store.get_kv("md.state").unwrap().is_none());
+        let archived: Vec<String> = {
+            let mut stmt = store
+                .conn
+                .prepare("SELECT key FROM kv WHERE key LIKE 'archive.sync.%'")
+                .unwrap();
+            stmt.query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert!(
+            archived.iter().any(|k| k.ends_with(".md.state")),
+            "{archived:?}"
+        );
+        assert!(
+            archived.iter().any(|k| k.ends_with(".md.config")),
+            "{archived:?}"
+        );
+        let kept = archived
+            .iter()
+            .find(|k| k.ends_with(".md.state"))
+            .and_then(|k| store.get_kv(k).unwrap())
+            .unwrap();
+        assert_eq!(kept, b"another identity's sync state");
+
+        // A config written before `account` existed reads as unbound:
+        // inaccessible until something bound replaces it.
+        store
+            .set_kv(
+                "md.config",
+                br#"{"enabled":true,"dek_hex":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#,
+            )
+            .unwrap();
+        let loaded = store.load_md_config().unwrap();
+        assert!(!loaded.enabled);
+        store.save_md_config(&fresh).unwrap();
+        assert_eq!(store.load_md_config().unwrap().account, a.public_key_hex());
+    }
+
+    /// A session opens only on a store that provably holds the account's
+    /// own chats: the row must name it and every group's state must hold
+    /// its leaf — or none, where it legitimately left.
+    #[test]
+    fn session_owner_check_refuses_a_store_with_foreign_chats() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let a = NostrKeys::generate();
+        let b = NostrKeys::generate();
+        store.set_account(&a, 1).unwrap();
+        save_test_group(&store, "g-a", a.public_key_hex(), "active");
+
+        // A's own store passes and is marked; a second check is cheap.
+        store.check_session_owner(a.public_key_hex()).unwrap();
+        store.check_session_owner(a.public_key_hex()).unwrap();
+        store.verify_session_owner(a.public_key_hex()).unwrap();
+
+        // The pre-fix bug: the account row was rewritten wholesale. B's
+        // session must be refused — the chats are A's — and the data kept.
+        let enc = store.seal(b.secret_bytes()).unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE accounts SET pubkey = ?1, secret_enc = ?2",
+                params![b.public_key_hex(), enc],
+            )
+            .unwrap();
+        for who in [a.public_key_hex(), b.public_key_hex()] {
+            let err = store.check_session_owner(who).unwrap_err();
+            assert!(matches!(err, StoreError::Locked(_)), "{who}: {err}");
+            assert!(err.to_string().contains("different identity"), "{err}");
+        }
+        assert!(store.load_group("g-a").unwrap().is_some());
+        // Reopening sees the same, and a session cannot start on it.
+        drop(store);
+        let store = CordnStore::open(dir.path()).unwrap();
+        let err = crate::runtime::AccountRuntime::open_existing(
+            dir.path(),
+            crate::runtime::TransportOverride::RealRelays,
+        )
+        .err()
+        .expect("a store with foreign chats must refuse to open");
+        assert!(err.to_string().contains("different identity"), "{err}");
+        assert!(store.load_group("g-a").unwrap().is_some());
+    }
+
+    /// A group the account left holds no leaf of its own; one still
+    /// active without it cannot be verified and is refused, as is a
+    /// foreign leaf whatever the status says.
+    #[test]
+    fn session_owner_check_allows_only_legitimately_leafless_groups() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let a = NostrKeys::generate();
+        let b = NostrKeys::generate();
+        store.set_account(&a, 1).unwrap();
+        // Groups added after a check are not rescanned under its marker;
+        // each case below clears it, as a store that changed would.
+        let clear_marker = |store: &CordnStore| {
+            store
+                .conn
+                .execute(
+                    "DELETE FROM kv WHERE key = ?1",
+                    params![SESSION_OWNER_MARKER],
+                )
+                .unwrap();
+        };
+        let record = |gid: &str, status: &str, state: Vec<u8>| GroupRecord {
+            gid: gid.into(),
+            coordinator_pubkey: "cc".repeat(32),
+            epoch: 0,
+            last_cursor: 0,
+            fetch_cursor: 0,
+            join_epoch: 0,
+            status: status.into(),
+            metadata: None,
+            state_bytes: state.into(),
+            created_at: 0,
+            unread_count: 0,
+            mention_count: 0,
+            last_read_cursor: 0,
+            member_count: 1,
+            other_member: None,
+            behind_cursor: None,
+            branch: None,
+        };
+
+        // A group A left: its own leaf is blank in the kept state.
+        let mut left = CordnGroup::create("g-left", a.public_key_hex(), None).unwrap();
+        left.inner
+            .tree
+            .set_leaf(left.inner.my_leaf_index as usize, None);
+        let left_snap = left.snapshot().unwrap();
+        store
+            .save_group(&record("g-left", "left", left_snap.clone()))
+            .unwrap();
+        store.check_session_owner(a.public_key_hex()).unwrap();
+
+        // The same leafless state under "active" cannot be verified.
+        clear_marker(&store);
+        store
+            .save_group(&record("g-unknown", "active", left_snap.clone()))
+            .unwrap();
+        assert!(store.check_session_owner(a.public_key_hex()).is_err());
+        store
+            .conn
+            .execute("DELETE FROM groups WHERE gid = 'g-unknown'", [])
+            .unwrap();
+
+        // A foreign leaf is refused under any status.
+        save_test_group(&store, "g-foreign", b.public_key_hex(), "left");
+        assert!(store.check_session_owner(a.public_key_hex()).is_err());
+        store
+            .conn
+            .execute("DELETE FROM groups WHERE gid = 'g-foreign'", [])
+            .unwrap();
+        store.check_session_owner(a.public_key_hex()).unwrap();
+    }
+
+    /// A store from before accounts were separated could hold another
+    /// identity's key package with no groups at all: only the package
+    /// scan can catch it, and the refusal writes nothing.
+    #[test]
+    fn session_owner_check_refuses_a_store_with_a_foreign_key_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let a = NostrKeys::generate();
+        let b = NostrKeys::generate();
+        store.set_account(&a, 1).unwrap();
+
+        let package = |who: &NostrKeys| {
+            let mut made =
+                crate::mls::codecs::generate_cordn_key_package(who.public_key_hex(), true).unwrap();
+            let rec = KeyPackageRecord {
+                kp_ref: std::mem::take(&mut made.kp_ref_hex),
+                coordinator_pubkey: "cc".repeat(32),
+                kp_bytes: std::mem::take(&mut made.kp_bytes),
+                priv_bytes: std::mem::take(&mut made.bundle_bytes),
+                is_last_resort: made.is_last_resort,
+                consumed: false,
+                created_at: 0,
+            };
+            (rec.kp_ref.clone(), rec)
+        };
+
+        // B's real key package in A's store, and no groups: the group
+        // scan alone would pass it.
+        let (foreign_ref, foreign) = package(&b);
+        store.save_key_package(&foreign).unwrap();
+        let err = store.verify_session_owner(a.public_key_hex()).unwrap_err();
+        assert!(matches!(err, StoreError::Locked(_)), "{err}");
+        assert!(err.to_string().contains("different identity"), "{err}");
+        // The writing variant refuses the same way and marks nothing.
+        assert!(store.check_session_owner(a.public_key_hex()).is_err());
+        assert!(!store.session_owner_marker(a.public_key_hex()).unwrap());
+        assert!(store.load_key_package(&foreign_ref).unwrap().is_some());
+
+        // The package gone, A's own passes and the store is marked.
+        store
+            .conn
+            .execute(
+                "DELETE FROM key_packages WHERE kp_ref = ?1",
+                params![foreign_ref],
+            )
+            .unwrap();
+        let (_, own) = package(&a);
+        store.save_key_package(&own).unwrap();
+        store.check_session_owner(a.public_key_hex()).unwrap();
+        store.verify_session_owner(a.public_key_hex()).unwrap();
+    }
+
+    /// A backup is taken only when everything it claims belongs to the
+    /// identity restoring it: another identity's group state under this
+    /// account's manifest and accounts is refused whole, as are foreign
+    /// manifest and account claims — with nothing written either way.
+    #[test]
+    fn a_backup_of_another_identity_is_refused_whole() {
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let store_a = CordnStore::open(dir_a.path()).unwrap();
+        let store_b = CordnStore::open(dir_b.path()).unwrap();
+        let a = NostrKeys::generate();
+        let b = NostrKeys::generate();
+        store_a.set_account(&a, 1).unwrap();
+        store_b.set_account(&b, 1).unwrap();
+        save_test_group(&store_a, "g-a", a.public_key_hex(), "active");
+        save_test_group(&store_b, "g-b", b.public_key_hex(), "active");
+        let doc_a = store_a
+            .export_backup(false, "0.0.0-test", 1_700_000_000_000)
+            .unwrap();
+        let doc_b = store_b
+            .export_backup(false, "0.0.0-test", 1_700_000_000_000)
+            .unwrap();
+
+        // B's valid group state under A's manifest and accounts.
+        let mut mixed = doc_a.clone();
+        mixed.groups = doc_b.groups.clone();
+        let fresh = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(fresh.path()).unwrap();
+        let err = store
+            .import_backup(&mixed, Some(&a), 1_700_000_000_000)
+            .unwrap_err();
+        assert!(err.to_string().contains("another identity"), "{err}");
+        assert_eq!(store.account_pubkey().unwrap(), None);
+        assert!(store.groups().unwrap().is_empty());
+
+        // Only the manifest tampered: A's groups, B's claimed owner.
+        let mut tampered = doc_a.clone();
+        tampered.manifest.owner_pubkey = b.public_key_hex().to_string();
+        let err = store
+            .import_backup(&tampered, Some(&a), 1_700_000_000_000)
+            .unwrap_err();
+        assert!(err.to_string().contains("another identity"), "{err}");
+        assert_eq!(store.account_pubkey().unwrap(), None);
+
+        // Only the account entry tampered.
+        let mut tampered = doc_a.clone();
+        tampered.accounts[0].pubkey = b.public_key_hex().to_string();
+        let err = store
+            .import_backup(&tampered, Some(&a), 1_700_000_000_000)
+            .unwrap_err();
+        assert!(err.to_string().contains("another identity"), "{err}");
+        assert_eq!(store.account_pubkey().unwrap(), None);
+
+        // A's own backup still restores.
+        store
+            .import_backup(&doc_a, Some(&a), 1_700_000_000_000)
+            .unwrap();
+        assert_eq!(
+            store.account_pubkey().unwrap().as_deref(),
+            Some(a.public_key_hex())
+        );
+        assert_eq!(store.groups().unwrap().len(), 1);
+
+        // A merge of B's backup into A's store is refused before writes,
+        // and the store's own records are untouched.
+        let before_groups = store.groups().unwrap().len();
+        let before_coordinators = store.coordinators().unwrap().len();
+        let err = store
+            .merge_backup(&doc_b, a.public_key_hex(), 1_700_000_000_000)
+            .unwrap_err();
+        assert!(err.to_string().contains("another identity"), "{err}");
+        assert_eq!(store.groups().unwrap().len(), before_groups);
+        assert_eq!(store.coordinators().unwrap().len(), before_coordinators);
+        // Naming B as the owner does not help: the store is A's.
+        let err = store
+            .merge_backup(&doc_b, b.public_key_hex(), 1_700_000_000_000)
+            .unwrap_err();
+        assert!(err.to_string().contains("another identity"), "{err}");
+        assert_eq!(store.groups().unwrap().len(), before_groups);
+    }
+
+    /// A backup's pairing is kept only as a candidate: the connection
+    /// string, and nothing the tip would need before it is verified —
+    /// the document key it may carry is not trusted.
+    #[test]
+    fn a_backup_pairing_waits_as_a_candidate_until_verified() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let a = NostrKeys::generate();
+        store.set_account(&a, 1).unwrap();
+
+        let eph = NostrKeys::generate();
+        let naddr = crate::md::Naddr {
+            kind: u32::from(crate::md::TIP_OUTER_KIND),
+            pubkey_hex: eph.public_key_hex().to_string(),
+            identifier: "sync-tag".into(),
+            relays: vec!["wss://relay.example".into()],
+        };
+        let conn = crate::md::encode_connection_string(&naddr, &eph.secret_hex()).unwrap();
+        store
+            .save_md_config(&StoredMdConfig {
+                enabled: true,
+                dek_hex: "ab".repeat(32),
+                eph_hex: "cd".repeat(32),
+                d_tag: "sync-tag".into(),
+                relays: vec!["wss://relay.example".into()],
+                servers: vec!["https://blossom.example".into()],
+                connection_string: Some(conn.clone()),
+                ..Default::default()
+            })
+            .unwrap();
+        let doc = store
+            .export_backup(false, "0.0.0-test", 1_700_000_000_000)
+            .unwrap();
+        assert!(
+            doc.extension
+                .as_ref()
+                .and_then(|s| s.multi_device.as_ref())
+                .is_some()
+        );
+
+        // Restored into a fresh store: the account is the backup's own,
+        // and the pairing waits with only its connection string.
+        let fresh = tempfile::tempdir().unwrap();
+        let restored = CordnStore::open(fresh.path()).unwrap();
+        restored
+            .import_backup(&doc, None, 1_700_000_000_000)
+            .unwrap();
+        let cfg = restored.load_md_config().unwrap();
+        assert!(cfg.enabled);
+        assert_eq!(cfg.account, a.public_key_hex());
+        assert_eq!(cfg.connection_string.as_deref(), Some(conn.as_str()));
+        assert!(cfg.dek_hex.is_empty(), "unverified document key kept");
+        assert!(cfg.eph_hex.is_empty());
+        assert!(cfg.d_tag.is_empty());
+        assert!(cfg.relays.is_empty());
+        assert_eq!(cfg.servers, vec!["https://blossom.example".to_string()]);
+    }
+
+    /// A backup group whose state holds no leaf of the restoring
+    /// identity is refused even when it claims a status a local store
+    /// scan would trust: a backup's status is only a claim.
+    #[test]
+    fn a_leafless_backup_group_is_refused_whatever_it_claims() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let a = NostrKeys::generate();
+        store.set_account(&a, 1).unwrap();
+        // A group A left: its own leaf is blank in the kept state.
+        let mut left = CordnGroup::create("g-left", a.public_key_hex(), None).unwrap();
+        left.inner
+            .tree
+            .set_leaf(left.inner.my_leaf_index as usize, None);
+        let left_snap = left.snapshot().unwrap();
+        store
+            .save_group(&GroupRecord {
+                gid: "g-left".into(),
+                coordinator_pubkey: "cc".repeat(32),
+                epoch: left.epoch(),
+                last_cursor: 0,
+                fetch_cursor: 0,
+                join_epoch: left.epoch(),
+                status: "left".into(),
+                metadata: None,
+                state_bytes: left_snap.into(),
+                created_at: 0,
+                unread_count: 0,
+                mention_count: 0,
+                last_read_cursor: 0,
+                member_count: 1,
+                other_member: None,
+                behind_cursor: None,
+                branch: None,
+            })
+            .unwrap();
+        save_test_group(&store, "g-a", a.public_key_hex(), "active");
+        let doc = store
+            .export_backup(false, "0.0.0-test", 1_700_000_000_000)
+            .unwrap();
+        let leafless = doc
+            .groups
+            .iter()
+            .find(|g| g.id == "g-left")
+            .expect("the leafless group is exported");
+        assert_eq!(leafless.status.as_deref(), Some("left"));
+
+        let fresh = tempfile::tempdir().unwrap();
+        let restored = CordnStore::open(fresh.path()).unwrap();
+        let err = restored
+            .import_backup(&doc, Some(&a), 1_700_000_000_000)
+            .unwrap_err();
+        assert!(err.to_string().contains("another identity"), "{err}");
+        assert_eq!(restored.account_pubkey().unwrap(), None);
+        assert!(restored.groups().unwrap().is_empty());
+    }
+
+    /// Older backups may not name an owner at all: with no manifest
+    /// claim, the account entries and group states still have to be the
+    /// restoring identity's, and then the restore goes through.
+    #[test]
+    fn a_backup_without_a_named_owner_still_restores() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let a = NostrKeys::generate();
+        store.set_account(&a, 1).unwrap();
+        save_test_group(&store, "g-a", a.public_key_hex(), "active");
+        let mut doc = store
+            .export_backup(false, "0.0.0-test", 1_700_000_000_000)
+            .unwrap();
+        doc.manifest.owner_pubkey = String::new();
+
+        let fresh = tempfile::tempdir().unwrap();
+        let restored = CordnStore::open(fresh.path()).unwrap();
+        restored
+            .import_backup(&doc, None, 1_700_000_000_000)
+            .unwrap();
+        assert_eq!(
+            restored.account_pubkey().unwrap().as_deref(),
+            Some(a.public_key_hex())
+        );
+        assert_eq!(restored.groups().unwrap().len(), 1);
+    }
+
+    /// Folder inspection reads who an account belongs to and why it
+    /// cannot open without making or changing its key or database.
+    #[test]
+    fn inspect_finds_the_account_and_says_why_it_cannot_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let a = NostrKeys::generate();
+        store.set_account(&a, 1).unwrap();
+        store
+            .upsert_profile(
+                a.public_key_hex(),
+                &ProfileDetails {
+                    name: Some("Alice".into()),
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+        drop(store);
+
+        assert_eq!(
+            saved_pubkey(dir.path()).as_deref(),
+            Some(a.public_key_hex())
+        );
+        let found = inspect_account_dir(dir.path()).unwrap();
+        assert_eq!(found.pubkey, a.public_key_hex());
+        assert_eq!(found.details.name.as_deref(), Some("Alice"));
+        assert_eq!(found.locked_reason, None);
+
+        // A replaced key file locks it; the row and profile still read.
+        let real = std::fs::read(dir.path().join("master.key")).unwrap();
+        std::fs::write(dir.path().join("master.key"), [0x42u8; 32]).unwrap();
+        let found = inspect_account_dir(dir.path()).unwrap();
+        assert_eq!(found.pubkey, a.public_key_hex());
+        assert_eq!(found.details.name.as_deref(), Some("Alice"));
+        let reason = found.locked_reason.expect("a wrong key locks the folder");
+        assert!(reason.contains("master.key"), "{reason}");
+        std::fs::write(dir.path().join("master.key"), real).unwrap();
+        assert_eq!(inspect_account_dir(dir.path()).unwrap().locked_reason, None);
+
+        // No account row, no account.
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(inspect_account_dir(empty.path()), None);
+        assert_eq!(saved_pubkey(empty.path()), None);
     }
 }
