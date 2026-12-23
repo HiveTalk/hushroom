@@ -1710,7 +1710,15 @@ pub fn render_dialogs(
                 s.settings_open,
             )
         });
-    let confirm_set_aside = s.confirm_set_aside;
+    let confirm_set_aside = s.confirm_set_aside.clone();
+    let confirm_switch_account = s.confirm_switch_account.clone();
+    #[cfg(feature = "cordn")]
+    let set_aside_display_name = confirm_set_aside.as_ref().and_then(|pk| {
+        s.saved_accounts()
+            .iter()
+            .find(|account| account.pubkey.eq_ignore_ascii_case(pk))
+            .and_then(|account| account.name.clone())
+    });
     let confirm_new_pairing_code = s.confirm_new_pairing_code;
     let confirm_unlink_device = s.confirm_unlink_device;
     // The coordinator being removed, with what goes with it.
@@ -2258,18 +2266,22 @@ pub fn render_dialogs(
     }
 
     #[cfg(feature = "cordn")]
-    if confirm_set_aside {
+    if confirm_set_aside.is_some() {
+        let set_aside_name = set_aside_display_name
+            .clone()
+            .unwrap_or_else(|| "this account".to_owned());
         let st_ok = store.clone();
         let st_cancel = store.clone();
         nodes.push(
             AlertDialog::new("confirm-set-aside", "Set the Saved Account Aside?")
                 .open(true)
-                .description(
-                    "Hushroom cannot open the account saved on this device. Setting it aside \
-                     renames its folder, so that you can create an identity or restore a \
-                     backup. Its groups and messages stay in that folder, and open again only \
-                     if it is put back and its key returns.",
-                )
+                .description(format!(
+                    "Hushroom cannot open {set_aside_name}. Setting it aside \
+                     renames its folder in the data folder — nothing is deleted — so that \
+                     you can create an identity or restore a backup. Its groups and \
+                     messages stay in that folder, and open again only if it is put back \
+                     and its key returns."
+                ))
                 .confirm_label("Set Aside")
                 .destructive(true)
                 .on_confirm(move |_, _, cx| {
@@ -2277,7 +2289,7 @@ pub fn render_dialogs(
                 })
                 .on_cancel(move |_, _, cx| {
                     st_cancel.update(cx, |s, cx| {
-                        s.confirm_set_aside = false;
+                        s.confirm_set_aside = None;
                         cx.notify();
                     });
                 })
@@ -2286,6 +2298,37 @@ pub fn render_dialogs(
     }
     #[cfg(not(feature = "cordn"))]
     let _ = confirm_set_aside;
+
+    #[cfg(feature = "cordn")]
+    if let Some(switch_to) = &confirm_switch_account {
+        let next = switch_to.clone();
+        let st_ok = store.clone();
+        let st_cancel = store.clone();
+        nodes.push(
+            AlertDialog::new("confirm-account-switch", "Leave the call and switch identities?")
+                .open(true)
+                .description(
+                    "A call is in progress. Switching identities ends it on this device; \
+                     you can rejoin from the other account.",
+                )
+                .confirm_label("Switch Identity")
+                .on_confirm(move |_, _, cx| {
+                    st_ok.update(cx, |s, cx| {
+                        s.confirm_switch_account = None;
+                        s.dispatch(Action::SwitchAccount(next.clone()), cx);
+                    });
+                })
+                .on_cancel(move |_, _, cx| {
+                    st_cancel.update(cx, |s, cx| {
+                        s.confirm_switch_account = None;
+                        cx.notify();
+                    });
+                })
+                .into_any_element(),
+        );
+    }
+    #[cfg(not(feature = "cordn"))]
+    let _ = confirm_switch_account;
 
     #[cfg(feature = "cordn")]
     if confirm_new_pairing_code {
@@ -2516,7 +2559,7 @@ pub fn render_dialogs(
         nodes.push(
             AlertDialog::new("confirm-sign-out", "Sign Out of Hushroom")
                 .open(true)
-                .description("Your local encrypted store will remain until removed or replaced on next login.")
+                .description("Hushroom will withdraw this device's temporary invite packages until you resume. Your local encrypted store stays in its own folder on this device.")
                 .confirm_label("Sign Out")
                 .destructive(true)
                 .on_confirm(move |_, _, cx| {

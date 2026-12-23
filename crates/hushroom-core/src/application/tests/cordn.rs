@@ -598,7 +598,7 @@ fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
         use hushroom_cordn::{nostr::profiles::ProfileDetails, store::CordnStore};
         let alice_pk = alice.state.cordn.as_ref().unwrap().pubkey_hex.clone();
         let bob_pk = bob.state.cordn.as_ref().unwrap().pubkey_hex.clone();
-        CordnStore::open(&cordn_chat::data_dir(alice_dir.path()))
+        CordnStore::open(&cordn_chat::account_dir(alice_dir.path(), &alice_pk).unwrap())
             .unwrap()
             .upsert_profile(
                 &bob_pk,
@@ -609,7 +609,7 @@ fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
                 1,
             )
             .unwrap();
-        CordnStore::open(&cordn_chat::data_dir(bob_dir.path()))
+        CordnStore::open(&cordn_chat::account_dir(bob_dir.path(), &bob_pk).unwrap())
             .unwrap()
             .upsert_profile(
                 &alice_pk,
@@ -730,7 +730,8 @@ fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
         }),
     );
 
-    // Wait for Welcome at coordinator, then Bob polls inbox and accepts welcome.
+    // Wait for Welcome at coordinator, then Bob polls inbox: the welcome
+    // his link request was waiting on opens the room by itself.
     let deadline = Instant::now() + Duration::from_secs(10);
     while runtime.block_on(async { server.welcomes.lock().await.is_empty() }) {
         assert!(Instant::now() < deadline, "timed out waiting for welcome at coordinator");
@@ -741,26 +742,6 @@ fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
         &mut bob,
         &bob_backend,
         Action::Cordn(CordnCommand::PollInbox),
-    );
-    pump_until(
-        &mut bob,
-        &bob_backend,
-        &mut bob_events,
-        |b| {
-            b.state
-                .cordn
-                .as_ref()
-                .is_some_and(|s| !s.welcomes.is_empty())
-        },
-        "bob receives welcome",
-    );
-    let kp_ref = bob.state.cordn.as_ref().unwrap().welcomes[0]
-        .kp_ref
-        .clone();
-    dispatch_to_backend(
-        &mut bob,
-        &bob_backend,
-        Action::Cordn(CordnCommand::AcceptWelcome { kp_ref }),
     );
     pump_until(
         &mut bob,
@@ -1060,7 +1041,7 @@ fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
     let expected_npub = alice.state.cordn.as_ref().unwrap().npub.clone();
 
     let restored_dir = tempfile::tempdir().unwrap();
-    assert!(!cordn_chat::can_restore(restored_dir.path()));
+    assert!(cordn_chat::saved_accounts(restored_dir.path()).is_empty());
     let (mut restored, restored_backend, mut restored_events) = start_with_app(
         runtime.clone(),
         restored_dir.path(),
@@ -1071,7 +1052,7 @@ fn cordn_backend_two_party_e2e_flow_and_backup_restore() {
         }),
         relay,
     );
-    assert!(cordn_chat::can_restore(restored_dir.path()));
+    assert_eq!(cordn_chat::saved_accounts(restored_dir.path()).len(), 1);
     assert_eq!(
         restored.state.cordn.as_ref().unwrap().npub,
         expected_npub
@@ -1264,21 +1245,24 @@ fn cordn_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
     let carol_npub_live = carol.state.cordn.as_ref().unwrap().npub.clone();
     {
         use hushroom_cordn::{nostr::profiles::ProfileDetails, store::CordnStore};
-        for (dir, entries) in [
+        for (dir, own_pk, entries) in [
             (
                 alice_dir.path(),
+                alice_pk_hex.as_str(),
                 vec![(bob_pk_hex.as_str(), "Bob"), (carol_pk_hex.as_str(), "Carol")],
             ),
             (
                 bob_dir.path(),
+                bob_pk_hex.as_str(),
                 vec![(alice_pk_hex.as_str(), "Alice"), (carol_pk_hex.as_str(), "Carol")],
             ),
             (
                 carol_dir.path(),
+                carol_pk_hex.as_str(),
                 vec![(alice_pk_hex.as_str(), "Alice"), (bob_pk_hex.as_str(), "Bob")],
             ),
         ] {
-            let store = CordnStore::open(&cordn_chat::data_dir(dir)).unwrap();
+            let store = CordnStore::open(&cordn_chat::account_dir(dir, own_pk).unwrap()).unwrap();
             for (pk, name) in entries {
                 store
                     .upsert_profile(
@@ -1473,9 +1457,9 @@ fn cordn_strict_dm_upgrade_downgrade_folders_mentions_and_group_admin() {
 
     // Channel muting persists through FolderDoc and republishes the room as muted.
     {
-        let store = hushroom_cordn::store::CordnStore::open(&cordn_chat::data_dir(
-            alice_dir.path(),
-        ))
+        let store = hushroom_cordn::store::CordnStore::open(
+            &cordn_chat::account_dir(alice_dir.path(), &alice_pk_hex).unwrap(),
+        )
         .unwrap();
         let mut group = store
             .groups()
@@ -1865,7 +1849,7 @@ fn data_folder_of_an_earlier_release() -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let keys = NostrKeys::generate();
-    let made = cordn_chat::data_dir(root);
+    let made = root.join("account");
     let store = CordnStore::open(&made).unwrap();
     store.set_account(&keys, 1_760_000_000).unwrap();
     drop(store);
@@ -1874,14 +1858,8 @@ fn data_folder_of_an_earlier_release() -> (tempfile::TempDir, String) {
     (dir, keys.public_key_hex().to_owned())
 }
 
-fn saved_public_key(root: &std::path::Path) -> String {
-    hushroom_cordn::store::CordnStore::open(&cordn_chat::data_dir(root))
-        .unwrap()
-        .load_account()
-        .unwrap()
-        .expect("an account is saved")
-        .public_key_hex()
-        .to_owned()
+fn saved_public_key(dir: &std::path::Path) -> String {
+    hushroom_cordn::store::saved_pubkey(dir).expect("an account is saved")
 }
 
 #[test]
@@ -1890,9 +1868,20 @@ fn an_account_from_an_earlier_release_is_read_where_it_is() {
     let root = dir.path();
 
     // A start that may not rename, as a second Hushroom on the folder.
-    assert_eq!(cordn_chat::data_dir(root), root.join("staircase"));
-    assert!(cordn_chat::can_restore(root));
-    assert_eq!(saved_public_key(root), public_key);
+    assert_eq!(
+        cordn_chat::legacy_pubkey(root).as_deref(),
+        Some(public_key.as_str())
+    );
+    assert_eq!(
+        cordn_chat::startup_account(root).as_deref(),
+        Some(public_key.as_str())
+    );
+    let found = cordn_chat::saved_accounts(root);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].pubkey, public_key);
+    assert!(!found[0].is_locked());
+    assert!(!found[0].last_used);
+    assert_eq!(saved_public_key(&root.join("staircase")), public_key);
     assert!(!root.join("account").exists());
     assert!(!root.join("staircase").join("hushroom.sqlite3").exists());
 }
@@ -1905,18 +1894,33 @@ fn an_account_from_an_earlier_release_is_given_its_names_and_is_the_same_account
     let renamed = cordn_chat::adopt_names(root);
     assert_eq!(renamed, ["the account's folder", "the account's database"]);
     assert!(!root.join("staircase").exists());
-    assert_eq!(cordn_chat::data_dir(root), root.join("account"));
     assert!(root.join("account").join("hushroom.sqlite3").is_file());
-    assert!(root.join("account").join("master.key").is_file());
-    assert!(cordn_chat::can_restore(root));
-    assert_eq!(cordn_chat::locked_reason(root), None);
-    assert_eq!(saved_public_key(root), public_key);
+    // The account then gets a folder of its own under accounts/.
+    assert!(cordn_chat::adopt_accounts(root));
+    assert!(!root.join("account").exists());
+    let account_dir = cordn_chat::account_dir(root, &public_key).unwrap();
+    assert!(account_dir.join("hushroom.sqlite3").is_file());
+    assert!(account_dir.join("master.key").is_file());
+    // With no earlier accounts/ the one account it found becomes the one a
+    // bare start resumes.
+    assert_eq!(cordn_chat::last_account(root).as_deref(), Some(public_key.as_str()));
+    assert_eq!(
+        cordn_chat::startup_account(root).as_deref(),
+        Some(public_key.as_str())
+    );
+    let found = cordn_chat::saved_accounts(root);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].pubkey, public_key);
+    assert!(found[0].last_used);
+    assert_eq!(saved_public_key(&account_dir), public_key);
 
-    // The next start, and a folder that never held an account, rename nothing.
+    // The next start, and a folder that never held an account, move nothing.
+    assert!(!cordn_chat::adopt_accounts(root));
     assert!(cordn_chat::adopt_names(root).is_empty());
     let new = tempfile::tempdir().unwrap();
-    assert!(cordn_chat::adopt_names(new.path()).is_empty());
-    assert!(!cordn_chat::can_restore(new.path()));
+    assert!(!cordn_chat::adopt_accounts(new.path()));
+    assert!(cordn_chat::saved_accounts(new.path()).is_empty());
+    assert_eq!(cordn_chat::startup_account(new.path()), None);
 }
 
 #[test]
@@ -1926,10 +1930,13 @@ fn a_start_cut_short_between_the_two_renames_is_finished_by_the_next() {
     // The folder was renamed and the database in it was not.
     std::fs::rename(root.join("staircase"), root.join("account")).unwrap();
 
-    assert!(cordn_chat::can_restore(root));
+    assert_eq!(
+        cordn_chat::startup_account(root).as_deref(),
+        Some(public_key.as_str())
+    );
     assert_eq!(cordn_chat::adopt_names(root), ["the account's database"]);
     assert!(root.join("account").join("hushroom.sqlite3").is_file());
-    assert_eq!(saved_public_key(root), public_key);
+    assert_eq!(saved_public_key(&root.join("account")), public_key);
 }
 
 #[test]
@@ -1937,18 +1944,69 @@ fn a_folder_an_earlier_build_made_afterwards_does_not_take_the_accounts_place() 
     let (dir, public_key) = data_folder_of_an_earlier_release();
     let root = dir.path();
     cordn_chat::adopt_names(root);
-    // An earlier build, started after the rename, finds no account and
-    // makes a folder under the name it knows.
+    assert!(cordn_chat::adopt_accounts(root));
+    // An earlier build, started after the move, finds no account and makes
+    // a folder under the name it knows.
     std::fs::create_dir(root.join("staircase")).unwrap();
     std::fs::write(root.join("staircase").join("staircase.sqlite3"), b"another").unwrap();
 
-    assert!(cordn_chat::adopt_names(root).is_empty());
-    assert_eq!(cordn_chat::data_dir(root), root.join("account"));
-    assert_eq!(saved_public_key(root), public_key);
+    // The next start renames it to account/ by name only; it holds no
+    // readable account, so nothing adopts it and the saved one stays.
     assert_eq!(
-        std::fs::read(root.join("staircase").join("staircase.sqlite3")).unwrap(),
+        cordn_chat::adopt_names(root),
+        ["the account's folder", "the account's database"]
+    );
+    assert!(!cordn_chat::adopt_accounts(root));
+    assert_eq!(
+        std::fs::read(root.join("account").join("hushroom.sqlite3")).unwrap(),
         b"another"
     );
+    let account_dir = cordn_chat::account_dir(root, &public_key).unwrap();
+    assert_eq!(saved_public_key(&account_dir), public_key);
+    let found = cordn_chat::saved_accounts(root);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].pubkey, public_key);
+}
+
+#[test]
+fn an_empty_legacy_folder_is_removed_and_a_valid_one_still_moves() {
+    let (dir, public_key) = data_folder_of_an_earlier_release();
+    let root = dir.path();
+    // account/ exists but holds nothing; staircase/ holds the account.
+    std::fs::create_dir(root.join("account")).unwrap();
+
+    assert!(cordn_chat::adopt_names(root).is_empty());
+    assert!(cordn_chat::adopt_accounts(root));
+    assert!(!root.join("account").exists());
+    assert!(!root.join("staircase").exists());
+    // The database kept its earlier name: nothing renamed it in place.
+    assert!(
+        hushroom_cordn::store::database_path(&cordn_chat::account_dir(root, &public_key).unwrap())
+            .is_file()
+    );
+}
+
+#[test]
+fn a_legacy_folder_is_never_moved_onto_an_existing_account_folder() {
+    let (dir, public_key) = data_folder_of_an_earlier_release();
+    let root = dir.path();
+    // accounts/<pubkey>/ already exists, even empty: the legacy folder
+    // keeps its place rather than be laid over it.
+    let destination = cordn_chat::account_dir(root, &public_key).unwrap();
+    std::fs::create_dir_all(&destination).unwrap();
+
+    cordn_chat::adopt_names(root);
+    assert!(!cordn_chat::adopt_accounts(root));
+    assert!(root.join("account").join("hushroom.sqlite3").is_file());
+    assert!(destination.is_dir());
+    assert!(std::fs::read_dir(&destination).unwrap().next().is_none());
+    // The empty slot is this identity's canonical route, so the picker
+    // does not offer the legacy copy as a second answer for it; the
+    // legacy data stays on disk untouched, and a bare start resumes
+    // nothing.
+    let found = cordn_chat::saved_accounts(root);
+    assert!(found.iter().all(|a| a.pubkey != public_key));
+    assert_eq!(cordn_chat::startup_account(root), None);
 }
 
 #[test]
@@ -1958,36 +2016,45 @@ fn a_saved_account_its_key_does_not_open_can_be_set_aside_and_nothing_is_lost() 
 
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let data = cordn_chat::data_dir(root);
-    let store = CordnStore::open(&data).unwrap();
-    store.set_account(&NostrKeys::generate(), 1_760_000_000).unwrap();
+    let keys = NostrKeys::generate();
+    let public_key = keys.public_key_hex().to_owned();
+    let account_dir = cordn_chat::account_dir(root, &public_key).unwrap();
+    let store = CordnStore::open(&account_dir).unwrap();
+    store.set_account(&keys, 1_760_000_000).unwrap();
     drop(store);
 
     // An account that opens is not set aside.
-    assert!(cordn_chat::can_restore(root));
-    assert!(cordn_chat::set_aside(root).is_err());
-    assert!(cordn_chat::can_restore(root));
+    assert!(cordn_chat::set_aside(root, &public_key).is_err());
+    assert_eq!(cordn_chat::saved_accounts(root).len(), 1);
+    assert!(!cordn_chat::saved_accounts(root)[0].is_locked());
 
     // Its key file replaced: the account is there and nothing opens it.
-    let real = std::fs::read(data.join("master.key")).unwrap();
-    std::fs::write(data.join("master.key"), [0x42u8; 32]).unwrap();
-    assert!(!cordn_chat::can_restore(root));
-    assert!(cordn_chat::locked_reason(root).is_some());
+    let real = std::fs::read(account_dir.join("master.key")).unwrap();
+    std::fs::write(account_dir.join("master.key"), [0x42u8; 32]).unwrap();
+    std::fs::write(root.join("last-account"), format!("{public_key}\n")).unwrap();
+    let found = cordn_chat::saved_accounts(root);
+    assert_eq!(found.len(), 1);
+    assert!(found[0].is_locked());
+    assert!(found[0].locked_reason.is_some());
+    assert!(found[0].last_used);
 
-    let aside = cordn_chat::set_aside(root).unwrap();
-    assert_eq!(aside.parent(), Some(root));
+    let aside = cordn_chat::set_aside(root, &public_key).unwrap();
+    assert_eq!(aside.parent(), Some(root.join("accounts").as_path()));
     assert!(aside.join("hushroom.sqlite3").is_file());
     assert!(aside.join("master.key").is_file());
-    // The data folder is still one that has been used, and holds no account.
-    assert!(data.is_dir());
-    assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0);
-    assert_eq!(cordn_chat::locked_reason(root), None);
-    assert!(!cordn_chat::can_restore(root));
-    // A new account can be made in its place.
-    let store = CordnStore::open(&data).unwrap();
-    store.set_account(&NostrKeys::generate(), 1_760_000_001).unwrap();
+    // The account's folder is gone, its marker with it; nothing is left
+    // that a bare start could pick.
+    assert!(!account_dir.exists());
+    assert!(!root.join("last-account").exists());
+    assert!(cordn_chat::saved_accounts(root).is_empty());
+    assert_eq!(cordn_chat::startup_account(root), None);
+    // A new account can be made.
+    let fresh = NostrKeys::generate();
+    let fresh_dir = cordn_chat::account_dir(root, fresh.public_key_hex()).unwrap();
+    let store = CordnStore::open(&fresh_dir).unwrap();
+    store.set_account(&fresh, 1_760_000_001).unwrap();
     drop(store);
-    assert!(cordn_chat::can_restore(root));
+    assert_eq!(cordn_chat::saved_accounts(root).len(), 1);
 
     // Put back with its key, the one set aside is as it was.
     std::fs::write(aside.join("master.key"), real).unwrap();
@@ -2904,7 +2971,11 @@ fn a_draft_with_custom_emoji_and_two_files_goes_as_two_messages() {
 
     // On the wire, each message has its own file and its own emoji.
     let gid = cordn_chat::parse_room(&room).unwrap().to_owned();
-    let store = hushroom_cordn::store::CordnStore::open(&cordn_chat::data_dir(dir.path())).unwrap();
+    let alice_pk = alice.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+    let store = hushroom_cordn::store::CordnStore::open(
+        &cordn_chat::account_dir(dir.path(), &alice_pk).unwrap(),
+    )
+    .unwrap();
     let stored = store.messages(&gid).unwrap();
     let tagged = |body: &str| {
         let m = stored.iter().find(|m| m.content == body).unwrap();
@@ -2913,4 +2984,554 @@ fn a_draft_with_custom_emoji_and_two_files_goes_as_two_messages() {
     };
     assert_eq!(tagged(&text), vec![one.to_owned()]);
     assert_eq!(tagged(&caption), vec![two.to_owned()]);
+}
+
+/// `pump_until` for a session that may be replaced: an `Effect::Start`
+/// swaps in a new backend on `root`, as the UI does when an account
+/// switch asks for the next account's session.
+fn pump_until_restarted(
+    app: &mut Application,
+    session: &mut (Backend, UnboundedReceiver<Event>),
+    runtime: &Arc<BackgroundRuntime>,
+    root: &std::path::Path,
+    relay: &Arc<InMemoryRelay>,
+    predicate: impl Fn(&Application) -> bool,
+    what: &str,
+) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !predicate(app) {
+        if Instant::now() >= deadline {
+            panic!("timed out waiting for: {what}");
+        }
+        while let Ok(ev) = session.1.try_recv() {
+            for effect in app.apply(ev) {
+                match effect {
+                    Effect::Backend(cmd) => {
+                        let _ = session.0.send(cmd);
+                    }
+                    Effect::Start(start) => {
+                        *session = Backend::start_with_cordn_transport(
+                            runtime.clone(),
+                            root.to_path_buf(),
+                            start,
+                            TransportOverride::Fixed(relay.clone()),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !predicate(app) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// Starts a backend for `start_action` without waiting for it to come up,
+/// for starts that are expected to fail.
+fn start_fallible(
+    runtime: Arc<BackgroundRuntime>,
+    root: &std::path::Path,
+    start_action: Action,
+    relay: Arc<InMemoryRelay>,
+) -> (Application, Backend, UnboundedReceiver<Event>) {
+    let mut app = Application::default();
+    let effects = app.dispatch(start_action);
+    let start = effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::Start(s) => Some(s),
+            _ => None,
+        })
+        .expect("a start action emits Effect::Start");
+    let (backend, events) = Backend::start_with_cordn_transport(
+        runtime,
+        root.to_path_buf(),
+        start,
+        TransportOverride::Fixed(relay),
+    );
+    (app, backend, events)
+}
+
+/// An account saved on this device without a running session: its store,
+/// key and profile, as a sign-in would leave them.
+fn save_account(root: &std::path::Path, keys: &hushroom_cordn::nostr::NostrKeys, name: &str) {
+    use hushroom_cordn::nostr::profiles::ProfileDetails;
+    let pubkey = keys.public_key_hex().to_owned();
+    let dir = cordn_chat::account_dir(root, &pubkey).unwrap();
+    let store = CordnStore::open(&dir).unwrap();
+    store.set_account(keys, 1_760_000_000).unwrap();
+    store
+        .upsert_profile(
+            &pubkey,
+            &ProfileDetails {
+                display_name: Some(name.into()),
+                ..Default::default()
+            },
+            1_760_000_000,
+        )
+        .unwrap();
+}
+
+#[test]
+fn parking_for_another_account_resumes_it_and_keeps_the_parked_one_whole() {
+    use hushroom_cordn::nostr::NostrKeys;
+
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let relay = Arc::new(InMemoryRelay::new());
+    let server = runtime.block_on(async { FakeCordnServer::start(relay.clone()) });
+    let coord_pk = server.keys.public_key_hex().to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // Bob's account is already saved here, empty: no groups, no messages.
+    let bob_keys = NostrKeys::generate();
+    let bob_pk = bob_keys.public_key_hex().to_owned();
+    save_account(root, &bob_keys, "Bob");
+    let bob_saved = cordn_chat::saved_accounts(root);
+    assert_eq!(bob_saved.len(), 1);
+    assert_eq!(bob_saved[0].pubkey, bob_pk);
+    assert_eq!(bob_saved[0].name.as_deref(), Some("Bob"));
+    assert!(!bob_saved[0].is_locked());
+
+    // Alice signs in, adds the coordinator, makes a group and says something.
+    let (mut app, backend, mut events) = start_with_app(
+        runtime.clone(),
+        root,
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Alice".into(),
+        }),
+        relay.clone(),
+    );
+    let alice_pk = app.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+    dispatch_to_backend(
+        &mut app,
+        &backend,
+        Action::Cordn(CordnCommand::AddCoordinator {
+            pubkey: coord_pk.clone(),
+            label: "Fake Coordinator".into(),
+            relays: vec!["wss://relay.local".into()],
+            is_default: true,
+        }),
+    );
+    pump_until(
+        &mut app,
+        &backend,
+        &mut events,
+        |a| a.state.cordn.as_ref().is_some_and(|s| s.coordinators.len() == 1),
+        "the coordinator is added",
+    );
+    dispatch_to_backend(
+        &mut app,
+        &backend,
+        Action::Cordn(CordnCommand::CreateGroup {
+            name: "Alice's group".into(),
+            description: String::new(),
+            coordinator: Some(coord_pk.clone()),
+            voice: false,
+            icon: None,
+            picture: None,
+            members: Vec::new(),
+            admins: Vec::new(),
+        }),
+    );
+    pump_until(
+        &mut app,
+        &backend,
+        &mut events,
+        |a| a.state.rooms.iter().any(|r| r.name == "Alice's group"),
+        "the group is created",
+    );
+    let room = app
+        .state
+        .rooms
+        .iter()
+        .find(|r| r.name == "Alice's group")
+        .unwrap()
+        .id
+        .clone();
+    dispatch_to_backend(&mut app, &backend, Action::SelectRoom(room.clone()));
+    pump_until(
+        &mut app,
+        &backend,
+        &mut events,
+        |a| a.state.room_ready && a.state.selected.as_deref() == Some(&room),
+        "the group is open",
+    );
+    app.dispatch(Action::SetDraft("only alice's".into()));
+    dispatch_to_backend(&mut app, &backend, Action::Send);
+    pump_until(
+        &mut app,
+        &backend,
+        &mut events,
+        |a| {
+            a.state.sending.is_empty()
+                && a
+                    .state
+                    .messages
+                    .iter()
+                    .any(|m| m.body == "only alice's" && m.delivery == crate::chat::Delivery::Sent)
+        },
+        "alice's message is confirmed",
+    );
+    // A pinned room and a media choice are session state the switch must
+    // not carry into Bob's account.
+    app.state.pinned.push(room.clone());
+    dispatch_to_backend(
+        &mut app,
+        &backend,
+        Action::MediaPrivacy(chat::MediaPrivacy {
+            auto_load: false,
+            avatars: false,
+        }),
+    );
+    let alice_kps = || {
+        runtime.block_on(async {
+            server
+                .key_packages
+                .lock()
+                .await
+                .iter()
+                .filter(|k| k.pk == alice_pk)
+                .count()
+        })
+    };
+    let kps_before_park = alice_kps();
+    assert!(kps_before_park > 0, "the coordinator holds Alice's packages");
+
+    // Park Alice for Bob: her session ends without signing her out.
+    let mut session = (backend, events);
+    dispatch_to_backend(
+        &mut app,
+        &session.0,
+        Action::SwitchAccount(Some(bob_pk.clone())),
+    );
+    pump_until_restarted(
+        &mut app,
+        &mut session,
+        &runtime,
+        root,
+        &relay,
+        |a| {
+            a.state.account.is_some()
+                && a.state
+                    .cordn
+                    .as_ref()
+                    .is_some_and(|s| s.pubkey_hex == bob_pk)
+        },
+        "bob's account is resumed",
+    );
+    // Bob's snapshot is empty: none of Alice's rooms or messages.
+    assert!(
+        !app.state
+            .rooms
+            .iter()
+            .any(|r| r.name == "Alice's group" || r.id == room),
+        "bob sees none of alice's rooms"
+    );
+    assert!(app.state.messages.is_empty());
+    // The pin stayed with Alice's session; the device media choice did not.
+    assert!(app.state.pinned.is_empty());
+    assert_eq!(
+        app.state.media,
+        chat::MediaPrivacy {
+            auto_load: false,
+            avatars: false
+        }
+    );
+    // Parking is not signing out: Alice's key packages were not withdrawn.
+    assert_eq!(
+        alice_kps(),
+        kps_before_park,
+        "parking leaves the parked account's key packages published"
+    );
+    // last-account now names Bob.
+    assert_eq!(cordn_chat::last_account(root).as_deref(), Some(bob_pk.as_str()));
+
+    // Park Bob for Alice: her history is all still there.
+    dispatch_to_backend(
+        &mut app,
+        &session.0,
+        Action::SwitchAccount(Some(alice_pk.clone())),
+    );
+    pump_until_restarted(
+        &mut app,
+        &mut session,
+        &runtime,
+        root,
+        &relay,
+        |a| {
+            a.state.account.is_some()
+                && a.state
+                    .cordn
+                    .as_ref()
+                    .is_some_and(|s| s.pubkey_hex == alice_pk)
+        },
+        "alice's account is resumed",
+    );
+    pump_until(
+        &mut app,
+        &session.0,
+        &mut session.1,
+        |a| a.state.rooms.iter().any(|r| r.name == "Alice's group"),
+        "alice's rooms are listed again",
+    );
+    // A resumed session opens on direct messages; the group is a channel
+    // of its coordinator's server.
+    app.dispatch(Action::Navigate(Navigation::Server(cordn_chat::server_id(
+        &coord_pk,
+    ))));
+    dispatch_to_backend(&mut app, &session.0, Action::SelectRoom(room.clone()));
+    pump_until(
+        &mut app,
+        &session.0,
+        &mut session.1,
+        |a| a.state.room_ready && a.state.selected.as_deref() == Some(&room),
+        "alice's group is open again",
+    );
+    assert!(
+        app.state
+            .messages
+            .iter()
+            .any(|m| m.body == "only alice's" && m.delivery == crate::chat::Delivery::Sent),
+        "alice's sent message survived the round trip"
+    );
+}
+
+#[test]
+fn signing_out_keeps_the_account_saved_but_a_bare_start_resumes_nothing() {
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let relay = Arc::new(InMemoryRelay::new());
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (mut app, backend, mut events) = start_with_app(
+        runtime.clone(),
+        root,
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Alice".into(),
+        }),
+        relay.clone(),
+    );
+    let alice_pk = app.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+    assert_eq!(cordn_chat::last_account(root).as_deref(), Some(alice_pk.as_str()));
+
+    dispatch_to_backend(&mut app, &backend, Action::Logout);
+    pump_until(
+        &mut app,
+        &backend,
+        &mut events,
+        |a| a.state.account.is_none(),
+        "signed out",
+    );
+    // The account is still saved and still opens — it is only no longer
+    // the one a bare start picks.
+    assert!(cordn_chat::saved_accounts(root).iter().any(|a| {
+        a.pubkey == alice_pk && !a.is_locked()
+    }));
+    assert!(!root.join("last-account").exists());
+    assert_eq!(cordn_chat::last_account(root), None);
+    assert_eq!(cordn_chat::startup_account(root), None);
+
+    // Asking for it by name still resumes it.
+    let effects = app.dispatch(Action::Restore(alice_pk.clone()));
+    let start = effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::Start(s) => Some(s),
+            _ => None,
+        })
+        .expect("Action::Restore emits Effect::Start");
+    let (backend, events) = Backend::start_with_cordn_transport(
+        runtime.clone(),
+        root.to_path_buf(),
+        start,
+        TransportOverride::Fixed(relay.clone()),
+    );
+    let mut session = (backend, events);
+    pump_until_restarted(
+        &mut app,
+        &mut session,
+        &runtime,
+        root,
+        &relay,
+        |a| {
+            a.state.account.is_some()
+                && a.state
+                    .cordn
+                    .as_ref()
+                    .is_some_and(|s| s.pubkey_hex == alice_pk)
+        },
+        "alice's saved account is resumed by name",
+    );
+}
+
+#[test]
+fn a_backup_or_secret_that_cannot_be_opened_leaves_no_account_folder() {
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let relay = Arc::new(InMemoryRelay::new());
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    for (start, what) in [
+        (
+            CordnStart::RestoreBackup {
+                backup_json: "not a backup".into(),
+                passphrase: None,
+                secret_override: None,
+            },
+            "the bad backup is refused",
+        ),
+        (
+            CordnStart::LoginSecret {
+                secret: "not-a-secret-key".into(),
+            },
+            "the bad secret is refused",
+        ),
+    ] {
+        let (mut app, backend, mut events) =
+            start_fallible(runtime.clone(), root, Action::CordnStart(start), relay.clone());
+        pump_until(
+            &mut app,
+            &backend,
+            &mut events,
+            |a| !a.state.busy && a.state.notice.is_some(),
+            what,
+        );
+        assert!(app.state.account.is_none());
+        assert!(app.state.cordn.is_none());
+        assert!(cordn_chat::saved_accounts(root).is_empty());
+        assert!(
+            !root.join("accounts").exists(),
+            "a failed sign-in leaves no account folder"
+        );
+    }
+}
+
+#[test]
+fn an_account_folder_holding_another_identity_is_locked_not_opened() {
+    use hushroom_cordn::nostr::{NostrKeys, profiles::ProfileDetails};
+
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let relay = Arc::new(InMemoryRelay::new());
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // A folder named for one account whose store belongs to another: the
+    // way a copy or a hand edit leaves it.
+    let bob_keys = NostrKeys::generate();
+    let bob_pk = bob_keys.public_key_hex().to_owned();
+    let folder_pk = NostrKeys::generate().public_key_hex().to_owned();
+    let slot = cordn_chat::account_dir(root, &folder_pk).unwrap();
+    let store = CordnStore::open(&slot).unwrap();
+    store.set_account(&bob_keys, 1_760_000_000).unwrap();
+    store
+        .upsert_profile(
+            &bob_pk,
+            &ProfileDetails {
+                display_name: Some("Bob".into()),
+                ..Default::default()
+            },
+            1_760_000_000,
+        )
+        .unwrap();
+    drop(store);
+
+    // The picker shows one locked row under the folder's own name, with
+    // none of the other account's details.
+    let found = cordn_chat::saved_accounts(root);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].pubkey, folder_pk);
+    assert!(found[0].is_locked());
+    assert_eq!(found[0].name, None);
+    assert!(found[0].short_npub.starts_with("npub1"));
+
+    // Resuming by the folder's name is refused before anything opens.
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let error = runtime
+        .block_on(cordn_chat::open(
+            root,
+            &Start::Restore {
+                pubkey: folder_pk.clone(),
+            },
+            TransportOverride::Fixed(relay.clone()),
+            &tx,
+        ))
+        .err()
+        .expect("the mismatched folder must not open");
+    assert!(
+        error.to_string().contains("different identity"),
+        "unexpected error: {error}"
+    );
+    assert!(
+        !root.join("last-account").exists(),
+        "a refused resume is not noted as the last account"
+    );
+
+    // It can still be set aside, and its data comes through untouched.
+    let aside = cordn_chat::set_aside(root, &folder_pk).unwrap();
+    assert_eq!(
+        hushroom_cordn::store::saved_pubkey(&aside).as_deref(),
+        Some(bob_pk.as_str()),
+        "the set-aside folder still holds the other account's data"
+    );
+    assert!(cordn_chat::saved_accounts(root).is_empty());
+}
+
+#[test]
+fn a_requested_room_opens_once_the_room_list_has_it() {
+    let mut app = Application::default();
+    app.apply(Event::Connected {
+        user: "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6".into(),
+        trusted: true,
+        storage: "encrypted",
+    });
+    app.apply(Event::Sync(true));
+    app.apply(Event::Cordn(chat::CordnSnapshot {
+        pubkey_hex: "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d".into(),
+        npub: "npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6".into(),
+        own_display_name: "Alice".into(),
+        default_group_link: instance::active().welcome_group_link.into(),
+        ..Default::default()
+    }));
+
+    let room_id = cordn_chat::room_id("0011223344556677");
+    let coord_pk = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff";
+    // The welcome's room is announced before the room list carries it:
+    // opening waits for the list rather than firing into nothing.
+    let early = app.apply(Event::RequestedRoomJoined(room_id.clone()));
+    assert!(
+        !early
+            .iter()
+            .any(|effect| matches!(effect, Effect::Backend(Command::Open(_)))),
+        "the room cannot open before it is listed"
+    );
+    assert_ne!(app.state.selected.as_deref(), Some(room_id.as_str()));
+
+    let effects = app.apply(Event::Rooms(RoomIndex {
+        rooms: vec![ChatRoom {
+            id: room_id.clone(),
+            network: Network::Cordn,
+            capabilities: Network::Cordn.capabilities(),
+            name: "Requested".into(),
+            direct: false,
+            encrypted: true,
+            reacts: Reacts::Any,
+            ..preview::preview_room(&room_id, "Requested", false, 0)
+        }],
+        servers: vec![ChatServer {
+            id: cordn_chat::server_id(coord_pk),
+            name: "Relay Coord".into(),
+            channels: vec![room_id.clone()],
+            discord: false,
+            ..Default::default()
+        }],
+    }));
+    assert_eq!(app.state.selected.as_deref(), Some(room_id.as_str()));
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Backend(Command::Open(id)) if *id == room_id
+        )),
+        "the listed room opens through the usual path"
+    );
 }

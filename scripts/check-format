@@ -27,6 +27,7 @@ own=(
   src/ui/views/staged_caption.rs
   src/ui/views/voice_waveform.rs
   crates/hushroom-core/src/calendar_event.rs
+  crates/hushroom-core/src/cordn_chat/accounts.rs
   crates/hushroom-core/src/cordn_chat/calendar.rs
   crates/hushroom-core/src/cordn_chat/directory.rs
   crates/hushroom-core/src/cordn_chat/key_package_answers.rs

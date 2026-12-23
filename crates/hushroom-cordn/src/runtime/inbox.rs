@@ -39,6 +39,9 @@ impl AccountRuntime {
         // by an earlier build, or before its key package was at hand, is
         // read now.
         let read = self.read_pending_welcomes().unwrap_or(0);
+        // And the welcomes a join request by link is waiting on open their
+        // rooms without asking; anything else stays in the Inbox.
+        self.accept_requested_welcomes().await;
         if new_welcomes > 0 || read > 0 {
             let _ = self.events_tx.send(RuntimeEvent::WelcomesUpdated);
         }
@@ -215,6 +218,57 @@ impl AccountRuntime {
     }
 
     pub async fn accept_welcome(&self, w: &WelcomeRecord) -> Result<GroupRecord, RuntimeError> {
+        self.accept_welcome_inner(w, false).await?.ok_or_else(|| {
+            RuntimeError::Invalid("This invitation has already been answered".into())
+        })
+    }
+
+    /// Opens the pending welcomes a join sent by link is waiting on, with
+    /// no further ask: each one whose group the request named joins its
+    /// room. A welcome that does not match a sent request — or cannot be
+    /// read — stays pending for the Inbox like any other invitation.
+    async fn accept_requested_welcomes(&self) {
+        // The store is not held while welcomes are opened; the matching
+        // set is read once, scoped to this block.
+        let waiting: Vec<WelcomeRecord> = {
+            let store = self.store.locked();
+            let Ok(sent) = store.sent_join_requests() else {
+                return;
+            };
+            if sent.is_empty() {
+                return;
+            }
+            let waits: HashSet<(String, String)> = sent
+                .iter()
+                .map(|r| (r.coordinator.to_ascii_lowercase(), r.gid.clone()))
+                .collect();
+            store
+                .pending_welcomes()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|w| {
+                    w.gid.as_ref().is_some_and(|gid| {
+                        waits.contains(&(w.coordinator.to_ascii_lowercase(), gid.clone()))
+                    })
+                })
+                .collect()
+        };
+        for w in waiting {
+            // A poll may run this twice or race a manual accept; the
+            // store-side check inside makes only the first one join.
+            if let Ok(Some(group)) = self.accept_welcome_inner(&w, true).await {
+                let _ = self
+                    .events_tx
+                    .send(RuntimeEvent::RequestedRoomJoined { gid: group.gid });
+            }
+        }
+    }
+
+    async fn accept_welcome_inner(
+        &self,
+        w: &WelcomeRecord,
+        requested_only: bool,
+    ) -> Result<Option<GroupRecord>, RuntimeError> {
         let kp = {
             let store = self.store.locked();
             store.load_key_package(&w.kp_ref)?
@@ -232,8 +286,20 @@ impl AccountRuntime {
         let group = CordnGroup::join_from_welcome(&welcome_bytes, &kp.kp_bytes, &kp.priv_bytes)
             .map_err(|e| RuntimeError::Mls(e.to_string()))?;
 
-        let gid = group.gid();
+        // The welcome must have landed this identity's own leaf: one
+        // addressed to another account is refused before anything is
+        // written for it.
         let own_pk = self.signer.pubkey_hex();
+        if !group
+            .own_identity_hex()
+            .is_some_and(|id| id.eq_ignore_ascii_case(own_pk))
+        {
+            return Err(RuntimeError::Invalid(
+                "This invitation belongs to another Cordn identity".into(),
+            ));
+        }
+
+        let gid = group.gid();
         let after = w.after_cursor.unwrap_or(0);
         let snap = group
             .snapshot()
@@ -262,40 +328,53 @@ impl AccountRuntime {
         };
         {
             let store = self.store.locked();
-            store.save_group(&rec)?;
-            if !kp.is_last_resort {
-                store.mark_key_package_consumed(&kp.kp_ref)?;
+            // The pending check and every write are one store transaction:
+            // a stale record — a manual click on an answered welcome, a
+            // second window's runtime, a cancelled request — joins nothing.
+            if !store.record_accepted_welcome(w, &rec, !kp.is_last_resort, requested_only)? {
+                return Ok(None);
             }
-            store.set_welcome_status(&w.coordinator, &w.kp_ref, w.at_ms, "accepted", Some(&gid))?;
-            store.add_ack(&AckRecord {
-                coordinator: w.coordinator.clone(),
-                kind: "welcome".into(),
-                gid: String::new(),
-                ref_id: w.kp_ref.clone(),
-                at_ms: w.at_ms,
-            })?;
         }
-        let _ = self.catch_up_group(&gid).await;
+        // An automatic join does not wait on the catch-up: the group's own
+        // updates and the app opening it bring it current.
+        if !requested_only {
+            let _ = self.catch_up_group(&gid).await;
+        }
         let _ = self
             .events_tx
             .send(RuntimeEvent::GroupUpdated { gid: gid.clone() });
         let _ = self.events_tx.send(RuntimeEvent::WelcomesUpdated);
         self.wake_md_publisher();
-        self.store_group(&gid)?
-            .ok_or_else(|| RuntimeError::Invalid("Joined group missing from store".into()))
+        Ok(Some(self.store_group(&gid)?.ok_or_else(|| {
+            RuntimeError::Invalid("Joined group missing from store".into())
+        })?))
+    }
+
+    /// The joins this account sent by link and still waits on.
+    pub fn store_sent_join_requests(
+        &self,
+    ) -> Result<Vec<crate::store::SentJoinRequest>, RuntimeError> {
+        Ok(self.store.locked().sent_join_requests()?)
+    }
+
+    /// Stops waiting on a sent join request: should its welcome still
+    /// arrive it is left for the Inbox like any other invitation. Nothing
+    /// is sent to the coordinator.
+    pub fn stop_waiting_for_join(&self, coordinator: &str, gid: &str) -> Result<(), RuntimeError> {
+        {
+            let store = self.store.locked();
+            store.clear_sent_join_request(coordinator, gid)?;
+        }
+        let _ = self.events_tx.send(RuntimeEvent::SentJoinRequestsUpdated);
+        Ok(())
     }
 
     pub fn decline_welcome(&self, w: &WelcomeRecord) -> Result<(), RuntimeError> {
-        let store = self.store.locked();
-        store.set_welcome_status(&w.coordinator, &w.kp_ref, w.at_ms, "declined", None)?;
-        store.add_ack(&AckRecord {
-            coordinator: w.coordinator.clone(),
-            kind: "welcome".into(),
-            gid: String::new(),
-            ref_id: w.kp_ref.clone(),
-            at_ms: w.at_ms,
-        })?;
-        let _ = self.events_tx.send(RuntimeEvent::WelcomesUpdated);
+        // Declining answers the invitation only; a sent join request it
+        // may have come from is stopped explicitly, not by this.
+        if self.store.locked().record_declined_welcome(w)? {
+            let _ = self.events_tx.send(RuntimeEvent::WelcomesUpdated);
+        }
         Ok(())
     }
 

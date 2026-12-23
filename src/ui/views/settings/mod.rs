@@ -9,11 +9,12 @@ pub mod voice;
 
 use kit::core::{ActiveTheme, Space};
 use kit::icons::{Icon, Lucide};
-use kit::primitives::{ControlSize, ModalLayout, ModalPortal, Sizable};
+use kit::primitives::{Align, ControlSize, ModalLayout, ModalPortal, Sizable};
 use kit::scroll::SmoothScrollViewport;
 use kit::ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, HeaderBar, HeaderSurface, SearchInput,
-    Separator, Sidebar, SidebarGroup, SidebarMenuButton, Switch,
+    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, DropdownMenu, DropdownMenuItem,
+    HeaderBar, HeaderSurface, SearchInput, Separator, Sidebar, SidebarGroup, SidebarMenuButton,
+    Switch,
 };
 use gpui::{rems, App, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 use hushroom_core::application::Action;
@@ -195,6 +196,61 @@ pub fn render_settings_modal(
                 );
             if signed_in {
                 let st_lo = st_logout.clone();
+                // The other identities saved on this device switch in place
+                // — a park, not a sign-out — then the picker for a new or
+                // imported one.
+                #[cfg(feature = "cordn")]
+                let switch_menu = {
+                    let (can_switch, switchable) = {
+                        let s = st_compact_base.read(cx);
+                        (
+                            s.app.state.account.is_some() && !s.app.state.preview,
+                            s.switchable_accounts(),
+                        )
+                    };
+                    can_switch.then(|| {
+                        let mut menu = DropdownMenu::new("settings-switch-account-menu")
+                            .align(Align::End)
+                            .trigger(
+                                Button::new("settings-switch-account-btn", "Switch Identity…")
+                                    .variant(ButtonVariant::Outline)
+                                    .size(ButtonSize::Sm)
+                                    .icon(Lucide::Users)
+                                    .full_width(true),
+                            );
+                        for account in switchable {
+                            let label = account
+                                .name
+                                .clone()
+                                .unwrap_or_else(|| account.short_npub.clone());
+                            let pk = account.pubkey.clone();
+                            let st_sw = st_compact_base.clone();
+                            menu = menu.item(
+                                DropdownMenuItem::new(format!("Switch to {label}"))
+                                    .icon(Lucide::Users)
+                                    .on_click(move |_, cx| {
+                                        st_sw.update(cx, |st, cx| {
+                                            st.request_switch_account(Some(pk.clone()), cx);
+                                        });
+                                    }),
+                            );
+                        }
+                        let st_picker = st_compact_base.clone();
+                        menu
+                            .item(
+                                DropdownMenuItem::new("Switch / Add Identity…")
+                                    .icon(Lucide::UserPlus)
+                                    .on_click(move |_, cx| {
+                                        st_picker.update(cx, |st, cx| {
+                                            st.request_switch_account(None, cx);
+                                        });
+                                    }),
+                            )
+                            .into_any_element()
+                    })
+                };
+                #[cfg(not(feature = "cordn"))]
+                let switch_menu: Option<gpui::AnyElement> = None;
                 sidebar = sidebar.footer(
                     div()
                         .w_full()
@@ -202,6 +258,7 @@ pub fn render_settings_modal(
                         .flex_col()
                         .gap_2()
                         .child(Separator::horizontal())
+                        .children(switch_menu)
                         .child(
                             Button::new("settings-logout-btn", "Log Out")
                                 .variant(ButtonVariant::Destructive)

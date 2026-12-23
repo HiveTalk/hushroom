@@ -97,6 +97,11 @@ impl Cordn {
             .map(|r| join_request_summary(&r, &group_names, &profiles))
             .collect();
 
+        let sent_join_requests = self
+            .runtime
+            .store_sent_join_requests()
+            .unwrap_or_default();
+
         let folders = self.runtime.store_folders().unwrap_or_default();
         let mut room_details: HashMap<String, CordnRoomDetails> = groups
             .iter()
@@ -190,6 +195,7 @@ impl Cordn {
             profile_cards,
             welcomes,
             join_requests,
+            sent_join_requests,
             answered_join_requests: self
                 .runtime
                 .answered_join_requests_count()

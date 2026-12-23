@@ -1285,7 +1285,11 @@ pub enum Action {
     /// Fetch custom emoji and GIFs as they first show; see
     /// [`Command::Expressions`].
     LoadExpressions(Vec<String>),
-    Restore,
+    /// Resume the saved account `pubkey` names.
+    Restore(String),
+    /// Park the signed-in account without signing it out, then resume the
+    /// account `Some(pubkey)` names — or the sign-in screen when `None`.
+    SwitchAccount(Option<String>),
     RetrySync,
     Logout,
     Preview,
@@ -1437,6 +1441,9 @@ pub enum Effect {
 pub struct Application {
     pub state: AppState,
     window_unfocused: bool,
+    /// The account a parked session resumes once it has signed out, set by
+    /// [`Action::SwitchAccount`] and taken by `Event::LoggedOut`.
+    switch_to: Option<String>,
     /// The lists as the backend last sent them; `state` shows them.
     listed_rooms: Vec<Arc<ChatRoom>>,
     listed_servers: Vec<Arc<ChatServer>>,
@@ -2043,13 +2050,14 @@ impl Application {
                 }
             }
             Action::Earlier => self.earlier(),
-            Action::Restore => {
+            Action::Restore(pubkey) => {
                 if self.state.busy || self.state.account.is_some() || self.state.preview {
                     vec![]
                 } else {
-                    self.start(chat::Start::Restore)
+                    self.start(chat::Start::Restore { pubkey })
                 }
             }
+            Action::SwitchAccount(next) => self.park(next),
             Action::RetrySync => {
                 if self.state.busy || self.state.preview || self.state.account.is_none() {
                     vec![]
@@ -2579,13 +2587,24 @@ impl Application {
             Event::AuthUrl(url) => return vec![Effect::OpenPage(url)],
             #[cfg(feature = "cordn")]
             Event::ChessNip64Received { .. } => {}
+            // The desktop reports whether the coordinator took the request.
+            #[cfg(feature = "cordn")]
+            Event::JoinLinkResult { .. } => {}
+            // A room a join request was waiting on opened by itself: open
+            // it once the lists carry it, like a DM that just started.
+            #[cfg(feature = "cordn")]
+            Event::RequestedRoomJoined(room) => self.pending_open = Some(room),
             Event::LoggedOut => {
+                let next = self.switch_to.take();
                 self.reset();
                 #[cfg(feature = "cordn")]
                 {
                     self.state.cordn = None;
                     self.state.revealed_secret_key = None;
                     self.state.revealed_pairing_uri = None;
+                }
+                if let Some(pubkey) = next {
+                    return self.start(chat::Start::Restore { pubkey });
                 }
             }
         }

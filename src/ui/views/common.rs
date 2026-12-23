@@ -442,14 +442,21 @@ pub fn pick_file_async(
 ) {
     let store = store.clone();
     let bg = cx.background_executor().clone();
+    // A pick that lands after the account changed belongs to the old
+    // session: let the dialog finish, but its answer goes nowhere.
+    let state = &store.read(cx).app.state;
+    let (account, reset_version) = (state.account.clone(), state.reset_version);
     cx.spawn(async move |cx| {
         let picked = bg
             .spawn(async move { rfd::FileDialog::new().set_title(title).pick_file() })
             .await;
         if let Some(path) = picked {
             let _ = store.update(cx, |s, cx| {
-                on_picked(path, s, cx);
-                cx.notify();
+                if s.app.state.reset_version == reset_version && s.app.state.account == account
+                {
+                    on_picked(path, s, cx);
+                    cx.notify();
+                }
             });
         }
     })
@@ -465,6 +472,8 @@ pub fn pick_files_async(
 ) {
     let store = store.clone();
     let bg = cx.background_executor().clone();
+    let state = &store.read(cx).app.state;
+    let (account, reset_version) = (state.account.clone(), state.reset_version);
     cx.spawn(async move |cx| {
         let picked = bg
             .spawn(async move { rfd::FileDialog::new().set_title(title).pick_files() })
@@ -473,8 +482,11 @@ pub fn pick_files_async(
             && !paths.is_empty()
         {
             let _ = store.update(cx, |s, cx| {
-                on_picked(paths, s, cx);
-                cx.notify();
+                if s.app.state.reset_version == reset_version && s.app.state.account == account
+                {
+                    on_picked(paths, s, cx);
+                    cx.notify();
+                }
             });
         }
     })
@@ -491,6 +503,8 @@ pub fn save_file_async(
 ) {
     let store = store.clone();
     let bg = cx.background_executor().clone();
+    let state = &store.read(cx).app.state;
+    let (account, reset_version) = (state.account.clone(), state.reset_version);
     cx.spawn(async move |cx| {
         let picked = bg
             .spawn(async move {
@@ -502,8 +516,11 @@ pub fn save_file_async(
             .await;
         if let Some(path) = picked {
             let _ = store.update(cx, |s, cx| {
-                on_picked(path, s, cx);
-                cx.notify();
+                if s.app.state.reset_version == reset_version && s.app.state.account == account
+                {
+                    on_picked(path, s, cx);
+                    cx.notify();
+                }
             });
         }
     })

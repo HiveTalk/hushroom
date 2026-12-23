@@ -29,8 +29,12 @@ use hushroom_cordn::{
     instance, links,
     mls::codecs::CordnGroup,
     nostr::{
+        NostrKeys,
         bech32::encode_npub,
-        nip46::{AuthUrlCallback, Nip46Client, Nip46SessionConfig, NostrConnectPending},
+        nip46::{
+            AuthUrlCallback, Nip46Client, Nip46SessionConfig, NostrConnectPending,
+            parse_bunker_or_nip05,
+        },
         profiles::{self, ProfileDetails},
     },
     runtime::{AccountRuntime, CoordinatorPurge, RuntimeError, RuntimeEvent, TransportOverride},
@@ -84,6 +88,12 @@ impl MediaKey {
 }
 
 mod account_commands;
+mod accounts;
+pub use accounts::{
+    account_dir, account_key_storage, adopt_accounts, adopt_names, forget_kept_picture,
+    key_storage, last_account, legacy_pubkey, saved_accounts, set_aside, startup_account,
+};
+pub(crate) use accounts::clear_last_account;
 mod calendar;
 pub use calendar::{UNREADABLE_EVENT, event_draft, event_draft_changing, event_line};
 pub use hushroom_cordn::chat::calendar::EventDraft;
@@ -262,6 +272,12 @@ pub enum CordnCommand {
     },
     DeclineWelcome {
         kp_ref: String,
+    },
+    /// Stop waiting on a join sent by link: its welcome, should one still
+    /// arrive, is left for the Inbox like any other invitation.
+    StopWaitingForJoin {
+        coordinator: String,
+        gid: String,
     },
     ApproveJoinRequest {
         gid: String,
@@ -634,6 +650,8 @@ pub struct CordnSnapshot {
     pub profile_cards: HashMap<String, CordnProfileCard>,
     pub welcomes: Vec<CordnWelcome>,
     pub join_requests: Vec<CordnJoinRequest>,
+    /// The joins this account sent by link and still waits on.
+    pub sent_join_requests: Vec<hushroom_cordn::store::SentJoinRequest>,
     pub answered_join_requests: usize,
     pub group_links: HashMap<String, String>,
     pub folders: FolderDoc,
@@ -844,142 +862,6 @@ pub fn parse_item(item: &str) -> Option<&str> {
         .filter(|rest| !rest.is_empty())
 }
 
-/// The folder under the data folder that holds the account: its key, its
-/// database and its media.
-const ACCOUNT_DIR: &str = "account";
-
-/// That folder's name up to 0.0.7.
-const ACCOUNT_DIR_BEFORE: &str = "staircase";
-
-/// Where the account is kept under `root`: in its folder, or in the one of
-/// the earlier name where that has not been brought over.
-pub fn data_dir(root: &Path) -> PathBuf {
-    let now = root.join(ACCOUNT_DIR);
-    if now.exists() {
-        return now;
-    }
-    let before = root.join(ACCOUNT_DIR_BEFORE);
-    if before.is_dir() { before } else { now }
-}
-
-/// Gives the account's folder and the database in it the names they have
-/// since 0.0.8, where they still have those of 0.0.7 and earlier, and says
-/// what it renamed. Nothing is copied or rewritten: each is one rename, so a
-/// start cut short leaves the account whole under one name or the other, and
-/// [`data_dir`] finds it under either.
-///
-/// Only for a start that holds the lock on `root`, before anything opens the
-/// account: a folder cannot be renamed under another running Hushroom. What
-/// cannot be renamed is left where it is and used there.
-pub fn adopt_names(root: &Path) -> Vec<&'static str> {
-    let mut renamed = Vec::new();
-    let now = root.join(ACCOUNT_DIR);
-    let before = root.join(ACCOUNT_DIR_BEFORE);
-    if !now.exists() && before.is_dir() {
-        match std::fs::rename(&before, &now) {
-            Ok(()) => renamed.push("the account's folder"),
-            Err(error) => {
-                tracing::warn!(%error, "the account's folder keeps its earlier name");
-            }
-        }
-    }
-    match hushroom_cordn::store::adopt_database_name(&data_dir(root)) {
-        Ok(true) => renamed.push("the account's database"),
-        Ok(false) => {}
-        Err(error) => tracing::warn!(%error, "the account's database keeps its earlier name"),
-    }
-    renamed
-}
-
-/// Returns whether a Cordn identity exists on disk under `root`.
-pub fn can_restore(root: &Path) -> bool {
-    hushroom_cordn::can_restore(&data_dir(root))
-}
-
-/// The identity saved under `root` when it can be resumed (exactly when
-/// [`can_restore`] says so), with what the sign-in screen shows of it: see
-/// [`hushroom_cordn::store::restorable_identity`]. One open of the database
-/// answers both.
-pub fn saved_account(root: &Path) -> Option<crate::chat::SavedAccount> {
-    let dir = data_dir(root);
-    let found = hushroom_cordn::store::restorable_identity(&dir)?;
-    let mut account = saved_account_from(&found.pubkey, &found.details);
-    account.picture_file = account
-        .picture
-        .as_deref()
-        .and_then(|url| own_picture::find(&dir, url));
-    Some(account)
-}
-
-/// What the sign-in screen shows of the account `pubkey` whose own profile
-/// is `details`: its display name, else its name, and its npub (or the key
-/// as it is, should it not make one).
-fn saved_account_from(pubkey: &str, details: &ProfileDetails) -> crate::chat::SavedAccount {
-    let npub = encode_npub(pubkey).unwrap_or_else(|| pubkey.to_owned());
-    let filled = |value: &Option<String>| {
-        value
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    };
-    crate::chat::SavedAccount {
-        name: filled(&details.display_name).or_else(|| filled(&details.name)),
-        short_npub: short_npub(&npub),
-        picture: filled(&details.picture),
-        picture_file: None,
-    }
-}
-
-/// Removes the small copy of the account's picture kept for the sign-in
-/// screen under `root`: Load avatars and banners was turned off.
-pub fn forget_kept_picture(root: &Path) {
-    own_picture::forget(&data_dir(root));
-}
-
-/// How the identity under `root` keeps the key that opens it.
-pub fn key_storage(root: &Path) -> hushroom_cordn::device_key::KeyStorage {
-    hushroom_cordn::device_key::key_storage(&data_dir(root))
-}
-
-/// Why the identity under `root` cannot be opened, when the reason is its
-/// key: the system keychain did not give the one that seals it, or the key
-/// file is gone, damaged or not the saved account's.
-pub fn locked_reason(root: &Path) -> Option<String> {
-    hushroom_cordn::store::locked_reason(&data_dir(root))
-}
-
-/// Sets the identity saved under `root` aside, so that a new one can be made
-/// or a backup restored. Only for an identity its key no longer opens (see
-/// [`locked_reason`]); one that opens is left where it is.
-///
-/// Nothing is deleted: the folder is renamed beside itself and its new path
-/// returned. Put back under its old name it is as it was, and opens again
-/// once its key does.
-pub fn set_aside(root: &Path) -> std::io::Result<PathBuf> {
-    use std::io::{Error, ErrorKind};
-    if locked_reason(root).is_none() {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            "the saved account opens; there is nothing to set aside",
-        ));
-    }
-    let dir = data_dir(root);
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    let mut aside = root.join(format!("{ACCOUNT_DIR}.set-aside-{stamp}"));
-    let mut again = 1;
-    while aside.exists() {
-        again += 1;
-        aside = root.join(format!("{ACCOUNT_DIR}.set-aside-{stamp}-{again}"));
-    }
-    std::fs::rename(&dir, &aside)?;
-    // An empty folder in its place, as a data folder that has been used has.
-    std::fs::create_dir(root.join(ACCOUNT_DIR))?;
-    Ok(aside)
-}
-
 /// What to tell the person when [`open`] fails. A locked store explains
 /// itself in whole sentences and is shown as it is.
 pub(crate) fn open_error_text(error: &RuntimeError) -> String {
@@ -989,30 +871,25 @@ pub(crate) fn open_error_text(error: &RuntimeError) -> String {
     }
 }
 
-/// Open or sign into the Cordn runtime for `start`.
+/// Open or sign into the Cordn runtime for `start`, in the account folder
+/// the start names, and note it as the one a start resumes. A resume that
+/// opens a folder holding another identity is refused before it is shown.
 pub(crate) async fn open(
     root: &Path,
     start: &Start,
     transport: TransportOverride,
     events: &UnboundedSender<Event>,
 ) -> Result<Arc<AccountRuntime>, RuntimeError> {
-    let dir = data_dir(root);
-    // Anything but a resume may put another account in the folder's place.
-    let before = (!matches!(start, Start::Restore))
-        .then(|| hushroom_cordn::store::restorable_identity(&dir).map(|found| found.pubkey));
     let runtime = open_start(root, start, transport, events).await?;
-    if let Some(before) = before {
-        forget_other_accounts_picture(&dir, before.as_deref(), &runtime.pubkey_hex());
+    if let Start::Restore { pubkey } = start
+        && !runtime.pubkey_hex().eq_ignore_ascii_case(pubkey.trim())
+    {
+        return Err(RuntimeError::Invalid(
+            "The account saved in this folder is not the one that was asked for.".into(),
+        ));
     }
+    accounts::note_last_account(root, &runtime.pubkey_hex());
     Ok(runtime)
-}
-
-/// Removes the copy of the picture of the account the folder `dir` held,
-/// `before`, once the account `now` has taken its place.
-fn forget_other_accounts_picture(dir: &Path, before: Option<&str>, now: &str) {
-    if before.is_none_or(|before| !before.eq_ignore_ascii_case(now)) {
-        own_picture::forget(dir);
-    }
 }
 
 async fn open_start(
@@ -1021,29 +898,47 @@ async fn open_start(
     transport: TransportOverride,
     events: &UnboundedSender<Event>,
 ) -> Result<Arc<AccountRuntime>, RuntimeError> {
-    let dir = data_dir(root);
     let ev_tx = events.clone();
     let auth_cb: AuthUrlCallback = Arc::new(move |url| {
         let _ = ev_tx.send(Event::AuthUrl(url));
     });
     match start {
-        Start::Restore => AccountRuntime::open_existing_async(dir, transport, Some(auth_cb)).await,
+        Start::Restore { pubkey } => {
+            let dir = accounts::target_dir(root, pubkey, true)?;
+            AccountRuntime::open_existing_async(dir, transport, Some(auth_cb)).await
+        }
         Start::Cordn(CordnStart::LoginSecret { secret }) => {
-            AccountRuntime::login_secret(dir, secret, transport)
+            let keys =
+                NostrKeys::parse_secret(secret).map_err(|e| RuntimeError::Key(e.to_string()))?;
+            let dir = accounts::target_dir(root, keys.public_key_hex(), false)?;
+            AccountRuntime::from_keys(dir, keys, transport)
         }
         Start::Cordn(CordnStart::LoginNip46 { input }) => {
-            AccountRuntime::login_nip46_bunker(dir, input, transport, Some(auth_cb)).await
+            let target = parse_bunker_or_nip05(input)
+                .await
+                .map_err(|e| RuntimeError::Key(e.to_string()))?;
+            let client = Nip46Client::connect_bunker(target, Some(auth_cb))
+                .await
+                .map_err(|e| RuntimeError::Key(e.to_string()))?;
+            let pubkey = client.session_config().user_pubkey;
+            let dir = accounts::target_dir(root, &pubkey, false)?;
+            AccountRuntime::login_nip46_client(dir, client, transport)
         }
         Start::Cordn(CordnStart::LoginNip46Session { session }) => {
             let client = Nip46Client::from_saved(session.clone(), Some(auth_cb))
                 .await
                 .map_err(|e| RuntimeError::Key(e.to_string()))?;
+            let pubkey = client.session_config().user_pubkey;
+            let dir = accounts::target_dir(root, &pubkey, false)?;
             AccountRuntime::login_nip46_client(dir, client, transport)
         }
         Start::Cordn(CordnStart::CreateIdentity { display_name }) => {
+            let keys = NostrKeys::generate();
+            let dir = accounts::target_dir(root, keys.public_key_hex(), false)?;
             let trimmed = display_name.trim();
-            AccountRuntime::create_identity(
+            AccountRuntime::create_with_keys(
                 dir,
+                keys,
                 (!trimmed.is_empty()).then_some(trimmed),
                 transport,
             )
@@ -1052,13 +947,15 @@ async fn open_start(
             backup_json,
             passphrase,
             secret_override,
-        }) => AccountRuntime::restore_backup(
-            dir,
-            backup_json,
-            passphrase.as_deref(),
-            secret_override.as_deref(),
-            transport,
-        ),
+        }) => {
+            let prepared = AccountRuntime::prepare_backup_restore(
+                backup_json,
+                passphrase.as_deref(),
+                secret_override.as_deref(),
+            )?;
+            let dir = accounts::target_dir(root, prepared.pubkey_hex(), false)?;
+            AccountRuntime::restore_backup_prepared(dir, prepared, transport)
+        }
     }
 }
 
@@ -1906,6 +1803,14 @@ impl Cordn {
                         self.publish_room(&open, events);
                     }
                 }
+                RuntimeEvent::SentJoinRequestsUpdated => {
+                    self.publish_snapshot(events);
+                }
+                RuntimeEvent::RequestedRoomJoined { gid } => {
+                    self.publish_lists(events);
+                    self.publish_snapshot(events);
+                    let _ = events.send(Event::RequestedRoomJoined(room_id(&gid)));
+                }
                 RuntimeEvent::Notice(msg) => {
                     let _ = events.send(Event::Error(msg));
                 }
@@ -2184,6 +2089,9 @@ impl Cordn {
 
     pub(crate) async fn stop(mut self) {
         self.tasks.abort_all();
+        // Let the aborted work finish unwinding before the session is
+        // reported over, so nothing it held outlives the account.
+        while self.tasks.join_next().await.is_some() {}
     }
 
     pub(super) fn schedule_open_previews(&mut self) {
@@ -3042,119 +2950,6 @@ mod tests {
                 .all(|(_, keep_in)| keep_in.is_none()),
             "none without an own picture"
         );
-    }
-
-    /// Another account signed in removes the copy of the picture of the one
-    /// before; the same account signing in again keeps it.
-    #[test]
-    fn another_account_takes_the_copy_of_the_picture_with_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let png = {
-            let mut out = Vec::new();
-            image::DynamicImage::new_rgba8(4, 4)
-                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-                .unwrap();
-            out
-        };
-        let url = "https://example.com/me.png";
-        own_picture::keep(dir.path(), url, &png).unwrap();
-        forget_other_accounts_picture(dir.path(), Some("AB"), "ab");
-        assert!(own_picture::find(dir.path(), url).is_some());
-        forget_other_accounts_picture(dir.path(), Some("ab"), "cd");
-        assert_eq!(own_picture::find(dir.path(), url), None);
-
-        own_picture::keep(dir.path(), url, &png).unwrap();
-        forget_other_accounts_picture(dir.path(), None, "cd");
-        assert_eq!(own_picture::find(dir.path(), url), None);
-    }
-
-    /// The sign-in screen names the saved account by its display name, its
-    /// name when that is all it has, and otherwise only by its npub; blank
-    /// names count as none.
-    #[test]
-    fn a_saved_account_is_named_as_its_own_profile_says() {
-        let pubkey = "ab".repeat(32);
-        let npub = encode_npub(&pubkey).unwrap();
-        let shown = |details: ProfileDetails| saved_account_from(&pubkey, &details);
-
-        let both = shown(ProfileDetails {
-            name: Some("alice".into()),
-            display_name: Some(" Alice ".into()),
-            picture: Some("https://example.com/a.png".into()),
-            ..Default::default()
-        });
-        assert_eq!(both.name.as_deref(), Some("Alice"));
-        assert_eq!(both.picture.as_deref(), Some("https://example.com/a.png"));
-        assert!(both.short_npub.starts_with(&npub[..10]), "{}", both.short_npub);
-        assert!(both.short_npub.ends_with(&npub[npub.len() - 6..]));
-        assert!(both.short_npub.contains('…'));
-
-        let name_only = shown(ProfileDetails {
-            name: Some("alice".into()),
-            display_name: Some("  ".into()),
-            picture: Some(String::new()),
-            ..Default::default()
-        });
-        assert_eq!(name_only.name.as_deref(), Some("alice"));
-        assert_eq!(name_only.picture, None);
-
-        let nothing = shown(ProfileDetails::default());
-        assert_eq!(nothing.name, None);
-        assert_eq!(nothing.short_npub, both.short_npub);
-
-        assert_eq!(
-            saved_account_from("not a key", &ProfileDetails::default()).short_npub,
-            "not a key"
-        );
-    }
-
-    /// Read from the folder as sign-in finds it: nothing before an account
-    /// is made, its name and the copy of its own picture after, and nothing
-    /// once its key file is gone, as resuming could not open it.
-    #[test]
-    fn the_saved_account_is_read_from_the_folder_as_resume_would_open_it() {
-        let root = tempfile::tempdir().unwrap();
-        assert_eq!(saved_account(root.path()), None);
-
-        let keys = hushroom_cordn::nostr::NostrKeys::generate();
-        {
-            let store = hushroom_cordn::store::CordnStore::open(data_dir(root.path())).unwrap();
-            store.set_account(&keys, 1).unwrap();
-            let alice = ProfileDetails {
-                name: Some("Alice".into()),
-                picture: Some("https://example.com/alice.png".into()),
-                ..Default::default()
-            };
-            store.upsert_profile(keys.public_key_hex(), &alice, 1).unwrap();
-        }
-        let npub = encode_npub(keys.public_key_hex()).unwrap();
-
-        let found = saved_account(root.path()).unwrap();
-        assert_eq!(found.name.as_deref(), Some("Alice"));
-        assert_eq!(found.short_npub, short_npub(&npub));
-        assert_eq!(found.picture.as_deref(), Some("https://example.com/alice.png"));
-        assert_eq!(found.picture_file, None, "no copy until it is fetched");
-
-        // A copy kept of another picture is not hers.
-        let one_pixel = {
-            let mut out = Vec::new();
-            image::DynamicImage::new_rgba8(1, 1)
-                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-                .unwrap();
-            out
-        };
-        let dir = data_dir(root.path());
-        own_picture::keep(&dir, "https://example.com/old.png", &one_pixel).unwrap();
-        assert_eq!(saved_account(root.path()).unwrap().picture_file, None);
-        own_picture::keep(&dir, "https://example.com/alice.png", &one_pixel).unwrap();
-        assert_eq!(
-            saved_account(root.path()).unwrap().picture_file,
-            Some(own_picture::path(&dir, "https://example.com/alice.png"))
-        );
-
-        std::fs::remove_file(dir.join("master.key")).unwrap();
-        assert_eq!(saved_account(root.path()), None);
-        assert!(!can_restore(root.path()));
     }
 
     #[test]

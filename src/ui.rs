@@ -64,9 +64,41 @@ pub fn run(
     // that has the folder to itself; any other reads them where they are.
     #[cfg(feature = "cordn")]
     if instance.as_ref().is_some_and(|held| held.holds_folder()) {
+        // Pins and collapsed categories belong to one account: a folder
+        // from before accounts moves its legacy lists to its owner's
+        // entry, never to whichever account signs in first. This runs
+        // before the accounts are adopted, while the legacy folders still
+        // say whose they are.
+        if let Some(owner) = hushroom_core::cordn_chat::legacy_pubkey(&root)
+            .and_then(|pk| hushroom_core::cordn::encode_npub(&pk))
+        {
+            let mut migrated = false;
+            if !layout.pinned.is_empty() {
+                let pins = std::mem::take(&mut layout.pinned);
+                layout
+                    .pinned_by_account
+                    .entry(owner.clone())
+                    .or_insert(pins);
+                migrated = true;
+            }
+            if !layout.collapsed.is_empty() {
+                let collapsed = std::mem::take(&mut layout.collapsed);
+                layout
+                    .collapsed_by_account
+                    .entry(owner)
+                    .or_insert(collapsed);
+                migrated = true;
+            }
+            if migrated {
+                layout.write(&root);
+            }
+        }
         let renamed = hushroom_core::cordn_chat::adopt_names(&root);
         if !renamed.is_empty() {
             tracing::info!(?renamed, "gave the account its names of 0.0.8");
+        }
+        if hushroom_core::cordn_chat::adopt_accounts(&root) {
+            tracing::info!("gave each saved account its own folder");
         }
     }
 

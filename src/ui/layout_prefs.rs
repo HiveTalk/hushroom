@@ -267,7 +267,19 @@ pub struct Layout {
     pub show_idle: Option<bool>,
     pub skip_call_prompt: bool,
     pub activity_cards_hidden: bool,
+    /// The DMs and groups pinned on this device. With several accounts
+    /// saved, [`Self::pinned_by_account`] holds each one's instead, keyed
+    /// by npub; this stays only so a folder from before accounts can move
+    /// its list to its owner's entry.
     pub pinned: Vec<String>,
+    /// Each saved account's pinned DMs and groups, by its npub.
+    #[serde(default)]
+    pub pinned_by_account: BTreeMap<String, Vec<String>>,
+    /// Each saved account's collapsed channel categories, by its npub:
+    /// server, then the categories collapsed on it. [`Self::collapsed`]
+    /// above is the pre-accounts list kept for the same migration.
+    #[serde(default)]
+    pub collapsed_by_account: BTreeMap<String, HashMap<String, BTreeSet<String>>>,
     pub twelve_hour_clock: bool,
     pub clock_seconds: bool,
     pub date_format: Option<i32>,

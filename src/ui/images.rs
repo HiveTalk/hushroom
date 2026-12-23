@@ -663,6 +663,27 @@ impl ImageCache {
         inner.feed_frame_times.remove(feed_key);
     }
 
+    /// Lets go of everything converted for the account that just signed
+    /// out or was parked, parking the images for the next frame to drop
+    /// from the GPU atlas. The animation clock stays: the window's redraw
+    /// task waits on the one it was given when the view was made.
+    pub fn clear_account(&self) {
+        let mut inner = self.inner.borrow_mut();
+        let old = std::mem::take(&mut *inner);
+        inner.stale_images = old.stale_images;
+        inner
+            .stale_images
+            .extend(old.by_url.into_values().map(|img| img.shown.image));
+        inner
+            .stale_images
+            .extend(old.by_ptr.into_values().map(|img| img.shown.image));
+        inner
+            .stale_images
+            .extend(old.staged_thumbs.into_values().flatten());
+        inner.stale_images.extend(old.feed_frames.into_values());
+        inner.clock = old.clock;
+    }
+
     /// Retires all cached live video/camera/screen-share frames when leaving a call.
     pub fn release_all_feed_frames(&self) {
         let mut inner = self.inner.borrow_mut();
