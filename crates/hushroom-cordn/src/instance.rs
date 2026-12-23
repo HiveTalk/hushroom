@@ -99,6 +99,11 @@ pub const HUSHROOM: InstanceProfile = InstanceProfile {
     name: "Hushroom",
     coordinators: &[
         DefaultCoordinator {
+            pubkey: "4ed037f1afe0ddff70b3b3f8d56f729a28835e1d58138e92a220a7af7127feb0",
+            label: "Hushwire Coordinator",
+            relays: &["wss://cordn.wire.hivetalk.org"],
+        },
+        DefaultCoordinator {
             pubkey: "40e03e4d9527cc3789c8eb024764db2cccc9210cfdae8981735561f13ceb16e1",
             label: "cordn.feeds.relay.tools",
             relays: &["wss://cordn.feeds.relay.tools"],
@@ -113,27 +118,15 @@ pub const HUSHROOM: InstanceProfile = InstanceProfile {
             label: "Newlay Coordinator",
             relays: &["wss://newlay.relay.tools"],
         },
-        DefaultCoordinator {
-            pubkey: "4ed037f1afe0ddff70b3b3f8d56f729a28835e1d58138e92a220a7af7127feb0",
-            label: "cordn.wire.hivetalk.org",
-            relays: &["wss://cordn.wire.hivetalk.org"],
-        },
     ],
     web_origin: HUSHROOM_WEB_ORIGIN,
     // The group's own name, carried in `m=`, is the one its admins gave it.
     welcome_group_link: concat!("https://cordn.net/chat/", hushroom_group_invite!()),
-    starter_groups: &[
-        StarterGroup {
-            name: "The Hushroom",
-            description: "The community room of the Hushroom instance.",
-            link: hushroom_group_invite!(),
-        },
-        StarterGroup {
-            name: "Cordn",
-            description: "The community room of the Cordn project.",
-            link: "cordn1qgvhwumn8ghj7un9d3shjtnrdah8getcw3mx6tn0wfnsy9nhwden5te0wfjkccte9ec8y6tdv9kzumn9wspp6amnwvaz7tmrdaexgm3wvejk2ern9eex2mrp0yh8gmm0d3eszgyjw57tuclfg0gvfgxxr469gduf9tmwnrchnnsy575x82k5uq9355qzgdpcv4snqvehxuknscf3xqkngvecxvknjvfj8ykkzwfj8p3k2ct9xqerxvshng3mp?m=eyJuYW1lIjoiQ29yZG4ifQ",
-        },
-    ],
+    starter_groups: &[StarterGroup {
+        name: "The Hushroom",
+        description: "The community room of the Hushroom instance.",
+        link: hushroom_group_invite!(),
+    }],
     coordinator_fallback_relays: &["wss://nos.lol"],
     profile_relays: &[
         "wss://relay.primal.net",
@@ -196,10 +189,9 @@ mod tests {
         assert!(instance.welcome_group_link.starts_with(instance.web_origin));
     }
 
-    /// The starter rooms are the community rooms cordn.net offers a new
-    /// account: each link must parse as the group it names.
+    /// The only starter room links to the same group as the welcome link.
     #[test]
-    fn the_starter_rooms_are_the_named_communities() {
+    fn the_hushroom_is_the_only_starter_room() {
         use crate::links::{self, CordnLink};
 
         let starter_gid = |link: &str| match links::parse(link).link {
@@ -207,13 +199,13 @@ mod tests {
             other => panic!("not a group link: {other:?}"),
         };
         let instance = active();
-        assert_eq!(instance.starter_groups.len(), 2);
+        assert_eq!(instance.starter_groups.len(), 1);
         assert_eq!(instance.starter_groups[0].name, "The Hushroom");
         assert_eq!(
             starter_gid(instance.starter_groups[0].link),
             "b34dd864-e345-46c8-b73e-e434e374506d"
         );
-        // The welcome link is the first starter room's, on the web.
+        // The welcome link is the starter room's, on the web.
         assert_eq!(
             instance.welcome_group_link,
             format!(
@@ -221,20 +213,12 @@ mod tests {
                 instance.web_origin, instance.starter_groups[0].link
             )
         );
-        assert_eq!(instance.starter_groups[1].name, "Cordn");
-        assert_eq!(
-            starter_gid(instance.starter_groups[1].link),
-            "48ea0377-8a10-4383-9129-a928ceae0232"
-        );
     }
 
-    /// A new account's seeded coordinators cover both starter rooms: each
-    /// link's coordinator resolves to one of them, and The Hushroom's link
-    /// carries exactly the relays its coordinator is configured with. The
-    /// constructor returns before any networking, so `RealRelays` needs no
-    /// relay here.
+    /// The Hushroom's coordinator and its relays are seeded for a new
+    /// account. The constructor returns before any networking.
     #[test]
-    fn a_new_account_starts_with_both_starter_rooms_coordinators() {
+    fn a_new_account_starts_with_the_hushrooms_coordinator() {
         use crate::links::{self, CordnLink};
         use crate::runtime::{AccountRuntime, TransportOverride};
 
@@ -244,28 +228,21 @@ mod tests {
                 .unwrap();
         let coordinators = runtime.store_coordinators().unwrap();
         assert_eq!(coordinators.len(), 4);
+        let Some(CordnLink::Group { reference, .. }) =
+            links::parse(active().starter_groups[0].link).link
+        else {
+            panic!("invalid Hushroom starter link");
+        };
+        let coordinator = coordinators
+            .iter()
+            .find(|c| Some(c.pubkey.as_str()) == reference.coordinator_pubkey.as_deref())
+            .expect("The Hushroom's coordinator must be seeded");
+        assert!(coordinator.is_default);
         assert_eq!(
             runtime.default_coordinator_pubkey().unwrap(),
-            "40e03e4d9527cc3789c8eb024764db2cccc9210cfdae8981735561f13ceb16e1"
+            coordinator.pubkey
         );
-        for starter in active().starter_groups {
-            let Some(CordnLink::Group { reference, .. }) = links::parse(starter.link).link else {
-                panic!("invalid starter link: {}", starter.name);
-            };
-            let coordinator = coordinators
-                .iter()
-                .find(|c| Some(c.pubkey.as_str()) == reference.coordinator_pubkey.as_deref())
-                .expect("starter room's coordinator must be seeded");
-            // The Hushroom's link hints are exactly its coordinator's
-            // relays; the Cordn room's link carries hints beyond its
-            // coordinator's own list, so only the key is checked there.
-            if starter.name == "The Hushroom" {
-                assert_eq!(
-                    reference.relays, coordinator.relays,
-                    "relay hints for {}",
-                    starter.name
-                );
-            }
-        }
+        assert_eq!(coordinator.label, "Hushwire Coordinator");
+        assert_eq!(reference.relays, coordinator.relays);
     }
 }
