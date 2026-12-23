@@ -772,6 +772,7 @@ impl ContextVmClient {
             let mut final_result: Option<Result<Value, ContextVmError>> = None;
             let mut pending_probe: Option<String> = None;
             let mut probe_nonce_seq: u64 = 0;
+            let mut outbound_progress: i64 = 0;
 
             let emit_ready_chunks = |next_idx: &mut i64, buf: &mut BTreeMap<i64, String>| -> bool {
                 while let Some(data) = buf.remove(next_idx) {
@@ -825,9 +826,10 @@ impl ContextVmClient {
 
                 tokio::select! {
                     Some(reason) = abort_rx.recv() => {
+                        outbound_progress += 1;
                         let abort_params = json!({
                             "progressToken": rpc_id,
-                            "progress": 0,
+                            "progress": outbound_progress,
                             "cvm": { "type": "open-stream", "frameType": "abort", "reason": reason }
                         });
                         if let Ok(a_ev) = client.build_request_event(jsonrpc_progress_notification(abort_params)).await {
@@ -842,9 +844,10 @@ impl ContextVmClient {
                                 if started && buffered.is_empty() && final_result.is_none() && pending_probe.is_none() {
                                     probe_nonce_seq = probe_nonce_seq.wrapping_add(1);
                                     let nonce = format!("{rpc_id}-probe-{probe_nonce_seq}");
+                                    outbound_progress += 1;
                                     let ping_params = json!({
                                         "progressToken": rpc_id,
-                                        "progress": 0,
+                                        "progress": outbound_progress,
                                         "cvm": { "type": "open-stream", "frameType": "ping", "nonce": nonce }
                                     });
                                     if let Ok(p_ev) = client.build_request_event(jsonrpc_progress_notification(ping_params)).await
@@ -917,9 +920,10 @@ impl ContextVmClient {
                                     Some("ping") => {
                                         started = true;
                                         if let Some(nonce) = cvm.get("nonce").and_then(Value::as_str) {
+                                            outbound_progress += 1;
                                             let pong_params = json!({
                                                 "progressToken": rpc_id,
-                                                "progress": 0,
+                                                "progress": outbound_progress,
                                                 "cvm": { "type": "open-stream", "frameType": "pong", "nonce": nonce }
                                             });
                                             if let Ok(p_ev) = client.build_request_event(jsonrpc_progress_notification(pong_params)).await {
@@ -1392,7 +1396,7 @@ pub mod test_support {
             (items[from..to].to_vec(), next)
         }
 
-        async fn send_reply(
+        pub(super) async fn send_reply(
             &self,
             relay: &InMemoryRelay,
             request: &NostrEvent,
@@ -1945,6 +1949,104 @@ pub mod test_support {
 mod tests {
     use super::test_support::*;
     use super::*;
+
+    #[tokio::test]
+    async fn stream_control_frames_have_increasing_positive_progress() {
+        let relay = Arc::new(InMemoryRelay::new());
+        let coord = FakeCordnServer::start(relay.clone());
+        let mut inbound = relay.subscribe_all();
+        let client_keys = Arc::new(NostrKeys::generate());
+        let client = ContextVmClient::new(
+            coord.keys.public_key_hex(),
+            client_keys.clone(),
+            relay.clone(),
+            ContextVmConfig::default(),
+        );
+        let stream = client
+            .stream(
+                crate::contextvm::contracts::tools::MSG_SUB_MANY,
+                json!({"groups": [{"gid": "g"}]}),
+            )
+            .await
+            .unwrap();
+        let request = relay
+            .published
+            .lock()
+            .await
+            .iter()
+            .find_map(|event| giftwrap::unwrap_event(event, &coord.keys))
+            .expect("stream request");
+        let body: Value = serde_json::from_str(&request.inner.content).unwrap();
+        let token = body["params"]["_meta"]["progressToken"]
+            .as_str()
+            .expect("progress token");
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let event = inbound.recv().await.expect("relay event");
+                let Some(unwrapped) = giftwrap::unwrap_event(&event, &client_keys) else {
+                    continue;
+                };
+                let body: Value = serde_json::from_str(&unwrapped.inner.content).unwrap();
+                if body["params"]["cvm"]["frameType"] == "start" {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("coordinator stream start");
+        // Probe the idle client with a server ping.
+        coord
+            .send_reply(
+                &relay,
+                &request.inner,
+                Some(request.wrap_kind),
+                jsonrpc_progress_notification(json!({
+                    "progressToken": token,
+                    "progress": 2,
+                    "cvm": {"type": "open-stream", "frameType": "ping", "nonce": "probe"}
+                })),
+            )
+            .await;
+
+        let control_frames = || async {
+            relay
+                .published
+                .lock()
+                .await
+                .iter()
+                .filter_map(|event| giftwrap::unwrap_event(event, &coord.keys))
+                .filter_map(|event| serde_json::from_str::<Value>(&event.inner.content).ok())
+                .filter(|body| body["method"] == "notifications/progress")
+                .collect::<Vec<_>>()
+        };
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if control_frames().await.len() == 1 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("client pong");
+        stream.abort("test done");
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if control_frames().await.len() == 2 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("client abort");
+        let frames = control_frames().await;
+        assert_eq!(frames[0]["params"]["cvm"]["frameType"], "pong");
+        assert_eq!(frames[0]["params"]["progress"], 1);
+        assert_eq!(frames[1]["params"]["cvm"]["frameType"], "abort");
+        assert_eq!(frames[1]["params"]["progress"], 2);
+    }
 
     #[tokio::test]
     async fn wrapped_plain_oversized_and_stream_round_trip() {
