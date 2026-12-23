@@ -385,6 +385,8 @@ pub struct HushroomStore {
     pub preview: bool,
     pub layout: Layout,
     pub images: ImageCache,
+    #[cfg(feature = "cordn")]
+    pub(super) coordinator_icons: super::coordinator_icons::CoordinatorIcons,
     /// The picture in the image viewer: its zoom and where it has been moved.
     pub image_view: ImageView,
     /// The viewer's area in the window as last drawn, which the view is kept
@@ -1107,6 +1109,8 @@ impl HushroomStore {
             preview,
             layout,
             images: ImageCache::default(),
+            #[cfg(feature = "cordn")]
+            coordinator_icons: Default::default(),
             image_view: ImageView::default(),
             image_area: Rc::new(Cell::new(None)),
             image_sharp: std::cell::RefCell::new(None),
@@ -1641,6 +1645,8 @@ impl HushroomStore {
         self.frequent_custom_emojis.clear();
 
         self.images.clear_account();
+        #[cfg(feature = "cordn")]
+        self.clear_coordinator_icons();
         for (_, (_, image)) in self.saved_pictures.borrow_mut().drain() {
             if let Some(image) = image {
                 self.images.retire(image);
@@ -2223,6 +2229,8 @@ impl HushroomStore {
                                     // when the account is already set.
                                     store.forget_saved_accounts();
                                     store.load_account_pins(user);
+                                    #[cfg(feature = "cordn")]
+                                    store.load_coordinator_icons(user, cx);
                                 }
                                 Event::LoggedOut => {
                                     // Everything the signed-in account owned
