@@ -741,8 +741,6 @@ fn render_theme_studio_popover(
                         .variant(BadgeVariant::Secondary),
                 ),
         )
-        .child(mode_seg)
-        .child(palette_grid)
         .child(
             div()
                 .w_full()
@@ -758,6 +756,8 @@ fn render_theme_studio_popover(
                 )
                 .child(sidebar_seg),
         )
+        .child(mode_seg)
+        .child(palette_grid)
         .child(
             div()
                 .w_full()
