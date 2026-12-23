@@ -113,6 +113,11 @@ pub const HUSHROOM: InstanceProfile = InstanceProfile {
             label: "Newlay Coordinator",
             relays: &["wss://newlay.relay.tools"],
         },
+        DefaultCoordinator {
+            pubkey: "4ed037f1afe0ddff70b3b3f8d56f729a28835e1d58138e92a220a7af7127feb0",
+            label: "cordn.wire.hivetalk.org",
+            relays: &["wss://cordn.wire.hivetalk.org"],
+        },
     ],
     web_origin: HUSHROOM_WEB_ORIGIN,
     // The group's own name, carried in `m=`, is the one its admins gave it.
@@ -221,5 +226,46 @@ mod tests {
             starter_gid(instance.starter_groups[1].link),
             "48ea0377-8a10-4383-9129-a928ceae0232"
         );
+    }
+
+    /// A new account's seeded coordinators cover both starter rooms: each
+    /// link's coordinator resolves to one of them, and The Hushroom's link
+    /// carries exactly the relays its coordinator is configured with. The
+    /// constructor returns before any networking, so `RealRelays` needs no
+    /// relay here.
+    #[test]
+    fn a_new_account_starts_with_both_starter_rooms_coordinators() {
+        use crate::links::{self, CordnLink};
+        use crate::runtime::{AccountRuntime, TransportOverride};
+
+        let dir = tempfile::tempdir().unwrap();
+        let runtime =
+            AccountRuntime::create_identity(dir.path(), None, TransportOverride::RealRelays)
+                .unwrap();
+        let coordinators = runtime.store_coordinators().unwrap();
+        assert_eq!(coordinators.len(), 4);
+        assert_eq!(
+            runtime.default_coordinator_pubkey().unwrap(),
+            "40e03e4d9527cc3789c8eb024764db2cccc9210cfdae8981735561f13ceb16e1"
+        );
+        for starter in active().starter_groups {
+            let Some(CordnLink::Group { reference, .. }) = links::parse(starter.link).link else {
+                panic!("invalid starter link: {}", starter.name);
+            };
+            let coordinator = coordinators
+                .iter()
+                .find(|c| Some(c.pubkey.as_str()) == reference.coordinator_pubkey.as_deref())
+                .expect("starter room's coordinator must be seeded");
+            // The Hushroom's link hints are exactly its coordinator's
+            // relays; the Cordn room's link carries hints beyond its
+            // coordinator's own list, so only the key is checked there.
+            if starter.name == "The Hushroom" {
+                assert_eq!(
+                    reference.relays, coordinator.relays,
+                    "relay hints for {}",
+                    starter.name
+                );
+            }
+        }
     }
 }
