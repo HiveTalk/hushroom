@@ -14,7 +14,7 @@ use crate::ui::{
     store::HushroomStore,
     theme::HushroomPalette,
     views::{
-        common::{copy_with_toast, icon_btn, short_id},
+        common::{copy_with_toast, icon_btn, pick_file_async, short_id},
         settings::labeled_field,
     },
 };
@@ -171,6 +171,12 @@ pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::Any
             let relays_add = c.relays.clone();
             let relay_edit_in = relay_edit_in.clone();
             let relay_edit_read = relay_edit_in.clone();
+            let icon_busy = store.read(cx).coordinator_icon_busy(&c.pubkey);
+            let custom_icon = store.read(cx).has_custom_coordinator_icon(&c.pubkey);
+            let icon_pick_store = store.clone();
+            let icon_reset_store = store.clone();
+            let icon_pick_pk = c.pubkey.clone();
+            let icon_reset_pk = c.pubkey.clone();
             // The last relay stays until another is added: a coordinator
             // with none couldn't be reached at all.
             let removable = is_editing && c.relays.len() > 1;
@@ -426,6 +432,46 @@ pub fn render_coordinators(store: &Entity<HushroomStore>, cx: &App) -> gpui::Any
                                 });
                             }),
                         )
+                        .child(
+                            Button::new(
+                                SharedString::from(format!("coord-icon-pick-{ix}")),
+                                "Choose Local Icon",
+                            )
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::Secondary)
+                            .disabled(icon_busy)
+                            .on_click(move |_, _, cx| {
+                                let pk = icon_pick_pk.clone();
+                                pick_file_async(
+                                    "Choose a coordinator icon",
+                                    &icon_pick_store,
+                                    cx,
+                                    move |path, s, cx| {
+                                        s.change_coordinator_icon(pk, Some(path), cx);
+                                    },
+                                );
+                            }),
+                        )
+                        .when(custom_icon, |d| {
+                            d.child(
+                                Button::new(
+                                    SharedString::from(format!("coord-icon-reset-{ix}")),
+                                    "Reset Icon",
+                                )
+                                .size(ButtonSize::Xs)
+                                .variant(ButtonVariant::Secondary)
+                                .disabled(icon_busy)
+                                .on_click(move |_, _, cx| {
+                                    icon_reset_store.update(cx, |s, cx| {
+                                        s.change_coordinator_icon(
+                                            icon_reset_pk.clone(),
+                                            None,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                            )
+                        })
                         .child(
                             Button::new(
                                 SharedString::from(format!("coord-edit-relays-{ix}")),

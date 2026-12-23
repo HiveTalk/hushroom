@@ -191,6 +191,10 @@ is the only starter-room button (`starter_groups` in the Cordn crate's
 `instance.rs`); it sends a join request by link. The other tiles open the
 join dialog on a person search, a new group or a pasted link.
 
+Coordinator icons chosen in Settings live in the active identity's
+`coordinator-icons/` folder and are never uploaded or synced. The bundled
+Cordn logo is used for `cordn.net` unless a local icon overrides it.
+
 The store seals what it keeps (the account's secret key, each group's MLS
 state, messages, cached media) with one key, `master.key`, in the account's
 folder. That file is itself sealed with a device key that the system keychain

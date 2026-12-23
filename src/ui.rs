@@ -13,6 +13,8 @@ use crate::graphics;
 mod app_menu;
 pub mod assets;
 pub mod browser;
+#[cfg(feature = "cordn")]
+mod coordinator_icons;
 pub mod cordn_theme;
 pub mod emoji_catalog;
 pub mod hushroom_theme;

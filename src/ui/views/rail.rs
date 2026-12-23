@@ -131,10 +131,18 @@ pub fn render_rail(
                                 })
                         })
                     });
-                let icon_img = srv
-                    .icon
-                    .as_deref()
-                    .and_then(|u| s.images.get_or_queue(u, pictures));
+                #[cfg(feature = "cordn")]
+                let local_icon = srv
+                    .id
+                    .strip_prefix("staircase:coord:")
+                    .and_then(|pk| s.coordinator_icon(pk));
+                #[cfg(not(feature = "cordn"))]
+                let local_icon = None;
+                let icon_img = local_icon.or_else(|| {
+                    srv.icon
+                        .as_deref()
+                        .and_then(|u| s.images.get_or_queue(u, pictures))
+                });
                 let color_seed =
                     distinct_avatar_seed(&srv.name, &srv.id, &mut used_avatar_hues, &p);
                 (
