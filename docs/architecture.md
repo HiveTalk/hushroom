@@ -186,12 +186,10 @@ hold another identity's chats or invitations is refused as Locked with
 its data kept.
 
 An account with no rooms yet sees a "No chats yet." card in place of the
-empty timeline (`render_starter_card` in `timeline.rs`): the instance's
-starter groups (`starter_groups` on `InstanceProfile` in the Cordn crate's
-`instance.rs`) can be asked to let the account in — the request is a join
-by link whose answer arrives as `Event::JoinLinkResult` — and the card's
-tiles open the join dialog on a person search, a new group or a pasted
-link.
+empty timeline (`render_starter_card` in `timeline.rs`). **Join The Hushroom**
+is the only starter-room button (`starter_groups` in the Cordn crate's
+`instance.rs`); it sends a join request by link. The other tiles open the
+join dialog on a person search, a new group or a pasted link.
 
 The store seals what it keeps (the account's secret key, each group's MLS
 state, messages, cached media) with one key, `master.key`, in the account's
