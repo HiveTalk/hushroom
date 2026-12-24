@@ -43,7 +43,7 @@ This document details the features defined in the Cordn protocol specifications 
   - **Hushroom:** Renders Markdown links and plain text; does not resolve or embed external Nostr event cards in message timelines.
 - **Voice Notes (IMETA Audio with Waveforms):**
   - **Cordn Web:** In-browser audio recording and interactive voice note player (`VoiceNotePlayer.svelte`) rendering seekable waveform bars precomputed from `imeta` metadata.
-  - **Hushroom:** Defines `is_voice_note()` and `duration_ms` in `imeta.rs`, but has no audio recording UI or interactive waveform playback in its Cordn message views (only legacy Discord voice hooks).
+  - **Hushroom:** Plays voice notes with a waveform and seeking (`voice_waveform.rs`, `VoiceMessage`, `Action::ToggleVoiceMessage`), but has no audio recording UI.
 
 ---
 

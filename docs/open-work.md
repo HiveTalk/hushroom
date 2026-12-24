@@ -3,8 +3,9 @@
 What was looked at and deliberately left, so it can be picked up without
 finding it all again. Each section says what is known and what is undecided.
 Every file and function of Hushroom's named here was looked for again on
-2026-12-08 and found. A section's own dates say when what it claims was last
-seen to be true.
+2026-12-08 and found, and the list was gone through once more on
+2026-12-23, when the newest release was 0.1.4. A section's own dates say
+when what it claims was last seen to be true.
 
 Only what is outstanding is listed. What was built and has nothing left
 open is in the notes of each release (`docs/releases/`) and in
@@ -71,9 +72,16 @@ such as `from:`; whether a word should match only at a word's start
 
 These are shown and do nothing. Each was wired for Matrix or Discord, and
 each needs a decision about what it means in Cordn before any code. They
-were postponed on 2026-12-04, to revisit as Cordn features.
+were postponed on 2026-12-04, to revisit as Cordn features; the list was
+checked again on 2026-12-23.
 
-- **Messaging a person with whom there is no DM yet.**
+Messaging a person with whom there is no DM yet was built on 2026-12-12:
+`CordnCommand::StartDm` opens or makes the conversation, offered by the
+New DM dialog, the people directory, the right panel and a profile's card.
+What is left of it: `Action::MessagePerson` still does nothing where no DM
+exists (`message_person` in `application/rooms.rs`), which the "Message"
+item of a voice participant's menu reaches.
+
 - **Declining a call.**
 - **Closing a DM.**
 - **Mark unread.**
@@ -148,7 +156,8 @@ kept running this way; a panic in one ends it until the next start.
 ## Newer releases, and updating from inside the app
 
 How Hushroom looks for a release and installs one is in
-[packaging](packaging.md#newer-releases). Left open on 2026-12-08, most
+[packaging](packaging.md#newer-releases). Left open on 2026-12-08 and
+looked at again on 2026-12-23, when the newest release was 0.1.4, most
 pressing first:
 
 - **An update installing has been seen only on Windows,** by one user
@@ -164,24 +173,25 @@ pressing first:
   released copy has not been done on any system: the download, the app
   bundle put in place on macOS, the AppImage renamed over itself, the silent
   run of the Windows installer, and the new copy starting. To try: in a
-  0.0.6 or 0.0.7 from its release, Settings, About, **Check for Updates**,
+  released copy from 0.0.6 on, Settings, About, **Check for Updates**,
   then **Update and Restart** once a newer release is out. On macOS, see
   also whether the keychain asks for the login password after it (the next
   section) and whether notifications stay allowed.
 - **The Windows and Linux files of a release have not been started by who
   wrote this.** CI builds and tests on both, and the release workflow
   packages them. Of 0.0.7, only the app inside the macOS disk image was run
-  (`--version` and `--smoke-test`).
+  (`--version` and `--smoke-test`); the Windows and Linux files of the
+  releases since, through 0.1.4, are in the same state.
 - **Looking when it starts, on by default, has not run in a release.** It
-  is in 0.0.8. A build from a
+  has been in every release since 0.0.8, through 0.1.4. A build from a
   checkout keeps it off, so only the tests have run it: the default for
   each kind of build, a choice that is kept, and a `layout.json` from 0.0.7.
   An install that had the earlier switch off looks from then on, since that
   switch could not tell "off" from "never asked"; the notes for 0.0.8 say
   so.
-- **Someone on 0.0.7 or earlier is not told of 0.0.8** unless they turned
-  the look on themselves. The notes of 0.0.8 say how to ask by hand; a line
-  on 0.0.7's release page was thought of and not written.
+- **Someone on 0.0.7 or earlier is not told of the releases since** unless
+  they turned the look on themselves. The notes of 0.0.8 say how to ask by
+  hand; a line on 0.0.7's release page was thought of and not written.
 - **It looks when it starts and not again.** A copy left running for weeks
   hears of a release at its next start, or when **Check for Updates** is
   pressed.
@@ -228,7 +238,8 @@ How the key is kept is in [architecture](architecture.md). Left open on
 ## What a message makes Hushroom fetch, and the image viewer
 
 How references and their media are fetched is in
-[architecture](architecture.md). Left open on 2026-12-05:
+[architecture](architecture.md). Left open on 2026-12-05, and the claims
+below were looked for in the code again on 2026-12-23:
 
 - **Seen working, and not.** On macOS the person whose app this is has
   dragged a zoomed picture in the viewer and seen notes and articles show as
@@ -343,8 +354,9 @@ it.
   no longer counted so (2026-12-12). Left for stage 3, where messages that
   will not open are handled as the spec has them.
 
-Left open in merging a backup, found by a review on 2026-12-06 and not
-fixed, because each needs the backup to say more than it does:
+Left open in merging a backup, found by a review on 2026-12-06, looked
+for in the code again on 2026-12-23 and still not fixed, because each
+needs the backup to say more than it does:
 
 - **A backup made while a change is unconfirmed holds the state after that
   change and no word that it is unconfirmed.** If the change never lands,
@@ -544,9 +556,10 @@ Licences and duplicate versions of one crate are not checked.
     package cannot be given a label, and a package no device here holds is
     listed as "another device holds it" and not as orphaned. Where a
     coordinator serves a last-resort package this device does not hold,
-    Hushroom asks "Use This Device" or "Not Now" before it publishes one;
-    the web client's third choice, linking the devices so that they share
-    the package, is not offered ([multi-device.md](multi-device.md)).
+    Hushroom asks "Use This Device", "Link This Device" or "Not Now"
+    before it publishes one; the link choice, added on 2026-12-13, opens
+    Settings, Account, where the two devices are paired
+    ([multi-device.md](multi-device.md)).
   - **Emoji packs:** adding one by `naddr`, searching relays for packs,
     removing one. Hushroom keeps a collection of saved pictures and has
     no page for packs.
@@ -564,10 +577,22 @@ Licences and duplicate versions of one crate are not checked.
     from it by hand.
   - **Backup:** leaving message history out of an export.
 
+- **Recording a voice note.** Playing one is built — the waveform and
+  seeking (`src/ui/views/voice_waveform.rs`, `VoiceMessage`,
+  `Action::ToggleVoiceMessage`), read from the `imeta` fields
+  `is_voice_note()` and `duration_ms`. cordn.net also records one in the
+  browser (`VoiceNotePlayer.svelte` in `Cordn-msg/cordn-web`); Hushroom
+  has no capture UI. [Cordn feature
+  gaps](cordn-feature-gaps.md) listed playback as missing too before it
+  was built; that entry is stale on playback.
+
 ## The Cordn repository, set beside Hushroom
 
 Looked at again on 2026-12-15: `master` was at `d4f50a14`, and no file
-under `spec/` had changed since the reading below.
+under `spec/` had changed since the reading below. Looked at once more on
+2026-12-23: `master` was at `4b9e6a4`, and `coordinator_routing` — which
+the reading below says `master` carries — had been dropped from it on
+2026-12-22; the handoff item says where it is now.
 
 Read on 2026-12-07 from `Cordn-msg/cordn` at `0a96e5b7`: the four core
 specs (`spec/00.md` to `03.md`), the six application specs
@@ -593,10 +618,12 @@ clients" above, and is not repeated here.
 - **A group that moves to another coordinator.** This is a draft on the
   branch `feat/coordinator-handoff-spec`
   (`spec/applications/coordinator-handoff.md`, last changed on 2026-10-02
-  and not merged), but the reference code on `master` already carries its
-  field: `coordinator_routing`, after `image_url` in a group's settings,
-  which names the coordinator in use and the ones the group may fall back
-  to. Hushroom keeps those bytes and writes them back when it changes a
+  and not merged). Its field, `coordinator_routing` after `image_url` in
+  a group's settings — the coordinator in use and the ones the group may
+  fall back to — was merged to `master` by accident and dropped again on
+  2026-12-22 (`4699416` in `Cordn-msg/cordn`), so the draft's branch is
+  the only place it is carried now. Hushroom keeps those bytes and writes
+  them back when it changes a
   group's settings (`mls/extensions.rs`), and reads none of them. It does
   not follow a group whose admins move it, try a fallback when a
   coordinator stops answering, write the `prev` tags the draft links
@@ -613,7 +640,8 @@ clients" above, and is not repeated here.
   tried in the installed app on 2026-12-07 by the person it is for; the
   reminders switch and the Events page have not been seen on screen by who
   wrote them. The width of the form's hour and minute lists was corrected
-  from the kit's sizes, not from the screen. What it does not do:
+  from the kit's sizes, not from the screen. What it does not do, checked
+  against the code again on 2026-12-23 — all of it still holds:
   - **A grid of hours.** The Events page's week and day are lists, as the
     web client's are, not columns of hours with an event drawn as long as
     it lasts. A month's day shows dots, not titles.
@@ -759,7 +787,8 @@ Staircase app's own source was not read. What is left to see:
   default. Left: the web client's own look (filter chips across the top
   of one list) was drawn and set aside; no command switches the layout;
   a group is filed from its settings, and direct messages can't be put in a folder, as the web client's can, since
-  Hushroom's folder list holds groups only in what it shows. Folders made
+  Hushroom's folder list holds groups only in what it shows (`direct`
+  rooms are never given a `category_id`, `cordn_chat/rooms.rs`). Folders made
   on cordn.net don't reach Hushroom (see
   [Cordn coverage](cordn-coverage.md#where-hushroom-differs-on-purpose)).
 
@@ -807,8 +836,9 @@ the code on macOS, where neither the setting nor the button is shown;
 nobody has tried it.
 
 **Found on 2026-12-08, while the pages on [keybinds](keybinds.md) and
-[the tray](tray.md) were written again from the code.** Each was read, not
-seen, and none is fixed:
+[the tray](tray.md) were written again from the code; the callers named
+below were looked for again on 2026-12-23 and still have none.** Each was
+read, not seen, and none is fixed:
 
 - **A `hushroom:` link opens nothing.** The Windows installer and the Linux
   desktop entry register that scheme for Hushroom and no other. A link under
@@ -904,4 +934,25 @@ a release replaced scripts that did more (read from both on 2026-12-08;
 **Nix.** `scripts/check` and `scripts/warm-worktree` enter
 `nix develop path:./nix` by themselves when `nix` is installed, as
 `scripts/build-appimage` among the packaging scripts does. That shell
-is the earlier client's and has not been tried with Hushroom, so on a
+is the earlier client's and has not been tried with Hushroom.
+
+## Cordn.net parity, aimed for on 2026-12-23
+
+The aim is the web client's **settings pages**; its calendar and chat
+features are less urgent, and what a desktop cannot have — a dock badge,
+a window bar the system's title bar takes away — is not a parity gap.
+
+Two things found while the list was checked, both still open:
+
+- **Direct messages in folders.** The folder document's `move_chat`
+  takes any group id, and the overview dialog's folder picker is not
+  closed to a DM its person is no admin of, so a DM can be filed — but
+  `cordn_chat/rooms.rs` gives a `direct` room no `category_id`, and the
+  edit dialog hides the picker for one (`is_dm`), so a filed DM never
+  shows in its folder in Hushroom. It would show there on cordn.net,
+  whose folders hold chats of either kind. Whether filing one was ever
+  seen working end to end is not known.
+- **What cordn.net has is as last read on 2026-12-07/08.** Each parity
+  item was checked against Hushroom's code on 2026-12-23 and is absent
+  there; that the web client still has the feature rests on the
+  earlier reading of `Cordn-msg/cordn-web`, not a fresh look.
