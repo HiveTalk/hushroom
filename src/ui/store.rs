@@ -123,6 +123,12 @@ pub enum JoinTab {
     AddCoordinator,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoomInviteMode {
+    Members,
+    Link,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SwitcherFilter {
     #[default]
@@ -451,7 +457,7 @@ pub struct HushroomStore {
     pub popout_window: Option<WindowHandle<Root>>,
     pub popout_opening: bool,
     pub popout_target_tile: Option<String>,
-    pub invite_dialog_room: Option<String>,
+    pub invite_dialog_room: Option<(String, RoomInviteMode)>,
     pub channel_overview_room: Option<String>,
     pub channel_category_selected: Option<String>,
     pub synced_channel_dialog_room: Option<String>,
@@ -3256,16 +3262,28 @@ impl HushroomStore {
     }
 
     pub fn open_invite_for_room(&mut self, room_id: &str, cx: &mut Context<Self>) {
-        self.invite_dialog_room = Some(room_id.to_owned());
+        self.open_room_invite(room_id, RoomInviteMode::Members, cx);
+    }
+
+    pub fn open_invite_link_for_room(&mut self, room_id: &str, cx: &mut Context<Self>) {
+        self.open_room_invite(room_id, RoomInviteMode::Link, cx);
+    }
+
+    fn open_room_invite(&mut self, room_id: &str, mode: RoomInviteMode, cx: &mut Context<Self>) {
+        self.invite_dialog_room = Some((room_id.to_owned(), mode));
         self.add_people_open = false;
         self.pins_open = false;
-        self.look_up_people_directory(
-            crate::ui::views::people_directory::DirectoryPlace::Invite(room_id.to_owned()),
-            cx,
-        );
-        if self.app.state.selected.is_none() {
-            let eff = self.app.dispatch(Action::SelectRoom(room_id.to_owned()));
-            self.run_effects(eff, cx);
+        if mode == RoomInviteMode::Members {
+            self.look_up_people_directory(
+                crate::ui::views::people_directory::DirectoryPlace::Invite(room_id.to_owned()),
+                cx,
+            );
+            if self.app.state.selected.is_none() {
+                let eff = self.app.dispatch(Action::SelectRoom(room_id.to_owned()));
+                self.run_effects(eff, cx);
+            }
+        } else {
+            self.forget_people_directory();
         }
         #[cfg(feature = "cordn")]
         if self.backend.is_some() && room_id.starts_with("staircase:") {

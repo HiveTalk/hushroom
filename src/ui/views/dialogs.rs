@@ -23,7 +23,7 @@ use hushroom_core::{
 
 use crate::ui::{
     image_view,
-    store::{JoinTab, SwitcherFilter, HushroomStore, shown_room_invite_link},
+    store::{JoinTab, RoomInviteMode, SwitcherFilter, HushroomStore, shown_room_invite_link},
     theme::HushroomPalette,
     views::{
         call_stage,
@@ -1763,7 +1763,7 @@ pub fn render_dialogs(
                 .get(&room.id)
         })
         .map(|details| details.coordinator.clone());
-    let invite_dlg_snap = s.invite_dialog_room.as_ref().and_then(|rid| {
+    let invite_dlg_snap = s.invite_dialog_room.as_ref().and_then(|(rid, mode)| {
         let room = s.app.state.rooms.iter().find(|r| r.id == *rid)?;
         let link = s
             .app
@@ -1779,6 +1779,7 @@ pub fn render_dialogs(
             room.members,
             s.invite_member_input.clone(),
             link,
+            *mode == RoomInviteMode::Link,
         ))
     });
     let overview_dlg_snap = s.channel_overview_room.as_ref().and_then(|rid| {
@@ -2602,7 +2603,7 @@ pub fn render_dialogs(
         );
     }
 
-    // 9. Universal Channel Invite Dialog (from sidebar hover buttons & call bar Invite button)
+    // 9. Room invitations: share by link or choose people, depending on the entry point.
     if let Some((
         inv_rid,
         inv_rname,
@@ -2611,6 +2612,7 @@ pub fn render_dialogs(
         inv_members,
         inv_in,
         inv_link,
+        link_only,
     )) = invite_dlg_snap
     {
         let st_done = store.clone();
@@ -2634,7 +2636,9 @@ pub fn render_dialogs(
         nodes.push(
             Dialog::new("universal-channel-invite-dialog", dialog_title)
                 .open(true)
-                .description(if inv_is_direct && inv_members == 2 {
+                .description(if link_only {
+                    "Scan the QR code or copy the invite link to share this channel."
+                } else if inv_is_direct && inv_members == 2 {
                     "Inviting a 3rd member promotes this 2-party DM into a Coordinator Group."
                 } else {
                     "Invite someone on this group's coordinator, by key, or with a Cordn invite link."
@@ -2670,45 +2674,56 @@ pub fn render_dialogs(
                         .flex()
                         .flex_col()
                         .gap_2p5()
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .child(
-                                    div().flex_1().min_w_0().child(
-                                        Input::new("universal-invite-pubkey")
-                                            .state(&inv_in)
-                                            .placeholder("npub1..., nprofile1..., or hex pubkey")
-                                            .on_change(move |_, _, cx| {
-                                                st_change.update(cx, |st, cx| {
-                                                    st.check_people_directory(cx);
-                                                    cx.notify();
-                                                });
-                                            })
-                                            .on_submit(move |_, _, cx| {
-                                                submit_universal_invite(&st_submit, &rid_submit, cx);
+                        .when(!link_only, |d| {
+                            let st_change = st_change.clone();
+                            let st_submit = st_submit.clone();
+                            let rid_submit = rid_submit.clone();
+                            let st_send = st_send.clone();
+                            let rid_send = rid_send.clone();
+                            d.child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div().flex_1().min_w_0().child(
+                                            Input::new("universal-invite-pubkey")
+                                                .state(&inv_in)
+                                                .placeholder("npub1..., nprofile1..., or hex pubkey")
+                                                .on_change(move |_, _, cx| {
+                                                    st_change.update(cx, |st, cx| {
+                                                        st.check_people_directory(cx);
+                                                        cx.notify();
+                                                    });
+                                                })
+                                                .on_submit(move |_, _, cx| {
+                                                    submit_universal_invite(
+                                                        &st_submit,
+                                                        &rid_submit,
+                                                        cx,
+                                                    );
+                                                }),
+                                        ),
+                                    )
+                                    .child(
+                                        Button::new("universal-invite-send-btn", "Send Invite")
+                                            .size(ButtonSize::Sm)
+                                            .variant(ButtonVariant::Default)
+                                            .icon(Lucide::UserPlus)
+                                            .on_click(move |_, _, cx| {
+                                                submit_universal_invite(&st_send, &rid_send, cx);
                                             }),
                                     ),
-                                )
-                                .child(
-                                    Button::new("universal-invite-send-btn", "Send Invite")
-                                        .size(ButtonSize::Sm)
-                                        .variant(ButtonVariant::Default)
-                                        .icon(Lucide::UserPlus)
-                                        .on_click(move |_, _, cx| {
-                                            submit_universal_invite(&st_send, &rid_send, cx);
-                                        }),
-                                ),
-                        )
-                        .child(people_directory::render_people_directory(
-                            store.read(cx),
-                            store,
-                            true,
-                            &p,
-                            cx,
-                        ))
+                            )
+                            .child(people_directory::render_people_directory(
+                                store.read(cx),
+                                store,
+                                true,
+                                &p,
+                                cx,
+                            ))
+                        })
                         .when_some(inv_link, |d, lnk| {
                             d.child(
                                 div()
