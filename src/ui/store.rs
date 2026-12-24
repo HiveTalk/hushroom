@@ -734,6 +734,7 @@ pub struct HushroomStore {
     pub greeting_input: Entity<InputState>,
 
     // Background task handles
+    backend_generation: u64,
     _backend_task: Option<Task<()>>,
     _wake_task: Task<()>,
     _meter_task: Option<Task<()>>,
@@ -1366,6 +1367,7 @@ impl HushroomStore {
             dm_petname_input,
             greeting_input,
 
+            backend_generation: 0,
             _backend_task: None,
             _wake_task: wake_task,
             _meter_task: None,
@@ -1639,14 +1641,32 @@ impl HushroomStore {
     /// lists and settings panes. Device-level choices (theme, privacy,
     /// sound, catalogs) and the sign-in picker's own state stay.
     fn clear_account_ui(&mut self, cx: &mut Context<Self>) {
+        self.backend_generation = self.backend_generation.wrapping_add(1);
         self.backend = None;
         self._backend_task = None;
 
-        // Windows and surfaces the session had open.
+        // Windows, hardware tests and surfaces the session had open.
         self.settings_open = false;
         self.active_settings = SettingsSection::Account;
         self.pending_link = None;
         self.mobile_drawer_open = false;
+        self.theme_popover_open = false;
+        self.call_chat_open = false;
+        self.recording_ptt = false;
+        self.recording_keybind_id = None;
+        self.testing_mic = false;
+        self.quick_mic_open = false;
+        self.quick_spk_open = false;
+        self.sync_input_meter(cx);
+        if self.testing_camera
+            || self.camera_preview_handle.is_some()
+            || self.camera_preview_feed.is_some()
+        {
+            self.testing_camera = false;
+            self.camera_preview_handle = None;
+            self.camera_preview_feed = None;
+        }
+        self.close_stream_popout(cx);
         self.inbox_tab = InboxTab::default();
         self.frequent_custom_emojis.clear();
 
@@ -1798,7 +1818,6 @@ impl HushroomStore {
             self.channel_icon_input.clone(),
             self.channel_picture_input.clone(),
             self.poll_question_input.clone(),
-            self.invite_custom_origin_input.clone(),
             self.profile_display_input.clone(),
             self.profile_name_input.clone(),
             self.profile_about_input.clone(),
@@ -2195,6 +2214,8 @@ impl HushroomStore {
         self.sign_in_error = None;
         // The attempt holds what it needs; the form keeps nothing sensitive.
         self.clear_sign_in_credentials(cx);
+        self.backend_generation = self.backend_generation.wrapping_add(1);
+        let generation = self.backend_generation;
         let (backend, mut rx) = Backend::start(self.runtime.clone(), self.root.clone(), start);
         self.backend = Some(backend);
         self._backend_task = Some(cx.spawn(async move |this, cx| {
@@ -2457,9 +2478,18 @@ impl HushroomStore {
                     })
                     .is_ok();
                 if !alive {
-                    break;
+                    return;
                 }
             }
+            let _ = this.update(cx, |store, cx| {
+                if store.backend_generation == generation {
+                    store.backend = None;
+                    store._backend_task = None;
+                    store.app.stopped();
+                    store.after_state_change(cx);
+                    cx.notify();
+                }
+            });
         }));
     }
 
@@ -2636,6 +2666,19 @@ impl HushroomStore {
             || self.synced_reset_version != self.app.state.reset_version
             || self.synced_selection_version != self.app.state.selection_version
         {
+            if self.synced_room_id != sel
+                && self.layout.sidebar_layout == super::layout_prefs::SidebarLayout::FolderRail
+                && let Some(ref room_id) = sel
+                && self
+                    .app
+                    .state
+                    .rooms
+                    .iter()
+                    .find(|r| r.id == *room_id)
+                    .is_some_and(|room| !self.chat_filter.admits(room))
+            {
+                self.chat_filter = crate::ui::views::chat_list::ChatFilter::All;
+            }
             self.synced_room_id = sel;
             self.synced_reset_version = self.app.state.reset_version;
             self.synced_selection_version = self.app.state.selection_version;

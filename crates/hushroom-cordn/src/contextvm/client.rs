@@ -347,6 +347,17 @@ impl ContextVmClient {
         self.state.lock().await.sub_restarts
     }
 
+    pub async fn shutdown(&self) {
+        if let Some(handle) = self.started_sub.lock().await.take() {
+            handle.abort();
+        }
+        self.subscribed_tx.send_replace(false);
+        let mut st = self.state.lock().await;
+        st.pending_by_event_id.clear();
+        st.event_aliases.clear();
+        st.pending_by_rpc_id.clear();
+    }
+
     async fn ensure_subscribed(&self) {
         {
             let mut guard = self.started_sub.lock().await;

@@ -897,7 +897,7 @@ impl AccountRuntime {
                 );
                 let (tx, mut rx) =
                     tokio::sync::mpsc::unbounded_channel::<crate::nostr::event::NostrEvent>();
-                let mut subs = Vec::with_capacity(peers.len());
+                let mut subs = tokio::task::JoinSet::new();
                 if let Some(author) = author.filter(|_| !peers.is_empty()) {
                     let mut filter = Filter {
                         kinds: Some(vec![TIP_OUTER_KIND]),
@@ -909,7 +909,7 @@ impl AccountRuntime {
                     for peer in peers {
                         let mut sub = peer.subscribe(vec![filter.clone()]);
                         let tx = tx.clone();
-                        subs.push(tokio::spawn(async move {
+                        subs.spawn(async move {
                             while let Some(item) = sub.recv().await {
                                 if let SubscriptionItem::Event(ev) = item
                                     && ev.verify().is_ok()
@@ -918,10 +918,11 @@ impl AccountRuntime {
                                     break;
                                 }
                             }
-                        }));
+                        });
                     }
                 }
                 drop(tx);
+                let has_subs = !subs.is_empty();
                 let mut seen = HashSet::new();
                 // Without a subscription, settings changing (sync turned on,
                 // a pairing) is what starts one; so is a minute passing.
@@ -929,7 +930,7 @@ impl AccountRuntime {
                 tokio::pin!(retry);
                 let ended = loop {
                     tokio::select! {
-                        got = rx.recv(), if !subs.is_empty() => match got {
+                        got = rx.recv(), if has_subs => match got {
                             Some(ev) => {
                                 if !seen.insert(ev.id.clone()) {
                                     continue;
@@ -949,7 +950,7 @@ impl AccountRuntime {
                                 break false;
                             }
                         },
-                        _ = &mut retry, if subs.is_empty() => break false,
+                        _ = &mut retry, if !has_subs => break false,
                         // A group stopped at a message it could not open:
                         // the tip now, after a moment to gather a run of them.
                         _ = rescue.notified() => {
@@ -973,9 +974,7 @@ impl AccountRuntime {
                         },
                     }
                 };
-                for h in subs {
-                    h.abort();
-                }
+                subs.abort_all();
                 if ended {
                     return;
                 }
@@ -1041,11 +1040,11 @@ impl AccountRuntime {
                     continue;
                 }
                 let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
-                let mut sub_tasks = Vec::with_capacity(peers.len());
+                let mut sub_tasks = tokio::task::JoinSet::new();
                 for peer in peers {
                     let mut sub = peer.subscribe(vec![filter.clone()]);
                     let tx = ev_tx.clone();
-                    sub_tasks.push(tokio::spawn(async move {
+                    sub_tasks.spawn(async move {
                         while let Some(item) = sub.recv().await {
                             if let SubscriptionItem::Event(ev) = item
                                 && ev.verify().is_ok()
@@ -1054,7 +1053,7 @@ impl AccountRuntime {
                                 break;
                             }
                         }
-                    }));
+                    });
                 }
                 drop(ev_tx);
 
@@ -1108,7 +1107,7 @@ impl AccountRuntime {
                                 }
                             }
                             Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                                for h in sub_tasks { h.abort(); }
+                                sub_tasks.abort_all();
                                 return;
                             }
                             _ => {}
@@ -1118,9 +1117,7 @@ impl AccountRuntime {
                         }
                     }
                 }
-                for h in sub_tasks {
-                    h.abort();
-                }
+                sub_tasks.abort_all();
             }
         })
     }

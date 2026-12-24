@@ -51,6 +51,13 @@ pub fn account_dir(root: &Path, pubkey: &str) -> Option<PathBuf> {
     Some(root.join(ACCOUNTS_DIR).join(normalized_pubkey(pubkey)?))
 }
 
+/// Where `pubkey`'s saved account actually lives on disk under `root`:
+/// `accounts/<pubkey>`, or the legacy folder still holding it when the
+/// per-account migration could not move it.
+pub fn existing_account_dir(root: &Path, pubkey: &str) -> Option<PathBuf> {
+    target_dir(root, pubkey, true).ok()
+}
+
 /// The folder the single-account layout kept the account in: `account`
 /// where it is, `staircase` where only that has not been brought over.
 /// Callers open it only after checking it is a real directory.
@@ -448,10 +455,9 @@ pub fn saved_accounts(root: &Path) -> Vec<SavedAccount> {
 /// names, when it still opens.
 pub fn last_account(root: &Path) -> Option<String> {
     let pubkey = raw_last_account(root)?;
-    saved_accounts(root)
-        .into_iter()
-        .find(|account| account.pubkey == pubkey && !account.is_locked())
-        .map(|account| account.pubkey)
+    let dir = locate_account_dir(root, &pubkey).ok()??;
+    let account = slot_account(&dir)?;
+    (account.pubkey == pubkey && !account.is_locked()).then_some(account.pubkey)
 }
 
 /// The account a start resumes without asking when no `last-account`
@@ -462,7 +468,7 @@ pub fn startup_account(root: &Path) -> Option<String> {
     if let Some(pubkey) = last_account(root) {
         return Some(pubkey);
     }
-    if root.join(ACCOUNTS_DIR).is_dir() {
+    if root.join(ACCOUNTS_DIR).symlink_metadata().is_ok() {
         return None;
     }
     let mut resumable = std::collections::BTreeSet::new();
