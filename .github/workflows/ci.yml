@@ -99,7 +99,11 @@ jobs:
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
-        run: brew install cmake protobuf
+        run: |
+          sudo xcrun simctl runtime delete all || true
+          brew install cmake protobuf
+          rm -rf "$(brew --cache)" || true
+          df -h /
 
       - name: Configure LLVM toolchain on Windows
         if: runner.os == 'Windows'
