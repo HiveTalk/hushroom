@@ -2948,7 +2948,11 @@ fn render_channel_row(
             },
             Box::new(move |_, cx| {
                 store_inv_h.update(cx, |st, cx| {
-                    st.open_invite_for_room(&rid_inv_h, cx);
+                    if is_voice {
+                        st.open_invite_for_room(&rid_inv_h, cx);
+                    } else {
+                        st.open_invite_link_for_room(&rid_inv_h, cx);
+                    }
                 });
             }),
         )
