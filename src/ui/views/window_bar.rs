@@ -3,7 +3,7 @@
 //! and bottom `26px` `StatusBar` telemetry strip.
 
 use kit::base::resolve_viewport;
-use kit::core::{ActiveTheme, Appearance, Theme as AnthosTheme};
+use kit::core::ActiveTheme;
 use kit::icons::{Icon, Lucide};
 use kit::primitives::{Align, ControlSize, Side, Sizable};
 use kit::ui::{
@@ -18,7 +18,7 @@ use hushroom_core::application::{Action, Navigation};
 
 use crate::ui::{
     Exit,
-    layout_prefs::{AnthosBaseChoice, MessageDensity, SidebarLayout},
+    layout_prefs::{MessageDensity, SidebarLayout},
     store::{SettingsSection, HushroomStore},
     theme::{self, ClientStyle, HushroomPalette},
     views::common::{attach_tooltip, icon_btn, short_id, unread_pill},
@@ -534,10 +534,6 @@ fn render_theme_studio_popover(
     let theme = cx.theme().clone();
     let s = store.read(cx);
     let (_, _, active_theme_name) = theme::resolve_layout_themes(&s.layout);
-    let use_anthos = s.layout.use_anthos_palette;
-    let anthos_dark = s.layout.anthos_is_dark();
-    let cur_anthos_base = s.layout.anthos_base;
-    let cur_yap_id = s.layout.theme.clone().unwrap_or_else(|| theme::DEFAULT.id.to_owned());
     let cur_sidebar = s.layout.sidebar_layout;
     let cur_density = s.layout.message_density;
     let cur_style = s.layout.client_style;
@@ -557,99 +553,6 @@ fn render_theme_studio_popover(
                 st.set_theme_polarity(idx == 1, win, cx);
             });
         });
-
-    struct WbPaletteEntry {
-        id: String,
-        label: &'static str,
-        accent: gpui::Hsla,
-        selected: bool,
-        anthos: Option<AnthosBaseChoice>,
-    }
-    let appearance = if want_dark {
-        Appearance::Dark
-    } else {
-        Appearance::Light
-    };
-    let mut wb_entries: Vec<WbPaletteEntry> = Vec::new();
-    for bt in theme::BUILT_IN {
-        if bt.palette.dark != want_dark {
-            continue;
-        }
-        wb_entries.push(WbPaletteEntry {
-            id: bt.id.to_owned(),
-            label: bt.name,
-            accent: bt.palette.accent,
-            selected: !use_anthos && cur_yap_id == bt.id,
-            anthos: None,
-        });
-    }
-    for choice in AnthosBaseChoice::ALL {
-        let swatch_color = AnthosTheme::new(choice.into_base_color(), appearance).primary;
-        wb_entries.push(WbPaletteEntry {
-            id: format!("anthos-{}", choice.label().to_lowercase()),
-            label: choice.label(),
-            accent: swatch_color,
-            selected: use_anthos && cur_anthos_base == choice && anthos_dark == want_dark,
-            anthos: Some(choice),
-        });
-    }
-
-    let mut palette_grid = div().w_full().min_w_0().flex().flex_col().gap_1p5();
-    for chunk in wb_entries.chunks(3) {
-        let mut row = div().w_full().min_w_0().flex().gap_1();
-        for entry in chunk {
-            let is_sel = entry.selected;
-            let anthos_opt = entry.anthos;
-            let id_str = entry.id.clone();
-            let st_pick = store.clone();
-            row = row.child(
-                div()
-                    .id(SharedString::from(format!("wb-pal-{}", entry.id)))
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(26.0))
-                    .px_2()
-                    .rounded(theme.control_radius(theme.radius_sm()))
-                    .border_1()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .when(is_sel, |d| {
-                        d.border_color(theme.primary).bg(theme.primary.opacity(0.14))
-                    })
-                    .when(!is_sel, |d| {
-                        d.border_color(theme.border)
-                            .bg(theme.background.opacity(0.5))
-                            .hover(|st| st.bg(theme.accent.opacity(0.55)))
-                    })
-                    .on_click(move |_, win, cx| {
-                        st_pick.update(cx, |st, cx| {
-                            if let Some(choice) = anthos_opt {
-                                st.select_anthos_palette(choice, want_dark, win, cx);
-                            } else {
-                                st.cycle_theme(Some(id_str.clone()), win, cx);
-                            }
-                        });
-                    })
-                    .child(div().size(px(8.0)).flex_shrink_0().rounded_full().bg(entry.accent))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .font_weight(if is_sel {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(theme.foreground)
-                            .child(entry.label),
-                    ),
-            );
-        }
-        palette_grid = palette_grid.child(row);
-    }
 
     // Sidebar layout segmented control
     let sidebar_idx = match cur_sidebar {
@@ -741,8 +644,6 @@ fn render_theme_studio_popover(
                         .variant(BadgeVariant::Secondary),
                 ),
         )
-        .child(mode_seg)
-        .child(palette_grid)
         .child(
             div()
                 .w_full()
@@ -758,6 +659,7 @@ fn render_theme_studio_popover(
                 )
                 .child(sidebar_seg),
         )
+        .child(mode_seg)
         .child(
             div()
                 .w_full()

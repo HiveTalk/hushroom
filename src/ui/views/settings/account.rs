@@ -879,9 +879,9 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                         }),
                 ),
         )
-        // Backup import card: merge a backup into the live session. Unlike the
-        // sign-in restore (which rebuilds the account from scratch), this keeps
-        // the current identity and upserts coordinators, groups, and messages.
+        // Backup import card: merge a backup into the live session, keeping
+        // the current identity while upserting coordinators, groups, and
+        // messages.
         .child(
             Card::new()
                 .density(CardDensity::Compact)

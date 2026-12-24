@@ -7,6 +7,13 @@ use crate::md::TipWrite;
 use crate::nostr::event::NostrEvent;
 use crate::store::{MD_TIP_HISTORY_KEPT, StoredTipObs};
 
+/// What a pairing code's tip says when it cannot be opened with the
+/// account in use: it may belong to another account, or be damaged —
+/// the message does not claim which.
+const UNREADABLE_PAIRING_TIP: &str = "This sync tip could not be opened with the current \
+     Cordn account. If the pairing code belongs to another account, sign into that account \
+     first or use a code from a device signed into this one.";
+
 /// What the dev-mode panel shows of this device's sync setup, all of it
 /// read from the local stores: nothing here leaves the device.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -496,9 +503,7 @@ impl AccountRuntime {
                         })?;
                 }
                 TipWrite::RefuseUnreadable => {
-                    return Err(RuntimeError::Invalid(
-                        "this device's sync key cannot be opened with this account, so sync stays off: pair with another device's code instead".into(),
-                    ));
+                    return Err(RuntimeError::Invalid(UNREADABLE_PAIRING_TIP.into()));
                 }
                 TipWrite::RefuseUnreached => {
                     return Err(RuntimeError::Invalid(
@@ -542,11 +547,7 @@ impl AccountRuntime {
         })?;
         let parsed = Tip::open_with_signer(&outer, &self.signer)
             .await
-            .ok_or_else(|| {
-                RuntimeError::Invalid(
-                    "Multi-Device tip could not be decrypted with this account".into(),
-                )
-            })?;
+            .ok_or_else(|| RuntimeError::Invalid(UNREADABLE_PAIRING_TIP.into()))?;
         // The key of the code this device had is kept to delete what it
         // uploaded with it (12), as when it makes a new code itself.
         let mut before = self.md_config()?;
@@ -554,6 +555,7 @@ impl AccountRuntime {
         let cfg = StoredMdConfig {
             enabled: true,
             dev_mode: before.dev_mode,
+            account: before.account.clone(),
             owner_sealed: parsed.dek_private_key_hex.is_none(),
             dek_hex: parsed.dek_private_key_hex.unwrap_or_default(),
             eph_hex: payload.ephemeral_private_key_hex,
@@ -895,7 +897,7 @@ impl AccountRuntime {
                 );
                 let (tx, mut rx) =
                     tokio::sync::mpsc::unbounded_channel::<crate::nostr::event::NostrEvent>();
-                let mut subs = Vec::with_capacity(peers.len());
+                let mut subs = tokio::task::JoinSet::new();
                 if let Some(author) = author.filter(|_| !peers.is_empty()) {
                     let mut filter = Filter {
                         kinds: Some(vec![TIP_OUTER_KIND]),
@@ -907,7 +909,7 @@ impl AccountRuntime {
                     for peer in peers {
                         let mut sub = peer.subscribe(vec![filter.clone()]);
                         let tx = tx.clone();
-                        subs.push(tokio::spawn(async move {
+                        subs.spawn(async move {
                             while let Some(item) = sub.recv().await {
                                 if let SubscriptionItem::Event(ev) = item
                                     && ev.verify().is_ok()
@@ -916,10 +918,11 @@ impl AccountRuntime {
                                     break;
                                 }
                             }
-                        }));
+                        });
                     }
                 }
                 drop(tx);
+                let has_subs = !subs.is_empty();
                 let mut seen = HashSet::new();
                 // Without a subscription, settings changing (sync turned on,
                 // a pairing) is what starts one; so is a minute passing.
@@ -927,7 +930,7 @@ impl AccountRuntime {
                 tokio::pin!(retry);
                 let ended = loop {
                     tokio::select! {
-                        got = rx.recv(), if !subs.is_empty() => match got {
+                        got = rx.recv(), if has_subs => match got {
                             Some(ev) => {
                                 if !seen.insert(ev.id.clone()) {
                                     continue;
@@ -947,7 +950,7 @@ impl AccountRuntime {
                                 break false;
                             }
                         },
-                        _ = &mut retry, if subs.is_empty() => break false,
+                        _ = &mut retry, if !has_subs => break false,
                         // A group stopped at a message it could not open:
                         // the tip now, after a moment to gather a run of them.
                         _ = rescue.notified() => {
@@ -971,9 +974,7 @@ impl AccountRuntime {
                         },
                     }
                 };
-                for h in subs {
-                    h.abort();
-                }
+                subs.abort_all();
                 if ended {
                     return;
                 }
@@ -1039,11 +1040,11 @@ impl AccountRuntime {
                     continue;
                 }
                 let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
-                let mut sub_tasks = Vec::with_capacity(peers.len());
+                let mut sub_tasks = tokio::task::JoinSet::new();
                 for peer in peers {
                     let mut sub = peer.subscribe(vec![filter.clone()]);
                     let tx = ev_tx.clone();
-                    sub_tasks.push(tokio::spawn(async move {
+                    sub_tasks.spawn(async move {
                         while let Some(item) = sub.recv().await {
                             if let SubscriptionItem::Event(ev) = item
                                 && ev.verify().is_ok()
@@ -1052,7 +1053,7 @@ impl AccountRuntime {
                                 break;
                             }
                         }
-                    }));
+                    });
                 }
                 drop(ev_tx);
 
@@ -1106,7 +1107,7 @@ impl AccountRuntime {
                                 }
                             }
                             Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                                for h in sub_tasks { h.abort(); }
+                                sub_tasks.abort_all();
                                 return;
                             }
                             _ => {}
@@ -1116,9 +1117,7 @@ impl AccountRuntime {
                         }
                     }
                 }
-                for h in sub_tasks {
-                    h.abort();
-                }
+                sub_tasks.abort_all();
             }
         })
     }

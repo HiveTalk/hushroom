@@ -4,7 +4,7 @@
 
 use std::{
     cell::Cell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -55,15 +55,9 @@ use crate::{
 /// Max backend events applied in one GPUI tick before redrawing.
 const EVENT_BATCH: usize = 256;
 
-/// See `HushroomStore::saved_picture`.
-type SavedPicture = (PathBuf, Option<std::time::SystemTime>, Option<Arc<RenderImage>>);
-
-/// What the sign-in screen knows of the account saved in the folder.
-#[derive(Clone, Default)]
-struct SavedHere {
-    resumable: bool,
-    account: Option<Arc<chat::SavedAccount>>,
-}
+/// A kept copy of a saved account's picture: when its file was written and
+/// the image decoded from it. See `HushroomStore::saved_pictures`.
+type SavedPicture = (Option<std::time::SystemTime>, Option<Arc<RenderImage>>);
 
 /// Events sent from platform OS threads (notifications, tray, single-instance listener, keybinds)
 /// onto GPUI's foreground main task.
@@ -127,6 +121,12 @@ pub enum JoinTab {
     CreateGroup,
     NewDm,
     AddCoordinator,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoomInviteMode {
+    Members,
+    Link,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -391,6 +391,8 @@ pub struct HushroomStore {
     pub preview: bool,
     pub layout: Layout,
     pub images: ImageCache,
+    #[cfg(feature = "cordn")]
+    pub(super) coordinator_icons: super::coordinator_icons::CoordinatorIcons,
     /// The picture in the image viewer: its zoom and where it has been moved.
     pub image_view: ImageView,
     /// The viewer's area in the window as last drawn, which the view is kept
@@ -455,7 +457,7 @@ pub struct HushroomStore {
     pub popout_window: Option<WindowHandle<Root>>,
     pub popout_opening: bool,
     pub popout_target_tile: Option<String>,
-    pub invite_dialog_room: Option<String>,
+    pub invite_dialog_room: Option<(String, RoomInviteMode)>,
     pub channel_overview_room: Option<String>,
     pub channel_category_selected: Option<String>,
     pub synced_channel_dialog_room: Option<String>,
@@ -562,19 +564,26 @@ pub struct HushroomStore {
     pub event_to_cancel: Option<crate::ui::views::calendar::EventToCancel>,
     pub reveal_secret_key: bool,
     pub sign_in_error: Option<String>,
-    /// Whether the folder holds an account to resume, and whose, which the
-    /// sign-in screen asks each time it draws: see `can_restore`.
-    saved_account: crate::ui::kept::Kept<SavedHere>,
-    /// The saved account's kept picture, decoded once per copy: the copy's
-    /// file and when it was written, and the image drawn from it (none when
-    /// it would not decode). Kept apart from `saved_account`, which is read
-    /// again after every action.
-    saved_picture: std::cell::RefCell<Option<SavedPicture>>,
-    /// The saved account is there and its key does not open it, so the
-    /// sign-in screen offers to set it aside.
-    pub locked_account: bool,
-    /// The question before it is set aside is open.
-    pub confirm_set_aside: bool,
+    /// The accounts saved on this device, which the sign-in screen's picker
+    /// lists: scanned when it asks and kept until something could have
+    /// changed it — see [`Self::saved_accounts`].
+    saved_accounts: crate::ui::kept::Kept<Arc<Vec<chat::SavedAccount>>>,
+    /// The saved accounts' kept pictures, decoded once per copy, by the
+    /// copy's file: see [`Self::saved_account_picture`].
+    saved_pictures: std::cell::RefCell<HashMap<PathBuf, SavedPicture>>,
+    /// The picker gives way to the identity form: adding or importing
+    /// another identity while saved ones exist.
+    pub sign_in_adding_account: bool,
+    /// The saved identities list's scroll position.
+    pub saved_accounts_scroll: Entity<SmoothScrollState>,
+    /// The locked account a Set Aside question is open for, by pubkey.
+    pub confirm_set_aside: Option<String>,
+    /// The identity switch waiting on the call question: `Some(None)` for
+    /// the picker, `Some(Some(pk))` for that account.
+    pub confirm_switch_account: Option<Option<String>>,
+    /// Starter room links whose join request is on its way: the
+    /// empty-chats card shows which button did what.
+    pub pending_starter_links: HashSet<String>,
     /// The coordinator whose removal is being confirmed, by its pubkey.
     pub confirm_remove_coordinator: Option<String>,
     /// Making a new pairing code was asked for and waits to be confirmed.
@@ -725,6 +734,7 @@ pub struct HushroomStore {
     pub greeting_input: Entity<InputState>,
 
     // Background task handles
+    backend_generation: u64,
     _backend_task: Option<Task<()>>,
     _wake_task: Task<()>,
     _meter_task: Option<Task<()>>,
@@ -792,6 +802,81 @@ struct TimelineViewportPass {
 }
 
 impl HushroomStore {
+    /// A fresh chess activity for a session: the person's board and piece
+    /// styles from `layout`, the wire sender reaching the store through a
+    /// weak handle, and the observer that keeps the layout's styles in
+    /// step. A new account gets a new entity rather than the old one's
+    /// reset, which would announce a fresh invite.
+    fn new_chess_activity(
+        layout: &Layout,
+        cx: &mut Context<Self>,
+    ) -> Entity<anthos_chess::ChessActivityState> {
+        let activity = cx.new(|cx| {
+            let mut st = anthos_chess::ChessActivityState::new(cx);
+            if let Some(ref bs) = layout.chess_board_style
+                && let Some(found) = anthos_chess::BoardStyle::ALL
+                    .iter()
+                    .find(|s| s.label().eq_ignore_ascii_case(bs))
+            {
+                st.board_style = *found;
+            }
+            if let Some(ref ps) = layout.chess_piece_style
+                && let Some(found) = anthos_chess::PieceStyle::ALL
+                    .iter()
+                    .find(|s| s.label().eq_ignore_ascii_case(ps))
+            {
+                st.piece_style = *found;
+            }
+            if let Some(ref sk) = layout.chess_bot_skill
+                && let Some(found) = chess_core::BotSkill::ALL
+                    .iter()
+                    .find(|s| s.label().eq_ignore_ascii_case(sk))
+            {
+                st.bot_skill = *found;
+            }
+            st
+        });
+        let store_weak = cx.weak_entity();
+        activity.update(cx, |st, _| {
+            st.set_wire_sender(Some(Arc::new(move |outgoing, app| {
+                let _ = store_weak.update(app, |s, cx| {
+                    s.send_outgoing_chess(outgoing, cx);
+                });
+            })));
+        });
+        cx.observe(&activity, |store, chess_ent, cx| {
+            let (bs, ps, sk, gid) = {
+                let c = chess_ent.read(cx);
+                (
+                    c.board_style.label().to_owned(),
+                    c.piece_style.label().to_owned(),
+                    c.bot_skill.label().to_owned(),
+                    c.game_id.clone(),
+                )
+            };
+            store.active_chess_game_id = gid;
+            let mut changed = false;
+            if store.layout.chess_board_style.as_deref() != Some(bs.as_str()) {
+                store.layout.chess_board_style = Some(bs);
+                changed = true;
+            }
+            if store.layout.chess_piece_style.as_deref() != Some(ps.as_str()) {
+                store.layout.chess_piece_style = Some(ps);
+                changed = true;
+            }
+            if store.layout.chess_bot_skill.as_deref() != Some(sk.as_str()) {
+                store.layout.chess_bot_skill = Some(sk);
+                changed = true;
+            }
+            if changed {
+                store.schedule_save_layout(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        activity
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         runtime: Arc<BackgroundRuntime>,
@@ -899,69 +984,7 @@ impl HushroomStore {
         let activities_search_input = single_input("Search", cx);
         let activities_scroll = observed_scroll(false, cx);
 
-        let chess_activity = cx.new(|cx| {
-            let mut st = anthos_chess::ChessActivityState::new(cx);
-            if let Some(ref bs) = layout.chess_board_style
-                && let Some(found) = anthos_chess::BoardStyle::ALL
-                    .iter()
-                    .find(|s| s.label().eq_ignore_ascii_case(bs))
-            {
-                st.board_style = *found;
-            }
-            if let Some(ref ps) = layout.chess_piece_style
-                && let Some(found) = anthos_chess::PieceStyle::ALL
-                    .iter()
-                    .find(|s| s.label().eq_ignore_ascii_case(ps))
-            {
-                st.piece_style = *found;
-            }
-            if let Some(ref sk) = layout.chess_bot_skill
-                && let Some(found) = chess_core::BotSkill::ALL
-                    .iter()
-                    .find(|s| s.label().eq_ignore_ascii_case(sk))
-            {
-                st.bot_skill = *found;
-            }
-            st
-        });
-        let chess_weak = cx.weak_entity();
-        chess_activity.update(cx, |st, _| {
-            st.set_wire_sender(Some(Arc::new(move |outgoing, app| {
-                let _ = chess_weak.update(app, |s, cx| {
-                    s.send_outgoing_chess(outgoing, cx);
-                });
-            })));
-        });
-        cx.observe(&chess_activity, |store, chess_ent, cx| {
-            let (bs, ps, sk, gid) = {
-                let c = chess_ent.read(cx);
-                (
-                    c.board_style.label().to_owned(),
-                    c.piece_style.label().to_owned(),
-                    c.bot_skill.label().to_owned(),
-                    c.game_id.clone(),
-                )
-            };
-            store.active_chess_game_id = gid;
-            let mut changed = false;
-            if store.layout.chess_board_style.as_deref() != Some(bs.as_str()) {
-                store.layout.chess_board_style = Some(bs);
-                changed = true;
-            }
-            if store.layout.chess_piece_style.as_deref() != Some(ps.as_str()) {
-                store.layout.chess_piece_style = Some(ps);
-                changed = true;
-            }
-            if store.layout.chess_bot_skill.as_deref() != Some(sk.as_str()) {
-                store.layout.chess_bot_skill = Some(sk);
-                changed = true;
-            }
-            if changed {
-                store.schedule_save_layout(cx);
-            }
-            cx.notify();
-        })
-        .detach();
+        let chess_activity = Self::new_chess_activity(&layout, cx);
 
         let display_name_input = single_input("Display Name (e.g. Alice)", cx);
         let secret_key_input = single_input("nsec1... or 64-character hex", cx);
@@ -1042,6 +1065,7 @@ impl HushroomStore {
         let switcher_scroll = observed_scroll(false, cx);
         let forward_scroll = observed_scroll(false, cx);
         let share_sources_scroll = observed_scroll(false, cx);
+        let saved_accounts_scroll = observed_scroll(false, cx);
 
         let wake_task = cx.spawn(async move |this, cx| {
             while let Some(ev) = wake_rx.recv().await {
@@ -1072,8 +1096,11 @@ impl HushroomStore {
         // And what loads without being asked for, before anything does.
         hushroom_core::chat::set_starting_media_privacy(layout.media_privacy());
         app.dispatch(Action::MediaPrivacy(layout.media_privacy()));
-        // The DMs and groups pinned on this device, kept in layout.json.
-        // Set as they are: the rooms they name aren't listed yet.
+        // The DMs and groups pinned on this device live in layout.json,
+        // one entry per account; Connected loads the signed-in one's, so
+        // nothing is pinned before then. A build without accounts keeps
+        // the device-wide list it always had.
+        #[cfg(not(feature = "cordn"))]
         if !preview {
             app.state.pinned = layout.pinned.clone();
         }
@@ -1089,6 +1116,8 @@ impl HushroomStore {
             preview,
             layout,
             images: ImageCache::default(),
+            #[cfg(feature = "cordn")]
+            coordinator_icons: Default::default(),
             image_view: ImageView::default(),
             image_area: Rc::new(Cell::new(None)),
             image_sharp: std::cell::RefCell::new(None),
@@ -1225,10 +1254,13 @@ impl HushroomStore {
             event_to_cancel: None,
             reveal_secret_key: false,
             sign_in_error: None,
-            saved_account: Default::default(),
-            saved_picture: Default::default(),
-            locked_account: false,
-            confirm_set_aside: false,
+            saved_accounts: Default::default(),
+            saved_pictures: Default::default(),
+            sign_in_adding_account: false,
+            saved_accounts_scroll,
+            confirm_set_aside: None,
+            confirm_switch_account: None,
+            pending_starter_links: HashSet::new(),
             confirm_remove_coordinator: None,
             confirm_new_pairing_code: false,
             confirm_unlink_device: false,
@@ -1335,6 +1367,7 @@ impl HushroomStore {
             dm_petname_input,
             greeting_input,
 
+            backend_generation: 0,
             _backend_task: None,
             _wake_task: wake_task,
             _meter_task: None,
@@ -1353,17 +1386,8 @@ impl HushroomStore {
 
         if preview {
             store.dispatch(Action::Preview, cx);
-        } else if chat::can_restore(&root) {
-            store.dispatch(Action::Restore, cx);
-        } else {
-            // A saved account the keychain's key does not open is still
-            // there, and the sign-in screen says so instead of looking new.
-            #[cfg(feature = "cordn")]
-            if let Some(locked) = hushroom_core::cordn_chat::locked_reason(&root) {
-                tracing::warn!(reason = %locked, "the saved account is locked");
-                store.sign_in_error = Some(locked);
-                store.locked_account = true;
-            }
+        } else if let Some(pk) = chat::startup_account(&root) {
+            store.dispatch(Action::Restore(pk), cx);
         }
 
         // The samples are shown offline, so `--preview` asks nothing.
@@ -1411,73 +1435,509 @@ impl HushroomStore {
         .detach();
     }
 
-    /// Whether the folder holds an account that can be resumed. Finding out
-    /// reads the key file and opens the database, so the answer is kept
-    /// until an action, something from the backend, or setting the account
-    /// aside could have changed it.
-    pub fn can_restore(&self) -> bool {
-        self.saved_here().resumable
+    /// The accounts saved on this device, for the sign-in screen's picker.
+    /// Finding them out opens each account's database, so the list is kept
+    /// until something could have changed it: an account connecting or
+    /// leaving, a sign-in failing, one set aside, the picker opening, or
+    /// the avatar preference changing — see [`Self::forget_saved_accounts`].
+    pub fn saved_accounts(&self) -> Arc<Vec<chat::SavedAccount>> {
+        self.saved_accounts
+            .get_or(|| Arc::new(chat::saved_accounts(&self.root)))
     }
 
-    /// Whose account Resume Session would open, from what its folder keeps
-    /// unsealed: read with [`Self::can_restore`], which checks that the key
-    /// opens the saved secret, in the same open of the database, and kept
-    /// as long.
-    pub fn saved_account(&self) -> Option<Arc<chat::SavedAccount>> {
-        self.saved_here().account
+    /// Forgets the scanned list, so the next [`Self::saved_accounts`] reads
+    /// the folders again.
+    pub fn forget_saved_accounts(&self) {
+        self.saved_accounts.forget();
     }
 
-    /// The saved account's picture, from the small copy its folder keeps:
+    /// A saved account's picture, from the small copy its folder keeps:
     /// none with Load avatars and banners off, when nothing is read. A copy
-    /// is decoded once; the image of one no longer shown leaves the GPU
-    /// atlas with the next frame.
-    pub fn saved_account_picture(&self) -> Option<Arc<RenderImage>> {
+    /// is decoded once per file and kept, so a picker of several accounts
+    /// does not decode the same pictures every frame.
+    pub fn saved_account_picture(&self, account: &chat::SavedAccount) -> Option<Arc<RenderImage>> {
         let file = if self.app.state.media.avatars {
-            self.saved_here()
-                .account
-                .and_then(|account| account.picture_file.clone())
+            account.picture_file.clone()
         } else {
             None
         };
-        let mut kept = self.saved_picture.borrow_mut();
-        let let_go = |kept: &mut Option<SavedPicture>| {
-            if let Some((_, _, Some(image))) = kept.take() {
-                self.images.retire(image);
-            }
-        };
         let Some(file) = file else {
-            let_go(&mut kept);
             return None;
         };
         let written = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
-        if let Some((path, at, image)) = kept.as_ref()
-            && *path == file
-            && *at == written
         {
-            return image.clone();
+            let kept = self.saved_pictures.borrow();
+            if let Some((at, image)) = kept.get(&file)
+                && *at == written
+            {
+                return image.clone();
+            }
         }
-        let_go(&mut kept);
+        if let Some((_, Some(image))) = self.saved_pictures.borrow_mut().remove(&file) {
+            self.images.retire(image);
+        }
         let image = super::images::path_to_thumbnail(&file, 96);
-        *kept = Some((file, written, image.clone()));
+        self.saved_pictures
+            .borrow_mut()
+            .insert(file, (written, image.clone()));
         image
     }
 
-    fn saved_here(&self) -> SavedHere {
-        self.saved_account.get_or(|| {
-            // One read of the folder says both whether it can be resumed
-            // and whose it is.
-            let account = chat::saved_account(&self.root).map(Arc::new);
-            let resumable = account.is_some()
-                || (!cfg!(feature = "cordn") && chat::can_restore(&self.root));
-            SavedHere {
-                resumable,
-                account,
+    /// Lets go of the kept pictures of accounts no longer saved, or of all
+    /// of them when avatars are off.
+    pub fn prune_saved_account_pictures(&self, accounts: &[chat::SavedAccount]) {
+        let keep: HashSet<PathBuf> = if self.app.state.media.avatars {
+            accounts
+                .iter()
+                .filter_map(|account| account.picture_file.clone())
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        let stale: Vec<Option<Arc<RenderImage>>> = self
+            .saved_pictures
+            .borrow_mut()
+            .extract_if(|path, _| !keep.contains(path))
+            .map(|(_, picture)| picture.1)
+            .collect();
+        for image in stale.into_iter().flatten() {
+            self.images.retire(image);
+        }
+    }
+
+    /// The saved accounts the signed-in one can switch to: not locked, not
+    /// itself, at most five for a menu.
+    #[cfg(feature = "cordn")]
+    pub fn switchable_accounts(&self) -> Vec<chat::SavedAccount> {
+        let active = self
+            .app
+            .state
+            .account
+            .as_deref()
+            .and_then(hushroom_core::cordn::normalize_pubkey);
+        self.saved_accounts()
+            .iter()
+            .filter(|account| !account.is_locked())
+            .filter(|account| {
+                active
+                    .as_deref()
+                    .is_none_or(|pk| !account.pubkey.eq_ignore_ascii_case(pk))
+            })
+            .take(5)
+            .cloned()
+            .collect()
+    }
+
+    /// Switches the signed-in identity to `next` — `Some` its pubkey, or
+    /// `None` for the sign-in picker — asking first when a call is up.
+    /// Ignored while busy, sending, previewing or signed out.
+    #[cfg(feature = "cordn")]
+    pub fn request_switch_account(&mut self, next: Option<String>, cx: &mut Context<Self>) {
+        if self.app.state.busy
+            || !self.app.state.sending.is_empty()
+            || self.app.state.preview
+            || self.app.state.account.is_none()
+        {
+            return;
+        }
+        if self.app.state.voice.room.is_some() {
+            self.confirm_switch_account = Some(next);
+            cx.notify();
+            return;
+        }
+        self.dispatch(Action::SwitchAccount(next), cx);
+    }
+
+    /// Empties the sign-in form's credential fields and stops a NIP-46 QR
+    /// session: what was typed belongs to the attempt that just started,
+    /// and nothing sensitive stays on screen for the next one.
+    fn clear_sign_in_credentials(&mut self, cx: &mut Context<Self>) {
+        for input in [
+            self.secret_key_input.clone(),
+            self.bunker_uri_input.clone(),
+            self.backup_passphrase_input.clone(),
+            self.backup_secret_input.clone(),
+            self.md_conn_input.clone(),
+        ] {
+            input.update(cx, |s, cx| s.set_content("", cx));
+        }
+        self.reveal_secret_key = false;
+        #[cfg(feature = "cordn")]
+        self.stop_nostrconnect_qr();
+    }
+
+    /// The sign-in picker gives way to the identity form.
+    pub fn sign_in_add_account(&mut self, cx: &mut Context<Self>) {
+        self.sign_in_adding_account = true;
+        self.forget_saved_accounts();
+        self.refresh_key_storage_line();
+        cx.notify();
+    }
+
+    /// Back to the picker of saved identities, its list read afresh.
+    pub fn sign_in_saved_accounts(&mut self, cx: &mut Context<Self>) {
+        self.sign_in_adding_account = false;
+        self.sign_in_tab = SignInTab::NewIdentity;
+        self.sign_in_error = None;
+        self.clear_sign_in_credentials(cx);
+        self.forget_saved_accounts();
+        self.refresh_key_storage_line();
+        cx.notify();
+    }
+
+    /// The npub the per-account layout entries are keyed by — `None` with
+    /// nobody signed in, where the device-wide lists still answer.
+    fn active_layout_account(&self) -> Option<String> {
+        if self.preview {
+            return None;
+        }
+        self.app
+            .state
+            .account
+            .clone()
+            .filter(|account| !account.is_empty())
+    }
+
+    /// Whether `npub` is the account the pre-accounts layout lists belong
+    /// to: the one whose folder was there before `accounts/` existed.
+    #[cfg(feature = "cordn")]
+    fn layout_lists_belong_to(&self, npub: &str) -> bool {
+        hushroom_core::cordn_chat::legacy_pubkey(&self.root)
+            .and_then(|pk| hushroom_core::cordn::encode_npub(&pk))
+            .is_some_and(|owner| owner == npub)
+    }
+
+    /// Shows the pins `npub`'s account saved. With no entry of its own only
+    /// the account that owned the folder before accounts reads the legacy
+    /// list; anyone else starts with nothing pinned.
+    fn load_account_pins(&mut self, npub: &str) {
+        if let Some(pins) = self.layout.pinned_by_account.get(npub) {
+            self.app.state.pinned = pins.clone();
+            return;
+        }
+        #[cfg(feature = "cordn")]
+        let legacy = self.layout_lists_belong_to(npub);
+        #[cfg(not(feature = "cordn"))]
+        let legacy = true;
+        self.app.state.pinned = if legacy {
+            self.layout.pinned.clone()
+        } else {
+            Vec::new()
+        };
+    }
+
+    /// Empties the text fields a session filled, so the next account's
+    /// forms open blank rather than on the last one's words.
+    fn wipe_inputs(inputs: &[Entity<InputState>], cx: &mut Context<Self>) {
+        for input in inputs {
+            input.update(cx, |s, cx| s.set_content("", cx));
+        }
+    }
+
+    /// Everything the signed-in account owned on screen, in caches and in
+    /// form fields goes when it signs out or is parked for another: the
+    /// backend and its event task first — a switch's Start effect that
+    /// follows opens the next ones — then its pictures, dialogs, drafts,
+    /// lists and settings panes. Device-level choices (theme, privacy,
+    /// sound, catalogs) and the sign-in picker's own state stay.
+    fn clear_account_ui(&mut self, cx: &mut Context<Self>) {
+        self.backend_generation = self.backend_generation.wrapping_add(1);
+        self.backend = None;
+        self._backend_task = None;
+
+        // Windows, hardware tests and surfaces the session had open.
+        self.settings_open = false;
+        self.active_settings = SettingsSection::Account;
+        self.pending_link = None;
+        self.mobile_drawer_open = false;
+        self.theme_popover_open = false;
+        self.call_chat_open = false;
+        self.recording_ptt = false;
+        self.recording_keybind_id = None;
+        self.testing_mic = false;
+        self.quick_mic_open = false;
+        self.quick_spk_open = false;
+        self.sync_input_meter(cx);
+        if self.testing_camera
+            || self.camera_preview_handle.is_some()
+            || self.camera_preview_feed.is_some()
+        {
+            self.testing_camera = false;
+            self.camera_preview_handle = None;
+            self.camera_preview_feed = None;
+        }
+        self.close_stream_popout(cx);
+        self.inbox_tab = InboxTab::default();
+        self.frequent_custom_emojis.clear();
+
+        self.images.clear_account();
+        #[cfg(feature = "cordn")]
+        self.clear_coordinator_icons();
+        for (_, (_, image)) in self.saved_pictures.borrow_mut().drain() {
+            if let Some(image) = image {
+                self.images.retire(image);
             }
+        }
+        self.forget_saved_accounts();
+        self.pending_starter_links.clear();
+
+        self.sign_in_adding_account = false;
+        self.sign_in_error = None;
+        self.sign_in_tab = SignInTab::NewIdentity;
+        self.sign_in_busy = false;
+        self.clear_sign_in_credentials(cx);
+
+        // The join form, coordinators, invites and polls of the session.
+        self.join_tab = JoinTab::default();
+        self.invite_dialog_room = None;
+        self.channel_overview_room = None;
+        self.channel_category_selected = None;
+        self.synced_channel_dialog_room = None;
+        self.add_people_open = false;
+        self.security_modal_open = false;
+        self.invite_qr_open = false;
+        self.confirm_remove_coordinator = None;
+        self.confirm_new_pairing_code = false;
+        self.confirm_unlink_device = false;
+        self.confirm_sign_out = false;
+        self.confirm_set_aside = None;
+        self.confirm_switch_account = None;
+        self.editing_coord_relays = None;
+        self.editing_coord_label = None;
+        self.pending_invite_copy = None;
+
+        // Inbox, pins, details and pages opened over the session.
+        self.inbox_open = false;
+        self.pins_open = false;
+        self.room_details_open = None;
+        self.mute_dialog_room = None;
+        self.message_details = None;
+        self.room_row_menu = None;
+        self.events_page = None;
+        self.event_form = None;
+        self.event_to_cancel = None;
+        self.event_inputs = crate::ui::views::calendar::EventInputs::new(cx);
+        self.activities_modal_open = false;
+        self.activities_target_room = None;
+
+        // The profile editor and the petname/greeting sync markers. The
+        // public Hushroom author fields are the install's, not the
+        // account's, and stay.
+        self.synced_petname = None;
+        self.synced_dm_petname = None;
+        self.synced_greet_room = None;
+
+        // Groups, DMs and coordinator pickers in progress.
+        self.create_group_is_voice = false;
+        self.create_group_show_advanced = false;
+        self.create_group_coordinator = None;
+        self.create_group_members.clear();
+        self.create_group_admins.clear();
+        self.new_dm_show_advanced = false;
+        self.new_dm_coordinator = None;
+        self.forget_people_directory();
+        self.people_directory_place = Default::default();
+        self.people_directory_count = 0;
+        self.people_directory_list = gpui::UniformListScrollHandle::new();
+        self.selected_coordinator_idx = 0;
+
+        // Conversation-bound view state.
+        self.chat_filter = Default::default();
+        self.switcher_filter = Default::default();
+        self.switcher_selected_idx = 0;
+        self.revealed_spoilers.clear();
+        self.expanded_messages.clear();
+        self.key_package_answers.clear();
+        self.sync_stopped_seen = None;
+        self.image_view = ImageView::default();
+        if let Some(image) = self.image_sharp.replace(None) {
+            self.images.retire(image);
+        }
+        self.image_area.set(None);
+        self.gif_search = Default::default();
+        self.code_snippet_open = false;
+        self.composer_plus_open = false;
+        self.emoji_picker = None;
+        self.expression_tab = Default::default();
+        self.gif_shrink_inline = false;
+        self.add_custom_emoji_open = false;
+        self.autocomplete_idx = 0;
+
+        // Chess belongs to the account: a fresh activity, not a reset,
+        // which would announce a new invite.
+        self.chess_activity = Self::new_chess_activity(&self.layout, cx);
+        self.chess_activity_open = false;
+        self.chess_room_id = None;
+        self.active_chess_game_id = "chess-local".to_owned();
+        self.processed_chess_items.clear();
+
+        // Scroll offsets of the account's pages.
+        for scroll in [
+            &self.inbox_scroll,
+            &self.pins_scroll,
+            &self.events_page_scroll,
+            &self.forward_scroll,
+            &self.switcher_scroll,
+            &self.rail_scroll,
+            &self.right_panel_scroll,
+            &self.settings_body_scroll,
+            &self.saved_accounts_scroll,
+            &self.sidebar_scroll,
+        ] {
+            scroll.update(cx, |s, _| s.set_scroll_y_synced(0.0));
+        }
+
+        // Every text field the session could have filled.
+        let mut inputs = vec![
+            self.edit_input.clone(),
+            self.search_input.clone(),
+            self.sidebar_filter_input.clone(),
+            self.forward_filter_input.clone(),
+            self.forward_note_input.clone(),
+            self.switcher_input.clone(),
+            self.settings_search_input.clone(),
+            self.emoji_search_input.clone(),
+            self.display_name_input.clone(),
+            self.backup_path_input.clone(),
+            self.export_passphrase_input.clone(),
+            self.join_link_input.clone(),
+            self.create_group_name_input.clone(),
+            self.create_group_topic_input.clone(),
+            self.create_group_icon_input.clone(),
+            self.create_group_image_input.clone(),
+            self.create_group_member_search.clone(),
+            self.new_dm_pubkey_input.clone(),
+            self.add_coord_pubkey_input.clone(),
+            self.add_coord_label_input.clone(),
+            self.add_coord_relay_input.clone(),
+            self.coord_relay_edit_input.clone(),
+            self.coord_label_edit_input.clone(),
+            self.invite_member_input.clone(),
+            self.channel_name_input.clone(),
+            self.channel_topic_input.clone(),
+            self.channel_icon_input.clone(),
+            self.channel_picture_input.clone(),
+            self.poll_question_input.clone(),
+            self.profile_display_input.clone(),
+            self.profile_name_input.clone(),
+            self.profile_about_input.clone(),
+            self.profile_avatar_input.clone(),
+            self.profile_nip05_input.clone(),
+            self.profile_banner_input.clone(),
+            self.add_relay_input.clone(),
+            self.add_search_relay_input.clone(),
+            self.add_blossom_input.clone(),
+            self.add_hushwire_input.clone(),
+            self.custom_theme_name_input.clone(),
+            self.custom_emoji_shortcode_input.clone(),
+            self.custom_emoji_url_input.clone(),
+            self.petname_input.clone(),
+            self.dm_petname_input.clone(),
+            self.greeting_input.clone(),
+            self.activities_search_input.clone(),
+        ];
+        inputs.extend(self.poll_option_inputs.iter().cloned());
+        Self::wipe_inputs(&inputs, cx);
+
+        // Toasts the old session queued would otherwise float over the
+        // next account's first screen.
+        loop {
+            let toasts = kit::ui::toast::ToastStore::list(cx);
+            if toasts.is_empty() {
+                break;
+            }
+            for toast in toasts {
+                kit::ui::toast::ToastStore::dismiss(toast.id, cx);
+            }
+        }
+
+        cx.notify();
+    }
+
+    /// How a join by link went, as the backend reports it: a starter
+    /// room's pending request settles, and the outcome is announced —
+    /// nothing was announced when the request was sent.
+    #[cfg(feature = "cordn")]
+    fn join_link_resulted(
+        &mut self,
+        link: &str,
+        result: &Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
+        // Only the in-flight mark is this session's; whether the request
+        // was sent lives in the account's store, so it survives a restart.
+        self.pending_starter_links.remove(link);
+        match result {
+            Ok(()) => {
+                toast_success(
+                    "Join request sent",
+                    Some("The room opens automatically when you're let in"),
+                    cx,
+                );
+            }
+            Err(err) => {
+                toast_error("Couldn't send the join request", Some(err.clone()), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Asks to join one of the instance's starter rooms. The button is
+    /// disabled while the request is being sent or waiting for a Welcome.
+    #[cfg(feature = "cordn")]
+    pub fn request_starter_room(&mut self, link: &str, cx: &mut Context<Self>) {
+        if self.app.state.account.is_none()
+            || self.app.state.busy
+            || self.app.state.preview
+            || self.backend.is_none()
+            || self.pending_starter_links.contains(link)
+            || self.starter_link_requested(link)
+        {
+            return;
+        }
+        self.pending_starter_links.insert(link.to_owned());
+        if !self.open_cordn_link(link, cx) {
+            self.pending_starter_links.remove(link);
+        }
+        cx.notify();
+    }
+
+    /// Whether `link` is a starter room's request still on its way, for
+    /// the card's "Sending request…" state.
+    #[cfg(feature = "cordn")]
+    pub fn starter_link_pending(&self, link: &str) -> bool {
+        self.pending_starter_links.contains(link)
+    }
+
+    /// Whether `link`'s join request was sent and still waits on the
+    /// coordinator, for the card's "Waiting to join" state. The answer is
+    /// the account's own record, so it holds across restarts.
+    #[cfg(feature = "cordn")]
+    pub fn starter_link_requested(&self, link: &str) -> bool {
+        let Some(hushroom_core::cordn::links::CordnLink::Group { reference, .. }) =
+            hushroom_core::cordn::links::parse(link).link
+        else {
+            return false;
+        };
+        let Some(snapshot) = self.app.state.cordn.as_ref() else {
+            return false;
+        };
+        snapshot.sent_join_requests.iter().any(|r| {
+            r.gid == reference.gid
+                && reference
+                    .coordinator_pubkey
+                    .as_deref()
+                    .is_none_or(|pk| r.coordinator.eq_ignore_ascii_case(pk))
         })
     }
 
     pub fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
-        self.saved_account.forget();
+        // The avatar preference decides which kept account pictures show;
+        // everything else about the saved list waits for a real change.
+        let avatars_changed = matches!(action, Action::MediaPrivacy(_));
+        if avatars_changed {
+            self.saved_accounts.forget();
+        }
         let action = crate::ui::views::chat_list::select_where_listed(
             self.layout.sidebar_layout,
             &self.app.state,
@@ -1525,6 +1985,10 @@ impl HushroomStore {
         let effects = self.app.dispatch(action);
         self.run_effects(effects, cx);
         self.keep_pins(cx);
+        if avatars_changed {
+            let accounts = self.saved_accounts();
+            self.prune_saved_account_pictures(&accounts);
+        }
         if let Some(place) = opens_directory {
             self.look_up_people_directory(place, cx);
         }
@@ -1682,11 +2146,23 @@ impl HushroomStore {
             match effect {
                 Effect::Start(start) => self.start_backend(start, cx),
                 Effect::Backend(command) => {
-                    if let Some(backend) = self.backend.as_ref()
-                        && let Err(returned) = backend.send(command)
-                    {
+                    // A command the stopped backend cannot take is reported,
+                    // so a dropped Park does not leave the switch waiting.
+                    let dropped = match self.backend.as_ref() {
+                        Some(backend) => match backend.send(command) {
+                            Ok(()) => false,
+                            Err(returned) => {
+                                self.app.backend_failed(&returned);
+                                true
+                            }
+                        },
+                        None => {
+                            self.app.backend_failed(&command);
+                            true
+                        }
+                    };
+                    if dropped {
                         tracing::warn!("backend command dropped because session stopped");
-                        let _ = returned;
                     }
                 }
                 Effect::Notify(alert) => {
@@ -1736,8 +2212,10 @@ impl HushroomStore {
 
     fn start_backend(&mut self, start: chat::Start, cx: &mut Context<Self>) {
         self.sign_in_error = None;
-        #[cfg(feature = "cordn")]
-        self.stop_nostrconnect_qr();
+        // The attempt holds what it needs; the form keeps nothing sensitive.
+        self.clear_sign_in_credentials(cx);
+        self.backend_generation = self.backend_generation.wrapping_add(1);
+        let generation = self.backend_generation;
         let (backend, mut rx) = Backend::start(self.runtime.clone(), self.root.clone(), start);
         self.backend = Some(backend);
         self._backend_task = Some(cx.spawn(async move |this, cx| {
@@ -1752,25 +2230,41 @@ impl HushroomStore {
                 }
                 let alive = this
                     .update(cx, |store, cx| {
-                        // The backend is what writes the account.
-                        store.saved_account.forget();
                         let mut all_effects = Vec::new();
                         for ev in batch {
                             match &ev {
                                 Event::Error(msg) => {
                                     if !store.settings_open && store.app.state.account.is_none() {
                                         store.sign_in_error = Some(msg.clone());
-                                        // A sign-in that the saved account's
-                                        // key turned away.
-                                        #[cfg(feature = "cordn")]
-                                        {
-                                            store.locked_account =
-                                                hushroom_core::cordn_chat::locked_reason(&store.root)
-                                                    .is_some();
-                                        }
+                                        // A sign-in that went wrong can have
+                                        // changed what the folders hold, so
+                                        // the picker reads them again.
+                                        store.forget_saved_accounts();
                                     }
                                     let (title, detail) = error_toast(msg);
                                     toast_error(title, detail, cx);
+                                }
+                                #[cfg(feature = "cordn")]
+                                Event::JoinLinkResult { link, result } => {
+                                    store.join_link_resulted(link, result, cx);
+                                }
+                                Event::Connected { user, .. } => {
+                                    // Another account is the signed-in one
+                                    // now: the saved list's order changed,
+                                    // and its pins are the ones to show. The
+                                    // key line is refreshed after apply,
+                                    // when the account is already set.
+                                    store.forget_saved_accounts();
+                                    store.load_account_pins(user);
+                                    #[cfg(feature = "cordn")]
+                                    store.load_coordinator_icons(user, cx);
+                                }
+                                Event::LoggedOut => {
+                                    // Everything the signed-in account owned
+                                    // on screen and in caches goes before the
+                                    // reset; a switch's Start effect that
+                                    // follows opens the next backend.
+                                    store.clear_account_ui(cx);
                                 }
                                 Event::KeyPackageDirectory(found) => {
                                     store.people_directory_came(found.clone(), cx);
@@ -1961,7 +2455,12 @@ impl HushroomStore {
                             }
                             let was_failed_send =
                                 matches!(&ev, Event::SendResult { result: Err(_), .. });
+                            let account_changed =
+                                matches!(&ev, Event::Connected { .. } | Event::LoggedOut);
                             all_effects.extend(store.app.apply(ev));
+                            if account_changed {
+                                store.refresh_key_storage_line();
+                            }
                             if was_failed_send
                                 && store.composer_input.read(cx).content.is_empty()
                                 && !store.app.state.draft().is_empty()
@@ -1979,9 +2478,18 @@ impl HushroomStore {
                     })
                     .is_ok();
                 if !alive {
-                    break;
+                    return;
                 }
             }
+            let _ = this.update(cx, |store, cx| {
+                if store.backend_generation == generation {
+                    store.backend = None;
+                    store._backend_task = None;
+                    store.app.stopped();
+                    store.after_state_change(cx);
+                    cx.notify();
+                }
+            });
         }));
     }
 
@@ -2158,6 +2666,19 @@ impl HushroomStore {
             || self.synced_reset_version != self.app.state.reset_version
             || self.synced_selection_version != self.app.state.selection_version
         {
+            if self.synced_room_id != sel
+                && self.layout.sidebar_layout == super::layout_prefs::SidebarLayout::FolderRail
+                && let Some(ref room_id) = sel
+                && self
+                    .app
+                    .state
+                    .rooms
+                    .iter()
+                    .find(|r| r.id == *room_id)
+                    .is_some_and(|room| !self.chat_filter.admits(room))
+            {
+                self.chat_filter = crate::ui::views::chat_list::ChatFilter::All;
+            }
             self.synced_room_id = sel;
             self.synced_reset_version = self.app.state.reset_version;
             self.synced_selection_version = self.app.state.selection_version;
@@ -2376,15 +2897,13 @@ impl HushroomStore {
                         self.dispatch(Action::Open(rid), cx);
                         toast_info("Opened group", None::<&str>, cx);
                     } else {
+                        // The outcome arrives as Event::JoinLinkResult, so
+                        // nothing is announced before the coordinators hear
+                        // the request.
                         self.cordn_cmd(
                             chat::CordnCommand::JoinByLink {
                                 link: trimmed.to_owned(),
                             },
-                            cx,
-                        );
-                        toast_info(
-                            "Join request sent",
-                            Some("Waiting for group admin approval"),
                             cx,
                         );
                     }
@@ -2786,16 +3305,28 @@ impl HushroomStore {
     }
 
     pub fn open_invite_for_room(&mut self, room_id: &str, cx: &mut Context<Self>) {
-        self.invite_dialog_room = Some(room_id.to_owned());
+        self.open_room_invite(room_id, RoomInviteMode::Members, cx);
+    }
+
+    pub fn open_invite_link_for_room(&mut self, room_id: &str, cx: &mut Context<Self>) {
+        self.open_room_invite(room_id, RoomInviteMode::Link, cx);
+    }
+
+    fn open_room_invite(&mut self, room_id: &str, mode: RoomInviteMode, cx: &mut Context<Self>) {
+        self.invite_dialog_room = Some((room_id.to_owned(), mode));
         self.add_people_open = false;
         self.pins_open = false;
-        self.look_up_people_directory(
-            crate::ui::views::people_directory::DirectoryPlace::Invite(room_id.to_owned()),
-            cx,
-        );
-        if self.app.state.selected.is_none() {
-            let eff = self.app.dispatch(Action::SelectRoom(room_id.to_owned()));
-            self.run_effects(eff, cx);
+        if mode == RoomInviteMode::Members {
+            self.look_up_people_directory(
+                crate::ui::views::people_directory::DirectoryPlace::Invite(room_id.to_owned()),
+                cx,
+            );
+            if self.app.state.selected.is_none() {
+                let eff = self.app.dispatch(Action::SelectRoom(room_id.to_owned()));
+                self.run_effects(eff, cx);
+            }
+        } else {
+            self.forget_people_directory();
         }
         #[cfg(feature = "cordn")]
         if self.backend.is_some() && room_id.starts_with("staircase:") {
@@ -3243,11 +3774,30 @@ impl HushroomStore {
     }
 
     /// Saves the pinned DMs and groups when pinning, leaving or a new room
-    /// list changed them.
+    /// list changed them — into the signed-in account's own entry, so one
+    /// account's pins are never another's.
     fn keep_pins(&mut self, cx: &mut Context<Self>) {
-        if !self.preview && self.layout.pinned != self.app.state.pinned {
-            self.layout.pinned = self.app.state.pinned.clone();
-            self.schedule_save_layout(cx);
+        if self.preview {
+            return;
+        }
+        if let Some(account) = self.active_layout_account() {
+            let saved = self.layout.pinned_by_account.get(&account);
+            if saved.map(Vec::as_slice) != Some(self.app.state.pinned.as_slice()) {
+                self.layout
+                    .pinned_by_account
+                    .insert(account, self.app.state.pinned.clone());
+                self.schedule_save_layout(cx);
+            }
+            return;
+        }
+        // With accounts saved, pins belong to them and wait for their
+        // owner; only a build without accounts keeps a device-wide list.
+        #[cfg(not(feature = "cordn"))]
+        {
+            if self.layout.pinned != self.app.state.pinned {
+                self.layout.pinned = self.app.state.pinned.clone();
+                self.schedule_save_layout(cx);
+            }
         }
     }
 
@@ -3604,21 +4154,32 @@ impl HushroomStore {
     /// first key may be made where none was to be had for a sealed one.
     #[cfg(feature = "cordn")]
     pub fn set_account_aside(&mut self, cx: &mut Context<Self>) {
-        self.confirm_set_aside = false;
-        match hushroom_core::cordn_chat::set_aside(&self.root) {
+        let Some(pubkey) = self.confirm_set_aside.take() else {
+            return;
+        };
+        match hushroom_core::cordn_chat::set_aside(&self.root, &pubkey) {
             Ok(aside) => {
                 tracing::warn!(folder = %aside.display(), "the saved account was set aside");
                 self.sign_in_error = None;
-                self.locked_account = false;
-                self.saved_account.forget();
+                self.forget_saved_accounts();
+                self.prune_saved_account_pictures(&[]);
                 toast_success(
                     "Saved account set aside",
                     Some(format!("It is kept in {}", aside.display())),
                     cx,
                 );
                 let root = self.root.clone();
-                cx.spawn(async move |_, cx| crate::keychain::unlock(cx, &root).await)
-                    .detach();
+                cx.spawn(async move |this, cx| {
+                    crate::keychain::unlock(cx, &root).await;
+                    // The folder is gone: the picker's list and the key
+                    // line are read again once the keychain answered.
+                    let _ = this.update(cx, |store, cx| {
+                        store.forget_saved_accounts();
+                        store.refresh_key_storage_line();
+                        cx.notify();
+                    });
+                })
+                .detach();
             }
             Err(error) => {
                 toast_error(
@@ -3633,15 +4194,36 @@ impl HushroomStore {
 
     /// Looks at how the data folder keeps the account's key: sealing happens
     /// when the account is opened, so it is looked at again each time
-    /// Settings is.
+    /// Settings is. Signed in, it is that account's own key that counts.
     fn refresh_key_storage_line(&mut self) {
         #[cfg(feature = "cordn")]
         {
             use hushroom_core::cordn::device_key::KeyStorage;
-            self.key_storage_line = match hushroom_core::cordn_chat::key_storage(&self.root) {
-                KeyStorage::Keychain => Some("Account key: sealed with this device's keychain"),
-                KeyStorage::File => Some("Account key: a file in the data folder, not sealed"),
-                KeyStorage::None => None,
+            let active = self
+                .app
+                .state
+                .account
+                .as_deref()
+                .and_then(hushroom_core::cordn::normalize_pubkey);
+            self.key_storage_line = match active {
+                Some(ref pubkey) => {
+                    match hushroom_core::cordn_chat::account_key_storage(&self.root, pubkey) {
+                        KeyStorage::Keychain => {
+                            Some("Account key: sealed with this device's keychain")
+                        }
+                        KeyStorage::File => {
+                            Some("Account key: a file in the data folder, not sealed")
+                        }
+                        KeyStorage::None => None,
+                    }
+                }
+                None => match hushroom_core::cordn_chat::key_storage(&self.root) {
+                    KeyStorage::Keychain => {
+                        Some("Account key: sealed with this device's keychain")
+                    }
+                    KeyStorage::File => Some("Account key: a file in the data folder, not sealed"),
+                    KeyStorage::None => None,
+                },
             };
         }
     }
@@ -3698,6 +4280,29 @@ impl HushroomStore {
     }
 
     pub fn is_channel_collapsed(&self, server: &str, category: &str) -> bool {
+        if let Some(account) = self.active_layout_account() {
+            if let Some(categories) = self
+                .layout
+                .collapsed_by_account
+                .get(&account)
+                .and_then(|servers| servers.get(server))
+            {
+                return categories.contains(category);
+            }
+            // Only the account that owned the folder before accounts reads
+            // the legacy list, and only while it has no entry of its own.
+            #[cfg(feature = "cordn")]
+            let legacy = !self.layout.collapsed_by_account.contains_key(&account)
+                && self.layout_lists_belong_to(&account);
+            #[cfg(not(feature = "cordn"))]
+            let legacy = true;
+            return legacy
+                && self
+                    .layout
+                    .collapsed
+                    .get(server)
+                    .is_some_and(|set| set.contains(category));
+        }
         self.layout
             .collapsed
             .get(server)
@@ -3710,9 +4315,36 @@ impl HushroomStore {
         category: &str,
         cx: &mut Context<Self>,
     ) {
-        let entry = self.layout.collapsed.entry(server.to_owned()).or_default();
-        if !entry.remove(category) {
-            entry.insert(category.to_owned());
+        if let Some(account) = self.active_layout_account() {
+            // The toggle lands in the account's own table. For the account
+            // that owned the folder before accounts, its first entry starts
+            // from the legacy view so the rest stay collapsed.
+            #[cfg(feature = "cordn")]
+            {
+                if !self.layout.collapsed_by_account.contains_key(&account)
+                    && self.layout_lists_belong_to(&account)
+                {
+                    let legacy = std::mem::take(&mut self.layout.collapsed);
+                    self.layout
+                        .collapsed_by_account
+                        .insert(account.clone(), legacy);
+                }
+            }
+            let entry = self
+                .layout
+                .collapsed_by_account
+                .entry(account)
+                .or_default()
+                .entry(server.to_owned())
+                .or_default();
+            if !entry.remove(category) {
+                entry.insert(category.to_owned());
+            }
+        } else {
+            let entry = self.layout.collapsed.entry(server.to_owned()).or_default();
+            if !entry.remove(category) {
+                entry.insert(category.to_owned());
+            }
         }
         self.schedule_save_layout(cx);
         cx.notify();
@@ -3780,6 +4412,17 @@ impl HushroomStore {
         0
     }
 
+    /// Welcomes alone — invitations waiting on this account, not the
+    /// join requests it sent as an admin — for the starter card's
+    /// "invitations ready" count.
+    pub fn pending_welcome_count(&self) -> usize {
+        #[cfg(feature = "cordn")]
+        if let Some(ref snap) = self.app.state.cordn {
+            return snap.welcomes.len();
+        }
+        0
+    }
+
     /// Computes which Inbox tab should be active when opening the popout.
     pub fn preferred_inbox_tab(&self) -> InboxTab {
         let unreads = self.app.state.rooms.iter().filter(|r| r.unread_badge()).count();
@@ -3805,6 +4448,16 @@ impl HushroomStore {
                 .update(cx, |s, _| s.set_scroll_y_synced(0.0));
             self.inbox_open = true;
         }
+        cx.notify();
+    }
+
+    /// Opens the Inbox on its Invites tab, scrolled to the top — for the
+    /// starter card's "invitations ready" button.
+    pub fn open_invites_inbox(&mut self, cx: &mut Context<Self>) {
+        self.inbox_tab = InboxTab::Invites;
+        self.inbox_scroll
+            .update(cx, |s, _| s.set_scroll_y_synced(0.0));
+        self.inbox_open = true;
         cx.notify();
     }
 

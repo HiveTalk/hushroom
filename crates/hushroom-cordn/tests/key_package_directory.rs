@@ -182,8 +182,13 @@ async fn cross_coordinator_group_invite_is_sent_as_a_private_join_link() {
     assert_eq!(requests.len(), 1);
     alice.approve_join_request(&requests[0]).await.unwrap();
     assert_eq!(bob.poll_inbox().await.unwrap().0, 1);
-    let welcome = bob.store_pending_welcomes().unwrap().remove(0);
-    assert_eq!(bob.accept_welcome(&welcome).await.unwrap().gid, group.gid);
+    // The join by link's welcome opens by itself; nothing is left to
+    // accept by hand.
+    assert_eq!(
+        bob.store_group(&group.gid).unwrap().map(|g| g.gid),
+        Some(group.gid.clone())
+    );
+    assert!(bob.store_pending_welcomes().unwrap().is_empty());
 }
 
 #[tokio::test]

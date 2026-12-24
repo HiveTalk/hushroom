@@ -5,9 +5,9 @@
 //! history pagination, unread banner, exact row-measured Jump-to-Message gliding, and Jump-to-Present pill.
 
 use kit::icons::{Icon, Lucide};
-use kit::ui::{Button, ButtonSize, ButtonVariant};
-use gpui::{rems, 
-    App, Entity, FontWeight, ListOffset, MouseButton, Window, div, list, prelude::*, px, svg,
+use kit::ui::{Button, ButtonSize, ButtonVariant, Pressable};
+use gpui::{rems,
+    App, Entity, FontWeight, ListOffset, MouseButton, SharedString, Window, div, list, prelude::*, px, svg,
 };
 use hushroom_core::application::Action;
 
@@ -49,6 +49,8 @@ pub fn render_timeline_with_options(
         synced_unread_seq,
         voice_state,
         has_active_call_ann,
+        starter_card,
+        invite_count,
     ) = {
         let s = store.read(cx);
         let sel_room = s.app.state.selected_room().cloned();
@@ -76,10 +78,20 @@ pub fn render_timeline_with_options(
             s.synced_unread_seq,
             s.app.state.voice.clone(),
             active_ann,
+            starter_card_eligible(&s),
+            s.pending_welcome_count(),
         )
     };
 
     let Some(room) = selected_room else {
+        #[cfg(feature = "cordn")]
+        {
+            if starter_card {
+                return render_starter_card(store, invite_count, &p, cx);
+            }
+        }
+        #[cfg(not(feature = "cordn"))]
+        let _ = (starter_card, invite_count);
         return render_no_room_selected(&p);
     };
 
@@ -498,6 +510,210 @@ fn render_room_welcome(
                     .child("End-to-end encrypted with MLS (RFC 9420) & NIP-59 gift-wrap"),
             )
         })
+        .into_any_element()
+}
+
+/// The `"No chats yet."` onboarding card replaces the generic placeholder
+/// only while a signed-in, non-preview account has literally no rooms — once
+/// any room exists the normal no-selection view returns.
+#[cfg(feature = "cordn")]
+fn starter_card_eligible(s: &HushroomStore) -> bool {
+    s.app.state.account.is_some()
+        && !s.app.state.preview
+        && !s.app.state.busy
+        && s.app.state.rooms.is_empty()
+        && s.app.state.cordn.is_some()
+}
+
+#[cfg(not(feature = "cordn"))]
+fn starter_card_eligible(_s: &HushroomStore) -> bool {
+    false
+}
+
+#[cfg(feature = "cordn")]
+fn render_starter_card(
+    store: &Entity<HushroomStore>,
+    invite_count: usize,
+    p: &HushroomPalette,
+    cx: &App,
+) -> gpui::AnyElement {
+    use crate::ui::store::JoinTab;
+
+    let starters = hushroom_core::cordn::instance::active().starter_groups;
+    let mut join_buttons = Vec::with_capacity(starters.len());
+    {
+        let s = store.read(cx);
+        for group in starters {
+            let pending = s.starter_link_pending(group.link);
+            let requested = s.starter_link_requested(group.link);
+            let label: SharedString = if pending {
+                "Sending request…".into()
+            } else if requested {
+                format!("Waiting to join {}", group.name).into()
+            } else {
+                format!("Join {}", group.name).into()
+            };
+            let st = store.clone();
+            let link = group.link.to_owned();
+            join_buttons.push(
+                Button::new(format!("starter-join-{}", group.name), label)
+                    .variant(ButtonVariant::Default)
+                    .size(ButtonSize::Lg)
+                    .full_width(true)
+                    .disabled(pending || requested)
+                    .on_click(move |_, _, cx| {
+                        st.update(cx, |st, cx| st.request_starter_room(&link, cx));
+                    }),
+            );
+        }
+    }
+
+    let tile = |id: &'static str,
+                icon: Lucide,
+                title: &'static str,
+                caption: &'static str,
+                tab: JoinTab| {
+        let st = store.clone();
+        let hover_bg = p.row_hover;
+        Pressable::new(id)
+            .on_click(move |_, _, cx| {
+                st.update(cx, |st, cx| {
+                    st.join_tab = tab;
+                    st.dispatch(Action::OpenJoinServer, cx);
+                });
+            })
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_1p5()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(p.line)
+            .bg(p.raised)
+            .state_style(kit::base::StateStyle::new().hover(move |st| st.bg(hover_bg)))
+            .child(
+                Icon::new(icon)
+                    .size(px(16.0))
+                    .color(p.accent),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(caption),
+            )
+            .into_any_element()
+    };
+
+    div()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .bg(p.chat)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_4()
+        .p_6()
+        .child(
+            div()
+                .w_full()
+                .max_w(px(440.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_4()
+                .p_6()
+                .rounded_lg()
+                .border_1()
+                .border_color(p.line)
+                .bg(p.raised)
+                .child(
+                    svg()
+                        .path("hushroom/logo.svg")
+                        .size(px(36.0))
+                        .text_color(p.faint),
+                )
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.text)
+                        .child("No chats yet."),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .text_center()
+                        .child("Start a conversation, or join a community room to see how it feels."),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .children(join_buttons),
+                )
+                .when(invite_count > 0, |d| {
+                    let st = store.clone();
+                    d.child(
+                        Button::new("starter-open-invites", format!("Open Inbox ({invite_count} invitations ready)"))
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .full_width(true)
+                            .icon(Lucide::Inbox)
+                            .on_click(move |_, _, cx| {
+                                st.update(cx, |st, cx| st.open_invites_inbox(cx));
+                            }),
+                    )
+                })
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child("The room opens automatically when you're let in."),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .grid()
+                        .grid_cols(3)
+                        .gap_2()
+                        .child(tile(
+                            "starter-find-people",
+                            Lucide::Users,
+                            "Find people",
+                            "Anyone you can reach",
+                            JoinTab::NewDm,
+                        ))
+                        .child(tile(
+                            "starter-create-group",
+                            Lucide::FolderPlus,
+                            "Create group",
+                            "Invite people you know",
+                            JoinTab::CreateGroup,
+                        ))
+                        .child(tile(
+                            "starter-open-link",
+                            Lucide::Link,
+                            "Open a link",
+                            "Paste a cordn1 link",
+                            JoinTab::JoinLink,
+                        )),
+                ),
+        )
         .into_any_element()
 }
 

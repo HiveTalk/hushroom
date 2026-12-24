@@ -10,9 +10,10 @@ use anyhow::Context;
 pub mod cordn {
     pub use hushroom_cordn::codec::nip30::{BuiltInPack, Nip30};
     pub use hushroom_cordn::group_ref::GroupRef;
+    pub use hushroom_cordn::instance;
     pub use hushroom_cordn::links;
     pub use hushroom_cordn::nostr::references;
-    pub use hushroom_cordn::nostr::bech32::encode_npub;
+    pub use hushroom_cordn::nostr::bech32::{encode_npub, normalize_pubkey};
     pub use hushroom_cordn::device_key;
 }
 

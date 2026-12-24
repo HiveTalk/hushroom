@@ -15,6 +15,15 @@ pub struct DefaultCoordinator {
     pub relays: &'static [&'static str],
 }
 
+/// A community room the instance offers an account with no chats yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StarterGroup {
+    pub name: &'static str,
+    pub description: &'static str,
+    /// The room's `cordn1` invite code, `?m=` name and icon included.
+    pub link: &'static str,
+}
+
 /// What one deployment of Cordn supplies. Every list seeds a setting the
 /// person can change afterwards; none of it is part of the wire protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +36,8 @@ pub struct InstanceProfile {
     pub web_origin: &'static str,
     /// The group a new account is invited to.
     pub welcome_group_link: &'static str,
+    /// The community rooms an account with no chats yet is offered.
+    pub starter_groups: &'static [StarterGroup],
     /// Relays tried for a coordinator the account has no relays for.
     pub coordinator_fallback_relays: &'static [&'static str],
     /// Where profiles and relay lists are looked up.
@@ -71,6 +82,15 @@ impl InstanceProfile {
 /// keep working, since every known site is read.
 pub const HUSHROOM_WEB_ORIGIN: &str = "https://cordn.net/";
 
+/// The `cordn1` invite code of The Hushroom, the group a new account is
+/// invited to and the first starter room: written once so the welcome
+/// link and the starter list can never name different rooms.
+macro_rules! hushroom_group_invite {
+    () => {
+        "cordn1qgwhwumn8ghj7cm0wfjxutnhd9ex2tngd9mx2arpd34jummjvuqjqnksxlc6lcxalact8vlc64hh9x3gsd0p6kqn36f2yg984acj0l4sqqjxyve5v3jrsd3594jnxdp4956rvcec943rwvm994jngve5v5enwdp4xqmxgtqxcsp?m=eyJuYW1lIjoiVGhlIEh1c2hyb29tIiwiaWNvbiI6IkgifQ"
+    };
+}
+
 /// Hushroom's Cordn instance: what a new Hushroom account starts with. The values
 /// began as the Staircase app's defaults (`AppEnvironment.kt` and
 /// `StaircaseDefaults` upstream), so the two clients meet on the same
@@ -78,6 +98,11 @@ pub const HUSHROOM_WEB_ORIGIN: &str = "https://cordn.net/";
 pub const HUSHROOM: InstanceProfile = InstanceProfile {
     name: "Hushroom",
     coordinators: &[
+        DefaultCoordinator {
+            pubkey: "4ed037f1afe0ddff70b3b3f8d56f729a28835e1d58138e92a220a7af7127feb0",
+            label: "Hushwire Coordinator",
+            relays: &["wss://cordn.wire.hivetalk.org"],
+        },
         DefaultCoordinator {
             pubkey: "40e03e4d9527cc3789c8eb024764db2cccc9210cfdae8981735561f13ceb16e1",
             label: "cordn.feeds.relay.tools",
@@ -96,7 +121,12 @@ pub const HUSHROOM: InstanceProfile = InstanceProfile {
     ],
     web_origin: HUSHROOM_WEB_ORIGIN,
     // The group's own name, carried in `m=`, is the one its admins gave it.
-    welcome_group_link: "https://cordn.net/chat/cordn1qgwhwumn8ghj7cm0wfjxutnxv4jkguewwfjkccte9e6x7mmvwvqjqs8q8exe2f7vx7yu36czgajdktxveysseldw3xqhx4tp7y7wk9hpqqjrjvtxxcmk2ce395ckvepe956rgdps943rvcnr94nrgdnp8qer2vesvy6k2jv4wzt?m=eyJuYW1lIjoiV2VsY29tZSBDb3JkbiBTdGFpcmNhc2UifQ",
+    welcome_group_link: concat!("https://cordn.net/chat/", hushroom_group_invite!()),
+    starter_groups: &[StarterGroup {
+        name: "The Hushroom",
+        description: "The community room of the Hushroom instance.",
+        link: hushroom_group_invite!(),
+    }],
     coordinator_fallback_relays: &["wss://nos.lol"],
     profile_relays: &[
         "wss://relay.primal.net",
@@ -157,5 +187,62 @@ mod tests {
         );
         assert!(instance.call_servers.contains(&instance.call_service));
         assert!(instance.welcome_group_link.starts_with(instance.web_origin));
+    }
+
+    /// The only starter room links to the same group as the welcome link.
+    #[test]
+    fn the_hushroom_is_the_only_starter_room() {
+        use crate::links::{self, CordnLink};
+
+        let starter_gid = |link: &str| match links::parse(link).link {
+            Some(CordnLink::Group { reference, .. }) => reference.gid,
+            other => panic!("not a group link: {other:?}"),
+        };
+        let instance = active();
+        assert_eq!(instance.starter_groups.len(), 1);
+        assert_eq!(instance.starter_groups[0].name, "The Hushroom");
+        assert_eq!(
+            starter_gid(instance.starter_groups[0].link),
+            "b34dd864-e345-46c8-b73e-e434e374506d"
+        );
+        // The welcome link is the starter room's, on the web.
+        assert_eq!(
+            instance.welcome_group_link,
+            format!(
+                "{}chat/{}",
+                instance.web_origin, instance.starter_groups[0].link
+            )
+        );
+    }
+
+    /// The Hushroom's coordinator and its relays are seeded for a new
+    /// account. The constructor returns before any networking.
+    #[test]
+    fn a_new_account_starts_with_the_hushrooms_coordinator() {
+        use crate::links::{self, CordnLink};
+        use crate::runtime::{AccountRuntime, TransportOverride};
+
+        let dir = tempfile::tempdir().unwrap();
+        let runtime =
+            AccountRuntime::create_identity(dir.path(), None, TransportOverride::RealRelays)
+                .unwrap();
+        let coordinators = runtime.store_coordinators().unwrap();
+        assert_eq!(coordinators.len(), 4);
+        let Some(CordnLink::Group { reference, .. }) =
+            links::parse(active().starter_groups[0].link).link
+        else {
+            panic!("invalid Hushroom starter link");
+        };
+        let coordinator = coordinators
+            .iter()
+            .find(|c| Some(c.pubkey.as_str()) == reference.coordinator_pubkey.as_deref())
+            .expect("The Hushroom's coordinator must be seeded");
+        assert!(coordinator.is_default);
+        assert_eq!(
+            runtime.default_coordinator_pubkey().unwrap(),
+            coordinator.pubkey
+        );
+        assert_eq!(coordinator.label, "Hushwire Coordinator");
+        assert_eq!(reference.relays, coordinator.relays);
     }
 }

@@ -1105,10 +1105,10 @@ mod tests {
                 metadata,
                 target,
             }) => {
-                assert!(!reference.gid.is_empty());
+                assert_eq!(reference.gid, "b34dd864-e345-46c8-b73e-e434e374506d");
                 assert_eq!(
                     metadata.as_ref().and_then(|m| m.name.as_deref()),
-                    Some("Welcome Cordn Staircase")
+                    Some("The Hushroom")
                 );
                 assert_eq!(target, GroupTarget::Chat);
             }
@@ -1138,11 +1138,14 @@ mod tests {
         ] {
             assert_eq!(group(&link), want, "{link}");
         }
-        // the welcome group's old Staircase link is the same group as its new one
+        // the old welcome group's Staircase link is the same group as its
+        // cordn.net form — a different room than the new welcome group
         let old_welcome = "https://staircase.chat/app/#cordn1qgwhwumn8ghj7cm0wfjxutnxv4jkguewwfjkccte9e6x7mmvwvqjqs8q8exe2f7vx7yu36czgajdktxveysseldw3xqhx4tp7y7wk9hpqqjrjvtxxcmk2ce395ckvepe956rgdps943rvcnr94nrgdnp8qer2vesvy6k2jv4wzt?m=eyJuYW1lIjoiV2VsY29tZSBDb3JkbiBTdGFpcmNhc2UifQ";
         assert_eq!(
             parse(old_welcome),
-            parse(instance::active().welcome_group_link)
+            parse(
+                "https://cordn.net/chat/cordn1qgwhwumn8ghj7cm0wfjxutnxv4jkguewwfjkccte9e6x7mmvwvqjqs8q8exe2f7vx7yu36czgajdktxveysseldw3xqhx4tp7y7wk9hpqqjrjvtxxcmk2ce395ckvepe956rgdps943rvcnr94nrgdnp8qer2vesvy6k2jv4wzt?m=eyJuYW1lIjoiV2VsY29tZSBDb3JkbiBTdGFpcmNhc2UifQ"
+            )
         );
 
         assert_eq!(

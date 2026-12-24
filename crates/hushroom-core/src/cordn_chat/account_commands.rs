@@ -103,9 +103,12 @@ impl Cordn {
             CordnCommand::ShareInviteLink { room, web_link } => {
                 self.on_share_invite_link(room, web_link)
             }
-            CordnCommand::JoinByLink { link } => self.on_join_by_link(link).await,
+            CordnCommand::JoinByLink { link } => self.on_join_by_link(link, events).await,
             CordnCommand::AcceptWelcome { kp_ref } => self.on_accept_welcome(kp_ref, events).await,
             CordnCommand::DeclineWelcome { kp_ref } => self.on_decline_welcome(kp_ref, events),
+            CordnCommand::StopWaitingForJoin { coordinator, gid } => {
+                self.on_stop_waiting_for_join(coordinator, gid, events)
+            }
             CordnCommand::ApproveJoinRequest { gid, requester_pk } => {
                 self.on_approve_join_request(gid, requester_pk).await
             }
@@ -737,18 +740,24 @@ impl Cordn {
         let _ = done_tx.send(Done::InviteLink { room, link });
     }
 
-    async fn on_join_by_link(&mut self, link: String) {
+    async fn on_join_by_link(&mut self, link: String, events: &UnboundedSender<Event>) {
         let rt = self.runtime.clone();
-        let done_tx = self.done_tx.clone();
+        let ev_tx = events.clone();
         self.tasks.spawn(async move {
-            match rt.request_join_link(&link).await {
+            let asked = link.clone();
+            match rt.request_join_link(&asked).await {
                 Ok(_) => {
+                    let _ = ev_tx.send(Event::JoinLinkResult {
+                        link: asked,
+                        result: Ok(()),
+                    });
                     let _ = rt.poll_inbox().await;
                 }
                 Err(e) => {
-                    let _ = done_tx.send(Done::OperationNotice(Some(format!(
-                        "Couldn't join group: {e}"
-                    ))));
+                    let _ = ev_tx.send(Event::JoinLinkResult {
+                        link: asked,
+                        result: Err(e.to_string()),
+                    });
                 }
             }
         });
@@ -787,6 +796,19 @@ impl Cordn {
         };
         if let Err(e) = self.runtime.decline_welcome(&w) {
             let _ = events.send(Event::Error(format!("Couldn't decline invite: {e}")));
+        } else {
+            self.publish_snapshot(events);
+        }
+    }
+
+    fn on_stop_waiting_for_join(
+        &mut self,
+        coordinator: String,
+        gid: String,
+        events: &UnboundedSender<Event>,
+    ) {
+        if let Err(e) = self.runtime.stop_waiting_for_join(&coordinator, &gid) {
+            let _ = events.send(Event::Error(format!("Couldn't stop waiting: {e}")));
         } else {
             self.publish_snapshot(events);
         }

@@ -106,6 +106,12 @@ impl AccountSigner {
         }
     }
 
+    pub async fn shutdown(&self) {
+        if let Self::Nip46(c) = self {
+            c.shutdown().await;
+        }
+    }
+
     pub async fn sign_event(
         &self,
         created_at: i64,

@@ -267,7 +267,19 @@ pub struct Layout {
     pub show_idle: Option<bool>,
     pub skip_call_prompt: bool,
     pub activity_cards_hidden: bool,
+    /// The DMs and groups pinned on this device. With several accounts
+    /// saved, [`Self::pinned_by_account`] holds each one's instead, keyed
+    /// by npub; this stays only so a folder from before accounts can move
+    /// its list to its owner's entry.
     pub pinned: Vec<String>,
+    /// Each saved account's pinned DMs and groups, by its npub.
+    #[serde(default)]
+    pub pinned_by_account: BTreeMap<String, Vec<String>>,
+    /// Each saved account's collapsed channel categories, by its npub:
+    /// server, then the categories collapsed on it. [`Self::collapsed`]
+    /// above is the pre-accounts list kept for the same migration.
+    #[serde(default)]
+    pub collapsed_by_account: BTreeMap<String, HashMap<String, BTreeSet<String>>>,
     pub twelve_hour_clock: bool,
     pub clock_seconds: bool,
     pub date_format: Option<i32>,
@@ -390,11 +402,14 @@ fn earlier_install(root: &Path) -> bool {
 impl Layout {
     pub fn read(root: &Path) -> Self {
         let saved = std::fs::read(root.join(LAYOUT_FILE)).ok();
-        let layout = Self::from_saved(saved.as_deref(), earlier_install(root));
+        let earlier = earlier_install(root);
+        let mut layout = Self::from_saved(saved.as_deref(), earlier);
+        if saved.is_none() && !earlier && !root.join("accounts").exists() {
+            layout.sidebar_layout = SidebarLayout::FolderRail;
+        }
         if saved.is_none() {
-            // Written at once, so the theme this start chose is kept even
-            // when nothing else is changed: a later start would otherwise
-            // see this install's account and take it for an earlier one.
+            // Keep the defaults chosen on this start even if no settings
+            // change and an account is created before the next one.
             layout.write(root);
         }
         layout
@@ -661,6 +676,28 @@ mod tests {
         let saved = serde_json::to_vec(&new).unwrap();
         let again = Layout::from_saved(Some(&saved), true);
         assert_eq!(again.theme.as_deref(), Some("hushroom"));
+    }
+
+    #[test]
+    fn a_new_install_starts_with_folder_rail_and_keeps_it() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(Layout::read(root.path()).sidebar_layout, SidebarLayout::FolderRail);
+        std::fs::create_dir(root.path().join("accounts")).unwrap();
+        assert_eq!(Layout::read(root.path()).sidebar_layout, SidebarLayout::FolderRail);
+    }
+
+    #[test]
+    fn an_existing_install_keeps_its_sidebar_layout() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("accounts")).unwrap();
+        assert_eq!(Layout::read(root.path()).sidebar_layout, SidebarLayout::Coordinators);
+        for (saved, expect) in [
+            (&b"{}"[..], SidebarLayout::Coordinators),
+            (&br#"{"sidebar_layout":"sections"}"#[..], SidebarLayout::Sections),
+        ] {
+            std::fs::write(root.path().join(LAYOUT_FILE), saved).unwrap();
+            assert_eq!(Layout::read(root.path()).sidebar_layout, expect);
+        }
     }
 
     #[test]

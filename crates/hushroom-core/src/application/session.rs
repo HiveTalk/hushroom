@@ -19,6 +19,22 @@ impl Application {
         }
     }
 
+    /// Parks the signed-in account without signing it out, then resumes
+    /// `next` — or the sign-in screen when `None` — once it has stopped.
+    pub(super) fn park(&mut self, next: Option<String>) -> Vec<Effect> {
+        if self.state.busy
+            || !self.state.sending.is_empty()
+            || self.state.preview
+            || self.state.account.is_none()
+        {
+            return vec![];
+        }
+        self.switch_to = next;
+        self.state.busy = true;
+        self.state.notice = Some("Switching identities...".into());
+        vec![Effect::Backend(Command::Park)]
+    }
+
     /// Call when the backend could not accept an effect's command.
     pub fn backend_failed(&mut self, command: &Command) {
         match command {
@@ -42,6 +58,10 @@ impl Application {
             Command::Logout => {
                 self.state.busy = false;
             }
+            Command::Park => {
+                self.switch_to = None;
+                self.state.busy = false;
+            }
             _ => {}
         }
         self.state.online = false;
@@ -55,6 +75,8 @@ impl Application {
         self.state.online = false;
         self.state.sending.clear();
         self.state.loading_history = false;
+        // A switch that never happened is not inherited by a later sign-out.
+        self.switch_to = None;
         // A zoomed picture's decode on its way won't answer now.
         self.sharp_loading = None;
         if self.state.account.is_some() && (self.state.notice.is_none() || was_busy) {
@@ -66,10 +88,22 @@ impl Application {
         let selection_version = self.state.selection_version.wrapping_add(1);
         let reset_version = self.state.reset_version.wrapping_add(1);
         let reaction_uses = std::mem::take(&mut self.reaction_uses);
-        let pinned = std::mem::take(&mut self.state.pinned);
+        // Device-level choices survive an account change; what belonged to
+        // the account — its pins among them — does not.
+        let media = self.state.media;
+        let strip_tracking = self.state.strip_tracking;
+        let hide_nameplates = self.state.hide_nameplates;
+        let skip_call_prompt = self.state.skip_call_prompt;
+        let cosmetics = self.state.cosmetics;
+        let window_unfocused = self.window_unfocused;
         *self = Self::default();
         self.reaction_uses = reaction_uses;
-        self.state.pinned = pinned;
+        self.state.media = media;
+        self.state.strip_tracking = strip_tracking;
+        self.state.hide_nameplates = hide_nameplates;
+        self.state.skip_call_prompt = skip_call_prompt;
+        self.state.cosmetics = cosmetics;
+        self.window_unfocused = window_unfocused;
         self.state.selection_version = selection_version;
         self.state.reset_version = reset_version;
     }

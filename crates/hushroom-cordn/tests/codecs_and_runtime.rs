@@ -184,6 +184,71 @@ fn backup_codec_and_envelope_match_cordn_web() {
     assert!(can_restore(tmp.path()));
 }
 
+/// A backup that cannot be opened or verified never reaches the folder:
+/// preparation happens in memory first, so a wrong passphrase, a missing
+/// secret key or a backup for another identity leaves no directory.
+#[test]
+fn a_failed_restore_never_opens_the_folder() {
+    let dir = backup_dir();
+    let locked = std::fs::read_to_string(dir.join("cordn-web-passphrase.json")).unwrap();
+    let plain = std::fs::read_to_string(dir.join("cordn-web-plain.json")).unwrap();
+    let relay = Arc::new(InMemoryRelay::new());
+
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("never-made");
+
+    // A wrong passphrase and a missing one both fail before the open.
+    for passphrase in [Some("wrong passphrase"), None] {
+        let err = AccountRuntime::restore_backup(
+            &missing,
+            &locked,
+            passphrase,
+            None,
+            TransportOverride::Fixed(relay.clone()),
+        )
+        .err()
+        .expect("a backup that does not open must fail");
+        assert!(err.to_string().contains("passphrase"), "{err}");
+        assert!(!missing.exists(), "the folder was opened anyway");
+    }
+
+    // A NIP-44-locked backup without its key fails the same way.
+    let signer = NostrKeys::generate();
+    let nip44 = BackupEnvelope::seal_with_signer(&plain, &signer, signer.public_key_hex()).unwrap();
+    let err = AccountRuntime::restore_backup(
+        &missing,
+        &nip44,
+        None,
+        None,
+        TransportOverride::Fixed(relay.clone()),
+    )
+    .err()
+    .expect("a locked backup without its key must fail");
+    assert!(err.to_string().contains("nsec"), "{err}");
+    assert!(!missing.exists());
+
+    // Preparation itself reports the failure and names no folder.
+    assert!(AccountRuntime::prepare_backup_restore(&locked, Some("wrong"), None).is_err());
+
+    // A prepared restore opens the folder and lands the account.
+    let prepared =
+        AccountRuntime::prepare_backup_restore(&plain, None, None).expect("plain fixture opens");
+    let doc = BackupCodec::decode(&plain).unwrap();
+    assert_eq!(
+        prepared.pubkey_hex().to_ascii_lowercase(),
+        doc.manifest.owner_pubkey.to_ascii_lowercase()
+    );
+    let pubkey = prepared.pubkey_hex().to_string();
+    let runtime = AccountRuntime::restore_backup_prepared(
+        &missing,
+        prepared,
+        TransportOverride::Fixed(relay.clone()),
+    )
+    .expect("prepared restore");
+    assert_eq!(runtime.pubkey_hex(), pubkey);
+    assert!(missing.exists());
+}
+
 #[derive(Clone)]
 struct MsgItem {
     id: String,
@@ -618,8 +683,11 @@ async fn runtime_two_account_e2e_over_fake_cordn() {
 
     let (charlie_w, _) = charlie.poll_inbox().await.unwrap();
     assert_eq!(charlie_w, 1);
-    let c_welcomes = charlie.store_pending_welcomes().unwrap();
-    charlie.accept_welcome(&c_welcomes[0]).await.unwrap();
+    // The join by link's welcome opens by itself; nothing is left to
+    // accept by hand.
+    let charlie_group = charlie.store_group(&created.gid).unwrap().unwrap();
+    assert_eq!(charlie_group.gid, created.gid);
+    assert!(charlie.store_pending_welcomes().unwrap().is_empty());
 
     // Alice sends a message in the new epoch; Bob & Charlie both receive it
     let welcome = alice
@@ -1260,4 +1328,272 @@ async fn a_files_caption_carries_its_custom_emoji() {
     let emoji = EmojiMedia::find(&row.tags).remove("party").unwrap();
     let key = row.media_key.as_deref().unwrap();
     assert_eq!(bob.download_media(&emoji.media, key).await.unwrap(), party);
+}
+
+#[tokio::test]
+async fn a_join_link_keeps_a_known_coordinator_and_adds_a_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let relay = Arc::new(InMemoryRelay::new());
+    let coord = FakeCordnServer::start(relay.clone());
+    let coord_pk = coord.keys.public_key_hex().to_string();
+    let coord2 = FakeCordnServer::start(relay.clone());
+    let coord2_pk = coord2.keys.public_key_hex().to_string();
+
+    let rt = AccountRuntime::create_identity(
+        dir.path(),
+        Some("Joiner"),
+        TransportOverride::Fixed(relay.clone()),
+    )
+    .unwrap();
+    // The account already runs this coordinator under a name, relays and
+    // the default flag of its own.
+    rt.add_coordinator(
+        &coord_pk,
+        Some("My Coordinator"),
+        vec!["wss://relay.example".into()],
+        true,
+    )
+    .unwrap();
+
+    // A link naming it, with relays of its own, must not rewrite the record.
+    let gid = "11111111-2222-3333-4444-555555555555".to_owned();
+    let link = hushroom_cordn::links::group_code(
+        &hushroom_cordn::links::GroupRef::new(
+            gid.clone(),
+            Some(coord_pk.clone()),
+            vec!["wss://link.example".into()],
+        ),
+        Some("Room"),
+        None,
+    )
+    .unwrap();
+    let req_ref = rt.request_join_link(&link).await.unwrap();
+    assert_eq!(req_ref.gid, gid);
+    let kept = rt
+        .store_coordinators()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.pubkey == coord_pk)
+        .unwrap();
+    assert_eq!(kept.label, "My Coordinator");
+    assert!(kept.is_default);
+    assert_eq!(kept.relays, vec!["wss://relay.example".to_string()]);
+    // The join request still reached the known coordinator.
+    assert_eq!(coord.joins.lock().await.len(), 1);
+
+    // A link for a coordinator the account does not have adds it, with the
+    // link's relays.
+    let gid2 = "99999999-8888-7777-6666-555555555555".to_owned();
+    let link2 = hushroom_cordn::links::group_code(
+        &hushroom_cordn::links::GroupRef::new(
+            gid2.clone(),
+            Some(coord2_pk.clone()),
+            vec!["wss://new.example".into()],
+        ),
+        Some("Other Room"),
+        None,
+    )
+    .unwrap();
+    rt.request_join_link(&link2).await.unwrap();
+    let added = rt
+        .store_coordinators()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.pubkey == coord2_pk)
+        .unwrap();
+    assert!(!added.is_default);
+    assert_eq!(added.relays, vec!["wss://new.example".to_string()]);
+    assert_eq!(coord2.joins.lock().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_requested_room_opens_after_auto_approval_but_unsolicited_welcomes_wait() {
+    let relay = Arc::new(InMemoryRelay::new());
+    let coord = FakeCordnServer::start(relay.clone());
+    let coord_pk = coord.keys.public_key_hex().to_string();
+
+    let admin_dir = tempfile::tempdir().unwrap();
+    let joiner_dir = tempfile::tempdir().unwrap();
+    let direct_dir = tempfile::tempdir().unwrap();
+    let admin = AccountRuntime::create_identity(
+        admin_dir.path(),
+        Some("Admin"),
+        TransportOverride::Fixed(relay.clone()),
+    )
+    .unwrap();
+    let joiner = AccountRuntime::create_identity(
+        joiner_dir.path(),
+        Some("Joiner"),
+        TransportOverride::Fixed(relay.clone()),
+    )
+    .unwrap();
+    let direct = AccountRuntime::create_identity(
+        direct_dir.path(),
+        Some("Direct"),
+        TransportOverride::Fixed(relay.clone()),
+    )
+    .unwrap();
+    for rt in [&admin, &joiner, &direct] {
+        rt.add_coordinator(&coord_pk, Some("Local Fake"), vec![], true)
+            .unwrap();
+        rt.reconcile_key_packages(&coord_pk).await.unwrap();
+    }
+
+    // Two rooms on the one coordinator admit requests on their own; a
+    // third only takes direct invitations.
+    let requested = admin
+        .create_group(Some(&coord_pk), "Requested", "", vec![], None)
+        .await
+        .unwrap();
+    let cancelled = admin
+        .create_group(Some(&coord_pk), "Cancelled", "", vec![], None)
+        .await
+        .unwrap();
+    let unsolicited = admin
+        .create_group(Some(&coord_pk), "Unsolicited", "", vec![], None)
+        .await
+        .unwrap();
+    admin
+        .save_folders(
+            &FolderDoc::default()
+                .set_auto_admit_chat(&requested.gid, true, 100, "test")
+                .set_auto_admit_chat(&cancelled.gid, true, 100, "test"),
+        )
+        .unwrap();
+
+    // The joiner asks for both auto-admit rooms by link. Until an admin
+    // approves, the requests are only requests: no group exists.
+    let requested_link = admin.share_group_link(&requested.gid, false).unwrap();
+    let cancelled_link = admin.share_group_link(&cancelled.gid, false).unwrap();
+    joiner.request_join_link(&requested_link).await.unwrap();
+    joiner.request_join_link(&cancelled_link).await.unwrap();
+    let waits = joiner.store_sent_join_requests().unwrap();
+    assert_eq!(waits.len(), 2);
+    for gid in [&requested.gid, &cancelled.gid] {
+        assert!(
+            waits
+                .iter()
+                .any(|r| r.coordinator == coord_pk && &r.gid == gid),
+            "sent request for {gid} is kept"
+        );
+    }
+    joiner.poll_inbox().await.unwrap();
+    assert!(joiner.store_group_info(&requested.gid).unwrap().is_none());
+    assert!(joiner.store_group_info(&cancelled.gid).unwrap().is_none());
+
+    // The wait is the account store's, so a restart keeps it.
+    let keys = joiner.keys().as_ref().clone();
+    let joiner_path = joiner_dir.path().to_path_buf();
+    drop(joiner);
+    let joiner =
+        AccountRuntime::from_keys(&joiner_path, keys, TransportOverride::Fixed(relay.clone()))
+            .unwrap();
+    assert_eq!(joiner.store_sent_join_requests().unwrap().len(), 2);
+
+    // Stop waiting on the second room before the admin's poll: its request
+    // still sits with the coordinator, so approval still happens — the
+    // welcome just lands in the Inbox instead of opening a room.
+    joiner
+        .stop_waiting_for_join(&coord_pk, &cancelled.gid)
+        .unwrap();
+    assert_eq!(joiner.store_sent_join_requests().unwrap().len(), 1);
+
+    let mut joiner_events = joiner.subscribe();
+
+    // The admin's poll alone admits both requests; no approve call happens
+    // below. Direct invitations that match no sent request arrive beside
+    // them: one for the joiner, one for a third identity.
+    admin.poll_inbox().await.unwrap();
+    admin
+        .invite_members(
+            &unsolicited.gid,
+            &[joiner.pubkey_hex(), direct.pubkey_hex()],
+        )
+        .await
+        .unwrap();
+
+    // The joiner's poll brings every welcome; only the one its live
+    // request named opens its room.
+    joiner.poll_inbox().await.unwrap();
+    assert!(joiner.store_group_info(&requested.gid).unwrap().is_some());
+    assert!(joiner.store_group_info(&cancelled.gid).unwrap().is_none());
+    assert!(joiner.store_group_info(&unsolicited.gid).unwrap().is_none());
+    assert!(joiner.store_sent_join_requests().unwrap().is_empty());
+
+    let pending = joiner.store_pending_welcomes().unwrap();
+    for gid in [&cancelled.gid, &unsolicited.gid] {
+        assert!(
+            pending
+                .iter()
+                .any(|w| w.status == "pending" && w.gid.as_deref() == Some(gid.as_str())),
+            "the welcome for {gid} stays pending in the Inbox"
+        );
+    }
+    assert!(
+        !pending
+            .iter()
+            .any(|w| w.gid.as_deref() == Some(requested.gid.as_str())),
+        "the joined room's welcome is answered"
+    );
+
+    // The room is announced exactly once, and repeat polls neither reopen
+    // it nor send the announcement again.
+    let mut joined = 0;
+    while let Ok(event) = joiner_events.try_recv() {
+        if let RuntimeEvent::RequestedRoomJoined { gid } = event
+            && gid == requested.gid
+        {
+            joined += 1;
+        }
+    }
+    assert_eq!(joined, 1);
+    joiner.poll_inbox().await.unwrap();
+    joiner.poll_inbox().await.unwrap();
+    let mut again = 0;
+    while let Ok(event) = joiner_events.try_recv() {
+        if let RuntimeEvent::RequestedRoomJoined { gid } = event
+            && gid == requested.gid
+        {
+            again += 1;
+        }
+    }
+    assert_eq!(again, 0);
+    assert_eq!(joiner.store_pending_welcomes().unwrap().len(), 2);
+
+    // A record read before its welcome was answered is stale: accepting it
+    // once still joins (it was pending), answering it again does nothing,
+    // and declining the answered welcome writes nothing either.
+    let stale = pending
+        .iter()
+        .find(|w| w.gid.as_deref() == Some(unsolicited.gid.as_str()))
+        .unwrap();
+    joiner.accept_welcome(stale).await.unwrap();
+    assert!(joiner.accept_welcome(stale).await.is_err());
+    joiner.decline_welcome(stale).unwrap();
+    assert!(
+        joiner
+            .store_group_info(&unsolicited.gid)
+            .unwrap()
+            .is_some_and(|g| g.status == "active")
+    );
+
+    // The third identity was only invited: its welcome waits in the Inbox
+    // too, and nothing announces a room for it.
+    let mut direct_events = direct.subscribe();
+    direct.poll_inbox().await.unwrap();
+    assert!(direct.store_group_info(&unsolicited.gid).unwrap().is_none());
+    assert!(
+        direct
+            .store_pending_welcomes()
+            .unwrap()
+            .iter()
+            .any(|w| w.gid.as_deref() == Some(unsolicited.gid.as_str()))
+    );
+    let mut direct_joined = false;
+    while let Ok(event) = direct_events.try_recv() {
+        if matches!(event, RuntimeEvent::RequestedRoomJoined { .. }) {
+            direct_joined = true;
+        }
+    }
+    assert!(!direct_joined);
 }
