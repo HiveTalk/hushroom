@@ -1,83 +1,51 @@
 # Cordn Feature Gap Analysis: Hushroom vs Protocol Spec & Web Client
 
-This document details the features defined in the Cordn protocol specifications (`spec/` in the `Cordn-msg/cordn` repository) and implemented in the original reference web client ([`Cordn-msg/cordn-web`](https://github.com/Cordn-msg/cordn-web) / `cordn.net`) that are currently missing or incomplete in **Hushroom**.
+This document details the features defined in the Cordn protocol specifications (`spec/` in the `Cordn-msg/cordn` repository) and implemented in the original reference web client ([`Cordn-msg/cordn-web`](https://github.com/Cordn-msg/cordn-web) / `cordn.net`) that are missing or incomplete in **Hushroom**.
+
+Every claim below was checked against the code on 2026-12-23 (main at `3e252dec`). The first version of this document, written on 2026-12-20, was stale when it was written: it missed work that had landed on 2026-12-12 and 2026-12-13. What is built now is noted under "No longer gaps" at the end, so it is not mistaken for work still to do.
+
+The aim, set on 2026-12-23, is parity with the web client's **settings pages**; its calendar and chat features are less urgent, and what a desktop cannot have is not a gap. The same list, with what was checked, is under "Cordn.net parity" in [open work](open-work.md).
 
 ---
 
-## 1. Multi-Device State Synchronization (Full Spec Gap)
+## cordn.net settings pages
 
-*References: `spec/applications/multi-device.md` in `Cordn-msg/cordn`, Hushroom [`docs/multi-device.md`](multi-device.md)*
+- **Emoji packs (NIP-30).** The web client has a settings page for them (`chatEmojiPacks.svelte.ts`, `PublishedEmojiPacks.svelte`, `chatEmojiCollection.svelte.ts`): discover, preview and install `kind: 30030` sets from relays, and keep a personal collection. Hushroom decodes `emoji-media` and renders standard palettes, but has no page to add a pack by `naddr`, search relays for one, or remove one.
+- **A page per coordinator.** The web client has one: the server's own name and description, the groups that use it, its key packages, and fetching invitations from it by hand. Hushroom has the coordinators list and learns a coordinator's metadata (`ca89e5f5`), but not the page.
+- **Backup export without history.** The export backend takes `include_messages`; the UI hardcodes it on (`settings/account.rs`), where the web client offers the choice.
+- **Key-packages page.** Built, but differs three ways: no switch to publish a package by itself, no labels marking one-use packages, and a package another device holds reads "Open on another device" where the web client says "orphaned".
+- **Group details.** The dialog exists (0.1.2), but the web client's also lists saved states and the messages that could not be opened (its Advanced section), and offers admin add/remove inside it; Hushroom keeps those on the right-click menu only.
 
-- **Protocol Spec & Cordn Web:**
-  - All devices belonging to an account share a **single MLS leaf** per group (one `ClientState`, one membership, shared per-epoch secrets).
-  - Devices synchronize state using two types of NIP-44 encrypted documents uploaded to Blossom storage with throwaway key signatures:
-    - **Group Documents:** Snapshot of `ClientState`, monotonic stream cursor, coordinator endpoint info, and `prev` address for offline catch-up.
-    - **Meta Documents:** Tombstones for soft-deleted groups and the account's last-resort KeyPackages with private keys.
-  - A mutable Nostr **Tip** (signed with an ephemeral key, content sealed to owner) lists `x` tags pointing to active document SHA-256 hashes.
-  - When a sibling device commits, other devices fast-forward their `ClientState` from the newly published document without receiving a Welcome.
-  - Includes leaf fork detection (by tree hash and transcript hash) and convergence discipline.
-- **Current Hushroom Implementation:**
-  - Only uses the tip/pairing mechanism to synchronize folder layouts and read marks.
-  - **Does not synchronize MLS group states or documents across devices** (tracked as Stages 1–5 in `docs/multi-device.md`). Two active devices sharing an account will fork and corrupt group state upon committing.
+## cordn.net calendar
 
----
+The calendar itself is built; what is left:
 
-## 2. Group Administration & Membership Flow
+- **A cover picture.** The wire format carries `image`; the event form has no field for it and the card does not render one.
+- **Time zones.** A zone id is shape-checked only (`is_zone_name`); the author's zone is never shown.
+- **Actions on an event row.** Reply exists; reactions, pins and forwarding do not.
+- **Revive a cancelled event.** Edit is offered only while the event is not cancelled, though a later-version revive is already handled inbound.
+- **Reminders.** A fixed ten-minute lead, kept in memory only, none for all-day events, and "what was reminded" is not persisted (`reminders.rs`).
+- **All-day events.** The form picks the last covered day; the wire already sends the day after, so it is a form fix.
 
-- **Auto-Approve Join Requests:**
-  - **Cordn Web:** Features a dedicated background engine (`chatAutoApprove.svelte.ts`, `chatAutoApprovePolicy.ts`) allowing group admins to toggle "Auto-approve join requests". Requests are drained in serial batches of up to 15 per MLS Commit with strict safety guards (ignoring already-added members and previously removed pubkeys).
-  - **Hushroom:** Only provides manual, one-by-one join request approval or rejection.
-- **Auto-Eviction / Re-Add Handling:**
-  - **Cordn Web:** When an admin accepts a join request from a pubkey that is already recorded as an existing member (e.g., re-joining after losing local device state), it automatically initiates a remove-then-re-add commit sequence.
-  - **Hushroom:** Fails or requires the administrator to manually kick/remove the user first before approving.
+## cordn.net chat content
 
----
+- **Event cards and event links.** The web client lays an event out Discord-style and links to it (`<prefix>/chat/<group>/e/<id>`), rendering the card for members and a join card for others. Hushroom has the pieces unused (`links::message_share`, `GroupTarget::Message`, `Listed::item`, `AppState::calendars`).
+- **Recording a voice note.** Playing one is built — the waveform and seeking (`voice_waveform.rs`, `VoiceMessage`, `Action::ToggleVoiceMessage`), read from the `imeta` fields `is_voice_note()` and `duration_ms`. The web client also records one in the browser (`VoiceNotePlayer.svelte`); Hushroom has no capture UI.
 
-## 3. Rich Messaging & External Nostr Embeds
+## Other deltas still open
 
-- **NIP-34 Git Pull Requests & Issues:**
-  - **Cordn Web:** Renders rich interactive cards (`GitPullRequestEmbed.svelte`) for NIP-34 PR events (`kind: 1618` / `1617`), displaying repository target, branch routing (`branch → target`), commit hashes, labels, and collapsible descriptions.
-  - **Hushroom:** Contains static link parsing helpers in `git_links.rs` (inherited from Staircase), but does not fetch or render live Nostr event cards for NIP-34 pull requests or issues.
-- **NIP-84 Highlights & Event Pointer Embeds:**
-  - **Cordn Web:** Resolves pasted `nevent1`, `naddr1`, and `note1` pointers over Nostr relays (`NostrEventEmbed.svelte`). Supports NIP-84 highlights (formatted quotes, context sentences, author attributions, source links), long-form articles (`kind: 30023`), and profile metadata.
-  - **Hushroom:** Renders Markdown links and plain text; does not resolve or embed external Nostr event cards in message timelines.
-- **Voice Notes (IMETA Audio with Waveforms):**
-  - **Cordn Web:** In-browser audio recording and interactive voice note player (`VoiceNotePlayer.svelte`) rendering seekable waveform bars precomputed from `imeta` metadata.
-  - **Hushroom:** Plays voice notes with a waveform and seeking (`voice_waveform.rs`, `VoiceMessage`, `Action::ToggleVoiceMessage`), but has no audio recording UI.
+- **Remove-then-re-add on join approval.** When an admin accepts a request from a pubkey the group already lists (a member re-joining after losing local state), the web client removes and re-adds in one flow; Hushroom's `approve_join_request` takes the key package and adds, so the admin removes the member first. (Auto-approving requests themselves is built — see below.)
+- **Rich cards for Nostr events.** Pasted `nevent1`, `naddr1` and `note1` pointers resolve to cards (`reference_cards.rs`), but a NIP-34 pull request gets only the generic kind card, not the web client's `GitPullRequestEmbed.svelte` (repository target, `branch → target` routing, commits, labels, collapsible description), and NIP-84 highlights get no formatted quote with attribution.
+- **Product news feed and tip jar.** The web client's `/chat/news` — formatted release notes, unread marks, a Lightning donation page — has no counterpart.
+- **Unopened-payload classification.** The web client's `chatGroupRecovery.ts` sorts what will not open into `behind`, `foreign-keys`, `catch-up` and `poisoned`. Hushroom keeps the last epochs (`RETAIN_EPOCHS = 5`) to open slightly delayed messages and marks the group stale, without classifying the cause.
 
----
+## No longer gaps
 
-## 4. Custom Emoji Packs & Collections (NIP-30)
+Built on 2026-12-12 and 2026-12-13, after the reading the first version of this document was written from:
 
-- **Cordn Web:**
-  - Full support for NIP-30 custom emoji sets (`kind: 30030`) via `chatEmojiPacks.svelte.ts` and `PublishedEmojiPacks.svelte`.
-  - Allows discovering, previewing, and installing emoji packs from relays.
-  - Personal emoji collections (`chatEmojiCollection.svelte.ts`) with custom shortcodes that embed images directly via `emoji-media` tags.
-- **Hushroom:**
-  - Supports decoding `emoji-media` and standard Discord emoji palettes, but lacks UI and relay querying for NIP-30 emoji pack subscription and management.
-
----
-
-## 5. Local Client & UX Conveniences
-
-- **Local-First Petnames:**
-  - **Cordn Web:** Local-first nickname assignment (`chatPetnames.svelte.ts`) allowing users to assign private display names to any pubkey/npub (e.g., "Alice (Work)"), which immediately overrides headers, bubbles, and mentions without leaking to relays.
-  - **Hushroom:** Displays Nostr profile names and NIP-05 handles directly; no local petname override system.
-- **Granular Group Muting:**
-  - **Cordn Web:** Supports timed mutes (`1 hour`, `8 hours`, `1 day`, `1 week`, `Always`) that suppress notifications while tracking mute cutoffs to prevent notification floods upon unmute.
-  - **Hushroom:** Has binary mute toggles for channels/folders, but lacks timed or scheduled muting.
-- **Integrated Product News Feed & In-App Tip Jar:**
-  - **Cordn Web:** Dedicated `/chat/news` feed showing formatted release notes, unread indicators, and a built-in Lightning donation interface for supporters.
-  - **Hushroom:** Uses native system notifications, GitHub release tags, and local markdown docs.
-
----
-
-## 6. Diagnostics, Group Recovery & Unopened Payloads
-
-- **Unopened Message Classification (`chatGroupRecovery.ts`):**
-  - **Cordn Web:** Classifies unopenable payloads into distinct diagnosis states:
-    - `behind`: local device missed an epoch transition and must fetch state documents.
-    - `foreign-keys`: other members advanced on an alternate fork/line.
-    - `catch-up`: the message was sequenced before an adopted document boundary.
-    - `poisoned`: internal MLS cryptographic state failure.
-  - **Hushroom:** Keeps the last 5 epochs (`RETAIN_EPOCHS = 5`) in memory to open slightly delayed messages, but displays a generic unopenable message placeholder without classifying fork or catch-up states.
+- **Multi-device state synchronization** (`spec/applications/multi-device.md`). Stages 0–5 of [multi-device](multi-device.md) are merged: linked devices share the groups and their MLS state through the tip and group/meta documents, with fork detection and repair, the account's one shared last-resort key package, deletion of old documents, and a new pairing code on leak. Settings gained the sync section in 0.1.4 (`cac035f9`). What remains is edge cases the spec itself leaves open, listed under "Left for later" in the plan.
+- **Auto-approve join requests.** The folders document's `auto_admit` flag, a drain of new requests during inbox polling, `admit_pending_join_requests` for the backlog when the toggle goes on, and the toggle in the group-details dialog.
+- **Local petnames.** `store_petnames`/`set_petname`, private display names that override profile names without reaching relays.
+- **Timed muting.** 15 minutes to forever in the mute dialog, with `mute_until` synced in the folders document.
+- **Nostr event embeds.** `reference_cards.rs` resolves and cards notes, articles and events of other kinds.
+- **Voice-note playback.** Waveform and seeking, as above; only recording is missing.
