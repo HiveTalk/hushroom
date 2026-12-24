@@ -718,19 +718,40 @@ fn render_sidebar_and_dock(
                 render_channel_row(store, ix, room, active, false, true, &voice_state, &p, cx)
             });
         }
-        if rooms.is_empty() {
+        if rooms.is_empty() && (list_items.is_empty() || !filter_q.is_empty()) {
+            let (empty_title, empty_desc) = if !filter_q.is_empty() {
+                (
+                    "No Matching Chats",
+                    "Clear the filter above to see every chat here.",
+                )
+            } else {
+                match store.read(cx).chat_filter {
+                    chat_list::ChatFilter::All => (
+                        "No Chats Yet",
+                        "Join a room or start a direct message to begin.",
+                    ),
+                    chat_list::ChatFilter::Dms => (
+                        "No Direct Messages",
+                        "Start an encrypted 1-on-1 DM to message someone privately.",
+                    ),
+                    chat_list::ChatFilter::Groups => (
+                        "No Groups Yet",
+                        "Create a group or join one with a Cordn invite link.",
+                    ),
+                    chat_list::ChatFilter::Folder(_) => (
+                        "No Chats Here",
+                        "Put a group in this folder from its channel settings.",
+                    ),
+                }
+            };
             list_items.push(
                 div()
                     .w_full()
                     .p_2p5()
                     .child(
-                        EmptyState::new(if filter_q.is_empty() { "No Chats Here" } else { "No Matching Chats" })
+                        EmptyState::new(empty_title)
                             .icon(Lucide::MessageSquare)
-                            .description(if filter_q.is_empty() {
-                                "Put a group in this folder from its channel settings."
-                            } else {
-                                "Clear the filter above to see every chat here."
-                            }),
+                            .description(empty_desc),
                     )
                     .into_any_element(),
             );

@@ -112,6 +112,10 @@ pub trait Nip46Transport: Send + Sync {
         &self,
         event: NostrEvent,
     ) -> Pin<Box<dyn Future<Output = Result<(), Nip46Error>> + Send + '_>>;
+
+    fn shutdown(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async {})
+    }
 }
 
 /// RelayPool-backed NIP-46 transport using dedicated bunker relays.
@@ -193,6 +197,12 @@ impl Nip46Transport for RelayPoolNip46Transport {
                 .await
                 .map(|_| ())
                 .map_err(Nip46Error::Transport)
+        })
+    }
+
+    fn shutdown(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async move {
+            self.pool.close_all().await;
         })
     }
 }
@@ -409,6 +419,18 @@ impl Nip46Client {
         if let Ok(mut guard) = self.auth_url_cb.write() {
             *guard = cb;
         }
+    }
+
+    pub async fn shutdown(&self) {
+        if let Ok(mut guard) = self.rx_task.lock()
+            && let Some(handle) = guard.take()
+        {
+            handle.abort();
+        }
+        if let Ok(mut guard) = self.pending.lock() {
+            guard.clear();
+        }
+        self.transport.shutdown().await;
     }
 
     /// Connect using a parsed `bunker://` (or NIP-05 resolved) target on real WebSocket relays.

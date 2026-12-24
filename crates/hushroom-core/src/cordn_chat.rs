@@ -65,6 +65,14 @@ use crate::{
     network::{CORDN_PREFIX, Network},
 };
 
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// How an attachment's bytes are had.
 pub(crate) enum MediaKey {
     /// From a media server, sealed under this key.
@@ -90,8 +98,9 @@ impl MediaKey {
 mod account_commands;
 mod accounts;
 pub use accounts::{
-    account_dir, account_key_storage, adopt_accounts, adopt_names, forget_kept_picture,
-    key_storage, last_account, legacy_pubkey, saved_accounts, set_aside, startup_account,
+    account_dir, account_key_storage, adopt_accounts, adopt_names, existing_account_dir,
+    forget_kept_picture, key_storage, last_account, legacy_pubkey, saved_accounts, set_aside,
+    startup_account,
 };
 pub(crate) use accounts::clear_last_account;
 mod calendar;
@@ -150,6 +159,7 @@ pub async fn fetch_hushroom_author_profile()
     ];
     let (rows, _) =
         profiles::fetch_profiles(&pool, std::slice::from_ref(&author_pk), &relays, true).await;
+    pool.close_all().await;
     let row = rows.into_iter().next()?;
     let details = row.details();
     let display_name = details
@@ -1459,12 +1469,6 @@ impl Cordn {
             let rt = self.runtime.clone();
             self.tasks.spawn(async move {
                 if let Ok(handle) = rt.start_stream_loop(pk).await {
-                    struct AbortOnDrop(tokio::task::JoinHandle<()>);
-                    impl Drop for AbortOnDrop {
-                        fn drop(&mut self) {
-                            self.0.abort();
-                        }
-                    }
                     let mut guard = AbortOnDrop(handle);
                     let _ = (&mut guard.0).await;
                 }
@@ -1562,8 +1566,8 @@ impl Cordn {
         // Start live Multi-Device folder + read-marker follow loop.
         let rt_md = this.runtime.clone();
         this.tasks.spawn(async move {
-            let handle = rt_md.start_multi_device_follow();
-            let _ = handle.await;
+            let mut guard = AbortOnDrop(rt_md.start_multi_device_follow());
+            let _ = (&mut guard.0).await;
         });
 
         // The settings show how each relay is doing, so a change in that
@@ -2092,6 +2096,7 @@ impl Cordn {
         // Let the aborted work finish unwinding before the session is
         // reported over, so nothing it held outlives the account.
         while self.tasks.join_next().await.is_some() {}
+        self.runtime.shutdown().await;
     }
 
     pub(super) fn schedule_open_previews(&mut self) {

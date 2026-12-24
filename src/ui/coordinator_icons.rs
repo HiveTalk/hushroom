@@ -177,7 +177,7 @@ impl HushroomStore {
         let Some((pk, _)) = cordn_chat::parse_user_target(user) else {
             return;
         };
-        let Some(dir) = cordn_chat::account_dir(&self.root, &pk) else {
+        let Some(dir) = cordn_chat::existing_account_dir(&self.root, &pk) else {
             return;
         };
         let directory = dir.join("coordinator-icons");
@@ -194,7 +194,9 @@ impl HushroomStore {
                 if store.app.state.reset_version == reset
                     && store.app.state.account.as_deref() == Some(user.as_str())
                 {
-                    store.coordinator_icons.custom = icons;
+                    for (_, old) in std::mem::replace(&mut store.coordinator_icons.custom, icons) {
+                        store.images.retire(old);
+                    }
                     store.coordinator_icons.loading = false;
                     cx.notify();
                 }
@@ -210,21 +212,24 @@ impl HushroomStore {
     }
 
     pub(super) fn coordinator_icon(&self, pk: &str) -> Option<Arc<RenderImage>> {
-        self.coordinator_icons.custom.get(pk).cloned().or_else(|| {
+        let pk = pk.trim().to_ascii_lowercase();
+        self.coordinator_icons.custom.get(&pk).cloned().or_else(|| {
             (pk == CORDN_NET)
-                .then(|| CORDN_ICON.get().cloned().flatten())
+                .then(|| CORDN_ICON.get_or_init(bundled_cordn_icon).clone())
                 .flatten()
         })
     }
 
     pub(super) fn has_custom_coordinator_icon(&self, pk: &str) -> bool {
-        self.coordinator_icons.custom.contains_key(pk)
+        let pk = pk.trim().to_ascii_lowercase();
+        self.coordinator_icons.custom.contains_key(&pk)
     }
 
     pub(super) fn coordinator_icon_busy(&self, pk: &str) -> bool {
+        let pk = pk.trim().to_ascii_lowercase();
         self.coordinator_icons.directory.is_none()
             || self.coordinator_icons.loading
-            || self.coordinator_icons.changing.contains(pk)
+            || self.coordinator_icons.changing.contains(&pk)
     }
 
     pub(super) fn change_coordinator_icon(
@@ -233,6 +238,7 @@ impl HushroomStore {
         source: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        let pk = pk.trim().to_ascii_lowercase();
         if self.coordinator_icon_busy(&pk) {
             return;
         }
@@ -318,5 +324,21 @@ mod tests {
 
         assert!(store_icon(&a, &pk, None).unwrap().is_none());
         assert!(!load_icons(&a).contains_key(&pk));
+    }
+
+    #[test]
+    fn cordn_net_logo_resolves_immediately_and_case_insensitively() {
+        let icons = CoordinatorIcons::default();
+        let lookup = |pk: &str| {
+            let pk = pk.trim().to_ascii_lowercase();
+            icons.custom.get(&pk).cloned().or_else(|| {
+                (pk == CORDN_NET)
+                    .then(|| CORDN_ICON.get_or_init(bundled_cordn_icon).clone())
+                    .flatten()
+            })
+        };
+        assert!(lookup(CORDN_NET).is_some());
+        assert!(lookup(&format!("  {}  ", CORDN_NET.to_ascii_uppercase())).is_some());
+        assert!(lookup(&"a".repeat(64)).is_none());
     }
 }

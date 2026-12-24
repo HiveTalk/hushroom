@@ -3535,3 +3535,153 @@ fn a_requested_room_opens_once_the_room_list_has_it() {
         "the listed room opens through the usual path"
     );
 }
+
+#[tokio::test]
+async fn stopping_a_parked_or_logged_out_session_releases_its_runtime_and_sessions() {
+    for cmd in [Command::Park, Command::Logout] {
+        let dir = tempfile::tempdir().unwrap();
+        let relay = Arc::new(InMemoryRelay::new());
+        let server = FakeCordnServer::start(relay.clone());
+        let coord_pk = server.keys.public_key_hex().to_string();
+
+        let rt = AccountRuntime::create_identity(
+            dir.path(),
+            Some("Alice"),
+            TransportOverride::Fixed(relay),
+        )
+        .unwrap();
+        rt.add_coordinator(&coord_pk, Some("Local"), vec![], true)
+            .unwrap();
+        rt.reconcile_key_packages(&coord_pk).await.unwrap();
+        let _group = rt
+            .create_group(Some(&coord_pk), "Room", "", vec![], None)
+            .await
+            .unwrap();
+
+        let weak = Arc::downgrade(&rt);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut backend = cordn_chat::Cordn::connect(rt, &tx).await;
+        // Let background tasks (stream loop, multi-device follow, initial sync) start.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(weak.strong_count() >= 1);
+
+        assert!(!backend.command(cmd, &tx).await);
+        backend.stop().await;
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while weak.strong_count() > 0 && tokio::time::Instant::now() < deadline {
+            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            weak.strong_count(),
+            0,
+            "the stopped account runtime and its coordinator sessions must be released"
+        );
+    }
+}
+
+#[test]
+fn switching_to_a_locked_account_fails_cleanly_and_allows_resuming_another() {
+    use hushroom_cordn::nostr::NostrKeys;
+
+    let runtime = Arc::new(BackgroundRuntime::new().unwrap());
+    let relay = Arc::new(InMemoryRelay::new());
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let locked_keys = NostrKeys::generate();
+    let locked_pk = locked_keys.public_key_hex().to_owned();
+    save_account(root, &locked_keys, "Locked");
+    let locked_dir = cordn_chat::account_dir(root, &locked_pk).unwrap();
+    std::fs::write(locked_dir.join("master.key"), [0x99u8; 32]).unwrap();
+
+    let (mut app, backend, events) = start_with_app(
+        runtime.clone(),
+        root,
+        Action::CordnStart(CordnStart::CreateIdentity {
+            display_name: "Alice".into(),
+        }),
+        relay.clone(),
+    );
+    let alice_pk = app.state.cordn.as_ref().unwrap().pubkey_hex.clone();
+    let mut session = (backend, events);
+
+    dispatch_to_backend(
+        &mut app,
+        &session.0,
+        Action::SwitchAccount(Some(locked_pk)),
+    );
+    pump_until_restarted(
+        &mut app,
+        &mut session,
+        &runtime,
+        root,
+        &relay,
+        |a| a.state.account.is_none() && !a.state.busy && a.state.notice.is_some(),
+        "failed switch clears busy and reports the locked reason",
+    );
+    app.stopped();
+    assert!(!app.state.busy);
+    assert!(app.state.account.is_none());
+    assert_eq!(
+        cordn_chat::last_account(root).as_deref(),
+        Some(alice_pk.as_str()),
+        "failed switch keeps the previous last-account intact"
+    );
+
+    // Resuming Alice afterwards still works cleanly.
+    let effects = app.dispatch(Action::Restore(alice_pk.clone()));
+    let start = effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::Start(s) => Some(s),
+            _ => None,
+        })
+        .expect("Action::Restore emits Effect::Start after a failed switch");
+    session = Backend::start_with_cordn_transport(
+        runtime.clone(),
+        root.to_path_buf(),
+        start,
+        TransportOverride::Fixed(relay.clone()),
+    );
+    pump_until_restarted(
+        &mut app,
+        &mut session,
+        &runtime,
+        root,
+        &relay,
+        |a| {
+            a.state.account.is_some()
+                && a.state
+                    .cordn
+                    .as_ref()
+                    .is_some_and(|s| s.pubkey_hex == alice_pk)
+        },
+        "alice resumes after failed switch",
+    );
+}
+
+#[test]
+fn existing_account_dir_resolves_legacy_and_migrated_locations() {
+    let (dir, public_key) = data_folder_of_an_earlier_release();
+    let root = dir.path();
+
+    // Before migration, existing_account_dir resolves the legacy folder.
+    assert_eq!(
+        cordn_chat::existing_account_dir(root, &public_key),
+        Some(root.join("staircase"))
+    );
+    assert_eq!(
+        cordn_chat::existing_account_dir(root, &"f".repeat(64)),
+        None
+    );
+
+    // After migration, existing_account_dir resolves accounts/<pubkey>.
+    cordn_chat::adopt_names(root);
+    assert!(cordn_chat::adopt_accounts(root));
+    assert_eq!(
+        cordn_chat::existing_account_dir(root, &public_key),
+        cordn_chat::account_dir(root, &public_key)
+    );
+}

@@ -222,6 +222,11 @@ impl CordnCoordinatorApi {
         }
     }
 
+    pub async fn shutdown(&self) {
+        self.stable.shutdown().await;
+        self.ephemeral.shutdown().await;
+    }
+
     /// The coordinator's self-description harvested from its answers
     /// (CEP-35). The stable and ephemeral clients keep separate stores;
     /// whichever answered first fills each field.

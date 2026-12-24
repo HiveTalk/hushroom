@@ -526,6 +526,21 @@ impl AccountRuntime {
         self.relays.reconnect(url).await;
     }
 
+    /// Closes every coordinator session and relay connection this runtime
+    /// opened, so a parked or signed-out identity keeps nothing running.
+    pub async fn shutdown(&self) {
+        let sessions: Vec<CordnCoordinatorApi> = {
+            let mut guard = self.sessions.lock().await;
+            guard.drain().map(|(_, api)| api).collect()
+        };
+        for api in sessions {
+            api.shutdown().await;
+        }
+        self.relays.close_all().await;
+        self.lookups.close_all().await;
+        self.signer.shutdown().await;
+    }
+
     pub fn signer(&self) -> &AccountSigner {
         &self.signer
     }
