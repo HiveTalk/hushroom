@@ -65,6 +65,8 @@ pub fn render_rail(
         servers_snapshot,
         inbox_count,
         inbox_open,
+        events_open,
+        events_count,
     ) = {
         let s = store.read(cx);
         let nav_is_dm = matches!(s.app.state.navigation, Navigation::DirectMessages);
@@ -163,6 +165,11 @@ pub fn render_rail(
                 .iter()
                 .filter(|r| r.mention_badge() || (r.direct && r.unread_badge()))
                 .count() as u64;
+        let events_count = crate::ui::views::events_page::count(
+            &s.app.state.calendars,
+            &s.app.state.rooms,
+            crate::ui::views::calendar::now_seconds(),
+        ) as u64;
         (
             s.rail_scroll.clone(),
             nav_is_dm,
@@ -172,12 +179,15 @@ pub fn render_rail(
             servers_snapshot,
             inbox_count,
             s.inbox_open,
+            s.events_page_showing(),
+            events_count,
         )
     };
 
     let store_home = store.clone();
     let store_add = store.clone();
     let store_inbox = store.clone();
+    let store_events = store.clone();
 
     let server_tiles: Vec<gpui::AnyElement> = servers_snapshot
         .into_iter()
@@ -598,6 +608,79 @@ pub fn render_rail(
                             .right(px(8.0))
                             .bottom(px(0.0))
                             .child(unread_pill(inbox_count, true, &p)),
+                    )
+                }),
+        )
+        // Events: every group's calendar — uniform 42x42 squircle inside 48px row
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(48.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(events_open, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .w(px(4.0))
+                            .h(px(28.0))
+                            .rounded_r_full()
+                            .bg(p.accent),
+                    )
+                })
+                .child(attach_tooltip(
+                    div()
+                        .id("rail-events-btn-wrap")
+                        .child(
+                            Pressable::new("rail-events-btn")
+                                .role(Role::Button)
+                                .aria_label("Events: the calendar of every group")
+                                .selected(events_open)
+                                .state_style(
+                                    StateStyle::new()
+                                        .selected(|s| s.bg(p.active).border_color(p.accent)),
+                                )
+                                .w(px(42.0))
+                                .h(px(42.0))
+                                .rounded(p.scaled_radius(px(12.0)))
+                                .bg(if events_open { p.active } else { p.raised })
+                                .border_2()
+                                .border_color(if events_open {
+                                    p.accent
+                                } else {
+                                    gpui::transparent_black()
+                                })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(move |_, _, cx| {
+                                    store_events.update(cx, |st, cx| {
+                                        st.toggle_events_page(cx);
+                                    });
+                                })
+                                .child(
+                                    Icon::new(Lucide::CalendarDays).size(px(19.0)).color(
+                                        if events_open {
+                                            p.accent
+                                        } else {
+                                            p.secondary
+                                        },
+                                    ),
+                                ),
+                        ),
+                    "rail-events-tip",
+                    "Events: the calendar of every group",
+                ))
+                .when(events_count > 0, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .right(px(8.0))
+                            .bottom(px(0.0))
+                            .child(unread_pill(events_count, false, &p)),
                     )
                 }),
         )

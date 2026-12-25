@@ -469,7 +469,7 @@ pub fn render_avatar_column(
     cx: &mut App,
 ) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
-    let (tiles, scroll_state, inbox_open, inbox_count) = {
+    let (tiles, scroll_state, inbox_open, inbox_count, events_open, events_count) = {
         let s = store.read(cx);
         let selected = s.app.state.selected.clone();
         let tiles: Vec<gpui::AnyElement> = listed_rooms(&s.app.state, "")
@@ -553,10 +553,24 @@ pub fn render_avatar_column(
                 .iter()
                 .filter(|r| r.mention_badge() || (r.direct && r.unread_badge()))
                 .count() as u64;
-        (tiles, s.rail_scroll.clone(), s.inbox_open, inbox_count)
+        let events_count = crate::ui::views::events_page::count(
+            &s.app.state.calendars,
+            &s.app.state.rooms,
+            crate::ui::views::calendar::now_seconds(),
+        ) as u64;
+        (
+            tiles,
+            s.rail_scroll.clone(),
+            s.inbox_open,
+            inbox_count,
+            s.events_page_showing(),
+            events_count,
+        )
     };
     let store_inbox = store.clone();
     let store_expand = store.clone();
+    let store_add = store.clone();
+    let store_events = store.clone();
     div()
         .w(px(72.0))
         .h_full()
@@ -614,6 +628,40 @@ pub fn render_avatar_column(
             ),
         )
         .child(div().w(px(32.0)).child(Separator::horizontal()))
+        .child(
+            div()
+                .w_full()
+                .h(px(48.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(attach_tooltip(
+                    div().id("chats-col-add-btn-wrap").child(
+                        Pressable::new("chats-col-add-btn")
+                            .role(Role::Button)
+                            .aria_label("Join Invite, Create Group, Start DM, or Add Coordinator")
+                            .w(px(42.0))
+                            .h(px(42.0))
+                            .rounded(p.scaled_radius(px(12.0)))
+                            .bg(p.raised)
+                            .border_2()
+                            .border_color(gpui::transparent_black())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_click(move |_, _, cx| {
+                                store_add.update(cx, |st, cx| {
+                                    st.join_tab = JoinTab::JoinLink;
+                                    st.dispatch(Action::OpenJoinServer, cx);
+                                });
+                            })
+                            .child(Icon::new(Lucide::Plus).size(px(19.0)).color(p.live)),
+                    ),
+                    "chats-col-add-tip",
+                    "Join Invite, Create Group, Start DM, or Add Coordinator",
+                )),
+        )
         .child(
             div()
                 .relative()
@@ -680,6 +728,73 @@ pub fn render_avatar_column(
                             .right(px(8.0))
                             .bottom(px(0.0))
                             .child(unread_pill(inbox_count, true, &p)),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(48.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(events_open, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .w(px(4.0))
+                            .h(px(28.0))
+                            .rounded_r_full()
+                            .bg(p.accent),
+                    )
+                })
+                .child(attach_tooltip(
+                    div().id("chats-col-events-btn-wrap").child(
+                        Pressable::new("chats-col-events-btn")
+                            .role(Role::Button)
+                            .aria_label("Events: the calendar of every group")
+                            .selected(events_open)
+                            .state_style(
+                                StateStyle::new()
+                                    .selected(|st| st.bg(p.active).border_color(p.accent)),
+                            )
+                            .w(px(42.0))
+                            .h(px(42.0))
+                            .rounded(p.scaled_radius(px(12.0)))
+                            .bg(if events_open { p.active } else { p.raised })
+                            .border_2()
+                            .border_color(if events_open {
+                                p.accent
+                            } else {
+                                gpui::transparent_black()
+                            })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_click(move |_, _, cx| {
+                                store_events.update(cx, |st, cx| {
+                                    st.toggle_events_page(cx);
+                                });
+                            })
+                            .child(
+                                Icon::new(Lucide::CalendarDays)
+                                    .size(px(19.0))
+                                    .color(if events_open { p.accent } else { p.secondary }),
+                            ),
+                    ),
+                    "chats-col-events-tip",
+                    "Events: the calendar of every group",
+                ))
+                .when(events_count > 0, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .right(px(8.0))
+                            .bottom(px(0.0))
+                            .child(unread_pill(events_count, false, &p)),
                     )
                 }),
         )
