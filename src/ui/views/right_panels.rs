@@ -25,7 +25,8 @@ use crate::ui::{
     views::{
         calendar, call_stage, group_details,
         common::{
-            SegmentedTab, copy_with_toast, icon_btn, render_avatar, save_file_async, segmented_tabs, short_id,
+            SegmentedTab, copy_with_toast, icon_btn, nostr_profile_url, render_avatar, save_file_async,
+            segmented_tabs, short_id,
         },
     },
 };
@@ -902,6 +903,18 @@ pub fn render_right_panels(
                                                                     handle_copy.clone(),
                                                                     cx,
                                                                 );
+                                                            }),
+                                                    )
+                                                })
+                                                .when_some(nostr_profile_url(&target_id), |d, url| {
+                                                    d.child(
+                                                        Button::new("dm-prof-nostr", "View Nostr Profile")
+                                                            .size(ButtonSize::Xs)
+                                                            .variant(ButtonVariant::Secondary)
+                                                            .icon(Lucide::ExternalLink)
+                                                            .full_width(true)
+                                                            .on_click(move |_, _, _| {
+                                                                crate::ui::browser::open(&url);
                                                             }),
                                                     )
                                                 })

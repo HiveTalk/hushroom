@@ -4,7 +4,7 @@
 
 use kit::base::{StateStyle, resolve_viewport};
 use kit::icons::{Icon, Lucide};
-use kit::primitives::{ControlSize, Sizable};
+use kit::primitives::{ControlSize, ModalLayout, Sizable};
 use kit::scroll::SmoothScrollViewport;
 use kit::text::Input;
 use kit::ui::{
@@ -1860,28 +1860,14 @@ pub fn render_dialogs(
         let dm_coordinator_call = prof_dm_coordinator.clone();
 
         nodes.push(
-            Dialog::new("user-profile-dialog", "Profile")
-                .w(px(profile_card::CARD_WIDTH))
-                .max_w_full()
+            ModalShell::new("user-profile-dialog")
                 .open(true)
+                .layout(ModalLayout::Centered)
+                .priority(90)
+                .width(px(profile_card::CARD_WIDTH))
+                .max_w_full()
+                .title("Profile")
                 .description(short_id(&prof.handle))
-                .confirm_label("Send 1-on-1 DM")
-                .on_confirm(move |_, _, cx| {
-                    let coordinator = dm_coordinator_confirm.clone();
-                    st_ok.update(cx, |s, cx| {
-                        s.dispatch(Action::CloseProfile, cx);
-                        s.cordn_cmd(
-                            CordnCommand::StartDm {
-                                target: uid.clone(),
-                                coordinator,
-                            },
-                            cx,
-                        );
-                    });
-                })
-                .on_cancel(move |_, _, cx| {
-                    st_cancel.update(cx, |s, cx| s.dispatch(Action::CloseProfile, cx));
-                })
                 .on_open_change(move |open, _, cx| {
                     if !open {
                         st_open.update(cx, |s, cx| s.dispatch(Action::CloseProfile, cx));
@@ -1984,6 +1970,40 @@ pub fn render_dialogs(
                                                         }),
                                                 ),
                                         ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    Button::new("prof-cancel", "Cancel")
+                                        .variant(ButtonVariant::Outline)
+                                        .on_click(move |_, _, cx| {
+                                            st_cancel.update(cx, |s, cx| {
+                                                s.dispatch(Action::CloseProfile, cx)
+                                            });
+                                        }),
+                                )
+                                .child(
+                                    Button::new("prof-confirm", "Send 1-on-1 DM")
+                                        .variant(ButtonVariant::Default)
+                                        .on_click(move |_, _, cx| {
+                                            let coordinator = dm_coordinator_confirm.clone();
+                                            st_ok.update(cx, |s, cx| {
+                                                s.dispatch(Action::CloseProfile, cx);
+                                                s.cordn_cmd(
+                                                    CordnCommand::StartDm {
+                                                        target: uid.clone(),
+                                                        coordinator,
+                                                    },
+                                                    cx,
+                                                );
+                                            });
+                                        }),
                                 ),
                         )
                         .child(
