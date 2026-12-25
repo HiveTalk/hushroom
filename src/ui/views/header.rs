@@ -26,7 +26,6 @@ use hushroom_core::{
 use crate::ui::{
     store::{HushroomStore, shown_room_invite_link},
     theme::HushroomPalette,
-    views::people_directory,
     views::common::{attach_tooltip, icon_btn, invite_copy_label, nostr_profile_url, popover_icon_trigger, render_avatar},
 };
 
@@ -53,6 +52,8 @@ pub fn render_header(
         add_people_open,
         add_people_error,
         add_people_adding,
+        picker_query,
+        found_people,
         current_group_link,
         invite_input,
         search_input,
@@ -182,6 +183,32 @@ pub fn render_header(
         });
         let add_people_error = s.app.state.add_people.as_ref().and_then(|ap| ap.error.clone());
         let add_people_adding = s.app.state.add_people.as_ref().is_some_and(|ap| ap.adding);
+        let picker_query = s
+            .app
+            .state
+            .people_search
+            .as_ref()
+            .map(|ps| ps.query.clone())
+            .unwrap_or_default();
+        let found_people: Vec<(hushroom_core::chat::Contact, Option<Arc<RenderImage>>)> = s
+            .app
+            .state
+            .people_search
+            .as_ref()
+            .map(|ps| {
+                ps.found
+                    .iter()
+                    .take(8)
+                    .map(|c| {
+                        let img = c
+                            .avatar
+                            .as_deref()
+                            .and_then(|u| s.images.get_or_queue(u, &s.app.state.pictures));
+                        (c.clone(), img)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         (
             room_opt,
             s.pins_open,
@@ -189,6 +216,8 @@ pub fn render_header(
             s.add_people_open,
             add_people_error,
             add_people_adding,
+            picker_query,
+            found_people,
             current_group_link,
             s.invite_member_input.clone(),
             s.search_input.clone(),
@@ -392,16 +421,95 @@ pub fn render_header(
                 .into_any_element(),
         };
 
-        // Invite members popover content. The list is built only while the
-        // popover shows: each row asks for its picture.
+        // Invite members popover content: who the search in the field
+        // found, each row asking for its picture as it is drawn.
         let invite_list = add_people_open.then(|| {
-            people_directory::render_people_directory(
-                store.read(cx),
-                store,
-                is_admin && !add_people_adding,
-                &p,
-                cx,
-            )
+            let can_invite = is_admin && !add_people_adding;
+            let searching = picker_query.trim().len() >= 2;
+            let rows: Vec<gpui::AnyElement> = found_people
+                .iter()
+                .enumerate()
+                .map(|(ix, (contact, img))| {
+                    let st_inv = store.clone();
+                    let rid_row = rid.clone();
+                    let target = contact.id.clone();
+                    div()
+                        .w_full()
+                        .h(px(40.0))
+                        .px_2()
+                        .rounded(p.scaled_radius(rems(0.375)))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .hover(move |d| d.bg(p.row_hover))
+                        .child(render_avatar(
+                            img.clone(),
+                            &contact.name,
+                            28.0,
+                            None,
+                            None,
+                            p.panel,
+                            &p,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(p.text)
+                                        .truncate()
+                                        .child(contact.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(p.muted)
+                                        .truncate()
+                                        .child(contact.detail.clone()),
+                                ),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("inv-found-{ix}")), "Invite")
+                                .size(ButtonSize::Xs)
+                                .variant(ButtonVariant::Secondary)
+                                .disabled(!can_invite)
+                                .on_click(move |_, _, cx| {
+                                    st_inv.update(cx, |st, cx| {
+                                        st.cordn_cmd(
+                                            CordnCommand::InviteMembers {
+                                                room: rid_row.clone(),
+                                                targets: vec![target.clone()],
+                                            },
+                                            cx,
+                                        );
+                                        toast_info(
+                                            "Sending invitation...",
+                                            Some("A private join link will be sent if a direct invite is unavailable."),
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        )
+                        .into_any_element()
+                })
+                .collect();
+            let mut list = div().w_full().flex().flex_col().gap_1();
+            if searching && rows.is_empty() {
+                list = list.child(
+                    div()
+                        .w_full()
+                        .py_2()
+                        .text_size(px(11.0))
+                        .text_color(p.muted)
+                        .child("Asking the search relay — or no one by that name yet."),
+                );
+            }
+            list.children(rows).into_any_element()
         });
 
         let store_inv_submit = store.clone();
@@ -447,8 +555,7 @@ pub fn render_header(
                                 .placeholder("npub1..., nprofile1..., or hex pubkey")
                                 .on_change(move |q, _, cx| {
                                     store_add.update(cx, |st, cx| {
-                                        st.dispatch(Action::AddPeopleQuery(q), cx);
-                                        st.check_people_directory(cx);
+                                        st.dispatch(Action::SearchPeople(q), cx);
                                     });
                                 })
                                 .on_submit(move |_, _, cx| {
@@ -965,13 +1072,9 @@ pub fn render_header(
                             if open {
                                 st.pins_open = false;
                                 st.dispatch(Action::OpenAddPeople, cx);
-                                st.look_up_people_directory(
-                                    people_directory::DirectoryPlace::Invite(rid_add.clone()),
-                                    cx,
-                                );
                                 let q = st.invite_member_input.read(cx).content.to_string();
                                 if !q.trim().is_empty() {
-                                    st.dispatch(Action::AddPeopleQuery(q), cx);
+                                    st.dispatch(Action::SearchPeople(q), cx);
                                 }
                                 if st.backend.is_some() {
                                     st.cordn_cmd(
@@ -984,7 +1087,7 @@ pub fn render_header(
                                 }
                             } else {
                                 st.app.state.add_people = None;
-                                st.forget_people_directory();
+                                st.app.state.people_search = None;
                             }
                             cx.notify();
                         });

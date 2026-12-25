@@ -1338,6 +1338,11 @@ pub(crate) struct Cordn {
     /// The number of the latest search of every conversation. A pass that
     /// finds another number here was overtaken, and stops.
     search_pass: Arc<std::sync::atomic::AtomicU64>,
+    /// The number of the latest people search. A relay look that finds
+    /// another number here was overtaken while it waited, and stops: one
+    /// is started for every keystroke, but the relay is asked only when
+    /// the typing rests.
+    people_pass: Arc<std::sync::atomic::AtomicU64>,
     /// The calendar events coming up, to remind of before they start.
     reminders: reminders::Reminders,
     /// A look at the reminders is on its way sooner than the next regular
@@ -1540,6 +1545,7 @@ impl Cordn {
             voice_audio: None,
             voice_playback: None,
             search_pass: Arc::default(),
+            people_pass: Arc::default(),
             reminders: reminders::Reminders::default(),
             reminders_soon: false,
             mute_ends_at: None,

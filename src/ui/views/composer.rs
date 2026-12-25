@@ -925,14 +925,11 @@ pub fn render_composer(
 
     let store_drop = store.clone();
     let store_attach = store.clone();
-    let store_thread = store.clone();
     let store_poll = store.clone();
     let in_cordn_group = room.id.starts_with("staircase:");
     let store_apps = store.clone();
     let store_send = store.clone();
     let store_emoji_toggle = store.clone();
-    let store_gif_toggle = store.clone();
-    let store_sticker_toggle = store.clone();
     let store_emoji_btn = store.clone();
     let store_code_enter = store.clone();
     let store_code_back = store.clone();
@@ -1075,19 +1072,6 @@ pub fn render_composer(
                         }),
                 )
             })
-            .child(
-                plus_menu_row("plus-menu-thread", Lucide::MessageSquare, "Create Thread", false)
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        store_thread.update(cx, |s, cx| {
-                            s.composer_plus_open = false;
-                            s.insert_composer_snippet("### 🧵 Thread: \n", 1, cx);
-                            let fh = s.composer_input.read(cx).focus_handle.clone();
-                            window.focus(&fh, cx);
-                        });
-                    }),
-            )
             .when(can_polls, |d| {
                 let st = store_poll.clone();
                 d.child(
@@ -1153,6 +1137,11 @@ pub fn render_composer(
     let inner_r = cx.theme().concentric_radius(outer_r, px(4.0));
     let ring_color = cx.theme().ring;
     let is_focused = composer_input.read(cx).focus_handle.is_focused(window);
+    // While the picker is away its place is kept on Smileys & People,
+    // so every open starts there.
+    if emoji_picker.is_none() && emoji_cat_idx != 1 {
+        emoji_cat_state.update(cx, |v, _| *v = 1);
+    }
     let emoji_open = emoji_picker.is_some();
 
     let st_submit = store.clone();
@@ -1523,106 +1512,6 @@ pub fn render_composer(
                                                 .flex()
                                                 .items_center()
                                                 .gap_0p5()
-                                                .child(attach_tooltip(
-                                                    div()
-                                                        .id("wrap-composer-gif")
-                                                        .on_mouse_down(
-                                                            MouseButton::Left,
-                                                            move |_, window, cx| {
-                                                                window.prevent_default();
-                                                                cx.stop_propagation();
-                                                                store_gif_toggle.update(
-                                                                    cx,
-                                                                    |s, cx| {
-                                                                        if s.emoji_picker.is_some()
-                                                                            && s.expression_tab
-                                                                                == ExpressionTab::Gifs
-                                                                        {
-                                                                            s.emoji_picker = None;
-                                                                        } else {
-                                                                            s.expression_tab =
-                                                                                ExpressionTab::Gifs;
-                                                                            s.emoji_picker = Some(
-                                                                                EmojiTarget::Composer,
-                                                                            );
-                                                                        }
-                                                                        cx.notify();
-                                                                    },
-                                                                );
-                                                            },
-                                                        )
-                                                        .child(
-                                                            Button::new("composer-gif-btn", "GIF")
-                                                                .size(ButtonSize::Xs)
-                                                                .variant(
-                                                                    if emoji_open
-                                                                        && expression_tab
-                                                                            == ExpressionTab::Gifs
-                                                                    {
-                                                                        ButtonVariant::Secondary
-                                                                    } else {
-                                                                        ButtonVariant::Ghost
-                                                                    },
-                                                                )
-                                                                .h(px(32.0))
-                                                                .rounded(inner_r),
-                                                        ),
-                                                    "tip-composer-gif",
-                                                    "GIFs (Ctrl+G)",
-                                                ))
-                                                .child(attach_tooltip(
-                                                    div()
-                                                        .id("wrap-composer-sticker")
-                                                        .on_mouse_down(
-                                                            MouseButton::Left,
-                                                            move |_, window, cx| {
-                                                                window.prevent_default();
-                                                                cx.stop_propagation();
-                                                                store_sticker_toggle.update(
-                                                                    cx,
-                                                                    |s, cx| {
-                                                                        if s.emoji_picker.is_some()
-                                                                            && s.expression_tab
-                                                                                == ExpressionTab::Stickers
-                                                                        {
-                                                                            s.emoji_picker = None;
-                                                                        } else {
-                                                                            s.expression_tab =
-                                                                                ExpressionTab::Stickers;
-                                                                            s.emoji_picker = Some(
-                                                                                EmojiTarget::Composer,
-                                                                            );
-                                                                        }
-                                                                        cx.notify();
-                                                                    },
-                                                                );
-                                                            },
-                                                        )
-                                                        .child(
-                                                            Button::new(
-                                                                "composer-sticker-btn",
-                                                                "",
-                                                            )
-                                                            .size(ButtonSize::Sm)
-                                                            .variant(
-                                                                if emoji_open
-                                                                    && expression_tab
-                                                                        == ExpressionTab::Stickers
-                                                                {
-                                                                    ButtonVariant::Secondary
-                                                                } else {
-                                                                    ButtonVariant::Ghost
-                                                                },
-                                                            )
-                                                            .icon(Lucide::Sparkles)
-                                                            .w(px(32.0))
-                                                            .h(px(32.0))
-                                                            .p_0()
-                                                            .rounded(inner_r),
-                                                        ),
-                                                    "tip-composer-sticker",
-                                                    "Stickers",
-                                                ))
                                                 .child(attach_tooltip(
                                                     div()
                                                         .id("wrap-composer-emoji")

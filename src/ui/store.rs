@@ -542,6 +542,9 @@ pub struct HushroomStore {
     pub people_directory_known_only: bool,
     /// The New DM list shows only the people on this coordinator.
     pub people_directory_coordinator: Option<String>,
+    /// The people search answer already folded into the directory, by
+    /// query and how many it found: the same answer is not folded twice.
+    pub people_search_injected: Option<(String, usize)>,
     pub code_snippet_open: bool,
     pub composer_plus_open: bool,
     pub sign_in_tab: SignInTab,
@@ -1237,6 +1240,7 @@ impl HushroomStore {
             people_directory_place: Default::default(),
             people_directory_known_only: true,
             people_directory_coordinator: None,
+            people_search_injected: None,
             code_snippet_open: false,
             composer_plus_open: false,
             sign_in_tab: SignInTab::NewIdentity,
@@ -1956,6 +1960,7 @@ impl HushroomStore {
             self.new_dm_coordinator = None;
             self.new_dm_show_advanced = false;
             self.forget_people_directory();
+            self.app.state.people_search = None;
         }
         if matches!(
             &action,
@@ -2842,6 +2847,46 @@ impl HushroomStore {
             self.run_effects(effects, cx);
         }
         self.flush_pending_expressions(cx);
+
+        // Who a people search found joins the directory the join dialog
+        // shows, once for each answer: the rows probe their key packages
+        // like anyone the look listed.
+        let search_state = self
+            .app
+            .state
+            .people_search
+            .as_ref()
+            .map(|ps| (ps.query.clone(), ps.found.len()));
+        if search_state != self.people_search_injected {
+            self.people_search_injected = search_state;
+            let found = self
+                .app
+                .state
+                .people_search
+                .as_ref()
+                .map(|ps| ps.found.clone())
+                .unwrap_or_default();
+            if !found.is_empty() && self.people_directory.is_some() {
+                let own = self
+                    .app
+                    .state
+                    .cordn
+                    .as_ref()
+                    .map(|c| c.pubkey_hex.to_ascii_lowercase());
+                if let Some(dir) = self.people_directory.as_mut() {
+                    for contact in found {
+                        if Some(contact.id.to_ascii_lowercase()) == own {
+                            continue;
+                        }
+                        // A name that is the key's own short form is no
+                        // name: the row says so rather than repeating it.
+                        let named = !contact.name.starts_with("npub1");
+                        dir.add_unchecked(contact, named, false);
+                    }
+                }
+                self.check_people_directory(cx);
+            }
+        }
     }
 
     /// Asks for the custom emoji and GIFs shown without a picture since the

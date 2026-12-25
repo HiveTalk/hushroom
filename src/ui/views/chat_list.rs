@@ -6,21 +6,24 @@
 use gpui::{App, Entity, FontWeight, Role, SharedString, Window, div, prelude::*, px, rems};
 use hushroom_core::{
     application::{Action, AppState},
-    chat::{self, ChatRoom},
+    chat::{self, ChatRoom, CordnCommand},
 };
 use kit::{
     base::StateStyle,
     icons::{Icon, Lucide},
     primitives::Side,
     scroll::SmoothScrollViewport,
-    ui::Pressable,
+    ui::{ContextMenu, DropdownMenuItem, Pressable, Separator},
 };
 
 use crate::ui::{
     layout_prefs::SidebarLayout,
     store::{HushroomStore, JoinTab},
     theme::HushroomPalette,
-    views::common::{attach_tooltip, icon_btn, render_avatar, unread_pill},
+    views::common::{
+        attach_tooltip, icon_btn, rail_action_row, rail_events_row, rail_inbox_row, rail_join_row,
+        render_avatar, unread_pill,
+    },
 };
 
 /// What the folder sections' collapsed state is kept under in the layout,
@@ -245,23 +248,32 @@ pub fn render_top_bar(
     p: &HushroomPalette,
     cx: &App,
 ) -> gpui::AnyElement {
-    let (place, inbox_open, rail_folded) = {
+    let (place, inbox_open, rail_folded, has_sidebar_toggle) = {
         let s = store.read(cx);
+        let toggles = matches!(layout, SidebarLayout::FolderRail | SidebarLayout::Sections);
         (
             folder_place(&s.app.state),
             s.inbox_open,
-            layout == SidebarLayout::FolderRail && !s.sidebar_open,
+            toggles && !s.sidebar_open,
+            toggles,
         )
     };
-    // With the rail of folders folded away, a button beside the title
-    // brings it back, as Signal's does.
+    // Beside the title, the rail of folders — or, in the sections layout,
+    // the sections themselves — folds away and comes back with one button,
+    // as Signal's does; lit while the sidebar is out.
     let store_rail = store.clone();
-    let unfold = rail_folded.then(|| {
+    let unfold = has_sidebar_toggle.then(|| {
+        let folders = layout == SidebarLayout::FolderRail;
         icon_btn(
             "chats-show-folders-btn",
             Lucide::Menu,
-            "Show Folders",
-            false,
+            match (folders, rail_folded) {
+                (true, true) => "Show Folders",
+                (true, false) => "Hide Folders",
+                (false, true) => "Show Sidebar",
+                (false, false) => "Hide Sidebar",
+            },
+            !rail_folded,
             Side::Bottom,
             p,
             move |window, cx| {
@@ -358,7 +370,7 @@ pub fn render_top_bar(
         .gap_2()
         .border_b_1()
         .border_color(p.line)
-        .when(rail_folded, |d| d.pl_1p5())
+        .when(has_sidebar_toggle, |d| d.pl_1p5())
         .children(unfold)
         .child(
             div()
@@ -460,7 +472,7 @@ pub fn render_avatar_column(
     cx: &mut App,
 ) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
-    let (tiles, scroll_state, inbox_open) = {
+    let (tiles, scroll_state, inbox_open, inbox_count, events_open, events_count) = {
         let s = store.read(cx);
         let selected = s.app.state.selected.clone();
         let tiles: Vec<gpui::AnyElement> = listed_rooms(&s.app.state, "")
@@ -537,9 +549,31 @@ pub fn render_avatar_column(
                 .into_any_element()
             })
             .collect();
-        (tiles, s.rail_scroll.clone(), s.inbox_open)
+        let inbox_count = s.pending_invite_count() as u64
+            + s.app
+                .state
+                .rooms
+                .iter()
+                .filter(|r| r.mention_badge() || (r.direct && r.unread_badge()))
+                .count() as u64;
+        let events_count = crate::ui::views::events_page::count(
+            &s.app.state.calendars,
+            &s.app.state.rooms,
+            crate::ui::views::calendar::now_seconds(),
+        ) as u64;
+        (
+            tiles,
+            s.rail_scroll.clone(),
+            s.inbox_open,
+            inbox_count,
+            s.events_page_showing(),
+            events_count,
+        )
     };
     let store_inbox = store.clone();
+    let store_expand = store.clone();
+    let store_add = store.clone();
+    let store_events = store.clone();
     div()
         .w(px(72.0))
         .h_full()
@@ -548,26 +582,20 @@ pub fn render_avatar_column(
         .flex()
         .flex_col()
         .items_center()
-        .child(
-            div()
-                .w_full()
-                .h(px(48.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon_btn(
-                    "chats-col-inbox-btn",
-                    Lucide::Inbox,
-                    "Inbox & Invitations (Ctrl+I)",
-                    inbox_open,
-                    Side::Right,
-                    &p,
-                    move |_, cx| {
-                        store_inbox.update(cx, |st, cx| st.toggle_inbox(cx));
-                    },
-                )),
-        )
+        // Pinned like the coordinator rail's own: the sidebar back open at
+        // the top, the inbox below the chats, both outside the scroll.
+        .child(rail_action_row(
+            "chats-col-expand-btn",
+            Lucide::Menu,
+            "Show Sidebar",
+            false,
+            p.text,
+            &p,
+            move |_, window, cx| {
+                store_expand.update(cx, |st, cx| st.toggle_sidebar(window, cx));
+            },
+        ))
+        .child(div().w(px(32.0)).child(Separator::horizontal()))
         .child(
             div().flex_1().w_full().min_h_0().child(
                 SmoothScrollViewport::new("chats-col-scroll", &scroll_state).child(
@@ -582,6 +610,33 @@ pub fn render_avatar_column(
                 ),
             ),
         )
+        .child(div().w(px(32.0)).child(Separator::horizontal()))
+        .child(rail_join_row(&p, move |_, _, cx| {
+            store_add.update(cx, |st, cx| {
+                st.join_tab = JoinTab::JoinLink;
+                st.dispatch(Action::OpenJoinServer, cx);
+            });
+        }))
+        .child(rail_inbox_row(
+            inbox_open,
+            inbox_count,
+            &p,
+            move |_, _, cx| {
+                store_inbox.update(cx, |st, cx| {
+                    st.toggle_inbox(cx);
+                });
+            },
+        ))
+        .child(rail_events_row(
+            events_open,
+            events_count,
+            &p,
+            move |_, _, cx| {
+                store_events.update(cx, |st, cx| {
+                    st.toggle_events_page(cx);
+                });
+            },
+        ))
         .into_any_element()
 }
 
@@ -601,7 +656,7 @@ pub fn render_folder_rail(
     cx: &mut App,
 ) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
-    let (tiles, scroll_state, place, inbox_open, inbox_count) = {
+    let (tiles, scroll_state, place, inbox_open, inbox_count, events_open, events_count) = {
         let s = store.read(cx);
         let state = &s.app.state;
         let mut picks = vec![
@@ -627,6 +682,18 @@ pub fn render_folder_rail(
             icon: Lucide::Folder,
         }));
         let listed = listed_rooms(state, "");
+        let place = folder_place(state);
+        let folder_order: Vec<String> = state
+            .cordn
+            .as_ref()
+            .map(|snap| {
+                snap.folders
+                    .live_folders()
+                    .into_iter()
+                    .map(|folder| folder.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         let tiles: Vec<gpui::AnyElement> = picks
             .into_iter()
             .enumerate()
@@ -688,10 +755,174 @@ pub fn render_folder_rail(
                                 .child(unread_pill(unread, mention, &p)),
                         )
                     });
+                // A folder's tile carries the sections layout's category
+                // menu; All, DMs and Groups are not folders and go without.
+                let tile_el: gpui::AnyElement = match &pick.filter {
+                    ChatFilter::Folder(cat_id) => {
+                        let cat_id = cat_id.clone();
+                        let fid = cat_id
+                            .strip_prefix("staircase:folder:")
+                            .unwrap_or(cat_id.as_str())
+                            .to_owned();
+                        let pos = folder_order.iter().position(|id| id == &fid);
+                        let folder_count = folder_order.len();
+                        let has_unread = !s.app.unread_in_category(&cat_id).is_empty();
+                        let cat_id_mark = cat_id.clone();
+                        let cat_id_ren = cat_id.clone();
+                        let st_mark = store.clone();
+                        let st_ren = store.clone();
+                        let st_new = store.clone();
+                        let st_up = store.clone();
+                        let st_dn = store.clone();
+                        let st_del = store.clone();
+                        let fid_up = fid.clone();
+                        let fid_dn = fid.clone();
+                        let fid_del = fid.clone();
+                        let mut cmenu =
+                            ContextMenu::new(SharedString::from(format!("folder-rail-ctx-{ix}")))
+                                .full_width(true)
+                                .trigger(tile);
+                        if has_unread {
+                            cmenu = cmenu
+                                .item(
+                                    DropdownMenuItem::new("Mark Category Read")
+                                        .icon(Lucide::CheckCheck)
+                                        .on_click(move |_, cx| {
+                                            st_mark.update(cx, |st, cx| {
+                                                st.dispatch(
+                                                    Action::MarkRead(cat_id_mark.clone()),
+                                                    cx,
+                                                );
+                                            });
+                                        }),
+                                )
+                                .separator();
+                        }
+                        let mut cmenu = cmenu.item(
+                            DropdownMenuItem::new("Rename Category")
+                                .icon(Lucide::Pencil)
+                                .on_click(move |_, cx| {
+                                    st_ren.update(cx, |st, cx| {
+                                        st.open_edit_or_overview_for_room(&cat_id_ren, cx);
+                                    });
+                                }),
+                        );
+                        if let Some(place) = place.clone() {
+                            cmenu = cmenu.item(
+                                DropdownMenuItem::new("Create Category")
+                                    .icon(Lucide::FolderPlus)
+                                    .on_click(move |_, cx| {
+                                        st_new.update(cx, |st, cx| {
+                                            st.dispatch(
+                                                Action::NewChannel {
+                                                    place: place.clone(),
+                                                    kind: chat::ChannelKind::Category,
+                                                },
+                                                cx,
+                                            );
+                                        });
+                                    }),
+                            );
+                        }
+                        if pos.is_some_and(|pos| pos > 0) {
+                            cmenu = cmenu.item(
+                                DropdownMenuItem::new("Move Category Up")
+                                    .icon(Lucide::ArrowUp)
+                                    .on_click(move |_, cx| {
+                                        st_up.update(cx, |st, cx| {
+                                            if let Some(snap) = st.app.state.cordn.as_ref() {
+                                                let stamp =
+                                                    (hushroom_core::clock::now_ms() / 1000) as i64;
+                                                let by =
+                                                    snap.pubkey_hex.get(..8).unwrap_or("hushroom");
+                                                let mut order: Vec<String> = snap
+                                                    .folders
+                                                    .live_folders()
+                                                    .into_iter()
+                                                    .map(|folder| folder.id.clone())
+                                                    .collect();
+                                                if let Some(pos) =
+                                                    order.iter().position(|id| id == &fid_up)
+                                                    && pos > 0
+                                                {
+                                                    order.swap(pos, pos - 1);
+                                                    let next =
+                                                        snap.folders.reorder(&order, stamp, by);
+                                                    st.cordn_cmd(
+                                                        CordnCommand::SaveFolders { folders: next },
+                                                        cx,
+                                                    );
+                                                }
+                                            }
+                                        });
+                                    }),
+                            );
+                        }
+                        if pos.is_some_and(|pos| pos + 1 < folder_count) {
+                            cmenu = cmenu.item(
+                                DropdownMenuItem::new("Move Category Down")
+                                    .icon(Lucide::ArrowDown)
+                                    .on_click(move |_, cx| {
+                                        st_dn.update(cx, |st, cx| {
+                                            if let Some(snap) = st.app.state.cordn.as_ref() {
+                                                let stamp =
+                                                    (hushroom_core::clock::now_ms() / 1000) as i64;
+                                                let by =
+                                                    snap.pubkey_hex.get(..8).unwrap_or("hushroom");
+                                                let mut order: Vec<String> = snap
+                                                    .folders
+                                                    .live_folders()
+                                                    .into_iter()
+                                                    .map(|folder| folder.id.clone())
+                                                    .collect();
+                                                if let Some(pos) =
+                                                    order.iter().position(|id| id == &fid_dn)
+                                                    && pos + 1 < order.len()
+                                                {
+                                                    order.swap(pos, pos + 1);
+                                                    let next =
+                                                        snap.folders.reorder(&order, stamp, by);
+                                                    st.cordn_cmd(
+                                                        CordnCommand::SaveFolders { folders: next },
+                                                        cx,
+                                                    );
+                                                }
+                                            }
+                                        });
+                                    }),
+                            );
+                        }
+                        cmenu
+                            .separator()
+                            .item(
+                                DropdownMenuItem::new("Delete Category")
+                                    .icon(Lucide::Trash2)
+                                    .destructive(true)
+                                    .on_click(move |_, cx| {
+                                        st_del.update(cx, |st, cx| {
+                                            if let Some(snap) = st.app.state.cordn.as_ref() {
+                                                let stamp =
+                                                    (hushroom_core::clock::now_ms() / 1000) as i64;
+                                                let by =
+                                                    snap.pubkey_hex.get(..8).unwrap_or("hushroom");
+                                                let next =
+                                                    snap.folders.delete_folder(&fid_del, stamp, by);
+                                                st.cordn_cmd(
+                                                    CordnCommand::SaveFolders { folders: next },
+                                                    cx,
+                                                );
+                                            }
+                                        });
+                                    }),
+                            )
+                            .into_any_element()
+                    }
+                    _ => tile.into_any_element(),
+                };
                 attach_tooltip(
                     div()
                         .id(SharedString::from(format!("folder-rail-wrap-{ix}")))
-                        .child(tile),
+                        .child(tile_el),
                     SharedString::from(format!("folder-rail-tip-{ix}")),
                     pick.label,
                 )
@@ -704,17 +935,25 @@ pub fn render_folder_rail(
                 .iter()
                 .filter(|r| r.mention_badge() || (r.direct && r.unread_badge()))
                 .count() as u64;
+        let events_count = crate::ui::views::events_page::count(
+            &state.calendars,
+            &state.rooms,
+            crate::ui::views::calendar::now_seconds(),
+        ) as u64;
         (
             tiles,
             s.rail_scroll.clone(),
-            folder_place(state),
+            place,
             s.inbox_open,
             inbox_count,
+            s.events_page_showing(),
+            events_count,
         )
     };
 
     let store_add = store.clone();
     let store_inbox = store.clone();
+    let store_events = store.clone();
     div()
         .w(px(72.0))
         .h_full()
@@ -759,53 +998,33 @@ pub fn render_folder_rail(
                 ),
             ),
         )
-        .child(
-            div()
-                .w_full()
-                .py_2()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_1()
-                .child(icon_btn(
-                    "folder-rail-add-btn",
-                    Lucide::Plus,
-                    "Join Invite, Create Group, Start DM, or Add Coordinator",
-                    false,
-                    Side::Right,
-                    &p,
-                    move |_, cx| {
-                        store_add.update(cx, |st, cx| {
-                            st.join_tab = JoinTab::JoinLink;
-                            st.dispatch(Action::OpenJoinServer, cx);
-                        });
-                    },
-                ))
-                .child(
-                    div()
-                        .relative()
-                        .child(icon_btn(
-                            "folder-rail-inbox-btn",
-                            Lucide::Inbox,
-                            "Inbox & Invitations (Ctrl+I)",
-                            inbox_open,
-                            Side::Right,
-                            &p,
-                            move |_, cx| {
-                                store_inbox.update(cx, |st, cx| st.toggle_inbox(cx));
-                            },
-                        ))
-                        .when(inbox_count > 0, |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .top(px(-4.0))
-                                    .right(px(-8.0))
-                                    .child(unread_pill(inbox_count, true, &p)),
-                            )
-                        }),
-                ),
-        )
+        .child(div().w(px(32.0)).child(Separator::horizontal()))
+        .child(rail_join_row(&p, move |_, _, cx| {
+            store_add.update(cx, |st, cx| {
+                st.join_tab = JoinTab::JoinLink;
+                st.dispatch(Action::OpenJoinServer, cx);
+            });
+        }))
+        .child(rail_inbox_row(
+            inbox_open,
+            inbox_count,
+            &p,
+            move |_, _, cx| {
+                store_inbox.update(cx, |st, cx| {
+                    st.toggle_inbox(cx);
+                });
+            },
+        ))
+        .child(rail_events_row(
+            events_open,
+            events_count,
+            &p,
+            move |_, _, cx| {
+                store_events.update(cx, |st, cx| {
+                    st.toggle_events_page(cx);
+                });
+            },
+        ))
         .into_any_element()
 }
 

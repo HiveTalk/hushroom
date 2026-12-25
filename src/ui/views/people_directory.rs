@@ -100,6 +100,7 @@ impl HushroomStore {
         self.people_directory = None;
         self.people_directory_known_only = false;
         self.people_directory_coordinator = None;
+        self.people_search_injected = None;
     }
 
     /// Asks the coordinators about the people the list now shows who have
