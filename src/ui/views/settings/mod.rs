@@ -9,7 +9,7 @@ pub mod voice;
 
 use kit::core::{ActiveTheme, Space};
 use kit::icons::{Icon, Lucide};
-use kit::primitives::{Align, ControlSize, ModalLayout, ModalPortal, Sizable};
+use kit::primitives::{Align, ControlSize, ModalLayout, ModalPortal, Side, Sizable};
 use kit::scroll::SmoothScrollViewport;
 use kit::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, DropdownMenu, DropdownMenuItem,
@@ -211,9 +211,10 @@ pub fn render_settings_modal(
                     can_switch.then(|| {
                         let mut menu = DropdownMenu::new("settings-switch-account-menu")
                             .align(Align::End)
+                            .side(Side::Top)
                             .trigger(
                                 Button::new("settings-switch-account-btn", "Switch Identity…")
-                                    .variant(ButtonVariant::Outline)
+                                    .variant(ButtonVariant::Default)
                                     .size(ButtonSize::Sm)
                                     .icon(Lucide::Users)
                                     .full_width(true),
@@ -257,8 +258,8 @@ pub fn render_settings_modal(
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(Separator::horizontal())
                         .children(switch_menu)
+                        .child(Separator::horizontal())
                         .child(
                             Button::new("settings-logout-btn", "Log Out")
                                 .variant(ButtonVariant::Destructive)
