@@ -866,8 +866,15 @@ pub fn inspect_account_dir(dir: &Path) -> Option<InspectedAccount> {
 }
 
 /// The kv key marking that this store's group states and key packages
-/// were checked to hold only the named identity's own leaf.
-const SESSION_OWNER_MARKER: &str = "account.owner-v1";
+/// were checked to hold only the named identity's own leaf. The version
+/// suffix is bumped when what the check verifies changes, so a store
+/// marked under older rules is scanned again; only the read-only probe
+/// in [`inspect_account_dir`] trusts it — a session start rescans every
+/// time.
+const SESSION_OWNER_MARKER: &str = "account.owner-v2";
+
+/// The marker key written before sessions rescanned on every start.
+const LEGACY_SESSION_OWNER_MARKER: &str = "account.owner-v1";
 
 /// What a store that may hold another identity's chats or invitations
 /// says when it refuses to open: the data is kept, not deleted.
@@ -1182,27 +1189,52 @@ impl CordnStore {
     /// The account row must name `pubkey`, every group's sealed state
     /// must open and hold `pubkey`'s own leaf — or no leaf, where the
     /// account legitimately left or was removed — and every stored key
-    /// package must name `pubkey`'s leaf. A store that fails is refused
-    /// as [`StoreError::Locked`], its data kept for the person to set
-    /// aside.
+    /// package must name `pubkey`'s leaf. The scans run on every call:
+    /// the verified-owner marker spares only the picker's read-only
+    /// probe, never a session that will write. A store that fails is
+    /// refused as [`StoreError::Locked`], its data kept for the person
+    /// to set aside, and its marker dropped so the probe agrees.
     pub fn check_session_owner(&self, pubkey: &str) -> Result<(), StoreError> {
-        self.verify_session_owner(pubkey)?;
-        if !self.session_owner_marker(pubkey)? {
-            self.set_kv(SESSION_OWNER_MARKER, pubkey.to_ascii_lowercase().as_bytes())?;
+        self.check_declared_owner(pubkey)?;
+        let scanned = self
+            .scan_group_leaves(pubkey)
+            .and_then(|()| self.scan_key_package_owners(pubkey));
+        match scanned {
+            Ok(()) => {
+                self.set_kv(SESSION_OWNER_MARKER, pubkey.to_ascii_lowercase().as_bytes())?;
+                self.conn.execute(
+                    "DELETE FROM kv WHERE key = ?1",
+                    params![LEGACY_SESSION_OWNER_MARKER],
+                )?;
+                Ok(())
+            }
+            Err(error) => {
+                self.conn.execute(
+                    "DELETE FROM kv WHERE key IN (?1, ?2)",
+                    params![SESSION_OWNER_MARKER, LEGACY_SESSION_OWNER_MARKER],
+                )?;
+                Err(error)
+            }
         }
-        Ok(())
     }
 
-    /// Read-only [`Self::check_session_owner`]: the same verdict without
-    /// marking the store verified, for inspection that must not write.
-    pub(crate) fn verify_session_owner(&self, pubkey: &str) -> Result<(), StoreError> {
-        // The account row is the store's declared owner; it must be this
-        // identity before anything else is believed.
+    /// The account row is the store's declared owner; it must be this
+    /// identity before anything else is believed.
+    fn check_declared_owner(&self, pubkey: &str) -> Result<(), StoreError> {
         if let Some(owner) = self.account_pubkey()?
             && !owner.eq_ignore_ascii_case(pubkey)
         {
             return Err(StoreError::Locked(FOREIGN_STORE_DATA.into()));
         }
+        Ok(())
+    }
+
+    /// The picker's cheaper [`Self::check_session_owner`]: the same
+    /// scans, skipped while the verified-owner marker names `pubkey`.
+    /// Read-only — it never marks the store — so a session's own check
+    /// remains the authority and rescans regardless.
+    pub(crate) fn verify_session_owner(&self, pubkey: &str) -> Result<(), StoreError> {
+        self.check_declared_owner(pubkey)?;
         if self.session_owner_marker(pubkey)? {
             return Ok(());
         }
@@ -5320,7 +5352,8 @@ mod tests {
         store.set_account(&a, 1).unwrap();
         save_test_group(&store, "g-a", a.public_key_hex(), "active");
 
-        // A's own store passes and is marked; a second check is cheap.
+        // A's own store passes and is marked; checking again rescans and
+        // passes the same way.
         store.check_session_owner(a.public_key_hex()).unwrap();
         store.check_session_owner(a.public_key_hex()).unwrap();
         store.verify_session_owner(a.public_key_hex()).unwrap();
@@ -5364,17 +5397,6 @@ mod tests {
         let a = NostrKeys::generate();
         let b = NostrKeys::generate();
         store.set_account(&a, 1).unwrap();
-        // Groups added after a check are not rescanned under its marker;
-        // each case below clears it, as a store that changed would.
-        let clear_marker = |store: &CordnStore| {
-            store
-                .conn
-                .execute(
-                    "DELETE FROM kv WHERE key = ?1",
-                    params![SESSION_OWNER_MARKER],
-                )
-                .unwrap();
-        };
         let record = |gid: &str, status: &str, state: Vec<u8>| GroupRecord {
             gid: gid.into(),
             coordinator_pubkey: "cc".repeat(32),
@@ -5407,7 +5429,6 @@ mod tests {
         store.check_session_owner(a.public_key_hex()).unwrap();
 
         // The same leafless state under "active" cannot be verified.
-        clear_marker(&store);
         store
             .save_group(&record("g-unknown", "active", left_snap.clone()))
             .unwrap();
@@ -5477,6 +5498,64 @@ mod tests {
         store.save_key_package(&own).unwrap();
         store.check_session_owner(a.public_key_hex()).unwrap();
         store.verify_session_owner(a.public_key_hex()).unwrap();
+    }
+
+    /// The verified-owner marker spares only the picker's probe: a
+    /// session start rescans, so a foreign group or key package that
+    /// lands after a store was marked is still refused — and the marker
+    /// is dropped with it, so the probe reports the lock too.
+    #[test]
+    fn session_owner_check_rescans_past_the_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = CordnStore::open(dir.path()).unwrap();
+        let a = NostrKeys::generate();
+        let b = NostrKeys::generate();
+        store.set_account(&a, 1).unwrap();
+        save_test_group(&store, "g-a", a.public_key_hex(), "active");
+        store.check_session_owner(a.public_key_hex()).unwrap();
+        assert!(store.session_owner_marker(a.public_key_hex()).unwrap());
+        // The probe trusts the marker; the session check does not.
+        store.verify_session_owner(a.public_key_hex()).unwrap();
+
+        // A foreign group arriving after the mark is caught on the next
+        // session start, and the mark does not survive the refusal.
+        save_test_group(&store, "g-foreign", b.public_key_hex(), "active");
+        let err = store.check_session_owner(a.public_key_hex()).unwrap_err();
+        assert!(matches!(err, StoreError::Locked(_)), "{err}");
+        assert!(!store.session_owner_marker(a.public_key_hex()).unwrap());
+        assert!(store.verify_session_owner(a.public_key_hex()).is_err());
+        store
+            .conn
+            .execute("DELETE FROM groups WHERE gid = 'g-foreign'", [])
+            .unwrap();
+
+        // So is a foreign key package, with no groups needed to hide in.
+        let made =
+            crate::mls::codecs::generate_cordn_key_package(b.public_key_hex(), true).unwrap();
+        store
+            .save_key_package(&KeyPackageRecord {
+                kp_ref: made.kp_ref_hex.clone(),
+                coordinator_pubkey: "cc".repeat(32),
+                kp_bytes: made.kp_bytes.clone(),
+                priv_bytes: made.bundle_bytes.clone(),
+                is_last_resort: made.is_last_resort,
+                consumed: false,
+                created_at: 0,
+            })
+            .unwrap();
+        assert!(store.check_session_owner(a.public_key_hex()).is_err());
+        assert!(!store.session_owner_marker(a.public_key_hex()).unwrap());
+        store
+            .conn
+            .execute(
+                "DELETE FROM key_packages WHERE kp_ref = ?1",
+                params![made.kp_ref_hex],
+            )
+            .unwrap();
+
+        // Clean again, the next session start passes and re-marks it.
+        store.check_session_owner(a.public_key_hex()).unwrap();
+        assert!(store.session_owner_marker(a.public_key_hex()).unwrap());
     }
 
     /// A backup is taken only when everything it claims belongs to the
