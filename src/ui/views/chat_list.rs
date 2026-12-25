@@ -13,7 +13,7 @@ use kit::{
     icons::{Icon, Lucide},
     primitives::Side,
     scroll::SmoothScrollViewport,
-    ui::Pressable,
+    ui::{Pressable, Separator},
 };
 
 use crate::ui::{
@@ -469,7 +469,7 @@ pub fn render_avatar_column(
     cx: &mut App,
 ) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
-    let (tiles, scroll_state, inbox_open) = {
+    let (tiles, scroll_state, inbox_open, inbox_count) = {
         let s = store.read(cx);
         let selected = s.app.state.selected.clone();
         let tiles: Vec<gpui::AnyElement> = listed_rooms(&s.app.state, "")
@@ -546,7 +546,14 @@ pub fn render_avatar_column(
                 .into_any_element()
             })
             .collect();
-        (tiles, s.rail_scroll.clone(), s.inbox_open)
+        let inbox_count = s.pending_invite_count() as u64
+            + s.app
+                .state
+                .rooms
+                .iter()
+                .filter(|r| r.mention_badge() || (r.direct && r.unread_badge()))
+                .count() as u64;
+        (tiles, s.rail_scroll.clone(), s.inbox_open, inbox_count)
     };
     let store_inbox = store.clone();
     let store_expand = store.clone();
@@ -558,6 +565,8 @@ pub fn render_avatar_column(
         .flex()
         .flex_col()
         .items_center()
+        // Pinned like the coordinator rail's own: the sidebar back open at
+        // the top, the inbox below the chats, both outside the scroll.
         .child(
             div()
                 .w_full()
@@ -566,30 +575,30 @@ pub fn render_avatar_column(
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap_1()
-                .child(icon_btn(
-                    "chats-col-expand-btn",
-                    Lucide::Menu,
+                .child(attach_tooltip(
+                    div().id("chats-col-expand-btn-wrap").child(
+                        Pressable::new("chats-col-expand-btn")
+                            .role(Role::Button)
+                            .aria_label("Show Sidebar")
+                            .w(px(42.0))
+                            .h(px(42.0))
+                            .rounded(p.scaled_radius(px(12.0)))
+                            .bg(p.raised)
+                            .border_2()
+                            .border_color(gpui::transparent_black())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_click(move |_, window, cx| {
+                                store_expand.update(cx, |st, cx| st.toggle_sidebar(window, cx));
+                            })
+                            .child(Icon::new(Lucide::Menu).size(px(19.0)).color(p.text)),
+                    ),
+                    "chats-col-expand-tip",
                     "Show Sidebar",
-                    false,
-                    Side::Right,
-                    &p,
-                    move |window, cx| {
-                        store_expand.update(cx, |st, cx| st.toggle_sidebar(window, cx));
-                    },
-                ))
-                .child(icon_btn(
-                    "chats-col-inbox-btn",
-                    Lucide::Inbox,
-                    "Inbox & Invitations (Ctrl+I)",
-                    inbox_open,
-                    Side::Right,
-                    &p,
-                    move |_, cx| {
-                        store_inbox.update(cx, |st, cx| st.toggle_inbox(cx));
-                    },
                 )),
         )
+        .child(div().w(px(32.0)).child(Separator::horizontal()))
         .child(
             div().flex_1().w_full().min_h_0().child(
                 SmoothScrollViewport::new("chats-col-scroll", &scroll_state).child(
@@ -603,6 +612,76 @@ pub fn render_avatar_column(
                         .children(tiles),
                 ),
             ),
+        )
+        .child(div().w(px(32.0)).child(Separator::horizontal()))
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(48.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(inbox_open || inbox_count > 0, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .w(px(4.0))
+                            .h(px(if inbox_open { 28.0 } else { 10.0 }))
+                            .rounded_r_full()
+                            .bg(p.accent),
+                    )
+                })
+                .child(attach_tooltip(
+                    div().id("chats-col-inbox-btn-wrap").child(
+                        Pressable::new("chats-col-inbox-btn")
+                            .role(Role::Button)
+                            .aria_label("Inbox & Invitations")
+                            .selected(inbox_open)
+                            .state_style(
+                                StateStyle::new()
+                                    .selected(|st| st.bg(p.active).border_color(p.accent)),
+                            )
+                            .w(px(42.0))
+                            .h(px(42.0))
+                            .rounded(p.scaled_radius(px(12.0)))
+                            .bg(if inbox_open { p.active } else { p.raised })
+                            .border_2()
+                            .border_color(if inbox_open {
+                                p.accent
+                            } else {
+                                gpui::transparent_black()
+                            })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_click(move |_, _, cx| {
+                                store_inbox.update(cx, |st, cx| {
+                                    st.toggle_inbox(cx);
+                                });
+                            })
+                            .child(Icon::new(Lucide::Inbox).size(px(19.0)).color(
+                                if inbox_open || inbox_count > 0 {
+                                    p.accent
+                                } else {
+                                    p.secondary
+                                },
+                            )),
+                    ),
+                    "chats-col-inbox-tip",
+                    "Inbox & Invitations (Ctrl+I)",
+                ))
+                .when(inbox_count > 0, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .right(px(8.0))
+                            .bottom(px(0.0))
+                            .child(unread_pill(inbox_count, true, &p)),
+                    )
+                }),
         )
         .into_any_element()
 }
