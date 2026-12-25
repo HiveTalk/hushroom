@@ -6,14 +6,14 @@
 use gpui::{App, Entity, FontWeight, Role, SharedString, Window, div, prelude::*, px, rems};
 use hushroom_core::{
     application::{Action, AppState},
-    chat::{self, ChatRoom},
+    chat::{self, ChatRoom, CordnCommand},
 };
 use kit::{
     base::StateStyle,
     icons::{Icon, Lucide},
     primitives::Side,
     scroll::SmoothScrollViewport,
-    ui::{Pressable, Separator},
+    ui::{ContextMenu, DropdownMenuItem, Pressable, Separator},
 };
 
 use crate::ui::{
@@ -843,6 +843,18 @@ pub fn render_folder_rail(
             icon: Lucide::Folder,
         }));
         let listed = listed_rooms(state, "");
+        let place = folder_place(state);
+        let folder_order: Vec<String> = state
+            .cordn
+            .as_ref()
+            .map(|snap| {
+                snap.folders
+                    .live_folders()
+                    .into_iter()
+                    .map(|folder| folder.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         let tiles: Vec<gpui::AnyElement> = picks
             .into_iter()
             .enumerate()
@@ -904,10 +916,174 @@ pub fn render_folder_rail(
                                 .child(unread_pill(unread, mention, &p)),
                         )
                     });
+                // A folder's tile carries the sections layout's category
+                // menu; All, DMs and Groups are not folders and go without.
+                let tile_el: gpui::AnyElement = match &pick.filter {
+                    ChatFilter::Folder(cat_id) => {
+                        let cat_id = cat_id.clone();
+                        let fid = cat_id
+                            .strip_prefix("staircase:folder:")
+                            .unwrap_or(cat_id.as_str())
+                            .to_owned();
+                        let pos = folder_order.iter().position(|id| id == &fid);
+                        let folder_count = folder_order.len();
+                        let has_unread = !s.app.unread_in_category(&cat_id).is_empty();
+                        let cat_id_mark = cat_id.clone();
+                        let cat_id_ren = cat_id.clone();
+                        let st_mark = store.clone();
+                        let st_ren = store.clone();
+                        let st_new = store.clone();
+                        let st_up = store.clone();
+                        let st_dn = store.clone();
+                        let st_del = store.clone();
+                        let fid_up = fid.clone();
+                        let fid_dn = fid.clone();
+                        let fid_del = fid.clone();
+                        let mut cmenu =
+                            ContextMenu::new(SharedString::from(format!("folder-rail-ctx-{ix}")))
+                                .full_width(true)
+                                .trigger(tile);
+                        if has_unread {
+                            cmenu = cmenu
+                                .item(
+                                    DropdownMenuItem::new("Mark Category Read")
+                                        .icon(Lucide::CheckCheck)
+                                        .on_click(move |_, cx| {
+                                            st_mark.update(cx, |st, cx| {
+                                                st.dispatch(
+                                                    Action::MarkRead(cat_id_mark.clone()),
+                                                    cx,
+                                                );
+                                            });
+                                        }),
+                                )
+                                .separator();
+                        }
+                        let mut cmenu = cmenu.item(
+                            DropdownMenuItem::new("Rename Category")
+                                .icon(Lucide::Pencil)
+                                .on_click(move |_, cx| {
+                                    st_ren.update(cx, |st, cx| {
+                                        st.open_edit_or_overview_for_room(&cat_id_ren, cx);
+                                    });
+                                }),
+                        );
+                        if let Some(place) = place.clone() {
+                            cmenu = cmenu.item(
+                                DropdownMenuItem::new("Create Category")
+                                    .icon(Lucide::FolderPlus)
+                                    .on_click(move |_, cx| {
+                                        st_new.update(cx, |st, cx| {
+                                            st.dispatch(
+                                                Action::NewChannel {
+                                                    place: place.clone(),
+                                                    kind: chat::ChannelKind::Category,
+                                                },
+                                                cx,
+                                            );
+                                        });
+                                    }),
+                            );
+                        }
+                        if pos.is_some_and(|pos| pos > 0) {
+                            cmenu = cmenu.item(
+                                DropdownMenuItem::new("Move Category Up")
+                                    .icon(Lucide::ArrowUp)
+                                    .on_click(move |_, cx| {
+                                        st_up.update(cx, |st, cx| {
+                                            if let Some(snap) = st.app.state.cordn.as_ref() {
+                                                let stamp =
+                                                    (hushroom_core::clock::now_ms() / 1000) as i64;
+                                                let by =
+                                                    snap.pubkey_hex.get(..8).unwrap_or("hushroom");
+                                                let mut order: Vec<String> = snap
+                                                    .folders
+                                                    .live_folders()
+                                                    .into_iter()
+                                                    .map(|folder| folder.id.clone())
+                                                    .collect();
+                                                if let Some(pos) =
+                                                    order.iter().position(|id| id == &fid_up)
+                                                    && pos > 0
+                                                {
+                                                    order.swap(pos, pos - 1);
+                                                    let next =
+                                                        snap.folders.reorder(&order, stamp, by);
+                                                    st.cordn_cmd(
+                                                        CordnCommand::SaveFolders { folders: next },
+                                                        cx,
+                                                    );
+                                                }
+                                            }
+                                        });
+                                    }),
+                            );
+                        }
+                        if pos.is_some_and(|pos| pos + 1 < folder_count) {
+                            cmenu = cmenu.item(
+                                DropdownMenuItem::new("Move Category Down")
+                                    .icon(Lucide::ArrowDown)
+                                    .on_click(move |_, cx| {
+                                        st_dn.update(cx, |st, cx| {
+                                            if let Some(snap) = st.app.state.cordn.as_ref() {
+                                                let stamp =
+                                                    (hushroom_core::clock::now_ms() / 1000) as i64;
+                                                let by =
+                                                    snap.pubkey_hex.get(..8).unwrap_or("hushroom");
+                                                let mut order: Vec<String> = snap
+                                                    .folders
+                                                    .live_folders()
+                                                    .into_iter()
+                                                    .map(|folder| folder.id.clone())
+                                                    .collect();
+                                                if let Some(pos) =
+                                                    order.iter().position(|id| id == &fid_dn)
+                                                    && pos + 1 < order.len()
+                                                {
+                                                    order.swap(pos, pos + 1);
+                                                    let next =
+                                                        snap.folders.reorder(&order, stamp, by);
+                                                    st.cordn_cmd(
+                                                        CordnCommand::SaveFolders { folders: next },
+                                                        cx,
+                                                    );
+                                                }
+                                            }
+                                        });
+                                    }),
+                            );
+                        }
+                        cmenu
+                            .separator()
+                            .item(
+                                DropdownMenuItem::new("Delete Category")
+                                    .icon(Lucide::Trash2)
+                                    .destructive(true)
+                                    .on_click(move |_, cx| {
+                                        st_del.update(cx, |st, cx| {
+                                            if let Some(snap) = st.app.state.cordn.as_ref() {
+                                                let stamp =
+                                                    (hushroom_core::clock::now_ms() / 1000) as i64;
+                                                let by =
+                                                    snap.pubkey_hex.get(..8).unwrap_or("hushroom");
+                                                let next =
+                                                    snap.folders.delete_folder(&fid_del, stamp, by);
+                                                st.cordn_cmd(
+                                                    CordnCommand::SaveFolders { folders: next },
+                                                    cx,
+                                                );
+                                            }
+                                        });
+                                    }),
+                            )
+                            .into_any_element()
+                    }
+                    _ => tile.into_any_element(),
+                };
                 attach_tooltip(
                     div()
                         .id(SharedString::from(format!("folder-rail-wrap-{ix}")))
-                        .child(tile),
+                        .child(tile_el),
                     SharedString::from(format!("folder-rail-tip-{ix}")),
                     pick.label,
                 )
@@ -928,7 +1104,7 @@ pub fn render_folder_rail(
         (
             tiles,
             s.rail_scroll.clone(),
-            folder_place(state),
+            place,
             s.inbox_open,
             inbox_count,
             s.events_page_showing(),
