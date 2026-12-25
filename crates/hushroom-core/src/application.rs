@@ -129,6 +129,15 @@ pub struct AddPeople {
     pub error: Option<String>,
 }
 
+/// Who a people search found, as [`Event::People`] answered it. The one
+/// search there is a time: the invite popover and the join dialog never
+/// ask at once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PeopleSearch {
+    pub query: String,
+    pub found: Vec<chat::Contact>,
+}
+
 /// The most conversations a message is forwarded to at once, as Discord's
 /// client allows.
 pub const FORWARD_LIMIT: usize = 5;
@@ -449,6 +458,8 @@ pub struct AppState {
     pub reaction_tips: Vec<ReactionTip>,
     pub reactions: Option<ReactionsWindow>,
     pub add_people: Option<AddPeople>,
+    /// The people search in flight or answered; see [`PeopleSearch`].
+    pub people_search: Option<PeopleSearch>,
     /// The image viewer, open over the selected room.
     pub viewer: Option<Viewer>,
     /// The video playing in the selected room.
@@ -1331,6 +1342,9 @@ pub enum Action {
     /// them, choose someone or unchoose them, invite those chosen, or close it.
     OpenAddPeople,
     AddPeopleQuery(String),
+    /// What a people search field holds: answers come back as the state
+    /// `people_search` carries them.
+    SearchPeople(String),
     ChoosePerson(String),
     AddPeople,
     /// Open the join dialog; join by the invite link typed or pasted into
@@ -2082,6 +2096,25 @@ impl Application {
                 }
                 vec![]
             }
+            Action::SearchPeople(query) => {
+                if query.trim().len() < 2 {
+                    self.state.people_search = None;
+                    vec![]
+                } else {
+                    let changed = self
+                        .state
+                        .people_search
+                        .as_ref()
+                        .is_none_or(|ps| ps.query != query);
+                    if changed {
+                        self.state.people_search = Some(PeopleSearch {
+                            query: query.clone(),
+                            found: Vec::new(),
+                        });
+                    }
+                    vec![Effect::Backend(chat::Command::FindPeople { query })]
+                }
+            }
             Action::ChoosePerson(user) => self.choose_person(user),
             Action::AddPeople => self.add_people(),
             Action::OpenJoinServer => self.open_join(),
@@ -2434,8 +2467,13 @@ impl Application {
                     self.state.members = Some(members.map(Arc::new));
                 }
             }
-            // The harness has no dialog that looks for people.
-            Event::People { .. } => {}
+            Event::People { query, people } => {
+                if let Some(search) = &mut self.state.people_search
+                    && search.query.trim() == query.trim()
+                {
+                    search.found = people;
+                }
+            }
             // The desktop store keeps the directory for its dialog.
             Event::KeyPackageDirectory(_) => {}
             Event::DmStarted(Ok(room)) => {

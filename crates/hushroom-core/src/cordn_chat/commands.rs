@@ -409,10 +409,18 @@ impl Cordn {
         });
         let q_trimmed = query.trim().to_owned();
         if !q_trimmed.is_empty() {
+            let pass = self.people_pass.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            let latest = self.people_pass.clone();
             let rt = self.runtime.clone();
             let ev = events.clone();
             let hint_target = links::parse_user_target(&q_trimmed);
             self.tasks.spawn(async move {
+                // One of these waits for every keystroke; the relay is
+                // asked only once the typing has rested.
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                if latest.load(std::sync::atomic::Ordering::Relaxed) != pass {
+                    return;
+                }
                 if let Some((pk, relays)) = hint_target
                     && !relays.is_empty()
                 {

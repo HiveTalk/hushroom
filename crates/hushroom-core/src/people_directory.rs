@@ -332,6 +332,12 @@ impl Directory {
     pub fn add_unchecked(&mut self, contact: Contact, named: bool, known: bool) {
         if let Some(row) = self.people.iter_mut().find(|p| p.contact.id == contact.id) {
             row.pasted = true;
+            // A look that knows them better — a name where the row held
+            // the key's short form — fills the row in.
+            if named && !row.named {
+                row.contact = contact;
+                row.named = true;
+            }
             return;
         }
         self.people.push(DirectoryPerson {

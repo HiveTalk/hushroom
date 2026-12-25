@@ -737,8 +737,9 @@ pub fn render_dialogs(
                             .placeholder("Search people, or paste npub1… / hex key")
                             .on_change({
                                 let st = store.clone();
-                                move |_, _, cx| {
+                                move |q, _, cx| {
                                     st.update(cx, |st, cx| {
+                                        st.dispatch(Action::SearchPeople(q), cx);
                                         st.check_people_directory(cx);
                                         cx.notify();
                                     });
@@ -781,8 +782,9 @@ pub fn render_dialogs(
                         .placeholder("Search, or paste npub1… / hex key")
                         .on_change({
                             let st = store.clone();
-                            move |_, _, cx| {
+                            move |q, _, cx| {
                                 st.update(cx, |st, cx| {
+                                    st.dispatch(Action::SearchPeople(q), cx);
                                     st.check_people_directory(cx);
                                     cx.notify();
                                 });
