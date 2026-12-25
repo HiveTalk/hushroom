@@ -672,12 +672,17 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
                                             st.layout.theme.as_deref(),
                                             &st.layout.custom_themes,
                                         );
+                                        let twin = theme::other_mode_palette(
+                                            st.layout.theme.as_deref(),
+                                            &st.layout.custom_themes,
+                                        )
+                                        .unwrap_or_else(|| theme::invert_mode(&cur_pal));
                                         let draft = CustomTheme {
                                             id: id.clone(),
                                             name: format!("{cur_name} Remix"),
                                             base: "yap",
                                             palette: cur_pal,
-                                            twin: None,
+                                            twin: Some(twin),
                                         };
                                         st.custom_theme_name_input.update(cx, |i, cx| {
                                             i.set_content(draft.name.clone(), cx)
