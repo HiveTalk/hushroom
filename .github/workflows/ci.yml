@@ -35,6 +35,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: lint
+          # Only main writes: every branch restores its cache, but their
+          # own copies would evict it from the 10 GB pool they share.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check that no secret signing key is in the repository
         run: scripts/check-secrets
@@ -78,6 +81,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -151,6 +155,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: interop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: pnpm/action-setup@v6
         with:

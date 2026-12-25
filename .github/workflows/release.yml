@@ -92,7 +92,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-${{ matrix.target }}
+          # CI's key, not a release-only one: the same `cargo build
+          # --release` then starts from the dependencies main already
+          # built instead of a cold target directory.
+          key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Sync Cargo.toml version to release tag
         shell: bash

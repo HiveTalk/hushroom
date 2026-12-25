@@ -68,7 +68,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: nightly-${{ matrix.target }}
+          key: ${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Sync Cargo.toml version to nightly tag
         shell: bash
