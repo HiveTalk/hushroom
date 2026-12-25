@@ -73,6 +73,7 @@ pub struct DropdownMenu {
     style: StyleRefinement,
     open: Option<bool>,
     align: Align,
+    side: Side,
     trigger: Option<AnyElement>,
     entries: Vec<DropdownMenuEntry>,
     on_open_change: Option<Arc<dyn Fn(bool, &mut Window, &mut App) + 'static>>,
@@ -85,6 +86,7 @@ impl DropdownMenu {
             style: StyleRefinement::default(),
             open: None,
             align: Align::Start,
+            side: Side::Bottom,
             trigger: None,
             entries: Vec::new(),
             on_open_change: None,
@@ -98,6 +100,11 @@ impl DropdownMenu {
 
     pub fn align(mut self, align: Align) -> Self {
         self.align = align;
+        self
+    }
+
+    pub fn side(mut self, side: Side) -> Self {
+        self.side = side;
         self
     }
 
@@ -173,7 +180,7 @@ impl RenderOnce for DropdownMenu {
 
         Popper::new(self.id)
             .open(is_open)
-            .side(Side::Bottom)
+            .side(self.side)
             .align(self.align)
             .side_offset(px(4.0))
             .priority(70)
