@@ -10,8 +10,8 @@ use gpui::{
     AbsoluteLength, App, DefiniteLength, Global, Hsla, SharedString, px, rems, rgb, rgba,
 };
 
-use super::hushroom_theme::{HUSHROOM, HUSHROOM_LIGHT};
-use super::layout_prefs::Layout;
+use super::hushroom_theme::{self, HUSHROOM, HUSHROOM_LIGHT};
+use super::layout_prefs::{AnthosBaseChoice, Layout};
 
 /// All color tokens defining Hushroom's 4-tier layered surface architecture.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1058,6 +1058,85 @@ pub fn lookup(id: Option<&str>, custom: &[CustomTheme]) -> (&'static str, Hushro
     (EARLIER_DEFAULT.id, EARLIER_DEFAULT.palette, EARLIER_DEFAULT.name.to_owned())
 }
 
+/// Where a color-mode switch moves a theme that has no twin of its own:
+/// another built-in theme, or an Anthos base palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModeTarget {
+    Theme(&'static str),
+    Anthos(AnthosBaseChoice),
+}
+
+/// What flipping `id`'s color mode resolves to: the Hushroom pair first,
+/// then the per-theme table, then the defaults every other theme falls
+/// back to. Shared by the light/dark switch and by seeding a custom
+/// theme's twin, so both always agree on what "the other mode" means.
+pub fn other_mode_target(id: &str, want_dark: bool) -> ModeTarget {
+    if let Some(twin) = hushroom_theme::twin(id) {
+        return ModeTarget::Theme(twin);
+    }
+    match want_dark {
+        true => match id {
+            "catppuccin-latte" => ModeTarget::Theme("catppuccin-mocha"),
+            "rose-pine-dawn" => ModeTarget::Anthos(AnthosBaseChoice::RosePine),
+            "sakura" => ModeTarget::Theme("bonfire"),
+            "navy-light" => ModeTarget::Theme("navy"),
+            _ => ModeTarget::Theme("yap"),
+        },
+        false => match id {
+            "catppuccin-mocha" => ModeTarget::Theme("catppuccin-latte"),
+            "dracula" => ModeTarget::Anthos(AnthosBaseChoice::Dracula),
+            "nord" => ModeTarget::Anthos(AnthosBaseChoice::Nord),
+            "gruvbox-dark" => ModeTarget::Anthos(AnthosBaseChoice::Gruvbox),
+            "tokyo-night" => ModeTarget::Anthos(AnthosBaseChoice::TokyoNight),
+            "navy" => ModeTarget::Theme("navy-light"),
+            _ => ModeTarget::Theme("catppuccin-latte"),
+        },
+    }
+}
+
+/// The palette `id`'s theme shows in the other color mode, resolved the
+/// way the light/dark switch resolves it: a custom theme's own twin, a
+/// built-in's paired theme or Anthos palette. `None` for custom themes
+/// without a twin and for ids no built-in answers to — callers fall back
+/// to [`invert_mode`].
+pub fn other_mode_palette(id: Option<&str>, custom: &[CustomTheme]) -> Option<HushroomPalette> {
+    let id = id?;
+    if let Some(c) = custom.iter().find(|c| c.id == id) {
+        return c.twin.clone().filter(|t| t.dark != c.palette.dark);
+    }
+    let cur_dark = BUILT_IN.iter().find(|b| b.id == id)?.palette.dark;
+    let want_dark = !cur_dark;
+    match other_mode_target(id, want_dark) {
+        ModeTarget::Theme(twin_id) => Some(lookup(Some(twin_id), custom).1),
+        ModeTarget::Anthos(choice) => {
+            let theme = AnthosTheme::new(
+                choice.into_base_color(),
+                if want_dark {
+                    Appearance::Dark
+                } else {
+                    Appearance::Light
+                },
+            );
+            Some(HushroomPalette::from_anthos_theme(&theme))
+        }
+    }
+}
+
+/// `palette` flipped to the other color mode by inverting every token's
+/// lightness: the seed a twin gets when nothing resolves a real
+/// opposite-mode palette, and the backfill for themes saved before
+/// twins existed.
+pub fn invert_mode(palette: &HushroomPalette) -> HushroomPalette {
+    let mut twin = *palette;
+    twin.dark = !palette.dark;
+    for name in HushroomPalette::TOKEN_NAMES {
+        if let Some(color) = twin.token_mut(name) {
+            color.l = 1.0 - color.l;
+        }
+    }
+    twin
+}
+
 pub fn tidy_custom(custom: &mut [CustomTheme]) {
     let mut seen = std::collections::HashSet::new();
     let mut next_id = 1u32;
@@ -1070,6 +1149,12 @@ pub fn tidy_custom(custom: &mut [CustomTheme]) {
             next_id += 1;
             seen.insert(assigned.clone());
             item.id = assigned;
+        }
+        // A theme saved before twins existed gets one derived from its
+        // own palette, so every custom theme can show both modes and be
+        // exported as a Cordn theme.
+        if item.twin.is_none() {
+            item.twin = Some(invert_mode(&item.palette));
         }
     }
 }
@@ -1200,3 +1285,88 @@ pub fn apply_layout_globals(layout: &Layout, cx: &mut App) {
     cx.set_global(anthos_theme);
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invert_mode_flips_polarity_and_lightness() {
+        let dark = BUILT_IN.iter().find(|b| b.id == "dracula").unwrap().palette;
+        assert!(dark.dark);
+        let light = invert_mode(&dark);
+        assert!(!light.dark);
+        assert_eq!(light.text.l, 1.0 - dark.text.l);
+        assert_eq!(light.accent.h, dark.accent.h);
+        // Inverting twice returns the original token lightnesses.
+        let back = invert_mode(&light);
+        assert!((back.chat.l - dark.chat.l).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn other_mode_palette_resolves_pairs_and_anthos() {
+        // A built-in pair resolves to the paired theme's palette.
+        let mocha = other_mode_palette(Some("catppuccin-latte"), &[]).unwrap();
+        assert!(mocha.dark);
+        assert_eq!(
+            mocha.chat.l,
+            BUILT_IN
+                .iter()
+                .find(|b| b.id == "catppuccin-mocha")
+                .unwrap()
+                .palette
+                .chat
+                .l
+        );
+        // An Anthos-backed theme resolves to a palette in the wanted mode.
+        let dracula_light = other_mode_palette(Some("dracula"), &[]).unwrap();
+        assert!(!dracula_light.dark);
+        // The Hushroom pair goes through hushroom_theme::twin.
+        let hush_dark = other_mode_palette(Some("hushroom-light"), &[]).unwrap();
+        assert!(hush_dark.dark);
+    }
+
+    #[test]
+    fn other_mode_palette_prefers_a_custom_themes_own_twin() {
+        let mut custom = CustomTheme {
+            id: "custom:1".into(),
+            name: "Mine".into(),
+            base: "yap".into(),
+            palette: BUILT_IN.iter().find(|b| b.id == "dracula").unwrap().palette,
+            twin: Some(invert_mode(
+                &BUILT_IN.iter().find(|b| b.id == "dracula").unwrap().palette,
+            )),
+        };
+        custom.twin.as_mut().unwrap().accent = Hsla {
+            h: 123.0,
+            s: 0.5,
+            l: 0.4,
+            a: 1.0,
+        };
+        let twin = other_mode_palette(Some("custom:1"), std::slice::from_ref(&custom)).unwrap();
+        assert_eq!(twin.accent.h, 123.0);
+        // A custom theme without a twin, and an unknown id, resolve nothing.
+        custom.twin = None;
+        assert!(other_mode_palette(Some("custom:1"), std::slice::from_ref(&custom)).is_none());
+        assert!(other_mode_palette(Some("custom:99"), &[]).is_none());
+        assert!(other_mode_palette(None, &[]).is_none());
+    }
+
+    #[test]
+    fn tidy_custom_backfills_a_missing_twin() {
+        let palette = BUILT_IN.iter().find(|b| b.id == "nord").unwrap().palette;
+        let mut customs = vec![CustomTheme {
+            id: "custom:7".into(),
+            name: "Old".into(),
+            base: "yap".into(),
+            palette,
+            twin: None,
+        }];
+        tidy_custom(&mut customs);
+        assert_eq!(customs[0].twin.as_ref().unwrap().dark, !palette.dark);
+        let twin_lightness = customs[0].twin.as_ref().unwrap().text.l;
+        assert_eq!(twin_lightness, 1.0 - palette.text.l);
+        // A second tidy keeps the derived twin rather than re-inverting.
+        tidy_custom(&mut customs);
+        assert_eq!(customs[0].twin.as_ref().unwrap().text.l, twin_lightness);
+    }
+}

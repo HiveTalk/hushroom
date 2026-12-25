@@ -3881,39 +3881,10 @@ impl HushroomStore {
             return;
         }
         let cur_id = self.layout.theme.as_deref().unwrap_or(theme::DEFAULT.id);
-        if let Some(twin) = super::hushroom_theme::twin(cur_id) {
-            self.cycle_theme(Some(twin.to_owned()), window, cx);
-            return;
-        }
-        if want_dark {
-            match cur_id {
-                "catppuccin-latte" => {
-                    self.cycle_theme(Some("catppuccin-mocha".to_owned()), window, cx)
-                }
-                "rose-pine-dawn" => {
-                    self.select_anthos_palette(AnthosBaseChoice::RosePine, true, window, cx)
-                }
-                "sakura" => self.cycle_theme(Some("bonfire".to_owned()), window, cx),
-                "navy-light" => self.cycle_theme(Some("navy".to_owned()), window, cx),
-                _ => self.cycle_theme(Some("yap".to_owned()), window, cx),
-            }
-        } else {
-            match cur_id {
-                "catppuccin-mocha" => {
-                    self.cycle_theme(Some("catppuccin-latte".to_owned()), window, cx)
-                }
-                "dracula" => {
-                    self.select_anthos_palette(AnthosBaseChoice::Dracula, false, window, cx)
-                }
-                "nord" => self.select_anthos_palette(AnthosBaseChoice::Nord, false, window, cx),
-                "gruvbox-dark" => {
-                    self.select_anthos_palette(AnthosBaseChoice::Gruvbox, false, window, cx)
-                }
-                "tokyo-night" => {
-                    self.select_anthos_palette(AnthosBaseChoice::TokyoNight, false, window, cx)
-                }
-                "navy" => self.cycle_theme(Some("navy-light".to_owned()), window, cx),
-                _ => self.cycle_theme(Some("catppuccin-latte".to_owned()), window, cx),
+        match theme::other_mode_target(cur_id, want_dark) {
+            theme::ModeTarget::Theme(twin) => self.cycle_theme(Some(twin.to_owned()), window, cx),
+            theme::ModeTarget::Anthos(choice) => {
+                self.select_anthos_palette(choice, want_dark, window, cx)
             }
         }
     }
