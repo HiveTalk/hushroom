@@ -27,7 +27,7 @@ use crate::ui::{
     store::{HushroomStore, shown_room_invite_link},
     theme::HushroomPalette,
     views::people_directory,
-    views::common::{attach_tooltip, icon_btn, invite_copy_label, popover_icon_trigger, render_avatar},
+    views::common::{attach_tooltip, icon_btn, invite_copy_label, nostr_profile_url, popover_icon_trigger, render_avatar},
 };
 
 #[derive(Clone)]
@@ -220,6 +220,9 @@ pub fn render_header(
         let room_title = room.name.clone();
         let is_direct = room.direct;
         let is_voice_room = room.voice;
+        let dm_nostr_url = is_direct
+            .then(|| room.person.as_deref().and_then(nostr_profile_url))
+            .flatten();
         // A group's own picture or emoji stands where the # would.
         let own_mark = (!is_direct && !is_voice_room)
             .then(|| {
@@ -1103,6 +1106,17 @@ pub fn render_header(
                             }),
                     ),
                 )
+            })
+            .when_some(dm_nostr_url, |d, url| {
+                d.child(icon_btn(
+                    "hdr-nostr-profile-btn",
+                    Lucide::ExternalLink,
+                    "View Nostr Profile",
+                    false,
+                    Side::Bottom,
+                    &p,
+                    move |_, _| crate::ui::browser::open(&url),
+                ))
             })
             .when(lists_members || one_to_one, |d| {
                 let active = if one_to_one {

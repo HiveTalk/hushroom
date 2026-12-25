@@ -433,6 +433,16 @@ pub fn copy_with_toast(label: &str, value: String, cx: &mut App) {
     toast_success(format!("Copied {label}"), Some(short_id(&value)), cx);
 }
 
+/// The nostr.at page for the person `id` names — a hex pubkey or bech32 —
+/// or `None` when it isn't a key this client can encode.
+pub fn nostr_profile_url(id: &str) -> Option<String> {
+    let npub = hushroom_core::cordn::encode_npub(id).or_else(|| {
+        hushroom_core::cordn::normalize_pubkey(id)
+            .and_then(|hex| hushroom_core::cordn::encode_npub(&hex))
+    })?;
+    Some(format!("https://nostr.at/{npub}"))
+}
+
 /// Spawns a non-blocking native single-file chooser dialog on GPUI's background executor.
 pub fn pick_file_async(
     title: &'static str,
