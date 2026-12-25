@@ -245,23 +245,28 @@ pub fn render_top_bar(
     p: &HushroomPalette,
     cx: &App,
 ) -> gpui::AnyElement {
-    let (place, inbox_open, rail_folded) = {
+    let (place, inbox_open, rail_folded, in_folder_rail) = {
         let s = store.read(cx);
         (
             folder_place(&s.app.state),
             s.inbox_open,
             layout == SidebarLayout::FolderRail && !s.sidebar_open,
+            layout == SidebarLayout::FolderRail,
         )
     };
-    // With the rail of folders folded away, a button beside the title
-    // brings it back, as Signal's does.
+    // Beside the title, the folder rail folds away and comes back with one
+    // button, as Signal's does — lit while the rail is out.
     let store_rail = store.clone();
-    let unfold = rail_folded.then(|| {
+    let unfold = in_folder_rail.then(|| {
         icon_btn(
             "chats-show-folders-btn",
             Lucide::Menu,
-            "Show Folders",
-            false,
+            if rail_folded {
+                "Show Folders"
+            } else {
+                "Hide Folders"
+            },
+            !rail_folded,
             Side::Bottom,
             p,
             move |window, cx| {
@@ -358,7 +363,7 @@ pub fn render_top_bar(
         .gap_2()
         .border_b_1()
         .border_color(p.line)
-        .when(rail_folded, |d| d.pl_1p5())
+        .when(in_folder_rail, |d| d.pl_1p5())
         .children(unfold)
         .child(
             div()
