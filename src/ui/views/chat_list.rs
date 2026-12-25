@@ -245,26 +245,30 @@ pub fn render_top_bar(
     p: &HushroomPalette,
     cx: &App,
 ) -> gpui::AnyElement {
-    let (place, inbox_open, rail_folded, in_folder_rail) = {
+    let (place, inbox_open, rail_folded, has_sidebar_toggle) = {
         let s = store.read(cx);
+        let toggles = matches!(layout, SidebarLayout::FolderRail | SidebarLayout::Sections);
         (
             folder_place(&s.app.state),
             s.inbox_open,
-            layout == SidebarLayout::FolderRail && !s.sidebar_open,
-            layout == SidebarLayout::FolderRail,
+            toggles && !s.sidebar_open,
+            toggles,
         )
     };
-    // Beside the title, the folder rail folds away and comes back with one
-    // button, as Signal's does — lit while the rail is out.
+    // Beside the title, the rail of folders — or, in the sections layout,
+    // the sections themselves — folds away and comes back with one button,
+    // as Signal's does; lit while the sidebar is out.
     let store_rail = store.clone();
-    let unfold = in_folder_rail.then(|| {
+    let unfold = has_sidebar_toggle.then(|| {
+        let folders = layout == SidebarLayout::FolderRail;
         icon_btn(
             "chats-show-folders-btn",
             Lucide::Menu,
-            if rail_folded {
-                "Show Folders"
-            } else {
-                "Hide Folders"
+            match (folders, rail_folded) {
+                (true, true) => "Show Folders",
+                (true, false) => "Hide Folders",
+                (false, true) => "Show Sidebar",
+                (false, false) => "Hide Sidebar",
             },
             !rail_folded,
             Side::Bottom,
@@ -363,7 +367,7 @@ pub fn render_top_bar(
         .gap_2()
         .border_b_1()
         .border_color(p.line)
-        .when(in_folder_rail, |d| d.pl_1p5())
+        .when(has_sidebar_toggle, |d| d.pl_1p5())
         .children(unfold)
         .child(
             div()
@@ -545,6 +549,7 @@ pub fn render_avatar_column(
         (tiles, s.rail_scroll.clone(), s.inbox_open)
     };
     let store_inbox = store.clone();
+    let store_expand = store.clone();
     div()
         .w(px(72.0))
         .h_full()
@@ -561,6 +566,18 @@ pub fn render_avatar_column(
                 .flex()
                 .items_center()
                 .justify_center()
+                .gap_1()
+                .child(icon_btn(
+                    "chats-col-expand-btn",
+                    Lucide::Menu,
+                    "Show Sidebar",
+                    false,
+                    Side::Right,
+                    &p,
+                    move |window, cx| {
+                        store_expand.update(cx, |st, cx| st.toggle_sidebar(window, cx));
+                    },
+                ))
                 .child(icon_btn(
                     "chats-col-inbox-btn",
                     Lucide::Inbox,
