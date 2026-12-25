@@ -213,7 +213,7 @@ pub fn render_settings_modal(
                             .align(Align::End)
                             .trigger(
                                 Button::new("settings-switch-account-btn", "Switch Identity…")
-                                    .variant(ButtonVariant::Outline)
+                                    .variant(ButtonVariant::Default)
                                     .size(ButtonSize::Sm)
                                     .icon(Lucide::Users)
                                     .full_width(true),
@@ -257,8 +257,8 @@ pub fn render_settings_modal(
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(Separator::horizontal())
                         .children(switch_menu)
+                        .child(Separator::horizontal())
                         .child(
                             Button::new("settings-logout-btn", "Log Out")
                                 .variant(ButtonVariant::Destructive)
