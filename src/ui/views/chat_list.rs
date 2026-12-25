@@ -20,7 +20,10 @@ use crate::ui::{
     layout_prefs::SidebarLayout,
     store::{HushroomStore, JoinTab},
     theme::HushroomPalette,
-    views::common::{attach_tooltip, icon_btn, render_avatar, unread_pill},
+    views::common::{
+        attach_tooltip, icon_btn, rail_action_row, rail_events_row, rail_inbox_row, rail_join_row,
+        render_avatar, unread_pill,
+    },
 };
 
 /// What the folder sections' collapsed state is kept under in the layout,
@@ -581,37 +584,17 @@ pub fn render_avatar_column(
         .items_center()
         // Pinned like the coordinator rail's own: the sidebar back open at
         // the top, the inbox below the chats, both outside the scroll.
-        .child(
-            div()
-                .w_full()
-                .h(px(48.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(attach_tooltip(
-                    div().id("chats-col-expand-btn-wrap").child(
-                        Pressable::new("chats-col-expand-btn")
-                            .role(Role::Button)
-                            .aria_label("Show Sidebar")
-                            .w(px(42.0))
-                            .h(px(42.0))
-                            .rounded(p.scaled_radius(px(12.0)))
-                            .bg(p.raised)
-                            .border_2()
-                            .border_color(gpui::transparent_black())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_click(move |_, window, cx| {
-                                store_expand.update(cx, |st, cx| st.toggle_sidebar(window, cx));
-                            })
-                            .child(Icon::new(Lucide::Menu).size(px(19.0)).color(p.text)),
-                    ),
-                    "chats-col-expand-tip",
-                    "Show Sidebar",
-                )),
-        )
+        .child(rail_action_row(
+            "chats-col-expand-btn",
+            Lucide::Menu,
+            "Show Sidebar",
+            false,
+            p.text,
+            &p,
+            move |_, window, cx| {
+                store_expand.update(cx, |st, cx| st.toggle_sidebar(window, cx));
+            },
+        ))
         .child(div().w(px(32.0)).child(Separator::horizontal()))
         .child(
             div().flex_1().w_full().min_h_0().child(
@@ -628,176 +611,32 @@ pub fn render_avatar_column(
             ),
         )
         .child(div().w(px(32.0)).child(Separator::horizontal()))
-        .child(
-            div()
-                .w_full()
-                .h(px(48.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(attach_tooltip(
-                    div().id("chats-col-add-btn-wrap").child(
-                        Pressable::new("chats-col-add-btn")
-                            .role(Role::Button)
-                            .aria_label("Join Invite, Create Group, Start DM, or Add Coordinator")
-                            .w(px(42.0))
-                            .h(px(42.0))
-                            .rounded(p.scaled_radius(px(12.0)))
-                            .bg(p.raised)
-                            .border_2()
-                            .border_color(gpui::transparent_black())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_click(move |_, _, cx| {
-                                store_add.update(cx, |st, cx| {
-                                    st.join_tab = JoinTab::JoinLink;
-                                    st.dispatch(Action::OpenJoinServer, cx);
-                                });
-                            })
-                            .child(Icon::new(Lucide::Plus).size(px(19.0)).color(p.live)),
-                    ),
-                    "chats-col-add-tip",
-                    "Join Invite, Create Group, Start DM, or Add Coordinator",
-                )),
-        )
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h(px(48.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(inbox_open || inbox_count > 0, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .w(px(4.0))
-                            .h(px(if inbox_open { 28.0 } else { 10.0 }))
-                            .rounded_r_full()
-                            .bg(p.accent),
-                    )
-                })
-                .child(attach_tooltip(
-                    div().id("chats-col-inbox-btn-wrap").child(
-                        Pressable::new("chats-col-inbox-btn")
-                            .role(Role::Button)
-                            .aria_label("Inbox & Invitations")
-                            .selected(inbox_open)
-                            .state_style(
-                                StateStyle::new()
-                                    .selected(|st| st.bg(p.active).border_color(p.accent)),
-                            )
-                            .w(px(42.0))
-                            .h(px(42.0))
-                            .rounded(p.scaled_radius(px(12.0)))
-                            .bg(if inbox_open { p.active } else { p.raised })
-                            .border_2()
-                            .border_color(if inbox_open {
-                                p.accent
-                            } else {
-                                gpui::transparent_black()
-                            })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_click(move |_, _, cx| {
-                                store_inbox.update(cx, |st, cx| {
-                                    st.toggle_inbox(cx);
-                                });
-                            })
-                            .child(Icon::new(Lucide::Inbox).size(px(19.0)).color(
-                                if inbox_open || inbox_count > 0 {
-                                    p.accent
-                                } else {
-                                    p.secondary
-                                },
-                            )),
-                    ),
-                    "chats-col-inbox-tip",
-                    "Inbox & Invitations (Ctrl+I)",
-                ))
-                .when(inbox_count > 0, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .right(px(8.0))
-                            .bottom(px(0.0))
-                            .child(unread_pill(inbox_count, true, &p)),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h(px(48.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(events_open, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .w(px(4.0))
-                            .h(px(28.0))
-                            .rounded_r_full()
-                            .bg(p.accent),
-                    )
-                })
-                .child(attach_tooltip(
-                    div().id("chats-col-events-btn-wrap").child(
-                        Pressable::new("chats-col-events-btn")
-                            .role(Role::Button)
-                            .aria_label("Events: the calendar of every group")
-                            .selected(events_open)
-                            .state_style(
-                                StateStyle::new()
-                                    .selected(|st| st.bg(p.active).border_color(p.accent)),
-                            )
-                            .w(px(42.0))
-                            .h(px(42.0))
-                            .rounded(p.scaled_radius(px(12.0)))
-                            .bg(if events_open { p.active } else { p.raised })
-                            .border_2()
-                            .border_color(if events_open {
-                                p.accent
-                            } else {
-                                gpui::transparent_black()
-                            })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_click(move |_, _, cx| {
-                                store_events.update(cx, |st, cx| {
-                                    st.toggle_events_page(cx);
-                                });
-                            })
-                            .child(
-                                Icon::new(Lucide::CalendarDays)
-                                    .size(px(19.0))
-                                    .color(if events_open { p.accent } else { p.secondary }),
-                            ),
-                    ),
-                    "chats-col-events-tip",
-                    "Events: the calendar of every group",
-                ))
-                .when(events_count > 0, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .right(px(8.0))
-                            .bottom(px(0.0))
-                            .child(unread_pill(events_count, false, &p)),
-                    )
-                }),
-        )
+        .child(rail_join_row(&p, move |_, _, cx| {
+            store_add.update(cx, |st, cx| {
+                st.join_tab = JoinTab::JoinLink;
+                st.dispatch(Action::OpenJoinServer, cx);
+            });
+        }))
+        .child(rail_inbox_row(
+            inbox_open,
+            inbox_count,
+            &p,
+            move |_, _, cx| {
+                store_inbox.update(cx, |st, cx| {
+                    st.toggle_inbox(cx);
+                });
+            },
+        ))
+        .child(rail_events_row(
+            events_open,
+            events_count,
+            &p,
+            move |_, _, cx| {
+                store_events.update(cx, |st, cx| {
+                    st.toggle_events_page(cx);
+                });
+            },
+        ))
         .into_any_element()
 }
 
@@ -1160,176 +999,32 @@ pub fn render_folder_rail(
             ),
         )
         .child(div().w(px(32.0)).child(Separator::horizontal()))
-        .child(
-            div()
-                .w_full()
-                .h(px(48.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(attach_tooltip(
-                    div().id("folder-rail-add-btn-wrap").child(
-                        Pressable::new("folder-rail-add-btn")
-                            .role(Role::Button)
-                            .aria_label("Join Invite, Create Group, Start DM, or Add Coordinator")
-                            .w(px(42.0))
-                            .h(px(42.0))
-                            .rounded(p.scaled_radius(px(12.0)))
-                            .bg(p.raised)
-                            .border_2()
-                            .border_color(gpui::transparent_black())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_click(move |_, _, cx| {
-                                store_add.update(cx, |st, cx| {
-                                    st.join_tab = JoinTab::JoinLink;
-                                    st.dispatch(Action::OpenJoinServer, cx);
-                                });
-                            })
-                            .child(Icon::new(Lucide::Plus).size(px(19.0)).color(p.live)),
-                    ),
-                    "folder-rail-add-tip",
-                    "Join Invite, Create Group, Start DM, or Add Coordinator",
-                )),
-        )
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h(px(48.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(inbox_open || inbox_count > 0, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .w(px(4.0))
-                            .h(px(if inbox_open { 28.0 } else { 10.0 }))
-                            .rounded_r_full()
-                            .bg(p.accent),
-                    )
-                })
-                .child(attach_tooltip(
-                    div().id("folder-rail-inbox-btn-wrap").child(
-                        Pressable::new("folder-rail-inbox-btn")
-                            .role(Role::Button)
-                            .aria_label("Inbox & Invitations")
-                            .selected(inbox_open)
-                            .state_style(
-                                StateStyle::new()
-                                    .selected(|st| st.bg(p.active).border_color(p.accent)),
-                            )
-                            .w(px(42.0))
-                            .h(px(42.0))
-                            .rounded(p.scaled_radius(px(12.0)))
-                            .bg(if inbox_open { p.active } else { p.raised })
-                            .border_2()
-                            .border_color(if inbox_open {
-                                p.accent
-                            } else {
-                                gpui::transparent_black()
-                            })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_click(move |_, _, cx| {
-                                store_inbox.update(cx, |st, cx| {
-                                    st.toggle_inbox(cx);
-                                });
-                            })
-                            .child(Icon::new(Lucide::Inbox).size(px(19.0)).color(
-                                if inbox_open || inbox_count > 0 {
-                                    p.accent
-                                } else {
-                                    p.secondary
-                                },
-                            )),
-                    ),
-                    "folder-rail-inbox-tip",
-                    "Inbox & Invitations (Ctrl+I)",
-                ))
-                .when(inbox_count > 0, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .right(px(8.0))
-                            .bottom(px(0.0))
-                            .child(unread_pill(inbox_count, true, &p)),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h(px(48.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(events_open, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .w(px(4.0))
-                            .h(px(28.0))
-                            .rounded_r_full()
-                            .bg(p.accent),
-                    )
-                })
-                .child(attach_tooltip(
-                    div().id("folder-rail-events-btn-wrap").child(
-                        Pressable::new("folder-rail-events-btn")
-                            .role(Role::Button)
-                            .aria_label("Events: the calendar of every group")
-                            .selected(events_open)
-                            .state_style(
-                                StateStyle::new()
-                                    .selected(|st| st.bg(p.active).border_color(p.accent)),
-                            )
-                            .w(px(42.0))
-                            .h(px(42.0))
-                            .rounded(p.scaled_radius(px(12.0)))
-                            .bg(if events_open { p.active } else { p.raised })
-                            .border_2()
-                            .border_color(if events_open {
-                                p.accent
-                            } else {
-                                gpui::transparent_black()
-                            })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_click(move |_, _, cx| {
-                                store_events.update(cx, |st, cx| {
-                                    st.toggle_events_page(cx);
-                                });
-                            })
-                            .child(
-                                Icon::new(Lucide::CalendarDays)
-                                    .size(px(19.0))
-                                    .color(if events_open { p.accent } else { p.secondary }),
-                            ),
-                    ),
-                    "folder-rail-events-tip",
-                    "Events: the calendar of every group",
-                ))
-                .when(events_count > 0, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .right(px(8.0))
-                            .bottom(px(0.0))
-                            .child(unread_pill(events_count, false, &p)),
-                    )
-                }),
-        )
+        .child(rail_join_row(&p, move |_, _, cx| {
+            store_add.update(cx, |st, cx| {
+                st.join_tab = JoinTab::JoinLink;
+                st.dispatch(Action::OpenJoinServer, cx);
+            });
+        }))
+        .child(rail_inbox_row(
+            inbox_open,
+            inbox_count,
+            &p,
+            move |_, _, cx| {
+                store_inbox.update(cx, |st, cx| {
+                    st.toggle_inbox(cx);
+                });
+            },
+        ))
+        .child(rail_events_row(
+            events_open,
+            events_count,
+            &p,
+            move |_, _, cx| {
+                store_events.update(cx, |st, cx| {
+                    st.toggle_events_page(cx);
+                });
+            },
+        ))
         .into_any_element()
 }
 

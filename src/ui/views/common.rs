@@ -4,13 +4,14 @@
 
 use std::{path::PathBuf, sync::Arc};
 
+use kit::base::StateStyle;
 use kit::core::ActiveTheme;
 use kit::icons::{Icon, Lucide};
 use kit::primitives::{ControlSize, Side, Sizable};
-use kit::ui::{SegmentItem, SegmentedControl, Text, Tooltip, toast_success};
+use kit::ui::{Pressable, SegmentItem, SegmentedControl, Text, Tooltip, toast_success};
 use gpui::{rems, 
-    App, Context, ElementId, Entity, FontWeight, Hsla, IntoElement, MouseButton, RenderImage,
-    SharedString, Window, div, img, prelude::*, px,
+    App, ClickEvent, Context, ElementId, Entity, FontWeight, Hsla, IntoElement, MouseButton,
+    RenderImage, Role, SharedString, Window, div, img, prelude::*, px,
 };
 use hushroom_core::chat::Presence;
 
@@ -349,6 +350,180 @@ pub fn popover_icon_trigger(
     } else {
         attach_tooltip(icon_btn_box(id, icon, active, p), tip_id, tooltip).into_any_element()
     }
+}
+
+
+/// The shell of one action pinned outside a 72px rail's scroll: the uniform
+/// 42x42 squircle in its 48px row, the tooltip to the right, the count pill
+/// at the squircle's corner, and the accent edge bar — tall while selected,
+/// short for a count alone when the action counts.
+#[allow(clippy::too_many_arguments)]
+fn rail_row(
+    id: &'static str,
+    icon: Lucide,
+    tooltip: &'static str,
+    selected: bool,
+    count: u64,
+    count_urgent: bool,
+    bar_for_count: bool,
+    icon_color: Hsla,
+    p: &HushroomPalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::AnyElement {
+    let bar_h = if selected {
+        28.0
+    } else if bar_for_count && count > 0 {
+        10.0
+    } else {
+        0.0
+    };
+    div()
+        .relative()
+        .w_full()
+        .h(px(48.0))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(bar_h > 0.0, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .w(px(4.0))
+                    .h(px(bar_h))
+                    .rounded_r_full()
+                    .bg(p.accent),
+            )
+        })
+        .child(attach_tooltip(
+            div()
+                .id(SharedString::from(format!("{id}-wrap")))
+                .child(
+                    Pressable::new(id)
+                        .role(Role::Button)
+                        .aria_label(tooltip)
+                        .selected(selected)
+                        .state_style(
+                            StateStyle::new()
+                                .selected(|st| st.bg(p.active).border_color(p.accent)),
+                        )
+                        .w(px(42.0))
+                        .h(px(42.0))
+                        .rounded(p.scaled_radius(px(12.0)))
+                        .bg(if selected { p.active } else { p.raised })
+                        .border_2()
+                        .border_color(if selected {
+                            p.accent
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_click(on_click)
+                        .child(Icon::new(icon).size(px(19.0)).color(icon_color)),
+                ),
+            SharedString::from(format!("{id}-tip")),
+            tooltip,
+        ))
+        .when(count > 0, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .right(px(8.0))
+                    .bottom(px(0.0))
+                    .child(unread_pill(count, count_urgent, p)),
+            )
+        })
+        .into_any_element()
+}
+
+/// One plain action pinned outside a 72px rail's scroll — join, or the
+/// sidebar's fold — sharing the rails' uniform squircle geometry. `active`
+/// lights it accent as a toggle.
+pub fn rail_action_row(
+    id: &'static str,
+    icon: Lucide,
+    tooltip: &'static str,
+    active: bool,
+    color: Hsla,
+    p: &HushroomPalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::AnyElement {
+    rail_row(
+        id,
+        icon,
+        tooltip,
+        active,
+        0,
+        false,
+        false,
+        if active { p.accent } else { color },
+        p,
+        on_click,
+    )
+}
+
+/// Join Invite, Create Group, Start DM, or Add Coordinator: the green plus
+/// the rails pin below their scrolls.
+pub fn rail_join_row(
+    p: &HushroomPalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::AnyElement {
+    rail_action_row(
+        "rail-join-btn",
+        Lucide::Plus,
+        "Join Invite, Create Group, Start DM, or Add Coordinator",
+        false,
+        p.live,
+        p,
+        on_click,
+    )
+}
+
+/// The Inbox & Invitations of every rail: accent while open or holding
+/// invites and unread, their count as the urgent pill.
+pub fn rail_inbox_row(
+    open: bool,
+    count: u64,
+    p: &HushroomPalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::AnyElement {
+    rail_row(
+        "rail-inbox-btn",
+        Lucide::Inbox,
+        "Inbox & Invitations (Ctrl+I)",
+        open,
+        count,
+        true,
+        true,
+        if open || count > 0 { p.accent } else { p.secondary },
+        p,
+        on_click,
+    )
+}
+
+/// The Events page of every rail: accent only while open — what is coming
+/// up asks for nothing — its count as the calm pill.
+pub fn rail_events_row(
+    open: bool,
+    count: u64,
+    p: &HushroomPalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::AnyElement {
+    rail_row(
+        "rail-events-btn",
+        Lucide::CalendarDays,
+        "Events: the calendar of every group",
+        open,
+        count,
+        false,
+        false,
+        if open { p.accent } else { p.secondary },
+        p,
+        on_click,
+    )
 }
 
 /// Definition for a single equal-width tab in [`segmented_tabs`].

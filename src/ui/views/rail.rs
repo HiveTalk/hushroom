@@ -16,8 +16,8 @@ use crate::ui::{
     store::{JoinTab, SettingsSection, HushroomStore},
     theme::HushroomPalette,
     views::common::{
-        attach_tooltip, copy_with_toast, fallback_avatar_color, initials, render_avatar_with_seed,
-        unread_pill,
+        attach_tooltip, copy_with_toast, fallback_avatar_color, initials, rail_events_row,
+        rail_action_row, rail_inbox_row, rail_join_row, render_avatar_with_seed, unread_pill,
     },
 };
 
@@ -67,6 +67,7 @@ pub fn render_rail(
         inbox_open,
         events_open,
         events_count,
+        sidebar_open,
     ) = {
         let s = store.read(cx);
         let nav_is_dm = matches!(s.app.state.navigation, Navigation::DirectMessages);
@@ -181,6 +182,7 @@ pub fn render_rail(
             s.inbox_open,
             s.events_page_showing(),
             events_count,
+            s.sidebar_open,
         )
     };
 
@@ -188,6 +190,7 @@ pub fn render_rail(
     let store_add = store.clone();
     let store_inbox = store.clone();
     let store_events = store.clone();
+    let store_sidebar = store.clone();
 
     let server_tiles: Vec<gpui::AnyElement> = servers_snapshot
         .into_iter()
@@ -401,6 +404,19 @@ pub fn render_rail(
         .flex_col()
         .items_center()
         .gap_1p5()
+        // The channel list folds away and comes back with this, lit while
+        // it is out — the rail shows in both states, so one button covers both.
+        .child(rail_action_row(
+            "rail-sidebar-btn",
+            Lucide::Menu,
+            if sidebar_open { "Hide Sidebar" } else { "Show Sidebar" },
+            sidebar_open,
+            p.text,
+            &p,
+            move |_, window, cx| {
+                store_sidebar.update(cx, |st, cx| st.toggle_sidebar(window, cx));
+            },
+        ))
         // Home / Direct Messages (strictly 2-member chats)
         .child(
             div()
@@ -501,189 +517,25 @@ pub fn render_rail(
                 ),
         )
         .child(div().w(px(32.0)).child(Separator::horizontal()))
-        // Join / Create / Add Coordinator (+) — uniform 42x42 squircle inside 48px row
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h(px(48.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(attach_tooltip(
-                    div()
-                        .id("rail-add-btn-wrap")
-                        .child(
-                            Pressable::new("rail-add-btn")
-                                .role(Role::Button)
-                                .aria_label("Join Invite, Create Group, Start DM, or Add Coordinator")
-                                .w(px(42.0))
-                                .h(px(42.0))
-                                .rounded(p.scaled_radius(px(12.0)))
-                                .bg(p.raised)
-                                .border_2()
-                                .border_color(gpui::transparent_black())
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .on_click(move |_, _, cx| {
-                                    store_add.update(cx, |st, cx| {
-                                        st.join_tab = JoinTab::JoinLink;
-                                        st.dispatch(Action::OpenJoinServer, cx);
-                                    });
-                                })
-                                .child(Icon::new(Lucide::Plus).size(px(19.0)).color(p.live)),
-                        ),
-                    "rail-join-tip",
-                    "Join Invite, Create Group, Start DM, or Add Coordinator",
-                )),
-        )
-        // Quick Inbox trigger on rail — uniform 42x42 squircle inside 48px row
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h(px(48.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(inbox_open || inbox_count > 0, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .w(px(4.0))
-                            .h(px(if inbox_open { 28.0 } else { 10.0 }))
-                            .rounded_r_full()
-                            .bg(p.accent),
-                    )
-                })
-                .child(attach_tooltip(
-                    div()
-                        .id("rail-inbox-btn-wrap")
-                        .child(
-                            Pressable::new("rail-inbox-btn")
-                                .role(Role::Button)
-                                .aria_label("Inbox & Invitations")
-                                .selected(inbox_open)
-                                .state_style(
-                                    StateStyle::new()
-                                        .selected(|s| s.bg(p.active).border_color(p.accent)),
-                                )
-                                .w(px(42.0))
-                                .h(px(42.0))
-                                .rounded(p.scaled_radius(px(12.0)))
-                                .bg(if inbox_open { p.active } else { p.raised })
-                                .border_2()
-                                .border_color(if inbox_open {
-                                    p.accent
-                                } else {
-                                    gpui::transparent_black()
-                                })
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .on_click(move |_, _, cx| {
-                                    store_inbox.update(cx, |st, cx| {
-                                        st.toggle_inbox(cx);
-                                    });
-                                })
-                                .child(
-                                    Icon::new(Lucide::Inbox).size(px(19.0)).color(
-                                        if inbox_open || inbox_count > 0 {
-                                            p.accent
-                                        } else {
-                                            p.secondary
-                                        },
-                                    ),
-                                ),
-                        ),
-                    "rail-inbox-tip",
-                    "Inbox & Invitations (Ctrl+I)",
-                ))
-                .when(inbox_count > 0, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .right(px(8.0))
-                            .bottom(px(0.0))
-                            .child(unread_pill(inbox_count, true, &p)),
-                    )
-                }),
-        )
-        // Events: every group's calendar — uniform 42x42 squircle inside 48px row
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h(px(48.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(events_open, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .w(px(4.0))
-                            .h(px(28.0))
-                            .rounded_r_full()
-                            .bg(p.accent),
-                    )
-                })
-                .child(attach_tooltip(
-                    div()
-                        .id("rail-events-btn-wrap")
-                        .child(
-                            Pressable::new("rail-events-btn")
-                                .role(Role::Button)
-                                .aria_label("Events: the calendar of every group")
-                                .selected(events_open)
-                                .state_style(
-                                    StateStyle::new()
-                                        .selected(|s| s.bg(p.active).border_color(p.accent)),
-                                )
-                                .w(px(42.0))
-                                .h(px(42.0))
-                                .rounded(p.scaled_radius(px(12.0)))
-                                .bg(if events_open { p.active } else { p.raised })
-                                .border_2()
-                                .border_color(if events_open {
-                                    p.accent
-                                } else {
-                                    gpui::transparent_black()
-                                })
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .on_click(move |_, _, cx| {
-                                    store_events.update(cx, |st, cx| {
-                                        st.toggle_events_page(cx);
-                                    });
-                                })
-                                .child(
-                                    Icon::new(Lucide::CalendarDays).size(px(19.0)).color(
-                                        if events_open {
-                                            p.accent
-                                        } else {
-                                            p.secondary
-                                        },
-                                    ),
-                                ),
-                        ),
-                    "rail-events-tip",
-                    "Events: the calendar of every group",
-                ))
-                .when(events_count > 0, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .right(px(8.0))
-                            .bottom(px(0.0))
-                            .child(unread_pill(events_count, false, &p)),
-                    )
-                }),
-        )
+        // Join / Create / Add Coordinator (+) — the rails' shared row
+        .child(rail_join_row(&p, move |_, _, cx| {
+            store_add.update(cx, |st, cx| {
+                st.join_tab = JoinTab::JoinLink;
+                st.dispatch(Action::OpenJoinServer, cx);
+            });
+        }))
+        // Quick Inbox trigger on rail — the rails' shared row
+        .child(rail_inbox_row(inbox_open, inbox_count, &p, move |_, _, cx| {
+            store_inbox.update(cx, |st, cx| {
+                st.toggle_inbox(cx);
+            });
+        }))
+        // Events: every group's calendar — the rails' shared row
+        .child(rail_events_row(events_open, events_count, &p, move |_, _, cx| {
+            store_events.update(cx, |st, cx| {
+                st.toggle_events_page(cx);
+            });
+        }))
         .into_any_element()
 }
 
