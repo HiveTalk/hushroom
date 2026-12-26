@@ -13,7 +13,7 @@ charts = ["dep:anthos-charts"]
 ui-ai = ["dep:anthos-ui-ai"]
 
 [dependencies]
-gpui = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec" }
+gpui = "=0.3.0"
 anthos-core = { path = "../anthos-core" }
 anthos-base = { path = "../anthos-base" }
 anthos-icons = { path = "../anthos-icons" }
@@ -26,5 +26,5 @@ anthos-text = { path = "../anthos-text", optional = true }
 anthos-charts = { path = "../anthos-charts", optional = true }
 anthos-ui-ai = { path = "../anthos-ui-ai", optional = true }
 
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-gpui_platform = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec", features = ["font-kit", "wayland", "x11"] }
+[target.'cfg(all(not(target_family = "wasm"), not(target_os = "android")))'.dependencies]
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }

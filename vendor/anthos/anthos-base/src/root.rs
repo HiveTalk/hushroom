@@ -198,9 +198,9 @@ impl Render for Root {
 pub fn open_root_window<V: 'static + Render>(
     options: WindowOptions,
     cx: &mut App,
-    build_view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
-) -> gpui::Result<WindowHandle<Root>> {
-    cx.open_window(options, |window, cx| {
+    build_view: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
+) -> gpui::Task<gpui::Result<WindowHandle<Root>>> {
+    cx.open_window(options, move |window, cx| {
         let _ = verify_text_system(window);
         let view = cx.new(|cx| build_view(window, cx));
         cx.new(|cx| Root::new(view, window, cx))

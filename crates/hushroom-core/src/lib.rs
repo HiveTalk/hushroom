@@ -46,7 +46,7 @@ pub mod sounds;
 pub mod spoiler;
 #[cfg(feature = "cordn")]
 pub mod cordn_chat;
-#[cfg(feature = "cordn")]
+#[cfg(all(feature = "cordn", feature = "voice"))]
 mod cordn_voice;
 pub mod video;
 pub mod video_player;

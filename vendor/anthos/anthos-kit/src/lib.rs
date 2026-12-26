@@ -140,7 +140,7 @@ pub fn init(cx: &mut gpui::App) {
 /// Automatically installs icons, themes, keybindings, an `R1`-isolated [`OverlayHost`],
 /// global [`Toaster`], and responsive `320x420` minimum sizing around a pure
 /// `State` + `Msg` + `update` + `view` loop.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
 pub fn run<S, M, V>(
     config: impl Into<AppConfig>,
     boot: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> (S, Command<M>) + 'static,
@@ -176,6 +176,6 @@ pub fn run<S, M, V>(
                         .into_any_element()
                 },
             )
-            .expect("failed to open Anthos Kit application window");
+            .detach();
         });
 }

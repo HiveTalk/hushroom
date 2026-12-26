@@ -3307,23 +3307,25 @@ impl HushroomStore {
             self.app.state.voice.name.clone()
         };
         let store_handle = cx.entity().clone();
-        let store_weak = cx.weak_entity();
-        cx.defer(move |app| {
-            let bounds = Bounds::centered(None, Size::new(px(780.0), px(480.0)), app);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(Size::new(px(360.0), px(240.0))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(format!("Hushroom — {call_name} (Pop Out)").into()),
-                    appears_transparent: false,
-                    traffic_light_position: None,
-                }),
-                ..Default::default()
-            };
-            let result = open_root_window(options, app, move |window, cx| {
-                super::views::call_stage::StreamPopoutView::new(store_handle, window, cx)
+        cx.spawn(async move |store_weak, cx| {
+            let task = cx.update(|app| {
+                let bounds = Bounds::centered(None, Size::new(px(780.0), px(480.0)), app);
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(Size::new(px(360.0), px(240.0))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some(format!("Hushroom — {call_name} (Pop Out)").into()),
+                        appears_transparent: false,
+                        traffic_light_position: None,
+                    }),
+                    ..Default::default()
+                };
+                open_root_window(options, app, move |window, cx| {
+                    super::views::call_stage::StreamPopoutView::new(store_handle, window, cx)
+                })
             });
-            let _ = store_weak.update(app, |s, cx| {
+            let result = task.await;
+            let _ = store_weak.update(cx, |s, cx| {
                 s.popout_opening = false;
                 match result {
                     Ok(handle) => {
@@ -3336,7 +3338,8 @@ impl HushroomStore {
                     }
                 }
             });
-        });
+        })
+        .detach();
     }
 
     pub fn close_stream_popout(&mut self, cx: &mut Context<Self>) {

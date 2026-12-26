@@ -487,6 +487,7 @@ pub enum Command {
 pub(crate) struct Calls {
     /// The active Cordn runtime for Hushwire + LiveKit E2EE calls.
     #[cfg(feature = "cordn")]
+    #[cfg_attr(not(feature = "voice"), allow(dead_code))]
     pub cordn: Option<Arc<hushroom_cordn::runtime::AccountRuntime>>,
 }
 
@@ -645,14 +646,14 @@ async fn join(
     snapshots: &watch::Sender<State>,
     remembered: Option<&Path>,
 ) -> Result<()> {
-    #[cfg(feature = "cordn")]
+    #[cfg(all(feature = "cordn", feature = "voice"))]
     {
         let Some(ref rt) = calls.cordn else {
             return Err(anyhow::anyhow!("Sign in to your Nostr identity before joining a call."));
         };
         crate::cordn_voice::call(rt, id, state, commands, snapshots, remembered).await
     }
-    #[cfg(not(feature = "cordn"))]
+    #[cfg(not(all(feature = "cordn", feature = "voice")))]
     {
         Err(anyhow::anyhow!("This build has no calls."))
     }
@@ -767,6 +768,7 @@ pub(crate) fn collect_devices(audio: &PlatformAudio, state: &mut State) {
 /// WebRTC's PulseAudio devices have no GUID, and LiveKit selects only by GUID,
 /// which would always pick the first device. Those devices go by name instead,
 /// as `name:` and the name WebRTC reports.
+#[cfg_attr(not(feature = "voice"), allow(dead_code))]
 pub(crate) fn device_id(guid: &str, name: &str) -> String {
     if guid.is_empty() {
         format!("{NAMED}{name}")

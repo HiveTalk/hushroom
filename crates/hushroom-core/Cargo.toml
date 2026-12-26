@@ -12,11 +12,11 @@ license = "GPL-3.0-or-later"
 doctest = false
 
 [features]
-default = ["cordn"]
+default = ["cordn", "voice"]
 # Native WebRTC / LiveKit audio & video capture, for calls.
 voice = ["dep:livekit", "dep:webrtc-sys", "dep:cxx", "dep:cc", "dep:webrtc-sys-build"]
 # Cordn: native Nostr/MLS group & direct chats.
-cordn = ["voice", "dep:hushroom-cordn", "dep:url"]
+cordn = ["dep:hushroom-cordn", "dep:url"]
 # Sample states other crates' tests start from.
 test-fixtures = []
 

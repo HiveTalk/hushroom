@@ -6,7 +6,7 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-gpui = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec" }
+gpui = "=0.3.0"
 anthos-buffer = { path = "../anthos-buffer" }
 anthos-core = { path = "../anthos-core" }
 anthos-icons = { path = "../anthos-icons" }

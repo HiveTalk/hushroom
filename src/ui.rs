@@ -154,7 +154,7 @@ pub fn run(
                     }
                     None => None,
                 };
-                cx.update(|cx| {
+                let open_task = cx.update(|cx| {
                     let store = cx.new(|cx| {
                         store::HushroomStore::new(
                             runtime.clone(),
@@ -169,7 +169,7 @@ pub fn run(
                         )
                     });
 
-                    if let Err(error) = open_root_window(
+                    open_root_window(
                         WindowOptions {
                             window_bounds: Some(window_bounds),
                             window_min_size: Some(Size::new(px(480.0), px(460.0))),
@@ -194,11 +194,12 @@ pub fn run(
                             });
                             views::HushroomRootView::new(store.clone(), window, cx)
                         },
-                    ) {
-                        tracing::error!(%error, "could not open GPUI Hushroom window");
-                        cx.quit();
-                    }
+                    )
                 });
+                if let Err(error) = open_task.await {
+                    tracing::error!(%error, "could not open GPUI Hushroom window");
+                    cx.update(|cx| cx.quit());
+                }
                 #[cfg(feature = "cordn")]
                 if let Some(notice) = waiting {
                     notice.close(cx);

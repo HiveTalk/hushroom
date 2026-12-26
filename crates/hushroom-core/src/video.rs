@@ -3,20 +3,25 @@
 //! Giphy GIFs reach Discord as MP4s, which Hushroom decodes into an animation as
 //! it does a GIF's frames; [`crate::video_player`] plays the rest.
 
-use std::{
-    ffi::{c_int, c_uchar, c_uint, c_void},
-    io::{Read, Seek, SeekFrom},
-};
+#[cfg(all(feature = "cordn", feature = "voice"))]
+use std::ffi::{c_int, c_uchar, c_uint, c_void};
+use std::io::{Read, Seek};
+#[cfg(all(feature = "cordn", feature = "voice"))]
+use std::io::SeekFrom;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
+#[cfg(all(feature = "cordn", feature = "voice"))]
+use anyhow::bail;
 
 pub use crate::chat::fit;
 
+#[cfg(all(feature = "cordn", feature = "voice"))]
 #[repr(C)]
 struct Raw {
     _private: [u8; 0],
 }
 
+#[cfg(all(feature = "cordn", feature = "voice"))]
 #[repr(C)]
 #[derive(Default)]
 struct Info {
@@ -27,9 +32,12 @@ struct Info {
     channels: c_int,
 }
 
+#[cfg(all(feature = "cordn", feature = "voice"))]
 type ReadFn = unsafe extern "C" fn(*mut c_void, *mut u8, c_int) -> c_int;
+#[cfg(all(feature = "cordn", feature = "voice"))]
 type SeekFn = unsafe extern "C" fn(*mut c_void, i64, c_int) -> i64;
 
+#[cfg(all(feature = "cordn", feature = "voice"))]
 unsafe extern "C" {
     fn hushroom_video_open(
         source: *mut c_void,
@@ -56,13 +64,13 @@ unsafe extern "C" {
     fn hushroom_video_free(video: *mut Raw);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "cordn", feature = "voice"))]
 #[repr(C)]
 struct MacOsRaw {
     _private: [u8; 0],
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "cordn", feature = "voice"))]
 unsafe extern "C" {
     fn hushroom_macos_video_open(
         path: *const std::ffi::c_char,
@@ -87,9 +95,11 @@ unsafe extern "C" {
 }
 
 /// FFmpeg's `AVSEEK_SIZE`: asks for the file's size rather than moving.
+#[cfg(all(feature = "cordn", feature = "voice"))]
 const SEEK_SIZE: c_int = 0x10000;
 
 /// video.c's `SOUND_ONLY`: a file's sound, without pictures.
+#[cfg(all(feature = "cordn", feature = "voice"))]
 const SOUND_ONLY: c_int = 2;
 
 /// Whether the bytes start as a video file does: an MP4 or MOV's `ftyp`
@@ -110,6 +120,7 @@ impl<T: AsRef<[u8]> + Send> Source for std::io::Cursor<T> {
     }
 }
 
+#[cfg(all(feature = "cordn", feature = "voice"))]
 unsafe extern "C" fn read_source(source: *mut c_void, buffer: *mut u8, size: c_int) -> c_int {
     // SAFETY: the source is the Video's, alive while FFmpeg reads; the
     // buffer holds `size` bytes.
@@ -128,6 +139,7 @@ unsafe extern "C" fn read_source(source: *mut c_void, buffer: *mut u8, size: c_i
     }
 }
 
+#[cfg(all(feature = "cordn", feature = "voice"))]
 unsafe extern "C" fn seek_source(source: *mut c_void, offset: i64, whence: c_int) -> i64 {
     // SAFETY: as in read_source.
     let source = unsafe { &mut *source.cast::<Box<dyn Source + '_>>() };
@@ -163,13 +175,17 @@ pub enum Next {
 }
 
 enum Backend<'a> {
+    #[cfg(all(feature = "cordn", feature = "voice"))]
     Ffmpeg {
         raw: *mut Raw,
         /// Boxed twice so FFmpeg holds a thin pointer that stays put.
         _source: Box<Box<dyn Source + 'a>>,
     },
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "cordn", feature = "voice"))]
     MacOs(*mut MacOsRaw),
+    #[cfg(not(all(feature = "cordn", feature = "voice")))]
+    #[allow(dead_code)]
+    Unsupported(std::convert::Infallible, std::marker::PhantomData<&'a ()>),
 }
 
 /// A video file being decoded.
@@ -192,44 +208,70 @@ impl<'a> Video<'a> {
     /// Opens the file's first video, when it has one Hushroom can decode, and
     /// with `sound`, its sound.
     pub fn open(source: impl Source + 'a, sound: bool) -> Option<Self> {
-        let threads = std::thread::available_parallelism().map_or(1, |cores| cores.get().min(4));
-        Self::open_with(source, sound, threads)
+        #[cfg(all(feature = "cordn", feature = "voice"))]
+        {
+            let threads = std::thread::available_parallelism().map_or(1, |cores| cores.get().min(4));
+            Self::open_with(source, sound, threads)
+        }
+        #[cfg(not(all(feature = "cordn", feature = "voice")))]
+        {
+            let _ = (source, sound);
+            None
+        }
     }
 
     /// Opens a local video file via macOS AVFoundation (H.264, HEVC, AAC, etc.)
     /// when libwebrtc's open-source FFmpeg cannot decode its codec.
     #[cfg(target_os = "macos")]
     pub fn open_path(path: &std::path::Path, sound: bool) -> Option<Self> {
-        use std::os::unix::ffi::OsStrExt;
-        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-        let mut info = Info::default();
-        // SAFETY: c_path is NUL-terminated and info is valid for writes.
-        let raw = unsafe { hushroom_macos_video_open(c_path.as_ptr(), c_int::from(sound), &mut info) };
-        if raw.is_null() {
-            return None;
+        #[cfg(all(feature = "cordn", feature = "voice"))]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+            let mut info = Info::default();
+            // SAFETY: c_path is NUL-terminated and info is valid for writes.
+            let raw = unsafe { hushroom_macos_video_open(c_path.as_ptr(), c_int::from(sound), &mut info) };
+            if raw.is_null() {
+                return None;
+            }
+            Some(Self {
+                backend: Backend::MacOs(raw),
+                width: info.width as u32,
+                height: info.height as u32,
+                duration_ms: u64::try_from(info.duration_ms).ok(),
+                sound: (info.sample_rate > 0 && info.channels > 0)
+                    .then_some((info.sample_rate as u32, info.channels as usize)),
+            })
         }
-        Some(Self {
-            backend: Backend::MacOs(raw),
-            width: info.width as u32,
-            height: info.height as u32,
-            duration_ms: u64::try_from(info.duration_ms).ok(),
-            sound: (info.sample_rate > 0 && info.channels > 0)
-                .then_some((info.sample_rate as u32, info.channels as usize)),
-        })
+        #[cfg(not(all(feature = "cordn", feature = "voice")))]
+        {
+            let _ = (path, sound);
+            None
+        }
     }
 
     /// Opens only the sound of a file, which needn't have pictures, such as
     /// an MP3 or an Ogg file; [`Self::decode_sound`] decodes it.
     pub fn open_sound(source: impl Source + 'a) -> Option<Self> {
-        Self::open_as(source, SOUND_ONLY, 1)
+        #[cfg(all(feature = "cordn", feature = "voice"))]
+        {
+            Self::open_as(source, SOUND_ONLY, 1)
+        }
+        #[cfg(not(all(feature = "cordn", feature = "voice")))]
+        {
+            let _ = source;
+            None
+        }
     }
 
     /// As [`Self::open`], decoding on up to `threads` threads.
+    #[cfg(all(feature = "cordn", feature = "voice"))]
     fn open_with(source: impl Source + 'a, sound: bool, threads: usize) -> Option<Self> {
         Self::open_as(source, c_int::from(sound), threads)
     }
 
     /// Opens what `sound` asks for, as video.c's `hushroom_video_open` takes it.
+    #[cfg(all(feature = "cordn", feature = "voice"))]
     fn open_as(source: impl Source + 'a, sound: c_int, threads: usize) -> Option<Self> {
         let mut source: Box<Box<dyn Source + 'a>> = Box::new(Box::new(source));
         let mut info = Info::default();
@@ -278,98 +320,135 @@ impl<'a> Video<'a> {
     }
 
     fn next(&mut self, pictures: bool) -> Result<Option<Next>> {
-        let mut time_ms = -1;
-        // SAFETY: the backend pointer is live for the lifetime of self.
-        let got = match self.backend {
-            Backend::Ffmpeg { raw, .. } => unsafe {
-                hushroom_video_next(raw, &mut time_ms, c_int::from(pictures))
-            },
-            #[cfg(target_os = "macos")]
-            Backend::MacOs(raw) => unsafe {
-                hushroom_macos_video_next(raw, &mut time_ms, c_int::from(pictures))
-            },
-        };
-        let time = u64::try_from(time_ms).ok();
-        match got {
-            1 => Ok(Some(Next::Picture(time))),
-            2 => Ok(Some(Next::Sound(time))),
-            0 => Ok(Some(Next::End)),
-            3 => Ok(None),
-            -2 => bail!("the video's pictures are in a format Hushroom doesn't show"),
-            _ => bail!("could not decode the video ({got})"),
+        #[cfg(all(feature = "cordn", feature = "voice"))]
+        {
+            let mut time_ms = -1;
+            // SAFETY: the backend pointer is live for the lifetime of self.
+            let got = match self.backend {
+                Backend::Ffmpeg { raw, .. } => unsafe {
+                    hushroom_video_next(raw, &mut time_ms, c_int::from(pictures))
+                },
+                #[cfg(target_os = "macos")]
+                Backend::MacOs(raw) => unsafe {
+                    hushroom_macos_video_next(raw, &mut time_ms, c_int::from(pictures))
+                },
+            };
+            let time = u64::try_from(time_ms).ok();
+            match got {
+                1 => Ok(Some(Next::Picture(time))),
+                2 => Ok(Some(Next::Sound(time))),
+                0 => Ok(Some(Next::End)),
+                3 => Ok(None),
+                -2 => bail!("the video's pictures are in a format Hushroom doesn't show"),
+                _ => bail!("could not decode the video ({got})"),
+            }
+        }
+        #[cfg(not(all(feature = "cordn", feature = "voice")))]
+        {
+            let _ = pictures;
+            match self.backend {
+                Backend::Unsupported(never, _) => match never {},
+            }
         }
     }
 
     /// Writes the picture [`Self::decode`] gave last into `rgba` at `width` by
     /// `height`.
     pub fn picture(&mut self, rgba: &mut [u8], width: u32, height: u32) -> Result<()> {
-        if rgba.len() < width as usize * height as usize * 4 || width == 0 || height == 0 {
-            bail!(
-                "a {width}×{height} picture doesn't fit {} bytes",
-                rgba.len()
-            );
+        #[cfg(all(feature = "cordn", feature = "voice"))]
+        {
+            if rgba.len() < width as usize * height as usize * 4 || width == 0 || height == 0 {
+                bail!(
+                    "a {width}×{height} picture doesn't fit {} bytes",
+                    rgba.len()
+                );
+            }
+            // SAFETY: rgba holds `height` rows of `width * 4` bytes.
+            let done = match self.backend {
+                Backend::Ffmpeg { raw, .. } => unsafe {
+                    hushroom_video_picture(raw, rgba.as_mut_ptr(), width as c_int, height as c_int)
+                },
+                #[cfg(target_os = "macos")]
+                Backend::MacOs(raw) => unsafe {
+                    hushroom_macos_video_picture(raw, rgba.as_mut_ptr(), width as c_int, height as c_int)
+                },
+            };
+            if done < 0 {
+                bail!("could not convert the video's picture");
+            }
+            Ok(())
         }
-        // SAFETY: rgba holds `height` rows of `width * 4` bytes.
-        let done = match self.backend {
-            Backend::Ffmpeg { raw, .. } => unsafe {
-                hushroom_video_picture(raw, rgba.as_mut_ptr(), width as c_int, height as c_int)
-            },
-            #[cfg(target_os = "macos")]
-            Backend::MacOs(raw) => unsafe {
-                hushroom_macos_video_picture(raw, rgba.as_mut_ptr(), width as c_int, height as c_int)
-            },
-        };
-        if done < 0 {
-            bail!("could not convert the video's picture");
+        #[cfg(not(all(feature = "cordn", feature = "voice")))]
+        {
+            let _ = (rgba, width, height);
+            match self.backend {
+                Backend::Unsupported(never, _) => match never {},
+            }
         }
-        Ok(())
     }
 
     /// The sound [`Self::decode`] gave last. Its rate and channels can
     /// differ from what the file said when it opened.
     pub fn sound(&self) -> Sound<'_> {
-        let (mut frames, mut rate, mut channels) = (0, 0, 0);
-        // SAFETY: the samples stay in the video until the next call on it,
-        // which borrowing self forbids meanwhile, and hold `frames` of
-        // `channels` each.
-        unsafe {
-            let samples = match self.backend {
-                Backend::Ffmpeg { raw, .. } => {
-                    hushroom_video_sound(raw, &mut frames, &mut rate, &mut channels)
-                }
-                #[cfg(target_os = "macos")]
-                Backend::MacOs(raw) => {
-                    hushroom_macos_video_sound(raw, &mut frames, &mut rate, &mut channels)
-                }
-            };
-            if samples.is_null() || frames <= 0 || rate <= 0 || channels <= 0 {
-                return Sound {
-                    rate: 0,
-                    channels: 0,
-                    samples: &[],
+        #[cfg(all(feature = "cordn", feature = "voice"))]
+        {
+            let (mut frames, mut rate, mut channels) = (0, 0, 0);
+            // SAFETY: the samples stay in the video until the next call on it,
+            // which borrowing self forbids meanwhile, and hold `frames` of
+            // `channels` each.
+            unsafe {
+                let samples = match self.backend {
+                    Backend::Ffmpeg { raw, .. } => {
+                        hushroom_video_sound(raw, &mut frames, &mut rate, &mut channels)
+                    }
+                    #[cfg(target_os = "macos")]
+                    Backend::MacOs(raw) => {
+                        hushroom_macos_video_sound(raw, &mut frames, &mut rate, &mut channels)
+                    }
                 };
+                if samples.is_null() || frames <= 0 || rate <= 0 || channels <= 0 {
+                    return Sound {
+                        rate: 0,
+                        channels: 0,
+                        samples: &[],
+                    };
+                }
+                Sound {
+                    rate: rate as u32,
+                    channels: channels as usize,
+                    samples: std::slice::from_raw_parts(samples, frames as usize * channels as usize),
+                }
             }
-            Sound {
-                rate: rate as u32,
-                channels: channels as usize,
-                samples: std::slice::from_raw_parts(samples, frames as usize * channels as usize),
-            }
+        }
+        #[cfg(not(all(feature = "cordn", feature = "voice")))]
+        match self.backend {
+            Backend::Unsupported(never, _) => match never {},
         }
     }
 
     /// Moves to the last keyframe at or before `time_ms`; what comes before
     /// that time is for the caller to skip.
     pub fn seek(&mut self, time_ms: u64) -> Result<()> {
-        // SAFETY: the backend pointer is live for the lifetime of self.
-        let rc = match self.backend {
-            Backend::Ffmpeg { raw, .. } => unsafe { hushroom_video_seek(raw, time_ms as i64) },
-            #[cfg(target_os = "macos")]
-            Backend::MacOs(raw) => unsafe { hushroom_macos_video_seek(raw, time_ms as i64) },
-        };
-        if rc < 0 {
-            bail!("could not move to {time_ms} ms in the video");
+        #[cfg(all(feature = "cordn", feature = "voice"))]
+        {
+            // SAFETY: the backend pointer is live for the lifetime of self.
+            let rc = match self.backend {
+                Backend::Ffmpeg { raw, .. } => unsafe { hushroom_video_seek(raw, time_ms as i64) },
+                #[cfg(target_os = "macos")]
+                Backend::MacOs(raw) => unsafe { hushroom_macos_video_seek(raw, time_ms as i64) },
+            };
+            if rc < 0 {
+                bail!("could not move to {time_ms} ms in the video");
+            }
+            Ok(())
         }
-        Ok(())
+        #[cfg(not(all(feature = "cordn", feature = "voice")))]
+        {
+            let _ = time_ms;
+            match self.backend {
+                Backend::Unsupported(never, _) => match never {},
+            }
+        }
     }
 }
 
@@ -377,14 +456,17 @@ impl Drop for Video<'_> {
     fn drop(&mut self) {
         // SAFETY: each backend pointer is freed once, before its source.
         match self.backend {
+            #[cfg(all(feature = "cordn", feature = "voice"))]
             Backend::Ffmpeg { raw, .. } => unsafe { hushroom_video_free(raw) },
-            #[cfg(target_os = "macos")]
+            #[cfg(all(target_os = "macos", feature = "cordn", feature = "voice"))]
             Backend::MacOs(raw) => unsafe { hushroom_macos_video_free(raw) },
+            #[cfg(not(all(feature = "cordn", feature = "voice")))]
+            Backend::Unsupported(never, _) => match never {},
         }
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, target_os = "macos", feature = "cordn", feature = "voice"))]
 mod macos_tests {
     use super::*;
 
