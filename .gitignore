@@ -1,4 +1,11 @@
 /target
+/crates/hushroom-android/target
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/libs/
+/android/app/src/main/jniLibs/
+/android/local.properties
 /dist
 /result
 /inspirations

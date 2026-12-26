@@ -62,7 +62,7 @@ cxx = { version = "1", optional = true }
 # The video reader and the cameras compile against the headers in
 # libwebrtc's archive.
 cc = { version = "1", optional = true }
-webrtc-sys-build = { version = "0.3.18", optional = true }
+webrtc-sys-build = { version = "=0.3.18", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Real-time priority for the audio threads.

@@ -1,0 +1,2 @@
+-keep class dev.gpui.mobile.** { *; }
+-keep class livekit.org.webrtc.** { *; }

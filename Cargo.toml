@@ -10,6 +10,7 @@ license = "GPL-3.0-or-later"
 members = ["crates/hushroom-core", "crates/hushroom-cordn", "crates/chess-core", "crates/anthos-chess"]
 default-members = ["."]
 exclude = [
+    "crates/hushroom-android",
     "vendor/webrtc-sys",
     "vendor/anthos/anthos-base",
     "vendor/anthos/anthos-buffer",

@@ -79,3 +79,17 @@ pub async fn check_build() {
     #[cfg(feature = "cordn")]
     hushroom_cordn::smoke_check();
 }
+
+/// Initialize LiveKit's Android WebRTC JVM and application `Context` for
+/// `PlatformAudio` and hardware video codecs.
+///
+/// # Safety
+/// `vm` must be a valid `JavaVM*` and `context` must be a valid Android
+/// `Context` `jobject` pointer (such as from `android_activity::AndroidApp`).
+#[cfg(all(target_os = "android", feature = "voice"))]
+pub unsafe fn init_android_webrtc(
+    vm: *mut std::ffi::c_void,
+    context: *mut std::ffi::c_void,
+) -> bool {
+    unsafe { webrtc_sys::android::ffi::init_android_context(vm.cast(), context as usize) }
+}
