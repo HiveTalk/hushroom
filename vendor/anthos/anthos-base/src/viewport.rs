@@ -79,9 +79,9 @@ impl TouchDensity {
     pub fn control_height_px(self, size: ControlSize) -> f32 {
         match (self, size) {
             (Self::DesktopCompact, _) => size.height_px(),
-            (Self::MobileTouch, ControlSize::Xs) => 28.0,
-            (Self::MobileTouch, ControlSize::Sm) => 36.0,
-            (Self::MobileTouch, ControlSize::Md) => 44.0,
+            // Touch targets never drop below the 44px `min_target_px` floor,
+            // even for the compact Xs/Sm sizes.
+            (Self::MobileTouch, ControlSize::Xs | ControlSize::Sm | ControlSize::Md) => 44.0,
             (Self::MobileTouch, ControlSize::Lg) => 48.0,
         }
     }

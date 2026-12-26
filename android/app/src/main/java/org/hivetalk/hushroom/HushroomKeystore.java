@@ -1,10 +1,15 @@
 package org.hivetalk.hushroom;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
 import java.nio.ByteBuffer;
 import java.security.KeyStore;
 import javax.crypto.Cipher;
@@ -96,6 +101,70 @@ public final class HushroomKeystore {
         boolean committed = prefs.edit().putString(KEY_BLOB, encoded).commit();
         if (!committed) {
             throw new IllegalStateException("failed to persist sealed device key");
+        }
+    }
+
+    private static volatile int lastImeBottomPx = 0;
+
+    private static native void nativeOnImeInsetChanged(int bottomPx);
+
+    public static void installImeInsetWatcher(final Activity activity) {
+        if (activity == null) {
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            Window window = activity.getWindow();
+            if (window == null) {
+                return;
+            }
+            final View decor = window.getDecorView();
+            if (decor == null) {
+                return;
+            }
+            final Runnable checkInsets = () -> {
+                WindowInsets insets = decor.getRootWindowInsets();
+                int imeBottom = 0;
+                if (insets != null) {
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                    } else {
+                        imeBottom = Math.max(
+                                0,
+                                insets.getSystemWindowInsetBottom() - insets.getStableInsetBottom()
+                        );
+                    }
+                }
+                if (imeBottom != lastImeBottomPx) {
+                    lastImeBottomPx = imeBottom;
+                    try {
+                        nativeOnImeInsetChanged(imeBottom);
+                    } catch (UnsatisfiedLinkError ignored) {
+                    }
+                }
+            };
+            decor.getViewTreeObserver().addOnGlobalLayoutListener(checkInsets::run);
+            decor.setOnApplyWindowInsetsListener((v, insets) -> {
+                v.post(checkInsets);
+                return v.onApplyWindowInsets(insets);
+            });
+            checkInsets.run();
+        });
+    }
+
+    public static void moveTaskToBack(final Activity activity) {
+        if (activity != null) {
+            activity.runOnUiThread(() -> activity.moveTaskToBack(true));
+        }
+    }
+
+    public static boolean initWebRtcContext(Context context) {
+        try {
+            Class<?> cls = Class.forName("livekit.org.webrtc.ContextUtils");
+            cls.getMethod("initialize", Context.class)
+                    .invoke(null, context.getApplicationContext());
+            return true;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 }

@@ -3,25 +3,87 @@
 
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 
-use std::sync::OnceLock;
+use std::sync::{
+    Mutex, OnceLock,
+    atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering},
+};
 
 pub type OpenUrlFn = Box<dyn Fn(&str) -> anyhow::Result<()> + Send + Sync>;
 pub type ShowNotificationFn = Box<dyn Fn(&str, &str, Option<&str>) + Send + Sync>;
 pub type ReadKeystoreFn = Box<dyn Fn() -> anyhow::Result<Option<Vec<u8>>> + Send + Sync>;
 pub type WriteKeystoreFn = Box<dyn Fn(&[u8]) -> anyhow::Result<()> + Send + Sync>;
+pub type MoveTaskToBackFn = Box<dyn Fn() + Send + Sync>;
+pub type ImeRefreshFn = Box<dyn Fn() + Send + Sync>;
 
 pub struct PlatformHooks {
     pub open_url: OpenUrlFn,
     pub show_notification: ShowNotificationFn,
     pub read_keystore: ReadKeystoreFn,
     pub write_keystore: WriteKeystoreFn,
+    pub move_task_to_back: MoveTaskToBackFn,
 }
 
 static HOOKS: OnceLock<PlatformHooks> = OnceLock::new();
+static IME_BOTTOM_INSET_PX: AtomicI32 = AtomicI32::new(0);
+static IME_OPEN: AtomicBool = AtomicBool::new(false);
+static IME_CLOSED_MS: AtomicI64 = AtomicI64::new(0);
+static IME_REFRESH_CB: Mutex<Option<ImeRefreshFn>> = Mutex::new(None);
+
+/// How long after the IME was seen to close the Back key still counts as
+/// "dismiss the keyboard" rather than "leave the app". Covers the race where
+/// the inset listener reports 0 before the Escape event is dispatched.
+const IME_CLOSED_GRACE_MS: i64 = 400;
+
+fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
 
 /// Registers the mobile platform hooks once at startup before opening the GPUI window.
 pub fn install(hooks: PlatformHooks) {
     let _ = HOOKS.set(hooks);
+}
+
+pub fn set_ime_bottom_inset_px(px: i32) {
+    let clamped = px.max(0);
+    if clamped > 0 {
+        IME_OPEN.store(true, Ordering::Release);
+    } else {
+        // Only stamp the close when the IME was actually open, so stray 0
+        // reports at startup don't arm the Back grace window.
+        if IME_OPEN.swap(false, Ordering::AcqRel) {
+            IME_CLOSED_MS.store(now_unix_ms(), Ordering::Release);
+        }
+    }
+    if IME_BOTTOM_INSET_PX.swap(clamped, Ordering::AcqRel) != clamped
+        && let Ok(guard) = IME_REFRESH_CB.lock()
+        && let Some(cb) = guard.as_ref()
+    {
+        cb();
+    }
+}
+
+pub fn ime_bottom_inset_px() -> i32 {
+    IME_BOTTOM_INSET_PX.load(Ordering::Acquire)
+}
+
+/// Whether the IME counts as active for Back-key purposes: either it is still
+/// reported open or it was seen to close within the grace window (the Back →
+/// hide-IME → Escape race).
+pub fn ime_active() -> bool {
+    if IME_OPEN.load(Ordering::Acquire) {
+        return true;
+    }
+    let closed = IME_CLOSED_MS.load(Ordering::Acquire);
+    closed > 0 && now_unix_ms() - closed < IME_CLOSED_GRACE_MS
+}
+
+pub fn register_ime_refresh(cb: ImeRefreshFn) {
+    if let Ok(mut guard) = IME_REFRESH_CB.lock() {
+        *guard = Some(cb);
+    }
 }
 
 pub fn open_url(url: &str) -> anyhow::Result<()> {
@@ -49,4 +111,10 @@ pub fn write_keystore(secret: &[u8]) -> anyhow::Result<()> {
         .get()
         .ok_or_else(|| anyhow::anyhow!("Android Keystore hook is not installed"))?;
     (hooks.write_keystore)(secret)
+}
+
+pub fn move_task_to_back() {
+    if let Some(hooks) = HOOKS.get() {
+        (hooks.move_task_to_back)();
+    }
 }

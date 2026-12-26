@@ -243,6 +243,8 @@ pub fn render_dialogs(
 
         let place_ids_for_keys = place_ids.clone();
         let target_enter = active_target_id.clone();
+        let st_close_btn = store.clone();
+        let narrow_qs = f32::from(window.viewport_size().width) < 520.0;
 
         nodes.push(
             ModalShell::new("quick-switcher-modal")
@@ -301,9 +303,11 @@ pub fn render_dialogs(
                                         SearchInput::new("qs-input")
                                             .state(&switcher_input)
                                             .with_control_size(ControlSize::Sm)
-                                            .placeholder(
-                                                "Jump to DM (@), Channel (#), or Coordinator (*)...",
-                                            )
+                                            .placeholder(if narrow_qs {
+                                                "Jump to DM, channel, or server..."
+                                            } else {
+                                                "Jump to DM (@), Channel (#), or Coordinator (*)..."
+                                            })
                                             .clearable(true)
                                             .on_change(move |q, _, cx| {
                                                 st_in.update(cx, |s, cx| {
@@ -323,19 +327,41 @@ pub fn render_dialogs(
                                             }),
                                     ),
                                 )
-                                .child(Kbd::new("Esc")),
+                                .child(if cfg!(target_os = "android") {
+                                    Button::new("qs-close-btn", "")
+                                        .icon(Lucide::X)
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Sm)
+                                        .on_click(move |_, _, cx| {
+                                            st_close_btn.update(cx, |s, cx| {
+                                                s.dispatch(Action::CloseSwitcher, cx);
+                                            });
+                                        })
+                                        .into_any_element()
+                                } else {
+                                    Kbd::new("Esc").into_any_element()
+                                }),
                         )
                         .child(segmented_tabs(
                             "qs-filter-tabs",
-                            vec![
-                                SegmentedTab::new("qsf-all", "All", filter_idx == 0),
-                                SegmentedTab::new("qsf-dm", "DMs", filter_idx == 1)
-                                    .icon(Lucide::AtSign),
-                                SegmentedTab::new("qsf-ch", "Channels", filter_idx == 2)
-                                    .icon(Lucide::Hash),
-                                SegmentedTab::new("qsf-co", "Coordinators", filter_idx == 3)
-                                    .icon(Lucide::Server),
-                            ],
+                            if narrow_qs {
+                                vec![
+                                    SegmentedTab::new("qsf-all", "All", filter_idx == 0),
+                                    SegmentedTab::new("qsf-dm", "DMs", filter_idx == 1),
+                                    SegmentedTab::new("qsf-ch", "Channels", filter_idx == 2),
+                                    SegmentedTab::new("qsf-co", "Servers", filter_idx == 3),
+                                ]
+                            } else {
+                                vec![
+                                    SegmentedTab::new("qsf-all", "All", filter_idx == 0),
+                                    SegmentedTab::new("qsf-dm", "DMs", filter_idx == 1)
+                                        .icon(Lucide::AtSign),
+                                    SegmentedTab::new("qsf-ch", "Channels", filter_idx == 2)
+                                        .icon(Lucide::Hash),
+                                    SegmentedTab::new("qsf-co", "Coordinators", filter_idx == 3)
+                                        .icon(Lucide::Server),
+                                ]
+                            },
                             &p,
                             move |idx, _, cx| {
                                 st_filter.update(cx, |s, cx| {

@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use anthos_base::resolve_viewport;
 use anthos_core::{refine_style, ActiveTheme, StyledExt};
 use anthos_icons::Icon;
 use anthos_primitives::roving::{move_index, nav_key, NavKey, Orientation};
@@ -95,6 +96,7 @@ impl Styled for ContextMenu {
 impl RenderOnce for ContextMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let touch = resolve_viewport(window, cx).touch_density.is_touch();
         let state = Controllable::new(
             slot_id(&self.id, "state"),
             self.open.map(|o| (o, self.position.unwrap_or_else(|| point(px(0.0), px(0.0))))),
@@ -255,6 +257,7 @@ impl RenderOnce for ContextMenu {
                                             .justify_between()
                                             .px_2()
                                             .py_1p5()
+                                            .when(touch, |d| d.min_h(px(44.0)))
                                             .rounded(theme.radius_sm())
                                             .gap_2()
                                             .text_sm()

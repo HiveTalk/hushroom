@@ -37,13 +37,22 @@ mod android_app {
         dir
     }
 
-    fn init_livekit_webrtc(app: &AndroidApp) {
+    #[cfg(feature = "voice")]
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn JNI_OnLoad(
+        vm: *mut std::ffi::c_void,
+        _reserved: *mut std::ffi::c_void,
+    ) -> i32 {
+        unsafe {
+            hushroom_core::init_android_webrtc_jvm(vm);
+        }
+        0x0001_0006
+    }
+
+    fn init_livekit_webrtc() {
         #[cfg(feature = "voice")]
         {
-            let ok = unsafe {
-                hushroom_core::init_android_webrtc(app.vm_as_ptr(), app.activity_as_ptr())
-            };
-            if ok {
+            if keystore::init_webrtc_context() {
                 log::info!("LiveKit Android WebRTC JVM + ContextUtils initialized");
             } else {
                 log::warn!(
@@ -51,14 +60,13 @@ mod android_app {
                 );
             }
         }
-        #[cfg(not(feature = "voice"))]
-        let _ = app;
     }
 
     fn install_android_hooks() {
         if let Err(err) = notifications::initialize() {
             log::warn!("Android local notifications init failed: {err}");
         }
+        keystore::install_ime_inset_watcher();
         platform_hooks::install(PlatformHooks {
             open_url: Box::new(|url| {
                 url_launcher::launch_url(url)
@@ -85,6 +93,7 @@ mod android_app {
             }),
             read_keystore: Box::new(keystore::read_secret),
             write_keystore: Box::new(keystore::write_secret),
+            move_task_to_back: Box::new(keystore::move_task_to_back),
         });
     }
 
@@ -107,7 +116,7 @@ mod android_app {
             return;
         };
 
-        init_livekit_webrtc(&app);
+        init_livekit_webrtc();
         install_android_hooks();
 
         let initial_link = deeplink::get_initial_link().ok().flatten();
@@ -122,5 +131,9 @@ mod android_app {
         if let Err(err) = hushroom::run_android(shared.into_rc(), runtime, data_dir, initial_link) {
             log::error!("hushroom::run_android exited with error: {err:#}");
         }
+        // NativeActivity spawns a fresh thread if Android recreates the Activity
+        // in the same process, where GPUI's main-thread-pinned App cannot be
+        // re-initialized. Exit cleanly on Destroy so the next launch starts fresh.
+        std::process::exit(0);
     }
 }

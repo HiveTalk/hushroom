@@ -16,12 +16,16 @@ use kit::ui::{
     HeaderBar, HeaderSurface, SearchInput, Separator, Sidebar, SidebarGroup, SidebarMenuButton,
     Switch,
 };
-use gpui::{rems, App, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    rems, App, Entity, FontWeight, KeyDownEvent, MouseButton, SharedString, Window, anchored,
+    deferred, div, point, prelude::*, px,
+};
 use hushroom_core::application::Action;
 
 use crate::ui::{
     store::{SettingsSection, HushroomStore},
     theme::HushroomPalette,
+    views::common::icon_btn,
 };
 
 pub fn render_settings_modal(
@@ -30,7 +34,7 @@ pub fn render_settings_modal(
     cx: &mut App,
 ) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
-    let (active, search_input, search_q, signed_in, scroll_nav, scroll_body) = {
+    let (active, search_input, search_q, signed_in, nav_open, scroll_nav, scroll_body) = {
         let s = store.read(cx);
         if !s.settings_open {
             return div().into_any_element();
@@ -43,47 +47,11 @@ pub fn render_settings_modal(
             search_input,
             search_q,
             signed_in,
+            s.settings_nav_open,
             s.settings_nav_scroll.clone(),
             s.settings_body_scroll.clone(),
         )
     };
-
-    // Left nav categories using Anthos SidebarGroup + SidebarMenuButton
-    let mut nav_groups: Vec<gpui::AnyElement> = Vec::new();
-    for cat_name in ["USER & CORDN", "APP SETTINGS", "SYSTEM"] {
-        let matching: Vec<SettingsSection> = SettingsSection::all_visible()
-            .iter()
-            .copied()
-            .filter(|sec| {
-                sec.category() == cat_name
-                    && (search_q.is_empty()
-                        || sec.label().to_ascii_lowercase().contains(&search_q)
-                        || sec.scope_badge().to_ascii_lowercase().contains(&search_q))
-            })
-            .collect();
-        if matching.is_empty() {
-            continue;
-        }
-        let mut group = SidebarGroup::new().label(cat_name);
-        for sec in matching {
-            let is_active = sec == active;
-            let st_nav = store.clone();
-            group = group.child(
-                SidebarMenuButton::new(
-                    SharedString::from(format!("set-nav-{:?}", sec)),
-                    sec.label(),
-                )
-                .icon(sec.icon())
-                .active(is_active)
-                .on_click(move |_, _, cx| {
-                    st_nav.update(cx, |st, cx| {
-                        st.open_settings(sec, cx);
-                    });
-                }),
-            );
-        }
-        nav_groups.push(group.into_any_element());
-    }
 
     let body: gpui::AnyElement = match active {
         SettingsSection::Account => account::render(store, cx),
@@ -110,55 +78,86 @@ pub fn render_settings_modal(
 
     let st_open = store.clone();
     let st_close = store.clone();
-    let st_logout = store.clone();
-    let st_search = store.clone();
-    let st_compact_base = store.clone();
+    let st_nav_toggle = store.clone();
+    let st_scrim = store.clone();
+    let st_esc = store.clone();
+    let st_sections = store.clone();
 
-    let matching_for_compact: Vec<SettingsSection> = SettingsSection::all_visible()
+    // Phone-width Settings become a full-screen sheet with the section list
+    // collapsed behind a menu button, instead of a cramped side pane + pill row.
+    let compact_settings = f32::from(window.viewport_size().width) < 720.0;
+    let (safe_top, safe_bottom) = if cfg!(target_os = "android") {
+        let vp = kit::base::resolve_viewport(window, cx);
+        (vp.safe_area.top, vp.safe_area.bottom)
+    } else {
+        (0.0, 0.0)
+    };
+
+    // Phone-width quick switcher: every visible section as a chip under the
+    // header, filtered by the same query the sidebar search uses.
+    let compact_sections: Vec<SettingsSection> = SettingsSection::all_visible()
         .iter()
         .copied()
         .filter(|sec| {
             search_q.is_empty()
                 || sec.label().to_ascii_lowercase().contains(&search_q)
-                || sec.scope_badge().to_ascii_lowercase().contains(&search_q)
+                || sec
+                    .scope_badge()
+                    .to_ascii_lowercase()
+                    .contains(&search_q)
         })
         .collect();
+    let compact_search = search_input.clone();
 
-    ModalPortal::new("hushroom-settings-modal")
-        .open(true)
-        .layout(ModalLayout::Centered)
-        .on_open_change(move |open, _, cx| {
-            if !open {
-                st_open.update(cx, |s, cx| {
-                    s.settings_open = false;
-                    s.recording_ptt = false;
-                    s.recording_keybind_id = None;
-                    cx.notify();
-                });
+    // Builds the section sidebar (search + grouped sections + footer). Called at
+    // most once per render: as the left pane on wide layouts, or inside the
+    // collapsible drawer on phone widths.
+    let build_sidebar = {
+        let st_sb = store.clone();
+        move |cx: &mut App| -> gpui::AnyElement {
+            // Left nav categories using Anthos SidebarGroup + SidebarMenuButton
+            let mut nav_groups: Vec<gpui::AnyElement> = Vec::new();
+            for cat_name in ["USER & CORDN", "APP SETTINGS", "SYSTEM"] {
+                let matching: Vec<SettingsSection> = SettingsSection::all_visible()
+                    .iter()
+                    .copied()
+                    .filter(|sec| {
+                        sec.category() == cat_name
+                            && (search_q.is_empty()
+                                || sec.label().to_ascii_lowercase().contains(&search_q)
+                                || sec
+                                    .scope_badge()
+                                    .to_ascii_lowercase()
+                                    .contains(&search_q))
+                    })
+                    .collect();
+                if matching.is_empty() {
+                    continue;
+                }
+                let mut group = SidebarGroup::new().label(cat_name);
+                for sec in matching {
+                    let is_active = sec == active;
+                    let st_nav = st_sb.clone();
+                    group = group.child(
+                        SidebarMenuButton::new(
+                            SharedString::from(format!("set-nav-{:?}", sec)),
+                            sec.label(),
+                        )
+                        .icon(sec.icon())
+                        .active(is_active)
+                        .on_click(move |_, _, cx| {
+                            st_nav.update(cx, |st, cx| {
+                                st.settings_nav_open = false;
+                                st.open_settings(sec, cx);
+                            });
+                        }),
+                    );
+                }
+                nav_groups.push(group.into_any_element());
             }
-        })
-        .content(move |win, cx| {
-            let vp_w = f32::from(win.viewport_size().width);
-            let compact_settings = vp_w < 720.0;
-            let body_pad = if compact_settings {
-                cx.theme().space(Space::Lg)
-            } else {
-                cx.theme().space(Space::Xl)
-            };
-            let st_s = st_search.clone();
-            let st_s_clear = st_search.clone();
-            let search_widget = SearchInput::new("settings-search-in")
-                .state(&search_input)
-                .with_control_size(ControlSize::Sm)
-                .placeholder("Search settings...")
-                .clearable(true)
-                .on_change(move |_, _, cx| {
-                    st_s.update(cx, |_, cx| cx.notify());
-                })
-                .on_clear(move |_, cx| {
-                    st_s_clear.update(cx, |_, cx| cx.notify());
-                });
 
+            let st_s2 = st_sb.clone();
+            let st_c2 = st_sb.clone();
             let mut sidebar = Sidebar::new("settings-sidebar")
                 .width(248.0)
                 .header(
@@ -167,14 +166,8 @@ pub fn render_settings_modal(
                         .with_control_size(ControlSize::Sm)
                         .placeholder("Search settings...")
                         .clearable(true)
-                        .on_change({
-                            let st_s2 = st_search.clone();
-                            move |_, _, cx| st_s2.update(cx, |_, cx| cx.notify())
-                        })
-                        .on_clear({
-                            let st_c2 = st_search.clone();
-                            move |_, cx| st_c2.update(cx, |_, cx| cx.notify())
-                        }),
+                        .on_change(move |_, _, cx| st_s2.update(cx, |_, cx| cx.notify()))
+                        .on_clear(move |_, cx| st_c2.update(cx, |_, cx| cx.notify())),
                 )
                 .child(
                     div()
@@ -195,14 +188,14 @@ pub fn render_settings_modal(
                         ),
                 );
             if signed_in {
-                let st_lo = st_logout.clone();
+                let st_lo = st_sb.clone();
                 // The other identities saved on this device switch in place
                 // — a park, not a sign-out — then the picker for a new or
                 // imported one.
                 #[cfg(feature = "cordn")]
                 let switch_menu = {
                     let (can_switch, switchable) = {
-                        let s = st_compact_base.read(cx);
+                        let s = st_sb.read(cx);
                         (
                             s.app.state.account.is_some() && !s.app.state.preview,
                             s.switchable_accounts(),
@@ -225,7 +218,7 @@ pub fn render_settings_modal(
                                 .clone()
                                 .unwrap_or_else(|| account.short_npub.clone());
                             let pk = account.pubkey.clone();
-                            let st_sw = st_compact_base.clone();
+                            let st_sw = st_sb.clone();
                             menu = menu.item(
                                 DropdownMenuItem::new(format!("Switch to {label}"))
                                     .icon(Lucide::Users)
@@ -236,7 +229,7 @@ pub fn render_settings_modal(
                                     }),
                             );
                         }
-                        let st_picker = st_compact_base.clone();
+                        let st_picker = st_sb.clone();
                         menu
                             .item(
                                 DropdownMenuItem::new("Switch / Add Identity…")
@@ -280,62 +273,64 @@ pub fn render_settings_modal(
                         ),
                 );
             }
+            sidebar.into_any_element()
+        }
+    };
 
-            let compact_nav_strip = compact_settings.then(|| {
-                let mut chips = div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_1();
-                for sec in matching_for_compact {
-                    let st_chip = st_compact_base.clone();
-                    chips = chips.child(
-                        Button::new(
-                            SharedString::from(format!("set-chip-{:?}", sec)),
-                            sec.label(),
-                        )
-                        .size(ButtonSize::Xs)
-                        .variant(if sec == active {
-                            ButtonVariant::Default
-                        } else {
-                            ButtonVariant::Outline
-                        })
-                        .on_click(move |_, _, cx| {
-                            st_chip.update(cx, |st, cx| st.open_settings(sec, cx));
-                        }),
-                    );
-                }
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .px_3()
-                    .py_2()
-                    .bg(p.rail)
-                    .border_b_1()
-                    .border_color(p.line)
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(search_widget)
-                    .child(chips)
+    let close_settings = move |open: bool, _: &mut Window, cx: &mut App| {
+        if !open {
+            st_open.update(cx, |s, cx| {
+                s.settings_open = false;
+                s.settings_nav_open = false;
+                s.recording_ptt = false;
+                s.recording_keybind_id = None;
+                cx.notify();
             });
+        }
+    };
+    // The settings panel, built once and wrapped below: a full-screen sheet
+    // on phone widths, a centered dialog on wider layouts.
+    let panel = move |win: &mut Window, cx: &mut App| -> gpui::AnyElement {
+            let vp_size = win.viewport_size();
+            let body_pad = if compact_settings {
+                cx.theme().space(Space::Lg)
+            } else {
+                cx.theme().space(Space::Xl)
+            };
 
             let mut modal_box = div()
-                .w(px(1020.0))
-                .max_w_full()
-                .h(px(700.0))
-                .max_h_full()
-                .rounded(p.scaled_radius(rems(0.75)))
+                .when(compact_settings, |d| {
+                    d.w(vp_size.width)
+                        .h(vp_size.height)
+                        .pt(px(safe_top))
+                        .pb(px(safe_bottom))
+                })
+                .when(!compact_settings, |d| {
+                    d.w(px(1020.0))
+                        .max_w_full()
+                        .h(px(700.0))
+                        .max_h_full()
+                        .rounded(p.scaled_radius(rems(0.75)))
+                        .border_1()
+                        .border_color(p.line)
+                        .shadow_2xl()
+                })
                 .overflow_hidden()
                 .bg(p.chat)
-                .border_1()
-                .border_color(p.line)
-                .shadow_2xl()
-                .flex();
+                .flex()
+                // On phone widths the section drawer sits over the body; while
+                // it is open, Escape / Android Back closes just the drawer.
+                .on_key_down(move |ev: &KeyDownEvent, _, cx| {
+                    if compact_settings && nav_open && ev.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        st_esc.update(cx, |s, cx| {
+                            s.settings_nav_open = false;
+                            cx.notify();
+                        });
+                    }
+                });
             if !compact_settings {
-                modal_box = modal_box.child(sidebar);
+                modal_box = modal_box.child(build_sidebar(cx));
             }
             // Right active content pane
             modal_box.child(
@@ -354,8 +349,26 @@ pub fn render_settings_modal(
                                     .flex()
                                     .items_center()
                                     .gap_2()
+                                    .when(compact_settings, |d| {
+                                        d.child(icon_btn(
+                                            "settings-nav-toggle",
+                                            Lucide::Menu,
+                                            "Sections",
+                                            nav_open,
+                                            Side::Left,
+                                            &p,
+                                            move |_, cx| {
+                                                st_nav_toggle.update(cx, |s, cx| {
+                                                    s.settings_nav_open = !s.settings_nav_open;
+                                                    cx.notify();
+                                                });
+                                            },
+                                        ))
+                                    })
                                     .child(
-                                        Icon::new(active.icon()).size(px(16.0)).color(p.accent),
+                                        Icon::new(active.icon())
+                                            .size(px(16.0))
+                                            .color(p.accent),
                                     )
                                     .child(
                                         div()
@@ -370,13 +383,21 @@ pub fn render_settings_modal(
                                     ),
                             )
                             .trailing(
-                                Button::new("settings-close-esc", "ESC")
+                                Button::new(
+                                    "settings-close-esc",
+                                    if cfg!(target_os = "android") {
+                                        "Close"
+                                    } else {
+                                        "ESC"
+                                    },
+                                )
                                     .icon(Lucide::X)
                                     .variant(ButtonVariant::Outline)
                                     .size(ButtonSize::Sm)
                                     .on_click(move |_, _, cx| {
                                         st_close.update(cx, |s, cx| {
                                             s.settings_open = false;
+                                            s.settings_nav_open = false;
                                             s.recording_ptt = false;
                                             s.recording_keybind_id = None;
                                             cx.notify();
@@ -384,12 +405,68 @@ pub fn render_settings_modal(
                                     }),
                             ),
                     )
-                    .when_some(compact_nav_strip, |d, strip| d.child(strip))
+                    .when(compact_settings, |d| {
+                        let st_search_chg = st_sections.clone();
+                        let st_search_clear = st_sections.clone();
+                        let search_widget = SearchInput::new("settings-search-in")
+                            .state(&compact_search)
+                            .with_control_size(ControlSize::Sm)
+                            .placeholder("Search settings...")
+                            .clearable(true)
+                            .on_change(move |_, _, cx| {
+                                st_search_chg.update(cx, |_, cx| cx.notify());
+                            })
+                            .on_clear(move |_, cx| {
+                                st_search_clear.update(cx, |_, cx| cx.notify());
+                            });
+                        let mut chips = div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1();
+                        for sec in &compact_sections {
+                            let sec = *sec;
+                            let st_chip = st_sections.clone();
+                            chips = chips.child(
+                                Button::new(
+                                    SharedString::from(format!("set-chip-{sec:?}")),
+                                    sec.label(),
+                                )
+                                .size(ButtonSize::Xs)
+                                .variant(if sec == active {
+                                    ButtonVariant::Default
+                                } else {
+                                    ButtonVariant::Outline
+                                })
+                                .on_click(move |_, _, cx| {
+                                    st_chip.update(cx, |st, cx| st.open_settings(sec, cx));
+                                }),
+                            );
+                        }
+                        d.child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .px_3()
+                                .py_2()
+                                .bg(p.rail)
+                                .border_b_1()
+                                .border_color(p.line)
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(search_widget)
+                                .child(chips),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
                             .w_full()
                             .min_h_0()
+                            .relative()
                             .flex()
                             .flex_col()
                             .child(
@@ -404,10 +481,71 @@ pub fn render_settings_modal(
                                             .gap_5()
                                             .child(body),
                                     ),
-                            ),
+                            )
+                            .when(compact_settings && nav_open, |d| {
+                                d.child(
+                                    div()
+                                        .id("settings-nav-overlay")
+                                        .absolute()
+                                        .inset_0()
+                                        .flex()
+                                        .child(build_sidebar(cx))
+                                        .child(
+                                            div()
+                                                .id("settings-nav-scrim")
+                                                .occlude()
+                                                .flex_1()
+                                                .h_full()
+                                                .bg(gpui::black().opacity(0.45))
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    move |_, window, cx| {
+                                                        window.prevent_default();
+                                                        cx.stop_propagation();
+                                                        st_scrim.update(cx, |s, cx| {
+                                                            s.settings_nav_open = false;
+                                                            cx.notify();
+                                                        });
+                                                    },
+                                                ),
+                                        ),
+                                )
+                            }),
                     ),
             )
-        })
+            .into_any_element()
+    };
+
+    if compact_settings {
+        // Full-screen sheet on phone widths through the deferred overlay pass.
+        let layer_size = window.viewport_size();
+        return div()
+            .absolute()
+            .size_0()
+            .child(
+                deferred(
+                    anchored()
+                        .position(point(px(0.0), px(0.0)))
+                        .child(
+                            div()
+                                .id("settings-sheet-layer")
+                                .relative()
+                                .w(layer_size.width)
+                                .h(layer_size.height)
+                                .occlude()
+                                .child(panel(window, cx)),
+                        ),
+                )
+                .with_priority(90),
+            )
+            .into_any_element();
+    }
+
+    ModalPortal::new("hushroom-settings-modal")
+        .open(true)
+        .layout(ModalLayout::Centered)
+        .on_open_change(close_settings)
+        .content(move |win, cx| panel(win, cx))
         .into_any_element()
 }
 

@@ -554,7 +554,11 @@ pub fn render_sign_in(
                                             div()
                                                 .text_xs()
                                                 .text_color(theme.muted_foreground)
-                                                .child("Sovereign Cordn MLS Desktop Client"),
+                                                .child(if cfg!(target_os = "android") {
+                                                    "Sovereign Cordn MLS Mobile Client"
+                                                } else {
+                                                    "Sovereign Cordn MLS Desktop Client"
+                                                }),
                                         ),
                                 ),
                         )
@@ -603,18 +607,28 @@ pub fn render_sign_in(
                                 ),
                         );
                     }
+                    let narrow_tabs = f32::from(window.viewport_size().width) < 520.0;
                     form.child(segmented_tabs(
                         "signin-tabs",
-                        vec![
-                            SegmentedTab::new("tab-new-id", "New Identity", active_tab_idx == 0)
-                                .icon(Lucide::Sparkles),
-                            SegmentedTab::new("tab-nsec", "Secret Key", active_tab_idx == 1)
-                                .icon(Lucide::Key),
-                            SegmentedTab::new("tab-backup", "Backup", active_tab_idx == 2)
-                                .icon(Lucide::Upload),
-                            SegmentedTab::new("tab-remote", "Remote", active_tab_idx == 3)
-                                .icon(Lucide::Smartphone),
-                        ],
+                        if narrow_tabs {
+                            vec![
+                                SegmentedTab::new("tab-new-id", "New", active_tab_idx == 0),
+                                SegmentedTab::new("tab-nsec", "Key", active_tab_idx == 1),
+                                SegmentedTab::new("tab-backup", "Backup", active_tab_idx == 2),
+                                SegmentedTab::new("tab-remote", "Remote", active_tab_idx == 3),
+                            ]
+                        } else {
+                            vec![
+                                SegmentedTab::new("tab-new-id", "New Identity", active_tab_idx == 0)
+                                    .icon(Lucide::Sparkles),
+                                SegmentedTab::new("tab-nsec", "Secret Key", active_tab_idx == 1)
+                                    .icon(Lucide::Key),
+                                SegmentedTab::new("tab-backup", "Backup", active_tab_idx == 2)
+                                    .icon(Lucide::Upload),
+                                SegmentedTab::new("tab-remote", "Remote", active_tab_idx == 3)
+                                    .icon(Lucide::Smartphone),
+                            ]
+                        },
                         &p,
                         move |idx, _, cx| {
                             store_tab.update(cx, |st, cx| {

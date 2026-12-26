@@ -14,7 +14,7 @@
 
     <style name="HushroomSplashTheme" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/hushroom_surface</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
         <item name="postSplashScreenTheme">@style/HushroomTheme</item>
     </style>
 </resources>

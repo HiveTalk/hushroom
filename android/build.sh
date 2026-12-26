@@ -81,7 +81,7 @@ CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_BIN" \
 cargo build \
   --manifest-path "$CRATE_DIR/Cargo.toml" \
   --target aarch64-linux-android \
-  "${CARGO_FLAGS[@]}"
+  ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"}
 
 SO_PATH="$CRATE_DIR/target/aarch64-linux-android/$PROFILE/libhushroom_android.so"
 JNILIBS_DIR="$ANDROID_DIR/app/src/main/jniLibs/arm64-v8a"

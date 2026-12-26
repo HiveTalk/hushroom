@@ -58,7 +58,69 @@ mod imp {
         .map_err(|err| anyhow!("Android Keystore write failed: {err}"))
         .context("sealing device key in Android Keystore")
     }
+
+    pub fn install_ime_inset_watcher() {
+        let _ = jni_helpers::with_env(|env| {
+            let activity = jni_helpers::activity(env)?;
+            let cls = jni_helpers::find_app_class(env, HELPER_CLASS)?;
+            let _ = env.call_static_method(
+                &cls,
+                jni::jni_str!("installImeInsetWatcher"),
+                jni::jni_sig!("(Landroid/app/Activity;)V"),
+                &[JValue::Object(&activity)],
+            );
+            env.exception_clear();
+            Ok(())
+        });
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_org_hivetalk_hushroom_HushroomKeystore_nativeOnImeInsetChanged(
+        _env: *mut std::ffi::c_void,
+        _class: *mut std::ffi::c_void,
+        bottom_px: i32,
+    ) {
+        hushroom::platform_hooks::set_ime_bottom_inset_px(bottom_px);
+    }
+
+    pub fn move_task_to_back() {
+        let _ = jni_helpers::with_env(|env| {
+            let activity = jni_helpers::activity(env)?;
+            let cls = jni_helpers::find_app_class(env, HELPER_CLASS)?;
+            let _ = env.call_static_method(
+                &cls,
+                jni::jni_str!("moveTaskToBack"),
+                jni::jni_sig!("(Landroid/app/Activity;)V"),
+                &[JValue::Object(&activity)],
+            );
+            env.exception_clear();
+            Ok(())
+        });
+    }
+
+    #[cfg(feature = "voice")]
+    pub fn init_webrtc_context() -> bool {
+        jni_helpers::with_env(|env| {
+            let activity = jni_helpers::activity(env)?;
+            let cls = jni_helpers::find_app_class(env, HELPER_CLASS)?;
+            let result = env
+                .call_static_method(
+                    &cls,
+                    jni::jni_str!("initWebRtcContext"),
+                    jni::jni_sig!("(Landroid/content/Context;)Z"),
+                    &[JValue::Object(&activity)],
+                )
+                .map_err(|e| {
+                    env.exception_clear();
+                    e.to_string()
+                })?;
+            result.z().map_err(|e| e.to_string())
+        })
+        .unwrap_or(false)
+    }
 }
 
 #[cfg(target_os = "android")]
-pub use imp::{read_secret, write_secret};
+pub use imp::{install_ime_inset_watcher, move_task_to_back, read_secret, write_secret};
+#[cfg(all(target_os = "android", feature = "voice"))]
+pub use imp::init_webrtc_context;

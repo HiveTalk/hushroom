@@ -89,7 +89,9 @@ fn build_voice_shims() {
     }
     // Cordn plays video files in process; the decoder is video.c, against
     // the FFmpeg, libvpx, dav1d and libyuv in the libwebrtc archive.
-    if std::env::var_os("CARGO_FEATURE_CORDN").is_some() {
+    // Android's libwebrtc archive omits FFmpeg (Android uses hardware MediaCodec),
+    // so skip video.c on Android to avoid unresolved avformat/avcodec symbols.
+    if std::env::var_os("CARGO_FEATURE_CORDN").is_some() && target_os != "android" {
         let os = match target_os.as_str() {
             "windows" => "win",
             "macos" => "mac",

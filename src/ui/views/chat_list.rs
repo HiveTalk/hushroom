@@ -505,6 +505,7 @@ pub fn render_avatar_column(
                     .justify_center()
                     .on_click(move |_, _, cx| {
                         store_sel.update(cx, |st, cx| {
+                            st.mobile_drawer_open = false;
                             st.dispatch(Action::SelectRoom(rid.clone()), cx);
                             if is_voice {
                                 st.dispatch(Action::RequestJoinVoice(rid.clone()), cx);

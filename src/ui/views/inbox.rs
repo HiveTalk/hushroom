@@ -499,17 +499,31 @@ pub fn render_inbox_popout(
     };
 
     let viewport = window.viewport_size();
-    let layer_h = (viewport.height - px(34.0)).max(px(0.0));
+    let vp = kit::base::resolve_viewport(window, cx);
+    // A 420px corner popout cannot fit a phone window, so below this width
+    // the Inbox becomes a full sheet under the top bar instead.
+    let sheet = vp.width_px < 480.0;
+    let (layer_top, safe_bottom) = if sheet {
+        let top = if cfg!(target_os = "android") {
+            vp.safe_area.top + 48.0
+        } else {
+            36.0
+        };
+        (px(top), if cfg!(target_os = "android") { vp.safe_area.bottom } else { 0.0 })
+    } else {
+        (px(34.0), 0.0)
+    };
+    let layer_h = (viewport.height - layer_top).max(px(0.0));
 
     let popout = div()
         .id("inbox-popout")
         .occlude()
         .overflow_hidden()
         .absolute()
-        .top(px(6.0))
-        .right_4()
-        .w(px(420.0))
-        .h(px(470.0))
+        .when(sheet, |d| d.top_0().left_0().right_0().bottom_0())
+        .when(!sheet, |d| {
+            d.top(px(6.0)).right_4().w(px(420.0)).h(px(470.0))
+        })
         .rounded(p.scaled_radius(rems(0.75)))
         .bg(p.panel)
         .border_1()
@@ -517,6 +531,7 @@ pub fn render_inbox_popout(
         .shadow_xl()
         .flex()
         .flex_col()
+        .when(sheet && safe_bottom > 0.0, |d| d.pb(px(safe_bottom)))
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
             window.prevent_default();
             cx.stop_propagation();
@@ -637,7 +652,7 @@ pub fn render_inbox_popout(
         .child(
             deferred(
                 anchored()
-                    .position(point(px(0.0), px(34.0)))
+                    .position(point(px(0.0), layer_top))
                     .child(
                         div()
                             .id("inbox-layer")

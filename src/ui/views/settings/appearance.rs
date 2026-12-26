@@ -22,7 +22,7 @@ use crate::ui::{
     store::HushroomStore,
     theme::{self, ClientStyle, CustomTheme, HushroomPalette},
     views::{
-        common::{SegmentedTab, pick_file_async, save_file_async, segmented_tabs},
+        common::{SegmentedTab, file_export_available, pick_file_async, save_file_async, segmented_tabs},
         settings::{labeled_field, toggle_row},
     },
 };
@@ -137,7 +137,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
             let theme_id = sw.id.clone();
             div()
                 .id(SharedString::from(format!("myc-sw-{ix}-{}", sw.id)))
-                .h(px(36.0))
+                .h(px(if cfg!(target_os = "android") { 44.0 } else { 36.0 }))
                 .px_2p5()
                 .rounded(p.scaled_radius(rems(0.375)))
                 .bg(if sel { p.accent_soft } else { p.sunken })
@@ -214,7 +214,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
             div()
                 .id(SharedString::from(format!("theme-cat-chip-{ix}")))
                 .px_2p5()
-                .h(px(26.0))
+                .h(px(if cfg!(target_os = "android") { 40.0 } else { 26.0 }))
                 .rounded_full()
                 .border_1()
                 .border_color(if active { p.accent } else { p.line })
@@ -319,7 +319,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
                                     });
                                 }),
                         )
-                        .when(can_export, |d| {
+                        .when(can_export && file_export_available(), |d| {
                             d.child(
                                 Button::new(SharedString::from(format!("ct-export-{ix}")), "Export")
                                     .size(ButtonSize::Xs)
@@ -725,66 +725,76 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
         profile_seg = profile_seg.item(SegmentItem::new(prof.label(), prof.label()));
     }
 
-    let layout_group = SettingGroup::new()
+    let is_android = cfg!(target_os = "android");
+    let mut layout_group = SettingGroup::new()
         .title("Geometry, Conversation Chrome & Workspace Layout")
         .description(
-            "Customize style profiles, corner radius tokens, stream rows vs P2P chat bubbles, message density, UI zoom, and telemetry chrome.",
+            "Customize style profiles, corner radius tokens, stream rows vs P2P chat bubbles, and message density.",
         )
         .variant(GroupBoxVariant::Outline)
         .item(
             SettingItem::new(
                 "Visual Style Profile",
-                div().w(px(340.0)).child(profile_seg),
+                div()
+                    .when(is_android, |d| d.w_full().max_w(px(340.0)))
+                    .when(!is_android, |d| d.w(px(340.0)))
+                    .child(profile_seg),
             )
             .description(style_profile.description()),
         )
         .item(
             SettingItem::new(
                 "Corner Radius Scale",
-                div().w(px(300.0)).child(segmented_tabs(
-                    "app-radius-seg",
-                    radius_tabs,
-                    &p,
-                    move |idx, window, cx| {
-                        if let Some(&choice) = RadiusChoice::ALL.get(idx) {
-                            st_rad.update(cx, |st, cx| {
-                                st.set_radius(choice, window, cx);
-                            });
-                        }
-                    },
-                )),
+                div()
+                    .when(is_android, |d| d.w_full().max_w(px(300.0)))
+                    .when(!is_android, |d| d.w(px(300.0)))
+                    .child(segmented_tabs(
+                        "app-radius-seg",
+                        radius_tabs,
+                        &p,
+                        move |idx, window, cx| {
+                            if let Some(&choice) = RadiusChoice::ALL.get(idx) {
+                                st_rad.update(cx, |st, cx| {
+                                    st.set_radius(choice, window, cx);
+                                });
+                            }
+                        },
+                    )),
             )
             .description("Controls card, dialog, popover, button, and input border rounding."),
         )
         .item(
             SettingItem::new(
                 "Conversation Chrome Style",
-                div().w(px(280.0)).child(segmented_tabs(
-                    "app-style-tabs",
-                    vec![
-                        SegmentedTab::new(
-                            "sty-yap",
-                            "Stream Rows",
-                            style == ClientStyle::Hushroom,
-                        )
-                        .icon(Lucide::Hash),
-                        SegmentedTab::new(
-                            "sty-cls",
-                            "Chat Bubbles",
-                            style == ClientStyle::Classic,
-                        )
-                        .icon(Lucide::MessageSquare),
-                    ],
-                    &p,
-                    move |idx, _, cx| {
-                        let next = if idx == 1 {
-                            ClientStyle::Classic
-                        } else {
-                            ClientStyle::Hushroom
-                        };
-                        st_style.update(cx, |st, cx| st.set_client_style(next, cx));
-                    },
-                )),
+                div()
+                    .when(is_android, |d| d.w_full().max_w(px(280.0)))
+                    .when(!is_android, |d| d.w(px(280.0)))
+                    .child(segmented_tabs(
+                        "app-style-tabs",
+                        vec![
+                            SegmentedTab::new(
+                                "sty-yap",
+                                "Stream Rows",
+                                style == ClientStyle::Hushroom,
+                            )
+                            .icon(Lucide::Hash),
+                            SegmentedTab::new(
+                                "sty-cls",
+                                "Chat Bubbles",
+                                style == ClientStyle::Classic,
+                            )
+                            .icon(Lucide::MessageSquare),
+                        ],
+                        &p,
+                        move |idx, _, cx| {
+                            let next = if idx == 1 {
+                                ClientStyle::Classic
+                            } else {
+                                ClientStyle::Hushroom
+                            };
+                            st_style.update(cx, |st, cx| st.set_client_style(next, cx));
+                        },
+                    )),
             )
             .description(
                 "Switch between full-width stream rows and P2P chat bubbles.",
@@ -793,122 +803,131 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
         .item(
             SettingItem::new(
                 "Message Display Density",
-                div().w(px(240.0)).child(segmented_tabs(
-                    "app-density-tabs",
-                    vec![
-                        SegmentedTab::new(
-                            "den-cozy",
-                            "Cozy",
-                            density == MessageDensity::Cozy,
-                        ),
-                        SegmentedTab::new(
-                            "den-compact",
-                            "Compact",
-                            density == MessageDensity::Compact,
-                        ),
-                    ],
-                    &p,
-                    move |idx, _, cx| {
-                        let d = if idx == 1 {
-                            MessageDensity::Compact
-                        } else {
-                            MessageDensity::Cozy
-                        };
-                        st_density.update(cx, |st, cx| st.set_density(d, cx));
-                    },
-                )),
+                div()
+                    .when(is_android, |d| d.w_full().max_w(px(240.0)))
+                    .when(!is_android, |d| d.w(px(240.0)))
+                    .child(segmented_tabs(
+                        "app-density-tabs",
+                        vec![
+                            SegmentedTab::new(
+                                "den-cozy",
+                                "Cozy",
+                                density == MessageDensity::Cozy,
+                            ),
+                            SegmentedTab::new(
+                                "den-compact",
+                                "Compact",
+                                density == MessageDensity::Compact,
+                            ),
+                        ],
+                        &p,
+                        move |idx, _, cx| {
+                            let d = if idx == 1 {
+                                MessageDensity::Compact
+                            } else {
+                                MessageDensity::Cozy
+                            };
+                            st_density.update(cx, |st, cx| st.set_density(d, cx));
+                        },
+                    )),
             )
             .description("Cozy groups avatars and headers; Compact maximizes vertical lines."),
         )
         .item(
             SettingItem::new(
                 "Sidebar Layout",
-                div().w(px(360.0)).child(segmented_tabs(
-                    "app-sidebar-layout-tabs",
-                    vec![
-                        SegmentedTab::new(
-                            "side-coords",
-                            "Coordinators",
-                            sidebar_layout == SidebarLayout::Coordinators,
-                        ),
-                        SegmentedTab::new(
-                            "side-sections",
-                            "Folder Sections",
-                            sidebar_layout == SidebarLayout::Sections,
-                        ),
-                        SegmentedTab::new(
-                            "side-rail",
-                            "Folder Rail",
-                            sidebar_layout == SidebarLayout::FolderRail,
-                        ),
-                    ],
-                    &p,
-                    move |idx, _, cx| {
-                        let next = match idx {
-                            1 => SidebarLayout::Sections,
-                            2 => SidebarLayout::FolderRail,
-                            _ => SidebarLayout::Coordinators,
-                        };
-                        st_sidebar.update(cx, |st, cx| st.set_sidebar_layout(next, cx));
-                    },
-                )),
+                div()
+                    .when(is_android, |d| d.w_full().max_w(px(360.0)))
+                    .when(!is_android, |d| d.w(px(360.0)))
+                    .child(segmented_tabs(
+                        "app-sidebar-layout-tabs",
+                        vec![
+                            SegmentedTab::new(
+                                "side-coords",
+                                "Coordinators",
+                                sidebar_layout == SidebarLayout::Coordinators,
+                            ),
+                            SegmentedTab::new(
+                                "side-sections",
+                                "Folder Sections",
+                                sidebar_layout == SidebarLayout::Sections,
+                            ),
+                            SegmentedTab::new(
+                                "side-rail",
+                                "Folder Rail",
+                                sidebar_layout == SidebarLayout::FolderRail,
+                            ),
+                        ],
+                        &p,
+                        move |idx, _, cx| {
+                            let next = match idx {
+                                1 => SidebarLayout::Sections,
+                                2 => SidebarLayout::FolderRail,
+                                _ => SidebarLayout::Coordinators,
+                            };
+                            st_sidebar.update(cx, |st, cx| st.set_sidebar_layout(next, cx));
+                        },
+                    )),
             )
             .description(
                 "Coordinators lists each coordinator's channels by category. Folder Sections \
                  lists every chat in one list, a section for each folder; Folder Rail puts your \
                  folders where the coordinators were. Folders, pins and mutes are the same in all three.",
             ),
-        )
-        .item(
-            SettingItem::new(
-                "UI Zoom Scale",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div().w(px(180.0)).child(
-                            Slider::new("app-zoom-slider", zoom)
-                                .min(75.0)
-                                .max(150.0)
-                                .step(5.0)
-                                .on_change(move |val, window, cx| {
-                                    st_zoom.update(cx, |st, cx| {
-                                        st.layout.zoom = Some(val);
-                                        st.apply_theme_globals(window, cx);
-                                        st.schedule_save_layout(cx);
-                                        cx.notify();
-                                    });
+        );
+    if !is_android {
+        layout_group = layout_group
+            .item(
+                SettingItem::new(
+                    "UI Zoom Scale",
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div().w(px(180.0)).child(
+                                Slider::new("app-zoom-slider", zoom)
+                                    .min(75.0)
+                                    .max(150.0)
+                                    .step(5.0)
+                                    .on_change(move |val, window, cx| {
+                                        st_zoom.update(cx, |st, cx| {
+                                            st.layout.zoom = Some(val);
+                                            st.apply_theme_globals(window, cx);
+                                            st.schedule_save_layout(cx);
+                                            cx.notify();
+                                        });
+                                    }),
+                            ),
+                        )
+                        .child(Badge::new(format!("{zoom:.0}%")).variant(BadgeVariant::Secondary))
+                        .child(
+                            Button::new("app-zoom-reset", "100%")
+                                .size(ButtonSize::Xs)
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(move |_, window, cx| {
+                                    st_zreset.update(cx, |st, cx| st.zoom_reset(window, cx));
                                 }),
                         ),
-                    )
-                    .child(Badge::new(format!("{zoom:.0}%")).variant(BadgeVariant::Secondary))
-                    .child(
-                        Button::new("app-zoom-reset", "100%")
-                            .size(ButtonSize::Xs)
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(move |_, window, cx| {
-                                st_zreset.update(cx, |st, cx| st.zoom_reset(window, cx));
-                            }),
-                    ),
+                )
+                .description("Scale typography and layout chrome (Ctrl+= / Ctrl+- / Ctrl+0)."),
             )
-            .description("Scale typography and layout chrome (Ctrl+= / Ctrl+- / Ctrl+0)."),
-        )
-        .item(
-            SettingItem::new(
-                "Show Bottom Telemetry Status Bar",
-                Switch::new("app-statusbar-sw")
-                    .checked(show_status_bar)
-                    .on_checked_change(move |checked, window, cx| {
-                        st_status.update(cx, |st, cx| {
-                            st.set_status_bar_visible(checked, window, cx);
-                        });
-                    }),
-            )
-            .description(
-                "Displays live Cordn MLS runtime status, relay counts, pending invites, and active palette at the bottom of the window.",
-            ),
-        );
+            .item(
+                SettingItem::new(
+                    "Show Bottom Telemetry Status Bar",
+                    Switch::new("app-statusbar-sw")
+                        .checked(show_status_bar)
+                        .on_checked_change(move |checked, window, cx| {
+                            st_status.update(cx, |st, cx| {
+                                st.set_status_bar_visible(checked, window, cx);
+                            });
+                        }),
+                )
+                .description(
+                    "Displays live Cordn MLS runtime status, relay counts, pending invites, and active palette at the bottom of the window.",
+                ),
+            );
+    }
 
     let clock_group = SettingGroup::new()
         .title("Time & Date Formatting")

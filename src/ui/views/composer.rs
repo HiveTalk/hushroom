@@ -1136,6 +1136,7 @@ pub fn render_composer(
     let outer_r = cx.theme().control_radius(cx.theme().radius_lg());
     let inner_r = cx.theme().concentric_radius(outer_r, px(4.0));
     let ring_color = cx.theme().ring;
+    let composer_btn_px = if cfg!(target_os = "android") { 44.0 } else { 32.0 };
     let is_focused = composer_input.read(cx).focus_handle.is_focused(window);
     // While the picker is away its place is kept on Smileys & People,
     // so every open starts there.
@@ -1228,7 +1229,7 @@ pub fn render_composer(
                                 .child(typing_line.clone())
                         }),
                     )
-                    .when(show_multiline_hint, |row| {
+                    .when(show_multiline_hint && cfg!(not(target_os = "android")), |row| {
                         row.child(
                             div()
                                 .flex_shrink_0()
@@ -1278,7 +1279,7 @@ pub fn render_composer(
                         .gap_1p5()
                         .child(
                             div()
-                                .h(px(32.0))
+                                .h(px(composer_btn_px))
                                 .flex_shrink_0()
                                 .flex()
                                 .items_center()
@@ -1312,8 +1313,8 @@ pub fn render_composer(
                                                     } else {
                                                         Lucide::Plus
                                                     })
-                                                    .w(px(32.0))
-                                                    .h(px(32.0))
+                                                    .w(px(composer_btn_px))
+                                                    .h(px(composer_btn_px))
                                                     .p_0()
                                                     .rounded(inner_r),
                                             ),
@@ -1485,7 +1486,7 @@ pub fn render_composer(
                         )
                         .child(
                             div()
-                                .h(px(32.0))
+                                .h(px(composer_btn_px))
                                 .flex_shrink_0()
                                 .flex()
                                 .items_center()
@@ -1508,7 +1509,7 @@ pub fn render_composer(
                                         })
                                         .trigger(
                                             div()
-                                                .h(px(32.0))
+                                                .h(px(composer_btn_px))
                                                 .flex()
                                                 .items_center()
                                                 .gap_0p5()
@@ -1554,8 +1555,8 @@ pub fn render_composer(
                                                                     },
                                                                 )
                                                                 .icon(Lucide::Smile)
-                                                                .w(px(32.0))
-                                                                .h(px(32.0))
+                                                                .w(px(composer_btn_px))
+                                                                .h(px(composer_btn_px))
                                                                 .p_0()
                                                                 .rounded(inner_r),
                                                         ),
@@ -1575,8 +1576,8 @@ pub fn render_composer(
                                                 ButtonVariant::Ghost
                                             })
                                             .icon(Lucide::Send)
-                                            .w(px(32.0))
-                                            .h(px(32.0))
+                                            .w(px(composer_btn_px))
+                                            .h(px(composer_btn_px))
                                             .p_0()
                                             .rounded(inner_r)
                                             .disabled(!can_send)
@@ -1945,7 +1946,11 @@ fn build_expression_picker_popover(
                                 div()
                                     .id(SharedString::from(format!("ecat-btn-{cix}")))
                                     .w(px(36.0))
-                                    .h(px(28.0))
+                                    .h(px(if cfg!(target_os = "android") {
+                                        44.0
+                                    } else {
+                                        28.0
+                                    }))
                                     .rounded(p.scaled_radius(rems(0.375)))
                                     .bg(if active {
                                         p.active
@@ -2068,8 +2073,20 @@ fn build_expression_picker_popover(
                                                                                 "cust-em-tile-{cix}"
                                                                             ),
                                                                         ))
-                                                                        .w(px(34.0))
-                                                                        .h(px(34.0))
+                                                                        .w(px(if cfg!(
+                                                                            target_os = "android"
+                                                                        ) {
+                                                                            44.0
+                                                                        } else {
+                                                                            34.0
+                                                                        }))
+                                                                        .h(px(if cfg!(
+                                                                            target_os = "android"
+                                                                        ) {
+                                                                            44.0
+                                                                        } else {
+                                                                            34.0
+                                                                        }))
                                                                         .rounded(p.scaled_radius(rems(0.375)))
                                                                         .bg(p.sunken)
                                                                         .flex()
@@ -2157,12 +2174,19 @@ fn build_expression_picker_popover(
                                                         let st_pick = store.clone();
                                                         let target = emoji_picker.clone();
                                                         let glyph = entry.glyph.to_owned();
+                                                        let tile_px = if cfg!(
+                                                            target_os = "android"
+                                                        ) {
+                                                            44.0
+                                                        } else {
+                                                            32.0
+                                                        };
                                                         div()
                                                             .id(SharedString::from(format!(
                                                                 "emoji-tile-{eix}"
                                                             )))
-                                                            .w(px(32.0))
-                                                            .h(px(32.0))
+                                                            .w(px(tile_px))
+                                                            .h(px(tile_px))
                                                             .rounded(p.scaled_radius(rems(0.375)))
                                                             .flex()
                                                             .items_center()

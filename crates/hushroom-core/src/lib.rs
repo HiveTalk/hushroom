@@ -80,6 +80,18 @@ pub async fn check_build() {
     hushroom_cordn::smoke_check();
 }
 
+/// Initialize LiveKit's Android WebRTC `JavaVM` and classloader from `JNI_OnLoad`.
+///
+/// Must be called on a Java thread whose context classloader is the APK's
+/// `PathClassLoader` (such as `JNI_OnLoad`), not from a native pthread.
+///
+/// # Safety
+/// `vm` must be a valid `JavaVM*`.
+#[cfg(all(target_os = "android", feature = "voice"))]
+pub unsafe fn init_android_webrtc_jvm(vm: *mut std::ffi::c_void) {
+    unsafe { webrtc_sys::android::ffi::init_android(vm.cast()) }
+}
+
 /// Initialize LiveKit's Android WebRTC JVM and application `Context` for
 /// `PlatformAudio` and hardware video codecs.
 ///

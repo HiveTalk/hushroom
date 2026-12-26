@@ -154,6 +154,26 @@ Exit: the real Hushroom UI boots on an Android arm64 device/emulator, signs in
 with Keystore-sealed storage, lists rooms, sends/receives encrypted Cordn
 messages, and respects soft keyboard + safe areas.
 
+### Phase 1 self-review findings (post-`4567a9f8`)
+
+- **File save/export is a silent no-op for the user**: gpui-mobile's
+  `prompt_for_new_path` is an unimplemented stub that always returns `Ok(None)`,
+  so `save_file_async`'s Android fallback writes `<data-dir>/downloads/<name>`
+  into app-private storage — unreachable from any file manager, and
+  `open_with_system`/`reveal_path` are stubs too. Affects Save Attachment,
+  image/avatar/theme/group export. Phase 2 fix: SAF `CREATE_DOCUMENT` via a
+  `platform_hooks` bridge (or FileProvider + share sheet).
+- **Toolchain drift**: `rust-toolchain.toml` is `1.100.0` (needed by the
+  gpui-mobile dep tree) while CI still pins `1.98.1`; the `mobile` feature is
+  not CI-built so risk is low, but reconcile before Phase 3 CI work.
+- **Verify during calls work**: `hushroom_core::init_android_webrtc` (the Rust
+  fn taking a `Context` jobject) is currently unused — context init goes through
+  Java `ContextUtils.initialize` reflection only. Check whether webrtc-sys also
+  needs the context for hardware codecs once calls run.
+- `POST_NOTIFICATIONS` is declared but the runtime permission request flow is
+  still pending; image clipboard copy and clipboard image paste are logged
+  stubs; `abiFilters` is arm64-v8a only (no x86_64 emulator support).
+
 ## Phase 2 — Platform parity (Media, Calls, Push, Lifecycle)
 
 - **Media**:

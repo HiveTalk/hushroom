@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use anthos_base::resolve_viewport;
 use anthos_core::{refine_style, ActiveTheme, StyledExt};
 use anthos_icons::{Icon, Lucide};
 use anthos_primitives::roving::{move_index, nav_key, NavKey, Orientation};
@@ -146,6 +147,7 @@ impl Styled for DropdownMenu {
 impl RenderOnce for DropdownMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let touch = resolve_viewport(window, cx).touch_density.is_touch();
         let open_ctrl = Controllable::new(
             slot_id(&self.id, "open"),
             self.open,
@@ -278,6 +280,7 @@ impl RenderOnce for DropdownMenu {
                                     .justify_between()
                                     .px_2()
                                     .py_1p5()
+                                    .when(touch, |d| d.min_h(px(44.0)))
                                     .rounded(theme.radius_sm())
                                     .gap_2()
                                     .text_sm()

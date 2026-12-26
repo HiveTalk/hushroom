@@ -13,7 +13,10 @@ use kit::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardDensity, ContextMenu,
     DropdownMenuItem,
 };
-use gpui::{rems, App, Entity, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    anchored, deferred, point, rems, App, Entity, FontWeight, MouseButton, SharedString, Window,
+    div, prelude::*, px,
+};
 use hushroom_core::{
     application::Action,
     chat::{self, ChatMember, Role, CordnCommand},
@@ -25,13 +28,40 @@ use crate::ui::{
     views::{
         calendar, call_stage, group_details,
         common::{
-            SegmentedTab, copy_with_toast, icon_btn, nostr_profile_url, render_avatar, save_file_async,
-            segmented_tabs, short_id,
+            SegmentedTab, copy_with_toast, file_export_available, icon_btn, nostr_profile_url,
+            render_avatar, save_file_async, segmented_tabs, short_id,
+            should_show_inline_inspector,
         },
     },
 };
 
-pub fn render_right_panels(
+/// Whether any right-inspector panel is open, regardless of layout mode.
+pub fn inspector_panel_open(store: &HushroomStore) -> bool {
+    store.message_details.is_some()
+        || (store.app.state.lists_members() && !store.layout.members_hidden)
+        || (store.app.state.one_to_one().is_some() && !store.layout.profile_panel_hidden)
+}
+
+/// Whether the inspector must render as an overlay because the window is too
+/// narrow for the inline panel (and no search results are claiming it).
+pub fn inspector_overlay_open(store: &HushroomStore, width_px: f32) -> bool {
+    inspector_panel_open(store)
+        && !should_show_inline_inspector(
+            width_px,
+            store.app.state.search_shown().is_some(),
+            true,
+        )
+}
+
+/// Closes whichever inspector panel is open; used by the overlay scrim and
+/// the root Escape/Back chain.
+pub fn close_inspector(store: &mut HushroomStore) {
+    store.message_details = None;
+    store.layout.members_hidden = true;
+    store.layout.profile_panel_hidden = true;
+}
+
+fn render_right_panels_inner(
     store: &Entity<HushroomStore>,
     window: &mut Window,
     cx: &mut App,
@@ -112,18 +142,28 @@ pub fn render_right_panels(
         || search_shown.is_some()
         || (lists_members && !members_hidden)
         || (one_to_one.is_some() && !profile_hidden);
-    if !crate::ui::views::common::should_show_inline_inspector(
+    if !panel_visible {
+        return div().into_any_element();
+    }
+    // Narrow windows cannot fit the inline inspector, so the wrapper renders
+    // the panel as a right-docked overlay instead.
+    let overlay_mode = !should_show_inline_inspector(
         vp.width_px,
         search_shown.is_some(),
         panel_visible,
-    ) {
-        return div().into_any_element();
-    }
+    );
 
-    let panel_w = width_px
-        .clamp(192.0, 460.0)
-        .min((vp.width_px * 0.48).max(192.0));
+    let panel_w = if overlay_mode {
+        (vp.width_px * 0.86).clamp(280.0, 460.0)
+    } else {
+        width_px
+            .clamp(192.0, 460.0)
+            .min((vp.width_px * 0.48).max(192.0))
+    };
     let make_resize_handle = || {
+        if overlay_mode {
+            return div().into_any_element();
+        }
         let resize_start = resizing_state.clone();
         let resize_end = resizing_state.clone();
         let store_resize = store.clone();
@@ -172,6 +212,7 @@ pub fn render_right_panels(
             .left(px(-3.0))
             .w(px(6.0))
             .child(drag_handle)
+            .into_any_element()
     };
 
     // Message details (the "Info" hover action) take the pane until closed.
@@ -930,7 +971,7 @@ pub fn render_right_panels(
                                                             });
                                                         }),
                                                 )
-                                                .child(
+                                                .when(file_export_available(), |d| d.child(
                                                     div()
                                                         .w_full()
                                                         .flex()
@@ -1004,7 +1045,7 @@ pub fn render_right_panels(
                                                                     );
                                                                 })
                                                         }),
-                                                ),
+                                                )),
                                         ),
                                 )
                                 .when(!is_self_dm && dm_room.person.is_some(), |d| {
@@ -1085,6 +1126,66 @@ pub fn render_right_panels(
     }
 
     div().into_any_element()
+}
+
+/// Renders the right inspector. On windows too narrow for the inline panel it
+/// becomes a right-docked overlay with a tap-to-dismiss scrim — the same
+/// deferred-pass mechanism the compact drawer and settings sheet use, which
+/// plain absolute layers cannot composite on gpui-mobile.
+pub fn render_right_panels(
+    store: &Entity<HushroomStore>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let panel = render_right_panels_inner(store, window, cx);
+    let overlay = {
+        let width_px = resolve_viewport(window, cx).width_px;
+        inspector_overlay_open(store.read(cx), width_px)
+    };
+    if !overlay {
+        return panel;
+    }
+
+    let layer_size = window.viewport_size();
+    let store_scrim = store.clone();
+    div()
+        .absolute()
+        .size_0()
+        .child(
+            deferred(
+                anchored()
+                    .position(point(px(0.0), px(0.0)))
+                    .child(
+                        div()
+                            .id("inspector-overlay-layer")
+                            .relative()
+                            .w(layer_size.width)
+                            .h(layer_size.height)
+                            .occlude()
+                            .flex()
+                            .child(
+                                div()
+                                    .id("inspector-overlay-scrim")
+                                    .occlude()
+                                    .flex_1()
+                                    .h_full()
+                                    .bg(gpui::black().opacity(0.45))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        move |_, _, cx| {
+                                            store_scrim.update(cx, |s, cx| {
+                                                close_inspector(s);
+                                                cx.notify();
+                                            });
+                                        },
+                                    ),
+                            )
+                            .child(panel),
+                    ),
+            )
+            .with_priority(80),
+        )
+        .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]

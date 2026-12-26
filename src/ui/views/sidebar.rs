@@ -27,7 +27,7 @@ use crate::ui::{
     views::{
         call_stage, chat_list,
         common::{
-            invite_copy_label,
+            TOUCH_ICON_BTN_PX, invite_copy_label,
             attach_tooltip, copy_with_toast, icon_btn, render_avatar, short_id, unread_pill,
         },
     },
@@ -60,7 +60,7 @@ pub fn render_left_navigation(
     };
     let rail_w = if rail_el.is_some() { 72.0 } else { 0.0 };
     let sidebar_open = sidebar_open || layout == SidebarLayout::FolderRail;
-    let (sidebar_el, bottom_dock_el) = render_sidebar_and_dock(store, sidebar_open, window, cx);
+    let (sidebar_el, bottom_dock_el) = render_sidebar_and_dock(store, sidebar_open, false, window, cx);
 
     let resize_start = resizing_state.clone();
     let resize_end = resizing_state.clone();
@@ -148,29 +148,40 @@ pub fn render_compact_navigation_drawer(
     cx: &mut App,
 ) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
-    let drawer_w = 316.0f32.min((f32::from(window.viewport_size().width) - 36.0).max(240.0));
+    let viewport = kit::base::resolve_viewport(window, cx);
+    let drawer_w = 340.0f32.min((viewport.width_px - 32.0).max(260.0));
+    let (safe_top, safe_bottom) = if cfg!(target_os = "android") {
+        (viewport.safe_area.top, viewport.safe_area.bottom)
+    } else {
+        (0.0, 0.0)
+    };
     let rail_el = match store.read(cx).layout.sidebar_layout {
         SidebarLayout::Coordinators => Some(super::rail::render_rail(store, window, cx)),
         SidebarLayout::FolderRail => Some(chat_list::render_folder_rail(store, window, cx)),
         SidebarLayout::Sections => None,
     };
-    let (sidebar_el, bottom_dock_el) = render_sidebar_and_dock(store, true, window, cx);
+    let (sidebar_el, bottom_dock_el) = render_sidebar_and_dock(store, true, true, window, cx);
 
     div()
         .id("compact-nav-drawer")
         .w(px(drawer_w))
         .h_full()
+        .overflow_hidden()
         .bg(p.rail)
         .border_r_1()
         .border_color(p.line)
         .shadow_2xl()
+        .when(safe_top > 0.0, |d| d.pt(px(safe_top)))
+        .when(safe_bottom > 0.0, |d| d.pb(px(safe_bottom)))
         .flex()
         .flex_col()
         .child(
             div()
                 .flex_1()
                 .w_full()
+                .min_w_0()
                 .min_h_0()
+                .overflow_hidden()
                 .flex()
                 .children(rail_el)
                 .child(sidebar_el),
@@ -185,12 +196,13 @@ pub fn render_sidebar(
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    render_sidebar_and_dock(store, true, window, cx).0
+    render_sidebar_and_dock(store, true, false, window, cx).0
 }
 
 fn render_sidebar_and_dock(
     store: &Entity<HushroomStore>,
     sidebar_open: bool,
+    in_compact_drawer: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> (gpui::AnyElement, gpui::AnyElement) {
@@ -441,7 +453,7 @@ fn render_sidebar_and_dock(
                     .role(Role::MenuItem)
                     .aria_label(label.clone())
                     .w_full()
-                    .h(px(30.0))
+                    .h(px(if cfg!(target_os = "android") { 44.0 } else { 30.0 }))
                     .px_2p5()
                     .rounded(p.scaled_radius(rems(0.25)))
                     .flex()
@@ -1117,7 +1129,7 @@ false,
                 div()
                     .id(id)
                     .w_full()
-                    .h(px(30.0))
+                    .h(px(if cfg!(target_os = "android") { 44.0 } else { 30.0 }))
                     .rounded(p.scaled_radius(rems(0.375)))
                     .bg(if active { p.accent } else { p.raised })
                     .hover(move |st| st.bg(hover_bg))
@@ -1175,7 +1187,7 @@ false,
                     div()
                         .id("voice-dock-share")
                         .w_full()
-                        .h(px(30.0))
+                        .h(px(if cfg!(target_os = "android") { 44.0 } else { 30.0 }))
                         .rounded(p.scaled_radius(rems(0.375)))
                         .bg(if share_menu_open { p.active } else { p.raised })
                         .hover(move |st| st.bg(p.hover))
@@ -1442,9 +1454,9 @@ false,
     let sidebar_el = div()
         .id("sidebar-shell")
         .relative()
-        .w(px(width_px))
+        .when(in_compact_drawer, |d| d.flex_1().min_w_0())
+        .when(!in_compact_drawer, |d| d.w(px(width_px)).flex_shrink_0())
         .h_full()
-        .flex_shrink_0()
         .bg(p.sidebar)
         .rounded_tl(p.scaled_radius(rems(0.75)))
         .overflow_hidden()
@@ -1678,8 +1690,8 @@ false,
         attach_tooltip(
             div()
                 .id("account-dev-trigger")
-                .w(px(16.0))
-                .h(px(28.0))
+                .w(px(if cfg!(target_os = "android") { 22.0 } else { 16.0 }))
+                .h(px(if cfg!(target_os = "android") { 36.0 } else { 28.0 }))
                 .rounded_tr(p.scaled_radius(rems(0.375))).rounded_br(p.scaled_radius(rems(0.375)))
                 .flex()
                 .items_center()
@@ -1699,8 +1711,8 @@ false,
         attach_tooltip(
             div()
                 .id("account-dev-trigger")
-                .w(px(28.0))
-                .h(px(28.0))
+                .w(px(if cfg!(target_os = "android") { 36.0 } else { 28.0 }))
+                .h(px(if cfg!(target_os = "android") { 36.0 } else { 28.0 }))
                 .rounded(p.scaled_radius(rems(0.375)))
                 .flex()
                 .items_center()
@@ -1880,8 +1892,16 @@ false,
                                             .child(attach_tooltip(
                                                 div()
                                                     .id("account-mic-chevron")
-                                                    .w(px(15.0))
-                                                    .h(px(28.0))
+                                                    .w(px(if cfg!(target_os = "android") {
+                                                        22.0
+                                                    } else {
+                                                        15.0
+                                                    }))
+                                                    .h(px(if cfg!(target_os = "android") {
+                                                        36.0
+                                                    } else {
+                                                        28.0
+                                                    }))
                                                     .rounded_tr(p.scaled_radius(rems(0.375))).rounded_br(p.scaled_radius(rems(0.375)))
                                                     .flex()
                                                     .items_center()
@@ -2483,8 +2503,16 @@ fn row_menu_button(
         div()
             .id(btn_id)
             .relative()
-            .w(px(22.0))
-            .h(px(22.0))
+            .w(px(if cfg!(target_os = "android") {
+                TOUCH_ICON_BTN_PX - 8.0
+            } else {
+                22.0
+            }))
+            .h(px(if cfg!(target_os = "android") {
+                TOUCH_ICON_BTN_PX - 8.0
+            } else {
+                22.0
+            }))
             .rounded(p.scaled_radius(rems(0.25)))
             .flex()
             .items_center()
@@ -2515,7 +2543,7 @@ fn row_menu_button(
                     .absolute()
                     .size_full(),
             )
-            .child(Icon::new(Lucide::EllipsisVertical).size(px(13.5)).color(p.secondary)),
+            .child(Icon::new(Lucide::EllipsisVertical).size(px(if cfg!(target_os = "android") { 16.0 } else { 13.5 })).color(p.secondary)),
         tip_id,
         "More",
     )
@@ -2708,8 +2736,16 @@ fn render_dm_row(
                 .child(
                     div()
                         .id(SharedString::from(format!("dm-close-{ix}")))
-                        .w(px(22.0))
-                        .h(px(22.0))
+                        .w(px(if cfg!(target_os = "android") {
+                            TOUCH_ICON_BTN_PX - 8.0
+                        } else {
+                            22.0
+                        }))
+                        .h(px(if cfg!(target_os = "android") {
+                            TOUCH_ICON_BTN_PX - 8.0
+                        } else {
+                            22.0
+                        }))
                         .rounded(p.scaled_radius(rems(0.25)))
                         .flex()
                         .items_center()
@@ -2919,11 +2955,17 @@ fn render_channel_row(
                           tip: &'static str,
                           on_click: Box<dyn Fn(&mut Window, &mut App) + 'static>| {
         let tip_id = SharedString::from(format!("tip-{btn_id}"));
+        let edge = if cfg!(target_os = "android") {
+            TOUCH_ICON_BTN_PX - 8.0
+        } else {
+            22.0
+        };
+        let glyph = if cfg!(target_os = "android") { 16.0 } else { 13.5 };
         attach_tooltip(
             div()
                 .id(btn_id)
-                .w(px(22.0))
-                .h(px(22.0))
+                .w(px(edge))
+                .h(px(edge))
                 .rounded(p.scaled_radius(rems(0.25)))
                 .flex()
                 .items_center()
@@ -2934,7 +2976,7 @@ fn render_channel_row(
                     cx.stop_propagation();
                     on_click(win, cx);
                 })
-                .child(Icon::new(icon).size(px(13.5)).color(p.secondary)),
+                .child(Icon::new(icon).size(px(glyph)).color(p.secondary)),
             tip_id,
             tip,
         )

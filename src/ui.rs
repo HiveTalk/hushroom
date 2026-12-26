@@ -274,9 +274,25 @@ pub fn run_with_platform(
                         views::HushroomRootView::new(store.clone(), window, cx)
                     })
                 });
-                if let Err(error) = open_task.await {
-                    tracing::error!(%error, "could not open GPUI Hushroom mobile window");
-                    cx.update(|cx| cx.quit());
+                match open_task.await {
+                    Ok(handle) => {
+                        let (ime_tx, mut ime_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+                        crate::platform_hooks::register_ime_refresh(Box::new(move || {
+                            let _ = ime_tx.send(());
+                        }));
+                        cx.spawn(async move |cx| {
+                            while ime_rx.recv().await.is_some() {
+                                let _ = cx.update_window(handle.into(), |_, window, _| {
+                                    window.refresh();
+                                });
+                            }
+                        })
+                        .detach();
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, "could not open GPUI Hushroom mobile window");
+                        cx.update(|cx| cx.quit());
+                    }
                 }
                 #[cfg(feature = "cordn")]
                 if let Some(notice) = waiting {

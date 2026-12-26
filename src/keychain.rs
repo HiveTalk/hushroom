@@ -203,15 +203,24 @@ trait Keychain {
     async fn first_use(&self) -> anyhow::Result<Self::FirstUse>;
 }
 
-struct System<'a>(&'a AsyncApp);
+struct System<'a>(&'a AsyncApp, &'a Path);
 
 /// The lock's file: beside the default data folder whichever folder this
 /// start uses, because the keychain item is one per user.
-fn first_use_lock() -> anyhow::Result<PathBuf> {
+#[cfg(not(target_os = "android"))]
+fn first_use_lock(_root: &Path) -> anyhow::Result<PathBuf> {
     let folder = hushroom_core::user_directory()
         .ok_or_else(|| anyhow::anyhow!("there is no application data directory"))?;
     std::fs::create_dir_all(&folder)?;
     Ok(folder.join("keychain.lock"))
+}
+
+/// Android has no `directories` home to ask, so the start's own data folder
+/// is the per-user place for the lock — it is the only one the install has.
+#[cfg(target_os = "android")]
+fn first_use_lock(root: &Path) -> anyhow::Result<PathBuf> {
+    std::fs::create_dir_all(root)?;
+    Ok(root.join("keychain.lock"))
 }
 
 /// Waits for the lock on `path` and returns the open file that holds it.
@@ -235,10 +244,11 @@ impl Keychain for System<'_> {
     async fn first_use(&self) -> anyhow::Result<Option<std::fs::File>> {
         tracing::info!("the keychain holds no storage key yet; making the first one");
         // Waiting for another start is not for the thread that draws.
+        let root = self.1.to_path_buf();
         let locked = self
             .0
             .background_executor()
-            .spawn(async { anyhow::Ok(lock_file(&first_use_lock()?)?) })
+            .spawn(async move { anyhow::Ok(lock_file(&first_use_lock(&root)?)?) })
             .await;
         match locked {
             Ok(file) => Ok(Some(file)),
@@ -390,7 +400,7 @@ pub async fn unlock(cx: &AsyncApp, root: &Path) {
             tracing::info!("a development build keeps master.key as a file; {SWITCH}=on seals it")
         }
         Plan::Off => device_key::install_refusal(&format!("{SWITCH} is set to off")),
-        Plan::Ask => match fetch(&System(cx), storage == KeyStorage::Keychain).await {
+        Plan::Ask => match fetch(&System(cx, root), storage == KeyStorage::Keychain).await {
             Ok(key) => {
                 device_key::install(key);
                 tracing::info!("the system keychain gave Hushroom its storage key");

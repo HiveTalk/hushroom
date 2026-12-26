@@ -3,25 +3,25 @@
 //! Giphy GIFs reach Discord as MP4s, which Hushroom decodes into an animation as
 //! it does a GIF's frames; [`crate::video_player`] plays the rest.
 
-#[cfg(all(feature = "cordn", feature = "voice"))]
+#[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
 use std::ffi::{c_int, c_uchar, c_uint, c_void};
 use std::io::{Read, Seek};
-#[cfg(all(feature = "cordn", feature = "voice"))]
+#[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
 use std::io::SeekFrom;
 
 use anyhow::Result;
-#[cfg(all(feature = "cordn", feature = "voice"))]
+#[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
 use anyhow::bail;
 
 pub use crate::chat::fit;
 
-#[cfg(all(feature = "cordn", feature = "voice"))]
+#[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
 #[repr(C)]
 struct Raw {
     _private: [u8; 0],
 }
 
-#[cfg(all(feature = "cordn", feature = "voice"))]
+#[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
 #[repr(C)]
 #[derive(Default)]
 struct Info {
@@ -32,12 +32,12 @@ struct Info {
     channels: c_int,
 }
 
-#[cfg(all(feature = "cordn", feature = "voice"))]
+#[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
 type ReadFn = unsafe extern "C" fn(*mut c_void, *mut u8, c_int) -> c_int;
-#[cfg(all(feature = "cordn", feature = "voice"))]
+#[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
 type SeekFn = unsafe extern "C" fn(*mut c_void, i64, c_int) -> i64;
 
-#[cfg(all(feature = "cordn", feature = "voice"))]
+#[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
 unsafe extern "C" {
     fn hushroom_video_open(
         source: *mut c_void,
@@ -95,11 +95,11 @@ unsafe extern "C" {
 }
 
 /// FFmpeg's `AVSEEK_SIZE`: asks for the file's size rather than moving.
-#[cfg(all(feature = "cordn", feature = "voice"))]
+#[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
 const SEEK_SIZE: c_int = 0x10000;
 
 /// video.c's `SOUND_ONLY`: a file's sound, without pictures.
-#[cfg(all(feature = "cordn", feature = "voice"))]
+#[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
 const SOUND_ONLY: c_int = 2;
 
 /// Whether the bytes start as a video file does: an MP4 or MOV's `ftyp`
@@ -120,7 +120,7 @@ impl<T: AsRef<[u8]> + Send> Source for std::io::Cursor<T> {
     }
 }
 
-#[cfg(all(feature = "cordn", feature = "voice"))]
+#[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
 unsafe extern "C" fn read_source(source: *mut c_void, buffer: *mut u8, size: c_int) -> c_int {
     // SAFETY: the source is the Video's, alive while FFmpeg reads; the
     // buffer holds `size` bytes.
@@ -139,7 +139,7 @@ unsafe extern "C" fn read_source(source: *mut c_void, buffer: *mut u8, size: c_i
     }
 }
 
-#[cfg(all(feature = "cordn", feature = "voice"))]
+#[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
 unsafe extern "C" fn seek_source(source: *mut c_void, offset: i64, whence: c_int) -> i64 {
     // SAFETY: as in read_source.
     let source = unsafe { &mut *source.cast::<Box<dyn Source + '_>>() };
@@ -175,7 +175,7 @@ pub enum Next {
 }
 
 enum Backend<'a> {
-    #[cfg(all(feature = "cordn", feature = "voice"))]
+    #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
     Ffmpeg {
         raw: *mut Raw,
         /// Boxed twice so FFmpeg holds a thin pointer that stays put.
@@ -183,7 +183,7 @@ enum Backend<'a> {
     },
     #[cfg(all(target_os = "macos", feature = "cordn", feature = "voice"))]
     MacOs(*mut MacOsRaw),
-    #[cfg(not(all(feature = "cordn", feature = "voice")))]
+    #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
     #[allow(dead_code)]
     Unsupported(std::convert::Infallible, std::marker::PhantomData<&'a ()>),
 }
@@ -208,12 +208,12 @@ impl<'a> Video<'a> {
     /// Opens the file's first video, when it has one Hushroom can decode, and
     /// with `sound`, its sound.
     pub fn open(source: impl Source + 'a, sound: bool) -> Option<Self> {
-        #[cfg(all(feature = "cordn", feature = "voice"))]
+        #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
         {
             let threads = std::thread::available_parallelism().map_or(1, |cores| cores.get().min(4));
             Self::open_with(source, sound, threads)
         }
-        #[cfg(not(all(feature = "cordn", feature = "voice")))]
+        #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
         {
             let _ = (source, sound);
             None
@@ -224,7 +224,7 @@ impl<'a> Video<'a> {
     /// when libwebrtc's open-source FFmpeg cannot decode its codec.
     #[cfg(target_os = "macos")]
     pub fn open_path(path: &std::path::Path, sound: bool) -> Option<Self> {
-        #[cfg(all(feature = "cordn", feature = "voice"))]
+        #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
         {
             use std::os::unix::ffi::OsStrExt;
             let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
@@ -243,7 +243,7 @@ impl<'a> Video<'a> {
                     .then_some((info.sample_rate as u32, info.channels as usize)),
             })
         }
-        #[cfg(not(all(feature = "cordn", feature = "voice")))]
+        #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
         {
             let _ = (path, sound);
             None
@@ -253,11 +253,11 @@ impl<'a> Video<'a> {
     /// Opens only the sound of a file, which needn't have pictures, such as
     /// an MP3 or an Ogg file; [`Self::decode_sound`] decodes it.
     pub fn open_sound(source: impl Source + 'a) -> Option<Self> {
-        #[cfg(all(feature = "cordn", feature = "voice"))]
+        #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
         {
             Self::open_as(source, SOUND_ONLY, 1)
         }
-        #[cfg(not(all(feature = "cordn", feature = "voice")))]
+        #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
         {
             let _ = source;
             None
@@ -265,13 +265,13 @@ impl<'a> Video<'a> {
     }
 
     /// As [`Self::open`], decoding on up to `threads` threads.
-    #[cfg(all(feature = "cordn", feature = "voice"))]
+    #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
     fn open_with(source: impl Source + 'a, sound: bool, threads: usize) -> Option<Self> {
         Self::open_as(source, c_int::from(sound), threads)
     }
 
     /// Opens what `sound` asks for, as video.c's `hushroom_video_open` takes it.
-    #[cfg(all(feature = "cordn", feature = "voice"))]
+    #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
     fn open_as(source: impl Source + 'a, sound: c_int, threads: usize) -> Option<Self> {
         let mut source: Box<Box<dyn Source + 'a>> = Box::new(Box::new(source));
         let mut info = Info::default();
@@ -320,7 +320,7 @@ impl<'a> Video<'a> {
     }
 
     fn next(&mut self, pictures: bool) -> Result<Option<Next>> {
-        #[cfg(all(feature = "cordn", feature = "voice"))]
+        #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
         {
             let mut time_ms = -1;
             // SAFETY: the backend pointer is live for the lifetime of self.
@@ -343,7 +343,7 @@ impl<'a> Video<'a> {
                 _ => bail!("could not decode the video ({got})"),
             }
         }
-        #[cfg(not(all(feature = "cordn", feature = "voice")))]
+        #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
         {
             let _ = pictures;
             match self.backend {
@@ -355,7 +355,7 @@ impl<'a> Video<'a> {
     /// Writes the picture [`Self::decode`] gave last into `rgba` at `width` by
     /// `height`.
     pub fn picture(&mut self, rgba: &mut [u8], width: u32, height: u32) -> Result<()> {
-        #[cfg(all(feature = "cordn", feature = "voice"))]
+        #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
         {
             if rgba.len() < width as usize * height as usize * 4 || width == 0 || height == 0 {
                 bail!(
@@ -378,7 +378,7 @@ impl<'a> Video<'a> {
             }
             Ok(())
         }
-        #[cfg(not(all(feature = "cordn", feature = "voice")))]
+        #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
         {
             let _ = (rgba, width, height);
             match self.backend {
@@ -390,7 +390,7 @@ impl<'a> Video<'a> {
     /// The sound [`Self::decode`] gave last. Its rate and channels can
     /// differ from what the file said when it opened.
     pub fn sound(&self) -> Sound<'_> {
-        #[cfg(all(feature = "cordn", feature = "voice"))]
+        #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
         {
             let (mut frames, mut rate, mut channels) = (0, 0, 0);
             // SAFETY: the samples stay in the video until the next call on it,
@@ -420,7 +420,7 @@ impl<'a> Video<'a> {
                 }
             }
         }
-        #[cfg(not(all(feature = "cordn", feature = "voice")))]
+        #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
         match self.backend {
             Backend::Unsupported(never, _) => match never {},
         }
@@ -429,7 +429,7 @@ impl<'a> Video<'a> {
     /// Moves to the last keyframe at or before `time_ms`; what comes before
     /// that time is for the caller to skip.
     pub fn seek(&mut self, time_ms: u64) -> Result<()> {
-        #[cfg(all(feature = "cordn", feature = "voice"))]
+        #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
         {
             // SAFETY: the backend pointer is live for the lifetime of self.
             let rc = match self.backend {
@@ -442,7 +442,7 @@ impl<'a> Video<'a> {
             }
             Ok(())
         }
-        #[cfg(not(all(feature = "cordn", feature = "voice")))]
+        #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
         {
             let _ = time_ms;
             match self.backend {
@@ -456,11 +456,11 @@ impl Drop for Video<'_> {
     fn drop(&mut self) {
         // SAFETY: each backend pointer is freed once, before its source.
         match self.backend {
-            #[cfg(all(feature = "cordn", feature = "voice"))]
+            #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
             Backend::Ffmpeg { raw, .. } => unsafe { hushroom_video_free(raw) },
             #[cfg(all(target_os = "macos", feature = "cordn", feature = "voice"))]
             Backend::MacOs(raw) => unsafe { hushroom_macos_video_free(raw) },
-            #[cfg(not(all(feature = "cordn", feature = "voice")))]
+            #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
             Backend::Unsupported(never, _) => match never {},
         }
     }

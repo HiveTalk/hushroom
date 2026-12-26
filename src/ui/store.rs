@@ -166,20 +166,54 @@ pub enum SettingsSection {
 
 impl SettingsSection {
     pub fn all_visible() -> &'static [Self] {
-        &[
-            Self::Account,
-            Self::Coordinators,
-            Self::KeyPackages,
-            Self::Relays,
-            Self::Voice,
-            Self::Appearance,
-            Self::Messages,
-            Self::Notifications,
-            Self::Sounds,
-            Self::Keybinds,
-            Self::Advanced,
-            Self::About,
-        ]
+        #[cfg(all(target_os = "android", feature = "voice"))]
+        {
+            &[
+                Self::Account,
+                Self::Coordinators,
+                Self::KeyPackages,
+                Self::Relays,
+                Self::Voice,
+                Self::Appearance,
+                Self::Messages,
+                Self::Notifications,
+                Self::Sounds,
+                Self::Advanced,
+                Self::About,
+            ]
+        }
+        #[cfg(all(target_os = "android", not(feature = "voice")))]
+        {
+            &[
+                Self::Account,
+                Self::Coordinators,
+                Self::KeyPackages,
+                Self::Relays,
+                Self::Appearance,
+                Self::Messages,
+                Self::Notifications,
+                Self::Sounds,
+                Self::Advanced,
+                Self::About,
+            ]
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            &[
+                Self::Account,
+                Self::Coordinators,
+                Self::KeyPackages,
+                Self::Relays,
+                Self::Voice,
+                Self::Appearance,
+                Self::Messages,
+                Self::Notifications,
+                Self::Sounds,
+                Self::Keybinds,
+                Self::Advanced,
+                Self::About,
+            ]
+        }
     }
 
     pub fn label(self) -> &'static str {
@@ -499,6 +533,8 @@ pub struct HushroomStore {
     #[allow(dead_code)]
     pub right_inspector_tab: RightInspectorTab,
     pub settings_open: bool,
+    /// The phone-width Settings section drawer, collapsed until asked for.
+    pub settings_nav_open: bool,
     pub active_settings: SettingsSection,
     pub inbox_open: bool,
     pub inbox_tab: InboxTab,
@@ -1206,6 +1242,7 @@ impl HushroomStore {
             switcher_selected_idx: 0,
             right_inspector_tab: RightInspectorTab::Members,
             settings_open: false,
+            settings_nav_open: false,
             active_settings: SettingsSection::Account,
             inbox_open: false,
             events_page: None,
@@ -1651,6 +1688,7 @@ impl HushroomStore {
 
         // Windows, hardware tests and surfaces the session had open.
         self.settings_open = false;
+        self.settings_nav_open = false;
         self.active_settings = SettingsSection::Account;
         self.pending_link = None;
         self.mobile_drawer_open = false;
@@ -4254,6 +4292,10 @@ impl HushroomStore {
         }
         self.active_settings = section;
         self.settings_open = true;
+        // Settings is a full-screen sheet on phone widths; the compact drawer
+        // must not linger as a hidden layer that swallows the first Back press.
+        self.mobile_drawer_open = false;
+        self.settings_nav_open = false;
         self.refresh_key_storage_line();
         if section == SettingsSection::Voice {
             self.refresh_devices(cx);
@@ -5014,10 +5056,18 @@ fn error_toast(message: &str) -> (String, Option<String>) {
 fn composer_placeholder(state: &hushroom_core::application::AppState) -> SharedString {
     match state.selected_room() {
         Some(room) if room.direct => {
-            format!("Message @{} — Enter to send · Shift+Enter for new line", room.name).into()
+            if cfg!(target_os = "android") {
+                format!("Message @{}", room.name).into()
+            } else {
+                format!("Message @{} — Enter to send · Shift+Enter for new line", room.name).into()
+            }
         }
         Some(room) => {
-            format!("Message #{} — Enter to send · Shift+Enter for new line", room.name).into()
+            if cfg!(target_os = "android") {
+                format!("Message #{}", room.name).into()
+            } else {
+                format!("Message #{} — Enter to send · Shift+Enter for new line", room.name).into()
+            }
         }
         None => "Write a message...".into(),
     }

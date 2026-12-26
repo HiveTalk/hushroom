@@ -102,7 +102,12 @@ fn set_media_privacy(st: &mut HushroomStore, cx: &mut Context<HushroomStore>) {
 
 /// Whether this system has desktop notifications: `notify` is written for
 /// Linux, Windows and macOS.
-const DESKTOP_ALERTS: bool = cfg!(any(target_os = "linux", windows, target_os = "macos"));
+const DESKTOP_ALERTS: bool = cfg!(any(
+    target_os = "linux",
+    windows,
+    target_os = "macos",
+    target_os = "android"
+));
 
 /// Whether this system has a tray: Linux and Windows do, as `tray` is
 /// written for them alone.
@@ -233,14 +238,28 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
     let st3 = store.clone();
     let st4 = store.clone();
 
-    const ALERTS: (&str, &str) = (
-        "Enable Desktop Notifications",
-        "Show native OS toast alerts when new messages or calls arrive.",
-    );
-    const TEXT: (&str, &str) = (
-        "Show Message Text Preview",
-        "Include message excerpts in desktop notification banners.",
-    );
+    const ALERTS: (&str, &str) = if cfg!(target_os = "android") {
+        (
+            "Enable Notifications",
+            "Show Android alerts when new messages or calls arrive.",
+        )
+    } else {
+        (
+            "Enable Desktop Notifications",
+            "Show native OS toast alerts when new messages or calls arrive.",
+        )
+    };
+    const TEXT: (&str, &str) = if cfg!(target_os = "android") {
+        (
+            "Show Message Text Preview",
+            "Include message excerpts in notification banners.",
+        )
+    } else {
+        (
+            "Show Message Text Preview",
+            "Include message excerpts in desktop notification banners.",
+        )
+    };
     const REMINDERS: (&str, &str) = (
         "Event Reminders",
         "Remind ten minutes before a calendar event starts that you posted or answered Going or Maybe to.",
@@ -252,7 +271,11 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
 
     let card = Card::new()
         .density(CardDensity::Compact)
-        .title("Desktop Notifications & Tray");
+        .title(if cfg!(target_os = "android") {
+            "Notifications"
+        } else {
+            "Desktop Notifications & Tray"
+        });
     let card = if DESKTOP_ALERTS {
         card.child(toggle_row(
             "notif-en",
@@ -319,7 +342,10 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
             &p,
         ))
     };
-    let card = if TRAY_ICON {
+    let card = if cfg!(target_os = "android") {
+        let _ = (TRAY, close_tray, st4);
+        card
+    } else if TRAY_ICON {
         card.child(toggle_row(
             "notif-tray",
             TRAY.0,
@@ -655,38 +681,42 @@ pub fn render_advanced(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
     let st5 = store.clone();
     let st_clear = store.clone();
 
+    let is_android = cfg!(target_os = "android");
+
     Card::new()
         .density(CardDensity::Compact)
         .title("System & Advanced")
-        .child(toggle_row(
-            "adv-sys-bar",
-            "Use Native OS Title Bar",
-            "Use the OS window frame and title bar; Hushroom's own bar stays under it with its controls (takes effect next launch).",
-            sys_bar,
-            &p,
-            move |checked, _, cx| {
-                st3.update(cx, |st, cx| {
-                    st.layout.system_title_bar = Some(checked);
-                    st.schedule_save_layout(cx);
-                    cx.notify();
-                });
-            },
-        ))
-        .child(toggle_row(
-            "adv-multi-win",
-            "Allow Multiple Windows",
-            "Permit launching additional Hushroom windows instead of focusing the running instance.",
-            multi_win,
-            &p,
-            move |checked, _, cx| {
-                st4.update(cx, |st, cx| {
-                    st.layout.multiple_windows = checked;
-                    st.schedule_save_layout(cx);
-                    cx.notify();
-                });
-            },
-        ))
-        .when(auto_supported, |c| {
+        .when(!is_android, |c| {
+            c.child(toggle_row(
+                "adv-sys-bar",
+                "Use Native OS Title Bar",
+                "Use the OS window frame and title bar; Hushroom's own bar stays under it with its controls (takes effect next launch).",
+                sys_bar,
+                &p,
+                move |checked, _, cx| {
+                    st3.update(cx, |st, cx| {
+                        st.layout.system_title_bar = Some(checked);
+                        st.schedule_save_layout(cx);
+                        cx.notify();
+                    });
+                },
+            ))
+            .child(toggle_row(
+                "adv-multi-win",
+                "Allow Multiple Windows",
+                "Permit launching additional Hushroom windows instead of focusing the running instance.",
+                multi_win,
+                &p,
+                move |checked, _, cx| {
+                    st4.update(cx, |st, cx| {
+                        st.layout.multiple_windows = checked;
+                        st.schedule_save_layout(cx);
+                        cx.notify();
+                    });
+                },
+            ))
+        })
+        .when(!is_android && auto_supported, |c| {
             c.child(toggle_row(
                 "adv-autostart",
                 "Start Hushroom on Login",
@@ -703,6 +733,8 @@ pub fn render_advanced(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
             div()
                 .w_full()
                 .flex()
+                .flex_wrap()
+                .gap_2()
                 .items_center()
                 .justify_between()
                 .child(
@@ -743,15 +775,17 @@ pub fn render_advanced(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
                                     });
                                 }),
                         )
-                        .child(
-                            Button::new("adv-open-folder", "Open Data Folder")
-                                .size(ButtonSize::Xs)
-                                .variant(ButtonVariant::Secondary)
-                                .icon(Lucide::Folder)
-                                .on_click(move |_, _, _| {
-                                    browser::open_folder(&root_path);
-                                }),
-                        ),
+                        .when(!is_android, |d| {
+                            d.child(
+                                Button::new("adv-open-folder", "Open Data Folder")
+                                    .size(ButtonSize::Xs)
+                                    .variant(ButtonVariant::Secondary)
+                                    .icon(Lucide::Folder)
+                                    .on_click(move |_, _, _| {
+                                        browser::open_folder(&root_path);
+                                    }),
+                            )
+                        }),
                 ),
         )
         .into_any_element()
@@ -904,6 +938,7 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
                 .footer(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_2()
                         .child(
@@ -998,183 +1033,198 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
                 ),
         )
         .child({
+            let is_android = cfg!(target_os = "android");
             let rel_for_alert = rel.clone();
             let rel_for_footer = rel.clone();
             let target_reason = install_target.as_ref().and_then(|res| res.as_ref().err().cloned());
             let can_self_update = install_target.as_ref().is_some_and(|res| res.is_ok());
 
-            Card::new()
-                .density(CardDensity::Compact)
-                .title(info.headline())
-                .description(info.details())
-                .header_action(status_badge)
-                .when_some(rel_for_alert, |c, release| {
-                    let desc = if release.notes.trim().is_empty() {
-                        "Signed release ready to install.".to_owned()
-                    } else {
-                        release.notes
-                    };
-                    c.child(
-                        Alert::default_variant()
-                            .title(format!("Hushroom {} is available", release.tag))
-                            .description(desc),
-                    )
-                })
-                .when_some(upd_error, |c, err| {
-                    c.child(Alert::destructive().title("Update Failed").description(err))
-                })
-                .when(status == UpdateStatus::Checking, |c| {
-                    c.child(Progress::indeterminate("about-upd-prog"))
-                })
-                .when_some(upd_progress, |c, prog| {
-                    use crate::update::install::Stage;
-                    let (stage, frac) = prog.read();
-                    let label = match stage {
-                        Stage::Starting => "Verifying signed SHA256SUMS...".to_owned(),
-                        Stage::Downloading => match frac {
-                            Some(f) => format!("Downloading release ({:.0}%)...", (f * 100.0).clamp(0.0, 100.0)),
-                            None => "Downloading release...".to_owned(),
-                        },
-                        Stage::Testing => "Verifying downloaded build...".to_owned(),
-                        Stage::Installing => "Installing & restarting Hushroom...".to_owned(),
-                    };
-                    let bar = match frac {
-                        Some(f) => Progress::new((f * 100.0).clamp(0.0, 100.0)).id("about-inst-prog"),
-                        None => Progress::indeterminate("about-inst-prog"),
-                    };
-                    c.child(
+            if is_android {
+                Card::new()
+                    .density(CardDensity::Compact)
+                    .title(info.headline())
+                    .description(info.details())
+                    .header_action(Badge::new("Android APK").variant(BadgeVariant::Active))
+                    .child(
                         div()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .gap_1p5()
-                            .child(div().text_xs().text_color(p.secondary).child(label))
-                            .child(bar),
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child("Android builds are updated via Obtainium or Zapp."),
                     )
-                })
-                .when(!is_installing && status == UpdateStatus::Available, |c| {
-                    c.when_some(target_reason, |d, reason| {
-                        d.child(div().text_xs().text_color(p.muted).child(reason))
-                    })
-                })
-                .child(toggle_row(
-                    "about-auto-upd",
-                    "Check for Updates on Launch",
-                    "Ask GitHub for the list of releases when Hushroom starts.",
-                    check_auto,
-                    &p,
-                    move |checked, _, cx| {
-                        st_auto.update(cx, |st, cx| {
-                            st.layout.update_check_on_launch = Some(checked);
-                            st.schedule_save_layout(cx);
-                            cx.notify();
-                        });
-                    },
-                ))
-                .child(toggle_row(
-                    "about-nightlies",
-                    "Include Pre-Release Nightly Builds",
-                    "Opt into early preview releases.",
-                    nightlies,
-                    &p,
-                    move |checked, _, cx| {
-                        st_night.update(cx, |st, cx| {
-                            st.layout.update_nightlies = checked;
-                            st.schedule_save_layout(cx);
-                            cx.notify();
-                        });
-                    },
-                ))
-                .footer({
-                    let mut row = div().flex().flex_wrap().items_center().gap_2();
-                    if is_installing {
-                        row = row.child(
-                            Button::new("about-upd-cancel", "Cancel Update")
-                                .size(ButtonSize::Sm)
-                                .variant(ButtonVariant::Destructive)
-                                .icon(Lucide::X)
-                                .on_click(move |_, _, cx| {
-                                    st_cancel.update(cx, |st, cx| st.cancel_install_update(cx));
-                                }),
-                        );
-                    } else if let Some(release) = rel_for_footer {
-                        let page_primary = release.page.clone();
-                        let page_secondary = release.page.clone();
-                        let skip_tag = release.tag.clone();
-                        if can_self_update {
-                            let rel_go = release.clone();
-                            row = row.child(
-                                Button::new("about-upd-install", "Update and Restart")
-                                    .size(ButtonSize::Sm)
-                                    .variant(ButtonVariant::Default)
-                                    .icon(Lucide::Download)
-                                    .on_click(move |_, _, cx| {
-                                        st_install.update(cx, |st, cx| {
-                                            st.start_install_update(rel_go.clone(), cx);
-                                        });
-                                    }),
-                            );
+            } else {
+                Card::new()
+                    .density(CardDensity::Compact)
+                    .title(info.headline())
+                    .description(info.details())
+                    .header_action(status_badge)
+                    .when_some(rel_for_alert, |c, release| {
+                        let desc = if release.notes.trim().is_empty() {
+                            "Signed release ready to install.".to_owned()
                         } else {
+                            release.notes
+                        };
+                        c.child(
+                            Alert::default_variant()
+                                .title(format!("Hushroom {} is available", release.tag))
+                                .description(desc),
+                        )
+                    })
+                    .when_some(upd_error, |c, err| {
+                        c.child(Alert::destructive().title("Update Failed").description(err))
+                    })
+                    .when(status == UpdateStatus::Checking, |c| {
+                        c.child(Progress::indeterminate("about-upd-prog"))
+                    })
+                    .when_some(upd_progress, |c, prog| {
+                        use crate::update::install::Stage;
+                        let (stage, frac) = prog.read();
+                        let label = match stage {
+                            Stage::Starting => "Verifying signed SHA256SUMS...".to_owned(),
+                            Stage::Downloading => match frac {
+                                Some(f) => format!("Downloading release ({:.0}%)...", (f * 100.0).clamp(0.0, 100.0)),
+                                None => "Downloading release...".to_owned(),
+                            },
+                            Stage::Testing => "Verifying downloaded build...".to_owned(),
+                            Stage::Installing => "Installing & restarting Hushroom...".to_owned(),
+                        };
+                        let bar = match frac {
+                            Some(f) => Progress::new((f * 100.0).clamp(0.0, 100.0)).id("about-inst-prog"),
+                            None => Progress::indeterminate("about-inst-prog"),
+                        };
+                        c.child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .child(div().text_xs().text_color(p.secondary).child(label))
+                                .child(bar),
+                        )
+                    })
+                    .when(!is_installing && status == UpdateStatus::Available, |c| {
+                        c.when_some(target_reason, |d, reason| {
+                            d.child(div().text_xs().text_color(p.muted).child(reason))
+                        })
+                    })
+                    .child(toggle_row(
+                        "about-auto-upd",
+                        "Check for Updates on Launch",
+                        "Ask GitHub for the list of releases when Hushroom starts.",
+                        check_auto,
+                        &p,
+                        move |checked, _, cx| {
+                            st_auto.update(cx, |st, cx| {
+                                st.layout.update_check_on_launch = Some(checked);
+                                st.schedule_save_layout(cx);
+                                cx.notify();
+                            });
+                        },
+                    ))
+                    .child(toggle_row(
+                        "about-nightlies",
+                        "Include Pre-Release Nightly Builds",
+                        "Opt into early preview releases.",
+                        nightlies,
+                        &p,
+                        move |checked, _, cx| {
+                            st_night.update(cx, |st, cx| {
+                                st.layout.update_nightlies = checked;
+                                st.schedule_save_layout(cx);
+                                cx.notify();
+                            });
+                        },
+                    ))
+                    .footer({
+                        let mut row = div().flex().flex_wrap().items_center().gap_2();
+                        if is_installing {
                             row = row.child(
-                                Button::new("about-upd-download", "Download Release")
+                                Button::new("about-upd-cancel", "Cancel Update")
                                     .size(ButtonSize::Sm)
-                                    .variant(ButtonVariant::Default)
-                                    .icon(Lucide::ExternalLink)
-                                    .on_click(move |_, _, _| browser::open(&page_primary)),
-                            );
-                        }
-                        row = row.child(
-                            Button::new("about-upd-view", "View Release")
-                                .size(ButtonSize::Sm)
-                                .variant(ButtonVariant::Secondary)
-                                .icon(Lucide::ExternalLink)
-                                .on_click(move |_, _, _| browser::open(&page_secondary)),
-                        );
-                        if status == UpdateStatus::Available {
-                            row = row.child(
-                                Button::new("about-upd-skip", "Skip Version")
-                                    .size(ButtonSize::Sm)
-                                    .variant(ButtonVariant::Ghost)
+                                    .variant(ButtonVariant::Destructive)
+                                    .icon(Lucide::X)
                                     .on_click(move |_, _, cx| {
-                                        st_skip.update(cx, |st, cx| {
-                                            st.skip_update_version(skip_tag.clone(), cx);
-                                        });
+                                        st_cancel.update(cx, |st, cx| st.cancel_install_update(cx));
                                     }),
                             );
-                        }
-                        row = row.child(
-                            Button::new("about-check-btn", "Check for Updates")
-                                .size(ButtonSize::Sm)
-                                .variant(ButtonVariant::Secondary)
-                                .icon(Lucide::RefreshCw)
-                                .disabled(status == UpdateStatus::Checking)
-                                .on_click(move |_, _, cx| {
-                                    st_chk.update(cx, |st, cx| st.check_for_updates(cx));
-                                }),
-                        );
-                    } else {
-                        row = row
-                            .child(
+                        } else if let Some(release) = rel_for_footer {
+                            let page_primary = release.page.clone();
+                            let page_secondary = release.page.clone();
+                            let skip_tag = release.tag.clone();
+                            if can_self_update {
+                                let rel_go = release.clone();
+                                row = row.child(
+                                    Button::new("about-upd-install", "Update and Restart")
+                                        .size(ButtonSize::Sm)
+                                        .variant(ButtonVariant::Default)
+                                        .icon(Lucide::Download)
+                                        .on_click(move |_, _, cx| {
+                                            st_install.update(cx, |st, cx| {
+                                                st.start_install_update(rel_go.clone(), cx);
+                                            });
+                                        }),
+                                );
+                            } else {
+                                row = row.child(
+                                    Button::new("about-upd-download", "Download Release")
+                                        .size(ButtonSize::Sm)
+                                        .variant(ButtonVariant::Default)
+                                        .icon(Lucide::ExternalLink)
+                                        .on_click(move |_, _, _| browser::open(&page_primary)),
+                                );
+                            }
+                            row = row.child(
+                                Button::new("about-upd-view", "View Release")
+                                    .size(ButtonSize::Sm)
+                                    .variant(ButtonVariant::Secondary)
+                                    .icon(Lucide::ExternalLink)
+                                    .on_click(move |_, _, _| browser::open(&page_secondary)),
+                            );
+                            if status == UpdateStatus::Available {
+                                row = row.child(
+                                    Button::new("about-upd-skip", "Skip Version")
+                                        .size(ButtonSize::Sm)
+                                        .variant(ButtonVariant::Ghost)
+                                        .on_click(move |_, _, cx| {
+                                            st_skip.update(cx, |st, cx| {
+                                                st.skip_update_version(skip_tag.clone(), cx);
+                                            });
+                                        }),
+                                );
+                            }
+                            row = row.child(
                                 Button::new("about-check-btn", "Check for Updates")
                                     .size(ButtonSize::Sm)
+                                    .variant(ButtonVariant::Secondary)
                                     .icon(Lucide::RefreshCw)
                                     .disabled(status == UpdateStatus::Checking)
                                     .on_click(move |_, _, cx| {
                                         st_chk.update(cx, |st, cx| st.check_for_updates(cx));
                                     }),
-                            )
-                            .child(
-                                Button::new("about-releases-btn", "GitHub Releases")
-                                    .size(ButtonSize::Sm)
-                                    .variant(ButtonVariant::Ghost)
-                                    .icon(Lucide::ExternalLink)
-                                    .on_click(move |_, _, _| {
-                                        browser::open(crate::ui::updates::GITHUB);
-                                    }),
                             );
-                    }
-                    row
-                })
+                        } else {
+                            row = row
+                                .child(
+                                    Button::new("about-check-btn", "Check for Updates")
+                                        .size(ButtonSize::Sm)
+                                        .icon(Lucide::RefreshCw)
+                                        .disabled(status == UpdateStatus::Checking)
+                                        .on_click(move |_, _, cx| {
+                                            st_chk.update(cx, |st, cx| st.check_for_updates(cx));
+                                        }),
+                                )
+                                .child(
+                                    Button::new("about-releases-btn", "GitHub Releases")
+                                        .size(ButtonSize::Sm)
+                                        .variant(ButtonVariant::Ghost)
+                                        .icon(Lucide::ExternalLink)
+                                        .on_click(move |_, _, _| {
+                                            browser::open(crate::ui::updates::GITHUB);
+                                        }),
+                                );
+                        }
+                        row
+                    })
+            }
         })
         .into_any_element()
 }
