@@ -266,7 +266,15 @@ impl Keychain for System<'_> {
                 .spawn(async { credential_manager::read() });
             read.await
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(target_os = "android")]
+        {
+            let read = self
+                .0
+                .background_executor()
+                .spawn(async { crate::platform_hooks::read_keystore() });
+            read.await
+        }
+        #[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
         {
             let read = self.0.update(|cx| cx.read_credentials(ITEM));
             Ok(read.await?.map(|(_, secret)| secret))
@@ -291,6 +299,15 @@ impl Keychain for System<'_> {
                 .spawn(async move { credential_manager::write(&secret) });
             write.await
         }
+        #[cfg(target_os = "android")]
+        {
+            let secret = secret.to_vec();
+            let write = self
+                .0
+                .background_executor()
+                .spawn(async move { crate::platform_hooks::write_keystore(&secret) });
+            write.await
+        }
         #[cfg(target_os = "macos")]
         {
             let write = self
@@ -298,7 +315,12 @@ impl Keychain for System<'_> {
                 .update(|cx| cx.write_credentials_if_not_exists(ITEM, ACCOUNT, secret));
             write.await.map(|_| ())
         }
-        #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+        #[cfg(not(any(
+            target_os = "linux",
+            windows,
+            target_os = "macos",
+            target_os = "android"
+        )))]
         {
             let write = self
                 .0
@@ -360,7 +382,8 @@ async fn fetch(keychain: &impl Keychain, sealed: bool) -> Result<DeviceKey, Stri
 /// looked at. It waits for the person where the system asks them something.
 pub async fn unlock(cx: &AsyncApp, root: &Path) {
     let switch = std::env::var(SWITCH).ok();
-    let release = build_info::current().channel() != Channel::Development;
+    let release =
+        cfg!(target_os = "android") || build_info::current().channel() != Channel::Development;
     let storage = hushroom_core::cordn_chat::key_storage(root);
     match plan(switch.as_deref(), release, storage) {
         Plan::Leave => {

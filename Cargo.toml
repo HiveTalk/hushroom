@@ -61,6 +61,21 @@ desktop = [
     "dep:sha2",
     "dep:minisign-verify",
 ]
+mobile = [
+    "dep:gpui",
+    "dep:kit",
+    "dep:anthos-chess",
+    "dep:smallvec",
+    "dep:tokio",
+    "dep:emojis",
+    "dep:image",
+    "dep:tempfile",
+    "dep:futures-util",
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:sha2",
+    "dep:minisign-verify",
+]
 
 [dependencies]
 anyhow.workspace = true

@@ -4,10 +4,14 @@ use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
 use kit::base::open_root_window;
 use anyhow::Result;
-use gpui::{AppContext, Bounds, Size, TitlebarOptions, WindowBounds, WindowOptions, px};
+use gpui::{AppContext, WindowOptions};
+#[cfg(feature = "desktop")]
+use gpui::{Bounds, Size, TitlebarOptions, WindowBounds, px};
+#[cfg(feature = "desktop")]
 use gpui_platform::application;
 use hushroom_core::runtime::BackgroundRuntime;
 
+#[cfg(feature = "desktop")]
 use crate::graphics;
 
 mod app_menu;
@@ -41,6 +45,7 @@ pub enum Exit {
     Update(crate::update::install::Prepared),
 }
 
+#[cfg(feature = "desktop")]
 pub fn run(
     runtime: BackgroundRuntime,
     root: PathBuf,
@@ -209,4 +214,77 @@ pub fn run(
         });
 
     Ok(exit_reason.take().unwrap_or(Exit::Closed))
+}
+
+#[cfg(feature = "mobile")]
+pub fn run_with_platform(
+    platform: Rc<dyn gpui::Platform>,
+    runtime: BackgroundRuntime,
+    root: PathBuf,
+    open_link: Option<String>,
+) -> Result<()> {
+    let layout = layout_prefs::Layout::read(&root);
+    let runtime = Arc::new(runtime);
+    let exit_reason = Rc::new(Cell::new(None::<Exit>));
+    let exit_for_app = exit_reason.clone();
+    views::window_bar::set_native_chrome(false);
+
+    hushroom_core::chat::set_shown_pixels(images::make_shown_pixels);
+
+    gpui::Application::with_platform(platform)
+        .with_assets(assets::asset_source())
+        .run(move |cx| {
+            kit::base::init(cx);
+            kit::text::ensure_input_keybindings(cx);
+            app_menu::init(cx);
+            assets::register_fonts(cx);
+            theme::apply_layout_globals(&layout, cx);
+
+            #[cfg(feature = "cordn")]
+            let keychain_root = root.clone();
+            cx.spawn(async move |cx| {
+                #[cfg(feature = "cordn")]
+                let waiting = {
+                    let notice = keychain_wait::after(std::time::Duration::from_secs(2), cx);
+                    crate::keychain::unlock(cx, &keychain_root).await;
+                    Some(notice)
+                };
+                let open_task = cx.update(|cx| {
+                    let store = cx.new(|cx| {
+                        store::HushroomStore::new(
+                            runtime.clone(),
+                            root.clone(),
+                            false,
+                            layout.clone(),
+                            None,
+                            None,
+                            open_link,
+                            exit_for_app.clone(),
+                            cx,
+                        )
+                    });
+
+                    open_root_window(WindowOptions::default(), cx, move |window, cx| {
+                        let store_for_close = store.clone();
+                        window.on_window_should_close(cx, move |_, cx| {
+                            store_for_close.update(cx, |s, cx| s.close_stream_popout(cx));
+                            cx.quit();
+                            true
+                        });
+                        views::HushroomRootView::new(store.clone(), window, cx)
+                    })
+                });
+                if let Err(error) = open_task.await {
+                    tracing::error!(%error, "could not open GPUI Hushroom mobile window");
+                    cx.update(|cx| cx.quit());
+                }
+                #[cfg(feature = "cordn")]
+                if let Some(notice) = waiting {
+                    notice.close(cx);
+                }
+            })
+            .detach();
+        });
+
+    Ok(())
 }

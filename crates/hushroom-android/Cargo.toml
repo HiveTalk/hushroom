@@ -11,12 +11,13 @@ crate-type = ["cdylib"]
 
 [features]
 default = ["cordn"]
-cordn = ["hushroom-core/cordn"]
-voice = ["hushroom-core/voice", "dep:webrtc-sys-build"]
+cordn = ["hushroom/cordn", "hushroom-core/cordn"]
+voice = ["hushroom/voice", "hushroom-core/voice", "dep:webrtc-sys-build"]
 
 [dependencies]
+anyhow = "1.0"
 gpui = { version = "=0.3.0", default-features = false }
-kit = { path = "../../vendor/anthos/anthos-kit", package = "anthos-kit" }
+hushroom = { path = "../..", default-features = false, features = ["mobile"] }
 hushroom-core = { path = "../hushroom-core", default-features = false, features = ["cordn"] }
 log = "0.4"
 
@@ -33,6 +34,7 @@ gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile.git", rev = 
     "url_launcher",
     "vibration",
 ] }
+jni = "0.22"
 
 [build-dependencies]
 webrtc-sys-build = { version = "=0.3.18", optional = true }

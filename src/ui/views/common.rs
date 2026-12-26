@@ -626,26 +626,56 @@ pub fn pick_file_async(
     on_picked: impl FnOnce(PathBuf, &mut HushroomStore, &mut Context<HushroomStore>) + 'static,
 ) {
     let store = store.clone();
-    let bg = cx.background_executor().clone();
     // A pick that lands after the account changed belongs to the old
     // session: let the dialog finish, but its answer goes nowhere.
     let state = &store.read(cx).app.state;
     let (account, reset_version) = (state.account.clone(), state.reset_version);
-    cx.spawn(async move |cx| {
-        let picked = bg
-            .spawn(async move { rfd::FileDialog::new().set_title(title).pick_file() })
-            .await;
-        if let Some(path) = picked {
-            let _ = store.update(cx, |s, cx| {
-                if s.app.state.reset_version == reset_version && s.app.state.account == account
-                {
-                    on_picked(path, s, cx);
-                    cx.notify();
-                }
-            });
-        }
-    })
-    .detach();
+    #[cfg(target_os = "android")]
+    {
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(title.into()),
+        });
+        cx.spawn(async move |cx| {
+            let picked = receiver
+                .await
+                .ok()
+                .and_then(|res| res.ok())
+                .flatten()
+                .and_then(|paths| paths.into_iter().next());
+            if let Some(path) = picked {
+                let _ = store.update(cx, |s, cx| {
+                    if s.app.state.reset_version == reset_version && s.app.state.account == account
+                    {
+                        on_picked(path, s, cx);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |cx| {
+            let picked = bg
+                .spawn(async move { rfd::FileDialog::new().set_title(title).pick_file() })
+                .await;
+            if let Some(path) = picked {
+                let _ = store.update(cx, |s, cx| {
+                    if s.app.state.reset_version == reset_version && s.app.state.account == account
+                    {
+                        on_picked(path, s, cx);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
 }
 
 /// Spawns a non-blocking native multi-file chooser dialog on GPUI's background executor.
@@ -656,26 +686,53 @@ pub fn pick_files_async(
     on_picked: impl FnOnce(Vec<PathBuf>, &mut HushroomStore, &mut Context<HushroomStore>) + 'static,
 ) {
     let store = store.clone();
-    let bg = cx.background_executor().clone();
     let state = &store.read(cx).app.state;
     let (account, reset_version) = (state.account.clone(), state.reset_version);
-    cx.spawn(async move |cx| {
-        let picked = bg
-            .spawn(async move { rfd::FileDialog::new().set_title(title).pick_files() })
-            .await;
-        if let Some(paths) = picked
-            && !paths.is_empty()
-        {
-            let _ = store.update(cx, |s, cx| {
-                if s.app.state.reset_version == reset_version && s.app.state.account == account
-                {
-                    on_picked(paths, s, cx);
-                    cx.notify();
-                }
-            });
-        }
-    })
-    .detach();
+    #[cfg(target_os = "android")]
+    {
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(title.into()),
+        });
+        cx.spawn(async move |cx| {
+            let picked = receiver.await.ok().and_then(|res| res.ok()).flatten();
+            if let Some(paths) = picked
+                && !paths.is_empty()
+            {
+                let _ = store.update(cx, |s, cx| {
+                    if s.app.state.reset_version == reset_version && s.app.state.account == account
+                    {
+                        on_picked(paths, s, cx);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |cx| {
+            let picked = bg
+                .spawn(async move { rfd::FileDialog::new().set_title(title).pick_files() })
+                .await;
+            if let Some(paths) = picked
+                && !paths.is_empty()
+            {
+                let _ = store.update(cx, |s, cx| {
+                    if s.app.state.reset_version == reset_version && s.app.state.account == account
+                    {
+                        on_picked(paths, s, cx);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
 }
 
 /// Spawns a non-blocking native save-file dialog on GPUI's background executor.
@@ -687,27 +744,55 @@ pub fn save_file_async(
     on_picked: impl FnOnce(PathBuf, &mut HushroomStore, &mut Context<HushroomStore>) + 'static,
 ) {
     let store = store.clone();
-    let bg = cx.background_executor().clone();
     let state = &store.read(cx).app.state;
     let (account, reset_version) = (state.account.clone(), state.reset_version);
-    cx.spawn(async move |cx| {
-        let picked = bg
-            .spawn(async move {
-                rfd::FileDialog::new()
-                    .set_title(title)
-                    .set_file_name(&default_name)
-                    .save_file()
-            })
-            .await;
-        if let Some(path) = picked {
-            let _ = store.update(cx, |s, cx| {
-                if s.app.state.reset_version == reset_version && s.app.state.account == account
-                {
-                    on_picked(path, s, cx);
-                    cx.notify();
-                }
-            });
-        }
-    })
-    .detach();
+    #[cfg(target_os = "android")]
+    {
+        let _ = title;
+        let dir = store.read(cx).root.join("downloads");
+        let _ = std::fs::create_dir_all(&dir);
+        let receiver = cx.prompt_for_new_path(&dir, Some(&default_name));
+        cx.spawn(async move |cx| {
+            let picked = receiver
+                .await
+                .ok()
+                .and_then(|res| res.ok())
+                .flatten()
+                .or_else(|| Some(dir.join(&default_name)));
+            if let Some(path) = picked {
+                let _ = store.update(cx, |s, cx| {
+                    if s.app.state.reset_version == reset_version && s.app.state.account == account
+                    {
+                        on_picked(path, s, cx);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |cx| {
+            let picked = bg
+                .spawn(async move {
+                    rfd::FileDialog::new()
+                        .set_title(title)
+                        .set_file_name(&default_name)
+                        .save_file()
+                })
+                .await;
+            if let Some(path) = picked {
+                let _ = store.update(cx, |s, cx| {
+                    if s.app.state.reset_version == reset_version && s.app.state.account == account
+                    {
+                        on_picked(path, s, cx);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
 }
