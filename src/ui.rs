@@ -249,7 +249,7 @@ pub fn run_with_platform(
                     crate::keychain::unlock(cx, &keychain_root).await;
                     Some(notice)
                 };
-                let open_task = cx.update(|cx| {
+                let (open_task, store_dbg) = cx.update(|cx| {
                     let store = cx.new(|cx| {
                         store::HushroomStore::new(
                             runtime.clone(),
@@ -263,8 +263,9 @@ pub fn run_with_platform(
                             cx,
                         )
                     });
+                    let store_dbg = store.clone();
 
-                    open_root_window(WindowOptions::default(), cx, move |window, cx| {
+                    let open_task = open_root_window(WindowOptions::default(), cx, move |window, cx| {
                         let store_for_close = store.clone();
                         window.on_window_should_close(cx, move |_, cx| {
                             store_for_close.update(cx, |s, cx| s.close_stream_popout(cx));
@@ -272,8 +273,11 @@ pub fn run_with_platform(
                             true
                         });
                         views::HushroomRootView::new(store.clone(), window, cx)
-                    })
+                    });
+                    (open_task, store_dbg)
                 });
+                #[cfg(not(debug_assertions))]
+                let _ = store_dbg;
                 match open_task.await {
                     Ok(handle) => {
                         let (ime_tx, mut ime_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
@@ -288,6 +292,69 @@ pub fn run_with_platform(
                             }
                         })
                         .detach();
+
+                        #[cfg(debug_assertions)]
+                        {
+                            let dbg_root = root.clone();
+                            let dbg_store = store_dbg.clone();
+                            cx.spawn(async move |cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_secs(2))
+                                    .await;
+                                let mut ran: Option<String> = None;
+                                loop {
+                                    let dbg_read = dbg_root.clone();
+                                    let script = cx
+                                        .background_executor()
+                                        .spawn(async move {
+                                            std::fs::read_to_string(dbg_read.join("dbg_cmd")).ok()
+                                        })
+                                        .await;
+                                    let Some(script) = script else {
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_secs(1))
+                                            .await;
+                                        continue;
+                                    };
+                                    let script = script.trim().to_owned();
+                                    if ran.as_deref() == Some(script.as_str()) {
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_secs(1))
+                                            .await;
+                                        continue;
+                                    }
+                                    ran = Some(script.clone());
+                                    for cmd in script.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                                        tracing::info!("dbg_cmd: {cmd}");
+                                        let cmd = cmd.to_owned();
+                                        let _ = dbg_store.update(cx, |s, cx| match cmd.as_str() {
+                                            "settings_voice" => {
+                                                s.open_settings(store::SettingsSection::Voice, cx)
+                                            }
+                                            "camera_test" => s.toggle_camera_test(cx),
+                                            other => tracing::warn!("dbg_cmd: unknown {other}"),
+                                        });
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(400))
+                                            .await;
+                                    }
+                                    let dbg_write = dbg_root.clone();
+                                    let _ = cx
+                                        .background_executor()
+                                        .spawn(async move {
+                                            let _ = std::fs::write(
+                                                dbg_write.join("dbg_result"),
+                                                format!("{script}\n"),
+                                            );
+                                        })
+                                        .await;
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_secs(1))
+                                        .await;
+                                }
+                            })
+                            .detach();
+                        }
                     }
                     Err(error) => {
                         tracing::error!(%error, "could not open GPUI Hushroom mobile window");

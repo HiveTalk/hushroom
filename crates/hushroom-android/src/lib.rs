@@ -8,6 +8,9 @@ extern crate gpui_mobile;
 #[cfg(target_os = "android")]
 mod keystore;
 
+#[cfg(all(target_os = "android", feature = "voice"))]
+mod camera;
+
 #[cfg(target_os = "android")]
 mod android_app {
     use std::{
@@ -59,6 +62,7 @@ mod android_app {
                     "LiveKit Android WebRTC JVM initialized (ContextUtils missing libwebrtc.jar?)"
                 );
             }
+            crate::camera::install_driver();
         }
     }
 
