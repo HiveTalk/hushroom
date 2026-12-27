@@ -14,6 +14,12 @@ pub type ReadKeystoreFn = Box<dyn Fn() -> anyhow::Result<Option<Vec<u8>>> + Send
 pub type WriteKeystoreFn = Box<dyn Fn(&[u8]) -> anyhow::Result<()> + Send + Sync>;
 pub type MoveTaskToBackFn = Box<dyn Fn() + Send + Sync>;
 pub type ImeRefreshFn = Box<dyn Fn() + Send + Sync>;
+/// `(in_call, camera_on)`: enters/leaves call audio mode and the
+/// foreground service; `camera_on` adds the camera service type.
+pub type CallAudioSetFn = Box<dyn Fn(bool, bool) + Send + Sync>;
+/// Speakerphone on/off, returning the state that took effect.
+pub type CallAudioSpeakerFn = Box<dyn Fn(bool) -> bool + Send + Sync>;
+pub type CallAudioSpeakerOnFn = Box<dyn Fn() -> bool + Send + Sync>;
 
 pub struct PlatformHooks {
     pub open_url: OpenUrlFn,
@@ -21,6 +27,9 @@ pub struct PlatformHooks {
     pub read_keystore: ReadKeystoreFn,
     pub write_keystore: WriteKeystoreFn,
     pub move_task_to_back: MoveTaskToBackFn,
+    pub call_audio_set: CallAudioSetFn,
+    pub call_audio_speakerphone: CallAudioSpeakerFn,
+    pub call_audio_speakerphone_on: CallAudioSpeakerOnFn,
 }
 
 static HOOKS: OnceLock<PlatformHooks> = OnceLock::new();
@@ -117,4 +126,27 @@ pub fn move_task_to_back() {
     if let Some(hooks) = HOOKS.get() {
         (hooks.move_task_to_back)();
     }
+}
+
+/// Enters or leaves call audio mode on platforms that need it (Android's
+/// communication mode, audio focus and foreground service). No-op elsewhere.
+pub fn call_audio_set(in_call: bool, camera_on: bool) {
+    if let Some(hooks) = HOOKS.get() {
+        (hooks.call_audio_set)(in_call, camera_on);
+    }
+}
+
+/// Routes call audio to the loudspeaker or back; returns the state applied.
+/// No-op platforms report `false`.
+pub fn call_audio_speakerphone(on: bool) -> bool {
+    HOOKS.get()
+        .map(|hooks| (hooks.call_audio_speakerphone)(on))
+        .unwrap_or(false)
+}
+
+/// Whether call audio currently routes to the loudspeaker.
+pub fn call_audio_speakerphone_on() -> bool {
+    HOOKS.get()
+        .map(|hooks| (hooks.call_audio_speakerphone_on)())
+        .unwrap_or(false)
 }

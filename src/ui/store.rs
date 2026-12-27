@@ -48,6 +48,7 @@ use crate::{
     keybinds::{self, Status as KeybindStatus, Watcher},
     notify::{self, Notifier},
     paste::{self, Clipboard},
+    platform_hooks,
     tray::{Choice as TrayChoice, Shown as TrayShown, Tray},
     update::{self, Release, install},
 };
@@ -496,6 +497,11 @@ pub struct HushroomStore {
     pub channel_category_selected: Option<String>,
     pub synced_channel_dialog_room: Option<String>,
     last_voice_phase: voice::Phase,
+    /// `Some(camera_on)` while platform call audio is active (Android
+    /// communication mode + foreground service); `None` otherwise.
+    pub(crate) call_audio_mode: Option<bool>,
+    /// Whether call audio routes to the loudspeaker (Android only).
+    pub speaker_on: bool,
 
     // Activities Launcher & NIP-64 Chess Activity
     pub activities_modal_open: bool,
@@ -1214,6 +1220,8 @@ impl HushroomStore {
             channel_category_selected: None,
             synced_channel_dialog_room: None,
             last_voice_phase: voice::Phase::Disconnected,
+            call_audio_mode: None,
+            speaker_on: false,
 
             activities_modal_open: false,
             activities_target_room: None,
@@ -3582,10 +3590,39 @@ impl HushroomStore {
         }
     }
 
+    /// Keeps platform call audio (Android: communication mode, audio focus,
+    /// foreground service) in step with voice state, and refreshes the
+    /// speakerphone flag when a call starts. Runs on every state sync via
+    /// [`Self::ensure_call_timers`]; the platform hooks no-op elsewhere.
+    fn sync_call_audio(&mut self, cx: &mut Context<Self>) {
+        let in_call = self.app.state.voice.active();
+        let camera_on = self.app.state.voice.camera_phase != voice::CameraPhase::Off;
+        let want = in_call.then_some(camera_on);
+        if self.call_audio_mode == want {
+            return;
+        }
+        self.call_audio_mode = want;
+        platform_hooks::call_audio_set(in_call, camera_on);
+        self.speaker_on = in_call && platform_hooks::call_audio_speakerphone_on();
+        cx.notify();
+    }
+
+    /// Toggles call audio between the earpiece and the loudspeaker. Only
+    /// meaningful while a call is active; the platform reports the state
+    /// that actually took effect.
+    pub fn toggle_speakerphone(&mut self, cx: &mut Context<Self>) {
+        if !self.app.state.voice.active() {
+            return;
+        }
+        self.speaker_on = platform_hooks::call_audio_speakerphone(!self.speaker_on);
+        cx.notify();
+    }
+
     fn ensure_call_timers(&mut self, cx: &mut Context<Self>) {
         let prev_phase = self.last_voice_phase;
         let phase = self.app.state.voice.phase;
         self.last_voice_phase = phase;
+        self.sync_call_audio(cx);
 
         if phase == voice::Phase::Connected && prev_phase != voice::Phase::Connected {
             if self.devices.microphones.is_empty() && self.devices.speakers.is_empty() && !self.devices.loading {

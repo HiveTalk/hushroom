@@ -6,6 +6,9 @@
 extern crate gpui_mobile;
 
 #[cfg(target_os = "android")]
+mod call_audio;
+
+#[cfg(target_os = "android")]
 mod keystore;
 
 #[cfg(all(target_os = "android", feature = "voice"))]
@@ -27,7 +30,7 @@ mod android_app {
     use hushroom::platform_hooks::{self, PlatformHooks};
     use hushroom_core::runtime::BackgroundRuntime;
 
-    use crate::keystore;
+    use crate::{call_audio, keystore};
 
     static NEXT_NOTIFICATION_ID: AtomicI32 = AtomicI32::new(1000);
 
@@ -98,6 +101,11 @@ mod android_app {
             read_keystore: Box::new(keystore::read_secret),
             write_keystore: Box::new(keystore::write_secret),
             move_task_to_back: Box::new(keystore::move_task_to_back),
+            call_audio_set: Box::new(|in_call, camera| {
+                call_audio::set_active(in_call, camera)
+            }),
+            call_audio_speakerphone: Box::new(|on| call_audio::set_speakerphone(on)),
+            call_audio_speakerphone_on: Box::new(|| call_audio::speakerphone_on()),
         });
     }
 

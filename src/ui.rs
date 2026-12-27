@@ -332,12 +332,114 @@ pub fn run_with_platform(
                                                 s.open_settings(store::SettingsSection::Voice, cx)
                                             }
                                             "camera_test" => s.toggle_camera_test(cx),
+                                            "open_first" => {
+                                                if let Some(rid) = s
+                                                    .app
+                                                    .state
+                                                    .rooms
+                                                    .first()
+                                                    .map(|r| r.id.clone())
+                                                {
+                                                    s.dispatch(
+                                                        hushroom_core::application::Action::Open(
+                                                            rid,
+                                                        ),
+                                                        cx,
+                                                    );
+                                                }
+                                            }
+                                            "join_voice" => {
+                                                if let Some(rid) =
+                                                    s.app.state.selected.clone()
+                                                {
+                                                    s.dispatch(
+                                                        hushroom_core::application::Action::RequestJoinVoice(
+                                                            rid,
+                                                        ),
+                                                        cx,
+                                                    );
+                                                }
+                                            }
+                                            "leave_voice" => s.dispatch(
+                                                hushroom_core::application::Action::Voice(
+                                                    hushroom_core::voice::Command::Leave,
+                                                ),
+                                                cx,
+                                            ),
+                                            "speaker" => s.toggle_speakerphone(cx),
+                                            "call_audio_on" => {
+                                                crate::platform_hooks::call_audio_set(true, false)
+                                            }
+                                            "call_audio_off" => {
+                                                crate::platform_hooks::call_audio_set(false, false)
+                                            }
+                                            "speaker_raw" => {
+                                                let on = !s.speaker_on;
+                                                s.speaker_on =
+                                                    crate::platform_hooks::call_audio_speakerphone(on);
+                                                cx.notify();
+                                            }
+                                            "restore" => {
+                                                let accounts_dir =
+                                                    dbg_root.join("accounts");
+                                                if let Ok(mut dirs) =
+                                                    std::fs::read_dir(&accounts_dir)
+                                                {
+                                                    if let Some(Ok(entry)) = dirs.next() {
+                                                        if let Some(pk) = entry.file_name()
+                                                            .to_str()
+                                                            .map(str::to_owned)
+                                                        {
+                                                            s.dispatch(
+                                                                hushroom_core::application::Action::Restore(
+                                                                    pk,
+                                                                ),
+                                                                cx,
+                                                            );
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            "ks_probe" => {
+                                                let result =
+                                                    crate::platform_hooks::read_keystore();
+                                                let text = match result {
+                                                    Ok(Some(bytes)) => {
+                                                        format!("ok len={}", bytes.len())
+                                                    }
+                                                    Ok(None) => "ok none".to_owned(),
+                                                    Err(e) => format!("err {e}"),
+                                                };
+                                                let ks_root = dbg_root.clone();
+                                                let _ = std::fs::write(
+                                                    ks_root.join("dbg_ks"),
+                                                    text,
+                                                );
+                                            }
                                             other => tracing::warn!("dbg_cmd: unknown {other}"),
                                         });
                                         cx.background_executor()
                                             .timer(std::time::Duration::from_millis(400))
                                             .await;
                                     }
+                                    let diag_root = dbg_root.clone();
+                                    let _ = dbg_store.update(cx, |s, _| {
+                                        let diag = format!(
+                                            "acct={} online={} busy={} notice={:?} rooms={} sel={:?} phase={:?} cam={:?} camode={:?} spk={}",
+                                            s.app.state.account.is_some(),
+                                            s.app.state.online,
+                                            s.app.state.busy,
+                                            s.app.state.notice,
+                                            s.app.state.rooms.len(),
+                                            s.app.state.selected,
+                                            s.app.state.voice.phase,
+                                            s.app.state.voice.camera_phase,
+                                            s.call_audio_mode,
+                                            s.speaker_on,
+                                        );
+                                        let _ =
+                                            std::fs::write(diag_root.join("dbg_state"), diag);
+                                    });
                                     let dbg_write = dbg_root.clone();
                                     let _ = cx
                                         .background_executor()

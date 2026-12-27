@@ -2649,7 +2649,7 @@ pub fn render_call_controls_bar(
     let cam_phase = voice_state.camera_phase;
     let cam_on = cam_phase != CameraPhase::Off;
     let scr_on = voice_state.sharing.is_some() || voice_state.local_stream_feed.is_some();
-    let (share_open, link_open, activities_active, show_non_video) = {
+    let (share_open, link_open, activities_active, show_non_video, speaker_on) = {
         let s = store.read(cx);
         let chess_here = s.chess_activity_open && s.chess_room_id.as_deref() == Some(room_id);
         (
@@ -2657,6 +2657,7 @@ pub fn render_call_controls_bar(
             s.call_link_anchor == Some(CallPopoverAnchor::Stage),
             s.activities_modal_open || chess_here,
             s.layout.effective_show_non_video_participants(),
+            s.speaker_on,
         )
     };
 
@@ -2666,6 +2667,7 @@ pub fn render_call_controls_bar(
     let st_mute = store.clone();
     let st_deaf = store.clone();
     let st_cam = store.clone();
+    let st_spk = store.clone();
     let st_scr_toggle = store.clone();
     let st_scr_stop = store.clone();
     let st_act = store.clone();
@@ -2882,7 +2884,26 @@ pub fn render_call_controls_bar(
                             s.dispatch(Action::Voice(voice::Command::Video(!cam_on)), cx);
                         });
                     })),
-                )),
+                ))
+                .when(cfg!(target_os = "android"), |d| {
+                    d.child(pill_icon_btn(
+                        "call-ctl-speaker",
+                        Lucide::Volume,
+                        if speaker_on {
+                            "Speakerphone: On"
+                        } else {
+                            "Speakerphone: Off"
+                        },
+                        if speaker_on { p.live } else { gpui::transparent_black() },
+                        if speaker_on { p.on_accent } else { p.text },
+                        if speaker_on { p.live.opacity(0.85) } else { p.hover },
+                        Some(Box::new(move |_, cx| {
+                            st_spk.update(cx, |s, cx| {
+                                s.toggle_speakerphone(cx);
+                            });
+                        })),
+                    ))
+                }),
         )
         .child(
             div()
