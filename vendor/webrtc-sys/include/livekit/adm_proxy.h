@@ -17,6 +17,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 
 #include "api/environment/environment.h"
 #include "api/scoped_refptr.h"
@@ -24,10 +25,7 @@
 #include "modules/audio_device/include/audio_device.h"
 #include "modules/audio_device/include/audio_device_defines.h"
 #include "rtc_base/synchronization/mutex.h"
-
-namespace webrtc {
-class Thread;
-}  // namespace webrtc
+#include "rtc_base/thread.h"
 
 namespace livekit_ffi {
 
@@ -233,6 +231,19 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // Returns true if ADM is available after the call.
   bool EnsurePlatformAdmCreated();
 #endif
+
+  // Marshals a call onto the WebRTC worker thread. The platform ADM binds its
+  // JNI environment to the thread that runs Init(), and WebRTC internals call
+  // the ADM vtable on the worker thread, so every public method must execute
+  // there. Calls already on the worker run inline; external callers (FFI)
+  // block until the worker completes the call.
+  template <typename Fn>
+  auto RunOnWorker(Fn&& fn) const {
+    if (worker_thread_->IsCurrent()) {
+      return fn();
+    }
+    return worker_thread_->BlockingCall(std::forward<Fn>(fn));
+  }
 
   const webrtc::Environment env_;
   webrtc::Thread* worker_thread_;
