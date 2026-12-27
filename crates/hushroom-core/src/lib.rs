@@ -44,6 +44,7 @@ mod reference_text;
 pub mod runtime;
 pub mod sounds;
 pub mod spoiler;
+pub mod sync_pass;
 #[cfg(feature = "cordn")]
 pub mod cordn_chat;
 #[cfg(all(feature = "cordn", feature = "voice"))]

@@ -11,7 +11,7 @@ fn helper_class<'local>(env: &mut jni::Env<'local>) -> Result<JClass<'local>, St
 }
 
 fn context<'local>(env: &jni::Env<'local>) -> Result<JObject<'local>, String> {
-    jni_helpers::activity(env)
+    crate::context::context(env)
 }
 
 /// Enters or leaves call audio mode (communication mode, audio focus, the

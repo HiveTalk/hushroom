@@ -340,8 +340,8 @@ impl Keychain for System<'_> {
     }
 }
 
-const NOT_A_KEY: &str = "its keychain item does not hold a Hushroom key";
-const NO_ITEM: &str = "the keychain holds no Hushroom storage key";
+pub(crate) const NOT_A_KEY: &str = "its keychain item does not hold a Hushroom key";
+pub(crate) const NO_ITEM: &str = "the keychain holds no Hushroom storage key";
 
 /// The key the keychain holds, if it holds one. What is there is never
 /// written over: it may be the only thing that opens a store.

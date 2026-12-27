@@ -3327,6 +3327,20 @@ pub struct Alert {
     pub reminder: bool,
 }
 
+impl Alert {
+    /// The body of the notification: the message, or for privacy only that
+    /// there is one. A call's says only that it's ringing.
+    pub fn display_body(&self, show_text: bool) -> String {
+        if show_text || self.call {
+            self.body.clone()
+        } else if self.reminder {
+            Reminder::WITHOUT_ITS_TITLE.into()
+        } else {
+            "New message".into()
+        }
+    }
+}
+
 /// What woke the actor. Each network's own events are handled by its module.
 // One lives at a time, on the actor's stack, so boxing would only add allocations.
 #[allow(clippy::large_enum_variant)]

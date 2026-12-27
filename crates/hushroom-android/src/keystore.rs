@@ -10,7 +10,7 @@ mod imp {
 
     pub fn read_secret() -> Result<Option<Vec<u8>>> {
         jni_helpers::with_env(|env| {
-            let activity = jni_helpers::activity(env)?;
+            let activity = crate::context::context(env)?;
             let cls = jni_helpers::find_app_class(env, HELPER_CLASS)?;
             let result = env
                 .call_static_method(
@@ -38,7 +38,7 @@ mod imp {
 
     pub fn write_secret(secret: &[u8]) -> Result<()> {
         jni_helpers::with_env(|env| {
-            let activity = jni_helpers::activity(env)?;
+            let activity = crate::context::context(env)?;
             let cls = jni_helpers::find_app_class(env, HELPER_CLASS)?;
             let arr = env
                 .byte_array_from_slice(secret)
@@ -61,7 +61,7 @@ mod imp {
 
     pub fn install_ime_inset_watcher() {
         let _ = jni_helpers::with_env(|env| {
-            let activity = jni_helpers::activity(env)?;
+            let activity = crate::context::context(env)?;
             let cls = jni_helpers::find_app_class(env, HELPER_CLASS)?;
             let _ = env.call_static_method(
                 &cls,
@@ -85,7 +85,7 @@ mod imp {
 
     pub fn move_task_to_back() {
         let _ = jni_helpers::with_env(|env| {
-            let activity = jni_helpers::activity(env)?;
+            let activity = crate::context::context(env)?;
             let cls = jni_helpers::find_app_class(env, HELPER_CLASS)?;
             let _ = env.call_static_method(
                 &cls,
@@ -101,7 +101,7 @@ mod imp {
     #[cfg(feature = "voice")]
     pub fn init_webrtc_context() -> bool {
         jni_helpers::with_env(|env| {
-            let activity = jni_helpers::activity(env)?;
+            let activity = crate::context::context(env)?;
             let cls = jni_helpers::find_app_class(env, HELPER_CLASS)?;
             let result = env
                 .call_static_method(

@@ -90,13 +90,7 @@ impl Notifier {
     allow(dead_code)
 )]
 fn body(alert: &Alert, style: Style) -> String {
-    if style.text || alert.call {
-        alert.body.clone()
-    } else if alert.reminder {
-        hushroom_core::chat::Reminder::WITHOUT_ITS_TITLE.into()
-    } else {
-        "New message".into()
-    }
+    alert.display_body(style.text)
 }
 
 #[cfg(target_os = "linux")]

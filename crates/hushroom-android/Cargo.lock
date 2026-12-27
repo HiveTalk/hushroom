@@ -3295,6 +3295,7 @@ dependencies = [
  "gpui",
  "hushroom-core",
  "image",
+ "log",
  "minisign-verify",
  "reqwest",
  "rustls",

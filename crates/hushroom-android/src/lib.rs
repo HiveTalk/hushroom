@@ -9,7 +9,13 @@ extern crate gpui_mobile;
 mod call_audio;
 
 #[cfg(target_os = "android")]
+mod context;
+
+#[cfg(target_os = "android")]
 mod keystore;
+
+#[cfg(target_os = "android")]
+mod sync;
 
 #[cfg(all(target_os = "android", feature = "voice"))]
 mod camera;
@@ -22,10 +28,13 @@ mod android_app {
     };
 
     use android_activity::AndroidApp;
-    use gpui_mobile::packages::{
-        deeplink,
-        notifications::{self, Importance, Notification, NotificationChannel},
-        url_launcher,
+    use gpui_mobile::{
+        android::jni as jni_helpers,
+        packages::{
+            deeplink,
+            notifications::{self, Importance, Notification, NotificationChannel},
+            url_launcher,
+        },
     };
     use hushroom::platform_hooks::{self, PlatformHooks};
     use hushroom_core::runtime::BackgroundRuntime;
@@ -69,12 +78,12 @@ mod android_app {
         }
     }
 
-    fn install_android_hooks() {
-        if let Err(err) = notifications::initialize() {
-            log::warn!("Android local notifications init failed: {err}");
-        }
-        keystore::install_ime_inset_watcher();
-        platform_hooks::install(PlatformHooks {
+    /// The platform hooks, shared by the app start and the headless sync
+    /// pass: each resolves an Activity when one is attached and the stored
+    /// application context otherwise, so whichever installs first serves
+    /// both.
+    pub(crate) fn platform_hooks_value() -> PlatformHooks {
+        PlatformHooks {
             open_url: Box::new(|url| {
                 url_launcher::launch_url(url)
                     .map(|_| ())
@@ -82,6 +91,14 @@ mod android_app {
             }),
             show_notification: Box::new(|title, body, room_id| {
                 let id = NEXT_NOTIFICATION_ID.fetch_add(1, Ordering::Relaxed);
+                if jni_helpers::activity_as_ptr().is_null() {
+                    // No Activity (a background sync pass): the context-based
+                    // helper still posts.
+                    let _ = jni_helpers::with_env(|env| {
+                        crate::context::notify_headless(env, id, title, body, room_id)
+                    });
+                    return;
+                }
                 let notification = Notification {
                     id,
                     title: title.to_owned(),
@@ -106,7 +123,21 @@ mod android_app {
             }),
             call_audio_speakerphone: Box::new(|on| call_audio::set_speakerphone(on)),
             call_audio_speakerphone_on: Box::new(|| call_audio::speakerphone_on()),
-        });
+        }
+    }
+
+    /// Installs only the platform hooks — what a headless sync pass needs,
+    /// with none of the Activity-bound setup.
+    pub(crate) fn install_platform_hooks() {
+        platform_hooks::install(platform_hooks_value());
+    }
+
+    fn install_android_hooks() {
+        if let Err(err) = notifications::initialize() {
+            log::warn!("Android local notifications init failed: {err}");
+        }
+        keystore::install_ime_inset_watcher();
+        install_platform_hooks();
     }
 
     #[unsafe(no_mangle)]
@@ -130,6 +161,7 @@ mod android_app {
 
         init_livekit_webrtc();
         install_android_hooks();
+        crate::sync::mark_ui_running();
 
         let initial_link = deeplink::get_initial_link().ok().flatten();
         let runtime = match BackgroundRuntime::new() {

@@ -22,6 +22,7 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <application
+        android:name=".HushroomApp"
         android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
@@ -76,6 +77,11 @@
             android:name="org.hivetalk.hushroom.HushroomCallService"
             android:exported="false"
             android:foregroundServiceType="microphone|camera"
+        />
+
+        <receiver
+            android:name="org.hivetalk.hushroom.HushroomSyncReceiver"
+            android:exported="false"
         />
     </application>
 </manifest>

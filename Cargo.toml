@@ -75,6 +75,7 @@ mobile = [
     "dep:rustls",
     "dep:sha2",
     "dep:minisign-verify",
+    "dep:log",
 ]
 
 [dependencies]
@@ -103,6 +104,9 @@ arboard = { version = "3.6", default-features = false, features = ["image-data",
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"], optional = true }
 tempfile = { workspace = true, optional = true }
 tracing.workspace = true
+# `log` records reach Android's logcat through android_logger; `tracing`
+# has no subscriber there.
+log = { version = "0.4", optional = true }
 # The About page's one request, for the list of releases.
 reqwest = { version = "0.12", default-features = false, features = ["http2", "rustls-tls-no-provider"], optional = true }
 rustls = { workspace = true, optional = true }

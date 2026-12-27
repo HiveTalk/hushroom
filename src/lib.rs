@@ -22,6 +22,7 @@ mod notify;
 mod paste;
 pub mod platform_hooks;
 mod protocol;
+pub mod sync;
 mod tray;
 mod ui;
 mod update;
