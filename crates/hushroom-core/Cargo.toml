@@ -72,6 +72,10 @@ libc = "0.2"
 libpulse-binding = { version = "2", default-features = false }
 libpulse-simple-binding = { version = "2", default-features = false }
 
+[target.'cfg(target_os = "android")'.dependencies]
+# Real-time priority for the audio threads.
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 # Hushroom's own sound goes through WASAPI.
 windows = { version = "0.62", features = [

@@ -7,8 +7,8 @@
 //! copy of their own.
 //!
 //! Linux goes through PulseAudio, or PipeWire's PulseAudio server,
-//! Windows through WASAPI, and macOS through Core Audio. Other systems have
-//! no sound here yet.
+//! Windows through WASAPI, macOS through Core Audio, and Android through
+//! AAudio. Other systems have no sound here yet.
 
 use std::{marker::PhantomData, sync::atomic::AtomicBool, time::Duration};
 
@@ -29,9 +29,24 @@ mod coreaudio;
 #[cfg(target_os = "macos")]
 use coreaudio as platform;
 
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+#[cfg(target_os = "android")]
+mod aaudio;
+#[cfg(target_os = "android")]
+use aaudio as platform;
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android"
+)))]
 mod unsupported;
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android"
+)))]
 use unsupported as platform;
 
 /// Raises the calling thread to the priority audio threads run at, so a
@@ -113,7 +128,8 @@ fn windows_effects() -> bool {
 pub const AVAILABLE: bool = cfg!(any(
     target_os = "linux",
     target_os = "windows",
-    target_os = "macos"
+    target_os = "macos",
+    target_os = "android"
 ));
 
 /// The rate every stream runs at, unless it asks for another.
@@ -156,8 +172,11 @@ impl Format {
     }
 
     /// The bytes `duration` of this takes. The PulseAudio and WASAPI
-    /// backends size their buffers with it; CoreAudio has no use for it.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    /// backends size their buffers with it; CoreAudio and AAudio don't.
+    #[cfg_attr(
+        any(target_os = "macos", target_os = "android"),
+        allow(dead_code)
+    )]
     pub fn bytes(self, duration: Duration) -> usize {
         (u128::from(self.rate) * duration.as_micros() / 1_000_000) as usize * self.frame_bytes()
     }
@@ -394,6 +413,24 @@ mod tests {
         for start in (0..RATE as usize).step_by(frame.len() / 2) {
             for (at, pair) in frame.chunks_exact_mut(2).enumerate() {
                 pair.fill(tone(start + at));
+            }
+            output.write(&frame).unwrap();
+        }
+        output.drain().unwrap();
+    }
+
+    /// [`plays_a_tone`] in the other sample format: UI sounds play i16.
+    #[test]
+    #[ignore = "plays a tone"]
+    fn plays_an_i16_tone() {
+        let mut output =
+            Output::<i16>::open(None, "Test tone", RATE, 2, Some(Duration::from_millis(60)))
+                .unwrap();
+        let mut frame = [0i16; RATE as usize / 50 * 2];
+        for start in (0..RATE as usize).step_by(frame.len() / 2) {
+            for (at, pair) in frame.chunks_exact_mut(2).enumerate() {
+                let v = (tone(start + at) * f32::from(i16::MAX)) as i16;
+                pair.fill(v);
             }
             output.write(&frame).unwrap();
         }
