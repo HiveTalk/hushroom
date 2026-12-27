@@ -5,6 +5,9 @@ edition = "2024"
 rust-version = "1.97"
 publish = false
 license = "GPL-3.0-or-later"
+description = "Sovereign E2EE Cordn MLS desktop messenger with LiveKit calls"
+homepage = "https://hivetalk.org"
+repository = "https://github.com/HiveTalk/hushroom"
 
 [workspace]
 members = ["crates/hushroom-core", "crates/hushroom-cordn", "crates/chess-core", "crates/anthos-chess"]

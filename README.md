@@ -5,6 +5,10 @@
 <h1 align="center">Hushroom</h1>
 
 <p align="center">
+  <b>by <a href="https://hivetalk.org">HiveTalk</a></b>
+</p>
+
+<p align="center">
   <a href="#build-from-source"><img src="https://img.shields.io/badge/macOS%20%7C%20Linux%20%7C%20Windows-0078D4" alt="macOS, Linux, and Windows"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue" alt="License: GPL 3.0 or later"></a>
 </p>
@@ -114,4 +118,4 @@ See [Building](docs/building.md#checks).
 
 ## License
 
-Hushroom is free software licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). It is a fork of [Umbra](https://github.com/mycelium-apps/umbra), maintained by [HiveTalk](https://github.com/HiveTalk); Umbra evolved from Yapfast onto GPUI + `anthos-kit` and Cordn MLS. The history of both is kept in this repository.
+Hushroom by [HiveTalk](https://hivetalk.org) is free software licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). It is a fork of [Umbra](https://github.com/mycelium-apps/umbra); Umbra evolved from Yapfast onto GPUI + `anthos-kit` and Cordn MLS. The history of both is kept in this repository.

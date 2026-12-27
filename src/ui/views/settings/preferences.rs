@@ -941,7 +941,7 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
                 .density(CardDensity::Compact)
                 .title("Lineage & Cordn Specification")
                 .description(
-                    "Hushroom is a fork of Umbra, which grew out of Yapfast, and implements the Cordn protocol.",
+                    "Hushroom by HiveTalk is a fork of Umbra, which grew out of Yapfast, and implements the Cordn protocol.",
                 )
                 .header_action(Badge::new("Cordn MLS · RFC 9420").variant(BadgeVariant::Success))
                 .child(
