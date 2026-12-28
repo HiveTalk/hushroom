@@ -92,8 +92,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Pinned to 24.04, not ubuntu-latest: binaries built on the newest
+          # image demand its glibc (2.43) and fail on Ubuntu 24.04/Mint
+          # 22.x (2.39). 24.04's glibc runs everywhere newer too.
           - name: linux-x86_64
-            os: ubuntu-latest
+            os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
           - name: macos-arm64
             os: macos-latest
