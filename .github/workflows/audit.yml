@@ -37,5 +37,5 @@ jobs:
 
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          rust-version: "1.98.1"
+          rust-version: "1.100.0"
           command: check advisories sources

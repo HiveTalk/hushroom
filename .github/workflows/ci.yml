@@ -14,7 +14,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  RUSTUP_TOOLCHAIN: "1.98.1"
+  RUSTUP_TOOLCHAIN: "1.100.0"
 
 jobs:
   # What needs no build of the app: the docs' links, and formatting and Clippy
@@ -29,7 +29,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.98.1"
+          toolchain: "1.100.0"
           components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
@@ -75,7 +75,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.98.1"
+          toolchain: "1.100.0"
           targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
@@ -150,7 +150,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.98.1"
+          toolchain: "1.100.0"
 
       - uses: Swatinem/rust-cache@v2
         with:
