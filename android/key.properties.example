@@ -1,0 +1,10 @@
+# Copy to android/key.properties (gitignored) and fill in. Generate the
+# keystore with:
+#   keytool -genkeypair -v -keystore hushroom-release.jks -keyalg RSA \
+#     -keysize 4096 -validity 10000 -alias hushroom
+# Keep the .jks and these passwords in a password manager — losing them means
+# no app can ever update over an installed build.
+storeFile=hushroom-release.jks
+storePassword=
+keyAlias=hushroom
+keyPassword=

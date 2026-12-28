@@ -33,3 +33,9 @@ __pycache__/
 # releases"). The tests' own keys are tracked, and are the one exception.
 *.key
 !/src/update/testdata/*.key
+
+# Android release signing material — never commit the keystore or its passwords.
+/android/key.properties
+*.jks
+*.keystore
+!*.keystore.example

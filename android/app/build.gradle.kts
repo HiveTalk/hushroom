@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
@@ -6,16 +8,41 @@ val gpuiMobileSrc = providers.gradleProperty("gpuiMobileSrc")
     .orElse(providers.environmentVariable("GPUI_MOBILE_SRC"))
     .orNull
 
+// Release signing: key.properties (gitignored) holds storeFile/storePassword/
+// keyAlias/keyPassword. Without it, release builds stay unsigned — fine for
+// local size checks, not installable.
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("key.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+val hasReleaseKey = keystoreProperties.getProperty("storeFile") != null
+
+// Version comes from the root Cargo.toml so the crate, desktop releases and
+// the APK never drift. versionCode is monotonic semver: it must grow every
+// release (Android updates and store catalogs both require it).
+val cargoVersion = run {
+    val toml = rootProject.file("../Cargo.toml").readText()
+    Regex("""(?m)^version\s*=\s*"([^"]+)"""").find(toml)?.groupValues?.get(1) ?: "0.0.0"
+}
+val semverParts = Regex("""^(\d+)\.(\d+)\.(\d+)""").find(cargoVersion)
+val appVersionCode = semverParts?.let {
+    it.groupValues[1].toInt() * 1_000_000 +
+        it.groupValues[2].toInt() * 1_000 +
+        it.groupValues[3].toInt()
+} ?: 1
+
 android {
     namespace = "org.hivetalk.hushroom"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "org.hivetalk.hushroom"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.6-phase1a"
+        versionCode = appVersionCode
+        versionName = cargoVersion
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -24,8 +51,22 @@ android {
         manifestPlaceholders["nativeLibraryName"] = "hushroom_android"
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (hasReleaseKey) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -67,6 +108,9 @@ android {
 
     packaging {
         jniLibs {
+            // Compress the 74 MB native lib inside the APK: Obtainium users
+            // download over mobile data, and Android extracts at install.
+            useLegacyPackaging = true
             keepDebugSymbols += listOf(
                 "*/arm64-v8a/libhushroom_android.so",
                 "*/x86_64/libhushroom_android.so"

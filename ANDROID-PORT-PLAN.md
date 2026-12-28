@@ -234,11 +234,22 @@ messages, and respects soft keyboard + safe areas.
 
 ## Phase 3 — Distribution
 
-- Release signing, `versionCode`/`versionName`, ABI splits (`arm64-v8a` +
-  optional `x86_64`).
-- CI: `cargo-ndk` build → Gradle assemble → signed APK → GitHub Release.
-- Obtainium: stable APK asset names in GitHub Releases.
-- Zapp: Nostr listing + APK artifact.
+- Release signing: `android/key.properties` (gitignored) + `signingConfigs`
+  in `app/build.gradle.kts`; without it release builds stay unsigned.
+- Versioning: `versionCode = major*1e6 + minor*1e3 + patch`,
+  `versionName` = crate version, both read from root `Cargo.toml` (CI syncs
+  it to the release tag first).
+- ABI: `arm64-v8a` only — one universal APK, also satisfies a future Zapstore
+  listing.
+- Size: release `.so` is ~74 MB stripped; `useLegacyPackaging` compresses it
+  inside the APK → ~41 MB download (was 349 MB debug / 86 MB uncompressed).
+- CI: `release.yml` gained an `android` job (parallel to the desktop matrix,
+  `continue-on-error`) → signed `Hushroom-<ver>-android-arm64.apk` attached to
+  the same GitHub Release. Manual dispatches get `desktop`/`android`
+  checkboxes to build a subset; tag pushes build everything.
+- Early testing: tag `vX.Y.Z-rc.N` → GitHub **prerelease** (auto-detected
+  from the `-` suffix); testers sideload the APK directly — no store needed.
+  Obtainium works too (repo URL + "include prereleases"), Zapstore deferred.
 
 ## Fallback — if Phase 1A runtime GPUI fails
 
