@@ -1,6 +1,5 @@
-//! Notification taps: `HushroomActivity` forwards the `hushroom_room` intent
-//! extra here, and the value lands in `platform_hooks`' pending queue for the
-//! store to drain once the signed-in UI can act on it.
+//! Notification taps and warm deep links from `HushroomActivity`: forwarded
+//! into `platform_hooks`' bounded slots without logging room IDs or secret URIs.
 
 #[cfg(target_os = "android")]
 mod imp {
@@ -21,7 +20,25 @@ mod imp {
         if room.is_empty() {
             return;
         }
-        log::info!("notification tap: open room {room}");
         hushroom::platform_hooks::push_room_open(&room);
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_org_hivetalk_hushroom_HushroomActivity_nativeOnDeepLinkUrl<
+        'caller,
+    >(
+        mut unowned_env: jni::EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+        url: JString<'caller>,
+    ) {
+        let url = unowned_env
+            .with_env(|env| -> Result<String, jni::errors::Error> {
+                Ok(jni_helpers::get_string(env, &url))
+            })
+            .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+        if url.is_empty() {
+            return;
+        }
+        hushroom::platform_hooks::push_pending_link(&url);
     }
 }

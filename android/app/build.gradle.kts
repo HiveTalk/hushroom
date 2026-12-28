@@ -8,16 +8,27 @@ val gpuiMobileSrc = providers.gradleProperty("gpuiMobileSrc")
     .orElse(providers.environmentVariable("GPUI_MOBILE_SRC"))
     .orNull
 
-// Release signing: key.properties (gitignored) holds storeFile/storePassword/
-// keyAlias/keyPassword. Without it, release builds stay unsigned — fine for
-// local size checks, not installable.
+// Release signing: key.properties (gitignored) or ANDROID_KEY* env vars hold
+// storeFile/storePassword/keyAlias/keyPassword. Without all four, release
+// builds stay unsigned — fine for local size checks, not installable.
 val keystoreProperties = Properties().apply {
     val file = rootProject.file("key.properties")
     if (file.exists()) {
         file.inputStream().use { load(it) }
     }
 }
-val hasReleaseKey = keystoreProperties.getProperty("storeFile") != null
+fun signingValue(propKey: String, envKey: String): String? =
+    keystoreProperties.getProperty(propKey)?.takeIf { it.isNotEmpty() }
+        ?: System.getenv(envKey)?.takeIf { it.isNotEmpty() }
+
+val releaseStoreFile = signingValue("storeFile", "ANDROID_KEYSTORE_FILE")
+val releaseStorePassword = signingValue("storePassword", "ANDROID_KEYSTORE_PASSWORD")
+val releaseKeyAlias = signingValue("keyAlias", "ANDROID_KEY_ALIAS")
+val releaseKeyPassword = signingValue("keyPassword", "ANDROID_KEY_PASSWORD")
+val hasReleaseKey = releaseStoreFile != null &&
+    releaseStorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null
 
 // Version comes from the root Cargo.toml so the crate, desktop releases and
 // the APK never drift. versionCode is monotonic semver: it must grow every
@@ -54,10 +65,10 @@ android {
     signingConfigs {
         if (hasReleaseKey) {
             create("release") {
-                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
-                storePassword = keystoreProperties.getProperty("storePassword")
-                keyAlias = keystoreProperties.getProperty("keyAlias")
-                keyPassword = keystoreProperties.getProperty("keyPassword")
+                storeFile = rootProject.file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
             }
         }
     }

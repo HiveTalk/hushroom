@@ -613,7 +613,7 @@ pub struct HushroomStore {
     /// them (warm deep links, notification taps); drained by
     /// `drain_pending_external`.
     pub pending_links: std::collections::VecDeque<String>,
-    pub pending_room_opens: std::collections::VecDeque<String>,
+    pub pending_room_open: Option<String>,
     pub pending_invite_copy: Option<String>,
     pub sidebar_open: bool,
     /// Which chats the folder rail shows, in that sidebar layout.
@@ -1233,13 +1233,13 @@ impl HushroomStore {
                     .timer(Duration::from_millis(400))
                     .await;
                 let links = crate::platform_hooks::drain_pending_links();
-                let rooms = crate::platform_hooks::drain_room_opens();
-                if links.is_empty() && rooms.is_empty() {
+                let room = crate::platform_hooks::take_room_open();
+                if links.is_empty() && room.is_none() {
                     continue;
                 }
                 let ok = this
                     .update(cx, |store, cx| {
-                        store.ingest_external(links, rooms, cx);
+                        store.ingest_external(links, room, cx);
                     })
                     .is_ok();
                 if !ok {
@@ -1361,7 +1361,7 @@ impl HushroomStore {
 
             pending_link: if preview { None } else { open_link },
             pending_links: Default::default(),
-            pending_room_opens: Default::default(),
+            pending_room_open: None,
             pending_invite_copy: None,
             sidebar_open: initial_sidebar_open,
             chat_filter: Default::default(),
@@ -1827,7 +1827,7 @@ impl HushroomStore {
         self.active_settings = SettingsSection::Account;
         self.pending_link = None;
         self.pending_links.clear();
-        self.pending_room_opens.clear();
+        self.pending_room_open = None;
         self.mobile_drawer_open = false;
         self.theme_popover_open = false;
         self.call_chat_open = false;
@@ -3224,43 +3224,44 @@ impl HushroomStore {
         browser::open(link);
     }
 
-    /// Moves OS-delivered intents into the store's pending queues, then tries
+    /// Moves OS-delivered intents into the store's pending slots, then tries
     /// to act on everything queued.
     #[cfg(target_os = "android")]
     fn ingest_external(
         &mut self,
         links: Vec<String>,
-        rooms: Vec<String>,
+        room: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.pending_links.extend(links);
-        self.pending_room_opens.extend(rooms);
+        for link in links {
+            if self.pending_links.len() >= 8 {
+                self.pending_links.pop_front();
+            }
+            self.pending_links.push_back(link);
+        }
+        if let Some(room) = room {
+            self.pending_room_open = Some(room);
+        }
         self.drain_pending_external(cx);
     }
 
-    /// Acts on queued links and room opens once the account and the room list
+    /// Acts on queued links and room open once the account and the room list
     /// can take them: links wait for sign-in, a room open waits until its
-    /// room is listed. Runs from `after_state_change` too, so queued intents
-    /// fire on the state change that makes them possible rather than on the
-    /// next poll tick.
+    /// room is listed (latest tap wins, bounded to one slot).
     fn drain_pending_external(&mut self, cx: &mut Context<Self>) {
         if self.app.state.account.is_none()
-            || (self.pending_links.is_empty() && self.pending_room_opens.is_empty())
+            || (self.pending_links.is_empty() && self.pending_room_open.is_none())
         {
             return;
         }
         while let Some(link) = self.pending_links.pop_front() {
             self.handle_external_link(&link, cx);
         }
-        let mut index = 0;
-        while index < self.pending_room_opens.len() {
-            let room = self.pending_room_opens[index].clone();
-            if self.app.state.rooms.iter().any(|listed| listed.id == room) {
-                self.pending_room_opens.remove(index);
-                self.dispatch(Action::Open(room), cx);
-            } else {
-                index += 1;
-            }
+        if let Some(room) = self.pending_room_open.as_ref()
+            && self.app.state.rooms.iter().any(|listed| listed.id == *room)
+            && let Some(room) = self.pending_room_open.take()
+        {
+            self.dispatch(Action::Open(room), cx);
         }
         cx.notify();
     }
@@ -3789,7 +3790,7 @@ impl HushroomStore {
     /// [`Self::ensure_call_timers`]; the platform hooks no-op elsewhere.
     fn sync_call_audio(&mut self, cx: &mut Context<Self>) {
         let in_call = self.app.state.voice.active();
-        let camera_on = self.app.state.voice.camera_phase != voice::CameraPhase::Off;
+        let camera_on = self.app.state.voice.camera_phase == voice::CameraPhase::On;
         let want = in_call.then_some(camera_on);
         if self.call_audio_mode == want {
             return;

@@ -2,11 +2,10 @@
  * decodes, one extractor and codec per track so their positions never tangle.
  * The file is a complete local tempfile — Cordn media decrypts fully before
  * playback — so the decoder reads a path, not a stream. Mirrors video.c's
- * hushroom_video_* contract for video.rs's Android backend: pictures come out
- * as YUV planes the caller scales to RGBA, sound as interleaved floats. */
-#include <android/log.h>
+ * hushroom_video_* contract for video.rs's Android backend: pictures are
+ * unpacked, cropped and rotated into tight I420 and scaled to RGBA via libyuv,
+ * and sound comes out as interleaved floats. */
 #include <fcntl.h>
-#include <math.h>
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaExtractor.h>
 #include <media/NdkMediaFormat.h>
@@ -17,13 +16,17 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "libyuv/convert_argb.h"
+#include "libyuv/rotate.h"
+#include "libyuv/scale.h"
+
 /* What hushroom_video_android_next returns; video.c's values. */
 enum { END = 0, PICTURE = 1, SOUND = 2, HELD = 3, FAILED = -1, UNSUPPORTED = -2 };
 
 enum { TRACK_NONE = 0, TRACK_VIDEO = 1, TRACK_AUDIO = 2 };
 
 /* COLOR_FormatYUV420* as AOSP's codec.h defines them; the NDK headers don't
- * export the constants. */
+ * export the constants. 0x15 is NV12 (Y + interleaved U, V); 0x13 is I420. */
 enum {
     COLOR_YUV420_PLANAR = 0x13,
     COLOR_YUV420_SEMIPLANAR = 0x15,
@@ -40,6 +43,7 @@ enum {
 #define KEY_CROP_BOTTOM "crop-bottom"
 #define KEY_COLOR_RANGE "color-range"
 #define KEY_COLOR_STANDARD "color-standard"
+#define KEY_ROTATION "rotation-degrees"
 #define KEY_PCM_ENCODING "pcm-encoding"
 #define KEY_BITS_PER_SAMPLE "bits-per-sample"
 
@@ -67,13 +71,10 @@ struct hushroom_video_android_info {
     int channels;
 };
 
-/* A decoded picture's planes, copied out of the codec buffer tightly:
- * Y then chroma, rows back to back. `w`/`h` are the coded size; the crop
- * rect, when the format gave one, is the part that shows. */
+/* A decoded picture already cropped and rotated into tight I420: Y (w*h),
+ * then U (cw*ch), then V (cw*ch). */
 struct pic {
     int w, h;
-    int crop_l, crop_t, crop_r, crop_b;
-    int color; /* COLOR_YUV420_PLANAR or COLOR_YUV420_SEMIPLANAR */
     int full_range, bt709;
     uint8_t *data;
     size_t len;
@@ -102,6 +103,7 @@ struct track {
     int stride[3];
     int slice_h;
     int crop_l, crop_t, crop_r, crop_b, have_crop;
+    int rotation; /* 0, 90, 180, or 270 clockwise */
     int full_range, bt709;
     int rate, channels, pcm_encoding, bits_per_sample;
     /* Decoded outputs waiting for next() to hand out. */
@@ -119,6 +121,9 @@ struct track {
 struct hushroom_video_android {
     struct track video;
     struct track audio;
+    /* Reusable I420 scratch buffer when hushroom_video_android_picture scales. */
+    uint8_t *scaled;
+    size_t scaled_size;
     /* The fd both extractors share when setDataSource(path) failed; -1 when
      * the path worked and nothing needs closing. */
     int fd;
@@ -152,6 +157,7 @@ void hushroom_video_android_free(struct hushroom_video_android *video) {
     if (!video) return;
     track_clear(&video->video);
     track_clear(&video->audio);
+    free(video->scaled);
     if (video->fd >= 0) close(video->fd);
     free(video);
 }
@@ -168,15 +174,22 @@ static int64_t format_int64(AMediaFormat *format, const char *key, int64_t fallb
     return AMediaFormat_getInt64(format, key, &value) ? value : fallback;
 }
 
-/* The display crop as left, top, right, bottom; false when the format has
- * none. Codecs report it either as a "crop" buffer of four int32s or as the
- * four crop-* integer keys. */
+static int normalize_rotation(int degrees) {
+    int r = ((degrees % 360) + 360) % 360;
+    if (r == 90 || r == 180 || r == 270) return r;
+    return 0;
+}
+
+/* The display crop as inclusive left, top, right, bottom; false when the
+ * format has none. Codecs report it either as a "crop" buffer of four int32s
+ * or as the four crop-* integer keys. */
 static int format_crop(AMediaFormat *format, int *l, int *t, int *r, int *b) {
     void *data = NULL;
     size_t size = 0;
     if (AMediaFormat_getBuffer(format, KEY_DISPLAY_CROP, &data, &size) && data &&
         size >= 4 * sizeof(int32_t)) {
-        const int32_t *rect = data;
+        int32_t rect[4];
+        memcpy(rect, data, sizeof rect);
         *l = rect[0];
         *t = rect[1];
         *r = rect[2];
@@ -215,25 +228,26 @@ static void read_output_format(struct track *t) {
         t->out_w = format_int(format, AMEDIAFORMAT_KEY_WIDTH, 0);
         t->out_h = format_int(format, AMEDIAFORMAT_KEY_HEIGHT, 0);
         t->color_format = format_int(format, AMEDIAFORMAT_KEY_COLOR_FORMAT, 0);
-        t->stride[0] = format_int(format, AMEDIAFORMAT_KEY_STRIDE, t->out_w);
-        /* One stride key covers the planes; 4:2:0 chroma is half-width. */
-        t->stride[1] = t->stride[0] / 2;
-        t->stride[2] = t->stride[0] / 2;
-        t->slice_h = format_int(format, KEY_SLICE_HEIGHT, t->out_h);
+        int raw_stride = format_int(format, AMEDIAFORMAT_KEY_STRIDE, t->out_w);
+        t->stride[0] = raw_stride > 0 ? raw_stride : t->out_w;
+        /* One stride key covers the planes; I420 chroma is half-width, rounded
+         * up so an odd width still holds every chroma sample. */
+        t->stride[1] = (t->stride[0] + 1) / 2;
+        t->stride[2] = (t->stride[0] + 1) / 2;
+        int raw_slice = format_int(format, KEY_SLICE_HEIGHT, t->out_h);
+        t->slice_h = raw_slice > 0 ? raw_slice : t->out_h;
         t->have_crop = format_crop(
             format, &t->crop_l, &t->crop_t, &t->crop_r, &t->crop_b);
+        int rot = format_int(format, KEY_ROTATION, -1);
+        if (rot >= 0) {
+            t->rotation = normalize_rotation(rot);
+        }
         /* COLOR_RANGE_*: limited is 1, full is 2; absent defaults limited. */
         t->full_range = format_int(format, KEY_COLOR_RANGE, 1) == 2;
         /* COLOR_STANDARD_*: BT709 is 1, the BT601 variants are 2 and up;
          * absent (-1) leaves the resolution heuristic to copy_picture. */
         int standard = format_int(format, KEY_COLOR_STANDARD, -1);
         t->bt709 = standard == 1 ? 1 : (standard < 0 ? -1 : 0);
-        __android_log_print(ANDROID_LOG_INFO, "hushroom-video",
-                            "video out %dx%d color=0x%x stride=%d slice=%d "
-                            "crop=%d range=%d std=%d",
-                            t->out_w, t->out_h, t->color_format, t->stride[0],
-                            t->slice_h, t->have_crop, (int)t->full_range,
-                            standard);
     } else {
         t->rate = format_int(format, AMEDIAFORMAT_KEY_SAMPLE_RATE, 0);
         t->channels = format_int(format, AMEDIAFORMAT_KEY_CHANNEL_COUNT, 0);
@@ -311,6 +325,10 @@ static int open_track(struct track *t, AMediaExtractor *ex, int index, int kind)
         AMediaFormat_delete(format);
         return -1;
     }
+    int initial_rotation = 0;
+    if (kind == TRACK_VIDEO) {
+        initial_rotation = normalize_rotation(format_int(format, KEY_ROTATION, 0));
+    }
     AMediaFormat_delete(format);
     AMediaCodec *codec = NULL;
     if (kind == TRACK_VIDEO) {
@@ -327,6 +345,7 @@ static int open_track(struct track *t, AMediaExtractor *ex, int index, int kind)
     t->codec = codec;
     t->kind = kind;
     t->track_index = index;
+    t->rotation = initial_rotation;
     AMediaExtractor_selectTrack(ex, (size_t)index);
     read_output_format(t);
     return 0;
@@ -351,7 +370,7 @@ struct hushroom_video_android *hushroom_video_android_open(const char *path, int
             return NULL;
         }
         struct stat st;
-        if (fstat(fd, &st) != 0) {
+        if (fstat(fd, &st) != 0 || st.st_size < 0) {
             close(fd);
             AMediaExtractor_delete(probe);
             return NULL;
@@ -364,7 +383,7 @@ struct hushroom_video_android *hushroom_video_android_open(const char *path, int
         }
     } else {
         struct stat st;
-        if (stat(path, &st) == 0) file_size = st.st_size;
+        if (stat(path, &st) == 0 && st.st_size >= 0) file_size = st.st_size;
     }
     int video_index = -1, audio_index = -1;
     pick_tracks(probe, &video_index, &audio_index);
@@ -378,20 +397,40 @@ struct hushroom_video_android *hushroom_video_android_open(const char *path, int
             AMediaFormat_delete(format);
         }
     }
-    /* The container's claims for the report: coded size and sound layout. */
+    /* The container's display size (accounting for inclusive crop and rotation)
+     * and sound layout. */
     if (video_index >= 0) {
         AMediaFormat *format = AMediaExtractor_getTrackFormat(probe, (size_t)video_index);
         if (format) {
-            info->width = format_int(format, AMEDIAFORMAT_KEY_WIDTH, 0);
-            info->height = format_int(format, AMEDIAFORMAT_KEY_HEIGHT, 0);
+            int w = format_int(format, AMEDIAFORMAT_KEY_WIDTH, 0);
+            int h = format_int(format, AMEDIAFORMAT_KEY_HEIGHT, 0);
+            int cl = 0, ct = 0, cr = 0, cb = 0;
+            if (w > 0 && h > 0 && format_crop(format, &cl, &ct, &cr, &cb)) {
+                if (cl >= 0 && ct >= 0 && cr >= cl && cb >= ct && cr < w && cb < h) {
+                    w = cr - cl + 1;
+                    h = cb - ct + 1;
+                }
+            }
+            if (w < 0 || w > MAX_SIDE) w = 0;
+            if (h < 0 || h > MAX_SIDE) h = 0;
+            int rot = normalize_rotation(format_int(format, KEY_ROTATION, 0));
+            if (rot == 90 || rot == 270) {
+                info->width = h;
+                info->height = w;
+            } else {
+                info->width = w;
+                info->height = h;
+            }
             AMediaFormat_delete(format);
         }
     }
     if (sound && audio_index >= 0) {
         AMediaFormat *format = AMediaExtractor_getTrackFormat(probe, (size_t)audio_index);
         if (format) {
-            info->sample_rate = format_int(format, AMEDIAFORMAT_KEY_SAMPLE_RATE, 0);
-            info->channels = format_int(format, AMEDIAFORMAT_KEY_CHANNEL_COUNT, 0);
+            int sr = format_int(format, AMEDIAFORMAT_KEY_SAMPLE_RATE, 0);
+            int ch = format_int(format, AMEDIAFORMAT_KEY_CHANNEL_COUNT, 0);
+            info->sample_rate = sr > 0 ? sr : 0;
+            info->channels = ch > 0 && ch <= 16 ? ch : 0;
             AMediaFormat_delete(format);
         }
     }
@@ -475,104 +514,121 @@ static int feed_track(struct track *t) {
     return fed;
 }
 
-/* Chroma plane geometry for 4:2:0 from the coded size. */
-static void plane_dims(const struct track *t, int *yw, int *yh, int *cw, int *ch) {
-    *yw = t->out_w;
-    *yh = t->slice_h > 0 ? t->slice_h : t->out_h;
-    *cw = (*yw + 1) / 2;
-    *ch = (*yh + 1) / 2;
-}
-
-/* Copies one decoded video buffer's planes out tightly. Returns 0 on success,
- * -1 on failure, -2 when the color format isn't one Hushroom shows. */
+/* Unpacks, crops, and rotates one decoded video buffer into tight I420 via
+ * libyuv. Returns 0 on success, -1 on failure, -2 when the color format isn't
+ * one Hushroom shows. */
 static int copy_picture(struct track *t, const uint8_t *buffer, size_t capacity,
                         int64_t pts_us) {
     if (t->color_format != COLOR_YUV420_PLANAR && t->color_format != COLOR_YUV420_SEMIPLANAR) {
         return -2;
     }
-    int yw, yh, cw, ch;
-    plane_dims(t, &yw, &yh, &cw, &ch);
-    if (yw <= 0 || yh <= 0 || yw > MAX_SIDE || yh > MAX_SIDE) return -1;
-    if (t->bt709 < 0) {
-        /* The codec didn't say: HD and up is BT.709, smaller BT.601, the
-         * split broadcast practice uses. */
-        t->bt709 = (yw >= 1280 || yh >= 720) ? 1 : 0;
+    int yw = t->out_w;
+    int yh = t->slice_h >= t->out_h ? t->slice_h : t->out_h;
+    if (yw <= 0 || t->out_h <= 0 || yh <= 0 || yw > MAX_SIDE || yh > MAX_SIDE) {
+        return -1;
     }
-    size_t y_rows = (size_t)yh;
-    size_t y_size = (size_t)t->stride[0] * y_rows;
-    /* Chroma rows: half the luma height for 4:2:0. */
-    size_t c_rows = (size_t)((yh + 1) / 2);
-    /* The buffer must hold every plane at its stride. */
-    size_t needed;
-    if (t->color_format == COLOR_YUV420_SEMIPLANAR) {
-        needed = y_size + ((size_t)t->stride[0] + (size_t)(t->stride[0] & 1)) * c_rows;
-    } else {
-        needed = y_size + (size_t)t->stride[1] * c_rows + (size_t)t->stride[2] * c_rows;
-    }
-    if (needed > capacity) return -1;
+    int cw = (yw + 1) / 2;
+    int ch = (yh + 1) / 2;
 
-    /* Tight copy: each row's coded width, rows packed. */
-    size_t tight_y = (size_t)yw * y_rows;
-    uint8_t *data;
-    uint8_t *c_out;
-    size_t tight_c;
+    int y_stride = t->stride[0] > 0 ? t->stride[0] : yw;
+    if (y_stride < yw || y_stride > MAX_SIDE * 4) return -1;
+    size_t y_size = (size_t)y_stride * (size_t)yh;
+
     if (t->color_format == COLOR_YUV420_SEMIPLANAR) {
-        /* Interleaved VU: two bytes per chroma pair, so an odd luma width
-         * rounds the row up to whole pairs. */
-        int cv = yw + (yw & 1);
-        tight_c = (size_t)cv * c_rows;
-        data = malloc(tight_y + tight_c);
-        if (!data) return -1;
-        c_out = data + tight_y;
-        const uint8_t *c_in = buffer + y_size;
-        for (size_t row = 0; row < c_rows; row++) {
-            memcpy(c_out + row * (size_t)cv, c_in + row * (size_t)t->stride[0],
-                   (size_t)cv);
-        }
+        /* NV12: interleaved U, V pairs — each chroma row needs 2 * cw bytes. */
+        if ((size_t)y_stride < 2 * (size_t)cw) return -1;
+        size_t needed = y_size + (size_t)(ch - 1) * (size_t)y_stride + 2 * (size_t)cw;
+        if (needed > capacity) return -1;
     } else {
-        tight_c = 2 * (size_t)cw * c_rows;
-        data = malloc(tight_y + tight_c);
-        if (!data) return -1;
-        c_out = data + tight_y;
-        const uint8_t *u_in = buffer + y_size;
-        const uint8_t *v_in = buffer + y_size + (size_t)t->stride[1] * c_rows;
-        uint8_t *u_out = c_out;
-        uint8_t *v_out = c_out + (size_t)cw * c_rows;
-        for (size_t row = 0; row < c_rows; row++) {
-            memcpy(u_out + row * (size_t)cw, u_in + row * (size_t)t->stride[1],
-                   (size_t)cw);
-            memcpy(v_out + row * (size_t)cw, v_in + row * (size_t)t->stride[2],
-                   (size_t)cw);
+        int c_stride = t->stride[1] > 0 ? t->stride[1] : cw;
+        if (c_stride < cw || c_stride > MAX_SIDE * 4) return -1;
+        size_t c_plane = (size_t)c_stride * (size_t)ch;
+        size_t needed = y_size + c_plane + (size_t)(ch - 1) * (size_t)c_stride + (size_t)cw;
+        if (needed > capacity) return -1;
+    }
+
+    if (t->bt709 < 0) {
+        /* Broadcast split when the codec omitted COLOR_STANDARD: HD+ is BT.709. */
+        t->bt709 = (yw >= 1280 || t->out_h >= 720) ? 1 : 0;
+    }
+
+    /* Inclusive crop rect within the coded frame, aligned to 4:2:0 pairs. */
+    int cl = 0, ct = 0, cr = t->out_w - 1, cb = t->out_h - 1;
+    if (t->have_crop) {
+        int l = t->crop_l < 0 ? 0 : (t->crop_l >= t->out_w ? t->out_w - 1 : t->crop_l);
+        int top = t->crop_t < 0 ? 0 : (t->crop_t >= t->out_h ? t->out_h - 1 : t->crop_t);
+        int r = t->crop_r < 0 ? 0 : (t->crop_r >= t->out_w ? t->out_w - 1 : t->crop_r);
+        int b = t->crop_b < 0 ? 0 : (t->crop_b >= t->out_h ? t->out_h - 1 : t->crop_b);
+        if (r >= l && b >= top) {
+            cl = l & ~1;
+            ct = top & ~1;
+            cr = r;
+            cb = b;
         }
     }
-    {
-        uint8_t *y_out = data;
-        const uint8_t *y_in = buffer;
-        for (size_t row = 0; row < y_rows; row++) {
-            memcpy(y_out + row * (size_t)yw, y_in + row * (size_t)t->stride[0],
-                   (size_t)yw);
-        }
+    int src_w = cr - cl + 1;
+    int src_h = cb - ct + 1;
+    if (src_w <= 0 || src_h <= 0) return -1;
+
+    enum RotationMode mode = kRotate0;
+    if (t->rotation == 90) mode = kRotate90;
+    else if (t->rotation == 180) mode = kRotate180;
+    else if (t->rotation == 270) mode = kRotate270;
+
+    int dst_w = (mode == kRotate90 || mode == kRotate270) ? src_h : src_w;
+    int dst_h = (mode == kRotate90 || mode == kRotate270) ? src_w : src_h;
+    int dst_cw = (dst_w + 1) / 2;
+    int dst_ch = (dst_h + 1) / 2;
+    size_t luma_len = (size_t)dst_w * (size_t)dst_h;
+    size_t chroma_len = (size_t)dst_cw * (size_t)dst_ch;
+    size_t total_len = luma_len + 2 * chroma_len;
+
+    uint8_t *data = malloc(total_len);
+    if (!data) return -1;
+    uint8_t *dst_y = data;
+    uint8_t *dst_u = dst_y + luma_len;
+    uint8_t *dst_v = dst_u + chroma_len;
+
+    const uint8_t *src_y = buffer + (size_t)ct * (size_t)y_stride + (size_t)cl;
+    int rc;
+    if (t->color_format == COLOR_YUV420_SEMIPLANAR) {
+        const uint8_t *src_uv =
+            buffer + y_size + (size_t)(ct / 2) * (size_t)y_stride + (size_t)cl;
+        rc = NV12ToI420Rotate(src_y, y_stride, src_uv, y_stride,
+                              dst_y, dst_w, dst_u, dst_cw, dst_v, dst_cw,
+                              src_w, src_h, mode);
+    } else {
+        int c_stride = t->stride[1] > 0 ? t->stride[1] : cw;
+        size_t c_plane = (size_t)c_stride * (size_t)ch;
+        const uint8_t *src_u =
+            buffer + y_size + (size_t)(ct / 2) * (size_t)c_stride + (size_t)(cl / 2);
+        const uint8_t *src_v =
+            buffer + y_size + c_plane + (size_t)(ct / 2) * (size_t)c_stride + (size_t)(cl / 2);
+        rc = I420Rotate(src_y, y_stride, src_u, c_stride, src_v, c_stride,
+                        dst_y, dst_w, dst_u, dst_cw, dst_v, dst_cw,
+                        src_w, src_h, mode);
     }
+    if (rc != 0) {
+        free(data);
+        return -1;
+    }
+
     pic_clear(&t->pic);
-    t->pic.w = yw;
-    t->pic.h = yh;
-    t->pic.crop_l = t->have_crop ? t->crop_l : 0;
-    t->pic.crop_t = t->have_crop ? t->crop_t : 0;
-    t->pic.crop_r = t->have_crop ? t->crop_r : 0;
-    t->pic.crop_b = t->have_crop ? t->crop_b : 0;
-    t->pic.color = t->color_format;
+    t->pic.w = dst_w;
+    t->pic.h = dst_h;
     t->pic.full_range = t->full_range;
     t->pic.bt709 = t->bt709;
     t->pic.data = data;
-    t->pic.len = tight_y + tight_c;
+    t->pic.len = total_len;
     t->pic.pts_ms = pts_us / 1000;
     t->have_pic = 1;
     return 0;
 }
 
 /* Converts one decoded PCM buffer to interleaved f32 and holds it as the
- * track's pending sound. */
-static int copy_sound(struct track *t, const uint8_t *buffer, size_t capacity,
+ * track's pending sound. Uses memcpy for unaligned-safe reads when a codec
+ * reports a non-zero buffer offset. */
+static int copy_sound(struct track *t, const uint8_t *buffer, size_t size,
                       int64_t pts_us) {
     int channels = t->channels > 0 ? t->channels : 2;
     if (channels <= 0 || channels > 16) return -1;
@@ -592,27 +648,29 @@ static int copy_sound(struct track *t, const uint8_t *buffer, size_t capacity,
     }
     size_t frame_bytes = (size_t)bytes * (size_t)channels;
     if (frame_bytes == 0) return -1;
-    size_t frames = capacity / frame_bytes;
+    size_t frames = size / frame_bytes;
     if (frames == 0) return 0;
-    float *samples = malloc(frames * (size_t)channels * sizeof(float));
-    if (!samples) return -1;
     size_t count = frames * (size_t)channels;
+    if (count > SIZE_MAX / sizeof(float)) return -1;
+    float *samples = malloc(count * sizeof(float));
+    if (!samples) return -1;
     if (is_float) {
         memcpy(samples, buffer, count * sizeof(float));
     } else if (bytes == 4) {
-        const int32_t *in = (const int32_t *)buffer;
         for (size_t i = 0; i < count; i++) {
-            samples[i] = (float)in[i] / 2147483648.0f;
+            int32_t s;
+            memcpy(&s, buffer + i * 4, sizeof s);
+            samples[i] = (float)s / 2147483648.0f;
         }
     } else if (bytes == 2) {
-        const int16_t *in = (const int16_t *)buffer;
         for (size_t i = 0; i < count; i++) {
-            samples[i] = (float)in[i] / 32768.0f;
+            int16_t s;
+            memcpy(&s, buffer + i * 2, sizeof s);
+            samples[i] = (float)s / 32768.0f;
         }
     } else {
-        const uint8_t *in = buffer;
         for (size_t i = 0; i < count; i++) {
-            samples[i] = ((float)in[i] - 128.0f) / 128.0f;
+            samples[i] = ((float)buffer[i] - 128.0f) / 128.0f;
         }
     }
     snd_clear(&t->snd);
@@ -650,18 +708,20 @@ static int drain_track(struct track *t) {
         }
         size_t capacity = 0;
         uint8_t *buffer = AMediaCodec_getOutputBuffer(t->codec, (size_t)index, &capacity);
-        if (buffer && info.size > 0) {
+        if (buffer && info.size > 0 && info.offset >= 0 &&
+            (size_t)info.offset <= capacity &&
+            (size_t)info.size <= capacity - (size_t)info.offset) {
+            const uint8_t *payload = buffer + (size_t)info.offset;
+            size_t avail = capacity - (size_t)info.offset;
             if (t->kind == TRACK_VIDEO) {
-                /* The buffer's real capacity bounds the plane math; info.size
-                 * is the bytes this output wrote. */
-                int copied = copy_picture(t, buffer, capacity, info.presentationTimeUs);
+                int copied = copy_picture(t, payload, avail, info.presentationTimeUs);
                 if (copied == -2) {
                     AMediaCodec_releaseOutputBuffer(t->codec, (size_t)index, false);
                     t->dead = 2;
                     return -2;
                 }
             } else {
-                copy_sound(t, buffer, (size_t)info.size, info.presentationTimeUs);
+                copy_sound(t, payload, (size_t)info.size, info.presentationTimeUs);
             }
         }
         AMediaCodec_releaseOutputBuffer(t->codec, (size_t)index, false);
@@ -747,178 +807,68 @@ int hushroom_video_android_next(struct hushroom_video_android *video, int64_t *t
 }
 
 /* Writes the picture last returned by next() into `rgba` at `width` by
- * `height`, scaling the YUV planes bilinearly into BT.601/709 RGB. */
+ * `height` via libyuv's NEON scaler and BT.601/709 YUV->RGBA matrix. */
 int hushroom_video_android_picture(struct hushroom_video_android *video,
                                    unsigned char *rgba, int width, int height) {
-    struct pic *pic = &video->video.cur_pic;
-    if (!video->video.have_cur_pic || !pic->data || width <= 0 || height <= 0) return -1;
-
-    /* The visible rect: the crop when the format gave one, else the frame. */
-    int vis_l = 0, vis_t = 0, vis_r = pic->w, vis_b = pic->h;
-    if (pic->crop_r > pic->crop_l && pic->crop_b > pic->crop_t) {
-        vis_l = pic->crop_l;
-        vis_t = pic->crop_t;
-        vis_r = pic->crop_r;
-        vis_b = pic->crop_b;
+    const struct pic *pic = &video->video.cur_pic;
+    if (!video->video.have_cur_pic || !pic->data || width <= 0 || height <= 0 ||
+        width > MAX_SIDE || height > MAX_SIDE) {
+        return FAILED;
     }
-    int vis_w = vis_r - vis_l;
-    int vis_h = vis_b - vis_t;
-    if (vis_w <= 0 || vis_h <= 0) return -1;
 
-    int cw = (pic->w + 1) / 2;
-    int ch = (pic->h + 1) / 2;
-    /* Plane pointers into the tight copy. */
-    const uint8_t *y_plane = pic->data;
-    const uint8_t *c_plane = pic->data + (size_t)pic->w * pic->h;
-    int planar = pic->color == COLOR_YUV420_PLANAR;
-    const uint8_t *u_plane = planar ? c_plane : NULL;
-    const uint8_t *v_plane = planar ? c_plane + (size_t)cw * ch : NULL;
+    int src_cw = (pic->w + 1) / 2;
+    int src_ch = (pic->h + 1) / 2;
+    const uint8_t *y = pic->data;
+    const uint8_t *u = y + (size_t)pic->w * (size_t)pic->h;
+    const uint8_t *v = u + (size_t)src_cw * (size_t)src_ch;
+    int y_stride = pic->w;
+    int u_stride = src_cw;
+    int v_stride = src_cw;
 
-    /* Studio-swing coefficients: Y' is (Y-16)*255/219 for limited range, and
-     * chroma differences are (sample-128) on the 224-wide limited scale or
-     * the 255-wide full scale. The tables are the standard BT.601/709 ones. */
-    double y_mul, r_cr, g_cb, g_cr, b_cb;
-    if (pic->full_range) {
-        y_mul = 1.0;
-        if (pic->bt709) {
-            /* BT.709 full-range (JPEG-style) coefficients. */
-            r_cr = 1.5748;
-            g_cb = -0.1873;
-            g_cr = -0.4681;
-            b_cb = 1.8556;
-        } else {
-            r_cr = 1.402;
-            g_cb = -0.344136;
-            g_cr = -0.714136;
-            b_cb = 1.772;
+    if (width != pic->w || height != pic->h) {
+        int dst_cw = (width + 1) / 2;
+        int dst_ch = (height + 1) / 2;
+        size_t luma = (size_t)width * (size_t)height;
+        size_t chroma = (size_t)dst_cw * (size_t)dst_ch;
+        size_t need = luma + 2 * chroma;
+        if (video->scaled_size < need) {
+            uint8_t *grown = realloc(video->scaled, need);
+            if (!grown) return FAILED;
+            video->scaled = grown;
+            video->scaled_size = need;
         }
-    } else if (pic->bt709) {
-        y_mul = 255.0 / 219.0;
-        r_cr = 1.793;
-        g_cb = -0.533;
-        g_cr = -0.213;
-        b_cb = 2.112;
-    } else {
-        y_mul = 255.0 / 219.0;
-        r_cr = 1.596;
-        g_cb = -0.392;
-        g_cr = -0.813;
-        b_cb = 2.017;
+        uint8_t *sy = video->scaled;
+        uint8_t *su = sy + luma;
+        uint8_t *sv = su + chroma;
+        enum FilterMode filter =
+            (width < pic->w || height < pic->h) ? kFilterBox : kFilterBilinear;
+        if (I420Scale(y, y_stride, u, u_stride, v, v_stride, pic->w, pic->h,
+                      sy, width, su, dst_cw, sv, dst_cw, width, height, filter) != 0) {
+            return FAILED;
+        }
+        y = sy;
+        u = su;
+        v = sv;
+        y_stride = width;
+        u_stride = dst_cw;
+        v_stride = dst_cw;
     }
-    double y_sub = pic->full_range ? 0.0 : 16.0;
 
-    for (int oy = 0; oy < height; oy++) {
-        /* Source position in the visible rect, top-left convention. */
-        double sy = (oy + 0.5) * vis_h / height - 0.5 + vis_t;
-        int y0 = (int)floor(sy);
-        double fy = sy - y0;
-        if (y0 < 0) {
-            y0 = 0;
-            fy = 0;
-        }
-        if (y0 >= pic->h - 1) {
-            y0 = pic->h > 1 ? pic->h - 2 : 0;
-            fy = 0;
-        }
-        int y1 = y0 + 1 < pic->h ? y0 + 1 : y0;
-        for (int ox = 0; ox < width; ox++) {
-            double sx = (ox + 0.5) * vis_w / width - 0.5 + vis_l;
-            int x0 = (int)floor(sx);
-            double fx = sx - x0;
-            if (x0 < 0) {
-                x0 = 0;
-                fx = 0;
-            }
-            if (x0 >= pic->w - 1) {
-                x0 = pic->w > 1 ? pic->w - 2 : 0;
-                fx = 0;
-            }
-            int x1 = x0 + 1 < pic->w ? x0 + 1 : x0;
-
-            /* Luma: full-res bilinear. */
-            double yv = y_plane[(size_t)y0 * pic->w + x0] * (1 - fx) * (1 - fy) +
-                         y_plane[(size_t)y0 * pic->w + x1] * fx * (1 - fy) +
-                         y_plane[(size_t)y1 * pic->w + x0] * (1 - fx) * fy +
-                         y_plane[(size_t)y1 * pic->w + x1] * fx * fy;
-            double y = (yv - y_sub) * y_mul;
-
-            /* Chroma at half resolution, in coded-plane coordinates. */
-            double csx = sx * 0.5;
-            double csy = sy * 0.5;
-            int cu0 = (int)floor(csx);
-            double cfx = csx - cu0;
-            int cv0 = (int)floor(csy);
-            double cfy = csy - cv0;
-            if (cu0 < 0) {
-                cu0 = 0;
-                cfx = 0;
-            }
-            if (cu0 >= cw - 1) {
-                cu0 = cw > 1 ? cw - 2 : 0;
-                cfx = 0;
-            }
-            if (cv0 < 0) {
-                cv0 = 0;
-                cfy = 0;
-            }
-            if (cv0 >= ch - 1) {
-                cv0 = ch > 1 ? ch - 2 : 0;
-                cfy = 0;
-            }
-            int cu1 = cu0 + 1 < cw ? cu0 + 1 : cu0;
-            int cv1 = cv0 + 1 < ch ? cv0 + 1 : cv0;
-
-            double u, v;
-            if (planar) {
-                double u00 = u_plane[(size_t)cv0 * cw + cu0];
-                double u01 = u_plane[(size_t)cv0 * cw + cu1];
-                double u10 = u_plane[(size_t)cv1 * cw + cu0];
-                double u11 = u_plane[(size_t)cv1 * cw + cu1];
-                double v00 = v_plane[(size_t)cv0 * cw + cu0];
-                double v01 = v_plane[(size_t)cv0 * cw + cu1];
-                double v10 = v_plane[(size_t)cv1 * cw + cu0];
-                double v11 = v_plane[(size_t)cv1 * cw + cu1];
-                u = (u00 * (1 - cfx) + u01 * cfx) * (1 - cfy) +
-                    (u10 * (1 - cfx) + u11 * cfx) * cfy;
-                v = (v00 * (1 - cfx) + v01 * cfx) * (1 - cfy) +
-                    (v10 * (1 - cfx) + v11 * cfx) * cfy;
-            } else {
-                /* Interleaved VU (NV12): even bytes V, odd bytes U, bilinear
-                 * over the four corners. Tight rows hold whole pairs, so an
-                 * odd width rounds the stride up. */
-                int cs = pic->w + (pic->w & 1);
-                const uint8_t *row0 = c_plane + (size_t)cv0 * cs;
-                const uint8_t *row1 = c_plane + (size_t)cv1 * cs;
-                u = row0[cu0 * 2 + 1] * (1 - cfx) * (1 - cfy) +
-                    row0[cu1 * 2 + 1] * cfx * (1 - cfy) +
-                    row1[cu0 * 2 + 1] * (1 - cfx) * cfy +
-                    row1[cu1 * 2 + 1] * cfx * cfy;
-                v = row0[cu0 * 2] * (1 - cfx) * (1 - cfy) +
-                    row0[cu1 * 2] * cfx * (1 - cfy) +
-                    row1[cu0 * 2] * (1 - cfx) * cfy +
-                    row1[cu1 * 2] * cfx * cfy;
-            }
-            u -= 128.0;
-            v -= 128.0;
-
-            double r = y + r_cr * v;
-            double g = y + g_cb * u + g_cr * v;
-            double b = y + b_cb * u;
-
-            size_t px = ((size_t)oy * (size_t)width + (size_t)ox) * 4;
-            rgba[px + 0] = (unsigned char)(r < 0 ? 0 : r > 255 ? 255 : r + 0.5);
-            rgba[px + 1] = (unsigned char)(g < 0 ? 0 : g > 255 ? 255 : g + 0.5);
-            rgba[px + 2] = (unsigned char)(b < 0 ? 0 : b > 255 ? 255 : b + 0.5);
-            rgba[px + 3] = 255;
-        }
+    const struct YuvConstants *matrix =
+        pic->bt709 ? (pic->full_range ? &kYvuF709Constants : &kYvuH709Constants)
+                   : (pic->full_range ? &kYvuJPEGConstants : &kYvuI601Constants);
+    /* libyuv's ABGR is R, G, B, A in memory: its ARGB with U and V swapped. */
+    if (I420ToARGBMatrix(y, y_stride, v, v_stride, u, u_stride,
+                         rgba, width * 4, matrix, width, height) != 0) {
+        return FAILED;
     }
     return 0;
 }
 
 /* The sound next() last handed out. */
-const float *hushroom_video_android_sound(struct hushroom_video_android *video, int *frames,
-                                          int *rate, int *channels) {
-    struct snd *snd = &video->audio.cur_snd;
+const float *hushroom_video_android_sound(const struct hushroom_video_android *video,
+                                          int *frames, int *rate, int *channels) {
+    const struct snd *snd = &video->audio.cur_snd;
     if (!video->audio.have_cur_snd || !snd->samples) {
         *frames = 0;
         *rate = 0;

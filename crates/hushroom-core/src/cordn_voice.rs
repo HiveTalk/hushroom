@@ -1892,6 +1892,16 @@ async fn set_muted(
             }
         }
     } else {
+        #[cfg(target_os = "android")]
+        {
+            let granted = tokio::task::spawn_blocking(crate::audio_io::ensure_mic_permission)
+                .await
+                .unwrap_or(false);
+            ensure!(
+                granted,
+                "Microphone permission was not granted. Enable microphone access in Android Settings."
+            );
+        }
         ensure!(
             audio.recording_devices().next().is_some(),
             "No microphone found. Connect a microphone and refresh devices."

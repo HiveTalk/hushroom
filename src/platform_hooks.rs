@@ -39,13 +39,15 @@ static IME_CLOSED_MS: AtomicI64 = AtomicI64::new(0);
 static IME_REFRESH_CB: Mutex<Option<ImeRefreshFn>> = Mutex::new(None);
 
 /// Intents the OS delivered while no UI was ready to take them: notification
-/// taps carry a room to open, warm deep links a URL to follow. JNI callbacks
-/// land on binder threads, so they queue here and the store drains on its own
-/// cadence, after sign-in when the account is known.
-static PENDING_ROOM_OPENS: Mutex<std::collections::VecDeque<String>> =
-    Mutex::new(std::collections::VecDeque::new());
+/// taps carry a room to open (latest tap wins), warm deep links a bounded URL
+/// queue. JNI callbacks land on binder threads, so they queue here and the
+/// store drains on its own cadence, after sign-in when the account is known.
+static PENDING_ROOM_OPEN: Mutex<Option<String>> = Mutex::new(None);
 static PENDING_LINKS: Mutex<std::collections::VecDeque<String>> =
     Mutex::new(std::collections::VecDeque::new());
+
+const MAX_PENDING_LINKS: usize = 8;
+const MAX_EXTERNAL_LEN: usize = 4096;
 
 /// How long after the IME was seen to close the Back key still counts as
 /// "dismiss the keyboard" rather than "leave the app". Covers the race where
@@ -104,24 +106,33 @@ pub fn register_ime_refresh(cb: ImeRefreshFn) {
     }
 }
 
-/// Queues a room a notification tap asked to open.
+/// Records the room a notification tap asked to open (latest tap wins).
 pub fn push_room_open(room: &str) {
-    if let Ok(mut guard) = PENDING_ROOM_OPENS.lock() {
-        guard.push_back(room.to_owned());
+    if room.is_empty() || room.len() > MAX_EXTERNAL_LEN {
+        return;
+    }
+    if let Ok(mut guard) = PENDING_ROOM_OPEN.lock() {
+        *guard = Some(room.to_owned());
     }
 }
 
-/// Takes every queued room open, oldest first.
-pub fn drain_room_opens() -> Vec<String> {
-    PENDING_ROOM_OPENS
+/// Takes the pending room open, if any.
+pub fn take_room_open() -> Option<String> {
+    PENDING_ROOM_OPEN
         .lock()
-        .map(|mut guard| guard.drain(..).collect())
-        .unwrap_or_default()
+        .ok()
+        .and_then(|mut guard| guard.take())
 }
 
 /// Queues a deep link that arrived while the app was already running.
 pub fn push_pending_link(link: &str) {
+    if link.is_empty() || link.len() > MAX_EXTERNAL_LEN {
+        return;
+    }
     if let Ok(mut guard) = PENDING_LINKS.lock() {
+        if guard.len() >= MAX_PENDING_LINKS {
+            guard.pop_front();
+        }
         guard.push_back(link.to_owned());
     }
 }
@@ -178,14 +189,16 @@ pub fn call_audio_set(in_call: bool, camera_on: bool) {
 /// Routes call audio to the loudspeaker or back; returns the state applied.
 /// No-op platforms report `false`.
 pub fn call_audio_speakerphone(on: bool) -> bool {
-    HOOKS.get()
+    HOOKS
+        .get()
         .map(|hooks| (hooks.call_audio_speakerphone)(on))
         .unwrap_or(false)
 }
 
 /// Whether call audio currently routes to the loudspeaker.
 pub fn call_audio_speakerphone_on() -> bool {
-    HOOKS.get()
+    HOOKS
+        .get()
         .map(|hooks| (hooks.call_audio_speakerphone_on)())
         .unwrap_or(false)
 }

@@ -239,7 +239,7 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // block until the worker completes the call.
   template <typename Fn>
   auto RunOnWorker(Fn&& fn) const {
-    if (worker_thread_->IsCurrent()) {
+    if (!worker_thread_ || worker_thread_->IsCurrent()) {
       return fn();
     }
     return worker_thread_->BlockingCall(std::forward<Fn>(fn));

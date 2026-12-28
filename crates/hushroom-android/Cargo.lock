@@ -3321,6 +3321,7 @@ dependencies = [
  "hushroom-core",
  "jni 0.22.5",
  "log",
+ "tokio",
  "webrtc-sys-build",
 ]
 

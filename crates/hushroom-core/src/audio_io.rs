@@ -111,6 +111,23 @@ fn priority_off(value: Option<&str>, thread: &str) -> bool {
 
 static WINDOWS_EFFECTS: AtomicBool = AtomicBool::new(false);
 
+#[cfg(target_os = "android")]
+static MIC_PERMISSION_HOOK: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>> =
+    std::sync::OnceLock::new();
+
+/// Registers the Android shell's runtime `RECORD_AUDIO` permission check/prompt.
+#[cfg(target_os = "android")]
+pub fn install_mic_permission_hook(hook: Box<dyn Fn() -> bool + Send + Sync>) {
+    let _ = MIC_PERMISSION_HOOK.set(hook);
+}
+
+/// Ensures `RECORD_AUDIO` is granted on Android before opening a capture stream.
+/// Blocking: only call from background/audio threads, never the GPUI UI thread.
+#[cfg(target_os = "android")]
+pub(crate) fn ensure_mic_permission() -> bool {
+    MIC_PERMISSION_HOOK.get().is_none_or(|hook| hook())
+}
+
 /// Lets Windows run its microphone effects, a driver's noise suppression or
 /// beamforming, on microphones that open from now on, and on a call's within
 /// a couple of seconds. Off, microphones open in raw mode, which skips them,

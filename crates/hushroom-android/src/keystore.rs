@@ -3,21 +3,20 @@
 #[cfg(target_os = "android")]
 mod imp {
     use anyhow::{Context, Result, anyhow};
-    use gpui_mobile::android::jni as jni_helpers;
     use jni::objects::{JByteArray, JValue};
 
     const HELPER_CLASS: &str = "org.hivetalk.hushroom.HushroomKeystore";
 
     pub fn read_secret() -> Result<Option<Vec<u8>>> {
-        jni_helpers::with_env(|env| {
-            let activity = crate::context::context(env)?;
-            let cls = jni_helpers::find_app_class(env, HELPER_CLASS)?;
+        crate::context::with_env(|env| {
+            let ctx = crate::context::context(env)?;
+            let cls = crate::context::find_app_class(env, HELPER_CLASS)?;
             let result = env
                 .call_static_method(
                     &cls,
                     jni::jni_str!("readSecret"),
                     jni::jni_sig!("(Landroid/content/Context;)[B"),
-                    &[JValue::Object(&activity)],
+                    &[JValue::Object(&ctx)],
                 )
                 .map_err(|e| {
                     env.exception_clear();
@@ -37,9 +36,9 @@ mod imp {
     }
 
     pub fn write_secret(secret: &[u8]) -> Result<()> {
-        jni_helpers::with_env(|env| {
-            let activity = crate::context::context(env)?;
-            let cls = jni_helpers::find_app_class(env, HELPER_CLASS)?;
+        crate::context::with_env(|env| {
+            let ctx = crate::context::context(env)?;
+            let cls = crate::context::find_app_class(env, HELPER_CLASS)?;
             let arr = env
                 .byte_array_from_slice(secret)
                 .map_err(|e| e.to_string())?;
@@ -47,7 +46,7 @@ mod imp {
                 &cls,
                 jni::jni_str!("writeSecretIfAbsent"),
                 jni::jni_sig!("(Landroid/content/Context;[B)V"),
-                &[JValue::Object(&activity), JValue::Object(&arr)],
+                &[JValue::Object(&ctx), JValue::Object(&arr)],
             )
             .map_err(|e| {
                 env.exception_clear();
@@ -60,9 +59,10 @@ mod imp {
     }
 
     pub fn install_ime_inset_watcher() {
-        let _ = jni_helpers::with_env(|env| {
-            let activity = crate::context::context(env)?;
-            let cls = jni_helpers::find_app_class(env, HELPER_CLASS)?;
+        let _ = crate::context::with_env(|env| {
+            // Strictly requires an `android.app.Activity` — never pass an Application context.
+            let activity = crate::context::activity(env)?;
+            let cls = crate::context::find_app_class(env, HELPER_CLASS)?;
             let _ = env.call_static_method(
                 &cls,
                 jni::jni_str!("installImeInsetWatcher"),
@@ -84,9 +84,10 @@ mod imp {
     }
 
     pub fn move_task_to_back() {
-        let _ = jni_helpers::with_env(|env| {
-            let activity = crate::context::context(env)?;
-            let cls = jni_helpers::find_app_class(env, HELPER_CLASS)?;
+        let _ = crate::context::with_env(|env| {
+            // Strictly requires an `android.app.Activity` — never pass an Application context.
+            let activity = crate::context::activity(env)?;
+            let cls = crate::context::find_app_class(env, HELPER_CLASS)?;
             let _ = env.call_static_method(
                 &cls,
                 jni::jni_str!("moveTaskToBack"),
@@ -100,15 +101,15 @@ mod imp {
 
     #[cfg(feature = "voice")]
     pub fn init_webrtc_context() -> bool {
-        jni_helpers::with_env(|env| {
-            let activity = crate::context::context(env)?;
-            let cls = jni_helpers::find_app_class(env, HELPER_CLASS)?;
+        crate::context::with_env(|env| {
+            let ctx = crate::context::context(env)?;
+            let cls = crate::context::find_app_class(env, HELPER_CLASS)?;
             let result = env
                 .call_static_method(
                     &cls,
                     jni::jni_str!("initWebRtcContext"),
                     jni::jni_sig!("(Landroid/content/Context;)Z"),
-                    &[JValue::Object(&activity)],
+                    &[JValue::Object(&ctx)],
                 )
                 .map_err(|e| {
                     env.exception_clear();
@@ -120,7 +121,7 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "android")]
-pub use imp::{install_ime_inset_watcher, move_task_to_back, read_secret, write_secret};
 #[cfg(all(target_os = "android", feature = "voice"))]
 pub use imp::init_webrtc_context;
+#[cfg(target_os = "android")]
+pub use imp::{install_ime_inset_watcher, move_task_to_back, read_secret, write_secret};

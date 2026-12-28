@@ -43,12 +43,20 @@ public class HushroomCallService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        int type = intent.getIntExtra(EXTRA_FGS_TYPE, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+        int type =
+                intent.getIntExtra(
+                        EXTRA_FGS_TYPE, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         Notification notification = buildNotification();
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, notification, type);
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIFICATION_ID, notification, type);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+        } catch (Exception e) {
+            android.util.Log.w("HushroomCallService", "startForeground refused", e);
+            stopSelf();
+            return START_NOT_STICKY;
         }
         return START_STICKY;
     }

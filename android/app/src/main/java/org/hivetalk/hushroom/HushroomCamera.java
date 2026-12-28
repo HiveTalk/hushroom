@@ -11,12 +11,14 @@ import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.params.StreamConfigurationMap;
+import android.hardware.display.DisplayManager;
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.util.Range;
 import android.util.Size;
+import android.view.Display;
 import android.view.Surface;
 
 import java.nio.ByteBuffer;
@@ -46,6 +48,7 @@ public final class HushroomCamera {
     private static final String PERMISSION_CAMERA = "android.permission.CAMERA";
 
     private static final class Session {
+        Context appContext;
         CameraDevice device;
         CameraCaptureSession captureSession;
         ImageReader reader;
@@ -55,6 +58,8 @@ public final class HushroomCamera {
         int width;
         int height;
         int fps;
+        int sensorOrientation;
+        boolean frontFacing;
         volatile boolean closed;
         volatile boolean reportedError;
     }
@@ -95,6 +100,7 @@ public final class HushroomCamera {
     public static void startCapture(
             Context context, String cameraId, int width, int height, int fps, long sessionId) {
         Session session = new Session();
+        session.appContext = context.getApplicationContext();
         session.sessionId = sessionId;
         session.width = width;
         session.height = height;
@@ -113,7 +119,13 @@ public final class HushroomCamera {
                 failSession(session, "Camera permission was not granted.");
                 return;
             }
+            HushroomCallAudio.refreshForegroundService(session.appContext);
             CameraCharacteristics characteristics = manager.getCameraCharacteristics(cameraId);
+            Integer sensorRot = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION);
+            session.sensorOrientation = sensorRot != null ? ((sensorRot % 360) + 360) % 360 : 0;
+            Integer facing = characteristics.get(CameraCharacteristics.LENS_FACING);
+            session.frontFacing =
+                    facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT;
             Size size = chooseSize(characteristics, width, height);
             session.width = size.getWidth();
             session.height = size.getHeight();
@@ -259,6 +271,11 @@ public final class HushroomCamera {
             }
             if (session == null || session.closed) return;
             Image.Plane[] planes = image.getPlanes();
+            int displayDeg = displayRotationDegrees(session.appContext);
+            int rotation =
+                    session.frontFacing
+                            ? (session.sensorOrientation + displayDeg) % 360
+                            : (session.sensorOrientation - displayDeg + 360) % 360;
             nativeCameraFrame(
                     sessionId,
                     planes[0].getBuffer(),
@@ -271,7 +288,8 @@ public final class HushroomCamera {
                     planes[2].getRowStride(),
                     planes[2].getPixelStride(),
                     image.getWidth(),
-                    image.getHeight());
+                    image.getHeight(),
+                    rotation);
         } catch (Throwable t) {
             android.util.Log.e(TAG, "frame delivery failed", t);
         } finally {
@@ -379,6 +397,29 @@ public final class HushroomCamera {
         return best != null ? best : sizes[0];
     }
 
+    private static int displayRotationDegrees(Context context) {
+        if (context == null) return 0;
+        try {
+            DisplayManager dm = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+            if (dm == null) return 0;
+            Display display = dm.getDisplay(Display.DEFAULT_DISPLAY);
+            if (display == null) return 0;
+            switch (display.getRotation()) {
+                case Surface.ROTATION_90:
+                    return 90;
+                case Surface.ROTATION_180:
+                    return 180;
+                case Surface.ROTATION_270:
+                    return 270;
+                case Surface.ROTATION_0:
+                default:
+                    return 0;
+            }
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
     // ── JNI → Rust ──────────────────────────────────────────────────────
 
     private static native void nativeCameraFrame(
@@ -393,7 +434,8 @@ public final class HushroomCamera {
             int vRowStride,
             int vPixStride,
             int width,
-            int height);
+            int height,
+            int rotation);
 
     private static native void nativeCameraError(long session, String message);
 }

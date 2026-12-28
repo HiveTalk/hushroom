@@ -19,11 +19,22 @@
 #include <string>
 #include <utility>
 
+#include "livekit/webrtc.h"
+
 namespace livekit_ffi {
 
 AudioDeviceController::AudioDeviceController(
+    std::shared_ptr<RtcRuntime> rtc_runtime,
     webrtc::scoped_refptr<AdmProxy> adm_proxy)
-    : adm_proxy_(std::move(adm_proxy)) {}
+    : rtc_runtime_(std::move(rtc_runtime)),
+      adm_proxy_(std::move(adm_proxy)) {}
+
+AudioDeviceController::~AudioDeviceController() {
+  if (rtc_runtime_ && adm_proxy_) {
+    rtc_runtime_->worker_thread()->BlockingCall(
+        [this] { adm_proxy_ = nullptr; });
+  }
+}
 
 int16_t AudioDeviceController::playout_devices() const {
   return adm_proxy_->PlayoutDevices();

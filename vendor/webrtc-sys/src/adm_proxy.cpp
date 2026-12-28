@@ -71,15 +71,18 @@ AdmProxy::AdmProxy(const webrtc::Environment& env, webrtc::Thread* worker_thread
 AdmProxy::~AdmProxy() {
   RTC_LOG(LS_VERBOSE) << "AdmProxy::~AdmProxy()";
 
-  if (synthetic_adm_) {
-    synthetic_adm_->Terminate();
-    synthetic_adm_ = nullptr;
-  }
+  RunOnWorker([&] {
+    webrtc::MutexLock lock(&mutex_);
+    if (synthetic_adm_) {
+      synthetic_adm_->Terminate();
+      synthetic_adm_ = nullptr;
+    }
 
-  if (platform_adm_) {
-    platform_adm_->Terminate();
-    platform_adm_ = nullptr;
-  }
+    if (platform_adm_) {
+      platform_adm_->Terminate();
+      platform_adm_ = nullptr;
+    }
+  });
 }
 
 // =============================================================================

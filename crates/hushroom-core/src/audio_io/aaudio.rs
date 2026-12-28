@@ -248,8 +248,7 @@ impl Stream {
             let frames = asked.max(floor).min(i32::MAX as i64) as i32;
             // SAFETY: stream is live. The call answers the size it settled
             // on (or a negative error), not AAUDIO_OK.
-            let actual =
-                unsafe { AAudioStream_setBufferSizeInFrames(opened.stream, frames) };
+            let actual = unsafe { AAudioStream_setBufferSizeInFrames(opened.stream, frames) };
             ensure!(actual >= 0, "{}", aaudio_error(actual));
             opened.capacity_frames = i64::from(actual.max(0));
         }
@@ -316,10 +315,22 @@ impl Stream {
         format: Format,
         queue: Option<Duration>,
     ) -> Result<Self> {
-        match Self::open(direction, device, format, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY, queue) {
+        match Self::open(
+            direction,
+            device,
+            format,
+            AAUDIO_PERFORMANCE_MODE_LOW_LATENCY,
+            queue,
+        ) {
             Err(first) => {
                 tracing::debug!(error = %first, "low-latency AAudio failed; retrying default");
-                Self::open(direction, device, format, AAUDIO_PERFORMANCE_MODE_NONE, queue)
+                Self::open(
+                    direction,
+                    device,
+                    format,
+                    AAUDIO_PERFORMANCE_MODE_NONE,
+                    queue,
+                )
             }
             opened => opened,
         }
@@ -344,14 +355,9 @@ impl Stream {
         // SAFETY: stream is live; both out-params are written on success.
         // MONOTONIC first, then BOOTTIME — HALs differ on which they honor.
         for clock in [AAUDIO_CLOCK_MONOTONIC, AAUDIO_CLOCK_BOOTTIME] {
-            let ok = unsafe {
-                AAudioStream_getTimestamp(
-                    self.stream,
-                    clock,
-                    &mut position,
-                    &mut nanos,
-                )
-            } == AAUDIO_OK;
+            let ok =
+                unsafe { AAudioStream_getTimestamp(self.stream, clock, &mut position, &mut nanos) }
+                    == AAUDIO_OK;
             if ok {
                 return Some(position);
             }
@@ -474,8 +480,7 @@ impl Output {
         format: Format,
         queue: Option<Duration>,
     ) -> Result<Self> {
-        let stream =
-            Stream::open_with_fallback(AAUDIO_DIRECTION_OUTPUT, speaker, format, queue)?;
+        let stream = Stream::open_with_fallback(AAUDIO_DIRECTION_OUTPUT, speaker, format, queue)?;
         Ok(Self { stream })
     }
 
@@ -565,8 +570,11 @@ impl Input {
         format: Format,
         _fragment: Duration,
     ) -> Result<Self> {
-        let stream =
-            Stream::open_with_fallback(AAUDIO_DIRECTION_INPUT, microphone, format, None)?;
+        ensure!(
+            super::ensure_mic_permission(),
+            "Microphone permission was not granted."
+        );
+        let stream = Stream::open_with_fallback(AAUDIO_DIRECTION_INPUT, microphone, format, None)?;
         Ok(Self { stream })
     }
 

@@ -100,7 +100,10 @@ fn build_voice_shims() {
     if std::env::var_os("CARGO_FEATURE_CORDN").is_some() {
         if target_os == "android" {
             let mut video = cc::Build::new();
-            video.file("native/video_android.c").warnings(true);
+            video
+                .file("native/video_android.c")
+                .include(third_party.join("libyuv/include"))
+                .warnings(true);
             use_clang_cl(&mut video);
             video.compile("hushroom_video_android");
             println!("cargo:rustc-link-lib=mediandk");

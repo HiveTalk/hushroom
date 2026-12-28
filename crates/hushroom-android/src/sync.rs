@@ -1,24 +1,66 @@
 //! Headless sync entry points for Android's background worker (and later its
 //! push service): `HushroomSyncWorker` calls `nativeSyncOnce`, which runs one
 //! bounded [`hushroom_core::sync_pass`] and posts the notifications it
-//! produces. With the app running the pass is skipped — its own session is
-//! already syncing.
+//! produces. Coordinates through [`SYNC_LOCK`] and [`SYNC_CANCEL`] so the
+//! foreground UI and background sync never open the account's SQLite database
+//! or MLS ratchets concurrently.
 
 #[cfg(target_os = "android")]
 mod imp {
     use std::{
-        path::PathBuf,
-        sync::atomic::{AtomicBool, Ordering},
+        fs::{self, File, OpenOptions},
+        path::{Path, PathBuf},
+        sync::{
+            Mutex, OnceLock,
+            atomic::{AtomicBool, Ordering},
+        },
     };
 
     use gpui_mobile::android::jni as jni_helpers;
     use jni::objects::{JClass, JObject, JString};
+    use tokio::sync::Notify;
 
-    /// Set by `android_main` while the GPUI app owns the process.
+    /// Set by `android_main` before the GPUI app opens any account state.
     static UI_RUNNING: AtomicBool = AtomicBool::new(false);
+    /// Serializes background sync passes against each other and against UI startup.
+    static SYNC_LOCK: Mutex<()> = Mutex::new(());
+    static SYNC_CANCEL: OnceLock<Notify> = OnceLock::new();
 
-    pub fn mark_ui_running() {
+    fn sync_cancel() -> &'static Notify {
+        SYNC_CANCEL.get_or_init(Notify::new)
+    }
+
+    fn lock_store_file(root: &Path) -> std::io::Result<File> {
+        fs::create_dir_all(root)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(root.join("sync.lock"))?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    fn try_lock_store_file(root: &Path) -> Option<File> {
+        fs::create_dir_all(root).ok()?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(root.join("sync.lock"))
+            .ok()?;
+        file.try_lock().ok()?;
+        Some(file)
+    }
+
+    /// Cancels any in-flight background sync pass, waits for it to park its
+    /// backend and release the store, and claims the cross-process `sync.lock`
+    /// for the lifetime of the foreground UI.
+    pub fn claim_for_ui(root: &Path) -> Option<File> {
         UI_RUNNING.store(true, Ordering::Release);
+        sync_cancel().notify_waiters();
+        let _in_proc = SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        lock_store_file(root).ok()
     }
 
     /// Error type for the JNI entry's `EnvUnowned::with_env`: the policy
@@ -53,45 +95,47 @@ mod imp {
         context: JObject<'caller>,
         data_dir: JString<'caller>,
     ) {
+        if UI_RUNNING.load(Ordering::Acquire) {
+            return;
+        }
         let root = unowned_env
             .with_env(|env| -> Result<PathBuf, EntryError> {
                 crate::context::set_app_context(env, &context)?;
-                // Gives `with_env`/`java_vm` a VM for this process and a context
-                // jobject for helpers that ask `jni_helpers::activity`.
-                jni_helpers::set_host_activity(env, &context)?;
                 Ok(PathBuf::from(jni_helpers::get_string(env, &data_dir)))
             })
             .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
         if root.as_os_str().is_empty() {
             return;
         }
+        let Ok(_in_proc) = SYNC_LOCK.try_lock() else {
+            log::debug!("background sync skipped: another pass or UI transition holds SYNC_LOCK");
+            return;
+        };
         if UI_RUNNING.load(Ordering::Acquire) {
-            log::info!("background sync skipped: the app is running");
+            log::debug!("background sync skipped: the app is running");
             return;
         }
-        // The pass posts notifications and reads the sealed account key
-        // through the platform hooks; install them if the app never did.
+        let Some(_file_lock) = try_lock_store_file(&root) else {
+            log::debug!("background sync skipped: sync.lock is held");
+            return;
+        };
+        crate::init_android_logger();
         crate::android_app::install_platform_hooks();
-        // The app path initializes this in `android_main`; a worker-started
-        // process never runs it, and without a logger every `log` call is
-        // dropped.
-        android_logger::init_once(
-            android_logger::Config::default()
-                .with_max_level(log::LevelFilter::Info)
-                .with_tag("Hushroom"),
-        );
         gpui_mobile::android::jni::install_panic_hook();
         let _ = hushroom_core::init_tls();
-        log::info!("background sync pass starting (data_dir={})", root.display());
-        match hushroom::sync::run_pass(root) {
-            Some(report) => log::info!(
+        log::debug!("background sync pass starting");
+        match hushroom::sync::run_pass_until(root, &UI_RUNNING, sync_cancel()) {
+            Some(report) => log::debug!(
                 "background sync pass done: connected={} events={} alerts={} ended={}",
-                report.connected, report.events, report.alerts, report.ended
+                report.connected,
+                report.events,
+                report.alerts,
+                report.ended
             ),
-            None => log::info!("background sync pass: no account to restore"),
+            None => log::debug!("background sync pass: no account to restore"),
         }
     }
 }
 
 #[cfg(target_os = "android")]
-pub use imp::mark_ui_running;
+pub use imp::claim_for_ui;

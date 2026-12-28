@@ -79,6 +79,7 @@ CXX_aarch64_linux_android="$CXX_BIN" \
 AR_aarch64_linux_android="$AR_BIN" \
 CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_BIN" \
 cargo build \
+  --locked \
   --manifest-path "$CRATE_DIR/Cargo.toml" \
   --target aarch64-linux-android \
   ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"}
@@ -111,5 +112,5 @@ echo "==> Using gpui-mobile Java sources from $GPUI_MOBILE_SRC"
 echo "==> Assembling APK via Gradle ($GRADLE_TASK)"
 (cd "$ANDROID_DIR" && ./gradlew "$GRADLE_TASK" "-PgpuiMobileSrc=$GPUI_MOBILE_SRC")
 
-APK_OUT="$(find "$ANDROID_DIR/app/build/outputs/apk" -name '*.apk' -print | sort | tail -1)"
+APK_OUT="$(find "$ANDROID_DIR/app/build/outputs/apk/$PROFILE" -name '*.apk' -print | sort | tail -1)"
 echo "==> Built APK: $APK_OUT ($(du -h "$APK_OUT" | awk '{print $1}'))"

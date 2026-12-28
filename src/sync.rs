@@ -3,13 +3,17 @@
 //! [`Application`] the window drives, and posts each notification through the
 //! platform hook. Runs with no window and no GPUI.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use hushroom_core::{
     chat,
     runtime::BackgroundRuntime,
     sync_pass::{self, SyncPassOptions, SyncPassReport},
 };
+use tokio::sync::Notify;
 
 #[cfg(feature = "cordn")]
 use crate::keychain;
@@ -48,6 +52,18 @@ fn unlock_device_key(_: &std::path::Path) {}
 /// notifications as the person's settings say. `None` when no account is
 /// saved to restore.
 pub fn run_pass(root: PathBuf) -> Option<SyncPassReport> {
+    let cancel_flag = AtomicBool::new(false);
+    let cancel_wake = Notify::new();
+    run_pass_until(root, &cancel_flag, &cancel_wake)
+}
+
+/// As [`run_pass`], stopping immediately when `cancel_flag` is set and
+/// `cancel_wake` notifies so a starting UI never shares the account store.
+pub fn run_pass_until(
+    root: PathBuf,
+    cancel_flag: &AtomicBool,
+    cancel_wake: &Notify,
+) -> Option<SyncPassReport> {
     let layout = Layout::read(&root);
     let notify_enabled = layout.notifications.unwrap_or(true);
     let show_text = layout.notification_text.unwrap_or(true);
@@ -55,7 +71,7 @@ pub fn run_pass(root: PathBuf) -> Option<SyncPassReport> {
     let runtime = Arc::new(BackgroundRuntime::new().ok()?);
     let pass_runtime = runtime.clone();
     runtime.block_on(async move {
-        sync_pass::run(
+        sync_pass::run_until(
             pass_runtime,
             root,
             move |alert: chat::Alert| {
@@ -63,13 +79,11 @@ pub fn run_pass(root: PathBuf) -> Option<SyncPassReport> {
                     return;
                 }
                 let body = alert.display_body(show_text);
-                platform_hooks::show_notification(
-                    &alert.title,
-                    &body,
-                    Some(alert.room.as_str()),
-                );
+                platform_hooks::show_notification(&alert.title, &body, Some(alert.room.as_str()));
             },
             SyncPassOptions::default(),
+            cancel_flag,
+            cancel_wake,
         )
         .await
     })

@@ -19,6 +19,8 @@ pub mod cordn {
 
 pub mod application;
 mod audio_io;
+#[cfg(target_os = "android")]
+pub use audio_io::install_mic_permission_hook;
 pub use audio_io::set_windows_effects;
 pub mod backend;
 pub mod calendar_event;

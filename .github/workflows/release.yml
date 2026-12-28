@@ -336,6 +336,8 @@ jobs:
 
       - name: Install Android SDK platform and NDK
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake protobuf-compiler
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager --install \
             "platforms;android-36" \
@@ -351,11 +353,13 @@ jobs:
           for fname, pat, repl in [
               ("Cargo.toml", r"(?m)^version = \"[^\"]+\"", f"version = \"{ver}\""),
               ("Cargo.lock", r"(?m)(^name = \"hushroom\"\r?\nversion = \")[^\"]+(\")", rf"\g<1>{ver}\g<2>"),
+              ("crates/hushroom-android/Cargo.toml", r"(?m)^version = \"[^\"]+\"", f"version = \"{ver}\""),
+              ("crates/hushroom-android/Cargo.lock", r"(?m)(^name = \"hushroom(?:-android)?\"\r?\nversion = \")[^\"]+(\")", rf"\g<1>{ver}\g<2>"),
           ]:
               p = pathlib.Path(fname)
               if p.exists():
                   txt = p.read_text(encoding="utf-8")
-                  new = re.sub(pat, repl, txt, count=1)
+                  new = re.sub(pat, repl, txt, count=2 if "hushroom-android/Cargo.lock" in fname else 1)
                   p.write_text(new, encoding="utf-8", newline="\n")
           ' "${{ needs.prepare.outputs.version }}"
 
@@ -378,26 +382,24 @@ jobs:
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Write signing config
+      - name: Decode release keystore
         if: steps.signing.outputs.configured == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/hushroom-release.jks
-          {
-            echo "storeFile=hushroom-release.jks"
-            echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
-            echo "keyAlias=$ANDROID_KEY_ALIAS"
-            echo "keyPassword=$ANDROID_KEY_PASSWORD"
-          } > android/key.properties
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/hushroom-release.jks
 
       - name: Build signed release APK
         if: steps.signing.outputs.configured == 'true'
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/30.0.16248370
+          HUSHROOM_COMMIT: ${{ needs.prepare.outputs.commit }}
+          HUSHROOM_RELEASE: "1"
+          ANDROID_KEYSTORE_FILE: hushroom-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./android/build.sh --release
 
       - name: Stage APK for release

@@ -280,8 +280,8 @@ impl<'a> Video<'a> {
                 }
                 Some(Self {
                     backend: Backend::MacOs(raw),
-                    width: info.width as u32,
-                    height: info.height as u32,
+                    width: u32::try_from(info.width).unwrap_or(0),
+                    height: u32::try_from(info.height).unwrap_or(0),
                     duration_ms: u64::try_from(info.duration_ms).ok(),
                     sound: (info.sample_rate > 0 && info.channels > 0)
                         .then_some((info.sample_rate as u32, info.channels as usize)),
@@ -301,8 +301,8 @@ impl<'a> Video<'a> {
                 }
                 Some(Self {
                     backend: Backend::Android(raw, std::marker::PhantomData),
-                    width: info.width as u32,
-                    height: info.height as u32,
+                    width: u32::try_from(info.width).unwrap_or(0),
+                    height: u32::try_from(info.height).unwrap_or(0),
                     duration_ms: u64::try_from(info.duration_ms).ok(),
                     sound: (info.sample_rate > 0 && info.channels > 0)
                         .then_some((info.sample_rate as u32, info.channels as usize)),

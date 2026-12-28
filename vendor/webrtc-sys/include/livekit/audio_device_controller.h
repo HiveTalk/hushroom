@@ -24,9 +24,13 @@
 
 namespace livekit_ffi {
 
+class RtcRuntime;
+
 class AudioDeviceController {
  public:
-  explicit AudioDeviceController(webrtc::scoped_refptr<AdmProxy> adm_proxy);
+  AudioDeviceController(std::shared_ptr<RtcRuntime> rtc_runtime,
+                        webrtc::scoped_refptr<AdmProxy> adm_proxy);
+  ~AudioDeviceController();
 
   // Device enumeration
   int16_t playout_devices() const;
@@ -77,6 +81,7 @@ class AudioDeviceController {
   bool is_platform_adm_active() const;
 
  private:
+  std::shared_ptr<RtcRuntime> rtc_runtime_;
   webrtc::scoped_refptr<AdmProxy> adm_proxy_;
 };
 

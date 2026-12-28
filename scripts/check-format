@@ -11,6 +11,8 @@ own=(
   src/gif_search.rs
   src/keychain.rs
   src/notify_macos.rs
+  src/platform_hooks.rs
+  src/sync.rs
   src/ui/app_menu.rs
   src/ui/coordinator_icons.rs
   src/ui/cordn_theme.rs
@@ -27,7 +29,9 @@ own=(
   src/ui/views/settings/key_packages.rs
   src/ui/views/staged_caption.rs
   src/ui/views/voice_waveform.rs
+  crates/hushroom-core/src/audio_io/aaudio.rs
   crates/hushroom-core/src/calendar_event.rs
+  crates/hushroom-core/src/camera/android.rs
   crates/hushroom-core/src/cordn_chat/accounts.rs
   crates/hushroom-core/src/cordn_chat/calendar.rs
   crates/hushroom-core/src/cordn_chat/directory.rs
@@ -40,6 +44,15 @@ own=(
   crates/hushroom-core/src/message_search.rs
   crates/hushroom-core/src/people_directory.rs
   crates/hushroom-core/src/reference_text.rs
+  crates/hushroom-core/src/sync_pass.rs
+  crates/hushroom-android/build.rs
+  crates/hushroom-android/src/call_audio.rs
+  crates/hushroom-android/src/camera.rs
+  crates/hushroom-android/src/context.rs
+  crates/hushroom-android/src/keystore.rs
+  crates/hushroom-android/src/lib.rs
+  crates/hushroom-android/src/room_tap.rs
+  crates/hushroom-android/src/sync.rs
 )
 
 rc=0

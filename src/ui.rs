@@ -459,11 +459,9 @@ pub fn run_with_platform(
                                                         .cloned()
                                                         .collect::<Vec<_>>()
                                                         .join("\n"),
-                                                    s.pending_room_opens
-                                                        .iter()
-                                                        .cloned()
-                                                        .collect::<Vec<_>>()
-                                                        .join("\n"),
+                                                    s.pending_room_open
+                                                        .as_deref()
+                                                        .unwrap_or(""),
                                                 );
                                                 let dump_root = dbg_root.clone();
                                                 let _ = std::fs::write(
@@ -542,7 +540,7 @@ pub fn run_with_platform(
                                             s.speaker_on,
                                             s.app.state.preview,
                                             s.pending_links.len(),
-                                            s.pending_room_opens.len(),
+                                            usize::from(s.pending_room_open.is_some()),
                                             s.quick_mic_open,
                                             s.mic_meter_armed,
                                             s.input_meter.is_some(),

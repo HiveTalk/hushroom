@@ -23,6 +23,40 @@ mod sync;
 #[cfg(all(target_os = "android", feature = "voice"))]
 mod camera;
 
+/// Initializes `android_logger` restricted to Hushroom's own crates so third-party
+/// dependencies (`gpui_mobile`, `livekit`, `reqwest`, `tungstenite`) never leak
+/// deep-link URLs, tokens, room names, or typed text into `logcat`. Honors
+/// `HUSHROOM_LOG` (`YAPFAST_LOG` fallback) for Hushroom targets only.
+#[cfg(target_os = "android")]
+pub(crate) fn init_android_logger() {
+    let level = match std::env::var("HUSHROOM_LOG")
+        .or_else(|_| std::env::var("YAPFAST_LOG"))
+        .ok()
+        .as_deref()
+        .map(str::trim)
+    {
+        Some("trace") => "trace",
+        Some("debug") => "debug",
+        Some("info") => "info",
+        Some("warn") => "warn",
+        Some("error") => "error",
+        Some("off") => "off",
+        _ if cfg!(debug_assertions) => "info",
+        _ => "warn",
+    };
+    let spec = format!(
+        "off,hushroom={level},hushroom_core={level},hushroom_cordn={level},hushroom_android={level}"
+    );
+    let filter = android_logger::FilterBuilder::new().parse(&spec).build();
+    let max_level = filter.filter();
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(max_level)
+            .with_filter(filter)
+            .with_tag("Hushroom"),
+    );
+}
+
 #[cfg(target_os = "android")]
 mod android_app {
     use std::{
@@ -31,10 +65,7 @@ mod android_app {
     };
 
     use android_activity::AndroidApp;
-    use gpui_mobile::{
-        android::jni as jni_helpers,
-        packages::{deeplink, notifications, url_launcher},
-    };
+    use gpui_mobile::packages::{deeplink, notifications, url_launcher};
     use hushroom::platform_hooks::{self, PlatformHooks};
     use hushroom_core::runtime::BackgroundRuntime;
 
@@ -42,13 +73,15 @@ mod android_app {
 
     static NEXT_NOTIFICATION_ID: AtomicI32 = AtomicI32::new(1000);
 
-    fn android_data_dir(app: &AndroidApp) -> PathBuf {
-        let base = app
-            .internal_data_path()
-            .unwrap_or_else(|| PathBuf::from("/data/local/tmp/hushroom"));
+    fn android_data_dir(app: &AndroidApp) -> anyhow::Result<PathBuf> {
+        // Fail closed if Android provides no app-private internal storage path:
+        // never fall back to shared/world-readable directories like /data/local/tmp.
+        let base = app.internal_data_path().ok_or_else(|| {
+            anyhow::anyhow!("Android internal_data_path unavailable; refusing to open store")
+        })?;
         let dir = base.join("hushroom");
-        let _ = std::fs::create_dir_all(&dir);
-        dir
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
     }
 
     #[cfg(feature = "voice")]
@@ -67,7 +100,7 @@ mod android_app {
         #[cfg(feature = "voice")]
         {
             if keystore::init_webrtc_context() {
-                log::info!("LiveKit Android WebRTC JVM + ContextUtils initialized");
+                log::debug!("LiveKit Android WebRTC JVM + ContextUtils initialized");
             } else {
                 log::warn!(
                     "LiveKit Android WebRTC JVM initialized (ContextUtils missing libwebrtc.jar?)"
@@ -75,6 +108,7 @@ mod android_app {
             }
             crate::camera::install_driver();
         }
+        hushroom_core::install_mic_permission_hook(Box::new(call_audio::ensure_mic_permission));
     }
 
     /// The platform hooks, shared by the app start and the headless sync
@@ -92,18 +126,16 @@ mod android_app {
                 let id = NEXT_NOTIFICATION_ID.fetch_add(1, Ordering::Relaxed);
                 // HushroomNotify works with any context and is the only path
                 // that sets a content intent, so a tap can name its room.
-                let _ = jni_helpers::with_env(|env| {
+                let _ = crate::context::with_env(|env| {
                     crate::context::notify(env, id, title, body, room_id)
                 });
             }),
             read_keystore: Box::new(keystore::read_secret),
             write_keystore: Box::new(keystore::write_secret),
             move_task_to_back: Box::new(keystore::move_task_to_back),
-            call_audio_set: Box::new(|in_call, camera| {
-                call_audio::set_active(in_call, camera)
-            }),
-            call_audio_speakerphone: Box::new(|on| call_audio::set_speakerphone(on)),
-            call_audio_speakerphone_on: Box::new(|| call_audio::speakerphone_on()),
+            call_audio_set: Box::new(|in_call, camera| call_audio::set_active(in_call, camera)),
+            call_audio_speakerphone: Box::new(call_audio::set_speakerphone),
+            call_audio_speakerphone_on: Box::new(call_audio::speakerphone_on),
         }
     }
 
@@ -128,16 +160,18 @@ mod android_app {
 
     #[unsafe(no_mangle)]
     fn android_main(app: AndroidApp) {
-        android_logger::init_once(
-            android_logger::Config::default()
-                .with_max_level(log::LevelFilter::Info)
-                .with_tag("Hushroom"),
-        );
+        crate::init_android_logger();
         gpui_mobile::android::jni::install_panic_hook();
 
         let _ = hushroom_core::init_tls();
-        let data_dir = android_data_dir(&app);
-        log::info!("Hushroom Android starting (data_dir={})", data_dir.display());
+        let data_dir = match android_data_dir(&app) {
+            Ok(dir) => dir,
+            Err(err) => {
+                log::error!("Hushroom Android cannot start: {err}");
+                return;
+            }
+        };
+        log::debug!("Hushroom Android starting");
 
         let _platform = gpui_mobile::android::jni::init_platform(&app);
         let Some(shared) = gpui_mobile::android::jni::shared_platform() else {
@@ -147,7 +181,9 @@ mod android_app {
 
         init_livekit_webrtc();
         install_android_hooks();
-        crate::sync::mark_ui_running();
+        // Cancel any in-flight background sync pass and hold exclusive store
+        // ownership before opening the account's SQLite database / MLS state.
+        let _sync_lock = crate::sync::claim_for_ui(&data_dir);
 
         let initial_link = deeplink::get_initial_link().ok().flatten();
         let runtime = match BackgroundRuntime::new() {
