@@ -13,6 +13,7 @@
 //! - [`Layer`] / [`LayerStack`]: Escape / outside-click dismissal, focus restoration
 //! - [`HoverIntent`]: open/close intent timers and pointer hover bridge
 //! - [`PointerDrag`]: W3C `setPointerCapture`-style 1D/2D drag element
+//! - [`LongPress`]: touch long-press wrapper that claims the gesture
 //! - [`roving`]: arrow-key navigation, disabled skipping, typeahead
 //! - [`id`]: parent-scoped deterministic child `ElementId`s
 
@@ -27,6 +28,7 @@ pub mod form;
 pub mod hover_intent;
 pub mod id;
 pub mod layer;
+pub mod long_press;
 pub mod popper;
 pub mod portal;
 pub mod presence;
@@ -47,6 +49,7 @@ pub use form::{use_form, FormSchema, FormState, Rule};
 pub use hover_intent::HoverIntent;
 pub use id::{child_id, slot_id};
 pub use layer::{Layer, LayerStack};
+pub use long_press::LongPress;
 pub use popper::{Align, Popper, Side, WINDOW_MARGIN};
 pub use portal::{DockCorner, ModalLayout, ModalPortal, PointPortal, ViewportDock};
 pub use presence::Presence;
