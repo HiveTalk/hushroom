@@ -60,6 +60,94 @@ const EVENT_BATCH: usize = 256;
 /// the image decoded from it. See `HushroomStore::saved_pictures`.
 type SavedPicture = (Option<std::time::SystemTime>, Option<Arc<RenderImage>>);
 
+/// Debug builds trace each backend event the pump applies to
+/// `dbg_backend.log` in the data dir, so a stalled event loop can be
+/// bisected after the fact.
+#[cfg(debug_assertions)]
+fn dbg_store(root: &std::path::Path, line: impl AsRef<str>) {
+    use std::io::Write;
+    let path = root.join("dbg_backend.log");
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{ms} store {}", line.as_ref());
+    }
+}
+
+#[allow(unreachable_patterns)] // debug-only name maps may lag new variants
+#[cfg(debug_assertions)]
+fn event_name(event: &Event) -> &'static str {
+    match event {
+        Event::Voice(_) => "Voice",
+        Event::Video(_) => "Video",
+        Event::VoiceMessage(_) => "VoiceMessage",
+        Event::Image { .. } => "Image",
+        Event::SharpImage { .. } => "SharpImage",
+        Event::Notify(_) => "Notify",
+        Event::Remind(_) => "Remind",
+        Event::Calendar { .. } => "Calendar",
+        Event::People { .. } => "People",
+        Event::DmStarted(_) => "DmStarted",
+        Event::KeyPackageDirectory(_) => "KeyPackageDirectory",
+        Event::PersonSaved(_) => "PersonSaved",
+        Event::Pins { .. } => "Pins",
+        Event::SearchResults { .. } => "SearchResults",
+        Event::GroupChanged(_) => "GroupChanged",
+        Event::ChannelSaved(_) => "ChannelSaved",
+        Event::ProfileSaved { .. } => "ProfileSaved",
+        Event::BackupImported { .. } => "BackupImported",
+        Event::BackupExported { .. } => "BackupExported",
+        Event::DevicesSynced { .. } => "DevicesSynced",
+        Event::GroupDone(_) => "GroupDone",
+        Event::MediaCacheCleared(_) => "MediaCacheCleared",
+        Event::Left { .. } => "Left",
+        Event::InviteMade { .. } => "InviteMade",
+        Event::Picture { .. } => "Picture",
+        Event::Connected { .. } => "Connected",
+        Event::Rooms(_) => "Rooms",
+        Event::ReadProgress { .. } => "ReadProgress",
+        Event::FirstUnread { .. } => "FirstUnread",
+        Event::Timeline { .. } => "Timeline",
+        Event::RoomError { .. } => "RoomError",
+        Event::HistoryLoaded { .. } => "HistoryLoaded",
+        Event::Members { .. } => "Members",
+        Event::SendResult { .. } => "SendResult",
+        Event::EditResult { .. } => "EditResult",
+        Event::Reactors { .. } => "Reactors",
+        Event::PollPosted { .. } => "PollPosted",
+        Event::Forwarded { .. } => "Forwarded",
+        Event::Saved { .. } => "Saved",
+        Event::Copied(_) => "Copied",
+        Event::Sync(_) => "Sync",
+        Event::Error(_) => "Error",
+        #[cfg(feature = "cordn")]
+        Event::Cordn(_) => "Cordn",
+        #[cfg(feature = "cordn")]
+        Event::CommonGroups { .. } => "CommonGroups",
+        #[cfg(feature = "cordn")]
+        Event::SecretKey(_) => "SecretKey",
+        #[cfg(feature = "cordn")]
+        Event::PairingUri(_) => "PairingUri",
+        #[cfg(feature = "cordn")]
+        Event::AuthUrl(_) => "AuthUrl",
+        #[cfg(feature = "cordn")]
+        Event::ChessNip64Received { .. } => "ChessNip64Received",
+        #[cfg(feature = "cordn")]
+        Event::JoinLinkResult { .. } => "JoinLinkResult",
+        #[cfg(feature = "cordn")]
+        Event::RequestedRoomJoined(_) => "RequestedRoomJoined",
+        Event::LoggedOut => "LoggedOut",
+        _ => "?",
+    }
+}
+
+
 /// Events sent from platform OS threads (notifications, tray, single-instance listener, keybinds)
 /// onto GPUI's foreground main task.
 #[derive(Clone, Debug)]
@@ -2266,6 +2354,8 @@ impl HushroomStore {
         let generation = self.backend_generation;
         let (backend, mut rx) = Backend::start(self.runtime.clone(), self.root.clone(), start);
         self.backend = Some(backend);
+        #[cfg(debug_assertions)]
+        let dbg_root = self.root.clone();
         self._backend_task = Some(cx.spawn(async move |this, cx| {
             while let Some(first) = rx.recv().await {
                 let mut batch = Vec::with_capacity(16);
@@ -2276,10 +2366,14 @@ impl HushroomStore {
                         Err(_) => break,
                     }
                 }
+                #[cfg(debug_assertions)]
+                dbg_store(&dbg_root, format!("rx batch n={}", batch.len()));
                 let alive = this
                     .update(cx, |store, cx| {
                         let mut all_effects = Vec::new();
                         for ev in batch {
+                            #[cfg(debug_assertions)]
+                            dbg_store(&store.root, format!("ev {}", event_name(&ev)));
                             match &ev {
                                 Event::Error(msg) => {
                                     if !store.settings_open && store.app.state.account.is_none() {
