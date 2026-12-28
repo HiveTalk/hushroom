@@ -5,12 +5,14 @@
 
 #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
 use std::ffi::{c_int, c_uchar, c_uint, c_void};
+#[cfg(all(target_os = "android", feature = "cordn", feature = "voice"))]
+use std::ffi::{c_char, c_int, c_uchar};
 use std::io::{Read, Seek};
 #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
 use std::io::SeekFrom;
 
 use anyhow::Result;
-#[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
+#[cfg(all(feature = "cordn", feature = "voice"))]
 use anyhow::bail;
 
 pub use crate::chat::fit;
@@ -21,7 +23,7 @@ struct Raw {
     _private: [u8; 0],
 }
 
-#[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
+#[cfg(all(feature = "cordn", feature = "voice"))]
 #[repr(C)]
 #[derive(Default)]
 struct Info {
@@ -92,6 +94,37 @@ unsafe extern "C" {
     ) -> *const f32;
     fn hushroom_macos_video_seek(video: *mut MacOsRaw, time_ms: i64) -> c_int;
     fn hushroom_macos_video_free(video: *mut MacOsRaw);
+}
+
+#[cfg(all(target_os = "android", feature = "cordn", feature = "voice"))]
+#[repr(C)]
+struct AndroidRaw {
+    _private: [u8; 0],
+}
+
+#[cfg(all(target_os = "android", feature = "cordn", feature = "voice"))]
+unsafe extern "C" {
+    fn hushroom_video_android_open(
+        path: *const c_char,
+        sound: c_int,
+        info: *mut Info,
+    ) -> *mut AndroidRaw;
+    fn hushroom_video_android_next(video: *mut AndroidRaw, time_ms: *mut i64, pictures: c_int)
+        -> c_int;
+    fn hushroom_video_android_picture(
+        video: *mut AndroidRaw,
+        rgba: *mut c_uchar,
+        width: c_int,
+        height: c_int,
+    ) -> c_int;
+    fn hushroom_video_android_sound(
+        video: *const AndroidRaw,
+        frames: *mut c_int,
+        rate: *mut c_int,
+        channels: *mut c_int,
+    ) -> *const f32;
+    fn hushroom_video_android_seek(video: *mut AndroidRaw, time_ms: i64) -> c_int;
+    fn hushroom_video_android_free(video: *mut AndroidRaw);
 }
 
 /// FFmpeg's `AVSEEK_SIZE`: asks for the file's size rather than moving.
@@ -183,7 +216,12 @@ enum Backend<'a> {
     },
     #[cfg(all(target_os = "macos", feature = "cordn", feature = "voice"))]
     MacOs(*mut MacOsRaw),
-    #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
+    #[cfg(all(target_os = "android", feature = "cordn", feature = "voice"))]
+    Android(
+        *mut AndroidRaw,
+        std::marker::PhantomData<&'a ()>,
+    ),
+    #[cfg(not(all(feature = "cordn", feature = "voice")))]
     #[allow(dead_code)]
     Unsupported(std::convert::Infallible, std::marker::PhantomData<&'a ()>),
 }
@@ -220,30 +258,58 @@ impl<'a> Video<'a> {
         }
     }
 
-    /// Opens a local video file via macOS AVFoundation (H.264, HEVC, AAC, etc.)
-    /// when libwebrtc's open-source FFmpeg cannot decode its codec.
-    #[cfg(target_os = "macos")]
+    /// Opens a local video file via the platform's decoders (macOS
+    /// AVFoundation, Android MediaCodec) when the streaming source path can't:
+    /// codecs libwebrtc's open-source FFmpeg lacks, or no streaming decoder at
+    /// all.
+    #[cfg(any(target_os = "macos", target_os = "android"))]
     pub fn open_path(path: &std::path::Path, sound: bool) -> Option<Self> {
-        #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
+        #[cfg(all(feature = "cordn", feature = "voice"))]
         {
-            use std::os::unix::ffi::OsStrExt;
-            let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-            let mut info = Info::default();
-            // SAFETY: c_path is NUL-terminated and info is valid for writes.
-            let raw = unsafe { hushroom_macos_video_open(c_path.as_ptr(), c_int::from(sound), &mut info) };
-            if raw.is_null() {
-                return None;
+            #[cfg(target_os = "macos")]
+            {
+                use std::os::unix::ffi::OsStrExt;
+                let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+                let mut info = Info::default();
+                // SAFETY: c_path is NUL-terminated and info is valid for writes.
+                let raw = unsafe {
+                    hushroom_macos_video_open(c_path.as_ptr(), c_int::from(sound), &mut info)
+                };
+                if raw.is_null() {
+                    return None;
+                }
+                Some(Self {
+                    backend: Backend::MacOs(raw),
+                    width: info.width as u32,
+                    height: info.height as u32,
+                    duration_ms: u64::try_from(info.duration_ms).ok(),
+                    sound: (info.sample_rate > 0 && info.channels > 0)
+                        .then_some((info.sample_rate as u32, info.channels as usize)),
+                })
             }
-            Some(Self {
-                backend: Backend::MacOs(raw),
-                width: info.width as u32,
-                height: info.height as u32,
-                duration_ms: u64::try_from(info.duration_ms).ok(),
-                sound: (info.sample_rate > 0 && info.channels > 0)
-                    .then_some((info.sample_rate as u32, info.channels as usize)),
-            })
+            #[cfg(target_os = "android")]
+            {
+                use std::os::unix::ffi::OsStrExt;
+                let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+                let mut info = Info::default();
+                // SAFETY: c_path is NUL-terminated and info is valid for writes.
+                let raw = unsafe {
+                    hushroom_video_android_open(c_path.as_ptr(), c_int::from(sound), &mut info)
+                };
+                if raw.is_null() {
+                    return None;
+                }
+                Some(Self {
+                    backend: Backend::Android(raw, std::marker::PhantomData),
+                    width: info.width as u32,
+                    height: info.height as u32,
+                    duration_ms: u64::try_from(info.duration_ms).ok(),
+                    sound: (info.sample_rate > 0 && info.channels > 0)
+                        .then_some((info.sample_rate as u32, info.channels as usize)),
+                })
+            }
         }
-        #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
+        #[cfg(not(all(feature = "cordn", feature = "voice")))]
         {
             let _ = (path, sound);
             None
@@ -320,17 +386,22 @@ impl<'a> Video<'a> {
     }
 
     fn next(&mut self, pictures: bool) -> Result<Option<Next>> {
-        #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
+        #[cfg(all(feature = "cordn", feature = "voice"))]
         {
             let mut time_ms = -1;
             // SAFETY: the backend pointer is live for the lifetime of self.
             let got = match self.backend {
+                #[cfg(not(target_os = "android"))]
                 Backend::Ffmpeg { raw, .. } => unsafe {
                     hushroom_video_next(raw, &mut time_ms, c_int::from(pictures))
                 },
                 #[cfg(target_os = "macos")]
                 Backend::MacOs(raw) => unsafe {
                     hushroom_macos_video_next(raw, &mut time_ms, c_int::from(pictures))
+                },
+                #[cfg(target_os = "android")]
+                Backend::Android(raw, ..) => unsafe {
+                    hushroom_video_android_next(raw, &mut time_ms, c_int::from(pictures))
                 },
             };
             let time = u64::try_from(time_ms).ok();
@@ -343,7 +414,7 @@ impl<'a> Video<'a> {
                 _ => bail!("could not decode the video ({got})"),
             }
         }
-        #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
+        #[cfg(not(all(feature = "cordn", feature = "voice")))]
         {
             let _ = pictures;
             match self.backend {
@@ -355,7 +426,7 @@ impl<'a> Video<'a> {
     /// Writes the picture [`Self::decode`] gave last into `rgba` at `width` by
     /// `height`.
     pub fn picture(&mut self, rgba: &mut [u8], width: u32, height: u32) -> Result<()> {
-        #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
+        #[cfg(all(feature = "cordn", feature = "voice"))]
         {
             if rgba.len() < width as usize * height as usize * 4 || width == 0 || height == 0 {
                 bail!(
@@ -365,6 +436,7 @@ impl<'a> Video<'a> {
             }
             // SAFETY: rgba holds `height` rows of `width * 4` bytes.
             let done = match self.backend {
+                #[cfg(not(target_os = "android"))]
                 Backend::Ffmpeg { raw, .. } => unsafe {
                     hushroom_video_picture(raw, rgba.as_mut_ptr(), width as c_int, height as c_int)
                 },
@@ -372,13 +444,22 @@ impl<'a> Video<'a> {
                 Backend::MacOs(raw) => unsafe {
                     hushroom_macos_video_picture(raw, rgba.as_mut_ptr(), width as c_int, height as c_int)
                 },
+                #[cfg(target_os = "android")]
+                Backend::Android(raw, ..) => unsafe {
+                    hushroom_video_android_picture(
+                        raw,
+                        rgba.as_mut_ptr(),
+                        width as c_int,
+                        height as c_int,
+                    )
+                },
             };
             if done < 0 {
                 bail!("could not convert the video's picture");
             }
             Ok(())
         }
-        #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
+        #[cfg(not(all(feature = "cordn", feature = "voice")))]
         {
             let _ = (rgba, width, height);
             match self.backend {
@@ -390,7 +471,7 @@ impl<'a> Video<'a> {
     /// The sound [`Self::decode`] gave last. Its rate and channels can
     /// differ from what the file said when it opened.
     pub fn sound(&self) -> Sound<'_> {
-        #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
+        #[cfg(all(feature = "cordn", feature = "voice"))]
         {
             let (mut frames, mut rate, mut channels) = (0, 0, 0);
             // SAFETY: the samples stay in the video until the next call on it,
@@ -398,12 +479,17 @@ impl<'a> Video<'a> {
             // `channels` each.
             unsafe {
                 let samples = match self.backend {
+                    #[cfg(not(target_os = "android"))]
                     Backend::Ffmpeg { raw, .. } => {
                         hushroom_video_sound(raw, &mut frames, &mut rate, &mut channels)
                     }
                     #[cfg(target_os = "macos")]
                     Backend::MacOs(raw) => {
                         hushroom_macos_video_sound(raw, &mut frames, &mut rate, &mut channels)
+                    }
+                    #[cfg(target_os = "android")]
+                    Backend::Android(raw, ..) => {
+                        hushroom_video_android_sound(raw, &mut frames, &mut rate, &mut channels)
                     }
                 };
                 if samples.is_null() || frames <= 0 || rate <= 0 || channels <= 0 {
@@ -420,7 +506,7 @@ impl<'a> Video<'a> {
                 }
             }
         }
-        #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
+        #[cfg(not(all(feature = "cordn", feature = "voice")))]
         match self.backend {
             Backend::Unsupported(never, _) => match never {},
         }
@@ -429,20 +515,25 @@ impl<'a> Video<'a> {
     /// Moves to the last keyframe at or before `time_ms`; what comes before
     /// that time is for the caller to skip.
     pub fn seek(&mut self, time_ms: u64) -> Result<()> {
-        #[cfg(all(feature = "cordn", feature = "voice", not(target_os = "android")))]
+        #[cfg(all(feature = "cordn", feature = "voice"))]
         {
             // SAFETY: the backend pointer is live for the lifetime of self.
             let rc = match self.backend {
+                #[cfg(not(target_os = "android"))]
                 Backend::Ffmpeg { raw, .. } => unsafe { hushroom_video_seek(raw, time_ms as i64) },
                 #[cfg(target_os = "macos")]
                 Backend::MacOs(raw) => unsafe { hushroom_macos_video_seek(raw, time_ms as i64) },
+                #[cfg(target_os = "android")]
+                Backend::Android(raw, ..) => unsafe {
+                    hushroom_video_android_seek(raw, time_ms as i64)
+                },
             };
             if rc < 0 {
                 bail!("could not move to {time_ms} ms in the video");
             }
             Ok(())
         }
-        #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
+        #[cfg(not(all(feature = "cordn", feature = "voice")))]
         {
             let _ = time_ms;
             match self.backend {
@@ -460,7 +551,9 @@ impl Drop for Video<'_> {
             Backend::Ffmpeg { raw, .. } => unsafe { hushroom_video_free(raw) },
             #[cfg(all(target_os = "macos", feature = "cordn", feature = "voice"))]
             Backend::MacOs(raw) => unsafe { hushroom_macos_video_free(raw) },
-            #[cfg(not(all(feature = "cordn", feature = "voice", not(target_os = "android"))))]
+            #[cfg(all(target_os = "android", feature = "cordn", feature = "voice"))]
+            Backend::Android(raw, ..) => unsafe { hushroom_video_android_free(raw) },
+            #[cfg(not(all(feature = "cordn", feature = "voice")))]
             Backend::Unsupported(never, _) => match never {},
         }
     }

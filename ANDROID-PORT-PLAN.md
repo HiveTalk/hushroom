@@ -176,16 +176,23 @@ messages, and respects soft keyboard + safe areas.
 
 ## Phase 2 — Platform parity (Media, Calls, Push, Lifecycle)
 
-- **Media**:
+- **Media** — **DONE, verified on emulator (API 35)**:
   - Images: already pure Rust (`image`/`resvg`) — works out of the box.
-  - Video attachments & voice notes: **preferred path** is using the already-
-    compiling `libhushroom_video.a` (`video.c` against Android `libwebrtc`'s
-    FFmpeg/dav1d/libvpx/libyuv) + `audio_io::android`, which preserves Hushroom's
-    streaming decrypted `Download` source and renders frames directly inside
-    GPUI without native-surface layering issues. (Note: `gpui-mobile`'s
-    `video_player` package wraps Android `MediaPlayer` as a `GpuiPlatformView`
-    overlay above the Vulkan surface, so GPUI modals/drawers cannot layer over
-    it and it does not plug into encrypted `Download` streams.)
+  - Video attachments & voice notes: `video_android.c`
+    (`MediaExtractor` + `MediaCodec`, one extractor/codec per track) behind
+    `Video::open_path`, wired through `video_player.rs`'s path fallback and
+    `audio_io`'s AAudio output. The Android `libwebrtc` archive lacks the
+    FFmpeg/dav1d/libvpx pieces `video.c` needs, so the FFmpeg backend stays
+    desktop-only; `Video::open` (streaming) is cfg'd out on Android and
+    `open_path` is the decoder. Verified via the `play_media <path>` dbg
+    command: H.264+AAC mp4, AAC-only m4a (audio-only → `decode_sound`/HELD
+    contract), and VP9+Opus webm all decode pictures (NV12→RGBA), interleaved
+    f32 sound, and seek; the full `video_player::play` pipeline reports
+    `Opened`/`Finished` and streams frames through `frames::Frames`.
+    (Note: `gpui-mobile`'s `video_player` package wraps Android `MediaPlayer`
+    as a `GpuiPlatformView` overlay above the Vulkan surface, so GPUI
+    modals/drawers cannot layer over it and it does not plug into encrypted
+    `Download` streams — the Rust decoder was the right call regardless.)
 - **Calls (LiveKit E2EE)**:
   - Phase 0 proved `livekit` + `webrtc-sys` compiles cleanly for
     `aarch64-linux-android` with `android.o` / `webrtc_jni.map`.
