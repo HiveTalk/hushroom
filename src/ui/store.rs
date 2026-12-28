@@ -545,6 +545,10 @@ pub struct HushroomStore {
     pub input_meter: Option<InputMeter>,
     pub testing_mic: bool,
     pub quick_mic_open: bool,
+    /// Android only: the quick-devices meter waits for an explicit tap before
+    /// it opens the microphone, so browsing the popover never trips the
+    /// system mic indicator.
+    pub mic_meter_armed: bool,
     pub quick_spk_open: bool,
     pub meter_level: f32,
     pub meter_speaking: bool,
@@ -1303,6 +1307,7 @@ impl HushroomStore {
             input_meter: None,
             testing_mic: false,
             quick_mic_open: false,
+            mic_meter_armed: false,
             quick_spk_open: false,
             meter_level: 0.0,
             meter_speaking: false,
@@ -1830,6 +1835,7 @@ impl HushroomStore {
         self.recording_keybind_id = None;
         self.testing_mic = false;
         self.quick_mic_open = false;
+        self.mic_meter_armed = false;
         self.quick_spk_open = false;
         self.sync_input_meter(cx);
         if self.testing_camera
@@ -3306,13 +3312,25 @@ impl HushroomStore {
         self.quick_mic_open = open;
         if open {
             self.refresh_devices(cx);
+        } else {
+            self.mic_meter_armed = false;
         }
         self.sync_input_meter(cx);
         cx.notify();
     }
 
+    /// Arms the quick-devices mic meter after an explicit tap. Only Android
+    /// needs it: there the meter does not start on popover open alone.
+    pub fn arm_quick_mic_meter(&mut self, cx: &mut Context<Self>) {
+        self.mic_meter_armed = true;
+        self.sync_input_meter(cx);
+        cx.notify();
+    }
+
     fn sync_input_meter(&mut self, cx: &mut Context<Self>) {
-        let should_run = self.testing_mic || self.quick_mic_open;
+        let quick_meter =
+            self.quick_mic_open && (!cfg!(target_os = "android") || self.mic_meter_armed);
+        let should_run = self.testing_mic || quick_meter;
         if !should_run {
             self.input_meter = None;
             self._meter_task = None;

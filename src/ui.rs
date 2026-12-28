@@ -471,6 +471,16 @@ pub fn run_with_platform(
                                                     body,
                                                 );
                                             }
+                                            other if other.starts_with("quick_mic ") => {
+                                                match other["quick_mic ".len()..].trim() {
+                                                    "open" => s.set_quick_mic_open(true, cx),
+                                                    "close" => s.set_quick_mic_open(false, cx),
+                                                    "arm" => s.arm_quick_mic_meter(cx),
+                                                    _ => tracing::warn!(
+                                                        "dbg_cmd: bad quick_mic arg"
+                                                    ),
+                                                }
+                                            }
                                             other if other.starts_with("play_media ") => {
                                                 let path = other["play_media ".len()..]
                                                     .trim()
@@ -519,7 +529,7 @@ pub fn run_with_platform(
                                     let diag_root = dbg_root.clone();
                                     let _ = dbg_store.update(cx, |s, _| {
                                         let diag = format!(
-                                            "acct={} online={} busy={} notice={:?} rooms={} sel={:?} phase={:?} cam={:?} camode={:?} spk={} prev={} pend={}/{}",
+                                            "acct={} online={} busy={} notice={:?} rooms={} sel={:?} phase={:?} cam={:?} camode={:?} spk={} prev={} pend={}/{} qmic={} armed={} meter={}",
                                             s.app.state.account.is_some(),
                                             s.app.state.online,
                                             s.app.state.busy,
@@ -533,6 +543,9 @@ pub fn run_with_platform(
                                             s.app.state.preview,
                                             s.pending_links.len(),
                                             s.pending_room_opens.len(),
+                                            s.quick_mic_open,
+                                            s.mic_meter_armed,
+                                            s.input_meter.is_some(),
                                         );
                                         let _ =
                                             std::fs::write(diag_root.join("dbg_state"), diag);

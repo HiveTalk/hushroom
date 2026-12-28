@@ -1444,11 +1444,13 @@ false,
 
     let dev_open = *dev_pop_open.read(cx);
     let meter_level = store.read(cx).meter_level;
+    let mic_meter_running = store.read(cx).input_meter.is_some();
     let dev_pop_toggle = dev_pop_open.clone();
     let dev_btn_toggle = dev_pop_open.clone();
     let dev_ear_toggle = dev_pop_open.clone();
     let st_qmic_pop = store.clone();
     let st_qmic_chev = store.clone();
+    let store_meter_arm = store.clone();
     let store_open_voice = store.clone();
     let store_ctx_acc = store.clone();
     let store_ctx_sec = store.clone();
@@ -1798,7 +1800,26 @@ false,
                                 .child("Input Device"),
                         )
                         .child(mic_sel)
-                        .child(
+                        .child(if cfg!(target_os = "android") && !mic_meter_running {
+                            // Android shows the system mic indicator for any
+                            // capture, so the meter waits for an explicit tap
+                            // rather than starting on popover open.
+                            Pressable::new("quick-mic-meter-start")
+                                .role(Role::Button)
+                                .aria_label("Test Microphone")
+                                .px_1()
+                                .py_0p5()
+                                .rounded(p.scaled_radius(rems(0.25)))
+                                .text_xs()
+                                .text_color(p.link)
+                                .on_click(move |_, _, cx| {
+                                    store_meter_arm.update(cx, |st, cx| {
+                                        st.arm_quick_mic_meter(cx);
+                                    });
+                                })
+                                .child("Test Microphone")
+                                .into_any_element()
+                        } else {
                             div()
                                 .w_full()
                                 .pt_0p5()
@@ -1818,8 +1839,9 @@ false,
                                         p.live
                                     };
                                     div().flex_1().h(px(4.0)).rounded(p.scaled_radius(rems(0.25))).bg(col)
-                                })),
-                        ),
+                                }))
+                                .into_any_element()
+                        }),
                 )
                 .child(
                     div()
