@@ -605,6 +605,11 @@ pub struct HushroomStore {
 
     // Transient Cordn & UI flow state
     pub pending_link: Option<String>,
+    /// Links and rooms the OS delivered before the signed-in UI could take
+    /// them (warm deep links, notification taps); drained by
+    /// `drain_pending_external`.
+    pub pending_links: std::collections::VecDeque<String>,
+    pub pending_room_opens: std::collections::VecDeque<String>,
     pub pending_invite_copy: Option<String>,
     pub sidebar_open: bool,
     /// Which chats the folder rail shows, in that sidebar layout.
@@ -868,6 +873,7 @@ pub struct HushroomStore {
     backend_generation: u64,
     _backend_task: Option<Task<()>>,
     _wake_task: Task<()>,
+    _external_task: Option<Task<()>>,
     _meter_task: Option<Task<()>>,
     _layout_save_task: Option<Task<()>>,
     _call_clock_task: Option<Task<()>>,
@@ -1212,6 +1218,34 @@ impl HushroomStore {
             }
         });
 
+        // OS intents queued ahead of the UI (notification taps, warm deep
+        // links) land in platform_hooks from binder threads; move them into
+        // the store on a cadence so they survive sign-in and room sync.
+        // Android-only: nothing else feeds the queues.
+        #[cfg(target_os = "android")]
+        let external_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(400))
+                    .await;
+                let links = crate::platform_hooks::drain_pending_links();
+                let rooms = crate::platform_hooks::drain_room_opens();
+                if links.is_empty() && rooms.is_empty() {
+                    continue;
+                }
+                let ok = this
+                    .update(cx, |store, cx| {
+                        store.ingest_external(links, rooms, cx);
+                    })
+                    .is_ok();
+                if !ok {
+                    break;
+                }
+            }
+        }));
+        #[cfg(not(target_os = "android"))]
+        let external_task: Option<Task<()>> = None;
+
         // Whether linked Nostr notes are looked up, before the backend
         // builds its first timeline.
         hushroom_core::chat::set_starting_embedded_notes(layout.embedded_notes.unwrap_or(true));
@@ -1321,6 +1355,8 @@ impl HushroomStore {
             updates: UpdateState::default(),
 
             pending_link: if preview { None } else { open_link },
+            pending_links: Default::default(),
+            pending_room_opens: Default::default(),
             pending_invite_copy: None,
             sidebar_open: initial_sidebar_open,
             chat_filter: Default::default(),
@@ -1504,6 +1540,7 @@ impl HushroomStore {
             backend_generation: 0,
             _backend_task: None,
             _wake_task: wake_task,
+            _external_task: external_task,
             _meter_task: None,
             _layout_save_task: None,
             _call_clock_task: None,
@@ -1784,6 +1821,8 @@ impl HushroomStore {
         self.settings_nav_open = false;
         self.active_settings = SettingsSection::Account;
         self.pending_link = None;
+        self.pending_links.clear();
+        self.pending_room_opens.clear();
         self.mobile_drawer_open = false;
         self.theme_popover_open = false;
         self.call_chat_open = false;
@@ -2919,6 +2958,10 @@ impl HushroomStore {
             }
         }
 
+        // OS intents queued ahead of the UI fire on the state change that
+        // makes them possible (sign-in, the room list arriving).
+        self.drain_pending_external(cx);
+
         // Handle pending CLI / protocol link once signed in
         if self.app.state.account.is_some()
             && let Some(link) = self.pending_link.take()
@@ -3173,6 +3216,47 @@ impl HushroomStore {
             return;
         }
         browser::open(link);
+    }
+
+    /// Moves OS-delivered intents into the store's pending queues, then tries
+    /// to act on everything queued.
+    #[cfg(target_os = "android")]
+    fn ingest_external(
+        &mut self,
+        links: Vec<String>,
+        rooms: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_links.extend(links);
+        self.pending_room_opens.extend(rooms);
+        self.drain_pending_external(cx);
+    }
+
+    /// Acts on queued links and room opens once the account and the room list
+    /// can take them: links wait for sign-in, a room open waits until its
+    /// room is listed. Runs from `after_state_change` too, so queued intents
+    /// fire on the state change that makes them possible rather than on the
+    /// next poll tick.
+    fn drain_pending_external(&mut self, cx: &mut Context<Self>) {
+        if self.app.state.account.is_none()
+            || (self.pending_links.is_empty() && self.pending_room_opens.is_empty())
+        {
+            return;
+        }
+        while let Some(link) = self.pending_links.pop_front() {
+            self.handle_external_link(&link, cx);
+        }
+        let mut index = 0;
+        while index < self.pending_room_opens.len() {
+            let room = self.pending_room_opens[index].clone();
+            if self.app.state.rooms.iter().any(|listed| listed.id == room) {
+                self.pending_room_opens.remove(index);
+                self.dispatch(Action::Open(room), cx);
+            } else {
+                index += 1;
+            }
+        }
+        cx.notify();
     }
 
     pub fn refresh_devices(&mut self, cx: &mut Context<Self>) {

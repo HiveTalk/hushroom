@@ -408,6 +408,18 @@ pub fn run_with_platform(
                                                     }
                                                 }
                                             }
+                                            "push_room" => {
+                                                // Exercises the same queue a
+                                                // notification tap lands in.
+                                                crate::platform_hooks::push_room_open(
+                                                    "dbg-room",
+                                                );
+                                            }
+                                            "push_link" => {
+                                                crate::platform_hooks::push_pending_link(
+                                                    "hushroom://dbg",
+                                                );
+                                            }
                                             "ks_probe" => {
                                                 let result =
                                                     crate::platform_hooks::read_keystore();
@@ -424,7 +436,69 @@ pub fn run_with_platform(
                                                     text,
                                                 );
                                             }
-                                            other => tracing::warn!("dbg_cmd: unknown {other}"),
+                                            "dump_rooms" => {
+                                                let body = s
+                                                    .app
+                                                    .state
+                                                    .rooms
+                                                    .iter()
+                                                    .map(|r| format!("{} {}", r.id, r.name))
+                                                    .collect::<Vec<_>>()
+                                                    .join("\n");
+                                                let dump_root = dbg_root.clone();
+                                                let _ = std::fs::write(
+                                                    dump_root.join("dbg_rooms"),
+                                                    body,
+                                                );
+                                            }
+                                            "dump_pend" => {
+                                                let body = format!(
+                                                    "links:\n{}\nrooms:\n{}",
+                                                    s.pending_links
+                                                        .iter()
+                                                        .cloned()
+                                                        .collect::<Vec<_>>()
+                                                        .join("\n"),
+                                                    s.pending_room_opens
+                                                        .iter()
+                                                        .cloned()
+                                                        .collect::<Vec<_>>()
+                                                        .join("\n"),
+                                                );
+                                                let dump_root = dbg_root.clone();
+                                                let _ = std::fs::write(
+                                                    dump_root.join("dbg_pend"),
+                                                    body,
+                                                );
+                                            }
+                                            other => {
+                                                #[cfg(feature = "cordn")]
+                                                if let Some(name) =
+                                                    other.strip_prefix("create_group ")
+                                                {
+                                                    let name = name.trim();
+                                                    if !name.is_empty() {
+                                                        s.cordn_cmd(
+                                                            hushroom_core::chat::CordnCommand::CreateGroup {
+                                                                name: name.to_owned(),
+                                                                description: String::new(),
+                                                                coordinator: s
+                                                                    .create_group_hosting(),
+                                                                voice: false,
+                                                                icon: Some("💬".to_owned()),
+                                                                picture: None,
+                                                                members: Vec::new(),
+                                                                admins: Vec::new(),
+                                                            },
+                                                            cx,
+                                                        );
+                                                    }
+                                                } else {
+                                                    tracing::warn!("dbg_cmd: unknown {other}");
+                                                }
+                                                #[cfg(not(feature = "cordn"))]
+                                                tracing::warn!("dbg_cmd: unknown {other}");
+                                            }
                                         });
                                         cx.background_executor()
                                             .timer(std::time::Duration::from_millis(400))
@@ -433,7 +507,7 @@ pub fn run_with_platform(
                                     let diag_root = dbg_root.clone();
                                     let _ = dbg_store.update(cx, |s, _| {
                                         let diag = format!(
-                                            "acct={} online={} busy={} notice={:?} rooms={} sel={:?} phase={:?} cam={:?} camode={:?} spk={} prev={}",
+                                            "acct={} online={} busy={} notice={:?} rooms={} sel={:?} phase={:?} cam={:?} camode={:?} spk={} prev={} pend={}/{}",
                                             s.app.state.account.is_some(),
                                             s.app.state.online,
                                             s.app.state.busy,
@@ -445,6 +519,8 @@ pub fn run_with_platform(
                                             s.call_audio_mode,
                                             s.speaker_on,
                                             s.app.state.preview,
+                                            s.pending_links.len(),
+                                            s.pending_room_opens.len(),
                                         );
                                         let _ =
                                             std::fs::write(diag_root.join("dbg_state"), diag);

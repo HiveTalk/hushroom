@@ -204,12 +204,26 @@ messages, and respects soft keyboard + safe areas.
   - Wire FCM high-priority data messages (or UnifiedPush for de-Googled
     Obtainium/Zapp users) → wake Rust sync → decrypt → post local notification
     via `NotificationManager`. WorkManager periodic poll as doze fallback.
-- **Lifecycle & adaptive layout**:
-  - Process death / backgrounding: on-disk SQLite store makes restart = resume;
-    verify `accounts/` adoption and clean tokio shutdown/resume on
-    `onPause`/`onResume`.
-  - Test rotation, split-screen, and foldables via Anthos responsive viewport
-    classes.
+- **Lifecycle & adaptive layout** (verified on emulator, API 35):
+  - Rotation/foldables/split-screen/dark-mode: `configChanges` covers all of
+    them, so no activity restart; gpui-mobile re-creates the surface in place
+    (`TerminateWindow` → `InitWindow` "reinitialised existing window") and the
+    Anthos viewport flips narrow↔wide correctly.
+  - Backgrounding/doze: rendering stops (`set_active(false)`), the tokio
+    backend keeps running, cordn reconnects by itself; forced deep-idle test
+    stayed `online` throughout.
+  - Process death: cold start auto-restores the last account
+    (`startup_account` → `Action::Restore`) and reconnects; a signed-out
+    launch correctly lands on the sign-in screen with saved accounts.
+  - Resume navigation: notification taps carry `hushroom_room` →
+    `HushroomActivity` → `nativeOnRoomTap` → pending queue → `Action::Open`
+    once the room is listed; warm deep links go through
+    `deeplink::set_deep_link_handler` → `handle_external_link`.
+  - Known limits: a swipe-away during a call still drops it (activity
+    `Destroy` → `process::exit`, and gpui-mobile cannot re-attach a surface to
+    a headless loop); `SaveState`/`LowMemory` are log-only upstream; UI state
+    (selected room, scroll) is not persisted across process death — same as
+    desktop.
 
 ## Phase 3 — Distribution
 

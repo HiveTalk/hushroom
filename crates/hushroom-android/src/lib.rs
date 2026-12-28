@@ -15,6 +15,9 @@ mod context;
 mod keystore;
 
 #[cfg(target_os = "android")]
+mod room_tap;
+
+#[cfg(target_os = "android")]
 mod sync;
 
 #[cfg(all(target_os = "android", feature = "voice"))]
@@ -30,11 +33,7 @@ mod android_app {
     use android_activity::AndroidApp;
     use gpui_mobile::{
         android::jni as jni_helpers,
-        packages::{
-            deeplink,
-            notifications::{self, Importance, Notification, NotificationChannel},
-            url_launcher,
-        },
+        packages::{deeplink, notifications, url_launcher},
     };
     use hushroom::platform_hooks::{self, PlatformHooks};
     use hushroom_core::runtime::BackgroundRuntime;
@@ -91,29 +90,11 @@ mod android_app {
             }),
             show_notification: Box::new(|title, body, room_id| {
                 let id = NEXT_NOTIFICATION_ID.fetch_add(1, Ordering::Relaxed);
-                if jni_helpers::activity_as_ptr().is_null() {
-                    // No Activity (a background sync pass): the context-based
-                    // helper still posts.
-                    let _ = jni_helpers::with_env(|env| {
-                        crate::context::notify_headless(env, id, title, body, room_id)
-                    });
-                    return;
-                }
-                let notification = Notification {
-                    id,
-                    title: title.to_owned(),
-                    body: body.to_owned(),
-                    channel: NotificationChannel {
-                        id: "hushroom_messages".into(),
-                        name: "Messages".into(),
-                        description: "Hushroom messages and calls".into(),
-                        importance: Importance::High,
-                    },
-                    payload: room_id.map(str::to_owned),
-                };
-                if let Err(err) = notifications::show(&notification) {
-                    log::warn!("Android local notification failed: {err}");
-                }
+                // HushroomNotify works with any context and is the only path
+                // that sets a content intent, so a tap can name its room.
+                let _ = jni_helpers::with_env(|env| {
+                    crate::context::notify(env, id, title, body, room_id)
+                });
             }),
             read_keystore: Box::new(keystore::read_secret),
             write_keystore: Box::new(keystore::write_secret),
@@ -136,6 +117,11 @@ mod android_app {
         if let Err(err) = notifications::initialize() {
             log::warn!("Android local notifications init failed: {err}");
         }
+        // Warm deep links land here while the app runs; the store drains the
+        // queue once the signed-in UI can act on them.
+        deeplink::set_deep_link_handler(|url| {
+            platform_hooks::push_pending_link(url);
+        });
         keystore::install_ime_inset_watcher();
         install_platform_hooks();
     }

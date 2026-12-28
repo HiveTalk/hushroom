@@ -47,7 +47,7 @@ public final class HushroomApp extends Application {
     }
 
     private void maybeAskNotificationPermission(Activity activity) {
-        if (!activity.getClass().getName().equals("dev.gpui.mobile.GpuiActivity")) {
+        if (!(activity instanceof dev.gpui.mobile.GpuiActivity)) {
             return;
         }
         // Ask once ever: the system dialog is easy to dismiss, and re-asking

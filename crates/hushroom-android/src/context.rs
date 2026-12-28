@@ -38,8 +38,10 @@ pub fn context<'local>(env: &jni::Env<'local>) -> Result<JObject<'local>, String
 }
 
 /// Shows a notification through `HushroomNotify`, which works with any
-/// context — used when no Activity is attached for the GPUI path.
-pub fn notify_headless(
+/// context — the Activity when one is attached, the stored application
+/// context otherwise. It is also the only path that sets a content intent,
+/// so a tap can name the room to open.
+pub fn notify(
     env: &mut jni::Env<'_>,
     id: i32,
     title: &str,

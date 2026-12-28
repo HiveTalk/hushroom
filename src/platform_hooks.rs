@@ -38,6 +38,15 @@ static IME_OPEN: AtomicBool = AtomicBool::new(false);
 static IME_CLOSED_MS: AtomicI64 = AtomicI64::new(0);
 static IME_REFRESH_CB: Mutex<Option<ImeRefreshFn>> = Mutex::new(None);
 
+/// Intents the OS delivered while no UI was ready to take them: notification
+/// taps carry a room to open, warm deep links a URL to follow. JNI callbacks
+/// land on binder threads, so they queue here and the store drains on its own
+/// cadence, after sign-in when the account is known.
+static PENDING_ROOM_OPENS: Mutex<std::collections::VecDeque<String>> =
+    Mutex::new(std::collections::VecDeque::new());
+static PENDING_LINKS: Mutex<std::collections::VecDeque<String>> =
+    Mutex::new(std::collections::VecDeque::new());
+
 /// How long after the IME was seen to close the Back key still counts as
 /// "dismiss the keyboard" rather than "leave the app". Covers the race where
 /// the inset listener reports 0 before the Escape event is dispatched.
@@ -93,6 +102,36 @@ pub fn register_ime_refresh(cb: ImeRefreshFn) {
     if let Ok(mut guard) = IME_REFRESH_CB.lock() {
         *guard = Some(cb);
     }
+}
+
+/// Queues a room a notification tap asked to open.
+pub fn push_room_open(room: &str) {
+    if let Ok(mut guard) = PENDING_ROOM_OPENS.lock() {
+        guard.push_back(room.to_owned());
+    }
+}
+
+/// Takes every queued room open, oldest first.
+pub fn drain_room_opens() -> Vec<String> {
+    PENDING_ROOM_OPENS
+        .lock()
+        .map(|mut guard| guard.drain(..).collect())
+        .unwrap_or_default()
+}
+
+/// Queues a deep link that arrived while the app was already running.
+pub fn push_pending_link(link: &str) {
+    if let Ok(mut guard) = PENDING_LINKS.lock() {
+        guard.push_back(link.to_owned());
+    }
+}
+
+/// Takes every queued link, oldest first.
+pub fn drain_pending_links() -> Vec<String> {
+    PENDING_LINKS
+        .lock()
+        .map(|mut guard| guard.drain(..).collect())
+        .unwrap_or_default()
 }
 
 pub fn open_url(url: &str) -> anyhow::Result<()> {

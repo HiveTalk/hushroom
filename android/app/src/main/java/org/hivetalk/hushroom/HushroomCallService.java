@@ -54,7 +54,7 @@ public class HushroomCallService extends Service {
     }
 
     private Notification buildNotification() {
-        Intent open = new Intent(this, dev.gpui.mobile.GpuiActivity.class);
+        Intent open = new Intent(this, HushroomActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent tap =
                 PendingIntent.getActivity(
