@@ -311,10 +311,10 @@ impl<S: 'static, M: 'static> Render for ComponentView<S, M> {
 pub fn open_program_window<S, M, V>(
     config: impl Into<AppConfig>,
     cx: &mut App,
-    boot: impl FnOnce(&mut Window, &mut App) -> (S, Command<M>),
+    boot: impl FnOnce(&mut Window, &mut App) -> (S, Command<M>) + 'static,
     update: impl Fn(&mut S, M, &mut Window, &mut App) -> Command<M> + 'static,
     view: impl Fn(&S, &Scope<M>, &mut Window, &mut App) -> V + 'static,
-) -> gpui::Result<WindowHandle<Root>>
+) -> gpui::Task<gpui::Result<WindowHandle<Root>>>
 where
     S: 'static,
     M: 'static,

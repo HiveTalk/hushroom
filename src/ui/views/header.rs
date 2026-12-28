@@ -26,7 +26,7 @@ use hushroom_core::{
 use crate::ui::{
     store::{HushroomStore, shown_room_invite_link},
     theme::HushroomPalette,
-    views::common::{attach_tooltip, icon_btn, invite_copy_label, nostr_profile_url, popover_icon_trigger, render_avatar},
+    views::common::{TOUCH_ICON_BTN_PX, attach_tooltip, icon_btn, invite_copy_label, nostr_profile_url, popover_icon_trigger, render_avatar},
 };
 
 #[derive(Clone)]
@@ -44,6 +44,7 @@ pub fn render_header(
 ) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
     let topic_open_state = window.use_keyed_state("hdr-topic-open", cx, |_, _| false);
+    let search_open_state = window.use_keyed_state("hdr-search-open", cx, |_, _| false);
 
     let (
         room_opt,
@@ -66,6 +67,7 @@ pub fn render_header(
         can_voice,
         notice,
         graphics_notice,
+        is_preview,
         invite_qr_open,
         header_peers,
         total_peer_count,
@@ -230,6 +232,7 @@ pub fn render_header(
             can_voice,
             s.app.state.notice.clone(),
             s.graphics_notice.clone(),
+            s.app.state.preview,
             s.invite_qr_open,
             header_peers,
             total_peer_count,
@@ -243,6 +246,48 @@ pub fn render_header(
     );
 
     let mut wrapper = div().w_full().min_w_0().flex().flex_col().flex_shrink_0();
+
+    // Preview mode has no account behind it, so the only way out is an
+    // explicit exit — kept visible on every platform rather than buried in
+    // Settings.
+    if is_preview {
+        let store_exit = store.clone();
+        wrapper = wrapper.child(
+            div()
+                .w_full()
+                .px_3()
+                .py_1p5()
+                .bg(p.accent_soft)
+                .border_b_1()
+                .border_color(p.line)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(p.text)
+                        .child(Icon::new(Lucide::Sparkles).size(px(14.0)).color(p.accent))
+                        .child("Local Preview — sample conversations, nothing is sent."),
+                )
+                .child(
+                    Button::new("preview-exit-btn", "Exit Preview")
+                        .size(ButtonSize::Xs)
+                        .variant(ButtonVariant::Secondary)
+                        .icon(Lucide::LogOut)
+                        .on_click(move |_, _, cx| {
+                            store_exit.update(cx, |st, cx| {
+                                st.dispatch(Action::Logout, cx);
+                            });
+                        }),
+                ),
+        );
+    }
 
     if let Some(ref room) = room_opt {
         let rid = room.id.clone();
@@ -924,7 +969,7 @@ pub fn render_header(
                                     Pressable::new("hdr-peer-overflow")
                                         .role(Role::Button)
                                         .aria_label(format!("+{overflow} more members"))
-                                        .h(px(27.0))
+                                        .h(px(if cfg!(target_os = "android") { 34.0 } else { 27.0 }))
                                         .px_1p5()
                                         .rounded_full()
                                         .bg(p.raised)
@@ -1125,8 +1170,8 @@ pub fn render_header(
                     .trigger(
                         div()
                             .id("hdr-overflow-btn")
-                            .w(px(28.0))
-                            .h(px(28.0))
+                            .w(px(if cfg!(target_os = "android") { TOUCH_ICON_BTN_PX } else { 28.0 }))
+                            .h(px(if cfg!(target_os = "android") { TOUCH_ICON_BTN_PX } else { 28.0 }))
                             .rounded(p.scaled_radius(rems(0.375)))
                             .flex()
                             .items_center()
@@ -1256,12 +1301,35 @@ pub fn render_header(
             .child({
                 let store_search_ch = store_search.clone();
                 let has_search_text = !search_input.read(cx).content.is_empty();
+                let search_open = *search_open_state.read(cx);
+                let search_collapsed =
+                    cfg!(target_os = "android") && !search_open && !has_search_text;
                 let si_clear = search_input.clone();
                 let si_focus = search_input.clone();
+                let si_open = search_input.clone();
+                let si_collapse = search_input.clone();
+                let so_open = search_open_state.clone();
+                let so_close = search_open_state.clone();
+                let st_search_close = store_search.clone();
+                if search_collapsed {
+                    icon_btn(
+                        "hdr-search-btn",
+                        Lucide::Search,
+                        "Search messages",
+                        false,
+                        Side::Bottom,
+                        &p,
+                        move |window, cx| {
+                            so_open.update(cx, |b, _| *b = true);
+                            let fh = si_open.read(cx).focus_handle.clone();
+                            window.focus(&fh, cx);
+                        },
+                    )
+                } else {
                 div()
                     .id("hdr-search-box")
                     .w(px(if narrow_header { 144.0 } else { 210.0 }))
-                    .h(px(28.0))
+                    .h(px(if cfg!(target_os = "android") { TOUCH_ICON_BTN_PX } else { 28.0 }))
                     .px_2p5()
                     .rounded(p.scaled_radius(rems(0.375)))
                     .bg(p.field)
@@ -1271,6 +1339,28 @@ pub fn render_header(
                     .items_center()
                     .justify_between()
                     .gap_1p5()
+                    .on_key_down({
+                        let si_esc = si_collapse.clone();
+                        let so_esc = so_close.clone();
+                        let st_esc = st_search_close.clone();
+                        move |ev: &gpui::KeyDownEvent, window, cx| {
+                            if !cfg!(target_os = "android") || ev.keystroke.key != "escape" {
+                                return;
+                            }
+                            if has_search_text {
+                                si_esc.update(cx, |i, cx| i.set_content("", cx));
+                                st_esc.update(cx, |st, cx| {
+                                    st.dispatch(Action::Search(String::new()), cx);
+                                });
+                            } else if search_open {
+                                so_esc.update(cx, |b, _| *b = false);
+                                window.blur(cx);
+                            } else {
+                                return;
+                            }
+                            cx.stop_propagation();
+                        }
+                    })
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         let fh = si_focus.read(cx).focus_handle.clone();
                         if !fh.is_focused(window) {
@@ -1283,7 +1373,11 @@ pub fn render_header(
                                 .state(&search_input)
                                 .chromeless(true)
                                 .with_control_size(ControlSize::Sm)
-                                .placeholder("Search messages...")
+                                .placeholder(if cfg!(target_os = "android") {
+                                    "Search"
+                                } else {
+                                    "Search messages..."
+                                })
                                 .on_change(move |q, _, cx| {
                                     store_search_ch.update(cx, |st, cx| {
                                         st.dispatch(Action::Search(q), cx);
@@ -1300,8 +1394,8 @@ pub fn render_header(
                         d.child(
                             div()
                                 .id("hdr-search-clear-btn")
-                                .w(px(16.0))
-                                .h(px(16.0))
+                                .w(px(if cfg!(target_os = "android") { 28.0 } else { 16.0 }))
+                                .h(px(if cfg!(target_os = "android") { 28.0 } else { 16.0 }))
                                 .flex_shrink_0()
                                 .rounded(p.scaled_radius(rems(0.25)))
                                 .flex()
@@ -1316,17 +1410,56 @@ pub fn render_header(
                                         st.dispatch(Action::Search(String::new()), cx);
                                     });
                                 })
-                                .child(Icon::new(Lucide::X).size(px(11.5)).color(p.muted)),
+                                .child(
+                                    Icon::new(Lucide::X)
+                                        .size(px(if cfg!(target_os = "android") { 14.0 } else { 11.5 }))
+                                        .color(p.muted),
+                                ),
                         )
                     })
                     .child(
                         div()
+                            .id("hdr-search-trail")
                             .flex_shrink_0()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(Icon::new(Lucide::Search).size(px(13.5)).color(p.muted)),
+                            .when(
+                                cfg!(target_os = "android") && !has_search_text,
+                                |d| {
+                                    d.w(px(32.0))
+                                        .h(px(32.0))
+                                        .rounded(p.scaled_radius(rems(0.375)))
+                                        .hover(move |st| st.bg(p.hover))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |_, window, cx| {
+                                                window.prevent_default();
+                                                cx.stop_propagation();
+                                                so_close.update(cx, |b, _| *b = false);
+                                                window.blur(cx);
+                                            },
+                                        )
+                                        .child(
+                                            Icon::new(Lucide::ChevronDown)
+                                                .size(px(15.0))
+                                                .color(p.muted),
+                                        )
+                                },
+                            )
+                            .when(
+                                !(cfg!(target_os = "android") && !has_search_text),
+                                |d| {
+                                    d.child(
+                                        Icon::new(Lucide::Search)
+                                            .size(px(13.5))
+                                            .color(p.muted),
+                                    )
+                                },
+                            ),
                     )
+                    .into_any_element()
+                }
             });
 
         wrapper = wrapper.child(

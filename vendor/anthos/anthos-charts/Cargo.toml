@@ -8,4 +8,4 @@ description = "Pure-Rust GPU-tessellated charts (Area, Bar, Line, Pie/Donut, Rad
 [dependencies]
 anthos-core = { path = "../anthos-core" }
 anthos-primitives = { path = "../anthos-primitives" }
-gpui = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec" }
+gpui = "=0.3.0"

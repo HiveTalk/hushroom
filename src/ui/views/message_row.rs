@@ -33,7 +33,10 @@ use crate::ui::{
     theme::{ClientStyle, HushroomPalette},
     views::{
         chat_markdown::{render_chat_message_content, render_embed_cards},
-        common::{attach_tooltip, copy_with_toast, icon_btn, render_avatar, save_file_async},
+        common::{
+            attach_tooltip, copy_with_toast, file_export_available, icon_btn, render_avatar,
+            save_file_async,
+        },
         composer::{ComposerEscape, ComposerNewline, ComposerSend, ComposerSubmit, ensure_composer_keybindings},
     },
 };
@@ -591,8 +594,16 @@ pub fn render_message_row(
                                     .top(px(6.0))
                                     .right(px(6.0))
                                     .id(SharedString::from(format!("att-vid-stop-{ix}-{aix}")))
-                                    .w(px(22.0))
-                                    .h(px(22.0))
+                                    .w(px(if cfg!(target_os = "android") {
+                                        crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
+                                    } else {
+                                        22.0
+                                    }))
+                                    .h(px(if cfg!(target_os = "android") {
+                                        crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
+                                    } else {
+                                        22.0
+                                    }))
                                     .rounded_full()
                                     .bg(gpui::black().opacity(0.6))
                                     .flex()
@@ -855,14 +866,13 @@ pub fn render_message_row(
             let st_save = store.clone();
             let save_item = msg.item.clone();
             let save_name = att.name.clone();
-            div()
-                .mt_1()
-                .child(
-                    Attachment::new(
-                        SharedString::from(format!("att-file-{ix}-{aix}")),
-                        att.name.clone(),
-                    )
-                    .icon(Lucide::File)
+            let file_att = Attachment::new(
+                SharedString::from(format!("att-file-{ix}-{aix}")),
+                att.name.clone(),
+            )
+            .icon(Lucide::File);
+            let file_att = if file_export_available() {
+                file_att
                     .meta(
                         att.size
                             .map(|sz| format!("{} · Click to save", chat::file_size(sz)))
@@ -880,9 +890,14 @@ pub fn render_message_row(
                                 cx,
                             );
                         });
-                    }),
-                )
-                .into_any_element()
+                    })
+            } else {
+                match att.size {
+                    Some(sz) => file_att.meta(chat::file_size(sz)),
+                    None => file_att,
+                }
+            };
+            div().mt_1().child(file_att).into_any_element()
         })
         .collect();
     // The pictures and videos of the events a message refers to go in those
@@ -1437,7 +1452,11 @@ pub fn render_message_row(
     let it_reply = msg.item.clone();
     let it_edit = msg.item.clone();
     let it_fwd = msg.item.clone();
-    let downloads = msg.downloads();
+    let downloads = if file_export_available() {
+        msg.downloads()
+    } else {
+        Vec::new()
+    };
     let has_more_menu = !msg.body.is_empty()
         || !downloads.is_empty()
         || msg.can_pin
@@ -1575,14 +1594,26 @@ pub fn render_message_row(
             .trigger(attach_tooltip(
                 div()
                     .id(SharedString::from(format!("act-more-btn-{ix}")))
-                    .w(px(28.0))
-                    .h(px(28.0))
+                    .w(px(if cfg!(target_os = "android") {
+                        crate::ui::views::common::TOUCH_ICON_BTN_PX
+                    } else {
+                        28.0
+                    }))
+                    .h(px(if cfg!(target_os = "android") {
+                        crate::ui::views::common::TOUCH_ICON_BTN_PX
+                    } else {
+                        28.0
+                    }))
                     .rounded(p.scaled_radius(rems(0.375)))
                     .flex()
                     .items_center()
                     .justify_center()
                     .hover(move |st| st.bg(p.hover))
-                    .child(Icon::new(Lucide::MoreHorizontal).size(px(15.5)).color(p.secondary)),
+                    .child(
+                        Icon::new(Lucide::MoreHorizontal)
+                            .size(px(if cfg!(target_os = "android") { 20.0 } else { 15.5 }))
+                            .color(p.secondary),
+                    ),
                 SharedString::from(format!("tip-act-more-{ix}")),
                 "More Actions",
             ));
@@ -2080,8 +2111,16 @@ pub(crate) fn render_video_controls_bar(
                         .child(
                             div()
                                 .id(SharedString::from(format!("{id_prefix}-toggle")))
-                                .w(px(24.0))
-                                .h(px(24.0))
+                                .w(px(if cfg!(target_os = "android") {
+                                    crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
+                                } else {
+                                    24.0
+                                }))
+                                .h(px(if cfg!(target_os = "android") {
+                                    crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
+                                } else {
+                                    24.0
+                                }))
                                 .rounded(p.scaled_radius(rems(0.375)))
                                 .hover(|s| s.bg(gpui::white().opacity(0.16)))
                                 .flex()
@@ -2111,8 +2150,16 @@ pub(crate) fn render_video_controls_bar(
                             d.child(
                                 div()
                                     .id(SharedString::from(format!("{id_prefix}-mute")))
-                                    .w(px(24.0))
-                                    .h(px(24.0))
+                                    .w(px(if cfg!(target_os = "android") {
+                                        crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
+                                    } else {
+                                        24.0
+                                    }))
+                                    .h(px(if cfg!(target_os = "android") {
+                                        crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
+                                    } else {
+                                        24.0
+                                    }))
                                     .rounded(p.scaled_radius(rems(0.375)))
                                     .hover(|s| s.bg(gpui::white().opacity(0.16)))
                                     .flex()
@@ -2154,8 +2201,16 @@ pub(crate) fn render_video_controls_bar(
                         .child(
                             div()
                                 .id(SharedString::from(format!("{id_prefix}-popout")))
-                                .w(px(24.0))
-                                .h(px(24.0))
+                                .w(px(if cfg!(target_os = "android") {
+                                    crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
+                                } else {
+                                    24.0
+                                }))
+                                .h(px(if cfg!(target_os = "android") {
+                                    crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
+                                } else {
+                                    24.0
+                                }))
                                 .rounded(p.scaled_radius(rems(0.375)))
                                 .hover(|s| s.bg(gpui::white().opacity(0.16)))
                                 .flex()
@@ -2181,8 +2236,16 @@ pub(crate) fn render_video_controls_bar(
                         .child(
                             div()
                                 .id(SharedString::from(format!("{id_prefix}-stop")))
-                                .w(px(24.0))
-                                .h(px(24.0))
+                                .w(px(if cfg!(target_os = "android") {
+                                    crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
+                                } else {
+                                    24.0
+                                }))
+                                .h(px(if cfg!(target_os = "android") {
+                                    crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
+                                } else {
+                                    24.0
+                                }))
                                 .rounded(p.scaled_radius(rems(0.375)))
                                 .hover(|s| s.bg(gpui::white().opacity(0.16)))
                                 .flex()

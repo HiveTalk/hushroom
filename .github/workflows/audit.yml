@@ -9,14 +9,14 @@ on:
     branches: [main]
     paths:
       - "**/Cargo.toml"
-      - "Cargo.lock"
-      - "deny.toml"
+      - "**/Cargo.lock"
+      - "**/deny.toml"
       - ".github/workflows/audit.yml"
   pull_request:
     paths:
       - "**/Cargo.toml"
-      - "Cargo.lock"
-      - "deny.toml"
+      - "**/Cargo.lock"
+      - "**/deny.toml"
       - ".github/workflows/audit.yml"
   schedule:
     - cron: "17 6 * * 1"
@@ -37,5 +37,12 @@ jobs:
 
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          rust-version: "1.98.1"
+          rust-version: "1.100.0"
           command: check advisories sources
+
+      - name: Audit Android cdylib workspace
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          rust-version: "1.100.0"
+          manifest-path: crates/hushroom-android/Cargo.toml
+          command: --config crates/hushroom-android/deny.toml check advisories sources

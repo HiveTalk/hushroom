@@ -1,0 +1,32 @@
+# Advisories and sources audit for the standalone Android cdylib workspace,
+# mirroring the root deny.toml for `aarch64-linux-android`.
+
+[graph]
+targets = ["aarch64-linux-android"]
+all-features = true
+
+[advisories]
+unmaintained = "workspace"
+unsound = "all"
+ignore = [
+    { id = "RUSTSEC-2026-0367", reason = "zip is used only while building, to unpack the pinned libwebrtc" },
+    { id = "RUSTSEC-2026-0368", reason = "zip is used only while building, to unpack the pinned libwebrtc" },
+    { id = "RUSTSEC-2026-0369", reason = "zip is used only while building, to unpack the pinned libwebrtc" },
+    { id = "RUSTSEC-2026-0429", reason = "zip is used only while building, to unpack the pinned libwebrtc" },
+    { id = "RUSTSEC-2026-0545", reason = "zip is used only while building, to unpack the pinned libwebrtc" },
+    { id = "RUSTSEC-2026-0548", reason = "zip is used only while building, to unpack the pinned libwebrtc" },
+    { id = "RUSTSEC-2026-0387", reason = "no fix that k256 0.13 accepts; open in docs/open-work.md" },
+    { id = "RUSTSEC-2026-0620", reason = "the affected backend is not built by a stable compiler" },
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, not faulty; used by code shared with Yapfast" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = [
+    # Pinned to exact commit rev in crates/hushroom-android/Cargo.toml.
+    "https://github.com/itsbalamurali/gpui-mobile.git",
+]
+
+[sources.allow-org]
+github = ["zed-industries", "gfx-rs"]

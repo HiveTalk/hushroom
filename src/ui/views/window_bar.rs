@@ -54,9 +54,20 @@ pub fn render_window_bar(
     let is_narrow = vp.width_px < 720.0;
     let is_medium = vp.width_px < 1040.0;
     let is_macos = cfg!(target_os = "macos");
+    let is_android = cfg!(target_os = "android");
+    // On a phone the navigation drawer already carries the Inbox, Events,
+    // Settings and Theme Studio entries, so the bar keeps only the drawer
+    // trigger, the mark and Jump to chat.
+    let show_bar_actions = !(is_android && is_narrow);
     let macos_traffic_inset = is_macos && !native && !window.is_fullscreen();
+    let android_top_inset = if is_android { vp.safe_area.top } else { 0.0 };
+    let bar_height = if is_android { 48.0 } else { 36.0 };
+    let nav_btn_size = if is_android { 44.0 } else { 24.0 };
+    let action_btn_h = if is_android { 44.0 } else { 26.0 };
+    let popover_width = (vp.width_px - 24.0).clamp(240.0, 348.0);
 
     let signed_in = s.app.state.account.is_some() || s.app.state.preview;
+    let preview_mode = s.app.state.preview;
     let can_back = s.app.state.can_go_back();
     let can_forward = s.app.state.can_go_forward();
     let theme_pop_open = s.theme_popover_open;
@@ -120,10 +131,11 @@ pub fn render_window_bar(
     let store_events = store.clone();
     let store_settings = store.clone();
     let store_about = store.clone();
+    let store_logout = store.clone();
     let store_close = store.clone();
 
     let mut bar_avail_update: Option<String> = None;
-    if !is_narrow {
+    if !is_narrow && !is_android {
         let (st, rel) = s
             .updates
             .evaluate(s.layout.update_nightlies, s.layout.skipped_update.as_deref());
@@ -136,7 +148,8 @@ pub fn render_window_bar(
     div()
         .id("window-bar")
         .w_full()
-        .h(px(36.0))
+        .h(px(bar_height + android_top_inset))
+        .when(android_top_inset > 0.0, |d| d.pt(px(android_top_inset)))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -156,13 +169,13 @@ pub fn render_window_bar(
                 .min_w_0()
                 .when(signed_in, |d| {
                     d.child(
-                        SidebarTrigger::new("winbar-sidebar-toggle").on_click(
-                            move |_, win, cx| {
+                        SidebarTrigger::new("winbar-sidebar-toggle")
+                            .on_click(move |_, win, cx| {
                                 store_sb.update(cx, |st, cx| {
                                     st.toggle_sidebar(win, cx);
                                 });
-                            },
-                        ),
+                            })
+                            .when(is_android, |t| t.w(px(44.0)).h(px(44.0))),
                     )
                     .child(div().h(px(14.0)).w(px(1.0)).bg(theme.border))
                 })
@@ -172,27 +185,29 @@ pub fn render_window_bar(
                         .items_center()
                         .gap_1p5()
                         .px_1()
-                        .window_control_area(WindowControlArea::Drag)
+                        .when(!is_android, |d| d.window_control_area(WindowControlArea::Drag))
                         .child(
                             svg()
                                 .path("hushroom/logo.svg")
                                 .size(px(15.0))
                                 .text_color(p.accent),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(p.text)
-                                .child("Hushroom"),
-                        ),
+                        .when(!is_android || !is_narrow, |d| {
+                            d.child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(p.text)
+                                    .child("Hushroom"),
+                            )
+                        }),
                 )
                 .when(signed_in, |d| {
                     d.child(
                         div()
                             .id("nav-back")
-                            .w(px(24.0))
-                            .h(px(24.0))
+                            .w(px(nav_btn_size))
+                            .h(px(nav_btn_size))
                             .rounded(theme.control_radius(theme.radius_xs()))
                             .flex()
                             .items_center()
@@ -206,32 +221,34 @@ pub fn render_window_bar(
                                         });
                                     })
                             })
-                            .child(Icon::new(Lucide::ArrowLeft).size(px(13.5)).color(
+                            .child(Icon::new(Lucide::ArrowLeft).size(px(if is_android { 16.0 } else { 13.5 })).color(
                                 if can_back { p.secondary } else { p.faint },
                             )),
                     )
-                    .child(
-                        div()
-                            .id("nav-forward")
-                            .w(px(24.0))
-                            .h(px(24.0))
-                            .rounded(theme.control_radius(theme.radius_xs()))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(can_forward, |el| {
-                                let sf = store_fwd.clone();
-                                el.hover(move |st| st.bg(p.hover))
-                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                        sf.update(cx, |st, cx| {
-                                            st.dispatch(Action::NavigateForward, cx);
-                                        });
-                                    })
-                            })
-                            .child(Icon::new(Lucide::ArrowRight).size(px(13.5)).color(
-                                if can_forward { p.secondary } else { p.faint },
-                            )),
-                    )
+                    .when(!is_android, |d| {
+                        d.child(
+                            div()
+                                .id("nav-forward")
+                                .w(px(nav_btn_size))
+                                .h(px(nav_btn_size))
+                                .rounded(theme.control_radius(theme.radius_xs()))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when(can_forward, |el| {
+                                    let sf = store_fwd.clone();
+                                    el.hover(move |st| st.bg(p.hover))
+                                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                            sf.update(cx, |st, cx| {
+                                                st.dispatch(Action::NavigateForward, cx);
+                                            });
+                                        })
+                                })
+                                .child(Icon::new(Lucide::ArrowRight).size(px(13.5)).color(
+                                    if can_forward { p.secondary } else { p.faint },
+                                )),
+                        )
+                    })
                 })
                 .when(!is_medium, |d| {
                     d.child(div().h(px(13.0)).w(px(1.0)).bg(theme.border))
@@ -242,7 +259,7 @@ pub fn render_window_bar(
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.muted)
                                 .truncate()
-                                .window_control_area(WindowControlArea::Drag)
+                                .when(!is_android, |el| el.window_control_area(WindowControlArea::Drag))
                                 .child(breadcrumb),
                         )
                 }),
@@ -257,12 +274,12 @@ pub fn render_window_bar(
                 .items_center()
                 .justify_center()
                 .px_2()
-                .window_control_area(WindowControlArea::Drag)
+                .when(!is_android, |d| d.window_control_area(WindowControlArea::Drag))
                 .when(signed_in, |d| {
                     d.child(
                         div()
                             .id("titlebar-quick-switcher")
-                            .h(px(24.0))
+                            .h(px(if is_android { 44.0 } else { 24.0 }))
                             .w(px(if is_narrow { 160.0 } else { 256.0 }))
                             .max_w_full()
                             .pl_2p5()
@@ -309,7 +326,7 @@ pub fn render_window_bar(
                                             }),
                                     ),
                             )
-                            .when(!is_narrow, |el| {
+                            .when(!is_narrow && !is_android, |el| {
                                 el.child(Kbd::xs(if is_macos { "⌘K" } else { "Ctrl+K" }))
                             }),
                     )
@@ -322,19 +339,22 @@ pub fn render_window_bar(
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(render_theme_studio_popover(
-                    store,
-                    theme_pop_open,
-                    is_narrow,
-                    cx,
-                ))
+                .when(show_bar_actions, |d| {
+                    d.child(render_theme_studio_popover(
+                        store,
+                        theme_pop_open,
+                        is_narrow,
+                        popover_width,
+                        cx,
+                    ))
+                })
                 // Every group's events. Its count is of what is coming up
                 // and asks for nothing, so it is not in the Inbox's red.
-                .when(signed_in, |d| {
+                .when(signed_in && show_bar_actions, |d| {
                     d.child(attach_tooltip(
                         div()
                             .id("title-events-btn")
-                            .h(px(26.0))
+                            .h(px(action_btn_h))
                             .px_2()
                             .rounded(theme.control_radius(theme.radius_sm()))
                             .flex()
@@ -353,7 +373,7 @@ pub fn render_window_bar(
                                     st.toggle_events_page(cx);
                                 });
                             })
-                            .child(Icon::new(Lucide::CalendarDays).size(px(14.5)).color(
+                            .child(Icon::new(Lucide::CalendarDays).size(px(if is_android { 16.5 } else { 14.5 })).color(
                                 if events_open {
                                     p.accent
                                 } else {
@@ -367,11 +387,11 @@ pub fn render_window_bar(
                         "Events: the calendar of every group",
                     ))
                 })
-                .when(signed_in, |d| {
+                .when(signed_in && show_bar_actions, |d| {
                     d.child(attach_tooltip(
                         div()
                             .id("title-inbox-btn")
-                            .h(px(26.0))
+                            .h(px(action_btn_h))
                             .px_2()
                             .rounded(theme.control_radius(theme.radius_sm()))
                             .flex()
@@ -421,24 +441,47 @@ pub fn render_window_bar(
                             }),
                     )
                 })
-                .child(icon_btn(
-                    "title-settings-btn",
-                    Lucide::SlidersHorizontal,
-                    if is_macos {
-                        "Settings (⌘,)"
-                    } else {
-                        "Settings (Ctrl+,)"
-                    },
-                    s.settings_open,
-                    Side::Bottom,
-                    &p,
-                    move |_, cx| {
-                        store_settings.update(cx, |st, cx| {
-                            let sec = st.active_settings;
-                            st.open_settings(sec, cx);
-                        });
-                    },
-                ))
+                .when(show_bar_actions, |d| {
+                    d.child(icon_btn(
+                        "title-settings-btn",
+                        Lucide::SlidersHorizontal,
+                        if is_macos {
+                            "Settings (⌘,)"
+                        } else {
+                            "Settings (Ctrl+,)"
+                        },
+                        s.settings_open,
+                        Side::Bottom,
+                        &p,
+                        move |_, cx| {
+                            store_settings.update(cx, |st, cx| {
+                                let sec = st.active_settings;
+                                st.open_settings(sec, cx);
+                            });
+                        },
+                    ))
+                })
+                .when(signed_in && show_bar_actions, |d| {
+                    d.child(
+                        Button::new(
+                            "title-logout-btn",
+                            if preview_mode { "Exit Preview" } else { "Sign Out" },
+                        )
+                        .size(ButtonSize::Xs)
+                        .variant(ButtonVariant::Secondary)
+                        .icon(Lucide::LogOut)
+                        .on_click(move |_, _, cx| {
+                            store_logout.update(cx, |s, cx| {
+                                if s.app.state.preview {
+                                    s.dispatch(Action::Logout, cx);
+                                } else {
+                                    s.confirm_sign_out = true;
+                                    cx.notify();
+                                }
+                            });
+                        }),
+                    )
+                })
                 .when(!is_narrow, |d| {
                     d.child(icon_btn(
                         "title-about-btn",
@@ -454,7 +497,7 @@ pub fn render_window_bar(
                         },
                     ))
                 })
-                .when(!is_macos && !native, |d| {
+                .when(!is_macos && !is_android && !native, |d| {
                     d.child(div().w(px(1.0)).h(px(15.0)).mx_1().bg(p.line))
                         .child(
                             div()
@@ -529,6 +572,7 @@ fn render_theme_studio_popover(
     store: &Entity<HushroomStore>,
     theme_open: bool,
     compact_trigger: bool,
+    popover_width: f32,
     cx: &App,
 ) -> gpui::AnyElement {
     let theme = cx.theme().clone();
@@ -599,12 +643,19 @@ fn render_theme_studio_popover(
         });
 
     let st_sty = store.clone();
+    let compact_style_labels = cfg!(target_os = "android");
     let style_seg = SegmentedControl::new("wb-client-style-seg")
         .with_control_size(ControlSize::Xs)
         .full_width(true)
         .selected(if cur_style == ClientStyle::Classic { 1 } else { 0 })
-        .item(SegmentItem::new("hushroom", "Stream Rows"))
-        .item(SegmentItem::new("classic", "Chat Bubbles"))
+        .item(SegmentItem::new(
+            "hushroom",
+            if compact_style_labels { "Rows" } else { "Stream Rows" },
+        ))
+        .item(SegmentItem::new(
+            "classic",
+            if compact_style_labels { "Bubbles" } else { "Chat Bubbles" },
+        ))
         .on_select(move |idx, _, cx| {
             st_sty.update(cx, |st, cx| {
                 st.set_client_style(
@@ -694,7 +745,7 @@ fn render_theme_studio_popover(
         .open(theme_open)
         .side(Side::Bottom)
         .align(Align::End)
-        .width(px(348.0))
+        .width(px(popover_width))
         .on_open_change(move |open, _, cx| {
             st_chg.update(cx, |st, cx| {
                 st.theme_popover_open = open;
@@ -722,6 +773,9 @@ pub fn render_status_bar(
     _window: &Window,
     cx: &App,
 ) -> Option<gpui::AnyElement> {
+    if cfg!(target_os = "android") {
+        return None;
+    }
     let s = store.read(cx);
     if !s.layout.show_status_bar() {
         return None;

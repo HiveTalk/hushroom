@@ -5,10 +5,11 @@
 
 use std::sync::Arc;
 
+use anthos_base::resolve_viewport;
 use anthos_core::{refine_style, ActiveTheme, StyledExt};
 use anthos_icons::Icon;
 use anthos_primitives::roving::{move_index, nav_key, NavKey, Orientation};
-use anthos_primitives::{child_id, slot_id, Controllable, PointPortal};
+use anthos_primitives::{child_id, slot_id, Controllable, LongPress, PointPortal};
 use gpui::{
     div, point, prelude::*, px, AnyElement, App, ElementId, IntoElement, KeyDownEvent, MouseButton,
     Pixels, Point, RenderOnce, SharedString, StyleRefinement, Styled, Window,
@@ -95,6 +96,7 @@ impl Styled for ContextMenu {
 impl RenderOnce for ContextMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let touch = resolve_viewport(window, cx).touch_density.is_touch();
         let state = Controllable::new(
             slot_id(&self.id, "state"),
             self.open.map(|o| (o, self.position.unwrap_or_else(|| point(px(0.0), px(0.0))))),
@@ -123,6 +125,7 @@ impl RenderOnce for ContextMenu {
         );
 
         let open_right_click = set_ctx.clone();
+        let open_long_press = set_ctx.clone();
         let dismiss_portal: Arc<dyn Fn(bool, &mut Window, &mut App) + 'static> = {
             let set_ctx = set_ctx.clone();
             Arc::new(move |open: bool, win: &mut Window, app: &mut App| {
@@ -143,7 +146,7 @@ impl RenderOnce for ContextMenu {
             .when(self.full_width, |d| d.w_full().flex().flex_col())
             .when(!self.full_width, |d| d.flex().items_center())
             .child(
-                div()
+                LongPress::new(slot_id(&self.id, "long_press"), div()
                     .id(slot_id(&self.id, "trigger"))
                     .min_w_0()
                     .max_w_full()
@@ -152,7 +155,10 @@ impl RenderOnce for ContextMenu {
                         app.stop_propagation();
                         open_right_click(true, ev.position, win, app);
                     })
-                    .children(self.trigger),
+                    .children(self.trigger))
+                .on_long_press(move |pos, win, app| {
+                    open_long_press(true, pos, win, app);
+                }),
             )
             .child(
                 PointPortal::new(slot_id(&self.id, "portal"), click_pos)
@@ -255,6 +261,7 @@ impl RenderOnce for ContextMenu {
                                             .justify_between()
                                             .px_2()
                                             .py_1p5()
+                                            .when(touch, |d| d.min_h(px(44.0)))
                                             .rounded(theme.radius_sm())
                                             .gap_2()
                                             .text_sm()

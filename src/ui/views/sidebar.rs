@@ -27,7 +27,7 @@ use crate::ui::{
     views::{
         call_stage, chat_list,
         common::{
-            invite_copy_label,
+            TOUCH_ICON_BTN_PX, invite_copy_label,
             attach_tooltip, copy_with_toast, icon_btn, render_avatar, short_id, unread_pill,
         },
     },
@@ -60,7 +60,7 @@ pub fn render_left_navigation(
     };
     let rail_w = if rail_el.is_some() { 72.0 } else { 0.0 };
     let sidebar_open = sidebar_open || layout == SidebarLayout::FolderRail;
-    let (sidebar_el, bottom_dock_el) = render_sidebar_and_dock(store, sidebar_open, window, cx);
+    let (sidebar_el, bottom_dock_el) = render_sidebar_and_dock(store, sidebar_open, false, window, cx);
 
     let resize_start = resizing_state.clone();
     let resize_end = resizing_state.clone();
@@ -148,29 +148,40 @@ pub fn render_compact_navigation_drawer(
     cx: &mut App,
 ) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
-    let drawer_w = 316.0f32.min((f32::from(window.viewport_size().width) - 36.0).max(240.0));
+    let viewport = kit::base::resolve_viewport(window, cx);
+    let drawer_w = 340.0f32.min((viewport.width_px - 32.0).max(260.0));
+    let (safe_top, safe_bottom) = if cfg!(target_os = "android") {
+        (viewport.safe_area.top, viewport.safe_area.bottom)
+    } else {
+        (0.0, 0.0)
+    };
     let rail_el = match store.read(cx).layout.sidebar_layout {
         SidebarLayout::Coordinators => Some(super::rail::render_rail(store, window, cx)),
         SidebarLayout::FolderRail => Some(chat_list::render_folder_rail(store, window, cx)),
         SidebarLayout::Sections => None,
     };
-    let (sidebar_el, bottom_dock_el) = render_sidebar_and_dock(store, true, window, cx);
+    let (sidebar_el, bottom_dock_el) = render_sidebar_and_dock(store, true, true, window, cx);
 
     div()
         .id("compact-nav-drawer")
         .w(px(drawer_w))
         .h_full()
+        .overflow_hidden()
         .bg(p.rail)
         .border_r_1()
         .border_color(p.line)
         .shadow_2xl()
+        .when(safe_top > 0.0, |d| d.pt(px(safe_top)))
+        .when(safe_bottom > 0.0, |d| d.pb(px(safe_bottom)))
         .flex()
         .flex_col()
         .child(
             div()
                 .flex_1()
                 .w_full()
+                .min_w_0()
                 .min_h_0()
+                .overflow_hidden()
                 .flex()
                 .children(rail_el)
                 .child(sidebar_el),
@@ -185,12 +196,13 @@ pub fn render_sidebar(
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::AnyElement {
-    render_sidebar_and_dock(store, true, window, cx).0
+    render_sidebar_and_dock(store, true, false, window, cx).0
 }
 
 fn render_sidebar_and_dock(
     store: &Entity<HushroomStore>,
     sidebar_open: bool,
+    in_compact_drawer: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> (gpui::AnyElement, gpui::AnyElement) {
@@ -441,7 +453,7 @@ fn render_sidebar_and_dock(
                     .role(Role::MenuItem)
                     .aria_label(label.clone())
                     .w_full()
-                    .h(px(30.0))
+                    .h(px(if cfg!(target_os = "android") { 44.0 } else { 30.0 }))
                     .px_2p5()
                     .rounded(p.scaled_radius(rems(0.25)))
                     .flex()
@@ -1046,6 +1058,9 @@ false,
     let store_mute = store.clone();
     let store_deaf = store.clone();
     let store_settings = store.clone();
+    let store_logout = store.clone();
+    let store_logout_col = store.clone();
+    let preview_mode = store.read(cx).app.state.preview;
     let store_mic_sel = store.clone();
     let store_spk_sel = store.clone();
     let mic_ids: Vec<String> = mic_options.iter().map(|o| o.id.clone()).collect();
@@ -1117,7 +1132,7 @@ false,
                 div()
                     .id(id)
                     .w_full()
-                    .h(px(30.0))
+                    .h(px(if cfg!(target_os = "android") { 44.0 } else { 30.0 }))
                     .rounded(p.scaled_radius(rems(0.375)))
                     .bg(if active { p.accent } else { p.raised })
                     .hover(move |st| st.bg(hover_bg))
@@ -1175,7 +1190,7 @@ false,
                     div()
                         .id("voice-dock-share")
                         .w_full()
-                        .h(px(30.0))
+                        .h(px(if cfg!(target_os = "android") { 44.0 } else { 30.0 }))
                         .rounded(p.scaled_radius(rems(0.375)))
                         .bg(if share_menu_open { p.active } else { p.raised })
                         .hover(move |st| st.bg(p.hover))
@@ -1429,11 +1444,13 @@ false,
 
     let dev_open = *dev_pop_open.read(cx);
     let meter_level = store.read(cx).meter_level;
+    let mic_meter_running = store.read(cx).input_meter.is_some();
     let dev_pop_toggle = dev_pop_open.clone();
     let dev_btn_toggle = dev_pop_open.clone();
     let dev_ear_toggle = dev_pop_open.clone();
     let st_qmic_pop = store.clone();
     let st_qmic_chev = store.clone();
+    let store_meter_arm = store.clone();
     let store_open_voice = store.clone();
     let store_ctx_acc = store.clone();
     let store_ctx_sec = store.clone();
@@ -1442,9 +1459,9 @@ false,
     let sidebar_el = div()
         .id("sidebar-shell")
         .relative()
-        .w(px(width_px))
+        .when(in_compact_drawer, |d| d.flex_1().min_w_0())
+        .when(!in_compact_drawer, |d| d.w(px(width_px)).flex_shrink_0())
         .h_full()
-        .flex_shrink_0()
         .bg(p.sidebar)
         .rounded_tl(p.scaled_radius(rems(0.75)))
         .overflow_hidden()
@@ -1632,6 +1649,31 @@ false,
                 }),
         );
 
+    // Sign-out is an account action, so it sits with the rest of them —
+    // preview exits directly, a real account confirms first.
+    {
+        let preview_mode = store.read(cx).app.state.preview;
+        let st_logout = store.clone();
+        account_ctx = account_ctx.item(
+            DropdownMenuItem::new(if preview_mode {
+                "Exit Preview"
+            } else {
+                "Sign Out"
+            })
+            .icon(Lucide::LogOut)
+            .on_click(move |_, cx| {
+                st_logout.update(cx, |st, cx| {
+                    if st.app.state.preview {
+                        st.dispatch(Action::Logout, cx);
+                    } else {
+                        st.confirm_sign_out = true;
+                        cx.notify();
+                    }
+                });
+            }),
+        );
+    }
+
     // The other identities saved on this device switch in place — a park,
     // not a sign-out — then the picker for a new or imported one.
     #[cfg(feature = "cordn")]
@@ -1678,8 +1720,8 @@ false,
         attach_tooltip(
             div()
                 .id("account-dev-trigger")
-                .w(px(16.0))
-                .h(px(28.0))
+                .w(px(if cfg!(target_os = "android") { 22.0 } else { 16.0 }))
+                .h(px(if cfg!(target_os = "android") { 36.0 } else { 28.0 }))
                 .rounded_tr(p.scaled_radius(rems(0.375))).rounded_br(p.scaled_radius(rems(0.375)))
                 .flex()
                 .items_center()
@@ -1699,8 +1741,8 @@ false,
         attach_tooltip(
             div()
                 .id("account-dev-trigger")
-                .w(px(28.0))
-                .h(px(28.0))
+                .w(px(if cfg!(target_os = "android") { 36.0 } else { 28.0 }))
+                .h(px(if cfg!(target_os = "android") { 36.0 } else { 28.0 }))
                 .rounded(p.scaled_radius(rems(0.375)))
                 .flex()
                 .items_center()
@@ -1758,7 +1800,26 @@ false,
                                 .child("Input Device"),
                         )
                         .child(mic_sel)
-                        .child(
+                        .child(if cfg!(target_os = "android") && !mic_meter_running {
+                            // Android shows the system mic indicator for any
+                            // capture, so the meter waits for an explicit tap
+                            // rather than starting on popover open.
+                            Pressable::new("quick-mic-meter-start")
+                                .role(Role::Button)
+                                .aria_label("Test Microphone")
+                                .px_1()
+                                .py_0p5()
+                                .rounded(p.scaled_radius(rems(0.25)))
+                                .text_xs()
+                                .text_color(p.link)
+                                .on_click(move |_, _, cx| {
+                                    store_meter_arm.update(cx, |st, cx| {
+                                        st.arm_quick_mic_meter(cx);
+                                    });
+                                })
+                                .child("Test Microphone")
+                                .into_any_element()
+                        } else {
                             div()
                                 .w_full()
                                 .pt_0p5()
@@ -1778,8 +1839,9 @@ false,
                                         p.live
                                     };
                                     div().flex_1().h(px(4.0)).rounded(p.scaled_radius(rems(0.25))).bg(col)
-                                })),
-                        ),
+                                }))
+                                .into_any_element()
+                        }),
                 )
                 .child(
                     div()
@@ -1880,8 +1942,16 @@ false,
                                             .child(attach_tooltip(
                                                 div()
                                                     .id("account-mic-chevron")
-                                                    .w(px(15.0))
-                                                    .h(px(28.0))
+                                                    .w(px(if cfg!(target_os = "android") {
+                                                        22.0
+                                                    } else {
+                                                        15.0
+                                                    }))
+                                                    .h(px(if cfg!(target_os = "android") {
+                                                        36.0
+                                                    } else {
+                                                        28.0
+                                                    }))
                                                     .rounded_tr(p.scaled_radius(rems(0.375))).rounded_br(p.scaled_radius(rems(0.375)))
                                                     .flex()
                                                     .items_center()
@@ -1948,6 +2018,28 @@ false,
                                         move |_, cx| {
                                             store_settings.update(cx, |st, cx| {
                                                 st.open_settings(SettingsSection::Account, cx);
+                                            });
+                                        },
+                                    ))
+                                    .child(icon_btn(
+                                        "account-logout-btn",
+                                        Lucide::LogOut,
+                                        if preview_mode {
+                                            "Exit Preview"
+                                        } else {
+                                            "Sign Out"
+                                        },
+                                        false,
+                                        Side::Top,
+                                        &p,
+                                        move |_, cx| {
+                                            store_logout.update(cx, |st, cx| {
+                                                if st.app.state.preview {
+                                                    st.dispatch(Action::Logout, cx);
+                                                } else {
+                                                    st.confirm_sign_out = true;
+                                                    cx.notify();
+                                                }
                                             });
                                         },
                                     )),
@@ -2059,6 +2151,28 @@ false,
                         move |_, cx| {
                             store_settings.update(cx, |st, cx| {
                                 st.open_settings(SettingsSection::Account, cx);
+                            });
+                        },
+                    ))
+                    .child(icon_btn(
+                        "account-logout-btn-collapsed",
+                        Lucide::LogOut,
+                        if preview_mode {
+                            "Exit Preview"
+                        } else {
+                            "Sign Out"
+                        },
+                        false,
+                        Side::Right,
+                        &p,
+                        move |_, cx| {
+                            store_logout_col.update(cx, |st, cx| {
+                                if st.app.state.preview {
+                                    st.dispatch(Action::Logout, cx);
+                                } else {
+                                    st.confirm_sign_out = true;
+                                    cx.notify();
+                                }
                             });
                         },
                     ))
@@ -2483,8 +2597,16 @@ fn row_menu_button(
         div()
             .id(btn_id)
             .relative()
-            .w(px(22.0))
-            .h(px(22.0))
+            .w(px(if cfg!(target_os = "android") {
+                TOUCH_ICON_BTN_PX - 8.0
+            } else {
+                22.0
+            }))
+            .h(px(if cfg!(target_os = "android") {
+                TOUCH_ICON_BTN_PX - 8.0
+            } else {
+                22.0
+            }))
             .rounded(p.scaled_radius(rems(0.25)))
             .flex()
             .items_center()
@@ -2515,7 +2637,7 @@ fn row_menu_button(
                     .absolute()
                     .size_full(),
             )
-            .child(Icon::new(Lucide::EllipsisVertical).size(px(13.5)).color(p.secondary)),
+            .child(Icon::new(Lucide::EllipsisVertical).size(px(if cfg!(target_os = "android") { 16.0 } else { 13.5 })).color(p.secondary)),
         tip_id,
         "More",
     )
@@ -2708,8 +2830,16 @@ fn render_dm_row(
                 .child(
                     div()
                         .id(SharedString::from(format!("dm-close-{ix}")))
-                        .w(px(22.0))
-                        .h(px(22.0))
+                        .w(px(if cfg!(target_os = "android") {
+                            TOUCH_ICON_BTN_PX - 8.0
+                        } else {
+                            22.0
+                        }))
+                        .h(px(if cfg!(target_os = "android") {
+                            TOUCH_ICON_BTN_PX - 8.0
+                        } else {
+                            22.0
+                        }))
                         .rounded(p.scaled_radius(rems(0.25)))
                         .flex()
                         .items_center()
@@ -2919,11 +3049,17 @@ fn render_channel_row(
                           tip: &'static str,
                           on_click: Box<dyn Fn(&mut Window, &mut App) + 'static>| {
         let tip_id = SharedString::from(format!("tip-{btn_id}"));
+        let edge = if cfg!(target_os = "android") {
+            TOUCH_ICON_BTN_PX - 8.0
+        } else {
+            22.0
+        };
+        let glyph = if cfg!(target_os = "android") { 16.0 } else { 13.5 };
         attach_tooltip(
             div()
                 .id(btn_id)
-                .w(px(22.0))
-                .h(px(22.0))
+                .w(px(edge))
+                .h(px(edge))
                 .rounded(p.scaled_radius(rems(0.25)))
                 .flex()
                 .items_center()
@@ -2934,7 +3070,7 @@ fn render_channel_row(
                     cx.stop_propagation();
                     on_click(win, cx);
                 })
-                .child(Icon::new(icon).size(px(13.5)).color(p.secondary)),
+                .child(Icon::new(icon).size(px(glyph)).color(p.secondary)),
             tip_id,
             tip,
         )

@@ -747,7 +747,11 @@ fn render_no_room_selected(p: &HushroomPalette) -> gpui::AnyElement {
                 .max_w(px(320.0))
                 .text_xs()
                 .text_color(p.muted)
-                .child("Choose a DM or group channel from the sidebar, or press Ctrl+K to jump anywhere."),
+                .child(if cfg!(target_os = "android") {
+                    "Choose a DM or group channel from the sidebar, or tap Jump above to switch conversations."
+                } else {
+                    "Choose a DM or group channel from the sidebar, or press Ctrl+K to jump anywhere."
+                }),
         )
         .into_any_element()
 }

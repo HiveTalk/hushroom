@@ -29,7 +29,7 @@ pub fn after(delay: Duration, cx: &AsyncApp) -> Notice {
     let slot = shown.clone();
     let timer = cx.spawn(async move |cx| {
         cx.background_executor().timer(delay).await;
-        match open(cx) {
+        match open(cx).await {
             Ok(window) => *slot.borrow_mut() = Some(window),
             Err(error) => tracing::warn!(%error, "could not show the keychain notice"),
         }
@@ -54,7 +54,7 @@ impl Notice {
     }
 }
 
-fn open(cx: &mut AsyncApp) -> anyhow::Result<WindowHandle<Waiting>> {
+async fn open(cx: &mut AsyncApp) -> anyhow::Result<WindowHandle<Waiting>> {
     cx.update(|cx| {
         let bounds = Bounds::centered(None, Size::new(px(460.0), px(200.0)), cx);
         cx.open_window(
@@ -70,6 +70,7 @@ fn open(cx: &mut AsyncApp) -> anyhow::Result<WindowHandle<Waiting>> {
             |_, cx| cx.new(|_| Waiting),
         )
     })
+    .await
 }
 
 struct Waiting;

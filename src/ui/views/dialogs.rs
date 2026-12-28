@@ -55,6 +55,7 @@ pub fn render_dialogs(
         }
     }
     let s = store.read(cx);
+    let is_narrow = resolve_viewport(window, cx).width_px < 720.0;
 
     let mut nodes: Vec<gpui::AnyElement> = Vec::new();
 
@@ -243,6 +244,8 @@ pub fn render_dialogs(
 
         let place_ids_for_keys = place_ids.clone();
         let target_enter = active_target_id.clone();
+        let st_close_btn = store.clone();
+        let narrow_qs = f32::from(window.viewport_size().width) < 520.0;
 
         nodes.push(
             ModalShell::new("quick-switcher-modal")
@@ -301,9 +304,11 @@ pub fn render_dialogs(
                                         SearchInput::new("qs-input")
                                             .state(&switcher_input)
                                             .with_control_size(ControlSize::Sm)
-                                            .placeholder(
-                                                "Jump to DM (@), Channel (#), or Coordinator (*)...",
-                                            )
+                                            .placeholder(if narrow_qs {
+                                                "Jump to DM, channel, or server..."
+                                            } else {
+                                                "Jump to DM (@), Channel (#), or Coordinator (*)..."
+                                            })
                                             .clearable(true)
                                             .on_change(move |q, _, cx| {
                                                 st_in.update(cx, |s, cx| {
@@ -323,19 +328,41 @@ pub fn render_dialogs(
                                             }),
                                     ),
                                 )
-                                .child(Kbd::new("Esc")),
+                                .child(if cfg!(target_os = "android") {
+                                    Button::new("qs-close-btn", "")
+                                        .icon(Lucide::X)
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Sm)
+                                        .on_click(move |_, _, cx| {
+                                            st_close_btn.update(cx, |s, cx| {
+                                                s.dispatch(Action::CloseSwitcher, cx);
+                                            });
+                                        })
+                                        .into_any_element()
+                                } else {
+                                    Kbd::new("Esc").into_any_element()
+                                }),
                         )
                         .child(segmented_tabs(
                             "qs-filter-tabs",
-                            vec![
-                                SegmentedTab::new("qsf-all", "All", filter_idx == 0),
-                                SegmentedTab::new("qsf-dm", "DMs", filter_idx == 1)
-                                    .icon(Lucide::AtSign),
-                                SegmentedTab::new("qsf-ch", "Channels", filter_idx == 2)
-                                    .icon(Lucide::Hash),
-                                SegmentedTab::new("qsf-co", "Coordinators", filter_idx == 3)
-                                    .icon(Lucide::Server),
-                            ],
+                            if narrow_qs {
+                                vec![
+                                    SegmentedTab::new("qsf-all", "All", filter_idx == 0),
+                                    SegmentedTab::new("qsf-dm", "DMs", filter_idx == 1),
+                                    SegmentedTab::new("qsf-ch", "Channels", filter_idx == 2),
+                                    SegmentedTab::new("qsf-co", "Servers", filter_idx == 3),
+                                ]
+                            } else {
+                                vec![
+                                    SegmentedTab::new("qsf-all", "All", filter_idx == 0),
+                                    SegmentedTab::new("qsf-dm", "DMs", filter_idx == 1)
+                                        .icon(Lucide::AtSign),
+                                    SegmentedTab::new("qsf-ch", "Channels", filter_idx == 2)
+                                        .icon(Lucide::Hash),
+                                    SegmentedTab::new("qsf-co", "Coordinators", filter_idx == 3)
+                                        .icon(Lucide::Server),
+                                ]
+                            },
                             &p,
                             move |idx, _, cx| {
                                 st_filter.update(cx, |s, cx| {
@@ -646,8 +673,8 @@ pub fn render_dialogs(
                 // Two columns: the group's settings and admins beside the
                 // people to invite.
                 let settings = div()
-                    .w(px(340.0))
-                    .flex_none()
+                    .when(is_narrow, |d| d.w_full())
+                    .when(!is_narrow, |d| d.w(px(340.0)).flex_none())
                     .min_w_0()
                     .flex()
                     .flex_col()
@@ -726,7 +753,8 @@ pub fn render_dialogs(
                     ))
                     .child(people_directory::render_admin_picker(s, store, &p));
                 let members = div()
-                    .flex_1()
+                    .when(is_narrow, |d| d.w_full())
+                    .when(!is_narrow, |d| d.flex_1())
                     .min_w_0()
                     .flex()
                     .flex_col()
@@ -756,9 +784,10 @@ pub fn render_dialogs(
                 div()
                     .w_full()
                     .min_w_0()
-                    .flex()
-                    .items_start()
-                    .gap_5()
+                    .when(is_narrow, |d| d.flex_col().gap_4())
+                    .when(!is_narrow, |d| {
+                        d.flex().items_start().gap_5()
+                    })
                     .child(settings)
                     .child(members)
                     .into_any_element()
@@ -848,7 +877,7 @@ pub fn render_dialogs(
         nodes.push(
             Dialog::new("cordn-join-dialog", "Cordn Groups & Coordinators")
                 // Create Group lays its settings beside its members.
-                .when(jtab == JoinTab::CreateGroup, |d| d.w(px(900.0)))
+                .when(jtab == JoinTab::CreateGroup && !is_narrow, |d| d.w(px(900.0)))
                 .open(true)
                 .confirm_label(confirm_label)
                 .on_confirm(move |_, _, cx| {
@@ -1850,7 +1879,6 @@ pub fn render_dialogs(
         });
         let st_ok = store.clone();
         let st_call = store.clone();
-        let st_cancel = store.clone();
         let st_open = store.clone();
         let uid = prof.id.clone();
         let uid_call = prof.id.clone();
@@ -1907,71 +1935,7 @@ pub fn render_dialogs(
                                             prof.presence,
                                             p.panel,
                                             &p,
-                                        ))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_wrap()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .when(!prof_is_self, |d| {
-                                                    let dm_opt = dm_rid_call.clone();
-                                                    let uid_c = uid_call.clone();
-                                                    let st_c = st_call.clone();
-                                                    d.child(
-                                                        Button::new(
-                                                            "prof-start-call",
-                                                            "Start Voice Call",
-                                                        )
-                                                        .size(ButtonSize::Xs)
-                                                        .variant(ButtonVariant::Default)
-                                                        .icon(Lucide::Phone)
-                                                        .on_click(move |_, _, cx| {
-                                                            st_c.update(cx, |s, cx| {
-                                                                s.dispatch(
-                                                                    Action::CloseProfile,
-                                                                    cx,
-                                                                );
-                                                                if let Some(ref rid) = dm_opt {
-                                                                    s.dispatch(
-                                                                        Action::SelectRoom(
-                                                                            rid.clone(),
-                                                                        ),
-                                                                        cx,
-                                                                    );
-                                                                    s.dispatch(
-                                                                        Action::RequestJoinVoice(
-                                                                            rid.clone(),
-                                                                        ),
-                                                                        cx,
-                                                                    );
-                                                                } else {
-                                                                    s.cordn_cmd(
-                                                                        CordnCommand::StartDm {
-                                                                            target: uid_c.clone(),
-                                                                            coordinator: dm_coordinator_call.clone(),
-                                                                        },
-                                                                        cx,
-                                                                    );
-                                                                }
-                                                            });
-                                                        }),
-                                                    )
-                                                })
-                                                .child(
-                                                    Button::new("prof-copy-id", "Copy Pubkey")
-                                                        .size(ButtonSize::Xs)
-                                                        .variant(ButtonVariant::Secondary)
-                                                        .icon(Lucide::Copy)
-                                                        .on_click(move |_, _, cx| {
-                                                            copy_with_toast(
-                                                                "user pubkey",
-                                                                uid_copy.clone(),
-                                                                cx,
-                                                            );
-                                                        }),
-                                                ),
-                                        ),
+                                        )),
                                 ),
                         )
                         .child(
@@ -1981,15 +1945,6 @@ pub fn render_dialogs(
                                 .items_center()
                                 .justify_end()
                                 .gap_2()
-                                .child(
-                                    Button::new("prof-cancel", "Cancel")
-                                        .variant(ButtonVariant::Outline)
-                                        .on_click(move |_, _, cx| {
-                                            st_cancel.update(cx, |s, cx| {
-                                                s.dispatch(Action::CloseProfile, cx)
-                                            });
-                                        }),
-                                )
                                 .child(
                                     Button::new("prof-confirm", "Send 1-on-1 DM")
                                         .variant(ButtonVariant::Default)
@@ -2160,7 +2115,72 @@ pub fn render_dialogs(
                                                         )
                                                     }),
                                             )
-                                        }),
+                                        })
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .when(!prof_is_self, |d| {
+                                                    let dm_opt = dm_rid_call.clone();
+                                                    let uid_c = uid_call.clone();
+                                                    let st_c = st_call.clone();
+                                                    d.child(
+                                                        Button::new(
+                                                            "prof-start-call",
+                                                            "Start Voice Call",
+                                                        )
+                                                        .size(ButtonSize::Xs)
+                                                        .variant(ButtonVariant::Default)
+                                                        .icon(Lucide::Phone)
+                                                        .on_click(move |_, _, cx| {
+                                                            st_c.update(cx, |s, cx| {
+                                                                s.dispatch(
+                                                                    Action::CloseProfile,
+                                                                    cx,
+                                                                );
+                                                                if let Some(ref rid) = dm_opt {
+                                                                    s.dispatch(
+                                                                        Action::SelectRoom(
+                                                                            rid.clone(),
+                                                                        ),
+                                                                        cx,
+                                                                    );
+                                                                    s.dispatch(
+                                                                        Action::RequestJoinVoice(
+                                                                            rid.clone(),
+                                                                        ),
+                                                                        cx,
+                                                                    );
+                                                                } else {
+                                                                    s.cordn_cmd(
+                                                                        CordnCommand::StartDm {
+                                                                            target: uid_c.clone(),
+                                                                            coordinator: dm_coordinator_call.clone(),
+                                                                        },
+                                                                        cx,
+                                                                    );
+                                                                }
+                                                            });
+                                                        }),
+                                                    )
+                                                })
+                                                .child(
+                                                    Button::new("prof-copy-id", "Copy Pubkey")
+                                                        .size(ButtonSize::Xs)
+                                                        .variant(ButtonVariant::Secondary)
+                                                        .icon(Lucide::Copy)
+                                                        .on_click(move |_, _, cx| {
+                                                            copy_with_toast(
+                                                                "user pubkey",
+                                                                uid_copy.clone(),
+                                                                cx,
+                                                            );
+                                                        }),
+                                                ),
+                                        ),
                                 )
                                 .children(groups_view.map(|groups| div().w_full().child(groups))),
                         ),

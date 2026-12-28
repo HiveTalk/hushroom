@@ -71,15 +71,18 @@ AdmProxy::AdmProxy(const webrtc::Environment& env, webrtc::Thread* worker_thread
 AdmProxy::~AdmProxy() {
   RTC_LOG(LS_VERBOSE) << "AdmProxy::~AdmProxy()";
 
-  if (synthetic_adm_) {
-    synthetic_adm_->Terminate();
-    synthetic_adm_ = nullptr;
-  }
+  RunOnWorker([&] {
+    webrtc::MutexLock lock(&mutex_);
+    if (synthetic_adm_) {
+      synthetic_adm_->Terminate();
+      synthetic_adm_ = nullptr;
+    }
 
-  if (platform_adm_) {
-    platform_adm_->Terminate();
-    platform_adm_ = nullptr;
-  }
+    if (platform_adm_) {
+      platform_adm_->Terminate();
+      platform_adm_ = nullptr;
+    }
+  });
 }
 
 // =============================================================================
@@ -136,6 +139,8 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
 #endif
 
 bool AdmProxy::AcquirePlatformAdm() {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
 
 #if defined(__ANDROID__)
@@ -163,9 +168,13 @@ bool AdmProxy::AcquirePlatformAdm() {
   }
 
   return true;
+
+  });
 }
 
 void AdmProxy::ReleasePlatformAdm() {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
 
   if (platform_adm_ref_count_ <= 0) {
@@ -183,17 +192,27 @@ void AdmProxy::ReleasePlatformAdm() {
     SwitchPlayoutModeIfNeeded();
     SwitchRecordingAdmIfNeeded();
   }
+
+  });
 }
 
 int AdmProxy::platform_adm_ref_count() const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   return platform_adm_ref_count_;
+
+  });
 }
 
 bool AdmProxy::is_platform_adm_active() const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   // Platform ADM is considered active when there are users and playout/recording is enabled
   return platform_adm_ != nullptr && platform_adm_ref_count_ > 0;
+
+  });
 }
 
 // =============================================================================
@@ -201,31 +220,47 @@ bool AdmProxy::is_platform_adm_active() const {
 // =============================================================================
 
 void AdmProxy::set_recording_enabled(bool enabled) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (recording_enabled_ == enabled) {
     return;
   }
   recording_enabled_ = enabled;
   SwitchRecordingAdmIfNeeded();
+
+  });
 }
 
 bool AdmProxy::recording_enabled() const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   return recording_enabled_;
+
+  });
 }
 
 void AdmProxy::set_playout_enabled(bool enabled) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (playout_enabled_ == enabled) {
     return;
   }
   playout_enabled_ = enabled;
   SwitchPlayoutModeIfNeeded();
+
+  });
 }
 
 bool AdmProxy::playout_enabled() const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   return playout_enabled_;
+
+  });
 }
 
 // =============================================================================
@@ -278,15 +313,21 @@ void AdmProxy::SwitchRecordingAdmIfNeeded() {
 // =============================================================================
 
 int32_t AdmProxy::ActiveAudioLayer(AudioLayer* audioLayer) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->ActiveAudioLayer(audioLayer);
   }
   *audioLayer = AudioLayer::kDummyAudio;
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::RegisterAudioCallback(webrtc::AudioTransport* transport) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   audio_transport_ = transport;
 
@@ -298,14 +339,22 @@ int32_t AdmProxy::RegisterAudioCallback(webrtc::AudioTransport* transport) {
     platform_adm_->RegisterAudioCallback(transport);
   }
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::Init() {
+  return RunOnWorker([&] {
+
   // Init is a no-op - Platform ADM is created lazily via AcquirePlatformAdm()
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::Terminate() {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
 
   int32_t result = 0;
@@ -317,55 +366,79 @@ int32_t AdmProxy::Terminate() {
     if (result == 0) result = platform_result;
   }
   return result;
+
+  });
 }
 
 bool AdmProxy::Initialized() const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   // We're initialized if at least one ADM is initialized
   bool synthetic_init = synthetic_adm_ && synthetic_adm_->Initialized();
   bool platform_init = platform_adm_ && platform_adm_->Initialized();
   return synthetic_init || platform_init;
+
+  });
 }
 
 int16_t AdmProxy::PlayoutDevices() {
+  return RunOnWorker([&]() -> int16_t {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->PlayoutDevices();
   }
   // In synthetic mode, return 0 devices (no platform audio)
   return 0;
+
+  });
 }
 
 int16_t AdmProxy::RecordingDevices() {
+  return RunOnWorker([&]() -> int16_t {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->RecordingDevices();
   }
   // In synthetic mode, return 0 devices (no platform audio)
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::PlayoutDeviceName(uint16_t index,
                                     char name[webrtc::kAdmMaxDeviceNameSize],
                                     char guid[webrtc::kAdmMaxGuidSize]) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->PlayoutDeviceName(index, name, guid);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::RecordingDeviceName(uint16_t index,
                                       char name[webrtc::kAdmMaxDeviceNameSize],
                                       char guid[webrtc::kAdmMaxGuidSize]) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->RecordingDeviceName(index, name, guid);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   selected_playout_device_ = index;
 
@@ -379,9 +452,13 @@ int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
     return platform_adm_->SetPlayoutDevice(index);
   }
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::SetPlayoutDevice(WindowsDeviceType device) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   // Note: When using WindowsDeviceType, we can't easily get the GUID
   // The GUID will be populated on next CreatePlatformAdm if needed
@@ -390,9 +467,13 @@ int32_t AdmProxy::SetPlayoutDevice(WindowsDeviceType device) {
     return platform_adm_->SetPlayoutDevice(device);
   }
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   selected_recording_device_ = index;
 
@@ -406,9 +487,13 @@ int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
     return platform_adm_->SetRecordingDevice(index);
   }
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::SetRecordingDevice(WindowsDeviceType device) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   // Note: When using WindowsDeviceType, we can't easily get the GUID
   // The GUID will be populated on next CreatePlatformAdm if needed
@@ -417,18 +502,26 @@ int32_t AdmProxy::SetRecordingDevice(WindowsDeviceType device) {
     return platform_adm_->SetRecordingDevice(device);
   }
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::PlayoutIsAvailable(bool* available) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->PlayoutIsAvailable(available);
   }
   *available = true;  // Synthetic playout is always available
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::InitPlayout() {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
 
   if (is_platform_playout_active()) {
@@ -451,27 +544,39 @@ int32_t AdmProxy::InitPlayout() {
     return result;
   }
   return -1;
+
+  });
 }
 
 bool AdmProxy::PlayoutIsInitialized() const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (is_platform_playout_active()) {
     return platform_adm_ && platform_adm_->PlayoutIsInitialized();
   }
   // Synthetic mode
   return synthetic_adm_ && synthetic_adm_->PlayoutIsInitialized();
+
+  });
 }
 
 int32_t AdmProxy::RecordingIsAvailable(bool* available) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->RecordingIsAvailable(available);
   }
   *available = false;  // Recording not available in synthetic mode
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::InitRecording() {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
 
   auto* adm = recording_adm();
@@ -486,18 +591,26 @@ int32_t AdmProxy::InitRecording() {
     recording_initialized_ = true;
   }
   return result;
+
+  });
 }
 
 bool AdmProxy::RecordingIsInitialized() const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   auto* adm = recording_adm();
   if (adm) {
     return adm->RecordingIsInitialized();
   }
   return false;  // Recording not available
+
+  });
 }
 
 int32_t AdmProxy::StartPlayout() {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   playing_ = true;
 
@@ -513,9 +626,13 @@ int32_t AdmProxy::StartPlayout() {
     return synthetic_adm_->StartPlayout();
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::StopPlayout() {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   playing_ = false;
 
@@ -527,17 +644,25 @@ int32_t AdmProxy::StopPlayout() {
     platform_adm_->StopPlayout();
   }
   return 0;
+
+  });
 }
 
 bool AdmProxy::Playing() const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (is_platform_playout_active()) {
     return platform_adm_ && platform_adm_->Playing();
   }
   return synthetic_adm_ && synthetic_adm_->Playing();
+
+  });
 }
 
 int32_t AdmProxy::StartRecording() {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
 
   auto* adm = recording_adm();
@@ -548,9 +673,13 @@ int32_t AdmProxy::StartRecording() {
 
   recording_ = true;
   return adm->StartRecording();
+
+  });
 }
 
 int32_t AdmProxy::StopRecording() {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   recording_ = false;
 
@@ -559,234 +688,346 @@ int32_t AdmProxy::StopRecording() {
     return adm->StopRecording();
   }
   return 0;
+
+  });
 }
 
 bool AdmProxy::Recording() const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   auto* adm = recording_adm();
   if (adm) {
     return adm->Recording();
   }
   return false;
+
+  });
 }
 
 int32_t AdmProxy::InitSpeaker() {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->InitSpeaker();
   }
   return 0;
+
+  });
 }
 
 bool AdmProxy::SpeakerIsInitialized() const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->SpeakerIsInitialized();
   }
   return true;
+
+  });
 }
 
 int32_t AdmProxy::InitMicrophone() {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->InitMicrophone();
   }
   return 0;
+
+  });
 }
 
 bool AdmProxy::MicrophoneIsInitialized() const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->MicrophoneIsInitialized();
   }
   return false;
+
+  });
 }
 
 int32_t AdmProxy::SpeakerVolumeIsAvailable(bool* available) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->SpeakerVolumeIsAvailable(available);
   }
   *available = false;
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::SetSpeakerVolume(uint32_t volume) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->SetSpeakerVolume(volume);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::SpeakerVolume(uint32_t* volume) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->SpeakerVolume(volume);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::MaxSpeakerVolume(uint32_t* maxVolume) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->MaxSpeakerVolume(maxVolume);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::MinSpeakerVolume(uint32_t* minVolume) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->MinSpeakerVolume(minVolume);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::MicrophoneVolumeIsAvailable(bool* available) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->MicrophoneVolumeIsAvailable(available);
   }
   *available = false;
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::SetMicrophoneVolume(uint32_t volume) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->SetMicrophoneVolume(volume);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::MicrophoneVolume(uint32_t* volume) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->MicrophoneVolume(volume);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::MaxMicrophoneVolume(uint32_t* maxVolume) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->MaxMicrophoneVolume(maxVolume);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::MinMicrophoneVolume(uint32_t* minVolume) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->MinMicrophoneVolume(minVolume);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::SpeakerMuteIsAvailable(bool* available) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->SpeakerMuteIsAvailable(available);
   }
   *available = false;
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::SetSpeakerMute(bool enable) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->SetSpeakerMute(enable);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::SpeakerMute(bool* enabled) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->SpeakerMute(enabled);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::MicrophoneMuteIsAvailable(bool* available) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->MicrophoneMuteIsAvailable(available);
   }
   *available = false;
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::SetMicrophoneMute(bool enable) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->SetMicrophoneMute(enable);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::MicrophoneMute(bool* enabled) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->MicrophoneMute(enabled);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::StereoPlayoutIsAvailable(bool* available) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->StereoPlayoutIsAvailable(available);
   }
   *available = true;
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::SetStereoPlayout(bool enable) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->SetStereoPlayout(enable);
   }
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::StereoPlayout(bool* enabled) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->StereoPlayout(enabled);
   }
   *enabled = true;
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::StereoRecordingIsAvailable(bool* available) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->StereoRecordingIsAvailable(available);
   }
   *available = false;
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::SetStereoRecording(bool enable) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->SetStereoRecording(enable);
   }
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::StereoRecording(bool* enabled) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->StereoRecording(enabled);
   }
   *enabled = false;
   return 0;
+
+  });
 }
 
 int32_t AdmProxy::PlayoutDelay(uint16_t* delayMS) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (is_platform_playout_active()) {
     if (platform_adm_) {
@@ -797,80 +1038,118 @@ int32_t AdmProxy::PlayoutDelay(uint16_t* delayMS) const {
   }
   *delayMS = 0;
   return 0;
+
+  });
 }
 
 bool AdmProxy::BuiltInAECIsAvailable() const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->BuiltInAECIsAvailable();
   }
   return false;
+
+  });
 }
 
 bool AdmProxy::BuiltInAGCIsAvailable() const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->BuiltInAGCIsAvailable();
   }
   return false;
+
+  });
 }
 
 bool AdmProxy::BuiltInNSIsAvailable() const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->BuiltInNSIsAvailable();
   }
   return false;
+
+  });
 }
 
 int32_t AdmProxy::EnableBuiltInAEC(bool enable) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->EnableBuiltInAEC(enable);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::EnableBuiltInAGC(bool enable) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->EnableBuiltInAGC(enable);
   }
   return -1;
+
+  });
 }
 
 int32_t AdmProxy::EnableBuiltInNS(bool enable) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->EnableBuiltInNS(enable);
   }
   return -1;
+
+  });
 }
 
 #if defined(WEBRTC_IOS)
 int AdmProxy::GetPlayoutAudioParameters(webrtc::AudioParameters* params) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->GetPlayoutAudioParameters(params);
   }
   return -1;
+
+  });
 }
 
 int AdmProxy::GetRecordAudioParameters(webrtc::AudioParameters* params) const {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->GetRecordAudioParameters(params);
   }
   return -1;
+
+  });
 }
 #endif
 
 int32_t AdmProxy::SetObserver(webrtc::AudioDeviceObserver* observer) {
+  return RunOnWorker([&] {
+
   webrtc::MutexLock lock(&mutex_);
   if (platform_adm_) {
     return platform_adm_->SetObserver(observer);
   }
   return 0;
+
+  });
 }
 
 }  // namespace livekit_ffi

@@ -69,8 +69,15 @@ pub fn list() -> Vec<Device> {
     }
     #[cfg(all(feature = "voice", any(target_os = "linux", windows)))]
     native::list(&mut devices);
+    #[cfg(all(feature = "voice", target_os = "android"))]
+    devices.extend(android::list());
     devices
 }
+
+/// Camera2 capture through the Android shell's `HushroomCamera`, bridged
+/// over JNI; `hushroom-android` installs its driver at startup.
+#[cfg(all(feature = "voice", target_os = "android"))]
+pub mod android;
 
 /// libwebrtc's capture module, through `native/camera.cc`.
 #[cfg(all(feature = "voice", any(target_os = "linux", windows)))]
@@ -187,6 +194,9 @@ mod native {
 pub struct Camera {
     #[cfg(all(feature = "voice", target_os = "linux"))]
     _native: Option<native::Camera>,
+    /// The Camera2 session, which stops the shell's capture on drop.
+    #[cfg(all(feature = "voice", target_os = "android"))]
+    _android: Option<android::Session>,
     /// The thread that films, told to stop through the flag: the test
     /// pattern's, or on Windows the one holding the native camera.
     thread: Option<(Arc<AtomicBool>, JoinHandle<()>)>,
@@ -283,7 +293,20 @@ impl Camera {
         }
     }
 
-    #[cfg(not(all(feature = "voice", any(target_os = "linux", windows))))]
+    /// Camera2 frames arrive on the shell's camera thread through JNI, so
+    /// there is no thread of ours to park; the session stops on drop.
+    #[cfg(all(feature = "voice", target_os = "android"))]
+    fn native(id: &str, size: Size, sink: Sink) -> Result<Self> {
+        Ok(Self {
+            _android: Some(android::Session::open(id, size, sink)?),
+            thread: None,
+        })
+    }
+
+    #[cfg(not(all(
+        feature = "voice",
+        any(target_os = "linux", target_os = "windows", target_os = "android")
+    )))]
     fn native(_: &str, _: Size, _: Sink) -> Result<Self> {
         bail!("Cameras are unavailable in this build.")
     }
@@ -299,6 +322,8 @@ impl Camera {
         Ok(Self {
             #[cfg(all(feature = "voice", target_os = "linux"))]
             _native: None,
+            #[cfg(all(feature = "voice", target_os = "android"))]
+            _android: None,
             thread: Some((stop, thread)),
         })
     }

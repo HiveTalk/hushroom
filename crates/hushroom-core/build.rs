@@ -12,7 +12,13 @@ fn main() {
 
 #[cfg(feature = "voice")]
 fn build_voice_shims() {
-    for file in ["video.c", "video_macos.m", "picture.c", "camera.cc"] {
+    for file in [
+        "video.c",
+        "video_android.c",
+        "video_macos.m",
+        "picture.c",
+        "camera.cc",
+    ] {
         println!("cargo:rerun-if-changed=native/{file}");
     }
     let webrtc_dir = webrtc_sys_build::webrtc_dir();
@@ -89,28 +95,42 @@ fn build_voice_shims() {
     }
     // Cordn plays video files in process; the decoder is video.c, against
     // the FFmpeg, libvpx, dav1d and libyuv in the libwebrtc archive.
+    // Android's libwebrtc archive omits FFmpeg, so video_android.c drives
+    // MediaExtractor and MediaCodec from the NDK instead.
     if std::env::var_os("CARGO_FEATURE_CORDN").is_some() {
-        let os = match target_os.as_str() {
-            "windows" => "win",
-            "macos" => "mac",
-            _ => "linux",
-        };
-        let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
-            Ok("aarch64") => "arm64",
-            _ => "x64",
-        };
-        let mut video = cc::Build::new();
-        video
-            .file("native/video.c")
-            .include(third_party.join("libvpx/source/libvpx"))
-            .include(third_party.join("ffmpeg"))
-            .include(third_party.join("dav1d/libdav1d/include"))
-            .include(third_party.join("libyuv/include"))
-            // FFmpeg's configuration for the Chrome build libwebrtc uses.
-            .include(third_party.join(format!("ffmpeg/chromium/config/Chrome/{os}/{arch}")))
-            .warnings(true);
-        use_clang_cl(&mut video);
-        video.compile("hushroom_video");
+        if target_os == "android" {
+            let mut video = cc::Build::new();
+            video
+                .file("native/video_android.c")
+                .include(third_party.join("libyuv/include"))
+                .warnings(true);
+            use_clang_cl(&mut video);
+            video.compile("hushroom_video_android");
+            println!("cargo:rustc-link-lib=mediandk");
+            println!("cargo:rustc-link-lib=m");
+        } else {
+            let os = match target_os.as_str() {
+                "windows" => "win",
+                "macos" => "mac",
+                _ => "linux",
+            };
+            let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+                Ok("aarch64") => "arm64",
+                _ => "x64",
+            };
+            let mut video = cc::Build::new();
+            video
+                .file("native/video.c")
+                .include(third_party.join("libvpx/source/libvpx"))
+                .include(third_party.join("ffmpeg"))
+                .include(third_party.join("dav1d/libdav1d/include"))
+                .include(third_party.join("libyuv/include"))
+                // FFmpeg's configuration for the Chrome build libwebrtc uses.
+                .include(third_party.join(format!("ffmpeg/chromium/config/Chrome/{os}/{arch}")))
+                .warnings(true);
+            use_clang_cl(&mut video);
+            video.compile("hushroom_video");
+        }
     }
 }
 

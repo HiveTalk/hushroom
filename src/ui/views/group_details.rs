@@ -20,7 +20,9 @@ use crate::ui::{
     store::HushroomStore,
     theme::HushroomPalette,
     views::{
-        common::{copy_with_toast, render_avatar, save_file_async, short_id},
+        common::{
+            copy_with_toast, file_export_available, render_avatar, save_file_async, short_id,
+        },
         profile_card,
     },
 };
@@ -433,7 +435,8 @@ pub fn render(
                     "Clearing takes the notices out of this device's copy of the conversation. It reads nothing that was unreadable.",
                 ))
             })
-            .child(div().pt_2().child(heading("EXPORT")))
+            .when(file_export_available(), |d| {
+                d.child(div().pt_2().child(heading("EXPORT")))
             .child(
                 div()
                     .text_xs()
@@ -508,6 +511,7 @@ pub fn render(
                             }),
                     ),
             )
+            })
         })
         .into_any_element()
 }

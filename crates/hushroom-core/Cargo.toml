@@ -2,7 +2,7 @@
 name = "hushroom-core"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.100"
 publish = false
 license = "GPL-3.0-or-later"
 
@@ -12,11 +12,11 @@ license = "GPL-3.0-or-later"
 doctest = false
 
 [features]
-default = ["cordn"]
+default = ["cordn", "voice"]
 # Native WebRTC / LiveKit audio & video capture, for calls.
 voice = ["dep:livekit", "dep:webrtc-sys", "dep:cxx", "dep:cc", "dep:webrtc-sys-build"]
 # Cordn: native Nostr/MLS group & direct chats.
-cordn = ["voice", "dep:hushroom-cordn", "dep:url"]
+cordn = ["dep:hushroom-cordn", "dep:url"]
 # Sample states other crates' tests start from.
 test-fixtures = []
 
@@ -62,7 +62,7 @@ cxx = { version = "1", optional = true }
 # The video reader and the cameras compile against the headers in
 # libwebrtc's archive.
 cc = { version = "1", optional = true }
-webrtc-sys-build = { version = "0.3.18", optional = true }
+webrtc-sys-build = { version = "=0.3.18", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Real-time priority for the audio threads.
@@ -71,6 +71,10 @@ libc = "0.2"
 # server WebRTC already uses on Linux, without involving a call.
 libpulse-binding = { version = "2", default-features = false }
 libpulse-simple-binding = { version = "2", default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Real-time priority for the audio threads.
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # Hushroom's own sound goes through WASAPI.

@@ -14,7 +14,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  RUSTUP_TOOLCHAIN: "1.98.1"
+  RUSTUP_TOOLCHAIN: "1.100.0"
 
 jobs:
   # What needs no build of the app: the docs' links, and formatting and Clippy
@@ -29,7 +29,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.98.1"
+          toolchain: "1.100.0"
           components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
@@ -75,7 +75,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.98.1"
+          toolchain: "1.100.0"
           targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
@@ -126,6 +126,44 @@ jobs:
       - name: Run desktop binary unit tests
         run: cargo test --locked --release --target ${{ matrix.target }} --bin hushroom
 
+  android:
+    name: Android (arm64 cdylib)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: aarch64-linux-android-ci
+          cache-directories: crates/hushroom-android/target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake protobuf-compiler
+
+      - name: Check Android cdylib (voice + media shims)
+        shell: bash
+        run: |
+          ndk="${ANDROID_NDK_LATEST_HOME:-}"
+          if [ -z "$ndk" ] || [ ! -d "$ndk" ]; then
+            ndk="$(ls -d "${ANDROID_HOME}/ndk/"* | sort -V | tail -1)"
+          fi
+          bin="$(echo "$ndk"/toolchains/llvm/prebuilt/*/bin | awk '{print $1}')"
+          export ANDROID_NDK_HOME="$ndk"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang"
+          export CXX_aarch64_linux_android="$bin/aarch64-linux-android26-clang++"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-clang"
+          cargo check --locked --manifest-path crates/hushroom-android/Cargo.toml \
+            --target aarch64-linux-android --features voice
+
   # Hushroom against the reference Cordn client and coordinator, each side
   # running the group in turn (crates/hushroom-cordn/tests/interop_reference.rs).
   interop:
@@ -150,7 +188,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.98.1"
+          toolchain: "1.100.0"
 
       - uses: Swatinem/rust-cache@v2
         with:

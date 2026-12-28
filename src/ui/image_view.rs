@@ -27,7 +27,7 @@ use kit::icons::{Icon, Lucide};
 use kit::primitives::{DragAxis, ModalLayout, ModalPortal, PointerDrag};
 
 use super::store::HushroomStore;
-use super::views::common::save_file_async;
+use super::views::common::{file_export_available, save_file_async};
 
 pub const MIN_ZOOM: f32 = 10.0;
 pub const MAX_ZOOM: f32 = 600.0;
@@ -680,12 +680,14 @@ fn shown_view(
             loaded && !whole,
             move |cx| z_reset(100.0, cx),
         ))
-        .child(tool(
-            "image-viewer-download",
-            Lucide::Download,
-            true,
-            download,
-        ))
+        .when(file_export_available(), |d| {
+            d.child(tool(
+                "image-viewer-download",
+                Lucide::Download,
+                true,
+                download,
+            ))
+        })
         .child(tool("image-viewer-close", Lucide::X, true, close.clone()));
 
     let body = match slide.picture {

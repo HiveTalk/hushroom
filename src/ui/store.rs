@@ -48,6 +48,7 @@ use crate::{
     keybinds::{self, Status as KeybindStatus, Watcher},
     notify::{self, Notifier},
     paste::{self, Clipboard},
+    platform_hooks,
     tray::{Choice as TrayChoice, Shown as TrayShown, Tray},
     update::{self, Release, install},
 };
@@ -58,6 +59,94 @@ const EVENT_BATCH: usize = 256;
 /// A kept copy of a saved account's picture: when its file was written and
 /// the image decoded from it. See `HushroomStore::saved_pictures`.
 type SavedPicture = (Option<std::time::SystemTime>, Option<Arc<RenderImage>>);
+
+/// Debug builds trace each backend event the pump applies to
+/// `dbg_backend.log` in the data dir, so a stalled event loop can be
+/// bisected after the fact.
+#[cfg(debug_assertions)]
+fn dbg_store(root: &std::path::Path, line: impl AsRef<str>) {
+    use std::io::Write;
+    let path = root.join("dbg_backend.log");
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{ms} store {}", line.as_ref());
+    }
+}
+
+#[allow(unreachable_patterns)] // debug-only name maps may lag new variants
+#[cfg(debug_assertions)]
+fn event_name(event: &Event) -> &'static str {
+    match event {
+        Event::Voice(_) => "Voice",
+        Event::Video(_) => "Video",
+        Event::VoiceMessage(_) => "VoiceMessage",
+        Event::Image { .. } => "Image",
+        Event::SharpImage { .. } => "SharpImage",
+        Event::Notify(_) => "Notify",
+        Event::Remind(_) => "Remind",
+        Event::Calendar { .. } => "Calendar",
+        Event::People { .. } => "People",
+        Event::DmStarted(_) => "DmStarted",
+        Event::KeyPackageDirectory(_) => "KeyPackageDirectory",
+        Event::PersonSaved(_) => "PersonSaved",
+        Event::Pins { .. } => "Pins",
+        Event::SearchResults { .. } => "SearchResults",
+        Event::GroupChanged(_) => "GroupChanged",
+        Event::ChannelSaved(_) => "ChannelSaved",
+        Event::ProfileSaved { .. } => "ProfileSaved",
+        Event::BackupImported { .. } => "BackupImported",
+        Event::BackupExported { .. } => "BackupExported",
+        Event::DevicesSynced { .. } => "DevicesSynced",
+        Event::GroupDone(_) => "GroupDone",
+        Event::MediaCacheCleared(_) => "MediaCacheCleared",
+        Event::Left { .. } => "Left",
+        Event::InviteMade { .. } => "InviteMade",
+        Event::Picture { .. } => "Picture",
+        Event::Connected { .. } => "Connected",
+        Event::Rooms(_) => "Rooms",
+        Event::ReadProgress { .. } => "ReadProgress",
+        Event::FirstUnread { .. } => "FirstUnread",
+        Event::Timeline { .. } => "Timeline",
+        Event::RoomError { .. } => "RoomError",
+        Event::HistoryLoaded { .. } => "HistoryLoaded",
+        Event::Members { .. } => "Members",
+        Event::SendResult { .. } => "SendResult",
+        Event::EditResult { .. } => "EditResult",
+        Event::Reactors { .. } => "Reactors",
+        Event::PollPosted { .. } => "PollPosted",
+        Event::Forwarded { .. } => "Forwarded",
+        Event::Saved { .. } => "Saved",
+        Event::Copied(_) => "Copied",
+        Event::Sync(_) => "Sync",
+        Event::Error(_) => "Error",
+        #[cfg(feature = "cordn")]
+        Event::Cordn(_) => "Cordn",
+        #[cfg(feature = "cordn")]
+        Event::CommonGroups { .. } => "CommonGroups",
+        #[cfg(feature = "cordn")]
+        Event::SecretKey(_) => "SecretKey",
+        #[cfg(feature = "cordn")]
+        Event::PairingUri(_) => "PairingUri",
+        #[cfg(feature = "cordn")]
+        Event::AuthUrl(_) => "AuthUrl",
+        #[cfg(feature = "cordn")]
+        Event::ChessNip64Received { .. } => "ChessNip64Received",
+        #[cfg(feature = "cordn")]
+        Event::JoinLinkResult { .. } => "JoinLinkResult",
+        #[cfg(feature = "cordn")]
+        Event::RequestedRoomJoined(_) => "RequestedRoomJoined",
+        Event::LoggedOut => "LoggedOut",
+        _ => "?",
+    }
+}
+
 
 /// Events sent from platform OS threads (notifications, tray, single-instance listener, keybinds)
 /// onto GPUI's foreground main task.
@@ -166,20 +255,54 @@ pub enum SettingsSection {
 
 impl SettingsSection {
     pub fn all_visible() -> &'static [Self] {
-        &[
-            Self::Account,
-            Self::Coordinators,
-            Self::KeyPackages,
-            Self::Relays,
-            Self::Voice,
-            Self::Appearance,
-            Self::Messages,
-            Self::Notifications,
-            Self::Sounds,
-            Self::Keybinds,
-            Self::Advanced,
-            Self::About,
-        ]
+        #[cfg(all(target_os = "android", feature = "voice"))]
+        {
+            &[
+                Self::Account,
+                Self::Coordinators,
+                Self::KeyPackages,
+                Self::Relays,
+                Self::Voice,
+                Self::Appearance,
+                Self::Messages,
+                Self::Notifications,
+                Self::Sounds,
+                Self::Advanced,
+                Self::About,
+            ]
+        }
+        #[cfg(all(target_os = "android", not(feature = "voice")))]
+        {
+            &[
+                Self::Account,
+                Self::Coordinators,
+                Self::KeyPackages,
+                Self::Relays,
+                Self::Appearance,
+                Self::Messages,
+                Self::Notifications,
+                Self::Sounds,
+                Self::Advanced,
+                Self::About,
+            ]
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            &[
+                Self::Account,
+                Self::Coordinators,
+                Self::KeyPackages,
+                Self::Relays,
+                Self::Voice,
+                Self::Appearance,
+                Self::Messages,
+                Self::Notifications,
+                Self::Sounds,
+                Self::Keybinds,
+                Self::Advanced,
+                Self::About,
+            ]
+        }
     }
 
     pub fn label(self) -> &'static str {
@@ -387,8 +510,6 @@ pub struct HushroomStore {
     pub backend: Option<Backend>,
     pub runtime: Arc<BackgroundRuntime>,
     pub root: PathBuf,
-    #[allow(dead_code)]
-    pub preview: bool,
     pub layout: Layout,
     pub images: ImageCache,
     #[cfg(feature = "cordn")]
@@ -424,6 +545,10 @@ pub struct HushroomStore {
     pub input_meter: Option<InputMeter>,
     pub testing_mic: bool,
     pub quick_mic_open: bool,
+    /// Android only: the quick-devices meter waits for an explicit tap before
+    /// it opens the microphone, so browsing the popover never trips the
+    /// system mic indicator.
+    pub mic_meter_armed: bool,
     pub quick_spk_open: bool,
     pub meter_level: f32,
     pub meter_speaking: bool,
@@ -462,6 +587,11 @@ pub struct HushroomStore {
     pub channel_category_selected: Option<String>,
     pub synced_channel_dialog_room: Option<String>,
     last_voice_phase: voice::Phase,
+    /// `Some(camera_on)` while platform call audio is active (Android
+    /// communication mode + foreground service); `None` otherwise.
+    pub(crate) call_audio_mode: Option<bool>,
+    /// Whether call audio routes to the loudspeaker (Android only).
+    pub speaker_on: bool,
 
     // Activities Launcher & NIP-64 Chess Activity
     pub activities_modal_open: bool,
@@ -479,6 +609,11 @@ pub struct HushroomStore {
 
     // Transient Cordn & UI flow state
     pub pending_link: Option<String>,
+    /// Links and rooms the OS delivered before the signed-in UI could take
+    /// them (warm deep links, notification taps); drained by
+    /// `drain_pending_external`.
+    pub pending_links: std::collections::VecDeque<String>,
+    pub pending_room_open: Option<String>,
     pub pending_invite_copy: Option<String>,
     pub sidebar_open: bool,
     /// Which chats the folder rail shows, in that sidebar layout.
@@ -499,6 +634,8 @@ pub struct HushroomStore {
     #[allow(dead_code)]
     pub right_inspector_tab: RightInspectorTab,
     pub settings_open: bool,
+    /// The phone-width Settings section drawer, collapsed until asked for.
+    pub settings_nav_open: bool,
     pub active_settings: SettingsSection,
     pub inbox_open: bool,
     pub inbox_tab: InboxTab,
@@ -740,6 +877,7 @@ pub struct HushroomStore {
     backend_generation: u64,
     _backend_task: Option<Task<()>>,
     _wake_task: Task<()>,
+    _external_task: Option<Task<()>>,
     _meter_task: Option<Task<()>>,
     _layout_save_task: Option<Task<()>>,
     _call_clock_task: Option<Task<()>>,
@@ -1084,6 +1222,34 @@ impl HushroomStore {
             }
         });
 
+        // OS intents queued ahead of the UI (notification taps, warm deep
+        // links) land in platform_hooks from binder threads; move them into
+        // the store on a cadence so they survive sign-in and room sync.
+        // Android-only: nothing else feeds the queues.
+        #[cfg(target_os = "android")]
+        let external_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(400))
+                    .await;
+                let links = crate::platform_hooks::drain_pending_links();
+                let room = crate::platform_hooks::take_room_open();
+                if links.is_empty() && room.is_none() {
+                    continue;
+                }
+                let ok = this
+                    .update(cx, |store, cx| {
+                        store.ingest_external(links, room, cx);
+                    })
+                    .is_ok();
+                if !ok {
+                    break;
+                }
+            }
+        }));
+        #[cfg(not(target_os = "android"))]
+        let external_task: Option<Task<()>> = None;
+
         // Whether linked Nostr notes are looked up, before the backend
         // builds its first timeline.
         hushroom_core::chat::set_starting_embedded_notes(layout.embedded_notes.unwrap_or(true));
@@ -1116,7 +1282,6 @@ impl HushroomStore {
             backend: None,
             runtime: runtime.clone(),
             root: root.clone(),
-            preview,
             layout,
             images: ImageCache::default(),
             #[cfg(feature = "cordn")]
@@ -1142,6 +1307,7 @@ impl HushroomStore {
             input_meter: None,
             testing_mic: false,
             quick_mic_open: false,
+            mic_meter_armed: false,
             quick_spk_open: false,
             meter_level: 0.0,
             meter_speaking: false,
@@ -1178,6 +1344,8 @@ impl HushroomStore {
             channel_category_selected: None,
             synced_channel_dialog_room: None,
             last_voice_phase: voice::Phase::Disconnected,
+            call_audio_mode: None,
+            speaker_on: false,
 
             activities_modal_open: false,
             activities_target_room: None,
@@ -1192,6 +1360,8 @@ impl HushroomStore {
             updates: UpdateState::default(),
 
             pending_link: if preview { None } else { open_link },
+            pending_links: Default::default(),
+            pending_room_open: None,
             pending_invite_copy: None,
             sidebar_open: initial_sidebar_open,
             chat_filter: Default::default(),
@@ -1206,6 +1376,7 @@ impl HushroomStore {
             switcher_selected_idx: 0,
             right_inspector_tab: RightInspectorTab::Members,
             settings_open: false,
+            settings_nav_open: false,
             active_settings: SettingsSection::Account,
             inbox_open: false,
             events_page: None,
@@ -1374,6 +1545,7 @@ impl HushroomStore {
             backend_generation: 0,
             _backend_task: None,
             _wake_task: wake_task,
+            _external_task: external_task,
             _meter_task: None,
             _layout_save_task: None,
             _call_clock_task: None,
@@ -1592,7 +1764,7 @@ impl HushroomStore {
     /// The npub the per-account layout entries are keyed by — `None` with
     /// nobody signed in, where the device-wide lists still answer.
     fn active_layout_account(&self) -> Option<String> {
-        if self.preview {
+        if self.app.state.preview {
             return None;
         }
         self.app
@@ -1651,8 +1823,11 @@ impl HushroomStore {
 
         // Windows, hardware tests and surfaces the session had open.
         self.settings_open = false;
+        self.settings_nav_open = false;
         self.active_settings = SettingsSection::Account;
         self.pending_link = None;
+        self.pending_links.clear();
+        self.pending_room_open = None;
         self.mobile_drawer_open = false;
         self.theme_popover_open = false;
         self.call_chat_open = false;
@@ -1660,6 +1835,7 @@ impl HushroomStore {
         self.recording_keybind_id = None;
         self.testing_mic = false;
         self.quick_mic_open = false;
+        self.mic_meter_armed = false;
         self.quick_spk_open = false;
         self.sync_input_meter(cx);
         if self.testing_camera
@@ -2223,6 +2399,8 @@ impl HushroomStore {
         let generation = self.backend_generation;
         let (backend, mut rx) = Backend::start(self.runtime.clone(), self.root.clone(), start);
         self.backend = Some(backend);
+        #[cfg(debug_assertions)]
+        let dbg_root = self.root.clone();
         self._backend_task = Some(cx.spawn(async move |this, cx| {
             while let Some(first) = rx.recv().await {
                 let mut batch = Vec::with_capacity(16);
@@ -2233,10 +2411,14 @@ impl HushroomStore {
                         Err(_) => break,
                     }
                 }
+                #[cfg(debug_assertions)]
+                dbg_store(&dbg_root, format!("rx batch n={}", batch.len()));
                 let alive = this
                     .update(cx, |store, cx| {
                         let mut all_effects = Vec::new();
                         for ev in batch {
+                            #[cfg(debug_assertions)]
+                            dbg_store(&store.root, format!("ev {}", event_name(&ev)));
                             match &ev {
                                 Event::Error(msg) => {
                                     if !store.settings_open && store.app.state.account.is_none() {
@@ -2782,6 +2964,10 @@ impl HushroomStore {
             }
         }
 
+        // OS intents queued ahead of the UI fire on the state change that
+        // makes them possible (sign-in, the room list arriving).
+        self.drain_pending_external(cx);
+
         // Handle pending CLI / protocol link once signed in
         if self.app.state.account.is_some()
             && let Some(link) = self.pending_link.take()
@@ -3038,6 +3224,48 @@ impl HushroomStore {
         browser::open(link);
     }
 
+    /// Moves OS-delivered intents into the store's pending slots, then tries
+    /// to act on everything queued.
+    #[cfg(target_os = "android")]
+    fn ingest_external(
+        &mut self,
+        links: Vec<String>,
+        room: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        for link in links {
+            if self.pending_links.len() >= 8 {
+                self.pending_links.pop_front();
+            }
+            self.pending_links.push_back(link);
+        }
+        if let Some(room) = room {
+            self.pending_room_open = Some(room);
+        }
+        self.drain_pending_external(cx);
+    }
+
+    /// Acts on queued links and room open once the account and the room list
+    /// can take them: links wait for sign-in, a room open waits until its
+    /// room is listed (latest tap wins, bounded to one slot).
+    fn drain_pending_external(&mut self, cx: &mut Context<Self>) {
+        if self.app.state.account.is_none()
+            || (self.pending_links.is_empty() && self.pending_room_open.is_none())
+        {
+            return;
+        }
+        while let Some(link) = self.pending_links.pop_front() {
+            self.handle_external_link(&link, cx);
+        }
+        if let Some(room) = self.pending_room_open.as_ref()
+            && self.app.state.rooms.iter().any(|listed| listed.id == *room)
+            && let Some(room) = self.pending_room_open.take()
+        {
+            self.dispatch(Action::Open(room), cx);
+        }
+        cx.notify();
+    }
+
     pub fn refresh_devices(&mut self, cx: &mut Context<Self>) {
         self.devices.loading = true;
         let bg = cx.background_executor().clone();
@@ -3085,13 +3313,25 @@ impl HushroomStore {
         self.quick_mic_open = open;
         if open {
             self.refresh_devices(cx);
+        } else {
+            self.mic_meter_armed = false;
         }
         self.sync_input_meter(cx);
         cx.notify();
     }
 
+    /// Arms the quick-devices mic meter after an explicit tap. Only Android
+    /// needs it: there the meter does not start on popover open alone.
+    pub fn arm_quick_mic_meter(&mut self, cx: &mut Context<Self>) {
+        self.mic_meter_armed = true;
+        self.sync_input_meter(cx);
+        cx.notify();
+    }
+
     fn sync_input_meter(&mut self, cx: &mut Context<Self>) {
-        let should_run = self.testing_mic || self.quick_mic_open;
+        let quick_meter =
+            self.quick_mic_open && (!cfg!(target_os = "android") || self.mic_meter_armed);
+        let should_run = self.testing_mic || quick_meter;
         if !should_run {
             self.input_meter = None;
             self._meter_task = None;
@@ -3307,23 +3547,25 @@ impl HushroomStore {
             self.app.state.voice.name.clone()
         };
         let store_handle = cx.entity().clone();
-        let store_weak = cx.weak_entity();
-        cx.defer(move |app| {
-            let bounds = Bounds::centered(None, Size::new(px(780.0), px(480.0)), app);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(Size::new(px(360.0), px(240.0))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(format!("Hushroom — {call_name} (Pop Out)").into()),
-                    appears_transparent: false,
-                    traffic_light_position: None,
-                }),
-                ..Default::default()
-            };
-            let result = open_root_window(options, app, move |window, cx| {
-                super::views::call_stage::StreamPopoutView::new(store_handle, window, cx)
+        cx.spawn(async move |store_weak, cx| {
+            let task = cx.update(|app| {
+                let bounds = Bounds::centered(None, Size::new(px(780.0), px(480.0)), app);
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(Size::new(px(360.0), px(240.0))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some(format!("Hushroom — {call_name} (Pop Out)").into()),
+                        appears_transparent: false,
+                        traffic_light_position: None,
+                    }),
+                    ..Default::default()
+                };
+                open_root_window(options, app, move |window, cx| {
+                    super::views::call_stage::StreamPopoutView::new(store_handle, window, cx)
+                })
             });
-            let _ = store_weak.update(app, |s, cx| {
+            let result = task.await;
+            let _ = store_weak.update(cx, |s, cx| {
                 s.popout_opening = false;
                 match result {
                     Ok(handle) => {
@@ -3336,7 +3578,8 @@ impl HushroomStore {
                     }
                 }
             });
-        });
+        })
+        .detach();
     }
 
     pub fn close_stream_popout(&mut self, cx: &mut Context<Self>) {
@@ -3541,10 +3784,39 @@ impl HushroomStore {
         }
     }
 
+    /// Keeps platform call audio (Android: communication mode, audio focus,
+    /// foreground service) in step with voice state, and refreshes the
+    /// speakerphone flag when a call starts. Runs on every state sync via
+    /// [`Self::ensure_call_timers`]; the platform hooks no-op elsewhere.
+    fn sync_call_audio(&mut self, cx: &mut Context<Self>) {
+        let in_call = self.app.state.voice.active();
+        let camera_on = self.app.state.voice.camera_phase == voice::CameraPhase::On;
+        let want = in_call.then_some(camera_on);
+        if self.call_audio_mode == want {
+            return;
+        }
+        self.call_audio_mode = want;
+        platform_hooks::call_audio_set(in_call, camera_on);
+        self.speaker_on = in_call && platform_hooks::call_audio_speakerphone_on();
+        cx.notify();
+    }
+
+    /// Toggles call audio between the earpiece and the loudspeaker. Only
+    /// meaningful while a call is active; the platform reports the state
+    /// that actually took effect.
+    pub fn toggle_speakerphone(&mut self, cx: &mut Context<Self>) {
+        if !self.app.state.voice.active() {
+            return;
+        }
+        self.speaker_on = platform_hooks::call_audio_speakerphone(!self.speaker_on);
+        cx.notify();
+    }
+
     fn ensure_call_timers(&mut self, cx: &mut Context<Self>) {
         let prev_phase = self.last_voice_phase;
         let phase = self.app.state.voice.phase;
         self.last_voice_phase = phase;
+        self.sync_call_audio(cx);
 
         if phase == voice::Phase::Connected && prev_phase != voice::Phase::Connected {
             if self.devices.microphones.is_empty() && self.devices.speakers.is_empty() && !self.devices.loading {
@@ -3822,7 +4094,7 @@ impl HushroomStore {
     /// list changed them — into the signed-in account's own entry, so one
     /// account's pins are never another's.
     fn keep_pins(&mut self, cx: &mut Context<Self>) {
-        if self.preview {
+        if self.app.state.preview {
             return;
         }
         if let Some(account) = self.active_layout_account() {
@@ -4251,6 +4523,10 @@ impl HushroomStore {
         }
         self.active_settings = section;
         self.settings_open = true;
+        // Settings is a full-screen sheet on phone widths; the compact drawer
+        // must not linger as a hidden layer that swallows the first Back press.
+        self.mobile_drawer_open = false;
+        self.settings_nav_open = false;
         self.refresh_key_storage_line();
         if section == SettingsSection::Voice {
             self.refresh_devices(cx);
@@ -5011,10 +5287,18 @@ fn error_toast(message: &str) -> (String, Option<String>) {
 fn composer_placeholder(state: &hushroom_core::application::AppState) -> SharedString {
     match state.selected_room() {
         Some(room) if room.direct => {
-            format!("Message @{} — Enter to send · Shift+Enter for new line", room.name).into()
+            if cfg!(target_os = "android") {
+                format!("Message @{}", room.name).into()
+            } else {
+                format!("Message @{} — Enter to send · Shift+Enter for new line", room.name).into()
+            }
         }
         Some(room) => {
-            format!("Message #{} — Enter to send · Shift+Enter for new line", room.name).into()
+            if cfg!(target_os = "android") {
+                format!("Message #{}", room.name).into()
+            } else {
+                format!("Message #{} — Enter to send · Shift+Enter for new line", room.name).into()
+            }
         }
         None => "Write a message...".into(),
     }

@@ -1,0 +1,3 @@
+-keep class org.hivetalk.hushroom.** { *; }
+-keep class dev.gpui.mobile.** { *; }
+-keep class livekit.org.webrtc.** { *; }

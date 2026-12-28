@@ -21,6 +21,20 @@ use crate::ui::{store::HushroomStore, theme::HushroomPalette};
 pub const COMPACT_SHELL_MAX_PX: f32 = 760.0;
 pub const EXPANDED_INSPECTOR_MIN_PX: f32 = 960.0;
 
+/// Square edge of the shared icon button on touch platforms. Matches the
+/// kit's `TouchDensity::MobileTouch` 44px minimum; inside the desktop-derived
+/// 48px bars it leaves only a 2px margin, which is the tightest the chrome
+/// can go while still meeting the touch-target guideline.
+pub const TOUCH_ICON_BTN_PX: f32 = 44.0;
+
+/// Whether file save/export affordances should be offered. On Android the
+/// system's SAF `CREATE_DOCUMENT` flow is not wired yet and gpui-mobile's
+/// `prompt_for_new_path` is a stub, so showing Save/Export buttons would
+/// write into app-private storage nobody can reach.
+pub fn file_export_available() -> bool {
+    !cfg!(target_os = "android")
+}
+
 #[inline]
 pub fn is_compact_shell_width(width_px: f32) -> bool {
     width_px < COMPACT_SHELL_MAX_PX
@@ -257,18 +271,24 @@ fn icon_btn_box(
     let btn_bg = if active { p.active } else { gpui::transparent_black() };
     let icon_color = if active { p.accent } else { p.secondary };
     let hover_bg = p.hover;
+    let touch = cfg!(target_os = "android");
+    let (edge, glyph) = if touch {
+        (TOUCH_ICON_BTN_PX, 20.0)
+    } else {
+        (28.0, 15.5)
+    };
 
     div()
         .id(id)
-        .w(px(28.0))
-        .h(px(28.0))
+        .w(px(edge))
+        .h(px(edge))
         .rounded(p.scaled_radius(rems(0.375)))
         .flex()
         .items_center()
         .justify_center()
         .bg(btn_bg)
         .hover(move |s| s.bg(hover_bg))
-        .child(Icon::new(icon).size(px(15.5)).color(icon_color))
+        .child(Icon::new(icon).size(px(glyph)).color(icon_color))
 }
 
 struct NativeTooltipView {
@@ -408,8 +428,16 @@ fn rail_row(
                             StateStyle::new()
                                 .selected(|st| st.bg(p.active).border_color(p.accent)),
                         )
-                        .w(px(42.0))
-                        .h(px(42.0))
+                        .w(px(if cfg!(target_os = "android") {
+                            TOUCH_ICON_BTN_PX
+                        } else {
+                            42.0
+                        }))
+                        .h(px(if cfg!(target_os = "android") {
+                            TOUCH_ICON_BTN_PX
+                        } else {
+                            42.0
+                        }))
                         .rounded(p.scaled_radius(px(12.0)))
                         .bg(if selected { p.active } else { p.raised })
                         .border_2()
@@ -626,26 +654,56 @@ pub fn pick_file_async(
     on_picked: impl FnOnce(PathBuf, &mut HushroomStore, &mut Context<HushroomStore>) + 'static,
 ) {
     let store = store.clone();
-    let bg = cx.background_executor().clone();
     // A pick that lands after the account changed belongs to the old
     // session: let the dialog finish, but its answer goes nowhere.
     let state = &store.read(cx).app.state;
     let (account, reset_version) = (state.account.clone(), state.reset_version);
-    cx.spawn(async move |cx| {
-        let picked = bg
-            .spawn(async move { rfd::FileDialog::new().set_title(title).pick_file() })
-            .await;
-        if let Some(path) = picked {
-            let _ = store.update(cx, |s, cx| {
-                if s.app.state.reset_version == reset_version && s.app.state.account == account
-                {
-                    on_picked(path, s, cx);
-                    cx.notify();
-                }
-            });
-        }
-    })
-    .detach();
+    #[cfg(target_os = "android")]
+    {
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(title.into()),
+        });
+        cx.spawn(async move |cx| {
+            let picked = receiver
+                .await
+                .ok()
+                .and_then(|res| res.ok())
+                .flatten()
+                .and_then(|paths| paths.into_iter().next());
+            if let Some(path) = picked {
+                let _ = store.update(cx, |s, cx| {
+                    if s.app.state.reset_version == reset_version && s.app.state.account == account
+                    {
+                        on_picked(path, s, cx);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |cx| {
+            let picked = bg
+                .spawn(async move { rfd::FileDialog::new().set_title(title).pick_file() })
+                .await;
+            if let Some(path) = picked {
+                let _ = store.update(cx, |s, cx| {
+                    if s.app.state.reset_version == reset_version && s.app.state.account == account
+                    {
+                        on_picked(path, s, cx);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
 }
 
 /// Spawns a non-blocking native multi-file chooser dialog on GPUI's background executor.
@@ -656,26 +714,53 @@ pub fn pick_files_async(
     on_picked: impl FnOnce(Vec<PathBuf>, &mut HushroomStore, &mut Context<HushroomStore>) + 'static,
 ) {
     let store = store.clone();
-    let bg = cx.background_executor().clone();
     let state = &store.read(cx).app.state;
     let (account, reset_version) = (state.account.clone(), state.reset_version);
-    cx.spawn(async move |cx| {
-        let picked = bg
-            .spawn(async move { rfd::FileDialog::new().set_title(title).pick_files() })
-            .await;
-        if let Some(paths) = picked
-            && !paths.is_empty()
-        {
-            let _ = store.update(cx, |s, cx| {
-                if s.app.state.reset_version == reset_version && s.app.state.account == account
-                {
-                    on_picked(paths, s, cx);
-                    cx.notify();
-                }
-            });
-        }
-    })
-    .detach();
+    #[cfg(target_os = "android")]
+    {
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(title.into()),
+        });
+        cx.spawn(async move |cx| {
+            let picked = receiver.await.ok().and_then(|res| res.ok()).flatten();
+            if let Some(paths) = picked
+                && !paths.is_empty()
+            {
+                let _ = store.update(cx, |s, cx| {
+                    if s.app.state.reset_version == reset_version && s.app.state.account == account
+                    {
+                        on_picked(paths, s, cx);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |cx| {
+            let picked = bg
+                .spawn(async move { rfd::FileDialog::new().set_title(title).pick_files() })
+                .await;
+            if let Some(paths) = picked
+                && !paths.is_empty()
+            {
+                let _ = store.update(cx, |s, cx| {
+                    if s.app.state.reset_version == reset_version && s.app.state.account == account
+                    {
+                        on_picked(paths, s, cx);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
 }
 
 /// Spawns a non-blocking native save-file dialog on GPUI's background executor.
@@ -686,28 +771,40 @@ pub fn save_file_async(
     cx: &mut App,
     on_picked: impl FnOnce(PathBuf, &mut HushroomStore, &mut Context<HushroomStore>) + 'static,
 ) {
-    let store = store.clone();
-    let bg = cx.background_executor().clone();
-    let state = &store.read(cx).app.state;
-    let (account, reset_version) = (state.account.clone(), state.reset_version);
-    cx.spawn(async move |cx| {
-        let picked = bg
-            .spawn(async move {
-                rfd::FileDialog::new()
-                    .set_title(title)
-                    .set_file_name(&default_name)
-                    .save_file()
-            })
-            .await;
-        if let Some(path) = picked {
-            let _ = store.update(cx, |s, cx| {
-                if s.app.state.reset_version == reset_version && s.app.state.account == account
-                {
-                    on_picked(path, s, cx);
-                    cx.notify();
-                }
-            });
-        }
-    })
-    .detach();
+    #[cfg(target_os = "android")]
+    {
+        // SAF CREATE_DOCUMENT is not wired yet and gpui-mobile's
+        // prompt_for_new_path is a stub, so there is no reachable save
+        // destination. Fail loudly instead of writing to app-private
+        // storage; callers hide their save UI via file_export_available().
+        tracing::warn!("file save is not available on Android yet");
+        return;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let store = store.clone();
+        let state = &store.read(cx).app.state;
+        let (account, reset_version) = (state.account.clone(), state.reset_version);
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |cx| {
+            let picked = bg
+                .spawn(async move {
+                    rfd::FileDialog::new()
+                        .set_title(title)
+                        .set_file_name(&default_name)
+                        .save_file()
+                })
+                .await;
+            if let Some(path) = picked {
+                let _ = store.update(cx, |s, cx| {
+                    if s.app.state.reset_version == reset_version && s.app.state.account == account
+                    {
+                        on_picked(path, s, cx);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
 }

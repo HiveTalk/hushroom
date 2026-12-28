@@ -4,22 +4,32 @@
 //! On Linux the clipboard holds a picture only while the app that copied it
 //! answers for it, so a thread does that until something else is copied.
 
+#[cfg(not(target_os = "android"))]
 use std::borrow::Cow;
 
 /// Puts `file`, a picture as it was downloaded, on the clipboard.
 pub fn picture(file: Vec<u8>) {
-    let copying = std::thread::Builder::new()
-        .name("copy-picture".into())
-        .spawn(move || {
-            if let Err(error) = copy(&file) {
-                tracing::warn!(%error, "could not copy a picture");
-            }
-        });
-    if let Err(error) = copying {
-        tracing::error!(%error, "could not start copying a picture");
+    #[cfg(target_os = "android")]
+    {
+        let _ = file;
+        tracing::info!("image clipboard copy is not yet wired on Android");
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let copying = std::thread::Builder::new()
+            .name("copy-picture".into())
+            .spawn(move || {
+                if let Err(error) = copy(&file) {
+                    tracing::warn!(%error, "could not copy a picture");
+                }
+            });
+        if let Err(error) = copying {
+            tracing::error!(%error, "could not start copying a picture");
+        }
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn copy(file: &[u8]) -> anyhow::Result<()> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(file)).with_guessed_format()?;
     let mut limits = image::Limits::default();

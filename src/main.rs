@@ -31,6 +31,8 @@ mod notify;
 #[cfg(feature = "desktop")]
 mod paste;
 #[cfg(feature = "desktop")]
+mod platform_hooks;
+#[cfg(feature = "desktop")]
 mod protocol;
 #[cfg(feature = "desktop")]
 mod tray;
@@ -133,11 +135,11 @@ fn main() -> Result<()> {
             println!(
                 "Hushroom {}: Tokio{} build check passed.",
                 env!("CARGO_PKG_VERSION"),
-                // Cordn brings LiveKit with it, for calls.
-                if cfg!(feature = "cordn") {
-                    ", Cordn (MLS), LiveKit"
-                } else {
-                    ""
+                match (cfg!(feature = "cordn"), cfg!(feature = "voice")) {
+                    (true, true) => ", Cordn (MLS), LiveKit",
+                    (true, false) => ", Cordn (MLS)",
+                    (false, true) => ", LiveKit",
+                    (false, false) => "",
                 },
             );
             Ok(())

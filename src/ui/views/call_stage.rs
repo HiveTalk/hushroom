@@ -675,8 +675,8 @@ pub fn render_full_call_stage_view(
                     div()
                         .id("stage-hdr-chat-btn")
                         .relative()
-                        .w(px(30.0))
-                        .h(px(30.0))
+                        .w(px(if cfg!(target_os = "android") { 44.0 } else { 30.0 }))
+                        .h(px(if cfg!(target_os = "android") { 44.0 } else { 30.0 }))
                         .rounded(p.scaled_radius(rems(0.375)))
                         .bg(if call_chat_open {
                             p.active
@@ -1691,7 +1691,7 @@ fn render_participant_grid(
                                 .child(attach_tooltip(
                                     div()
                                         .id(pill_id)
-                                        .h(px(26.0))
+                                        .h(px(if cfg!(target_os = "android") { 36.0 } else { 26.0 }))
                                         .px_2p5()
                                         .rounded_full()
                                         .bg(hsla(0.0, 0.0, 0.07, 0.88))
@@ -2134,7 +2134,7 @@ fn render_stage_tile(
                                     tile.participant_id,
                                     if is_fullscreen { "-fs" } else { "" }
                                 )))
-                                .h(px(22.0))
+                                .h(px(if cfg!(target_os = "android") { 36.0 } else { 22.0 }))
                                 .px_1p5()
                                 .rounded(p.scaled_radius(rems(0.375)))
                                 .bg(p_stop_bg)
@@ -2649,7 +2649,7 @@ pub fn render_call_controls_bar(
     let cam_phase = voice_state.camera_phase;
     let cam_on = cam_phase != CameraPhase::Off;
     let scr_on = voice_state.sharing.is_some() || voice_state.local_stream_feed.is_some();
-    let (share_open, link_open, activities_active, show_non_video) = {
+    let (share_open, link_open, activities_active, show_non_video, speaker_on) = {
         let s = store.read(cx);
         let chess_here = s.chess_activity_open && s.chess_room_id.as_deref() == Some(room_id);
         (
@@ -2657,6 +2657,7 @@ pub fn render_call_controls_bar(
             s.call_link_anchor == Some(CallPopoverAnchor::Stage),
             s.activities_modal_open || chess_here,
             s.layout.effective_show_non_video_participants(),
+            s.speaker_on,
         )
     };
 
@@ -2666,6 +2667,7 @@ pub fn render_call_controls_bar(
     let st_mute = store.clone();
     let st_deaf = store.clone();
     let st_cam = store.clone();
+    let st_spk = store.clone();
     let st_scr_toggle = store.clone();
     let st_scr_stop = store.clone();
     let st_act = store.clone();
@@ -2683,10 +2685,11 @@ pub fn render_call_controls_bar(
                          fg: gpui::Hsla,
                          hover_bg: gpui::Hsla,
                          on_click: Option<Box<dyn Fn(&mut Window, &mut App) + 'static>>| {
+        let call_ctl_px = if cfg!(target_os = "android") { 44.0 } else { 34.0 };
         let mut btn = div()
             .id(id)
-            .w(px(38.0))
-            .h(px(34.0))
+            .w(px(if cfg!(target_os = "android") { 44.0 } else { 38.0 }))
+            .h(px(call_ctl_px))
             .flex_shrink_0()
             .rounded(p.scaled_radius(rems(0.5)))
             .bg(bg)
@@ -2694,7 +2697,11 @@ pub fn render_call_controls_bar(
             .flex()
             .items_center()
             .justify_center()
-            .child(Icon::new(icon).size(px(17.0)).color(fg));
+            .child(
+                Icon::new(icon)
+                    .size(px(if cfg!(target_os = "android") { 20.0 } else { 17.0 }))
+                    .color(fg),
+            );
         if let Some(cb) = on_click {
             btn = btn.on_mouse_down(MouseButton::Left, move |_, win, cx| {
                 win.prevent_default();
@@ -2877,7 +2884,26 @@ pub fn render_call_controls_bar(
                             s.dispatch(Action::Voice(voice::Command::Video(!cam_on)), cx);
                         });
                     })),
-                )),
+                ))
+                .when(cfg!(target_os = "android"), |d| {
+                    d.child(pill_icon_btn(
+                        "call-ctl-speaker",
+                        Lucide::Volume,
+                        if speaker_on {
+                            "Speakerphone: On"
+                        } else {
+                            "Speakerphone: Off"
+                        },
+                        if speaker_on { p.live } else { gpui::transparent_black() },
+                        if speaker_on { p.on_accent } else { p.text },
+                        if speaker_on { p.live.opacity(0.85) } else { p.hover },
+                        Some(Box::new(move |_, cx| {
+                            st_spk.update(cx, |s, cx| {
+                                s.toggle_speakerphone(cx);
+                            });
+                        })),
+                    ))
+                }),
         )
         .child(
             div()
@@ -2915,8 +2941,8 @@ pub fn render_call_controls_bar(
         .child(attach_tooltip(
             div()
                 .id("call-ctl-leave")
-                .w(px(56.0))
-                .h(px(40.0))
+                .w(px(if cfg!(target_os = "android") { 64.0 } else { 56.0 }))
+                .h(px(if cfg!(target_os = "android") { 44.0 } else { 40.0 }))
                 .flex_shrink_0()
                 .rounded(p.scaled_radius(rems(0.75)))
                 .bg(p.danger)
@@ -3975,8 +4001,8 @@ pub fn render_stream_pip(
                 .child(attach_tooltip(
                     div()
                         .id("pip-popout-btn")
-                        .w(px(26.0))
-                        .h(px(24.0))
+                        .w(px(if cfg!(target_os = "android") { 36.0 } else { 26.0 }))
+                        .h(px(if cfg!(target_os = "android") { 36.0 } else { 24.0 }))
                         .rounded(p.scaled_radius(rems(0.375)))
                         .bg(hsla(0.0, 0.0, 1.0, 0.14))
                         .hover(|st| st.bg(hsla(0.0, 0.0, 1.0, 0.28)))
@@ -3997,8 +4023,8 @@ pub fn render_stream_pip(
                 .child(attach_tooltip(
                     div()
                         .id("pip-stop-watching-btn")
-                        .w(px(26.0))
-                        .h(px(24.0))
+                        .w(px(if cfg!(target_os = "android") { 36.0 } else { 26.0 }))
+                        .h(px(if cfg!(target_os = "android") { 36.0 } else { 24.0 }))
                         .rounded(p.scaled_radius(rems(0.375)))
                         .bg(hsla(0.0, 0.0, 0.94, 0.92))
                         .hover(|st| st.bg(gpui::white()))

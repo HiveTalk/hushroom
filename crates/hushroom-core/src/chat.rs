@@ -3327,6 +3327,20 @@ pub struct Alert {
     pub reminder: bool,
 }
 
+impl Alert {
+    /// The body of the notification: the message, or for privacy only that
+    /// there is one. A call's says only that it's ringing.
+    pub fn display_body(&self, show_text: bool) -> String {
+        if show_text || self.call {
+            self.body.clone()
+        } else if self.reminder {
+            Reminder::WITHOUT_ITS_TITLE.into()
+        } else {
+            "New message".into()
+        }
+    }
+}
+
 /// What woke the actor. Each network's own events are handled by its module.
 // One lives at a time, on the actor's stack, so boxing would only add allocations.
 #[allow(clippy::large_enum_variant)]
@@ -3335,6 +3349,161 @@ enum Wake {
     Voice(bool),
     #[cfg(feature = "cordn")]
     Cordn(crate::cordn_chat::Wake),
+}
+
+/// Debug builds trace the backend command loop to `dbg_backend.log` in the
+/// data dir, so an emulator hang can be bisected after the fact.
+#[cfg(debug_assertions)]
+fn dbg_backend(root: &std::path::Path, line: impl AsRef<str>) {
+    use std::io::Write;
+    let path = root.join("dbg_backend.log");
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{ms} {}", line.as_ref());
+    }
+}
+
+#[allow(unreachable_patterns)] // debug-only name maps may lag new variants
+#[cfg(debug_assertions)]
+fn command_name(command: &Command) -> String {
+    match command {
+        Command::Voice(_) => "Voice",
+        Command::Pictures(_) => "Pictures",
+        Command::Expressions(_) => "Expressions",
+        Command::MediaPrivacy(_) => "MediaPrivacy",
+        Command::LoadMedia { .. } => "LoadMedia",
+        #[cfg(feature = "cordn")]
+        Command::Cordn(c) => return format!("Cordn({})", cordn_command_name(c)),
+        Command::EmbeddedNotes(_) => "EmbeddedNotes",
+        Command::LastMessages(_) => "LastMessages",
+        Command::Open(_) => "Open",
+        Command::CloseRoom => "CloseRoom",
+        Command::Send { .. } => "Send",
+        Command::Edit { .. } => "Edit",
+        Command::Forward { .. } => "Forward",
+        Command::React { .. } => "React",
+        Command::Reactors { .. } => "Reactors",
+        Command::Vote { .. } => "Vote",
+        Command::SendPoll { .. } => "SendPoll",
+        Command::EndPoll { .. } => "EndPoll",
+        Command::Voters { .. } => "Voters",
+        Command::Delete { .. } => "Delete",
+        Command::Pin { .. } => "Pin",
+        Command::Retry { .. } => "Retry",
+        Command::SaveAttachment { .. } => "SaveAttachment",
+        Command::CopyAttachment { .. } => "CopyAttachment",
+        Command::ViewImage { .. } => "ViewImage",
+        Command::SharpImage { .. } => "SharpImage",
+        Command::PlayVideo { .. } => "PlayVideo",
+        Command::Video(_) => "Video",
+        Command::PlayVoiceMessage { .. } => "PlayVoiceMessage",
+        Command::PauseVoiceMessage => "PauseVoiceMessage",
+        Command::FindPeople { .. } => "FindPeople",
+        Command::Typing { .. } => "Typing",
+        Command::MarkRead { .. } => "MarkRead",
+        Command::SaveDraft { .. } => "SaveDraft",
+        Command::Earlier(_) => "Earlier",
+        Command::Later(_) => "Later",
+        Command::Around { .. } => "Around",
+        Command::Present(_) => "Present",
+        Command::VisibleMessages { .. } => "VisibleMessages",
+        Command::RetrySync => "RetrySync",
+        Command::Logout => "Logout",
+        Command::Park => "Park",
+        _ => "?",
+    }
+    .to_owned()
+}
+
+#[allow(unreachable_patterns)] // debug-only name maps may lag new variants
+#[cfg(all(debug_assertions, feature = "cordn"))]
+fn cordn_command_name(command: &CordnCommand) -> &'static str {
+    match command {
+        CordnCommand::CreateGroup { .. } => "CreateGroup",
+        CordnCommand::StartDm { .. } => "StartDm",
+        CordnCommand::KeyPackageDirectory { .. } => "KeyPackageDirectory",
+        CordnCommand::CheckReachable { .. } => "CheckReachable",
+        CordnCommand::InviteMembers { .. } => "InviteMembers",
+        CordnCommand::ShareInviteLink { .. } => "ShareInviteLink",
+        CordnCommand::JoinByLink { .. } => "JoinByLink",
+        CordnCommand::AcceptWelcome { .. } => "AcceptWelcome",
+        CordnCommand::DeclineWelcome { .. } => "DeclineWelcome",
+        CordnCommand::StopWaitingForJoin { .. } => "StopWaitingForJoin",
+        CordnCommand::ApproveJoinRequest { .. } => "ApproveJoinRequest",
+        CordnCommand::DeclineJoinRequest { .. } => "DeclineJoinRequest",
+        CordnCommand::SetAutoApprove { .. } => "SetAutoApprove",
+        CordnCommand::SetGreet { .. } => "SetGreet",
+        CordnCommand::SetGreetText { .. } => "SetGreetText",
+        CordnCommand::PollInbox => "PollInbox",
+        CordnCommand::DismissAnsweredJoinRequests => "DismissAnsweredJoinRequests",
+        CordnCommand::Pins { .. } => "Pins",
+        CordnCommand::Search { .. } => "Search",
+        CordnCommand::AddCoordinator { .. } => "AddCoordinator",
+        CordnCommand::RemoveCoordinator { .. } => "RemoveCoordinator",
+        CordnCommand::SetDefaultCoordinator { .. } => "SetDefaultCoordinator",
+        CordnCommand::UpdateCoordinatorLabel { .. } => "UpdateCoordinatorLabel",
+        CordnCommand::UpdateCoordinatorRelays { .. } => "UpdateCoordinatorRelays",
+        CordnCommand::RediscoverCoordinatorRelays { .. } => "RediscoverCoordinatorRelays",
+        CordnCommand::ReconnectRelay { .. } => "ReconnectRelay",
+        CordnCommand::ReconcileCoordinator { .. } => "ReconcileCoordinator",
+        CordnCommand::PostEvent { .. } => "PostEvent",
+        CordnCommand::ReviseEvent { .. } => "ReviseEvent",
+        CordnCommand::AnswerEvent { .. } => "AnswerEvent",
+        CordnCommand::CancelEvent { .. } => "CancelEvent",
+        CordnCommand::RefreshKeyPackages => "RefreshKeyPackages",
+        CordnCommand::MakeKeyPackage { .. } => "MakeKeyPackage",
+        CordnCommand::RemoveKeyPackage { .. } => "RemoveKeyPackage",
+        CordnCommand::ReplaceLastResortKeyPackage { .. } => "ReplaceLastResortKeyPackage",
+        CordnCommand::UseThisDeviceForInvitations { .. } => "UseThisDeviceForInvitations",
+        CordnCommand::LeaveKeyPackageElsewhere { .. } => "LeaveKeyPackageElsewhere",
+        CordnCommand::ClearUsedKeyPackages { .. } => "ClearUsedKeyPackages",
+        CordnCommand::SaveRelaySettings { .. } => "SaveRelaySettings",
+        CordnCommand::SaveCallServers { .. } => "SaveCallServers",
+        CordnCommand::ResetRelaySettings => "ResetRelaySettings",
+        CordnCommand::SyncNip65Relays => "SyncNip65Relays",
+        CordnCommand::PublishNip65Relays => "PublishNip65Relays",
+        CordnCommand::ClearMediaCache => "ClearMediaCache",
+        CordnCommand::UpdateGroupMetadata { .. } => "UpdateGroupMetadata",
+        CordnCommand::RemoveMember { .. } => "RemoveMember",
+        CordnCommand::SetMemberAdmin { .. } => "SetMemberAdmin",
+        CordnCommand::SyncGroup { .. } => "SyncGroup",
+        CordnCommand::ClearSyncNotices { .. } => "ClearSyncNotices",
+        CordnCommand::LeaveGroup { .. } => "LeaveGroup",
+        CordnCommand::MuteChannel { .. } => "MuteChannel",
+        CordnCommand::MuteChannelUntil { .. } => "MuteChannelUntil",
+        CordnCommand::SaveFolders { .. } => "SaveFolders",
+        CordnCommand::EnableMultiDevice => "EnableMultiDevice",
+        CordnCommand::PairMultiDevice { .. } => "PairMultiDevice",
+        CordnCommand::DisableMultiDevice => "DisableMultiDevice",
+        CordnCommand::UnlinkMultiDevice => "UnlinkMultiDevice",
+        CordnCommand::SetMdDevMode { .. } => "SetMdDevMode",
+        CordnCommand::CheckMdHealth => "CheckMdHealth",
+        CordnCommand::RotatePairingCode => "RotatePairingCode",
+        CordnCommand::DismissSyncStopped => "DismissSyncStopped",
+        CordnCommand::SyncStoppedShown => "SyncStoppedShown",
+        CordnCommand::RevealPairingUri { .. } => "RevealPairingUri",
+        CordnCommand::SyncFoldersNow => "SyncFoldersNow",
+        CordnCommand::SetPetname { .. } => "SetPetname",
+        CordnCommand::SaveProfile { .. } => "SaveProfile",
+        CordnCommand::RevealSecretKey { .. } => "RevealSecretKey",
+        CordnCommand::ExportBackup { .. } => "ExportBackup",
+        CordnCommand::ExportChannelHistory { .. } => "ExportChannelHistory",
+        CordnCommand::ImportBackup { .. } => "ImportBackup",
+        CordnCommand::FetchPictures { .. } => "FetchPictures",
+        CordnCommand::LookUpPerson { .. } => "LookUpPerson",
+        CordnCommand::AddCustomEmoji { .. } => "AddCustomEmoji",
+        CordnCommand::AddUserGif { .. } => "AddUserGif",
+        CordnCommand::SendInlineGif { .. } => "SendInlineGif",
+        CordnCommand::SendChessNip64 { .. } => "SendChessNip64",
+        _ => "?",
+    }
 }
 
 pub async fn run(
@@ -3376,6 +3545,8 @@ async fn run_inner(
     events: UnboundedSender<Event>,
     #[cfg(feature = "cordn")] cordn_transport: hushroom_cordn::runtime::TransportOverride,
 ) {
+    #[cfg(debug_assertions)]
+    dbg_backend(&root, "run_inner start");
     let remembered = root.join(voice::DEVICES);
     #[cfg(feature = "cordn")]
     let cordn_runtime = match crate::cordn_chat::open(&root, &start, cordn_transport, &events).await
@@ -3415,6 +3586,8 @@ async fn run_inner(
         Some(rt) => Some(crate::cordn_chat::Cordn::connect(rt, &events).await),
         None => None,
     };
+    #[cfg(debug_assertions)]
+    dbg_backend(&root, "connect done, entering loop");
     // Set when the loop ends by signing out or parking: `true` for an
     // explicit sign-out, which clears `last-account`; `false` for a park,
     // which leaves the account resumable.
@@ -3439,32 +3612,52 @@ async fn run_inner(
             }
         };
         match wake {
-            Wake::Command(None) => break,
-            Wake::Command(Some(command)) => match command.route() {
-                Route::Voice => {
-                    if let Command::Voice(command) = command {
-                        voice.command(command);
+            Wake::Command(None) => {
+                #[cfg(debug_assertions)]
+                dbg_backend(&root, "commands closed");
+                break;
+            }
+            Wake::Command(Some(command)) => {
+                #[cfg(debug_assertions)]
+                let dbg_cmd_name = command_name(&command);
+                #[cfg(debug_assertions)]
+                dbg_backend(&root, format!("cmd {dbg_cmd_name} start"));
+                match command.route() {
+                    Route::Voice => {
+                        if let Command::Voice(command) = command {
+                            voice.command(command);
+                        }
+                    }
+                    Route::Cordn => {
+                        let is_logout = matches!(command, Command::Logout);
+                        let is_park = matches!(command, Command::Park);
+                        #[cfg(feature = "cordn")]
+                        let ended = match cordn.as_mut() {
+                            Some(sc) => {
+                                let keep_going = sc.command(command, &events).await;
+                                #[cfg(debug_assertions)]
+                                dbg_backend(&root, format!("cmd {dbg_cmd_name} done"));
+                                !keep_going
+                            }
+                            None => false,
+                        };
+                        #[cfg(not(feature = "cordn"))]
+                        let ended = false;
+                        if ended || is_logout || is_park {
+                            // LoggedOut is sent once voice and sync have
+                            // stopped, below, so the next account never starts
+                            // while this one is still winding down.
+                            #[cfg(debug_assertions)]
+                            dbg_backend(
+                                &root,
+                                format!("loop break logout={is_logout} park={is_park}"),
+                            );
+                            sign_out = Some(is_logout);
+                            break;
+                        }
                     }
                 }
-                Route::Cordn => {
-                    let is_logout = matches!(command, Command::Logout);
-                    let is_park = matches!(command, Command::Park);
-                    #[cfg(feature = "cordn")]
-                    let ended = match cordn.as_mut() {
-                        Some(sc) => !sc.command(command, &events).await,
-                        None => false,
-                    };
-                    #[cfg(not(feature = "cordn"))]
-                    let ended = false;
-                    if ended || is_logout || is_park {
-                        // LoggedOut is sent once voice and sync have
-                        // stopped, below, so the next account never starts
-                        // while this one is still winding down.
-                        sign_out = Some(is_logout);
-                        break;
-                    }
-                }
-            },
+            }
             Wake::Voice(changed) => {
                 if changed {
                     let _ = events.send(Event::Voice(voice.states.borrow_and_update().clone()));
@@ -3478,10 +3671,36 @@ async fn run_inner(
             }
         }
     }
-    voice.stop().await;
+    // Teardown is bounded: a stop that cannot finish — an aborted task that
+    // never unwinds, a transport that will not drain — must not hold the
+    // sign-in screen hostage behind "Signing out...".
+    let voice_stopped =
+        tokio::time::timeout(std::time::Duration::from_secs(10), voice.stop())
+            .await
+            .is_ok();
+    #[cfg(debug_assertions)]
+    dbg_backend(
+        &root,
+        format!("teardown voice {}", if voice_stopped { "done" } else { "TIMEOUT" }),
+    );
+    #[cfg(not(debug_assertions))]
+    let _ = voice_stopped;
     #[cfg(feature = "cordn")]
     if let Some(sc) = cordn {
-        sc.stop().await;
+        let cordn_stopped =
+            tokio::time::timeout(std::time::Duration::from_secs(10), sc.stop())
+                .await
+                .is_ok();
+        #[cfg(debug_assertions)]
+        dbg_backend(
+            &root,
+            format!(
+                "teardown cordn {}",
+                if cordn_stopped { "done" } else { "TIMEOUT" }
+            ),
+        );
+        #[cfg(not(debug_assertions))]
+        let _ = cordn_stopped;
     }
     if let Some(explicit) = sign_out {
         #[cfg(feature = "cordn")]
@@ -3490,6 +3709,8 @@ async fn run_inner(
         {
             crate::cordn_chat::clear_last_account(&root, pubkey);
         }
+        #[cfg(debug_assertions)]
+        dbg_backend(&root, "send LoggedOut");
         let _ = events.send(Event::LoggedOut);
     }
 }

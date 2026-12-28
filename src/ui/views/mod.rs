@@ -29,12 +29,12 @@ pub mod window_bar;
 
 use kit::base::resolve_viewport;
 use kit::core::ActiveTheme;
-use kit::primitives::{ModalLayout, ModalPortal, Side, ensure_focus_keybindings};
+use kit::primitives::ensure_focus_keybindings;
 use kit::text::ensure_input_keybindings;
 use kit::ui::{Toaster, WorkspaceShell};
 use gpui::{
     Context, Entity, ExternalPaths, FocusHandle, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, MouseButton,
-    Render, Window, div, prelude::*,
+    Render, Window, anchored, deferred, div, point, prelude::*, px,
 };
 use hushroom_core::application::Action;
 
@@ -77,7 +77,9 @@ impl HushroomRootView {
         })
         .detach();
         // The field or button that had the focus went away, as the composer
-        // does when its conversation closes.
+        // does when its conversation closes. Skip on Android so root focus
+        // never fights GpuiInputActivity / soft-keyboard IME state.
+        #[cfg(not(target_os = "android"))]
         cx.on_focus_lost(window, |view, window, cx| window.focus(&view.focus, cx))
             .detach();
         // Redraw when an animation on screen has its next frame due, and
@@ -178,7 +180,12 @@ fn escape_reaches_conversation(store: &HushroomStore) -> bool {
 impl Render for HushroomRootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Nothing has the focus when the window opens, or once something
-        // gave it up.
+        // gave it up. On Android this is what lets the root Escape/Back
+        // handler see key events at all: GPUI dispatches keys along the
+        // focus path, and with nothing focused the path never reaches this
+        // view, so Back would fall straight through to the Activity. Root
+        // focus is only claimed while nothing else holds it, so a focused
+        // text input (and its soft keyboard) is never disturbed.
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
@@ -190,7 +197,15 @@ impl Render for HushroomRootView {
         window.set_rem_size(gpui::px(16.0 * layout.zoom_pct() / 100.0));
         let theme = cx.theme().clone();
         let palette = cx.global::<HushroomPalette>().clone();
-        let compact_shell = common::is_compact_shell_width(resolve_viewport(window, cx).width_px);
+        let viewport = resolve_viewport(window, cx);
+        let compact_shell = common::is_compact_shell_width(viewport.width_px);
+        let android_bottom_inset = if cfg!(target_os = "android") {
+            let ime_px = crate::platform_hooks::ime_bottom_inset_px().max(0) as f32
+                / window.scale_factor().max(1.0);
+            viewport.safe_area.bottom.max(ime_px)
+        } else {
+            0.0
+        };
         let (signed_in, voice_stage_mode, mobile_drawer_open) = {
             let s = self.store.read(cx);
             let voice_stage_mode = s.app.state.selected_room().is_some_and(|room| {
@@ -291,23 +306,61 @@ impl Render for HushroomRootView {
             sign_in::render_sign_in(&self.store, window, cx)
         };
 
+        // gpui-mobile composites overlays through the deferred draw pass, so
+        // the compact drawer anchors a full-viewport layer: panel docked left,
+        // scrim dismissing on tap.
         let compact_drawer_portal = (signed_in && compact_shell && mobile_drawer_open).then(|| {
             let st_drawer_close = store_drawer.clone();
             let st_drawer_content = store_drawer.clone();
-            ModalPortal::new("hushroom-compact-nav-drawer")
-                .open(true)
-                .layout(ModalLayout::Edge(Side::Left))
-                .on_open_change(move |open, _, cx| {
-                    if !open {
-                        st_drawer_close.update(cx, |s, cx| {
-                            s.mobile_drawer_open = false;
-                            cx.notify();
-                        });
-                    }
-                })
-                .content(move |win, cx| {
-                    sidebar::render_compact_navigation_drawer(&st_drawer_content, win, cx)
-                })
+            let layer_size = window.viewport_size();
+            div()
+                .absolute()
+                .size_0()
+                .child(
+                    deferred(
+                        anchored()
+                            .position(point(px(0.0), px(0.0)))
+                            .child(
+                                div()
+                                    .id("compact-nav-drawer-layer")
+                                    .relative()
+                                    .w(layer_size.width)
+                                    .h(layer_size.height)
+                                    .occlude()
+                                    .flex()
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .h_full()
+                                            .child(
+                                                sidebar::render_compact_navigation_drawer(
+                                                    &st_drawer_content,
+                                                    window,
+                                                    cx,
+                                                ),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("compact-nav-drawer-scrim")
+                                            .occlude()
+                                            .flex_1()
+                                            .h_full()
+                                            .bg(gpui::black().opacity(0.45))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                move |_, _, cx| {
+                                                    st_drawer_close.update(cx, |s, cx| {
+                                                        s.mobile_drawer_open = false;
+                                                        cx.notify();
+                                                    });
+                                                },
+                                            ),
+                                    ),
+                            ),
+                    )
+                    .with_priority(90),
+                )
                 .into_any_element()
         });
 
@@ -323,6 +376,9 @@ impl Render for HushroomRootView {
             .track_focus(&self.focus)
             .relative()
             .size_full()
+            .when(android_bottom_inset > 0.0, |d| {
+                d.pb(gpui::px(android_bottom_inset))
+            })
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -457,8 +513,19 @@ impl Render for HushroomRootView {
                             s.pins_open = false;
                             cx.notify();
                             true
+                        } else if right_panels::inspector_overlay_open(
+                            s,
+                            resolve_viewport(window, cx).width_px,
+                        ) {
+                            right_panels::close_inspector(s);
+                            cx.notify();
+                            true
                         } else if s.mobile_drawer_open {
                             s.mobile_drawer_open = false;
+                            cx.notify();
+                            true
+                        } else if s.settings_nav_open {
+                            s.settings_nav_open = false;
                             cx.notify();
                             true
                         } else if s.settings_open {
@@ -467,21 +534,39 @@ impl Render for HushroomRootView {
                             s.recording_keybind_id = None;
                             cx.notify();
                             true
+                        } else if s.app.state.switcher.is_some() {
+                            s.dispatch(Action::CloseSwitcher, cx);
+                            true
                         } else if s.call_fullscreen {
                             s.call_fullscreen = false;
                             cx.notify();
                             true
                         } else if escape_reaches_conversation(s) {
                             // Nothing is open over the conversation: Escape
-                            // drops an edit or a reply first, then closes it.
-                            let action = if s.app.state.edit().is_some() {
-                                Action::CancelEdit
+                            // drops an edit or a reply first, then closes it on desktop.
+                            // On Android, the system Back gesture maps to Escape:
+                            // move the task to back (keeping the Activity alive for
+                            // clean resume) instead of stranding the user or destroying
+                            // NativeActivity.
+                            if s.app.state.edit().is_some() {
+                                s.dispatch(Action::CancelEdit, cx);
+                                true
                             } else if s.app.state.compose().is_some() {
-                                Action::CancelCompose
+                                s.dispatch(Action::CancelCompose, cx);
+                                true
+                            } else if cfg!(not(target_os = "android")) {
+                                s.dispatch(Action::CloseConversation, cx);
+                                true
                             } else {
-                                Action::CloseConversation
-                            };
-                            s.dispatch(action, cx);
+                                if !crate::platform_hooks::ime_active() {
+                                    crate::platform_hooks::move_task_to_back();
+                                }
+                                true
+                            }
+                        } else if cfg!(target_os = "android") {
+                            if !crate::platform_hooks::ime_active() {
+                                crate::platform_hooks::move_task_to_back();
+                            }
                             true
                         } else {
                             false

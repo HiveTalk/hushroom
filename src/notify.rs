@@ -68,22 +68,29 @@ impl Notifier {
     pub fn show(&self, alert: Alert, style: Style) {
         #[cfg(any(target_os = "linux", windows))]
         let _ = self.requests.send((alert, style));
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(target_os = "android")]
+        {
+            let text = body(&alert, style);
+            crate::platform_hooks::show_notification(&alert.title, &text, Some(&alert.room));
+        }
+        #[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
         let _ = (alert, style);
     }
 }
 
 /// The body of a notification: the message, or for privacy only that there is one.
 /// A call's says only that it's ringing.
-#[cfg_attr(not(any(target_os = "linux", windows, target_os = "macos")), allow(dead_code))]
+#[cfg_attr(
+    not(any(
+        target_os = "linux",
+        windows,
+        target_os = "macos",
+        target_os = "android"
+    )),
+    allow(dead_code)
+)]
 fn body(alert: &Alert, style: Style) -> String {
-    if style.text || alert.call {
-        alert.body.clone()
-    } else if alert.reminder {
-        hushroom_core::chat::Reminder::WITHOUT_ITS_TITLE.into()
-    } else {
-        "New message".into()
-    }
+    alert.display_body(style.text)
 }
 
 #[cfg(target_os = "linux")]

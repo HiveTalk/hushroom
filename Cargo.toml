@@ -2,7 +2,7 @@
 name = "hushroom"
 version = "0.1.6"
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.100"
 publish = false
 license = "GPL-3.0-or-later"
 description = "Sovereign E2EE Cordn MLS desktop messenger with LiveKit calls"
@@ -13,6 +13,7 @@ repository = "https://github.com/HiveTalk/hushroom"
 members = ["crates/hushroom-core", "crates/hushroom-cordn", "crates/chess-core", "crates/anthos-chess"]
 default-members = ["."]
 exclude = [
+    "crates/hushroom-android",
     "vendor/webrtc-sys",
     "vendor/anthos/anthos-base",
     "vendor/anthos/anthos-buffer",
@@ -32,9 +33,10 @@ exclude = [
 resolver = "3"
 
 [features]
-# The release's features: Cordn on the desktop.
-default = ["desktop", "cordn"]
+# The release's features: Cordn with LiveKit calls on the desktop.
+default = ["desktop", "cordn", "voice"]
 cordn = ["hushroom-core/cordn"]
+voice = ["hushroom-core/voice"]
 desktop = [
     "dep:gpui",
     "dep:gpui_platform",
@@ -62,14 +64,30 @@ desktop = [
     "dep:sha2",
     "dep:minisign-verify",
 ]
+mobile = [
+    "dep:gpui",
+    "dep:kit",
+    "dep:anthos-chess",
+    "dep:smallvec",
+    "dep:tokio",
+    "dep:emojis",
+    "dep:image",
+    "dep:tempfile",
+    "dep:futures-util",
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:sha2",
+    "dep:minisign-verify",
+    "dep:log",
+]
 
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-gpui = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec", optional = true }
-gpui_platform = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec", optional = true }
+gpui = { version = "=0.3.0", optional = true }
+gpui_platform = { version = "=0.3.0", optional = true }
 kit = { path = "vendor/anthos/anthos-kit", package = "anthos-kit", optional = true }
 chess-core = { path = "crates/chess-core" }
 anthos-chess = { path = "crates/anthos-chess", optional = true }
@@ -89,6 +107,9 @@ arboard = { version = "3.6", default-features = false, features = ["image-data",
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"], optional = true }
 tempfile = { workspace = true, optional = true }
 tracing.workspace = true
+# `log` records reach Android's logcat through android_logger; `tracing`
+# has no subscriber there.
+log = { version = "0.4", optional = true }
 # The About page's one request, for the list of releases.
 reqwest = { version = "0.12", default-features = false, features = ["http2", "rustls-tls-no-provider"], optional = true }
 rustls = { workspace = true, optional = true }
@@ -98,7 +119,7 @@ sha2 = { version = "0.10", optional = true }
 minisign-verify = { version = "0.3", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui_platform = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec", features = ["font-kit", "wayland", "x11"], optional = true }
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"], optional = true }
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"], optional = true }
 wl-clipboard-rs = { version = "0.9.4", optional = true }
 ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"], optional = true }
@@ -110,7 +131,7 @@ x11rb = { version = "0.13.2", default-features = false, features = ["xinput"], o
 xkeysym = { version = "0.2.1", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui_platform = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec", features = ["font-kit", "runtime_shaders"], optional = true }
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"], optional = true }
@@ -155,7 +176,7 @@ rustls = { version = "0.23", features = ["aws_lc_rs"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 tempfile = "3"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
@@ -176,9 +197,9 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-[profile.dev.package.gpui_macros]
+[profile.dev.package.gpui-macros]
 opt-level = 3
-[profile.dev.package.derive_refineable]
+[profile.dev.package.gpui_derive_refineable]
 opt-level = 3
 
 # No LTO: on one source, thin LTO grew the Linux binary from 216.5 MiB to

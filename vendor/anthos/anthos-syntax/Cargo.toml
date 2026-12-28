@@ -9,4 +9,4 @@ description = "Zero-dependency lossless Rust, TOML, and CLI syntax highlighter f
 anthos-buffer = { path = "../anthos-buffer" }
 anthos-core = { path = "../anthos-core" }
 clock = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec" }
-gpui = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec" }
+gpui = "=0.3.0"

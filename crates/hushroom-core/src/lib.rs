@@ -19,6 +19,8 @@ pub mod cordn {
 
 pub mod application;
 mod audio_io;
+#[cfg(target_os = "android")]
+pub use audio_io::install_mic_permission_hook;
 pub use audio_io::set_windows_effects;
 pub mod backend;
 pub mod calendar_event;
@@ -44,9 +46,10 @@ mod reference_text;
 pub mod runtime;
 pub mod sounds;
 pub mod spoiler;
+pub mod sync_pass;
 #[cfg(feature = "cordn")]
 pub mod cordn_chat;
-#[cfg(feature = "cordn")]
+#[cfg(all(feature = "cordn", feature = "voice"))]
 mod cordn_voice;
 pub mod video;
 pub mod video_player;
@@ -78,4 +81,30 @@ pub async fn check_build() {
     tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     #[cfg(feature = "cordn")]
     hushroom_cordn::smoke_check();
+}
+
+/// Initialize LiveKit's Android WebRTC `JavaVM` and classloader from `JNI_OnLoad`.
+///
+/// Must be called on a Java thread whose context classloader is the APK's
+/// `PathClassLoader` (such as `JNI_OnLoad`), not from a native pthread.
+///
+/// # Safety
+/// `vm` must be a valid `JavaVM*`.
+#[cfg(all(target_os = "android", feature = "voice"))]
+pub unsafe fn init_android_webrtc_jvm(vm: *mut std::ffi::c_void) {
+    unsafe { webrtc_sys::android::ffi::init_android(vm.cast()) }
+}
+
+/// Initialize LiveKit's Android WebRTC JVM and application `Context` for
+/// `PlatformAudio` and hardware video codecs.
+///
+/// # Safety
+/// `vm` must be a valid `JavaVM*` and `context` must be a valid Android
+/// `Context` `jobject` pointer (such as from `android_activity::AndroidApp`).
+#[cfg(all(target_os = "android", feature = "voice"))]
+pub unsafe fn init_android_webrtc(
+    vm: *mut std::ffi::c_void,
+    context: *mut std::ffi::c_void,
+) -> bool {
+    unsafe { webrtc_sys::android::ffi::init_android_context(vm.cast(), context as usize) }
 }

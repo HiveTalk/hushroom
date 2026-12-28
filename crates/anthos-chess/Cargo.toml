@@ -7,7 +7,7 @@ description = "Reusable GPUI chess board, Staunton SVG piece assets, drag-and-dr
 
 [dependencies]
 chess-core = { path = "../chess-core" }
-gpui = { git = "https://github.com/zed-industries/zed.git", rev = "f0fa51bb510fc91f6da7ec55f3e0f317f1f975ec" }
+gpui = "=0.3.0"
 anthos-core = { path = "../../vendor/anthos/anthos-core" }
 anthos-icons = { path = "../../vendor/anthos/anthos-icons" }
 anthos-primitives = { path = "../../vendor/anthos/anthos-primitives" }

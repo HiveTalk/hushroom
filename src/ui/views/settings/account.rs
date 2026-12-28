@@ -16,8 +16,8 @@ use crate::ui::{
     theme::HushroomPalette,
     views::{
         common::{
-            SegmentedTab, copy_with_toast, pick_file_async, render_avatar, save_file_async,
-            segmented_tabs, short_id,
+            SegmentedTab, copy_with_toast, file_export_available, pick_file_async, render_avatar,
+            save_file_async, segmented_tabs, short_id,
         },
         settings::{labeled_field, toggle_row},
     },
@@ -829,7 +829,8 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                 )
         })
         // Backup export card
-        .child(
+        .when(file_export_available(), |d| {
+            d.child(
             Card::new()
                 .density(CardDensity::Compact)
                 .title("Export Cordn Backup")
@@ -878,7 +879,8 @@ pub fn render(store: &Entity<HushroomStore>, cx: &mut App) -> gpui::AnyElement {
                             );
                         }),
                 ),
-        )
+            )
+        })
         // Backup import card: merge a backup into the live session, keeping
         // the current identity while upserting coordinators, groups, and
         // messages.
