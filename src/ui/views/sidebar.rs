@@ -1058,6 +1058,9 @@ false,
     let store_mute = store.clone();
     let store_deaf = store.clone();
     let store_settings = store.clone();
+    let store_logout = store.clone();
+    let store_logout_col = store.clone();
+    let preview_mode = store.read(cx).app.state.preview;
     let store_mic_sel = store.clone();
     let store_spk_sel = store.clone();
     let mic_ids: Vec<String> = mic_options.iter().map(|o| o.id.clone()).collect();
@@ -1644,6 +1647,31 @@ false,
                 }),
         );
 
+    // Sign-out is an account action, so it sits with the rest of them —
+    // preview exits directly, a real account confirms first.
+    {
+        let preview_mode = store.read(cx).app.state.preview;
+        let st_logout = store.clone();
+        account_ctx = account_ctx.item(
+            DropdownMenuItem::new(if preview_mode {
+                "Exit Preview"
+            } else {
+                "Sign Out"
+            })
+            .icon(Lucide::LogOut)
+            .on_click(move |_, cx| {
+                st_logout.update(cx, |st, cx| {
+                    if st.app.state.preview {
+                        st.dispatch(Action::Logout, cx);
+                    } else {
+                        st.confirm_sign_out = true;
+                        cx.notify();
+                    }
+                });
+            }),
+        );
+    }
+
     // The other identities saved on this device switch in place — a park,
     // not a sign-out — then the picker for a new or imported one.
     #[cfg(feature = "cordn")]
@@ -1970,6 +1998,28 @@ false,
                                                 st.open_settings(SettingsSection::Account, cx);
                                             });
                                         },
+                                    ))
+                                    .child(icon_btn(
+                                        "account-logout-btn",
+                                        Lucide::LogOut,
+                                        if preview_mode {
+                                            "Exit Preview"
+                                        } else {
+                                            "Sign Out"
+                                        },
+                                        false,
+                                        Side::Top,
+                                        &p,
+                                        move |_, cx| {
+                                            store_logout.update(cx, |st, cx| {
+                                                if st.app.state.preview {
+                                                    st.dispatch(Action::Logout, cx);
+                                                } else {
+                                                    st.confirm_sign_out = true;
+                                                    cx.notify();
+                                                }
+                                            });
+                                        },
                                     )),
                             ),
                     ),
@@ -2079,6 +2129,28 @@ false,
                         move |_, cx| {
                             store_settings.update(cx, |st, cx| {
                                 st.open_settings(SettingsSection::Account, cx);
+                            });
+                        },
+                    ))
+                    .child(icon_btn(
+                        "account-logout-btn-collapsed",
+                        Lucide::LogOut,
+                        if preview_mode {
+                            "Exit Preview"
+                        } else {
+                            "Sign Out"
+                        },
+                        false,
+                        Side::Right,
+                        &p,
+                        move |_, cx| {
+                            store_logout_col.update(cx, |st, cx| {
+                                if st.app.state.preview {
+                                    st.dispatch(Action::Logout, cx);
+                                } else {
+                                    st.confirm_sign_out = true;
+                                    cx.notify();
+                                }
                             });
                         },
                     ))

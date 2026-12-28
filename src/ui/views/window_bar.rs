@@ -67,6 +67,7 @@ pub fn render_window_bar(
     let popover_width = (vp.width_px - 24.0).clamp(240.0, 348.0);
 
     let signed_in = s.app.state.account.is_some() || s.app.state.preview;
+    let preview_mode = s.app.state.preview;
     let can_back = s.app.state.can_go_back();
     let can_forward = s.app.state.can_go_forward();
     let theme_pop_open = s.theme_popover_open;
@@ -130,6 +131,7 @@ pub fn render_window_bar(
     let store_events = store.clone();
     let store_settings = store.clone();
     let store_about = store.clone();
+    let store_logout = store.clone();
     let store_close = store.clone();
 
     let mut bar_avail_update: Option<String> = None;
@@ -458,6 +460,27 @@ pub fn render_window_bar(
                             });
                         },
                     ))
+                })
+                .when(signed_in && show_bar_actions, |d| {
+                    d.child(
+                        Button::new(
+                            "title-logout-btn",
+                            if preview_mode { "Exit Preview" } else { "Sign Out" },
+                        )
+                        .size(ButtonSize::Xs)
+                        .variant(ButtonVariant::Secondary)
+                        .icon(Lucide::LogOut)
+                        .on_click(move |_, _, cx| {
+                            store_logout.update(cx, |s, cx| {
+                                if s.app.state.preview {
+                                    s.dispatch(Action::Logout, cx);
+                                } else {
+                                    s.confirm_sign_out = true;
+                                    cx.notify();
+                                }
+                            });
+                        }),
+                    )
                 })
                 .when(!is_narrow, |d| {
                     d.child(icon_btn(

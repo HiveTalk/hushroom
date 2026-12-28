@@ -67,6 +67,7 @@ pub fn render_header(
         can_voice,
         notice,
         graphics_notice,
+        is_preview,
         invite_qr_open,
         header_peers,
         total_peer_count,
@@ -231,6 +232,7 @@ pub fn render_header(
             can_voice,
             s.app.state.notice.clone(),
             s.graphics_notice.clone(),
+            s.app.state.preview,
             s.invite_qr_open,
             header_peers,
             total_peer_count,
@@ -244,6 +246,48 @@ pub fn render_header(
     );
 
     let mut wrapper = div().w_full().min_w_0().flex().flex_col().flex_shrink_0();
+
+    // Preview mode has no account behind it, so the only way out is an
+    // explicit exit — kept visible on every platform rather than buried in
+    // Settings.
+    if is_preview {
+        let store_exit = store.clone();
+        wrapper = wrapper.child(
+            div()
+                .w_full()
+                .px_3()
+                .py_1p5()
+                .bg(p.accent_soft)
+                .border_b_1()
+                .border_color(p.line)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(p.text)
+                        .child(Icon::new(Lucide::Sparkles).size(px(14.0)).color(p.accent))
+                        .child("Local Preview — sample conversations, nothing is sent."),
+                )
+                .child(
+                    Button::new("preview-exit-btn", "Exit Preview")
+                        .size(ButtonSize::Xs)
+                        .variant(ButtonVariant::Secondary)
+                        .icon(Lucide::LogOut)
+                        .on_click(move |_, _, cx| {
+                            store_exit.update(cx, |st, cx| {
+                                st.dispatch(Action::Logout, cx);
+                            });
+                        }),
+                ),
+        );
+    }
 
     if let Some(ref room) = room_opt {
         let rid = room.id.clone();

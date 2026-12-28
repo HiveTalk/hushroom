@@ -331,6 +331,14 @@ pub fn run_with_platform(
                                             "settings_voice" => {
                                                 s.open_settings(store::SettingsSection::Voice, cx)
                                             }
+                                            "preview" => s.dispatch(
+                                                hushroom_core::application::Action::Preview,
+                                                cx,
+                                            ),
+                                            "logout" => s.dispatch(
+                                                hushroom_core::application::Action::Logout,
+                                                cx,
+                                            ),
                                             "camera_test" => s.toggle_camera_test(cx),
                                             "open_first" => {
                                                 if let Some(rid) = s
@@ -425,7 +433,7 @@ pub fn run_with_platform(
                                     let diag_root = dbg_root.clone();
                                     let _ = dbg_store.update(cx, |s, _| {
                                         let diag = format!(
-                                            "acct={} online={} busy={} notice={:?} rooms={} sel={:?} phase={:?} cam={:?} camode={:?} spk={}",
+                                            "acct={} online={} busy={} notice={:?} rooms={} sel={:?} phase={:?} cam={:?} camode={:?} spk={} prev={}",
                                             s.app.state.account.is_some(),
                                             s.app.state.online,
                                             s.app.state.busy,
@@ -436,6 +444,7 @@ pub fn run_with_platform(
                                             s.app.state.voice.camera_phase,
                                             s.call_audio_mode,
                                             s.speaker_on,
+                                            s.app.state.preview,
                                         );
                                         let _ =
                                             std::fs::write(diag_root.join("dbg_state"), diag);

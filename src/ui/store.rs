@@ -422,8 +422,6 @@ pub struct HushroomStore {
     pub backend: Option<Backend>,
     pub runtime: Arc<BackgroundRuntime>,
     pub root: PathBuf,
-    #[allow(dead_code)]
-    pub preview: bool,
     pub layout: Layout,
     pub images: ImageCache,
     #[cfg(feature = "cordn")]
@@ -1158,7 +1156,6 @@ impl HushroomStore {
             backend: None,
             runtime: runtime.clone(),
             root: root.clone(),
-            preview,
             layout,
             images: ImageCache::default(),
             #[cfg(feature = "cordn")]
@@ -1637,7 +1634,7 @@ impl HushroomStore {
     /// The npub the per-account layout entries are keyed by — `None` with
     /// nobody signed in, where the device-wide lists still answer.
     fn active_layout_account(&self) -> Option<String> {
-        if self.preview {
+        if self.app.state.preview {
             return None;
         }
         self.app
@@ -3900,7 +3897,7 @@ impl HushroomStore {
     /// list changed them — into the signed-in account's own entry, so one
     /// account's pins are never another's.
     fn keep_pins(&mut self, cx: &mut Context<Self>) {
-        if self.preview {
+        if self.app.state.preview {
             return;
         }
         if let Some(account) = self.active_layout_account() {
