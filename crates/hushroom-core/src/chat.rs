@@ -3492,10 +3492,13 @@ async fn run_inner(
             }
         }
     }
-    voice.stop().await;
+    // Teardown is bounded: a stop that cannot finish — an aborted task that
+    // never unwinds, a transport that will not drain — must not hold the
+    // sign-in screen hostage behind "Signing out...".
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), voice.stop()).await;
     #[cfg(feature = "cordn")]
     if let Some(sc) = cordn {
-        sc.stop().await;
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), sc.stop()).await;
     }
     if let Some(explicit) = sign_out {
         #[cfg(feature = "cordn")]
