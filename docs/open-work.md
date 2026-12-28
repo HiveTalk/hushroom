@@ -426,6 +426,11 @@ is not listed):
   in code shared with Yapfast; ignored in `deny.toml`), and `paste`,
   `ttf-parser`, `rustybuzz`, `zvariant`, `zvariant_derive`, `zbus_names`,
   which come in through GPUI and are reported without failing the check.
+- **No fix that fits: `zbus` 5.19.0** (a crafted D-Bus message with an
+  unknown header field can cut a program off from the bus; a local denial
+  of service, patched in 6.9.0). The 6.x line is updated; the 5.x line is
+  named by `accesskit_unix`, `ashpd`, `atspi`, `oo7` and `ksni`, none of
+  which has a release on zbus 6 yet. Ignored in `deny.toml`.
 
 Licences and duplicate versions of one crate are not checked.
 
