@@ -338,8 +338,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake protobuf-compiler
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install \
+          # ubuntu-latest images ship the Android cmdline-tools but do not put
+          # sdkmanager on PATH; find it under ANDROID_HOME when needed.
+          sdkmanager_bin="$(command -v sdkmanager || true)"
+          if [ -z "$sdkmanager_bin" ]; then
+            sdkmanager_bin="$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1 || true)"
+          fi
+          if [ -z "$sdkmanager_bin" ]; then
+            echo "::error::sdkmanager not found in PATH or under ANDROID_HOME"
+            exit 1
+          fi
+          yes | "$sdkmanager_bin" --licenses > /dev/null || true
+          "$sdkmanager_bin" --install \
             "platforms;android-36" \
             "build-tools;36.0.0" \
             "ndk;30.0.16248370"
@@ -393,14 +403,17 @@ jobs:
       - name: Build signed release APK
         if: steps.signing.outputs.configured == 'true'
         env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/30.0.16248370
           HUSHROOM_COMMIT: ${{ needs.prepare.outputs.commit }}
           HUSHROOM_RELEASE: "1"
           ANDROID_KEYSTORE_FILE: hushroom-release.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./android/build.sh --release
+        run: |
+          # ANDROID_HOME comes from the runner image, so it is only visible to
+          # the shell, not the workflow's env context.
+          export ANDROID_NDK_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/30.0.16248370"
+          ./android/build.sh --release
 
       - name: Stage APK for release
         if: steps.signing.outputs.configured == 'true'
