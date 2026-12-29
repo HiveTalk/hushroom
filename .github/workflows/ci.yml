@@ -100,6 +100,12 @@ jobs:
             libpulse-dev libasound2-dev libvulkan-dev libvulkan1 \
             libssl-dev libsqlite3-dev libdbus-1-dev \
             "${extra_pkgs[@]}"
+          # lld measurably links this workspace faster than GNU ld (8m vs 11m
+          # in a cold-build experiment); clang is the driver because it knows
+          # -fuse-ld. Exported here so build and test steps share it, and kept
+          # identical across ci/release/nightly because they share rust-cache
+          # keys — mismatched flags would invalidate each other's cache.
+          echo 'RUSTFLAGS=-C linker=clang -C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'

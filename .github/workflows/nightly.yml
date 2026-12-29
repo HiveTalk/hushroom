@@ -105,6 +105,9 @@ jobs:
             libpulse-dev libasound2-dev libvulkan-dev libvulkan1 \
             libssl-dev libsqlite3-dev libdbus-1-dev \
             libfuse2 file "${extra_pkgs[@]}"
+          # See ci.yml: lld links this workspace measurably faster than GNU ld;
+          # flags must match ci/nightly because the rust-cache keys are shared.
+          echo 'RUSTFLAGS=-C linker=clang -C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
