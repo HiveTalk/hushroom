@@ -137,7 +137,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
             let theme_id = sw.id.clone();
             div()
                 .id(SharedString::from(format!("myc-sw-{ix}-{}", sw.id)))
-                .h(px(if cfg!(target_os = "android") { 44.0 } else { 36.0 }))
+                .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 44.0 } else { 36.0 }))
                 .px_2p5()
                 .rounded(p.scaled_radius(rems(0.375)))
                 .bg(if sel { p.accent_soft } else { p.sunken })
@@ -214,7 +214,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
             div()
                 .id(SharedString::from(format!("theme-cat-chip-{ix}")))
                 .px_2p5()
-                .h(px(if cfg!(target_os = "android") { 40.0 } else { 26.0 }))
+                .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 40.0 } else { 26.0 }))
                 .rounded_full()
                 .border_1()
                 .border_color(if active { p.accent } else { p.line })
@@ -725,7 +725,7 @@ pub fn render(store: &Entity<HushroomStore>, window: &mut Window, cx: &App) -> g
         profile_seg = profile_seg.item(SegmentItem::new(prof.label(), prof.label()));
     }
 
-    let is_android = cfg!(target_os = "android");
+    let is_android = cfg!(any(target_os = "android", target_os = "ios"));
     let mut layout_group = SettingGroup::new()
         .title("Geometry, Conversation Chrome & Workspace Layout")
         .description(

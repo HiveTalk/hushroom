@@ -328,7 +328,7 @@ pub fn render_dialogs(
                                             }),
                                     ),
                                 )
-                                .child(if cfg!(target_os = "android") {
+                                .child(if cfg!(any(target_os = "android", target_os = "ios")) {
                                     Button::new("qs-close-btn", "")
                                         .icon(Lucide::X)
                                         .variant(ButtonVariant::Ghost)

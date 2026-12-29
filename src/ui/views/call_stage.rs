@@ -675,8 +675,8 @@ pub fn render_full_call_stage_view(
                     div()
                         .id("stage-hdr-chat-btn")
                         .relative()
-                        .w(px(if cfg!(target_os = "android") { 44.0 } else { 30.0 }))
-                        .h(px(if cfg!(target_os = "android") { 44.0 } else { 30.0 }))
+                        .w(px(if cfg!(any(target_os = "android", target_os = "ios")) { 44.0 } else { 30.0 }))
+                        .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 44.0 } else { 30.0 }))
                         .rounded(p.scaled_radius(rems(0.375)))
                         .bg(if call_chat_open {
                             p.active
@@ -1691,7 +1691,7 @@ fn render_participant_grid(
                                 .child(attach_tooltip(
                                     div()
                                         .id(pill_id)
-                                        .h(px(if cfg!(target_os = "android") { 36.0 } else { 26.0 }))
+                                        .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 36.0 } else { 26.0 }))
                                         .px_2p5()
                                         .rounded_full()
                                         .bg(hsla(0.0, 0.0, 0.07, 0.88))
@@ -2134,7 +2134,7 @@ fn render_stage_tile(
                                     tile.participant_id,
                                     if is_fullscreen { "-fs" } else { "" }
                                 )))
-                                .h(px(if cfg!(target_os = "android") { 36.0 } else { 22.0 }))
+                                .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 36.0 } else { 22.0 }))
                                 .px_1p5()
                                 .rounded(p.scaled_radius(rems(0.375)))
                                 .bg(p_stop_bg)
@@ -2685,10 +2685,10 @@ pub fn render_call_controls_bar(
                          fg: gpui::Hsla,
                          hover_bg: gpui::Hsla,
                          on_click: Option<Box<dyn Fn(&mut Window, &mut App) + 'static>>| {
-        let call_ctl_px = if cfg!(target_os = "android") { 44.0 } else { 34.0 };
+        let call_ctl_px = if cfg!(any(target_os = "android", target_os = "ios")) { 44.0 } else { 34.0 };
         let mut btn = div()
             .id(id)
-            .w(px(if cfg!(target_os = "android") { 44.0 } else { 38.0 }))
+            .w(px(if cfg!(any(target_os = "android", target_os = "ios")) { 44.0 } else { 38.0 }))
             .h(px(call_ctl_px))
             .flex_shrink_0()
             .rounded(p.scaled_radius(rems(0.5)))
@@ -2699,7 +2699,7 @@ pub fn render_call_controls_bar(
             .justify_center()
             .child(
                 Icon::new(icon)
-                    .size(px(if cfg!(target_os = "android") { 20.0 } else { 17.0 }))
+                    .size(px(if cfg!(any(target_os = "android", target_os = "ios")) { 20.0 } else { 17.0 }))
                     .color(fg),
             );
         if let Some(cb) = on_click {
@@ -2885,7 +2885,7 @@ pub fn render_call_controls_bar(
                         });
                     })),
                 ))
-                .when(cfg!(target_os = "android"), |d| {
+                .when(cfg!(any(target_os = "android", target_os = "ios")), |d| {
                     d.child(pill_icon_btn(
                         "call-ctl-speaker",
                         Lucide::Volume,
@@ -2941,8 +2941,8 @@ pub fn render_call_controls_bar(
         .child(attach_tooltip(
             div()
                 .id("call-ctl-leave")
-                .w(px(if cfg!(target_os = "android") { 64.0 } else { 56.0 }))
-                .h(px(if cfg!(target_os = "android") { 44.0 } else { 40.0 }))
+                .w(px(if cfg!(any(target_os = "android", target_os = "ios")) { 64.0 } else { 56.0 }))
+                .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 44.0 } else { 40.0 }))
                 .flex_shrink_0()
                 .rounded(p.scaled_radius(rems(0.75)))
                 .bg(p.danger)
@@ -4001,8 +4001,8 @@ pub fn render_stream_pip(
                 .child(attach_tooltip(
                     div()
                         .id("pip-popout-btn")
-                        .w(px(if cfg!(target_os = "android") { 36.0 } else { 26.0 }))
-                        .h(px(if cfg!(target_os = "android") { 36.0 } else { 24.0 }))
+                        .w(px(if cfg!(any(target_os = "android", target_os = "ios")) { 36.0 } else { 26.0 }))
+                        .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 36.0 } else { 24.0 }))
                         .rounded(p.scaled_radius(rems(0.375)))
                         .bg(hsla(0.0, 0.0, 1.0, 0.14))
                         .hover(|st| st.bg(hsla(0.0, 0.0, 1.0, 0.28)))
@@ -4023,8 +4023,8 @@ pub fn render_stream_pip(
                 .child(attach_tooltip(
                     div()
                         .id("pip-stop-watching-btn")
-                        .w(px(if cfg!(target_os = "android") { 36.0 } else { 26.0 }))
-                        .h(px(if cfg!(target_os = "android") { 36.0 } else { 24.0 }))
+                        .w(px(if cfg!(any(target_os = "android", target_os = "ios")) { 36.0 } else { 26.0 }))
+                        .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 36.0 } else { 24.0 }))
                         .rounded(p.scaled_radius(rems(0.375)))
                         .bg(hsla(0.0, 0.0, 0.94, 0.92))
                         .hover(|st| st.bg(gpui::white()))

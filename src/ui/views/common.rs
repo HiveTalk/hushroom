@@ -32,7 +32,7 @@ pub const TOUCH_ICON_BTN_PX: f32 = 44.0;
 /// `prompt_for_new_path` is a stub, so showing Save/Export buttons would
 /// write into app-private storage nobody can reach.
 pub fn file_export_available() -> bool {
-    !cfg!(target_os = "android")
+    !cfg!(any(target_os = "android", target_os = "ios"))
 }
 
 #[inline]
@@ -271,7 +271,7 @@ fn icon_btn_box(
     let btn_bg = if active { p.active } else { gpui::transparent_black() };
     let icon_color = if active { p.accent } else { p.secondary };
     let hover_bg = p.hover;
-    let touch = cfg!(target_os = "android");
+    let touch = cfg!(any(target_os = "android", target_os = "ios"));
     let (edge, glyph) = if touch {
         (TOUCH_ICON_BTN_PX, 20.0)
     } else {
@@ -428,12 +428,12 @@ fn rail_row(
                             StateStyle::new()
                                 .selected(|st| st.bg(p.active).border_color(p.accent)),
                         )
-                        .w(px(if cfg!(target_os = "android") {
+                        .w(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                             TOUCH_ICON_BTN_PX
                         } else {
                             42.0
                         }))
-                        .h(px(if cfg!(target_os = "android") {
+                        .h(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                             TOUCH_ICON_BTN_PX
                         } else {
                             42.0
@@ -658,7 +658,7 @@ pub fn pick_file_async(
     // session: let the dialog finish, but its answer goes nowhere.
     let state = &store.read(cx).app.state;
     let (account, reset_version) = (state.account.clone(), state.reset_version);
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -685,7 +685,7 @@ pub fn pick_file_async(
         })
         .detach();
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let bg = cx.background_executor().clone();
         cx.spawn(async move |cx| {
@@ -716,7 +716,7 @@ pub fn pick_files_async(
     let store = store.clone();
     let state = &store.read(cx).app.state;
     let (account, reset_version) = (state.account.clone(), state.reset_version);
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -740,7 +740,7 @@ pub fn pick_files_async(
         })
         .detach();
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let bg = cx.background_executor().clone();
         cx.spawn(async move |cx| {
@@ -771,7 +771,7 @@ pub fn save_file_async(
     cx: &mut App,
     on_picked: impl FnOnce(PathBuf, &mut HushroomStore, &mut Context<HushroomStore>) + 'static,
 ) {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         // SAF CREATE_DOCUMENT is not wired yet and gpui-mobile's
         // prompt_for_new_path is a stub, so there is no reachable save
@@ -780,7 +780,7 @@ pub fn save_file_async(
         tracing::warn!("file save is not available on Android yet");
         return;
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let store = store.clone();
         let state = &store.read(cx).app.state;

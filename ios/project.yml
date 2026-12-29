@@ -1,0 +1,91 @@
+name: Hushroom
+options:
+  bundleIdPrefix: org.hivetalk
+  deploymentTarget:
+    iOS: "16.0"
+  generateEmptyDirectories: true
+  createIntermediateGroups: true
+
+targets:
+  Hushroom:
+    type: application
+    platform: iOS
+    sources:
+      - path: App.swift
+        type: file
+        buildPhase: sources
+      - path: LaunchScreen.storyboard
+        type: file
+        buildPhase: resources
+      - path: Assets.xcassets
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.hivetalk.hushroom
+        PRODUCT_NAME: Hushroom
+        INFOPLIST_FILE: Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: "Embedding.h"
+        CLANG_ENABLE_MODULES: YES
+        CLANG_ENABLE_OBJC_ARC: YES
+        ENABLE_BITCODE: NO
+        ENABLE_DEBUG_DYLIB: NO
+        DEAD_CODE_STRIPPING: NO
+        # Link the Rust static library by explicit path so the linker
+        # cannot prefer a stray dylib in the same directory.
+        OTHER_LDFLAGS:
+          - "-force_load"
+          - "$(HUSHROOM_STATIC_LIB)"
+          - "-lc++"
+          - "-framework UIKit"
+          - "-framework Metal"
+          - "-framework MetalKit"
+          - "-framework QuartzCore"
+          - "-framework Security"
+          - "-framework UserNotifications"
+          - "-framework AudioToolbox"
+        ONLY_ACTIVE_ARCH: YES
+        # SDK-conditional static lib paths, matching the cargo build phase.
+        "HUSHROOM_STATIC_LIB[sdk=iphonesimulator*]": "$(PROJECT_DIR)/../crates/hushroom-ios/target/aarch64-apple-ios-sim/debug/libhushroom_ios.a"
+        "HUSHROOM_STATIC_LIB[sdk=iphoneos*]": "$(PROJECT_DIR)/../crates/hushroom-ios/target/aarch64-apple-ios/debug/libhushroom_ios.a"
+      configs:
+        Debug:
+          "HUSHROOM_STATIC_LIB[sdk=iphonesimulator*]": "$(PROJECT_DIR)/../crates/hushroom-ios/target/aarch64-apple-ios-sim/debug/libhushroom_ios.a"
+          "HUSHROOM_STATIC_LIB[sdk=iphoneos*]": "$(PROJECT_DIR)/../crates/hushroom-ios/target/aarch64-apple-ios/debug/libhushroom_ios.a"
+        Release:
+          "HUSHROOM_STATIC_LIB[sdk=iphonesimulator*]": "$(PROJECT_DIR)/../crates/hushroom-ios/target/aarch64-apple-ios-sim/release/libhushroom_ios.a"
+          "HUSHROOM_STATIC_LIB[sdk=iphoneos*]": "$(PROJECT_DIR)/../crates/hushroom-ios/target/aarch64-apple-ios/release/libhushroom_ios.a"
+    buildScripts:
+      - name: Build Rust Hushroom library
+        inputFiles: []
+        outputFiles: []
+        script: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+          RUST_PROJECT_DIR="${PROJECT_DIR}/../crates/hushroom-ios"
+          cd "${RUST_PROJECT_DIR}"
+
+          if [ "${PLATFORM_NAME}" = "iphonesimulator" ]; then
+            RUST_TARGET="aarch64-apple-ios-sim"
+          else
+            RUST_TARGET="aarch64-apple-ios"
+          fi
+
+          if [ "${CONFIGURATION}" = "Release" ]; then
+            CARGO_FLAGS="--release"
+          else
+            CARGO_FLAGS=""
+          fi
+
+          echo "Building hushroom-ios for ${RUST_TARGET} (${CONFIGURATION})..."
+          rustup target add "${RUST_TARGET}" 2>/dev/null || true
+          cargo build --lib --target "${RUST_TARGET}" ${CARGO_FLAGS} 2>&1
+          echo "Rust build complete for ${RUST_TARGET}"
+        shell: /bin/bash
+        basedOnDependencyAnalysis: false

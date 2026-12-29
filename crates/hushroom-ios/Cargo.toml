@@ -1,0 +1,67 @@
+[package]
+name = "hushroom-ios"
+version = "0.1.6"
+edition = "2024"
+publish = false
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "hushroom_ios"
+crate-type = ["staticlib"]
+
+[features]
+default = ["cordn"]
+cordn = ["hushroom/cordn", "hushroom-core/cordn"]
+voice = ["hushroom/voice", "hushroom-core/voice"]
+
+[dependencies]
+anyhow = "1.0"
+gpui = { version = "=0.3.0", default-features = false }
+hushroom = { path = "../..", default-features = false, features = ["mobile"] }
+hushroom-core = { path = "../hushroom-core", default-features = false, features = ["cordn"] }
+log = "0.4"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# gpui_platform_apple's build script compiles Metal shaders offline by
+# default, which needs Xcode's optional Metal Toolchain component. The iOS
+# backend renders through wgpu, not the Metal renderer, so the shaders are
+# dead weight here either way — stitch them at runtime instead, the same
+# flag desktop macOS builds use to build with Command Line Tools alone.
+gpui_platform_apple = { version = "=0.3.0", features = ["runtime_shaders"] }
+gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile.git", rev = "a6d4262a4d2b5cb75faf609b9e325e4df08f78c4", default-features = false, features = [
+    "clipboard",
+    "deeplink",
+    "file_selector",
+    "notifications",
+    "path_provider",
+    "permission_handler",
+    "url_launcher",
+    "vibration",
+] }
+objc2 = "0.6"
+security-framework = "3.7"
+tokio = { version = "1", default-features = false, features = ["sync"] }
+
+[patch.crates-io]
+# wgpu 31.0.1 probes indirect command buffers unconditionally; the probe
+# aborts inside the simulator's Metal driver (gfx-rs/wgpu#11209, fixed
+# upstream, pending a 31.x release). The vendored copy adds the upstream
+# `!cfg!(target_abi = "sim")` guard. Remove this patch once a released
+# wgpu carries the fix; physical devices are unaffected either way.
+wgpu-hal = { path = "../../vendor/wgpu-hal" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.dev.package.gpui-macros]
+opt-level = 3
+
+[profile.dev.package.gpui_derive_refineable]
+opt-level = 3
+
+[profile.release]
+lto = "off"
+strip = true

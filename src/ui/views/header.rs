@@ -969,7 +969,7 @@ pub fn render_header(
                                     Pressable::new("hdr-peer-overflow")
                                         .role(Role::Button)
                                         .aria_label(format!("+{overflow} more members"))
-                                        .h(px(if cfg!(target_os = "android") { 34.0 } else { 27.0 }))
+                                        .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 34.0 } else { 27.0 }))
                                         .px_1p5()
                                         .rounded_full()
                                         .bg(p.raised)
@@ -1170,8 +1170,8 @@ pub fn render_header(
                     .trigger(
                         div()
                             .id("hdr-overflow-btn")
-                            .w(px(if cfg!(target_os = "android") { TOUCH_ICON_BTN_PX } else { 28.0 }))
-                            .h(px(if cfg!(target_os = "android") { TOUCH_ICON_BTN_PX } else { 28.0 }))
+                            .w(px(if cfg!(any(target_os = "android", target_os = "ios")) { TOUCH_ICON_BTN_PX } else { 28.0 }))
+                            .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { TOUCH_ICON_BTN_PX } else { 28.0 }))
                             .rounded(p.scaled_radius(rems(0.375)))
                             .flex()
                             .items_center()
@@ -1303,7 +1303,7 @@ pub fn render_header(
                 let has_search_text = !search_input.read(cx).content.is_empty();
                 let search_open = *search_open_state.read(cx);
                 let search_collapsed =
-                    cfg!(target_os = "android") && !search_open && !has_search_text;
+                    cfg!(any(target_os = "android", target_os = "ios")) && !search_open && !has_search_text;
                 let si_clear = search_input.clone();
                 let si_focus = search_input.clone();
                 let si_open = search_input.clone();
@@ -1329,7 +1329,7 @@ pub fn render_header(
                 div()
                     .id("hdr-search-box")
                     .w(px(if narrow_header { 144.0 } else { 210.0 }))
-                    .h(px(if cfg!(target_os = "android") { TOUCH_ICON_BTN_PX } else { 28.0 }))
+                    .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { TOUCH_ICON_BTN_PX } else { 28.0 }))
                     .px_2p5()
                     .rounded(p.scaled_radius(rems(0.375)))
                     .bg(p.field)
@@ -1344,7 +1344,7 @@ pub fn render_header(
                         let so_esc = so_close.clone();
                         let st_esc = st_search_close.clone();
                         move |ev: &gpui::KeyDownEvent, window, cx| {
-                            if !cfg!(target_os = "android") || ev.keystroke.key != "escape" {
+                            if !cfg!(any(target_os = "android", target_os = "ios")) || ev.keystroke.key != "escape" {
                                 return;
                             }
                             if has_search_text {
@@ -1373,7 +1373,7 @@ pub fn render_header(
                                 .state(&search_input)
                                 .chromeless(true)
                                 .with_control_size(ControlSize::Sm)
-                                .placeholder(if cfg!(target_os = "android") {
+                                .placeholder(if cfg!(any(target_os = "android", target_os = "ios")) {
                                     "Search"
                                 } else {
                                     "Search messages..."
@@ -1394,8 +1394,8 @@ pub fn render_header(
                         d.child(
                             div()
                                 .id("hdr-search-clear-btn")
-                                .w(px(if cfg!(target_os = "android") { 28.0 } else { 16.0 }))
-                                .h(px(if cfg!(target_os = "android") { 28.0 } else { 16.0 }))
+                                .w(px(if cfg!(any(target_os = "android", target_os = "ios")) { 28.0 } else { 16.0 }))
+                                .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 28.0 } else { 16.0 }))
                                 .flex_shrink_0()
                                 .rounded(p.scaled_radius(rems(0.25)))
                                 .flex()
@@ -1412,7 +1412,7 @@ pub fn render_header(
                                 })
                                 .child(
                                     Icon::new(Lucide::X)
-                                        .size(px(if cfg!(target_os = "android") { 14.0 } else { 11.5 }))
+                                        .size(px(if cfg!(any(target_os = "android", target_os = "ios")) { 14.0 } else { 11.5 }))
                                         .color(p.muted),
                                 ),
                         )
@@ -1425,7 +1425,7 @@ pub fn render_header(
                             .items_center()
                             .justify_center()
                             .when(
-                                cfg!(target_os = "android") && !has_search_text,
+                                cfg!(any(target_os = "android", target_os = "ios")) && !has_search_text,
                                 |d| {
                                     d.w(px(32.0))
                                         .h(px(32.0))
@@ -1448,7 +1448,7 @@ pub fn render_header(
                                 },
                             )
                             .when(
-                                !(cfg!(target_os = "android") && !has_search_text),
+                                !(cfg!(any(target_os = "android", target_os = "ios")) && !has_search_text),
                                 |d| {
                                     d.child(
                                         Icon::new(Lucide::Search)

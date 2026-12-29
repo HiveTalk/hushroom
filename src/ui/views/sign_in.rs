@@ -554,7 +554,7 @@ pub fn render_sign_in(
                                             div()
                                                 .text_xs()
                                                 .text_color(theme.muted_foreground)
-                                                .child(if cfg!(target_os = "android") {
+                                                .child(if cfg!(any(target_os = "android", target_os = "ios")) {
                                                     "Sovereign Cordn MLS Mobile Client"
                                                 } else {
                                                     "Sovereign Cordn MLS Desktop Client"

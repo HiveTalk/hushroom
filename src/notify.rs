@@ -68,12 +68,12 @@ impl Notifier {
     pub fn show(&self, alert: Alert, style: Style) {
         #[cfg(any(target_os = "linux", windows))]
         let _ = self.requests.send((alert, style));
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let text = body(&alert, style);
             crate::platform_hooks::show_notification(&alert.title, &text, Some(&alert.room));
         }
-        #[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
+        #[cfg(not(any(target_os = "linux", windows, target_os = "android", target_os = "ios")))]
         let _ = (alert, style);
     }
 }
@@ -86,7 +86,7 @@ impl Notifier {
         windows,
         target_os = "macos",
         target_os = "android"
-    )),
+    , target_os = "ios")),
     allow(dead_code)
 )]
 fn body(alert: &Alert, style: Style) -> String {

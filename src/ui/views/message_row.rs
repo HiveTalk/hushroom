@@ -594,12 +594,12 @@ pub fn render_message_row(
                                     .top(px(6.0))
                                     .right(px(6.0))
                                     .id(SharedString::from(format!("att-vid-stop-{ix}-{aix}")))
-                                    .w(px(if cfg!(target_os = "android") {
+                                    .w(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                                         crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
                                     } else {
                                         22.0
                                     }))
-                                    .h(px(if cfg!(target_os = "android") {
+                                    .h(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                                         crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
                                     } else {
                                         22.0
@@ -1594,12 +1594,12 @@ pub fn render_message_row(
             .trigger(attach_tooltip(
                 div()
                     .id(SharedString::from(format!("act-more-btn-{ix}")))
-                    .w(px(if cfg!(target_os = "android") {
+                    .w(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                         crate::ui::views::common::TOUCH_ICON_BTN_PX
                     } else {
                         28.0
                     }))
-                    .h(px(if cfg!(target_os = "android") {
+                    .h(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                         crate::ui::views::common::TOUCH_ICON_BTN_PX
                     } else {
                         28.0
@@ -1611,7 +1611,7 @@ pub fn render_message_row(
                     .hover(move |st| st.bg(p.hover))
                     .child(
                         Icon::new(Lucide::MoreHorizontal)
-                            .size(px(if cfg!(target_os = "android") { 20.0 } else { 15.5 }))
+                            .size(px(if cfg!(any(target_os = "android", target_os = "ios")) { 20.0 } else { 15.5 }))
                             .color(p.secondary),
                     ),
                 SharedString::from(format!("tip-act-more-{ix}")),
@@ -2111,12 +2111,12 @@ pub(crate) fn render_video_controls_bar(
                         .child(
                             div()
                                 .id(SharedString::from(format!("{id_prefix}-toggle")))
-                                .w(px(if cfg!(target_os = "android") {
+                                .w(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                                     crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
                                 } else {
                                     24.0
                                 }))
-                                .h(px(if cfg!(target_os = "android") {
+                                .h(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                                     crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
                                 } else {
                                     24.0
@@ -2150,12 +2150,12 @@ pub(crate) fn render_video_controls_bar(
                             d.child(
                                 div()
                                     .id(SharedString::from(format!("{id_prefix}-mute")))
-                                    .w(px(if cfg!(target_os = "android") {
+                                    .w(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                                         crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
                                     } else {
                                         24.0
                                     }))
-                                    .h(px(if cfg!(target_os = "android") {
+                                    .h(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                                         crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
                                     } else {
                                         24.0
@@ -2201,12 +2201,12 @@ pub(crate) fn render_video_controls_bar(
                         .child(
                             div()
                                 .id(SharedString::from(format!("{id_prefix}-popout")))
-                                .w(px(if cfg!(target_os = "android") {
+                                .w(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                                     crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
                                 } else {
                                     24.0
                                 }))
-                                .h(px(if cfg!(target_os = "android") {
+                                .h(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                                     crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
                                 } else {
                                     24.0
@@ -2236,12 +2236,12 @@ pub(crate) fn render_video_controls_bar(
                         .child(
                             div()
                                 .id(SharedString::from(format!("{id_prefix}-stop")))
-                                .w(px(if cfg!(target_os = "android") {
+                                .w(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                                     crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
                                 } else {
                                     24.0
                                 }))
-                                .h(px(if cfg!(target_os = "android") {
+                                .h(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                                     crate::ui::views::common::TOUCH_ICON_BTN_PX - 8.0
                                 } else {
                                     24.0

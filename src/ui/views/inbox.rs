@@ -504,12 +504,12 @@ pub fn render_inbox_popout(
     // the Inbox becomes a full sheet under the top bar instead.
     let sheet = vp.width_px < 480.0;
     let (layer_top, safe_bottom) = if sheet {
-        let top = if cfg!(target_os = "android") {
+        let top = if cfg!(any(target_os = "android", target_os = "ios")) {
             vp.safe_area.top + 48.0
         } else {
             36.0
         };
-        (px(top), if cfg!(target_os = "android") { vp.safe_area.bottom } else { 0.0 })
+        (px(top), if cfg!(any(target_os = "android", target_os = "ios")) { vp.safe_area.bottom } else { 0.0 })
     } else {
         (px(34.0), 0.0)
     };

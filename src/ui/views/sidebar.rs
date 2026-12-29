@@ -150,7 +150,7 @@ pub fn render_compact_navigation_drawer(
     let p = cx.global::<HushroomPalette>().clone();
     let viewport = kit::base::resolve_viewport(window, cx);
     let drawer_w = 340.0f32.min((viewport.width_px - 32.0).max(260.0));
-    let (safe_top, safe_bottom) = if cfg!(target_os = "android") {
+    let (safe_top, safe_bottom) = if cfg!(any(target_os = "android", target_os = "ios")) {
         (viewport.safe_area.top, viewport.safe_area.bottom)
     } else {
         (0.0, 0.0)
@@ -453,7 +453,7 @@ fn render_sidebar_and_dock(
                     .role(Role::MenuItem)
                     .aria_label(label.clone())
                     .w_full()
-                    .h(px(if cfg!(target_os = "android") { 44.0 } else { 30.0 }))
+                    .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 44.0 } else { 30.0 }))
                     .px_2p5()
                     .rounded(p.scaled_radius(rems(0.25)))
                     .flex()
@@ -1132,7 +1132,7 @@ false,
                 div()
                     .id(id)
                     .w_full()
-                    .h(px(if cfg!(target_os = "android") { 44.0 } else { 30.0 }))
+                    .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 44.0 } else { 30.0 }))
                     .rounded(p.scaled_radius(rems(0.375)))
                     .bg(if active { p.accent } else { p.raised })
                     .hover(move |st| st.bg(hover_bg))
@@ -1190,7 +1190,7 @@ false,
                     div()
                         .id("voice-dock-share")
                         .w_full()
-                        .h(px(if cfg!(target_os = "android") { 44.0 } else { 30.0 }))
+                        .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 44.0 } else { 30.0 }))
                         .rounded(p.scaled_radius(rems(0.375)))
                         .bg(if share_menu_open { p.active } else { p.raised })
                         .hover(move |st| st.bg(p.hover))
@@ -1720,8 +1720,8 @@ false,
         attach_tooltip(
             div()
                 .id("account-dev-trigger")
-                .w(px(if cfg!(target_os = "android") { 22.0 } else { 16.0 }))
-                .h(px(if cfg!(target_os = "android") { 36.0 } else { 28.0 }))
+                .w(px(if cfg!(any(target_os = "android", target_os = "ios")) { 22.0 } else { 16.0 }))
+                .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 36.0 } else { 28.0 }))
                 .rounded_tr(p.scaled_radius(rems(0.375))).rounded_br(p.scaled_radius(rems(0.375)))
                 .flex()
                 .items_center()
@@ -1741,8 +1741,8 @@ false,
         attach_tooltip(
             div()
                 .id("account-dev-trigger")
-                .w(px(if cfg!(target_os = "android") { 36.0 } else { 28.0 }))
-                .h(px(if cfg!(target_os = "android") { 36.0 } else { 28.0 }))
+                .w(px(if cfg!(any(target_os = "android", target_os = "ios")) { 36.0 } else { 28.0 }))
+                .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { 36.0 } else { 28.0 }))
                 .rounded(p.scaled_radius(rems(0.375)))
                 .flex()
                 .items_center()
@@ -1800,7 +1800,7 @@ false,
                                 .child("Input Device"),
                         )
                         .child(mic_sel)
-                        .child(if cfg!(target_os = "android") && !mic_meter_running {
+                        .child(if cfg!(any(target_os = "android", target_os = "ios")) && !mic_meter_running {
                             // Android shows the system mic indicator for any
                             // capture, so the meter waits for an explicit tap
                             // rather than starting on popover open.
@@ -1942,12 +1942,12 @@ false,
                                             .child(attach_tooltip(
                                                 div()
                                                     .id("account-mic-chevron")
-                                                    .w(px(if cfg!(target_os = "android") {
+                                                    .w(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                                                         22.0
                                                     } else {
                                                         15.0
                                                     }))
-                                                    .h(px(if cfg!(target_os = "android") {
+                                                    .h(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                                                         36.0
                                                     } else {
                                                         28.0
@@ -2597,12 +2597,12 @@ fn row_menu_button(
         div()
             .id(btn_id)
             .relative()
-            .w(px(if cfg!(target_os = "android") {
+            .w(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                 TOUCH_ICON_BTN_PX - 8.0
             } else {
                 22.0
             }))
-            .h(px(if cfg!(target_os = "android") {
+            .h(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                 TOUCH_ICON_BTN_PX - 8.0
             } else {
                 22.0
@@ -2637,7 +2637,7 @@ fn row_menu_button(
                     .absolute()
                     .size_full(),
             )
-            .child(Icon::new(Lucide::EllipsisVertical).size(px(if cfg!(target_os = "android") { 16.0 } else { 13.5 })).color(p.secondary)),
+            .child(Icon::new(Lucide::EllipsisVertical).size(px(if cfg!(any(target_os = "android", target_os = "ios")) { 16.0 } else { 13.5 })).color(p.secondary)),
         tip_id,
         "More",
     )
@@ -2830,12 +2830,12 @@ fn render_dm_row(
                 .child(
                     div()
                         .id(SharedString::from(format!("dm-close-{ix}")))
-                        .w(px(if cfg!(target_os = "android") {
+                        .w(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                             TOUCH_ICON_BTN_PX - 8.0
                         } else {
                             22.0
                         }))
-                        .h(px(if cfg!(target_os = "android") {
+                        .h(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                             TOUCH_ICON_BTN_PX - 8.0
                         } else {
                             22.0
@@ -3049,12 +3049,12 @@ fn render_channel_row(
                           tip: &'static str,
                           on_click: Box<dyn Fn(&mut Window, &mut App) + 'static>| {
         let tip_id = SharedString::from(format!("tip-{btn_id}"));
-        let edge = if cfg!(target_os = "android") {
+        let edge = if cfg!(any(target_os = "android", target_os = "ios")) {
             TOUCH_ICON_BTN_PX - 8.0
         } else {
             22.0
         };
-        let glyph = if cfg!(target_os = "android") { 16.0 } else { 13.5 };
+        let glyph = if cfg!(any(target_os = "android", target_os = "ios")) { 16.0 } else { 13.5 };
         attach_tooltip(
             div()
                 .id(btn_id)

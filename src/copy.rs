@@ -4,17 +4,17 @@
 //! On Linux the clipboard holds a picture only while the app that copied it
 //! answers for it, so a thread does that until something else is copied.
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::borrow::Cow;
 
 /// Puts `file`, a picture as it was downloaded, on the clipboard.
 pub fn picture(file: Vec<u8>) {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let _ = file;
         tracing::info!("image clipboard copy is not yet wired on Android");
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let copying = std::thread::Builder::new()
             .name("copy-picture".into())
@@ -29,7 +29,7 @@ pub fn picture(file: Vec<u8>) {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn copy(file: &[u8]) -> anyhow::Result<()> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(file)).with_guessed_format()?;
     let mut limits = image::Limits::default();

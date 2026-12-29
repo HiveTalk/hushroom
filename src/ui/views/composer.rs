@@ -1136,7 +1136,7 @@ pub fn render_composer(
     let outer_r = cx.theme().control_radius(cx.theme().radius_lg());
     let inner_r = cx.theme().concentric_radius(outer_r, px(4.0));
     let ring_color = cx.theme().ring;
-    let composer_btn_px = if cfg!(target_os = "android") { 44.0 } else { 32.0 };
+    let composer_btn_px = if cfg!(any(target_os = "android", target_os = "ios")) { 44.0 } else { 32.0 };
     let is_focused = composer_input.read(cx).focus_handle.is_focused(window);
     // While the picker is away its place is kept on Smileys & People,
     // so every open starts there.
@@ -1946,7 +1946,7 @@ fn build_expression_picker_popover(
                                 div()
                                     .id(SharedString::from(format!("ecat-btn-{cix}")))
                                     .w(px(36.0))
-                                    .h(px(if cfg!(target_os = "android") {
+                                    .h(px(if cfg!(any(target_os = "android", target_os = "ios")) {
                                         44.0
                                     } else {
                                         28.0

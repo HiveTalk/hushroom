@@ -14,6 +14,7 @@ members = ["crates/hushroom-core", "crates/hushroom-cordn", "crates/chess-core",
 default-members = ["."]
 exclude = [
     "crates/hushroom-android",
+    "crates/hushroom-ios",
     "vendor/webrtc-sys",
     "vendor/anthos/anthos-base",
     "vendor/anthos/anthos-buffer",

@@ -86,7 +86,7 @@ pub fn render_settings_modal(
     // Phone-width Settings become a full-screen sheet with the section list
     // collapsed behind a menu button, instead of a cramped side pane + pill row.
     let compact_settings = f32::from(window.viewport_size().width) < 720.0;
-    let (safe_top, safe_bottom) = if cfg!(target_os = "android") {
+    let (safe_top, safe_bottom) = if cfg!(any(target_os = "android", target_os = "ios")) {
         let vp = kit::base::resolve_viewport(window, cx);
         (vp.safe_area.top, vp.safe_area.bottom)
     } else {
@@ -385,7 +385,7 @@ pub fn render_settings_modal(
                             .trailing(
                                 Button::new(
                                     "settings-close-esc",
-                                    if cfg!(target_os = "android") {
+                                    if cfg!(any(target_os = "android", target_os = "ios")) {
                                         "Close"
                                     } else {
                                         "ESC"

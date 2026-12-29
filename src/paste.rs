@@ -48,17 +48,17 @@ pub fn read() -> Clipboard {
     {
         windows::read()
     }
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         Clipboard::Other
     }
-    #[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
+    #[cfg(not(any(target_os = "linux", windows, target_os = "android", target_os = "ios")))]
     {
         read_arboard()
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "android", target_os = "ios")))]
 fn read_arboard() -> Clipboard {
     let Ok(mut clipboard) = arboard::Clipboard::new() else {
         return Clipboard::Other;

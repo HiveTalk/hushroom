@@ -79,7 +79,7 @@ impl HushroomRootView {
         // The field or button that had the focus went away, as the composer
         // does when its conversation closes. Skip on Android so root focus
         // never fights GpuiInputActivity / soft-keyboard IME state.
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         cx.on_focus_lost(window, |view, window, cx| window.focus(&view.focus, cx))
             .detach();
         // Redraw when an animation on screen has its next frame due, and
@@ -235,7 +235,7 @@ impl Render for HushroomRootView {
         let palette = cx.global::<HushroomPalette>().clone();
         let viewport = resolve_viewport(window, cx);
         let compact_shell = common::is_compact_shell_width(viewport.width_px);
-        let android_bottom_inset = if cfg!(target_os = "android") {
+        let android_bottom_inset = if cfg!(any(target_os = "android", target_os = "ios")) {
             let ime_px = crate::platform_hooks::ime_bottom_inset_px().max(0) as f32
                 / window.scale_factor().max(1.0);
             viewport.safe_area.bottom.max(ime_px)
@@ -599,7 +599,7 @@ impl Render for HushroomRootView {
                                 }
                                 true
                             }
-                        } else if cfg!(target_os = "android") {
+                        } else if cfg!(any(target_os = "android", target_os = "ios")) {
                             if !crate::platform_hooks::ime_active() {
                                 crate::platform_hooks::move_task_to_back();
                             }

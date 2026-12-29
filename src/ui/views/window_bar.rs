@@ -75,7 +75,7 @@ pub fn render_window_bar(
     let is_narrow = vp.width_px < 720.0;
     let is_medium = vp.width_px < 1040.0;
     let is_macos = cfg!(target_os = "macos");
-    let is_android = cfg!(target_os = "android");
+    let is_android = cfg!(any(target_os = "android", target_os = "ios"));
     // On a phone the navigation drawer already carries the Inbox, Events,
     // Settings and Theme Studio entries, so the bar keeps only the drawer
     // trigger, the mark and Jump to chat.
@@ -679,7 +679,7 @@ fn render_theme_studio_popover(
         });
 
     let st_sty = store.clone();
-    let compact_style_labels = cfg!(target_os = "android");
+    let compact_style_labels = cfg!(any(target_os = "android", target_os = "ios"));
     let style_seg = SegmentedControl::new("wb-client-style-seg")
         .with_control_size(ControlSize::Xs)
         .full_width(true)
@@ -809,7 +809,7 @@ pub fn render_status_bar(
     _window: &Window,
     cx: &App,
 ) -> Option<gpui::AnyElement> {
-    if cfg!(target_os = "android") {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
         return None;
     }
     let s = store.read(cx);

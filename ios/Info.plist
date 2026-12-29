@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+    "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>Hushroom</string>
+    <key>CFBundleIdentifier</key>
+    <string>org.hivetalk.hushroom</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Hushroom</string>
+    <key>CFBundleDisplayName</key>
+    <string>Hushroom</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.6</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSRequiresIPhoneOS</key>
+    <true />
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
+    <key>UILaunchStoryboardName</key>
+    <string>LaunchScreen</string>
+    <key>UIRequiredDeviceCapabilities</key>
+    <array>
+        <string>arm64</string>
+        <string>metal</string>
+    </array>
+    <key>UIApplicationSceneManifest</key>
+    <dict>
+        <key>UIApplicationSupportsMultipleScenes</key>
+        <false/>
+        <key>UISceneConfigurations</key>
+        <dict>
+            <key>UIWindowSceneSessionRoleApplication</key>
+            <array>
+                <dict>
+                    <key>UISceneConfigurationName</key>
+                    <string>Default Configuration</string>
+                    <key>UISceneDelegateClassName</key>
+                    <string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+                </dict>
+            </array>
+        </dict>
+    </dict>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+    <key>UISupportedInterfaceOrientations~ipad</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+    <key>UIStatusBarHidden</key>
+    <false />
+    <key>CADisableMinimumFrameDurationOnPhone</key>
+    <true />
+    <key>UIRequiresFullScreen</key>
+    <true />
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <!-- Hushroom connects to user-chosen relays and Blossom media
+             servers; local development relays are plain ws/http. -->
+        <key>NSAllowsArbitraryLoads</key>
+        <true />
+    </dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Hushroom needs the microphone for voice and video calls.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Hushroom needs the camera for video calls and sharing photos.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>Hushroom needs access to your photo library to share images.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>org.hivetalk.hushroom</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>hushroom</string>
+                <string>cordn</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

@@ -207,7 +207,7 @@ struct System<'a>(&'a AsyncApp, &'a Path);
 
 /// The lock's file: beside the default data folder whichever folder this
 /// start uses, because the keychain item is one per user.
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn first_use_lock(_root: &Path) -> anyhow::Result<PathBuf> {
     let folder = hushroom_core::user_directory()
         .ok_or_else(|| anyhow::anyhow!("there is no application data directory"))?;
@@ -217,7 +217,7 @@ fn first_use_lock(_root: &Path) -> anyhow::Result<PathBuf> {
 
 /// Android has no `directories` home to ask, so the start's own data folder
 /// is the per-user place for the lock — it is the only one the install has.
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 fn first_use_lock(root: &Path) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(root)?;
     Ok(root.join("keychain.lock"))
@@ -276,7 +276,7 @@ impl Keychain for System<'_> {
                 .spawn(async { credential_manager::read() });
             read.await
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let read = self
                 .0
@@ -284,7 +284,7 @@ impl Keychain for System<'_> {
                 .spawn(async { crate::platform_hooks::read_keystore() });
             read.await
         }
-        #[cfg(not(any(target_os = "linux", windows, target_os = "android")))]
+        #[cfg(not(any(target_os = "linux", windows, target_os = "android", target_os = "ios")))]
         {
             let read = self.0.update(|cx| cx.read_credentials(ITEM));
             Ok(read.await?.map(|(_, secret)| secret))
@@ -309,7 +309,7 @@ impl Keychain for System<'_> {
                 .spawn(async move { credential_manager::write(&secret) });
             write.await
         }
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let secret = secret.to_vec();
             let write = self
@@ -329,7 +329,8 @@ impl Keychain for System<'_> {
             target_os = "linux",
             windows,
             target_os = "macos",
-            target_os = "android"
+            target_os = "android",
+            target_os = "ios"
         )))]
         {
             let write = self
@@ -392,8 +393,8 @@ async fn fetch(keychain: &impl Keychain, sealed: bool) -> Result<DeviceKey, Stri
 /// looked at. It waits for the person where the system asks them something.
 pub async fn unlock(cx: &AsyncApp, root: &Path) {
     let switch = std::env::var(SWITCH).ok();
-    let release =
-        cfg!(target_os = "android") || build_info::current().channel() != Channel::Development;
+    let release = cfg!(any(target_os = "android", target_os = "ios"))
+        || build_info::current().channel() != Channel::Development;
     let storage = hushroom_core::cordn_chat::key_storage(root);
     match plan(switch.as_deref(), release, storage) {
         Plan::Leave => {

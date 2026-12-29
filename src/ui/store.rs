@@ -255,7 +255,7 @@ pub enum SettingsSection {
 
 impl SettingsSection {
     pub fn all_visible() -> &'static [Self] {
-        #[cfg(all(target_os = "android", feature = "voice"))]
+        #[cfg(all(any(target_os = "android", target_os = "ios"), feature = "voice"))]
         {
             &[
                 Self::Account,
@@ -271,7 +271,7 @@ impl SettingsSection {
                 Self::About,
             ]
         }
-        #[cfg(all(target_os = "android", not(feature = "voice")))]
+        #[cfg(all(any(target_os = "android", target_os = "ios"), not(feature = "voice")))]
         {
             &[
                 Self::Account,
@@ -286,7 +286,7 @@ impl SettingsSection {
                 Self::About,
             ]
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             &[
                 Self::Account,
@@ -1226,7 +1226,7 @@ impl HushroomStore {
         // links) land in platform_hooks from binder threads; move them into
         // the store on a cadence so they survive sign-in and room sync.
         // Android-only: nothing else feeds the queues.
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         let external_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -1247,7 +1247,7 @@ impl HushroomStore {
                 }
             }
         }));
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let external_task: Option<Task<()>> = None;
 
         // Whether linked Nostr notes are looked up, before the backend
@@ -3226,7 +3226,7 @@ impl HushroomStore {
 
     /// Moves OS-delivered intents into the store's pending slots, then tries
     /// to act on everything queued.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     fn ingest_external(
         &mut self,
         links: Vec<String>,
@@ -3330,7 +3330,7 @@ impl HushroomStore {
 
     fn sync_input_meter(&mut self, cx: &mut Context<Self>) {
         let quick_meter =
-            self.quick_mic_open && (!cfg!(target_os = "android") || self.mic_meter_armed);
+            self.quick_mic_open && (!cfg!(any(target_os = "android", target_os = "ios")) || self.mic_meter_armed);
         let should_run = self.testing_mic || quick_meter;
         if !should_run {
             self.input_meter = None;
@@ -5287,14 +5287,14 @@ fn error_toast(message: &str) -> (String, Option<String>) {
 fn composer_placeholder(state: &hushroom_core::application::AppState) -> SharedString {
     match state.selected_room() {
         Some(room) if room.direct => {
-            if cfg!(target_os = "android") {
+            if cfg!(any(target_os = "android", target_os = "ios")) {
                 format!("Message @{}", room.name).into()
             } else {
                 format!("Message @{} — Enter to send · Shift+Enter for new line", room.name).into()
             }
         }
         Some(room) => {
-            if cfg!(target_os = "android") {
+            if cfg!(any(target_os = "android", target_os = "ios")) {
                 format!("Message #{}", room.name).into()
             } else {
                 format!("Message #{} — Enter to send · Shift+Enter for new line", room.name).into()

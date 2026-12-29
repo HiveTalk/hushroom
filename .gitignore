@@ -1,5 +1,8 @@
 /target
 /crates/hushroom-android/target
+/crates/hushroom-ios/target
+/ios/build/
+/ios/Hushroom.xcodeproj/
 /android/.gradle/
 /android/build/
 /android/app/build/

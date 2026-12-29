@@ -238,7 +238,7 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
     let st3 = store.clone();
     let st4 = store.clone();
 
-    const ALERTS: (&str, &str) = if cfg!(target_os = "android") {
+    const ALERTS: (&str, &str) = if cfg!(any(target_os = "android", target_os = "ios")) {
         (
             "Enable Notifications",
             "Show Android alerts when new messages or calls arrive.",
@@ -249,7 +249,7 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
             "Show native OS toast alerts when new messages or calls arrive.",
         )
     };
-    const TEXT: (&str, &str) = if cfg!(target_os = "android") {
+    const TEXT: (&str, &str) = if cfg!(any(target_os = "android", target_os = "ios")) {
         (
             "Show Message Text Preview",
             "Include message excerpts in notification banners.",
@@ -271,7 +271,7 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
 
     let card = Card::new()
         .density(CardDensity::Compact)
-        .title(if cfg!(target_os = "android") {
+        .title(if cfg!(any(target_os = "android", target_os = "ios")) {
             "Notifications"
         } else {
             "Desktop Notifications & Tray"
@@ -342,7 +342,7 @@ pub fn render_notifications(store: &Entity<HushroomStore>, cx: &App) -> gpui::An
             &p,
         ))
     };
-    let card = if cfg!(target_os = "android") {
+    let card = if cfg!(any(target_os = "android", target_os = "ios")) {
         let _ = (TRAY, close_tray, st4);
         card
     } else if TRAY_ICON {
@@ -681,7 +681,7 @@ pub fn render_advanced(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
     let st5 = store.clone();
     let st_clear = store.clone();
 
-    let is_android = cfg!(target_os = "android");
+    let is_android = cfg!(any(target_os = "android", target_os = "ios"));
 
     Card::new()
         .density(CardDensity::Compact)
@@ -1033,7 +1033,7 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
                 ),
         )
         .child({
-            let is_android = cfg!(target_os = "android");
+            let is_android = cfg!(any(target_os = "android", target_os = "ios"));
             let rel_for_alert = rel.clone();
             let rel_for_footer = rel.clone();
             let target_reason = install_target.as_ref().and_then(|res| res.as_ref().err().cloned());
