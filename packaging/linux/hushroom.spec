@@ -9,7 +9,7 @@ Release:        1%{?dist}
 Summary:        Sovereign E2EE Cordn MLS desktop messenger with LiveKit calls
 
 License:        GPL-3.0-or-later
-URL:            https://github.com/aljazceru/hushroom
+URL:            https://github.com/HiveTalk/hushroom
 Source0:        hushroom-%{version}.tar.gz
 
 ExclusiveArch:  x86_64
