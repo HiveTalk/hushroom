@@ -49,6 +49,89 @@ fn linux_window_identity(options: &mut WindowOptions) {
 #[cfg(all(feature = "desktop", not(target_os = "linux")))]
 fn linux_window_identity(_: &mut WindowOptions) {}
 
+/// Linux desktop integration, self-installed on startup: Wayland compositors
+/// match the window's app id to `org.hivetalk.Hushroom.desktop` for the dock
+/// icon, but the tar.gz ships no installer, so nothing ever placed that file
+/// where the shell looks. Writes the desktop file (with Exec pointing at the
+/// real binary, or the AppImage itself when running inside one) and the icons
+/// into the user's XDG data dirs, only when missing or stale. Best-effort: a
+/// read-only home or a missing dir must never block startup.
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+fn install_linux_desktop_integration() {
+    use std::path::Path;
+    fn write_if_stale(path: &Path, content: &[u8]) {
+        let stale = match std::fs::read(path) {
+            Ok(existing) => existing != content,
+            Err(_) => true,
+        };
+        if stale {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(path, content);
+        }
+    }
+
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(|home| home.join(".local/share"))
+        });
+    let Some(data_home) = data_home else { return };
+
+    // The desktop entry spec quotes Exec paths holding spaces in double quotes.
+    fn exec_quote(path: &Path) -> String {
+        let s = path.to_string_lossy();
+        if s.contains(' ') {
+            format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+        } else {
+            s.into_owned()
+        }
+    }
+    let exe = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .or_else(|| std::env::current_exe().ok());
+    let Some(exe) = exe else { return };
+
+    let template = include_str!("../packaging/linux/org.hivetalk.Hushroom.desktop");
+    let exec_line = format!("Exec={} --open-link %u", exec_quote(&exe));
+    let mut entry = String::with_capacity(template.len() + exe.as_os_str().len());
+    for line in template.lines() {
+        if line.starts_with("Exec=") {
+            entry.push_str(&exec_line);
+        } else {
+            entry.push_str(line);
+        }
+        entry.push('\n');
+    }
+
+    write_if_stale(
+        &data_home.join("applications/org.hivetalk.Hushroom.desktop"),
+        entry.as_bytes(),
+    );
+    write_if_stale(
+        &data_home.join("icons/hicolor/256x256/apps/org.hivetalk.Hushroom.png"),
+        include_bytes!("../packaging/linux/org.hivetalk.Hushroom.png"),
+    );
+    write_if_stale(
+        &data_home.join("icons/hicolor/scalable/apps/org.hivetalk.Hushroom.svg"),
+        include_bytes!("../packaging/icon.svg"),
+    );
+}
+
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+fn maybe_install_linux_desktop_integration() {
+    std::thread::spawn(install_linux_desktop_integration);
+}
+
+#[cfg(all(feature = "desktop", not(target_os = "linux")))]
+fn maybe_install_linux_desktop_integration() {}
+
 #[cfg(feature = "cordn")]
 mod keychain_wait;
 pub mod layout_prefs;
@@ -79,6 +162,7 @@ pub fn run(
     background: bool,
     open_link: Option<String>,
 ) -> Result<Exit> {
+    maybe_install_linux_desktop_integration();
     let mut layout = layout_prefs::Layout::read(&root);
     let instance = if preview {
         None
