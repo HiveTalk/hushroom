@@ -58,10 +58,50 @@ pub(super) fn version_spec(version: usize, ec: QrEcLevel) -> VersionSpec {
         (5, QrEcLevel::Quartile) => VersionSpec { total_codewords: 134, ec_per_block: 18, num_blocks: 4 },
         (5, QrEcLevel::High) => VersionSpec { total_codewords: 134, ec_per_block: 22, num_blocks: 4 },
 
-        (_, QrEcLevel::Low) => VersionSpec { total_codewords: 172, ec_per_block: 18, num_blocks: 2 },
-        (_, QrEcLevel::Medium) => VersionSpec { total_codewords: 172, ec_per_block: 16, num_blocks: 4 },
-        (_, QrEcLevel::Quartile) => VersionSpec { total_codewords: 172, ec_per_block: 24, num_blocks: 4 },
-        (_, QrEcLevel::High) => VersionSpec { total_codewords: 172, ec_per_block: 28, num_blocks: 4 },
+        (6, QrEcLevel::Low) => VersionSpec { total_codewords: 172, ec_per_block: 18, num_blocks: 2 },
+        (6, QrEcLevel::Medium) => VersionSpec { total_codewords: 172, ec_per_block: 16, num_blocks: 4 },
+        (6, QrEcLevel::Quartile) => VersionSpec { total_codewords: 172, ec_per_block: 24, num_blocks: 4 },
+        (6, QrEcLevel::High) => VersionSpec { total_codewords: 172, ec_per_block: 28, num_blocks: 4 },
+
+        (7, QrEcLevel::Low) => VersionSpec { total_codewords: 196, ec_per_block: 20, num_blocks: 2 },
+        (7, QrEcLevel::Medium) => VersionSpec { total_codewords: 196, ec_per_block: 18, num_blocks: 4 },
+        (7, QrEcLevel::Quartile) => VersionSpec { total_codewords: 196, ec_per_block: 18, num_blocks: 6 },
+        (7, QrEcLevel::High) => VersionSpec { total_codewords: 196, ec_per_block: 26, num_blocks: 5 },
+
+        (8, QrEcLevel::Low) => VersionSpec { total_codewords: 242, ec_per_block: 24, num_blocks: 2 },
+        (8, QrEcLevel::Medium) => VersionSpec { total_codewords: 242, ec_per_block: 22, num_blocks: 4 },
+        (8, QrEcLevel::Quartile) => VersionSpec { total_codewords: 242, ec_per_block: 22, num_blocks: 6 },
+        (8, QrEcLevel::High) => VersionSpec { total_codewords: 242, ec_per_block: 26, num_blocks: 6 },
+
+        (9, QrEcLevel::Low) => VersionSpec { total_codewords: 292, ec_per_block: 30, num_blocks: 2 },
+        (9, QrEcLevel::Medium) => VersionSpec { total_codewords: 292, ec_per_block: 22, num_blocks: 5 },
+        (9, QrEcLevel::Quartile) => VersionSpec { total_codewords: 292, ec_per_block: 20, num_blocks: 8 },
+        (9, QrEcLevel::High) => VersionSpec { total_codewords: 292, ec_per_block: 24, num_blocks: 8 },
+
+        (10, QrEcLevel::Low) => VersionSpec { total_codewords: 346, ec_per_block: 18, num_blocks: 4 },
+        (10, QrEcLevel::Medium) => VersionSpec { total_codewords: 346, ec_per_block: 26, num_blocks: 5 },
+        (10, QrEcLevel::Quartile) => VersionSpec { total_codewords: 346, ec_per_block: 24, num_blocks: 8 },
+        (10, QrEcLevel::High) => VersionSpec { total_codewords: 346, ec_per_block: 28, num_blocks: 8 },
+
+        (11, QrEcLevel::Low) => VersionSpec { total_codewords: 404, ec_per_block: 20, num_blocks: 4 },
+        (11, QrEcLevel::Medium) => VersionSpec { total_codewords: 404, ec_per_block: 30, num_blocks: 5 },
+        (11, QrEcLevel::Quartile) => VersionSpec { total_codewords: 404, ec_per_block: 28, num_blocks: 8 },
+        (11, QrEcLevel::High) => VersionSpec { total_codewords: 404, ec_per_block: 24, num_blocks: 11 },
+
+        (12, QrEcLevel::Low) => VersionSpec { total_codewords: 466, ec_per_block: 24, num_blocks: 4 },
+        (12, QrEcLevel::Medium) => VersionSpec { total_codewords: 466, ec_per_block: 22, num_blocks: 8 },
+        (12, QrEcLevel::Quartile) => VersionSpec { total_codewords: 466, ec_per_block: 26, num_blocks: 10 },
+        (12, QrEcLevel::High) => VersionSpec { total_codewords: 466, ec_per_block: 28, num_blocks: 11 },
+
+        (13, QrEcLevel::Low) => VersionSpec { total_codewords: 532, ec_per_block: 26, num_blocks: 4 },
+        (13, QrEcLevel::Medium) => VersionSpec { total_codewords: 532, ec_per_block: 22, num_blocks: 9 },
+        (13, QrEcLevel::Quartile) => VersionSpec { total_codewords: 532, ec_per_block: 24, num_blocks: 12 },
+        (13, QrEcLevel::High) => VersionSpec { total_codewords: 532, ec_per_block: 22, num_blocks: 16 },
+
+        (_, QrEcLevel::Low) => VersionSpec { total_codewords: 581, ec_per_block: 30, num_blocks: 4 },
+        (_, QrEcLevel::Medium) => VersionSpec { total_codewords: 581, ec_per_block: 24, num_blocks: 9 },
+        (_, QrEcLevel::Quartile) => VersionSpec { total_codewords: 581, ec_per_block: 20, num_blocks: 16 },
+        (_, QrEcLevel::High) => VersionSpec { total_codewords: 581, ec_per_block: 24, num_blocks: 16 },
     }
 }
 
@@ -138,4 +178,33 @@ pub(super) fn mask_bit(mask: u8, r: usize, c: usize) -> bool {
         6 => ((r * c) % 2 + (r * c) % 3) % 2 == 0,
         _ => ((r + c) % 2 + (r * c) % 3) % 2 == 0,
     }
+}
+
+/// Alignment-pattern center coordinates per ISO/IEC 18004 Table E.1 (Versions 1..=14).
+pub(super) fn alignment_positions(version: usize) -> &'static [usize] {
+    match version {
+        1 => &[],
+        2 => &[6, 18],
+        3 => &[6, 22],
+        4 => &[6, 26],
+        5 => &[6, 30],
+        6 => &[6, 34],
+        7 => &[6, 22, 38],
+        8 => &[6, 24, 42],
+        9 => &[6, 26, 46],
+        10 => &[6, 28, 50],
+        11 => &[6, 30, 54],
+        12 => &[6, 32, 58],
+        13 => &[6, 34, 62],
+        _ => &[6, 26, 46, 66],
+    }
+}
+
+/// 18-bit version information block (BCH (18, 6), generator 0x1F25) for Versions 7+.
+pub(super) fn version_info_bits(version: usize) -> u32 {
+    let mut rem = version as u32;
+    for _ in 0..12 {
+        rem = (rem << 1) ^ (((rem >> 11) & 1) * 0x1F25);
+    }
+    ((version as u32) << 12) | (rem & 0xFFF)
 }

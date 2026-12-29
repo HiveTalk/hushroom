@@ -2,9 +2,10 @@
 //!
 //! Upstream reference: `reference/shadcn-ui/apps/v4/app/(app)/(root)/cards/qr-connect.tsx`.
 //!
-//! Encodes real ISO/IEC 18004 Byte-Mode QR matrices across Versions 1–6 (`21×21` through `41×41`
+//! Encodes real ISO/IEC 18004 Byte-Mode QR matrices across Versions 1–14 (`21×21` through `73×73`
 //! modules) with GF(256) Reed-Solomon error correction (`Low`, `Medium`, `Quartile`, `High`),
-//! Version 2–6 alignment patterns, BCH `(15, 5)` format info bits, and 8-mask penalty scoring.
+//! alignment patterns, BCH `(15, 5)` format info bits, BCH `(18, 6)` version information for
+//! Versions 7+, and 8-mask penalty scoring.
 //! Defaults to `min_version = 3` (`29×29`+ modules) and [`QrEcLevel::Quartile`] (`25%` symbol
 //! recovery) so codes look crisp, dense, and scan reliably on physical cameras.
 
@@ -47,9 +48,9 @@ impl QrCode {
         self
     }
 
-    /// Minimum QR version `1..=6` (`21×21` up to `41×41` modules; default `3` = `29×29`).
+    /// Minimum QR version `1..=14` (`21×21` up to `73×73` modules; default `3` = `29×29`).
     pub fn min_version(mut self, version: usize) -> Self {
-        self.min_version = version.clamp(1, 6);
+        self.min_version = version.clamp(1, encoder::MAX_VERSION);
         self
     }
 
@@ -130,6 +131,38 @@ impl RenderOnce for QrCode {
 mod tests {
     use super::reed_solomon::format_bits;
     use super::*;
+
+
+    #[test]
+    fn long_payloads_upgrade_beyond_v6_without_truncation() {
+        // A nostrconnect:// sign-in URI (~290 bytes) must encode in full: before
+        // Versions 7+ were supported it silently truncated mid-relay.
+        let uri = format!(
+            "nostrconnect://{}?relay=wss%3A%2F%2Frelay.nsec.app&relay=wss%3A%2F%2Frelay.damus.io&relay=wss%3A%2F%2Fnos.lol&perms=get_public_key%2Csign_event%2Cnip44_encrypt%2Cnip44_decrypt%2Cping&name=Hushroom&secret={}",
+            "a".repeat(64),
+            "s".repeat(24),
+        );
+        assert!(uri.len() > 250);
+        let m = encode_qr(uri.as_bytes(), 3, QrEcLevel::Quartile);
+        assert!(m.version >= 11, "uri needs v11+, got v{}", m.version);
+        assert_eq!(m.dimension, 17 + 4 * m.version);
+
+        // v7+ matrices carry the 18-bit version information blocks.
+        let v7 = encode_qr(&"x".repeat(150).into_bytes(), 7, QrEcLevel::Low);
+        assert_eq!(v7.version, 7);
+        assert_eq!(v7.dimension, 45);
+        // Version 7 info bits are the ISO worked example 0x07C94; bit 0 sits at
+        // (dim - 11, 0) and its mirror at (0, dim - 11).
+        let bits = super::reed_solomon::version_info_bits(7);
+        assert_eq!(bits, 0x07C94);
+        for i in 0..18usize {
+            let bit = ((bits >> i) & 1) != 0;
+            let a = 45 - 11 + i % 3;
+            let b = i / 3;
+            assert_eq!(v7.get(a, b), bit, "bottom-left copy bit {i}");
+            assert_eq!(v7.get(b, a), bit, "top-right copy bit {i}");
+        }
+    }
 
     #[test]
     fn encodes_iso_18004_versions_with_valid_finders_and_format_bch() {

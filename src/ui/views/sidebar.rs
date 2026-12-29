@@ -1059,7 +1059,6 @@ false,
     let store_deaf = store.clone();
     let store_settings = store.clone();
     let store_logout = store.clone();
-    let store_logout_col = store.clone();
     let preview_mode = store.read(cx).app.state.preview;
     let store_mic_sel = store.clone();
     let store_spk_sel = store.clone();
@@ -2109,74 +2108,6 @@ false,
                     .items_center()
                     .gap_1()
                     .children(collapsed_voice)
-                    .child(icon_btn(
-                        "account-mute",
-                        if shown_muted {
-                            Lucide::MicOff
-                        } else {
-                            Lucide::Mic
-                        },
-                        mute_tooltip,
-                        shown_muted,
-                        Side::Right,
-                        &p,
-                        move |_, cx| {
-                            store_mute.update(cx, |st, cx| {
-                                st.toggle_mute_control(cx);
-                            });
-                        },
-                    ))
-                    .child(icon_btn(
-                        "account-deafen",
-                        Lucide::Headphones,
-                        deafen_tooltip,
-                        shown_deafened,
-                        Side::Right,
-                        &p,
-                        move |_, cx| {
-                            let _ = (&dev_btn_toggle, &dev_ear_toggle);
-                            store_deaf.update(cx, |st, cx| {
-                                st.toggle_deafen_control(cx);
-                            });
-                        },
-                    ))
-                    .child(quick_dev_popover)
-                    .child(icon_btn(
-                        "account-settings-btn",
-                        Lucide::Settings,
-                        "User Settings (Ctrl+,)",
-                        false,
-                        Side::Right,
-                        &p,
-                        move |_, cx| {
-                            store_settings.update(cx, |st, cx| {
-                                st.open_settings(SettingsSection::Account, cx);
-                            });
-                        },
-                    ))
-                    .child(icon_btn(
-                        "account-logout-btn-collapsed",
-                        Lucide::LogOut,
-                        if preview_mode {
-                            "Exit Preview"
-                        } else {
-                            "Sign Out"
-                        },
-                        false,
-                        Side::Right,
-                        &p,
-                        move |_, cx| {
-                            store_logout_col.update(cx, |st, cx| {
-                                if st.app.state.preview {
-                                    st.dispatch(Action::Logout, cx);
-                                } else {
-                                    st.confirm_sign_out = true;
-                                    cx.notify();
-                                }
-                            });
-                        },
-                    ))
-                    .child(div().w(px(32.0)).h(px(1.0)).bg(p.line))
                     .child(account_ctx),
             )
             .into_any_element()
