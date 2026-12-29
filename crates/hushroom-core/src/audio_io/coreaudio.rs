@@ -1,23 +1,29 @@
-//! Sound through Core Audio on macOS.
+//! Sound through Core Audio on macOS, and through its RemoteIO output
+//! unit on iOS, where there is one output device and no way to choose it.
 
+#[cfg(target_os = "macos")]
+use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::{
-    alloc::{Layout, alloc_zeroed, dealloc},
     collections::VecDeque,
     ffi::c_void,
     ptr,
-    sync::{
-        Arc, Condvar, Mutex, MutexGuard,
-        atomic::{AtomicI32, Ordering},
-    },
+    sync::{Arc, Condvar, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
+#[cfg(target_os = "macos")]
+use std::sync::atomic::AtomicI32;
+#[cfg(any(target_os = "macos", test))]
+use std::sync::atomic::Ordering;
 
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
 
-use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use anyhow::{Result, bail, ensure};
+#[cfg(target_os = "macos")]
+use anyhow::{Context as _, anyhow};
 
 use super::Format;
+#[cfg(target_os = "macos")]
 use crate::voice::NAMED;
 
 const fn fourcc(bytes: &[u8; 4]) -> u32 {
@@ -28,8 +34,12 @@ const fn fourcc(bytes: &[u8; 4]) -> u32 {
 }
 
 const K_AUDIO_UNIT_TYPE_OUTPUT: u32 = fourcc(b"auou");
+#[cfg(target_os = "macos")]
 const K_AUDIO_UNIT_SUBTYPE_HAL_OUTPUT: u32 = fourcc(b"ahal");
+#[cfg(target_os = "macos")]
 const K_AUDIO_UNIT_SUBTYPE_DEFAULT_OUTPUT: u32 = fourcc(b"def ");
+#[cfg(target_os = "ios")]
+const K_AUDIO_UNIT_SUBTYPE_REMOTE_IO: u32 = fourcc(b"rioc");
 const K_AUDIO_UNIT_MANUFACTURER_APPLE: u32 = fourcc(b"appl");
 
 const K_AUDIO_FORMAT_LINEAR_PCM: u32 = fourcc(b"lpcm");
@@ -37,42 +47,67 @@ const K_AUDIO_FORMAT_FLAG_IS_FLOAT: u32 = 1 << 0;
 const K_AUDIO_FORMAT_FLAG_IS_SIGNED_INTEGER: u32 = 1 << 2;
 const K_AUDIO_FORMAT_FLAG_IS_PACKED: u32 = 1 << 3;
 
+#[cfg(target_os = "macos")]
 const K_AUDIO_UNIT_SCOPE_GLOBAL: u32 = 0;
 const K_AUDIO_UNIT_SCOPE_INPUT: u32 = 1;
 const K_AUDIO_UNIT_SCOPE_OUTPUT: u32 = 2;
 
 const K_AUDIO_UNIT_PROPERTY_STREAM_FORMAT: u32 = 8;
 const K_AUDIO_UNIT_PROPERTY_SET_RENDER_CALLBACK: u32 = 23;
+#[cfg(target_os = "macos")]
 const K_AUDIO_OUTPUT_UNIT_PROPERTY_CURRENT_DEVICE: u32 = 2000;
+#[cfg(target_os = "macos")]
 const K_AUDIO_OUTPUT_UNIT_PROPERTY_ENABLE_IO: u32 = 2003;
+#[cfg(target_os = "macos")]
 const K_AUDIO_OUTPUT_UNIT_PROPERTY_SET_INPUT_CALLBACK: u32 = 2005;
 
+#[cfg(target_os = "macos")]
 const K_AUDIO_OBJECT_SYSTEM_OBJECT: u32 = 1;
+#[cfg(target_os = "macos")]
 const K_AUDIO_OBJECT_PROPERTY_SCOPE_GLOBAL: u32 = fourcc(b"glob");
+#[cfg(target_os = "macos")]
 const K_AUDIO_OBJECT_PROPERTY_SCOPE_INPUT: u32 = fourcc(b"inpt");
+#[cfg(target_os = "macos")]
 const K_AUDIO_OBJECT_PROPERTY_SCOPE_OUTPUT: u32 = fourcc(b"outp");
+#[cfg(target_os = "macos")]
 const K_AUDIO_OBJECT_PROPERTY_ELEMENT_MAIN: u32 = 0;
+#[cfg(target_os = "macos")]
 const K_AUDIO_HARDWARE_PROPERTY_DEVICES: u32 = fourcc(b"dev#");
+#[cfg(target_os = "macos")]
 const K_AUDIO_HARDWARE_PROPERTY_DEFAULT_INPUT_DEVICE: u32 = fourcc(b"dIn ");
+#[cfg(target_os = "macos")]
 const K_AUDIO_HARDWARE_PROPERTY_DEFAULT_OUTPUT_DEVICE: u32 = fourcc(b"dOut");
+#[cfg(target_os = "macos")]
 const K_AUDIO_DEVICE_PROPERTY_DEVICE_NAME: u32 = fourcc(b"name");
+#[cfg(target_os = "macos")]
 const K_AUDIO_DEVICE_PROPERTY_LATENCY: u32 = fourcc(b"ltnc");
+#[cfg(target_os = "macos")]
 const K_AUDIO_DEVICE_PROPERTY_STREAM_CONFIGURATION: u32 = fourcc(b"slay");
+#[cfg(target_os = "macos")]
 const K_AUDIO_DEVICE_PROPERTY_SAFETY_OFFSET: u32 = fourcc(b"saft");
+#[cfg(target_os = "macos")]
 const K_AUDIO_DEVICE_PROPERTY_NOMINAL_SAMPLE_RATE: u32 = fourcc(b"nsrt");
+#[cfg(target_os = "macos")]
 const K_AUDIO_DEVICE_PROPERTY_ACTUAL_SAMPLE_RATE: u32 = fourcc(b"asrt");
+#[cfg(target_os = "macos")]
 const K_AUDIO_DEVICE_PROPERTY_BUFFER_FRAME_SIZE: u32 = fourcc(b"fsiz");
 
 const PARAM_ERR: i32 = -50;
 const DEFAULT_QUEUE: Duration = Duration::from_millis(200);
+#[cfg(target_os = "ios")]
+const IOS_TAIL_GRACE: Duration = Duration::from_millis(25);
+#[cfg(target_os = "macos")]
 const RECORDING: Duration = Duration::from_millis(200);
+#[cfg(target_os = "macos")]
 const INPUT_CALLBACK_FRAMES: u32 = 8192;
 const NEED_MORE_INPUT: i32 = i32::from_be_bytes(*b"dfni");
 
 type OSStatus = i32;
 type AudioUnit = *mut c_void;
 type AudioComponent = *mut c_void;
+#[cfg(target_os = "macos")]
 type AudioObjectID = u32;
+#[cfg(target_os = "macos")]
 type AudioDeviceID = AudioObjectID;
 type AudioConverterRef = *mut c_void;
 
@@ -111,6 +146,7 @@ struct AudioBufferList {
     buffers: [AudioBuffer; 1],
 }
 
+#[cfg(target_os = "macos")]
 #[repr(C)]
 struct AudioObjectPropertyAddress {
     selector: u32,
@@ -161,6 +197,7 @@ unsafe extern "C" {
         data: *mut c_void,
         data_size: *mut u32,
     ) -> OSStatus;
+    #[cfg(target_os = "macos")]
     fn AudioUnitRender(
         unit: AudioUnit,
         flags: *mut u32,
@@ -192,6 +229,7 @@ unsafe extern "C" {
     ) -> OSStatus;
 }
 
+#[cfg(target_os = "macos")]
 #[link(name = "CoreAudio", kind = "framework")]
 unsafe extern "C" {
     fn AudioObjectGetPropertyDataSize(
@@ -292,6 +330,7 @@ impl Ring {
         count
     }
 
+    #[cfg(any(target_os = "macos", test))]
     fn write_overwrite(&mut self, bytes: &[u8]) {
         if bytes.len() >= self.capacity() {
             self.read = 0;
@@ -316,6 +355,7 @@ impl Ring {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn address(selector: u32, scope: u32) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress {
         selector,
@@ -324,6 +364,7 @@ fn address(selector: u32, scope: u32) -> AudioObjectPropertyAddress {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn object_property<T>(object: AudioObjectID, selector: u32, scope: u32) -> Result<T> {
     let address = address(selector, scope);
     let mut value = std::mem::MaybeUninit::<T>::uninit();
@@ -349,6 +390,7 @@ fn object_property<T>(object: AudioObjectID, selector: u32, scope: u32) -> Resul
     Ok(unsafe { value.assume_init() })
 }
 
+#[cfg(target_os = "macos")]
 fn object_property_size(object: AudioObjectID, selector: u32, scope: u32) -> Result<u32> {
     let address = address(selector, scope);
     let mut size = 0;
@@ -360,6 +402,7 @@ fn object_property_size(object: AudioObjectID, selector: u32, scope: u32) -> Res
     Ok(size)
 }
 
+#[cfg(target_os = "macos")]
 fn scoped(input: bool) -> u32 {
     if input {
         K_AUDIO_OBJECT_PROPERTY_SCOPE_INPUT
@@ -368,6 +411,7 @@ fn scoped(input: bool) -> u32 {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn default_device(input: bool) -> Result<AudioDeviceID> {
     let selector = if input {
         K_AUDIO_HARDWARE_PROPERTY_DEFAULT_INPUT_DEVICE
@@ -383,6 +427,7 @@ fn default_device(input: bool) -> Result<AudioDeviceID> {
     Ok(device)
 }
 
+#[cfg(target_os = "macos")]
 fn device_ids() -> Result<Vec<AudioDeviceID>> {
     let size = object_property_size(
         K_AUDIO_OBJECT_SYSTEM_OBJECT,
@@ -412,6 +457,7 @@ fn device_ids() -> Result<Vec<AudioDeviceID>> {
     Ok(devices)
 }
 
+#[cfg(target_os = "macos")]
 fn has_streams(device: AudioDeviceID, input: bool) -> bool {
     let scope = scoped(input);
     let Ok(size) =
@@ -442,6 +488,7 @@ fn has_streams(device: AudioDeviceID, input: bool) -> bool {
     u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) > 0
 }
 
+#[cfg(target_os = "macos")]
 fn device_name(device: AudioDeviceID, input: bool) -> Result<String> {
     let scope = scoped(input);
     let size = object_property_size(device, K_AUDIO_DEVICE_PROPERTY_DEVICE_NAME, scope)?;
@@ -467,6 +514,7 @@ fn device_name(device: AudioDeviceID, input: bool) -> Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+#[cfg(target_os = "macos")]
 fn resolve_device(id: Option<&str>, input: bool) -> Result<Option<AudioDeviceID>> {
     let Some(id) = id.filter(|id| !id.is_empty()) else {
         return Ok(None);
@@ -632,6 +680,7 @@ fn bytes_at_rate(format: Format, rate: f64, duration: Duration) -> usize {
     (rate.max(1.0) * duration.as_secs_f64()) as usize * format.frame_bytes()
 }
 
+#[cfg(target_os = "macos")]
 fn sample_rate(device: AudioDeviceID, input: bool, fallback: u32) -> f64 {
     let actual = device_f64(device, K_AUDIO_DEVICE_PROPERTY_ACTUAL_SAMPLE_RATE, input);
     let nominal = device_f64(device, K_AUDIO_DEVICE_PROPERTY_NOMINAL_SAMPLE_RATE, input);
@@ -829,14 +878,17 @@ impl Drop for Converter {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn device_u32(device: AudioDeviceID, selector: u32, input: bool) -> u32 {
     object_property(device, selector, scoped(input)).unwrap_or(0)
 }
 
+#[cfg(target_os = "macos")]
 fn device_f64(device: AudioDeviceID, selector: u32, input: bool) -> f64 {
     object_property(device, selector, scoped(input)).unwrap_or(0.0)
 }
 
+#[cfg(target_os = "macos")]
 fn hardware_latency(device: AudioDeviceID, input: bool, fallback_rate: u32) -> Duration {
     let frames = device_u32(device, K_AUDIO_DEVICE_PROPERTY_LATENCY, input)
         + device_u32(device, K_AUDIO_DEVICE_PROPERTY_SAFETY_OFFSET, input)
@@ -923,24 +975,50 @@ impl Output {
         format: Format,
         queue: Option<Duration>,
     ) -> Result<Self> {
-        let device =
-            resolve_device(speaker, false).context("these speakers are no longer connected")?;
-        let subtype = if device.is_some() {
-            K_AUDIO_UNIT_SUBTYPE_HAL_OUTPUT
-        } else {
-            K_AUDIO_UNIT_SUBTYPE_DEFAULT_OUTPUT
+        #[cfg(target_os = "macos")]
+        let (unit, device_rate, hardware_latency) = {
+            let device = resolve_device(speaker, false)
+                .context("these speakers are no longer connected")?;
+            let subtype = if device.is_some() {
+                K_AUDIO_UNIT_SUBTYPE_HAL_OUTPUT
+            } else {
+                K_AUDIO_UNIT_SUBTYPE_DEFAULT_OUTPUT
+            };
+            let unit = Unit::new(subtype)?;
+            if let Some(device) = device {
+                unit.set_property(
+                    K_AUDIO_OUTPUT_UNIT_PROPERTY_CURRENT_DEVICE,
+                    K_AUDIO_UNIT_SCOPE_GLOBAL,
+                    0,
+                    &device,
+                )?;
+            }
+            let output_device = device.or_else(|| default_device(false).ok()).unwrap_or(0);
+            let device_rate = sample_rate(output_device, false, format.rate);
+            let hardware_latency = hardware_latency(output_device, false, format.rate);
+            (unit, device_rate, hardware_latency)
         };
-        let unit = Unit::new(subtype)?;
-        if let Some(device) = device {
-            unit.set_property(
-                K_AUDIO_OUTPUT_UNIT_PROPERTY_CURRENT_DEVICE,
-                K_AUDIO_UNIT_SCOPE_GLOBAL,
-                0,
-                &device,
-            )?;
-        }
-        let output_device = device.or_else(|| default_device(false).ok()).unwrap_or(0);
-        let device_rate = sample_rate(output_device, false, format.rate);
+        // iOS has exactly one output, which the system chooses and may move
+        // to a speaker, receiver or headset as they come and go; RemoteIO
+        // follows it. The hardware rate is the one the unit reports on its
+        // output scope, with the stream's own rate as the fallback guess,
+        // and the converter below covers any mismatch either way.
+        #[cfg(target_os = "ios")]
+        let (unit, device_rate, hardware_latency) = {
+            let _ = speaker;
+            let unit = Unit::new(K_AUDIO_UNIT_SUBTYPE_REMOTE_IO)?;
+            let device_rate = unit
+                .property::<AudioStreamBasicDescription>(
+                    K_AUDIO_UNIT_PROPERTY_STREAM_FORMAT,
+                    K_AUDIO_UNIT_SCOPE_OUTPUT,
+                    0,
+                )
+                .map(|desc| desc.sample_rate)
+                .ok()
+                .filter(|rate| (1_000.0..=768_000.0).contains(rate))
+                .unwrap_or(f64::from(format.rate));
+            (unit, device_rate, IOS_TAIL_GRACE)
+        };
         let bytes = bytes_at_rate(format, device_rate, queue.unwrap_or(DEFAULT_QUEUE))
             .max(format.frame_bytes());
         let shared = Arc::new(OutputShared::new(bytes));
@@ -974,7 +1052,7 @@ impl Output {
             format,
             device_rate,
             converter,
-            hardware_latency: hardware_latency(output_device, false, format.rate),
+            hardware_latency,
         })
     }
 
@@ -1064,6 +1142,7 @@ impl Drop for Output {
 // synchronized, and `drop` stops the unit before the shared state is released.
 unsafe impl Send for Output {}
 
+#[cfg(target_os = "macos")]
 struct InputShared {
     ring: Mutex<Ring>,
     changed: Condvar,
@@ -1075,6 +1154,7 @@ struct InputShared {
     error: AtomicI32,
 }
 
+#[cfg(target_os = "macos")]
 impl InputShared {
     fn new(unit: AudioUnit, format: Format, frames: u32, capacity_bytes: usize) -> Result<Self> {
         let frame_bytes = format.frame_bytes();
@@ -1109,6 +1189,7 @@ impl InputShared {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl Drop for InputShared {
     fn drop(&mut self) {
         // SAFETY: the input unit is stopped before this state drops, so only
@@ -1122,10 +1203,13 @@ impl Drop for InputShared {
 
 // SAFETY: Core Audio serializes callbacks for one unit; the render buffer is
 // otherwise untouched, and every byte queue access is behind the mutex.
+#[cfg(target_os = "macos")]
 unsafe impl Send for InputShared {}
 // SAFETY: as for `Send`; the raw unit is only passed back to Core Audio.
+#[cfg(target_os = "macos")]
 unsafe impl Sync for InputShared {}
 
+#[cfg(target_os = "macos")]
 extern "C" fn capture_input(
     refcon: *mut c_void,
     flags: *mut u32,
@@ -1170,6 +1254,7 @@ extern "C" fn capture_input(
     0
 }
 
+#[cfg(target_os = "macos")]
 pub struct Input {
     unit: Unit,
     shared: Arc<InputShared>,
@@ -1179,6 +1264,7 @@ pub struct Input {
     converted_at: usize,
 }
 
+#[cfg(target_os = "macos")]
 impl Input {
     pub fn open(
         microphone: Option<&str>,
@@ -1315,6 +1401,7 @@ impl Input {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl Drop for Input {
     fn drop(&mut self) {
         self.unit.stop();
@@ -1322,7 +1409,24 @@ impl Drop for Input {
 }
 
 // SAFETY: as for `Output`.
+#[cfg(target_os = "macos")]
 unsafe impl Send for Input {}
+
+/// Microphones belong to the voice build, which the first iOS port leaves
+/// out; opening one fails until it lands.
+#[cfg(target_os = "ios")]
+pub struct Input;
+
+#[cfg(target_os = "ios")]
+impl Input {
+    pub fn open(_: Option<&str>, _: &'static str, _: Format, _: Duration) -> Result<Self> {
+        bail!("Hushroom has no microphone on iOS yet")
+    }
+
+    pub fn read(&mut self, _: &mut [u8]) -> Result<()> {
+        bail!("Hushroom has no microphone on iOS yet")
+    }
+}
 
 #[cfg(test)]
 mod tests {

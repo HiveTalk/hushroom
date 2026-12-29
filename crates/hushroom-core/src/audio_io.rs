@@ -24,9 +24,9 @@ mod wasapi;
 #[cfg(target_os = "windows")]
 use wasapi as platform;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod coreaudio;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 use coreaudio as platform;
 
 #[cfg(target_os = "android")]
@@ -38,6 +38,7 @@ use aaudio as platform;
     target_os = "linux",
     target_os = "windows",
     target_os = "macos",
+    target_os = "ios",
     target_os = "android"
 )))]
 mod unsupported;
@@ -45,6 +46,7 @@ mod unsupported;
     target_os = "linux",
     target_os = "windows",
     target_os = "macos",
+    target_os = "ios",
     target_os = "android"
 )))]
 use unsupported as platform;
@@ -146,6 +148,7 @@ pub const AVAILABLE: bool = cfg!(any(
     target_os = "linux",
     target_os = "windows",
     target_os = "macos",
+    target_os = "ios",
     target_os = "android"
 ));
 
@@ -191,7 +194,7 @@ impl Format {
     /// The bytes `duration` of this takes. The PulseAudio and WASAPI
     /// backends size their buffers with it; CoreAudio and AAudio don't.
     #[cfg_attr(
-        any(target_os = "macos", target_os = "android"),
+        any(target_os = "macos", target_os = "ios", target_os = "android"),
         allow(dead_code)
     )]
     pub fn bytes(self, duration: Duration) -> usize {
