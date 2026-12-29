@@ -1,4 +1,7 @@
-use super::reed_solomon::{format_bits, mask_bit, rs_remainder, version_spec, QrEcLevel};
+use super::reed_solomon::{
+    alignment_positions, format_bits, mask_bit, rs_remainder, version_info_bits, version_spec,
+    QrEcLevel,
+};
 
 /// Decoded boolean QR matrix (`true` = dark module).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,16 +18,26 @@ impl QrMatrix {
 }
 
 /// Encode `payload` into a genuine ISO/IEC 18004 QR matrix (Versions 1..=6).
-pub fn encode_qr(payload: &[u8], min_version: usize, mut ec: QrEcLevel) -> QrMatrix {
-    let min_v = min_version.clamp(1, 6);
+pub const MAX_VERSION: usize = 14;
 
-    // Pick the smallest version >= min_v that fits `payload.len() + 2` (4-bit mode + 8-bit count);
-    // if payload exceeds v6 at the requested EC level, gracefully step EC down so long URLs still fit.
+fn count_field_bits(version: usize) -> usize {
+    if version <= 9 { 8 } else { 16 }
+}
+
+fn fits(version: usize, ec: QrEcLevel, payload_len: usize) -> bool {
+    let cap_bits = version_spec(version, ec).data_codewords() * 8;
+    4 + count_field_bits(version) + payload_len * 8 <= cap_bits
+}
+
+pub fn encode_qr(payload: &[u8], min_version: usize, mut ec: QrEcLevel) -> QrMatrix {
+    let min_v = min_version.clamp(1, MAX_VERSION);
+
+    // Pick the smallest version >= min_v that fits the payload at the requested EC level;
+    // if none does, gracefully step EC down so long URLs still fit.
     let mut chosen = None;
     for candidate_ec in [ec, QrEcLevel::Medium, QrEcLevel::Low] {
-        for v in min_v..=6 {
-            let cap = version_spec(v, candidate_ec).data_codewords();
-            if payload.len() + 2 <= cap {
+        for v in min_v..=MAX_VERSION {
+            if fits(v, candidate_ec, payload.len()) {
                 chosen = Some((v, candidate_ec, payload));
                 break;
             }
@@ -36,10 +49,13 @@ pub fn encode_qr(payload: &[u8], min_version: usize, mut ec: QrEcLevel) -> QrMat
 
     let (version, resolved_ec, slice) = chosen.unwrap_or_else(|| {
         ec = QrEcLevel::Low;
-        let max_bytes = version_spec(6, QrEcLevel::Low)
-            .data_codewords()
-            .saturating_sub(2);
-        (6, QrEcLevel::Low, &payload[..payload.len().min(max_bytes)])
+        let cap_bits = version_spec(MAX_VERSION, QrEcLevel::Low).data_codewords() * 8;
+        let max_bytes = (cap_bits - 4 - count_field_bits(MAX_VERSION)) / 8;
+        (
+            MAX_VERSION,
+            QrEcLevel::Low,
+            &payload[..payload.len().min(max_bytes)],
+        )
     });
 
     let spec = version_spec(version, resolved_ec);
@@ -54,7 +70,7 @@ pub fn encode_qr(payload: &[u8], min_version: usize, mut ec: QrEcLevel) -> QrMat
         }
     };
     push_bits(&mut bits, 0b0100, 4);
-    push_bits(&mut bits, slice.len() as u16, 8);
+    push_bits(&mut bits, slice.len() as u16, count_field_bits(version));
     for &b in slice {
         push_bits(&mut bits, b as u16, 8);
     }
@@ -151,17 +167,35 @@ pub fn encode_qr(payload: &[u8], min_version: usize, mut ec: QrEcLevel) -> QrMat
     draw_finder(0, (dim - 7) as isize);
     draw_finder((dim - 7) as isize, 0);
 
-    // Alignment pattern for Versions 2..=6 at (dim - 7, dim - 7)
-    if version >= 2 {
-        let cr = dim - 7;
-        let cc = dim - 7;
-        for dr in -2..=2isize {
-            for dc in -2..=2isize {
-                let r = (cr as isize + dr) as usize;
-                let c = (cc as isize + dc) as usize;
-                let dist = dr.abs().max(dc.abs());
-                set_func(&mut base_mod, &mut is_func, dim, r, c, dist == 2 || dist == 0);
+    // Alignment patterns at every position-grid intersection except the three
+    // corners covered by finder patterns.
+    let apos = alignment_positions(version);
+    let npos = apos.len();
+    for (i, &cr) in apos.iter().enumerate() {
+        for (j, &cc) in apos.iter().enumerate() {
+            if (i == 0 && j == 0) || (i == 0 && j == npos - 1) || (i == npos - 1 && j == 0) {
+                continue;
             }
+            for dr in -2..=2isize {
+                for dc in -2..=2isize {
+                    let r = (cr as isize + dr) as usize;
+                    let c = (cc as isize + dc) as usize;
+                    let dist = dr.abs().max(dc.abs());
+                    set_func(&mut base_mod, &mut is_func, dim, r, c, dist == 2 || dist == 0);
+                }
+            }
+        }
+    }
+
+    // Version information (Versions 7+): two 18-bit BCH blocks, bottom-left and top-right.
+    if version >= 7 {
+        let vbits = version_info_bits(version);
+        for i in 0..18usize {
+            let bit = ((vbits >> i) & 1) != 0;
+            let a = dim - 11 + i % 3;
+            let b = i / 3;
+            set_func(&mut base_mod, &mut is_func, dim, a, b, bit);
+            set_func(&mut base_mod, &mut is_func, dim, b, a, bit);
         }
     }
 

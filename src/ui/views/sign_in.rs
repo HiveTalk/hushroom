@@ -428,7 +428,7 @@ pub fn render_sign_in(
                             .flex()
                             .justify_center()
                             .pt_1()
-                            .child(QrCode::new(uri).size(144.0)),
+                            .child(QrCode::new(uri).size(220.0)),
                     )
                 })
                 .child(
@@ -487,7 +487,7 @@ pub fn render_sign_in(
         SignInTab::NewIdentity => 0,
         SignInTab::SecretKey => 1,
         SignInTab::RestoreBackup => 2,
-        SignInTab::RemoteSigner => 3,
+        SignInTab::RemoteSigner => 2,
     };
 
     // Left column: Auth & Identity provisioning
@@ -614,8 +614,7 @@ pub fn render_sign_in(
                             vec![
                                 SegmentedTab::new("tab-new-id", "New", active_tab_idx == 0),
                                 SegmentedTab::new("tab-nsec", "Key", active_tab_idx == 1),
-                                SegmentedTab::new("tab-backup", "Backup", active_tab_idx == 2),
-                                SegmentedTab::new("tab-remote", "Remote", active_tab_idx == 3),
+                                SegmentedTab::new("tab-remote", "Remote", active_tab_idx == 2),
                             ]
                         } else {
                             vec![
@@ -623,9 +622,7 @@ pub fn render_sign_in(
                                     .icon(Lucide::Sparkles),
                                 SegmentedTab::new("tab-nsec", "Secret Key", active_tab_idx == 1)
                                     .icon(Lucide::Key),
-                                SegmentedTab::new("tab-backup", "Backup", active_tab_idx == 2)
-                                    .icon(Lucide::Upload),
-                                SegmentedTab::new("tab-remote", "Remote", active_tab_idx == 3)
+                                SegmentedTab::new("tab-remote", "Remote", active_tab_idx == 2)
                                     .icon(Lucide::Smartphone),
                             ]
                         },
@@ -635,7 +632,6 @@ pub fn render_sign_in(
                                 st.sign_in_tab = match idx {
                                     0 => SignInTab::NewIdentity,
                                     1 => SignInTab::SecretKey,
-                                    2 => SignInTab::RestoreBackup,
                                     _ => SignInTab::RemoteSigner,
                                 };
                                 if st.sign_in_tab == SignInTab::RemoteSigner {
@@ -713,7 +709,7 @@ pub fn render_sign_in(
                         .flex_col()
                         .items_center()
                         .gap_2p5()
-                        .child(QrCode::new(uri).size(152.0))
+                        .child(QrCode::new(uri).size(220.0))
                         .child(
                             div()
                                 .text_xs()

@@ -306,10 +306,13 @@ pub fn render_settings_modal(
                         .pb(px(safe_bottom))
                 })
                 .when(!compact_settings, |d| {
-                    d.w(px(1020.0))
-                        .max_w_full()
-                        .h(px(700.0))
-                        .max_h_full()
+                    // Fit within the actual window: percentage max-constraints
+                    // cannot resolve through the portal's slide element, so the
+                    // dialog must be sized from the viewport in absolute pixels.
+                    let fit_w = (f32::from(vp_size.width) - 64.0).max(320.0);
+                    let fit_h = (f32::from(vp_size.height) - 64.0).max(320.0);
+                    d.w(px(1020.0f32.min(fit_w)))
+                        .h(px(700.0f32.min(fit_h)))
                         .rounded(p.scaled_radius(rems(0.75)))
                         .border_1()
                         .border_color(p.line)

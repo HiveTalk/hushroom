@@ -25,6 +25,30 @@ pub mod hushroom_theme;
 pub mod image_view;
 pub mod images;
 pub mod kept;
+/// Linux window identity: the app id is how a Wayland compositor matches
+/// the window to `org.hivetalk.Hushroom.desktop` for its dock and app-menu
+/// icon, and the embedded PNG is for X11, where the icon rides on the window
+/// itself. The desktop file and the PNG ship in the tar.gz and inside the
+/// AppImage, but neither matters at runtime without these two.
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+fn linux_window_identity(options: &mut WindowOptions) {
+    use std::sync::OnceLock;
+    static ICON: OnceLock<Option<Arc<image::RgbaImage>>> = OnceLock::new();
+    let icon = ICON.get_or_init(|| {
+        image::load_from_memory_with_format(
+            include_bytes!("../packaging/linux/org.hivetalk.Hushroom.png"),
+            image::ImageFormat::Png,
+        )
+        .ok()
+        .map(|png| Arc::new(png.into_rgba8()))
+    });
+    options.app_id = Some("org.hivetalk.Hushroom".to_owned());
+    options.icon = icon.clone();
+}
+
+#[cfg(all(feature = "desktop", not(target_os = "linux")))]
+fn linux_window_identity(_: &mut WindowOptions) {}
+
 #[cfg(feature = "cordn")]
 mod keychain_wait;
 pub mod layout_prefs;
@@ -174,21 +198,23 @@ pub fn run(
                         )
                     });
 
+                    let mut window_options = WindowOptions {
+                        window_bounds: Some(window_bounds),
+                        window_min_size: Some(Size::new(px(480.0), px(460.0))),
+                        titlebar: Some(TitlebarOptions {
+                            title: Some("Hushroom — Sovereign Cordn & MLS Messenger".into()),
+                            appears_transparent: !system_title_bar,
+                            traffic_light_position: if cfg!(target_os = "macos") && !system_title_bar {
+                                Some(gpui::point(px(12.0), px(10.0)))
+                            } else {
+                                None
+                            },
+                        }),
+                        ..Default::default()
+                    };
+                    linux_window_identity(&mut window_options);
                     open_root_window(
-                        WindowOptions {
-                            window_bounds: Some(window_bounds),
-                            window_min_size: Some(Size::new(px(480.0), px(460.0))),
-                            titlebar: Some(TitlebarOptions {
-                                title: Some("Hushroom — Sovereign Cordn & MLS Messenger".into()),
-                                appears_transparent: !system_title_bar,
-                                traffic_light_position: if cfg!(target_os = "macos") && !system_title_bar {
-                                    Some(gpui::point(px(12.0), px(10.0)))
-                                } else {
-                                    None
-                                },
-                            }),
-                            ..Default::default()
-                        },
+                        window_options,
                         cx,
                         move |window, cx| {
                             let store_for_close = store.clone();
