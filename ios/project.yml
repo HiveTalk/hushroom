@@ -88,3 +88,19 @@ targets:
           echo "Rust build complete for ${RUST_TARGET}"
         shell: /bin/bash
         basedOnDependencyAnalysis: false
+
+  HushroomUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.hivetalk.hushroom.uitests
+        PRODUCT_NAME: HushroomUITests
+        TARGETED_DEVICE_FAMILY: "1,2"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Hushroom

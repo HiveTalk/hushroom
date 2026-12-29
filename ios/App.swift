@@ -116,8 +116,16 @@ final class HushroomContainerController: UIViewController {
         view.addSubview(controller.view)
         controller.didMove(toParent: self)
 
+        // Pin inside the safe area rather than edge-to-edge. gpui-mobile's
+        // iOS backend can query safeAreaInsets but nothing plumbs them into
+        // the GPUI viewport yet (unlike Android, where refresh_safe_area
+        // wires them through lifecycle events), so Hushroom's inset-aware
+        // mobile layout reads zeros and crowds the notch. Until that
+        // plumbing lands upstream, the host simply keeps the surface out of
+        // the unsafe zones; the container background fills the status-bar
+        // strip in Hushroom's own dark tone.
         NSLayoutConstraint.activate([
-            controller.view.topAnchor.constraint(equalTo: view.topAnchor),
+            controller.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             controller.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             controller.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             controller.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
@@ -135,16 +143,13 @@ final class HushroomContainerController: UIViewController {
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: maxFPS, preferred: maxFPS)
         link.add(to: .main, forMode: .common)
         displayLink = link
-        if let window = gpuiWindow {
-            // GPUI reports after each frame whether it wants another; the link
-            // pauses in between and the waker resumes it, so an idle screen
-            // costs no CPU.
-            gpui_ios_set_frame_waker(window, { context in
-                guard let context else { return }
-                let container = Unmanaged<HushroomContainerController>.fromOpaque(context).takeUnretainedValue()
-                container.displayLink?.isPaused = false
-            }, Unmanaged.passUnretained(self).toOpaque())
-        }
+        // The display link runs continuously rather than pausing when GPUI
+        // reports a clean frame: gpui-mobile's own Swift example drives it
+        // this way, while the frame-waker pause/resume dance exists only in
+        // the unmaintained main.m reference — and pausing the link strands
+        // frames the waker never resumes (blank screen after the first
+        // interaction). Power use is a real concern but correctness comes
+        // first; revisit once upstream demonstrates the waker path working.
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -163,9 +168,7 @@ final class HushroomContainerController: UIViewController {
 
     @objc private func renderFrame() {
         guard let window = gpuiWindow else { return }
-        if !gpui_ios_request_frame(window) {
-            displayLink?.isPaused = true
-        }
+        _ = gpui_ios_request_frame(window)
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
