@@ -18,6 +18,10 @@ fi
 # The package's version is the manifest's first; the lockfile's follows its name.
 sed -i "0,/^version = /s/^version = .*/version = \"$version\"/" Cargo.toml
 sed -i "/^name = \"hushroom\"$/{n;s/^version = .*/version = \"$version\"/}" Cargo.lock
+# RPM prereleases use ~ so that 0.1.7~rc.3 sorts before 0.1.7.
+rpm_version=${version/-/\~}
+rpm_version=${rpm_version//-/_}
+sed -i "s|hushroom_version [0-9].*}|hushroom_version $rpm_version}|" packaging/linux/hushroom.spec
 # A pkgver can't hold a prerelease's "-", and nightlies don't build from a tag.
 if [[ $version != *-* ]]; then
   sed -i -e "s/^pkgver=.*/pkgver=$version/" -e "s/^pkgrel=.*/pkgrel=1/" packaging/arch/PKGBUILD
