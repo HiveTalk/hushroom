@@ -53,6 +53,16 @@ final class HushroomDriver: XCTestCase {
         _ = semaphore.wait(timeout: .now() + 5)
     }
 
+    /// Screenshot capture uploads immediately: XCUITest event-synthesis
+    /// failures are Objective-C exceptions that unwind past Swift `defer`,
+    /// so anything not yet uploaded when a step hard-fails is lost.
+    private func captureShot(_ name: String, label: String) {
+        let png = XCUIScreen.main.screenshot().pngRepresentation
+        shots[name] = png.base64EncodedString()
+        log("ok \(label) — \(png.count) bytes")
+        uploadResult()
+    }
+
     func testDrive() throws {
         // A driver step that fails to synthesize (a missed tap, an unfocused
         // field) must not strand the rest of the script or the result upload:
@@ -131,9 +141,7 @@ final class HushroomDriver: XCTestCase {
                 start.press(forDuration: 0.05, thenDragTo: end)
                 log("ok \(label)")
             } else if let name = step["shot"] as? String {
-                let png = XCUIScreen.main.screenshot().pngRepresentation
-                shots[name] = png.base64EncodedString()
-                log("ok \(label) — \(png.count) bytes")
+                captureShot(name, label: label)
             } else if let note = step["note"] as? String {
                 log("note: \(note)")
             } else {
