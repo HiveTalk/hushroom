@@ -72,6 +72,8 @@ final class HushroomContainerController: UIViewController {
     private var displayLink: CADisplayLink?
     private var contentController: UIViewController?
 
+    private var attachTimer: Timer?
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 0.07, green: 0.07, blue: 0.11, alpha: 1.0)
@@ -79,10 +81,32 @@ final class HushroomContainerController: UIViewController {
         gpui_ios_set_embedded()
         hushroom_ios_register_app()
         gpui_ios_run_demo()
-        guard let window = gpui_ios_get_window(),
-              let controllerPtr = gpui_ios_view_controller(window) else {
-            fatalError("Could not create the GPUI window")
+
+        // Hushroom's boot reaches open_window through a chain of executor
+        // tasks (keychain unlock, store setup), so unlike a demo that opens
+        // its window inside the run callback, no window exists yet when
+        // gpui_ios_run_demo returns. The dispatcher keeps pumping main-thread
+        // work on later runloop turns, so the window appears shortly after;
+        // poll for it rather than assuming either ordering.
+        attachGpuiWindow()
+        if gpuiWindow == nil {
+            var attempts = 0
+            attachTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
+                guard let self else { timer.invalidate(); return }
+                attempts += 1
+                self.attachGpuiWindow()
+                if self.gpuiWindow != nil || attempts > 200 {
+                    timer.invalidate()
+                    self.attachTimer = nil
+                }
+            }
         }
+    }
+
+    private func attachGpuiWindow() {
+        guard gpuiWindow == nil,
+              let window = gpui_ios_get_window(),
+              let controllerPtr = gpui_ios_view_controller(window) else { return }
         gpuiWindow = window
         let controller = Unmanaged<UIViewController>.fromOpaque(controllerPtr).takeUnretainedValue()
         contentController = controller
@@ -98,6 +122,7 @@ final class HushroomContainerController: UIViewController {
             controller.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             controller.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
+        gpui_ios_layout_view(window)
     }
 
     override func viewDidAppear(_ animated: Bool) {
