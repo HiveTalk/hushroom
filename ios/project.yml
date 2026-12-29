@@ -18,7 +18,6 @@ targets:
         type: file
         buildPhase: resources
       - path: Assets.xcassets
-        type: folder
         buildPhase: resources
     settings:
       base:
