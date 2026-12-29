@@ -1229,7 +1229,7 @@ pub fn render_composer(
                                 .child(typing_line.clone())
                         }),
                     )
-                    .when(show_multiline_hint && cfg!(not(target_os = "android")), |row| {
+                    .when(show_multiline_hint && cfg!(not(any(target_os = "android", target_os = "ios"))), |row| {
                         row.child(
                             div()
                                 .flex_shrink_0()
