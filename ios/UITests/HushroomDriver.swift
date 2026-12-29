@@ -54,6 +54,12 @@ final class HushroomDriver: XCTestCase {
     }
 
     func testDrive() throws {
+        // A driver step that fails to synthesize (a missed tap, an unfocused
+        // field) must not strand the rest of the script or the result upload:
+        // keep going, record the failure in the log, and always PUT back
+        // whatever screenshots accumulated.
+        continueAfterFailure = true
+        defer { uploadResult() }
         guard let steps = fetchSteps() else {
             throw XCTSkip("no step script served by the host")
         }
@@ -135,6 +141,5 @@ final class HushroomDriver: XCTestCase {
             }
         }
 
-        uploadResult()
     }
 }

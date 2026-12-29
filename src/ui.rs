@@ -602,7 +602,7 @@ pub fn boot_app(
 /// Debug-only: plays a local media file through the decoder and then the
 /// whole player, as a room's video runs, to prove the platform backend
 /// works; appends what it saw to `log`.
-#[cfg(all(debug_assertions, feature = "mobile"))]
+#[cfg(debug_assertions)]
 fn dbg_play_media(path: &str, log: &std::path::Path) {
     use std::io::Write as _;
     let mut out = std::fs::File::create(log).ok();
