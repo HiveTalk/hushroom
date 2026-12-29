@@ -43,6 +43,10 @@ security-framework = "3.7"
 tokio = { version = "1", default-features = false, features = ["sync"] }
 
 [patch.crates-io]
+# Hushroom extends webrtc-sys with its own capture processor, track-source
+# and volume calls; the registry crate does not have them. Mirrors the
+# Android crate, which is likewise outside the workspace's patch reach.
+webrtc-sys = { path = "../../vendor/webrtc-sys" }
 # wgpu 31.0.1 probes indirect command buffers unconditionally; the probe
 # aborts inside the simulator's Metal driver (gfx-rs/wgpu#11209, fixed
 # upstream, pending a 31.x release). The vendored copy adds the upstream
