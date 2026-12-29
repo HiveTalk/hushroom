@@ -36,6 +36,27 @@ fn native_chrome() -> bool {
     NATIVE_CHROME.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Drags the window when a dead zone of the bar is pressed, and toggles
+/// maximized on a double-click, the way a framed titlebar behaves. Wired for
+/// Linux only: compositors that refuse server-side decorations (GNOME/mutter
+/// on stock Ubuntu) give the window no frame at all, so nothing else supplies
+/// dragging — gpui's contract is that the app calls `start_window_move`
+/// itself, and `WindowControlArea` is unimplemented on every platform in
+/// gpui 0.3. macOS and Windows drag the window natively; Android windows do
+/// not move.
+fn drag_window(ev: &gpui::MouseDownEvent, window: &mut Window) {
+    #[cfg(target_os = "linux")]
+    {
+        if ev.click_count == 2 {
+            window.zoom_window();
+        } else {
+            window.start_window_move();
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (ev, window);
+}
+
 /// Hushroom's own bar. Under the system's title bar it stays as a toolbar,
 /// so what it holds (the sidebar, history, Jump To, Events, the Inbox,
 /// settings) is still there, without room for the window buttons or
@@ -185,7 +206,12 @@ pub fn render_window_bar(
                         .items_center()
                         .gap_1p5()
                         .px_1()
-                        .when(!is_android, |d| d.window_control_area(WindowControlArea::Drag))
+                        .when(!is_android, |d| {
+                    d.window_control_area(WindowControlArea::Drag)
+                        .on_mouse_down(MouseButton::Left, move |ev, window, _cx| {
+                            drag_window(ev, window)
+                        })
+                })
                         .child(
                             svg()
                                 .path("hushroom/logo.svg")
@@ -259,7 +285,12 @@ pub fn render_window_bar(
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.muted)
                                 .truncate()
-                                .when(!is_android, |el| el.window_control_area(WindowControlArea::Drag))
+                                .when(!is_android, |d| {
+                    d.window_control_area(WindowControlArea::Drag)
+                        .on_mouse_down(MouseButton::Left, move |ev, window, _cx| {
+                            drag_window(ev, window)
+                        })
+                })
                                 .child(breadcrumb),
                         )
                 }),
@@ -274,7 +305,12 @@ pub fn render_window_bar(
                 .items_center()
                 .justify_center()
                 .px_2()
-                .when(!is_android, |d| d.window_control_area(WindowControlArea::Drag))
+                .when(!is_android, |d| {
+                    d.window_control_area(WindowControlArea::Drag)
+                        .on_mouse_down(MouseButton::Left, move |ev, window, _cx| {
+                            drag_window(ev, window)
+                        })
+                })
                 .when(signed_in, |d| {
                     d.child(
                         div()

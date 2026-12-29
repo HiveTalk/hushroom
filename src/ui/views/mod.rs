@@ -177,6 +177,42 @@ fn escape_reaches_conversation(store: &HushroomStore) -> bool {
             || store.composer_plus_open)
 }
 
+/// Width of the invisible window-edge grab frame used when the compositor
+/// leaves decorating to the client — in practice Linux without server-side
+/// decorations, since macOS and Windows always decorate.
+const RESIZE_GRAB_PX: f32 = 6.0;
+
+/// Which window edge or corner a point falls in, for interactive resizing —
+/// the hit-test gpui's window_shadow example uses. `pos` is in window
+/// coordinates, `grab` the width of the grab frame, `size` the window size.
+fn resize_edge_at(
+    pos: gpui::Point<gpui::Pixels>,
+    grab: gpui::Pixels,
+    size: gpui::Size<gpui::Pixels>,
+) -> Option<gpui::ResizeEdge> {
+    use gpui::ResizeEdge;
+    let edge = if pos.y < grab && pos.x < grab {
+        ResizeEdge::TopLeft
+    } else if pos.y < grab && pos.x > size.width - grab {
+        ResizeEdge::TopRight
+    } else if pos.y < grab {
+        ResizeEdge::Top
+    } else if pos.y > size.height - grab && pos.x < grab {
+        ResizeEdge::BottomLeft
+    } else if pos.y > size.height - grab && pos.x > size.width - grab {
+        ResizeEdge::BottomRight
+    } else if pos.y > size.height - grab {
+        ResizeEdge::Bottom
+    } else if pos.x < grab {
+        ResizeEdge::Left
+    } else if pos.x > size.width - grab {
+        ResizeEdge::Right
+    } else {
+        return None;
+    };
+    Some(edge)
+}
+
 impl Render for HushroomRootView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Nothing has the focus when the window opens, or once something
@@ -618,6 +654,87 @@ impl Render for HushroomRootView {
             });
         }
 
-        root_el
+        // Linux compositors that refuse server-side decorations (GNOME/mutter
+        // on stock Ubuntu) give the window no frame: nothing supplies edge
+        // resizing, since gpui leaves hit-testing to the app. Where that
+        // happens — and only there — the shell gets a thin grab frame whose
+        // presses start an interactive resize and whose zones show the resize
+        // cursor, the pattern gpui's window_shadow example blesses. Edges the
+        // compositor tiles carry no grab padding, server-decorated windows
+        // (X11, KDE) get their frame from the compositor and skip this, and
+        // maximized windows cannot resize. Unlike the example, a press that
+        // hits no edge does nothing here: the frame is for resizing, while
+        // dragging belongs to the window bar.
+        {
+            if let gpui::Decorations::Client { tiling } = window.window_decorations() {
+                if !window.is_maximized() {
+                    return div()
+                        .id("linux-resize-frame")
+                        .size_full()
+                        .bg(palette.rail)
+                        .child(
+                            gpui::canvas(
+                                |_bounds, window, _cx| {
+                                    window.insert_hitbox(
+                                        gpui::Bounds::new(
+                                            point(px(0.0), px(0.0)),
+                                            window.window_bounds().get_bounds().size,
+                                        ),
+                                        gpui::HitboxBehavior::Normal,
+                                    )
+                                },
+                                move |_bounds, hitbox, window, _cx| {
+                                    let mouse = window.mouse_position();
+                                    let size = window.window_bounds().get_bounds().size;
+                                    let Some(edge) =
+                                        resize_edge_at(mouse, px(RESIZE_GRAB_PX), size)
+                                    else {
+                                        return;
+                                    };
+                                    window.set_cursor_style(
+                                        match edge {
+                                            gpui::ResizeEdge::Top | gpui::ResizeEdge::Bottom => {
+                                                gpui::CursorStyle::ResizeUpDown
+                                            }
+                                            gpui::ResizeEdge::Left
+                                            | gpui::ResizeEdge::Right => {
+                                                gpui::CursorStyle::ResizeLeftRight
+                                            }
+                                            gpui::ResizeEdge::TopLeft
+                                            | gpui::ResizeEdge::BottomRight => {
+                                                gpui::CursorStyle::ResizeUpLeftDownRight
+                                            }
+                                            gpui::ResizeEdge::TopRight
+                                            | gpui::ResizeEdge::BottomLeft => {
+                                                gpui::CursorStyle::ResizeUpRightDownLeft
+                                            }
+                                        },
+                                        &hitbox,
+                                    );
+                                },
+                            )
+                            .size_full()
+                            .absolute(),
+                        )
+                        .when(!tiling.top, |d| d.pt(px(RESIZE_GRAB_PX)))
+                        .when(!tiling.bottom, |d| d.pb(px(RESIZE_GRAB_PX)))
+                        .when(!tiling.left, |d| d.pl(px(RESIZE_GRAB_PX)))
+                        .when(!tiling.right, |d| d.pr(px(RESIZE_GRAB_PX)))
+                        .on_mouse_move(|_e, window, _cx| window.refresh())
+                        .on_mouse_down(MouseButton::Left, move |ev, window, _cx| {
+                            let size = window.window_bounds().get_bounds().size;
+                            if let Some(edge) =
+                                resize_edge_at(ev.position, px(RESIZE_GRAB_PX), size)
+                            {
+                                window.start_window_resize(edge);
+                            }
+                        })
+                        .child(root_el)
+                        .into_any_element();
+                }
+            }
+        }
+
+        root_el.into_any_element()
     }
 }
