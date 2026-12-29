@@ -148,20 +148,22 @@ pub fn render_chat(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement 
             });
         }
     });
-    let send_with = if cfg!(target_os = "macos") {
-        "⌘+Enter"
+    let send_with = if cfg!(any(target_os = "android", target_os = "ios")) {
+        "the send button".to_owned()
+    } else if cfg!(target_os = "macos") {
+        "⌘+Enter or the send button".to_owned()
     } else {
-        "Ctrl+Enter"
+        "Ctrl+Enter or the send button".to_owned()
     };
     let enter_note = match enter_key {
         EnterKey::Auto if enter_key.sends(false, false) => {
             "Enter sends with a keyboard and inserts a new line on a touch screen. On this device, Enter sends the message; Shift+Enter inserts a new line.".to_owned()
         }
         EnterKey::Auto => format!(
-            "Enter sends with a keyboard and inserts a new line on a touch screen. On this device, Enter inserts a new line; send with {send_with} or the send button."
+            "Enter sends with a keyboard and inserts a new line on a touch screen. On this device, Enter inserts a new line; send with {send_with}."
         ),
         EnterKey::Send => "Shift+Enter inserts a new line, everywhere.".to_owned(),
-        EnterKey::Newline => format!("Send with {send_with} or the send button."),
+        EnterKey::Newline => format!("Send with {send_with}."),
     };
 
     Card::new()
