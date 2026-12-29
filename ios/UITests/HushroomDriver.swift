@@ -96,6 +96,13 @@ final class HushroomDriver: XCTestCase {
                 app.terminate()
                 launched = false
                 log("ok \(label)")
+            } else if step["home"] as? Bool == true {
+                XCUIDevice.shared.press(.home)
+                log("ok \(label)")
+            } else if step["activate"] as? Bool == true {
+                app.activate()
+                launched = true
+                log("ok \(label)")
             } else if step["allow"] as? Bool == true {
                 let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
                 let allow = springboard.buttons["Allow"]

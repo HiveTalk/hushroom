@@ -169,4 +169,24 @@ mod ios_app {
             }),
         );
     }
+
+    /// Called from the Swift shell when the user taps a local notification.
+    /// `payload` is the room id the notification carried; ownership of the
+    /// string copy stays on the Rust side — the caller releases its own.
+    ///
+    /// # Safety
+    /// `payload` must be a valid, null-terminated UTF-8 C string.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn hushroom_ios_notify_room_tap(payload: *const std::ffi::c_char) {
+        if payload.is_null() {
+            return;
+        }
+        let room = unsafe { std::ffi::CStr::from_ptr(payload) }
+            .to_string_lossy()
+            .into_owned();
+        if room.is_empty() {
+            return;
+        }
+        hushroom::platform_hooks::push_room_open(&room);
+    }
 }

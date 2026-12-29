@@ -63,5 +63,5 @@ opt-level = 3
 opt-level = 3
 
 [profile.release]
-lto = "off"
+lto = "thin"
 strip = true

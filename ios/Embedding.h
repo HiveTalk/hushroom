@@ -3,6 +3,7 @@
 
 // Hushroom's own registration entry point (crates/hushroom-ios).
 void hushroom_ios_register_app(void);
+void hushroom_ios_notify_room_tap(const char *payload);
 
 // gpui-mobile's FFI surface (libgpui_mobile.a, force-loaded alongside).
 void gpui_ios_run_demo(void);

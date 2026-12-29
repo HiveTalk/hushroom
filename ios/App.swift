@@ -1,10 +1,40 @@
 import UIKit
+import UserNotifications
+
+/// Routes notification taps into the Rust layer. gpui-mobile's notifications
+/// package posts local notifications carrying the room id in the userInfo
+/// payload but implements no delegate, so without this a tap opens the app
+/// and drops the room on the floor.
+final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let payload = response.notification.request.content.userInfo["payload"] as? String,
+           !payload.isEmpty {
+            payload.withCString { hushroom_ios_notify_room_tap($0) }
+        }
+        completionHandler()
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // Foreground notifications are noise — the app is already showing the
+        // conversation or its own in-app signal. Hushroom posts local
+        // notifications for what the user is not looking at.
+        completionHandler([])
+    }
+}
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
 
+    private let notificationDelegate = NotificationDelegate()
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        UNUserNotificationCenter.current().delegate = notificationDelegate
         return true
     }
 
