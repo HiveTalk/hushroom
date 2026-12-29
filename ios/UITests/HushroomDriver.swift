@@ -96,6 +96,9 @@ final class HushroomDriver: XCTestCase {
                 app.terminate()
                 launched = false
                 log("ok \(label)")
+            } else if let orient = step["rotate"] as? String {
+                XCUIDevice.shared.orientation = orient == "landscape" ? .landscapeLeft : .portrait
+                log("ok \(label)")
             } else if step["home"] as? Bool == true {
                 XCUIDevice.shared.press(.home)
                 log("ok \(label)")

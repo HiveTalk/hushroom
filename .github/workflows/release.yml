@@ -22,6 +22,10 @@ on:
         description: "Build Android APK"
         type: boolean
         default: true
+      ios:
+        description: "Build iOS .ipa (unsigned, for SideStore/AltStore)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -44,6 +48,7 @@ jobs:
       prerelease: ${{ steps.meta.outputs.prerelease }}
       desktop: ${{ steps.meta.outputs.desktop }}
       android: ${{ steps.meta.outputs.android }}
+      ios: ${{ steps.meta.outputs.ios }}
     steps:
       - uses: actions/checkout@v5
       - id: meta
@@ -66,12 +71,15 @@ jobs:
           # pick a subset so a single-platform test doesn't wait on all jobs.
           desktop=true
           android=true
+          ios=true
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             desktop="${{ inputs.desktop }}"
             android="${{ inputs.android }}"
+            ios="${{ inputs.ios }}"
           fi
           echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
           echo "android=$android" >> "$GITHUB_OUTPUT"
+          echo "ios=$ios" >> "$GITHUB_OUTPUT"
           # checkout doesn't fetch tag refs on workflow_dispatch, and a bare
           # rev-parse failure echoes its argument, so fetch the tag and verify.
           git fetch --depth=1 origin "+refs/tags/${tag}:refs/tags/${tag}"
@@ -442,8 +450,76 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  ios:
+    needs: prepare
+    if: needs.prepare.outputs.ios == 'true'
+    runs-on: macos-latest
+    # Same philosophy as the Android job: an iOS failure must not hold the
+    # desktop release hostage; the .ipa simply won't appear in the assets.
+    # The .ipa is unsigned end to end — SideStore/AltStore re-sign it
+    # on-device with the user's own free Apple ID — so no Apple account,
+    # certificate, or provisioning secret is involved anywhere.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+          targets: aarch64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # The staticlib is its own Cargo workspace (excluded from the root
+          # one), so its target dir and lockfile live under the crate.
+          key: aarch64-apple-ios
+          cache-directories: crates/hushroom-ios/target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Sync versions to release tag
+        shell: bash
+        run: |
+          python3 -c '
+          import pathlib, re, sys
+          ver = sys.argv[1]
+          for fname, pat, repl in [
+              ("crates/hushroom-ios/Cargo.toml", r"(?m)^version = \"[^\"]+\"", f"version = \"{ver}\""),
+              ("crates/hushroom-ios/Cargo.lock", r"(?m)(^name = \"hushroom(?:-ios)?\"\r?\nversion = \")[^\"]+(\")", rf"\g<1>{ver}\g<2>"),
+              ("ios/Info.plist", r"(?s)(<key>CFBundleShortVersionString</key>\s*<string>)[^<]+(</string>)", rf"\g<1>{ver}\g<2>"),
+          ]:
+              p = pathlib.Path(fname)
+              if p.exists():
+                  txt = p.read_text(encoding="utf-8")
+                  new = re.sub(pat, repl, txt, count=2 if "hushroom-ios/Cargo.lock" in fname else 1)
+                  p.write_text(new, encoding="utf-8", newline="\n")
+          ' "${{ needs.prepare.outputs.version }}"
+
+      - name: Build unsigned device .ipa
+        env:
+          HUSHROOM_COMMIT: ${{ needs.prepare.outputs.commit }}
+          HUSHROOM_RELEASE: "1"
+        run: ./ios/package-ipa.sh
+
+      - name: Stage .ipa and AltStore source for release
+        run: |
+          mkdir -p dist
+          cp ios/dist/Hushroom.ipa             "dist/Hushroom-${{ needs.prepare.outputs.version }}-ios-arm64.ipa"
+          (cd ios && ./make-altstore-source.sh             "${{ needs.prepare.outputs.version }}"             "https://github.com/${{ github.repository }}/releases/download/v${{ needs.prepare.outputs.version }}/Hushroom-${{ needs.prepare.outputs.version }}-ios-arm64.ipa"             dist/Hushroom.ipa)
+          cp ios/dist/altstore-source.json dist/altstore-source.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-ios-arm64
+          path: dist/*
+          if-no-files-found: error
+
   publish:
-    needs: [prepare, build, android]
+    needs: [prepare, build, android, ios]
     # Platform jobs are optional (dispatch checkboxes, signing-secret skip),
     # so publish runs as long as prepare succeeded and nothing was cancelled.
     if: ${{ !cancelled() && needs.prepare.result == 'success' }}

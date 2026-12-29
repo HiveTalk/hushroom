@@ -43,3 +43,4 @@ __pycache__/
 *.keystore
 !*.keystore.example
 .DS_Store
+ios/dist/
