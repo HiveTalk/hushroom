@@ -447,14 +447,14 @@ pub fn play(
     let decoder = {
         let shared = shared.clone();
         let sound = speaker.is_some();
-        #[cfg(any(target_os = "macos", target_os = "android"))]
+        #[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
         let path = job.path.clone();
         std::thread::Builder::new()
             .name("hushroom-video-decoder".into())
             .spawn(move || {
-                #[cfg(any(target_os = "macos", target_os = "android"))]
+                #[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
                 decode_with_path(download, Some(&path), sound, &shared);
-                #[cfg(not(any(target_os = "macos", target_os = "android")))]
+                #[cfg(not(any(target_os = "macos", target_os = "android", target_os = "ios")))]
                 decode(download, sound, &shared);
             })
             .context("could not start decoding the video")?
@@ -629,7 +629,7 @@ fn move_to(shared: &Shared, state: &mut State, time_ms: u64) {
 fn open_video<'a>(
     download: Download,
     #[cfg_attr(
-        not(any(target_os = "macos", target_os = "android")),
+        not(any(target_os = "macos", target_os = "android", target_os = "ios")),
         allow(unused_variables)
     )]
     path: Option<&std::path::Path>,
@@ -637,7 +637,7 @@ fn open_video<'a>(
 ) -> Option<Video<'a>> {
     let download_sound = sound.then(|| download.try_clone().ok()).flatten();
     let opened = Video::open(download, sound);
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
     let opened = opened.or_else(|| path.and_then(|p| Video::open_path(p, sound)));
     // The copy shares the file's read position with the download the tries
     // above read from, so it goes back to the start first.
@@ -649,7 +649,7 @@ fn open_video<'a>(
 }
 
 /// The decoder's thread: opens the file, then keeps the queues filled.
-#[cfg_attr(any(target_os = "macos", target_os = "android"), allow(dead_code))]
+#[cfg_attr(any(target_os = "macos", target_os = "android", target_os = "ios"), allow(dead_code))]
 fn decode(download: Download, sound: bool, shared: &Shared) {
     decode_with_path(download, None, sound, shared);
 }
@@ -657,7 +657,7 @@ fn decode(download: Download, sound: bool, shared: &Shared) {
 fn decode_with_path(
     download: Download,
     #[cfg_attr(
-        not(any(target_os = "macos", target_os = "android")),
+        not(any(target_os = "macos", target_os = "android", target_os = "ios")),
         allow(unused_variables)
     )]
     path: Option<&std::path::Path>,

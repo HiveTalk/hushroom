@@ -591,6 +591,7 @@ async fn worker(
                 )
                 .await;
                 if let Err(error) = result {
+                    tracing::info!(%error, "voice join failed");
                     state.error = Some(error.to_string());
                 }
                 state.disconnected();

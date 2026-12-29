@@ -44,6 +44,22 @@ targets:
           - "-framework UIKit"
           - "-framework Metal"
           - "-framework MetalKit"
+          # libwebrtc's Objective-C objects reference these; cargo's
+          # rustc-link-lib directives do not propagate through a staticlib
+          # into the clang link, so the app declares them itself.
+          - "-framework Foundation"
+          - "-framework CoreFoundation"
+          - "-framework AVFoundation"
+          - "-framework CoreAudio"
+          - "-framework CoreVideo"
+          - "-framework CoreGraphics"
+          - "-framework CoreMedia"
+          - "-framework VideoToolbox"
+          - "-framework AudioToolbox"
+          - "-framework OpenGLES"
+          - "-framework GLKit"
+          - "-framework Network"
+          - "-framework QuartzCore"
           - "-framework QuartzCore"
           - "-framework Security"
           - "-framework UserNotifications"
@@ -84,7 +100,7 @@ targets:
 
           echo "Building hushroom-ios for ${RUST_TARGET} (${CONFIGURATION})..."
           rustup target add "${RUST_TARGET}" 2>/dev/null || true
-          cargo build --lib --target "${RUST_TARGET}" ${CARGO_FLAGS} 2>&1
+          cargo build --lib --target "${RUST_TARGET}" --features voice ${CARGO_FLAGS} 2>&1
           echo "Rust build complete for ${RUST_TARGET}"
         shell: /bin/bash
         basedOnDependencyAnalysis: false

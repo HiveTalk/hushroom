@@ -1892,14 +1892,14 @@ async fn set_muted(
             }
         }
     } else {
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let granted = tokio::task::spawn_blocking(crate::audio_io::ensure_mic_permission)
                 .await
                 .unwrap_or(false);
             ensure!(
                 granted,
-                "Microphone permission was not granted. Enable microphone access in Android Settings."
+                "Microphone permission was not granted. Enable microphone access for Hushroom in system Settings."
             );
         }
         ensure!(

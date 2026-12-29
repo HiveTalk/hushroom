@@ -59,7 +59,7 @@ echo "▸ cargo build --target $RUST_TARGET ($PROFILE)"
 export IPHONEOS_DEPLOYMENT_TARGET=16.0
 CARGO_FLAGS=""
 [ "$PROFILE" = "release" ] && CARGO_FLAGS="--release"
-(cd "$REPO_ROOT/crates/hushroom-ios" && cargo build --lib --target "$RUST_TARGET" $CARGO_FLAGS)
+(cd "$REPO_ROOT/crates/hushroom-ios" && cargo build --lib --target "$RUST_TARGET" --features voice $CARGO_FLAGS)
 
 # ── Xcode project ────────────────────────────────────────────────────────────
 if ! command -v xcodegen &>/dev/null; then

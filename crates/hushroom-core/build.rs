@@ -80,6 +80,8 @@ fn build_voice_shims() {
     if target_os == "macos" {
         // Ensure hushroom-core's own unit test binaries force-load libwebrtc Objective-C categories.
         println!("cargo:rustc-link-arg=-Wl,-ObjC");
+    }
+    if matches!(target_os.as_str(), "macos" | "ios") {
         if std::env::var_os("CARGO_FEATURE_CORDN").is_some() {
             let mut mac_video = cc::Build::new();
             mac_video
@@ -108,7 +110,9 @@ fn build_voice_shims() {
             video.compile("hushroom_video_android");
             println!("cargo:rustc-link-lib=mediandk");
             println!("cargo:rustc-link-lib=m");
-        } else {
+        } else if target_os != "ios" {
+            // iOS's libwebrtc archive omits FFmpeg like Android's, so there
+            // is no ffmpeg for video.c to link; video_macos.m covers iOS.
             let os = match target_os.as_str() {
                 "windows" => "win",
                 "macos" => "mac",

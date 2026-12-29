@@ -113,19 +113,20 @@ fn priority_off(value: Option<&str>, thread: &str) -> bool {
 
 static WINDOWS_EFFECTS: AtomicBool = AtomicBool::new(false);
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 static MIC_PERMISSION_HOOK: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>> =
     std::sync::OnceLock::new();
 
-/// Registers the Android shell's runtime `RECORD_AUDIO` permission check/prompt.
-#[cfg(target_os = "android")]
+/// Registers the mobile shell's runtime microphone permission check/prompt
+/// (`RECORD_AUDIO` on Android, `AVAudioSession` record permission on iOS).
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn install_mic_permission_hook(hook: Box<dyn Fn() -> bool + Send + Sync>) {
     let _ = MIC_PERMISSION_HOOK.set(hook);
 }
 
-/// Ensures `RECORD_AUDIO` is granted on Android before opening a capture stream.
+/// Ensures microphone permission is granted before opening a capture stream.
 /// Blocking: only call from background/audio threads, never the GPUI UI thread.
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub(crate) fn ensure_mic_permission() -> bool {
     MIC_PERMISSION_HOOK.get().is_none_or(|hook| hook())
 }

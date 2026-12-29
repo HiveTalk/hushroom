@@ -20,6 +20,9 @@ mod context;
 mod keychain;
 
 #[cfg(target_os = "ios")]
+mod mic;
+
+#[cfg(target_os = "ios")]
 mod ios_app {
     use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -27,7 +30,7 @@ mod ios_app {
     use hushroom::platform_hooks::{self, PlatformHooks};
     use hushroom_core::runtime::BackgroundRuntime;
 
-    use crate::{context, keychain};
+    use crate::{context, keychain, mic};
 
     static NEXT_NOTIFICATION_ID: AtomicI32 = AtomicI32::new(1000);
 
@@ -113,6 +116,7 @@ mod ios_app {
     }
 
     fn install_ios_hooks() {
+        hushroom_core::install_mic_permission_hook(Box::new(mic::ensure_mic_permission));
         if let Err(err) = notifications::initialize() {
             log::warn!("iOS local notifications init failed: {err}");
         }
@@ -151,6 +155,12 @@ mod ios_app {
                         return;
                     }
                 };
+
+                // tracing has no subscriber on this platform unless one is
+                // installed here — without it every hushroom-core diagnostic,
+                // the voice join path included, evaporates. The file sits in
+                // the app container, readable through simctl on desktop.
+                hushroom_core::logging::init_to_file(&data_dir.join("hushroom.log"));
 
                 install_ios_hooks();
 
