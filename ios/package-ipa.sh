@@ -17,7 +17,7 @@ export IPHONEOS_DEPLOYMENT_TARGET=16.0
 cd "$SCRIPT_DIR"
 
 echo "▸ cargo build --target aarch64-apple-ios (release)"
-(cd "$REPO_ROOT/crates/hushroom-ios" && cargo build --lib --target aarch64-apple-ios --release)
+(cd "$REPO_ROOT/crates/hushroom-ios" && cargo build --lib --target aarch64-apple-ios --release --features voice)
 
 echo "▸ xcodegen"
 xcodegen generate --spec project.yml
