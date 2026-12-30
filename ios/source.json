@@ -19,11 +19,11 @@
       "versions": [
         {
           "version": "0.1.7",
-          "buildVersion": "1",
-          "date": "2026-12-29",
-          "localizedDescription": "First iOS build.",
+          "buildVersion": "2",
+          "date": "2026-12-30",
+          "localizedDescription": "Fixes call audio, settings sliders, and the About install text.",
           "downloadURL": "https://github.com/HiveTalk/hushroom/releases/download/ios-v0.1.7/Hushroom.ipa",
-          "size": 37135326,
+          "size": 37138071,
           "minOSVersion": "16.0"
         }
       ],
