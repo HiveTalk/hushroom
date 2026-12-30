@@ -3,7 +3,7 @@
 **Hushroom** is a native GPUI desktop client consuming vendored `anthos-kit` (`vendor/anthos/*`, imported as `kit`), `chess-core` (`crates/chess-core`), and `anthos-chess` (`crates/anthos-chess`) alongside pure-Rust Cordn MLS `0x0001` (`crates/hushroom-cordn`), LiveKit E2EE calls, and Blossom `BUD-01..12`. There is no Slint UI or `.slint` files; see [docs/architecture.md](docs/architecture.md) for the workspace architecture and data flow.
 
 ## Building & CLI Modes
-- **Toolchain**: `rust-toolchain.toml` pins Rust `1.100.0` (matching CI and the pinned Zed `gpui` revision).
+- **Toolchain**: `rust-toolchain.toml` pins Rust `1.100.0` (matching CI; `gpui`/`gpui_platform` are crates.io `=0.3.0`, not a pinned Zed revision).
 - **Default Desktop Build**: `cargo build --bin hushroom` builds with `desktop` + `cordn` features enabled. Use `--profile fast` for local iteration and `--profile measure` (not `fast`) when profiling or measuring memory.
 - **macOS Builds**: Builds with Xcode Command Line Tools alone — `gpui_platform` enables `runtime_shaders` so Metal shaders compile at runtime without requiring Xcode's offline Metal toolchain.
 - **Utility Flags**: `hushroom --smoke-test` verifies the linked stack without opening a window; `hushroom --preview` launches offline sample conversations without signing in.
