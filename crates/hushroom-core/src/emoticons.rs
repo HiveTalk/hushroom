@@ -3,37 +3,175 @@
 //! after it, as Discord's composer does, so the `:shortcode:` autocomplete
 //! never stands between a smiley and its sender.
 
-/// The emoticons that convert, with the emoji each becomes. The set is the
-/// one Discord has long converted, so the typing a chat migrates from there
-/// keeps meaning what it meant; matching is exact, letter case included in
+/// The emoticons that convert, with the emoji each becomes. The set is
+/// Discord's whole table, so the typing a chat migrates from there keeps
+/// meaning what it meant, with `XD` and the lowercase `:p` beside it as
+/// they are typed everywhere; matching is exact, letter case included in
 /// each entry, so nothing else that merely contains one converts.
 const EMOTICONS: &[(&str, &str)] = &[
+    // 🙂 slight smile
     (":)", "🙂"),
     (":-)", "🙂"),
-    (":(", "🙁"),
-    (":-(", "🙁"),
+    ("=)", "🙂"),
+    ("=-)", "🙂"),
+    // 😄 smile
     (":D", "😄"),
     (":-D", "😄"),
+    ("=D", "😄"),
+    ("=-D", "😄"),
+    // 😉 wink
     (";)", "😉"),
     (";-)", "😉"),
+    // 😛 stuck-out tongue
     (":P", "😛"),
     (":-P", "😛"),
     (":p", "😛"),
     (":-p", "😛"),
+    ("=P", "😛"),
+    ("=-P", "😛"),
+    // 😮 open mouth
     (":O", "😮"),
     (":-O", "😮"),
     (":o", "😮"),
     (":-o", "😮"),
+    ("=O", "😮"),
+    ("=-O", "😮"),
+    ("=o", "😮"),
+    ("=-o", "😮"),
+    // 😦 frowning
+    (":(", "🙁"),
+    (":-(", "🙁"),
+    ("=(", "🙁"),
+    ("=-(", "🙁"),
+    // 😕 confused
     (":/", "😕"),
     (":-/", "😕"),
     (":\\", "😕"),
     (":-\\", "😕"),
+    ("=/", "😕"),
+    ("=-/", "😕"),
+    ("=\\", "😕"),
+    ("=-\\", "😕"),
+    // 😐 neutral
+    (":|", "😐"),
+    (":-|", "😐"),
+    ("=|", "😐"),
+    ("=-|", "😐"),
+    // 😂 joy
+    (":')", "🥲"),
+    (":'-)", "🥲"),
+    (":,)", "🥲"),
+    (":,-)", "🥲"),
+    (":'D", "😂"),
+    (":'-D", "😂"),
+    (":,D", "😂"),
+    (":,-D", "😂"),
+    ("=')", "🥲"),
+    ("='-)", "🥲"),
+    ("=,)", "🥲"),
+    ("=,-)", "🥲"),
+    ("='D", "😂"),
+    ("='-D", "😂"),
+    ("=,D", "😂"),
+    ("=,-D", "😂"),
+    // 😢 cry
     (":'(", "😢"),
-    (">:(", "😠"),
-    (">:-(", "😠"),
+    (":'-(", "😢"),
+    (":,(", "😢"),
+    (":,-(", "😢"),
+    ("='(", "😢"),
+    ("='-(", "😢"),
+    ("=,(", "😢"),
+    ("=,-(", "😢"),
+    // 😭 sob
+    (":,'(", "😭"),
+    (":,'-(", "😭"),
+    (";(", "😭"),
+    (";-(", "😭"),
+    ("=,'(", "😭"),
+    ("=,'-(", "😭"),
+    // 😆 laughing
     ("XD", "😆"),
     ("xD", "😆"),
+    ("X-)", "😆"),
+    ("x-)", "😆"),
+    // 😊 blush
+    (":\")", "😊"),
+    (":-\")", "😊"),
+    ("=\")", "😊"),
+    ("=-\")", "😊"),
+    // 😗 kissing
+    (":*", "😗"),
+    (":-*", "😗"),
+    ("=*", "😗"),
+    ("=-*", "😗"),
+    // 😎 sunglasses
+    ("8-)", "😎"),
+    ("B-)", "😎"),
+    // 😇 innocent
+    ("o:)", "😇"),
+    ("O:)", "😇"),
+    ("0:)", "😇"),
+    ("o:-)", "😇"),
+    ("O:-)", "😇"),
+    ("0:-)", "😇"),
+    ("o=)", "😇"),
+    ("O=)", "😇"),
+    ("0=)", "😇"),
+    ("o=-)", "😇"),
+    ("O=-)", "😇"),
+    ("0=-)", "😇"),
+    // 😒 unamused
+    (":s", "😒"),
+    (":-s", "😒"),
+    (":S", "😒"),
+    (":-S", "😒"),
+    (":z", "😒"),
+    (":-z", "😒"),
+    (":Z", "😒"),
+    (":-Z", "😒"),
+    (":$", "😒"),
+    (":-$", "😒"),
+    ("=s", "😒"),
+    ("=-s", "😒"),
+    ("=z", "😒"),
+    ("=-z", "😒"),
+    ("=$", "😒"),
+    ("=-$", "😒"),
+    // 😓 sweat
+    (",:(", "😓"),
+    (",:-(", "😓"),
+    (",=(", "😓"),
+    (",=-(", "😓"),
+    // 😅 sweat smile
+    (",:)", "😅"),
+    (",:-)", "😅"),
+    (",=)", "😅"),
+    (",=-)", "😅"),
+    // 😠 angry
+    (">:(", "😠"),
+    (">:-(", "😠"),
+    (">=(", "😠"),
+    (">=-(", "😠"),
+    // 😡 rage
+    (":@", "😡"),
+    (":-@", "😡"),
+    ("=@", "😡"),
+    ("=-@", "😡"),
+    // 👿 imp
+    ("]:(", "👿"),
+    ("]:-(", "👿"),
+    ("]=(", "👿"),
+    ("]=-(", "👿"),
+    // 😈 smiling imp
+    ("]:)", "😈"),
+    ("]:-)", "😈"),
+    ("]=)", "😈"),
+    ("]=-)", "😈"),
+    // ❤️ heart and 💔 broken
     ("<3", "❤️"),
+    ("</3", "💔"),
+    ("<\\3", "💔"),
 ];
 
 /// What an emoticon becomes, or `None` for anything else.
@@ -121,5 +259,56 @@ mod tests {
         assert_eq!(convert_at_end("see you :D"), Some("see you 😄".to_owned()));
         assert_eq!(convert_at_end("XD"), Some("😆".to_owned()));
         assert_eq!(convert_at_end("see you"), None);
+    }
+
+    #[test]
+    fn covers_the_table() {
+        // One of each face the table holds, run through the space-typed
+        // path as it is typed in a composer.
+        let cases = [
+            ("=)", "🙂"),
+            ("=D", "😄"),
+            (";-)", "😉"),
+            ("=-P", "😛"),
+            (":-o", "😮"),
+            ("=(", "🙁"),
+            ("=-/", "😕"),
+            (":|", "😐"),
+            (":'D", "😂"),
+            (":')", "🥲"),
+            ("='(", "😢"),
+            (";(", "😭"),
+            ("X-)", "😆"),
+            (":\")", "😊"),
+            (":-*", "😗"),
+            ("B-)", "😎"),
+            ("o:)", "😇"),
+            (":-S", "😒"),
+            (",:(", "😓"),
+            (",:-)", "😅"),
+            (">:(", "😠"),
+            (":@", "😡"),
+            ("]:(", "👿"),
+            ("]:)", "😈"),
+            ("<3", "❤️"),
+            ("</3", "💔"),
+        ];
+        for (emoticon, emoji) in cases {
+            let typed = format!("x {emoticon} ");
+            let want = format!("x {emoji} ");
+            assert_eq!(
+                convert_trailing(&typed, typed.len()).map(|(text, _)| text),
+                Some(want),
+                "{emoticon}"
+            );
+        }
+    }
+
+    #[test]
+    fn table_has_no_dups() {
+        let mut seen = std::collections::HashSet::new();
+        for (emoticon, _) in EMOTICONS {
+            assert!(seen.insert(emoticon), "dup {emoticon}");
+        }
     }
 }
