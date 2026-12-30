@@ -1,10 +1,11 @@
+use anthos_base::resolve_viewport;
 use anthos_core::{is_focus_visible, ActiveTheme};
 use anthos_primitives::{slot_id, Controllable};
 use gpui::{
     fill, point, px, quad, relative, size, App, BorderStyle, Bounds, Corners, CursorStyle,
     DispatchPhase, Edges, Element, ElementId, GlobalElementId, HitboxBehavior, InspectorElementId,
     KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Style, Window,
+    Style, TouchDragEvent, TouchPhase, Window,
 };
 use refineable::Refineable as _;
 
@@ -50,6 +51,13 @@ impl Element for Slider {
         style.size.width = relative(1.0).into();
         style.min_size.width = px(112.0 * self.scale).into();
         let base_h = self.custom_height.unwrap_or(px(28.0));
+        // Fingers need a taller target than the painted track; the extra
+        // height is dead space around the centered thumb on touch devices.
+        let base_h = if resolve_viewport(window, cx).touch_density.is_touch() {
+            base_h.max(px(44.0))
+        } else {
+            base_h
+        };
         style.size.height = (base_h * self.scale).into();
         style.refine(&self.style);
         (
@@ -265,6 +273,54 @@ impl Element for Slider {
                     });
                     window.release_pointer();
                     window.refresh();
+                }
+            });
+
+            // Touch drags never become MouseMoveEvents: GPUI's recognizer
+            // offers a TouchDragEvent when the touch starts, and
+            // prevent_default() claims it ahead of scroll or tap synthesis.
+            // Only claim touches that began on this slider's hitbox.
+            let emit_touch = emit_val.clone();
+            let drag_touch = layout_state.drag_state.clone();
+            let focus_touch = layout_state.focus.clone();
+            let hitbox_touch = prepaint.hitbox.clone();
+            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                match (event.phase, phase) {
+                    (TouchPhase::Started, DispatchPhase::Bubble) => {
+                        if !hitbox_touch.is_hovered(window) {
+                            return;
+                        }
+                        window.prevent_default();
+                        window.focus(&focus_touch, cx);
+                        drag_touch.update(cx, |d, cx| {
+                            *d = true;
+                            cx.notify();
+                        });
+                        let next_val = compute_value(event.position.x);
+                        emit_touch(next_val, window, cx);
+                        window.refresh();
+                        cx.stop_propagation();
+                    }
+                    (TouchPhase::Moved, DispatchPhase::Capture) => {
+                        if !*drag_touch.read(cx) {
+                            return;
+                        }
+                        let next_val = compute_value(event.position.x);
+                        emit_touch(next_val, window, cx);
+                        window.refresh();
+                        cx.stop_propagation();
+                    }
+                    (TouchPhase::Ended | TouchPhase::Cancelled, DispatchPhase::Capture) => {
+                        if !*drag_touch.read(cx) {
+                            return;
+                        }
+                        drag_touch.update(cx, |d, cx| {
+                            *d = false;
+                            cx.notify();
+                        });
+                        window.refresh();
+                    }
+                    _ => {}
                 }
             });
 

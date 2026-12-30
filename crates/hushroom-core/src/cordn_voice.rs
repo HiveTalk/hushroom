@@ -768,6 +768,11 @@ pub(crate) async fn call(
     state.name = room_title.clone();
     snapshots.send_replace(state.clone());
 
+    // iOS: keep UI/video RemoteIO units from renegotiating the call's
+    // AVAudioSession while the platform ADM is alive. Declared before `audio`
+    // so it drops after it and covers the ADM's whole lifetime.
+    #[cfg(target_os = "ios")]
+    let _call_audio = crate::audio_io::CallAudioActive::new();
     let audio = audio()?;
     collect_devices(&audio, state);
     state.cameras = crate::camera::list();

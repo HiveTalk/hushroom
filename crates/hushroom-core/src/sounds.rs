@@ -402,6 +402,13 @@ pub fn play(set: SoundSet, sound: Sound, volume: f32, speaker: Option<&str>) {
     if volume <= 0.0 {
         return;
     }
+    // iOS: an extra RemoteIO unit would renegotiate the call's audio session.
+    #[cfg(target_os = "ios")]
+    {
+        if crate::audio_io::call_audio_active() {
+            return;
+        }
+    }
     let speaker: Option<Arc<str>> = speaker.map(Into::into);
     let started = std::thread::Builder::new()
         .name("hushroom-sound".into())

@@ -113,6 +113,40 @@ fn priority_off(value: Option<&str>, thread: &str) -> bool {
 
 static WINDOWS_EFFECTS: AtomicBool = AtomicBool::new(false);
 
+/// iOS only: while a Cordn call holds the LiveKit platform ADM, its
+/// `AVAudioSession` must stay `PlayAndRecord`/`VoiceChat` for WebRTC's
+/// voice-processing unit. Every output-only RemoteIO unit this module opens
+/// for UI sounds makes the system renegotiate the session down to
+/// `SoloAmbient`, which then fails capture and playout, so extra sound stays
+/// silent for the call's duration. Held by a [`CallAudioActive`] guard for
+/// exactly the span a `PlatformAudio` is alive.
+#[cfg(target_os = "ios")]
+static CALL_AUDIO_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "ios")]
+pub(crate) fn call_audio_active() -> bool {
+    CALL_AUDIO_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Marks call audio as owning the iOS audio session until dropped.
+#[cfg(target_os = "ios")]
+pub(crate) struct CallAudioActive;
+
+#[cfg(target_os = "ios")]
+impl CallAudioActive {
+    pub(crate) fn new() -> Self {
+        CALL_AUDIO_ACTIVE.store(true, std::sync::atomic::Ordering::Relaxed);
+        Self
+    }
+}
+
+#[cfg(target_os = "ios")]
+impl Drop for CallAudioActive {
+    fn drop(&mut self) {
+        CALL_AUDIO_ACTIVE.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 #[cfg(any(target_os = "android", target_os = "ios"))]
 static MIC_PERMISSION_HOOK: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>> =
     std::sync::OnceLock::new();

@@ -975,6 +975,15 @@ impl Output {
         format: Format,
         queue: Option<Duration>,
     ) -> Result<Self> {
+        // An output-only RemoteIO unit makes iOS renegotiate the shared
+        // AVAudioSession to a playback category, which breaks a live call's
+        // capture and playout; callers degrade to silence instead.
+        #[cfg(target_os = "ios")]
+        {
+            if super::call_audio_active() {
+                bail!("call audio owns the iOS audio session");
+            }
+        }
         #[cfg(target_os = "macos")]
         let (unit, device_rate, hardware_latency) = {
             let device = resolve_device(speaker, false)

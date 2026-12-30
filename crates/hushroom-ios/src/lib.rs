@@ -46,7 +46,7 @@ mod ios_app {
     impl log::Log for NsLogLogger {
         fn enabled(&self, metadata: &log::Metadata) -> bool {
             let target = metadata.target();
-            target.starts_with("hushroom")
+            target.starts_with("hushroom") || target == "libwebrtc"
         }
 
         fn log(&self, record: &log::Record) {
@@ -64,19 +64,28 @@ mod ios_app {
     }
 
     fn nslog(msg: &str) {
+        // stderr reaches the iOS unified log (and idevicesyslog) as plain
+        // process output. The os_log() C entry points are statement-expression
+        // macros over a clang builtin, so they cannot be called from Rust;
+        // _os_log_impl wants a pre-encoded format buffer we cannot build.
+        eprintln!("{msg}");
+        // NSLog too: it links (unlike os_log) and may survive where stderr
+        // does not, e.g. when the app is not attached to a debugger.
         use objc2::runtime::AnyObject;
         use objc2::{class, msg_send};
         unsafe {
             unsafe extern "C" {
                 fn NSLog(fmt: *mut AnyObject, ...);
             }
-            let c_msg = std::ffi::CString::new(msg).unwrap_or_default();
+            // The message goes in as the FORMAT string: unified-log redacts
+            // dynamic string arguments as <private>, while format text stays
+            // public. '%' must be doubled so it cannot read as a specifier.
+            let escaped = msg.replace('%', "%%");
+            let c_msg = std::ffi::CString::new(escaped).unwrap_or_default();
             let ns_msg: *mut AnyObject = msg_send![class!(NSString), alloc];
-            let ns_msg: *mut AnyObject = msg_send![ns_msg, initWithUTF8String: c_msg.as_ptr()];
-            let c_fmt = std::ffi::CString::new("%@").unwrap_or_default();
-            let ns_fmt: *mut AnyObject = msg_send![class!(NSString), alloc];
-            let ns_fmt: *mut AnyObject = msg_send![ns_fmt, initWithUTF8String: c_fmt.as_ptr()];
-            NSLog(ns_fmt, ns_msg);
+            let ns_msg: *mut AnyObject =
+                msg_send![ns_msg, initWithUTF8String: c_msg.as_ptr()];
+            NSLog(ns_msg);
         }
     }
 
@@ -134,13 +143,20 @@ mod ios_app {
         let level = if cfg!(debug_assertions) {
             log::LevelFilter::Info
         } else {
-            log::LevelFilter::Warn
+            // TEMP(iOS-audio-debug): Debug so the libwebrtc RTC_LOG sink
+            // (target "libwebrtc") reaches NSLog while diagnosing call audio.
+            log::LevelFilter::Debug
         };
         let _ = log::set_logger(&NsLogLogger).map(|()| log::set_max_level(level));
 
         std::panic::set_hook(Box::new(|info| {
             nslog(&format!("HUSHROOM PANIC: {info}"));
         }));
+
+        // WebRTC's shared call-audio config snapshots the AVAudioSession
+        // category/mode at first use; repair it before any call can race a
+        // SoloAmbient session into the process-wide configuration.
+        mic::fix_webrtc_audio_config();
 
         gpui_mobile::ios::ffi::set_app_callback_with_assets(
             hushroom::mobile_asset_source(),

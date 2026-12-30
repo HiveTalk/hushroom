@@ -1035,13 +1035,25 @@ pub fn render_about(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement
                 ),
         )
         .child({
-            let is_android = cfg!(any(target_os = "android", target_os = "ios"));
+            let is_android = cfg!(target_os = "android");
             let rel_for_alert = rel.clone();
             let rel_for_footer = rel.clone();
             let target_reason = install_target.as_ref().and_then(|res| res.as_ref().err().cloned());
             let can_self_update = install_target.as_ref().is_some_and(|res| res.is_ok());
 
-            if is_android {
+            if cfg!(target_os = "ios") {
+                Card::new()
+                    .density(CardDensity::Compact)
+                    .title(info.headline())
+                    .description(info.details())
+                    .header_action(Badge::new("iOS IPA").variant(BadgeVariant::Active))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child("iOS builds are installed and refreshed via SideStore or AltStore."),
+                    )
+            } else if is_android {
                 Card::new()
                     .density(CardDensity::Compact)
                     .title(info.headline())
