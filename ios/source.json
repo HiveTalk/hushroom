@@ -1,0 +1,40 @@
+{
+  "name": "Hushroom",
+  "subtitle": "Private messaging and calls",
+  "description": "Hushroom — E2EE messaging built on Cordn MLS.",
+  "iconURL": "https://raw.githubusercontent.com/HiveTalk/hushroom/main/docs/images/hushroom.png",
+  "website": "https://github.com/HiveTalk/hushroom",
+  "tintColor": "#ffbf47",
+  "nsfw": false,
+  "apps": [
+    {
+      "name": "Hushroom",
+      "bundleIdentifier": "org.hivetalk.hushroom",
+      "developerName": "HiveTalk",
+      "subtitle": "Private messaging and calls",
+      "localizedDescription": "Hushroom — E2EE messaging built on Cordn MLS.",
+      "iconURL": "https://raw.githubusercontent.com/HiveTalk/hushroom/main/docs/images/hushroom.png",
+      "tintColor": "#ffbf47",
+      "category": "social",
+      "versions": [
+        {
+          "version": "0.1.7",
+          "buildVersion": "1",
+          "date": "2026-12-29",
+          "localizedDescription": "First iOS build.",
+          "downloadURL": "https://github.com/HiveTalk/hushroom/releases/download/ios-v0.1.7/Hushroom.ipa",
+          "size": 37135326,
+          "minOSVersion": "16.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "Hushroom needs the camera for video calls and sharing photos.",
+          "NSMicrophoneUsageDescription": "Hushroom needs the microphone for voice and video calls.",
+          "NSPhotoLibraryUsageDescription": "Hushroom needs access to your photo library to share images."
+        }
+      }
+    }
+  ]
+}
