@@ -977,28 +977,98 @@ impl Cordn {
             });
             return;
         };
-        let body = self
-            .runtime
-            .store_message(src_gid, src_eid)
-            .ok()
-            .flatten()
-            .map(|m| m.content)
-            .unwrap_or_default();
+        let (body, imetas, media_key) = match self.runtime.store_message(src_gid, src_eid) {
+            Ok(Some(m)) => {
+                let mut imetas: Vec<MediaReference> =
+                    m.tags.iter().filter_map(|t| Imeta::parse(t)).collect();
+                // A reference written without a scheme fetches from the
+                // account's own media server, as when it is shown.
+                for im in &mut imetas {
+                    if !im.url.starts_with("http://")
+                        && !im.url.starts_with("https://")
+                        && let Some(base) = self.default_blossom_base()
+                    {
+                        im.url = format!("{base}/{}", im.plaintext_hash_hex);
+                    }
+                }
+                // Sealed media opens with the key its message kept, or the
+                // group's current one, as when it is shown.
+                let key = m.media_key.or_else(|| {
+                    self.runtime
+                        .store_group(src_gid)
+                        .ok()
+                        .flatten()
+                        .and_then(|group| {
+                            CordnGroup::restore_snapshot(&group.state_bytes)
+                                .ok()
+                                .and_then(|cg| cg.exporter_encrypted_media().ok())
+                                .map(|k| k.to_vec())
+                        })
+                });
+                (m.content, imetas, key)
+            }
+            _ => (String::new(), vec![], None),
+        };
         let dst_gid = dst_gid.to_owned();
         let rt = self.runtime.clone();
         let ev = events.clone();
         self.tasks.spawn(async move {
-            let res = match rt.send_text(&dst_gid, &body, None).await {
-                Ok(_) => match note {
+            let res = async {
+                if imetas.is_empty() {
+                    rt.send_text(&dst_gid, &body, None)
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| ForwardFailure::Forward(e.to_string()))?;
+                } else {
+                    // A group opens its sealed media with a key it derives,
+                    // so the reference alone would not open in the target:
+                    // each file is opened here and sealed again under the
+                    // target's own key, the first carrying the message's
+                    // text as its caption, as the send of one does.
+                    let Some(key) = media_key else {
+                        return Err(ForwardFailure::Forward(
+                            "The key this message's files were sealed with isn't held.".into(),
+                        ));
+                    };
+                    for (idx, im) in imetas.iter().enumerate() {
+                        let bytes = rt.download_media(im, &key).await.map_err(|e| {
+                            ForwardFailure::Forward(format!(
+                                "could not download {}: {e}",
+                                im.filename
+                            ))
+                        })?;
+                        let caption = Caption {
+                            text: if idx == 0 { body.clone() } else { String::new() },
+                            ..Caption::default()
+                        };
+                        rt.send_media_captioned(
+                            &dst_gid,
+                            &im.filename,
+                            &im.mime,
+                            &bytes,
+                            im.dim.as_deref(),
+                            caption,
+                            None,
+                        )
+                        .await
+                        .map_err(|e| {
+                            ForwardFailure::Forward(format!(
+                                "could not send {}: {e}",
+                                im.filename
+                            ))
+                        })?;
+                    }
+                }
+                match note {
                     Some(n) if !n.trim().is_empty() => rt
                         .send_text(&dst_gid, &n, None)
                         .await
                         .map(|_| ())
                         .map_err(|e| ForwardFailure::Note(e.to_string())),
                     _ => Ok(()),
-                },
-                Err(e) => Err(ForwardFailure::Forward(e.to_string())),
-            };
+                }
+            }
+            .await;
             let _ = ev.send(Event::Forwarded {
                 room: target,
                 result: res,

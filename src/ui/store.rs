@@ -26,7 +26,7 @@ use hushroom_core::{
     backend::Backend,
     camera::Camera,
     chat::{self, Event},
-    mention,
+    emoticons, mention,
     meter::InputMeter,
     picture::Feed,
     runtime::BackgroundRuntime,
@@ -1082,10 +1082,23 @@ impl HushroomStore {
                 s.multiline = true;
                 s.min_rows = 1;
                 s.on_change = Some(Arc::new(move |text, _, cx| {
-                    let cursor = ci_for_on_change
+                    let mut cursor = ci_for_on_change
                         .read(cx)
                         .cursor_offset()
                         .min(text.len());
+                    let mut text = text;
+                    // A space typed after an emoticon standing on its own
+                    // turns it into its emoji here, as Discord's composer
+                    // does: `set_content` fires no change of its own, so the
+                    // flow below goes on with what it made.
+                    if let Some((converted, new_cursor)) = emoticons::convert_trailing(&text, cursor) {
+                        ci_for_on_change.update(cx, |inp, cx| {
+                            inp.set_content(converted.clone(), cx);
+                            inp.move_to(new_cursor, cx);
+                        });
+                        cursor = new_cursor;
+                        text = converted;
+                    }
                     let q = mention::query(&text, cursor).map(|(_, sigil, q)| (sigil, q.to_owned()));
                     let slash_q = text.starts_with('/').then(|| text.clone());
                     let _ = store_weak.update(cx, |st, cx| {
@@ -1116,6 +1129,7 @@ impl HushroomStore {
             e
         };
         super::views::composer::ensure_composer_keybindings(cx);
+        super::views::dialogs::ensure_switcher_keybindings(cx);
         let search_input = single_input("Search messages...", cx);
         let sidebar_filter_input = single_input("Filter conversations...", cx);
         let forward_filter_input = single_input("Filter target rooms...", cx);
@@ -2195,7 +2209,16 @@ impl HushroomStore {
     /// Flushes the live composer buffer into `AppState::draft` and dispatches `Action::Send`,
     /// clearing the composer input immediately on send.
     pub fn send_current_message(&mut self, cx: &mut Context<Self>) {
-        let current = self.composer_input.read(cx).content.to_string();
+        // An emoticon the message ends with never had a space typed after
+        // it, so the composer's live conversion passed it by; it converts
+        // here instead, that `:D` sends its `😄` either way.
+        let mut current = self.composer_input.read(cx).content.to_string();
+        if let Some(converted) = emoticons::convert_at_end(&current) {
+            self.composer_input.update(cx, |inp, cx| {
+                inp.set_content(converted.clone(), cx);
+            });
+            current = converted;
+        }
         if current != self.app.state.draft() {
             let effects = self.app.dispatch(Action::SetDraft(current));
             self.run_effects(effects, cx);

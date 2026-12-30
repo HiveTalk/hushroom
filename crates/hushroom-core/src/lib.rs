@@ -28,6 +28,7 @@ pub mod camera;
 pub mod chat;
 pub mod cli;
 pub mod clock;
+pub mod emoticons;
 pub mod frames;
 #[cfg(feature = "cordn")]
 pub mod git_links;
