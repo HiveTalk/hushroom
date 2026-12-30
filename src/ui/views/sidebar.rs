@@ -397,10 +397,14 @@ fn render_sidebar_and_dock(
                             false,
                             Side::Bottom,
                             &p,
-                            move |_, cx| {
+                            move |window, cx| {
                                 store_sw.update(cx, |st, cx| {
                                     st.switcher_selected_idx = 0;
                                     st.dispatch(Action::ToggleSwitcher, cx);
+                                    if st.app.state.switcher.is_some() {
+                                        let fh = st.switcher_input.read(cx).focus_handle.clone();
+                                        window.focus(&fh, cx);
+                                    }
                                 });
                             },
                         ))

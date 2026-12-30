@@ -2874,6 +2874,13 @@ fn active_colon_query(text: &str, cursor: usize) -> Option<String> {
         return None;
     }
     let after_colon = last_token.strip_prefix(':')?;
+    // One letter is more often an emoticon than the start of a shortcode:
+    // completing `:D` would stand between the smiley and its sender, so the
+    // popup waits for a second character, as Discord's does. The bare colon
+    // still opens the frequently used list.
+    if after_colon.len() == 1 {
+        return None;
+    }
     if !after_colon.contains(':')
         && after_colon
             .chars()

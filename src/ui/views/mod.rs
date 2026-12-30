@@ -52,6 +52,15 @@ pub struct HushroomRootView {
     /// (the quick switcher, the sidebar, zoom, Escape) would never be asked.
     /// The root takes the focus whenever nothing else has it.
     focus: FocusHandle,
+    /// The conversation the composer was last focused for. Selecting one
+    /// puts the caret in its composer, so typing starts without a second
+    /// click.
+    composer_focused_for: Option<String>,
+    /// Whether the quick switcher was open on the frame before. Its closing
+    /// puts the caret back in the composer: the modal layer meant to hand
+    /// the focus back is gone by then itself, being inside the dialog that
+    /// closed, so nothing else would.
+    switcher_was_open: bool,
 }
 
 impl HushroomRootView {
@@ -101,6 +110,8 @@ impl HushroomRootView {
         Self {
             store,
             focus: cx.focus_handle(),
+            composer_focused_for: None,
+            switcher_was_open: false,
         }
     }
 }
@@ -225,6 +236,44 @@ impl Render for HushroomRootView {
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
+        // A conversation that was just opened puts the caret in its composer,
+        // so typing starts without a second click. Not on a phone, where the
+        // focus would raise the soft keyboard over half the screen.
+        let selected = self.store.read(cx).app.state.selected.clone();
+        if selected != self.composer_focused_for {
+            self.composer_focused_for = selected.clone();
+            if selected.is_some() && !cfg!(any(target_os = "android", target_os = "ios")) {
+                let fh = self
+                    .store
+                    .read(cx)
+                    .composer_input
+                    .read(cx)
+                    .focus_handle
+                    .clone();
+                window.focus(&fh, cx);
+            }
+        }
+        // The quick switcher closing hands the caret back to the composer of
+        // whatever conversation is open: the modal layer that was meant to
+        // restore the focus it found is inside the dialog that just unmounted,
+        // so its restore never runs.
+        let switcher_open = self.store.read(cx).app.state.switcher.is_some();
+        if self.switcher_was_open && !switcher_open {
+            let composer_fh = self
+                .store
+                .read(cx)
+                .composer_input
+                .read(cx)
+                .focus_handle
+                .clone();
+            if selected.is_some()
+                && !cfg!(any(target_os = "android", target_os = "ios"))
+                && !composer_fh.is_focused(window)
+            {
+                window.focus(&composer_fh, cx);
+            }
+        }
+        self.switcher_was_open = switcher_open;
         let root_focus = self.focus.clone();
         let animate = window.is_window_active() && !cx.reduce_motion();
         self.store.read(cx).images.begin_frame(window, animate);
@@ -439,6 +488,12 @@ impl Render for HushroomRootView {
                     store_kd.update(cx, |s, cx| {
                         s.switcher_selected_idx = 0;
                         s.dispatch(Action::ToggleSwitcher, cx);
+                        // Opening puts the caret in the search, so typing
+                        // starts without a click; closing needs nothing.
+                        if s.app.state.switcher.is_some() {
+                            let fh = s.switcher_input.read(cx).focus_handle.clone();
+                            window.focus(&fh, cx);
+                        }
                     });
                     cx.stop_propagation();
                     return;

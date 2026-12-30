@@ -41,6 +41,7 @@ own=(
   crates/hushroom-core/src/cordn_chat/reference_cards.rs
   crates/hushroom-core/src/cordn_chat/search.rs
   crates/hushroom-core/src/cordn_chat/snippets.rs
+  crates/hushroom-core/src/emoticons.rs
   crates/hushroom-core/src/message_search.rs
   crates/hushroom-core/src/people_directory.rs
   crates/hushroom-core/src/reference_text.rs
