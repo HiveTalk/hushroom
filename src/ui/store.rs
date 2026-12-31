@@ -4789,11 +4789,14 @@ impl HushroomStore {
         cx.notify();
     }
 
-    /// Count of pending Cordn invites + admin join requests shown in Inbox badge.
+    /// Count of pending Cordn invites, admin join requests and own join
+    /// requests waiting on approval, shown in the Inbox badge. The last are
+    /// passive — nothing to answer — but the badge is what keeps them
+    /// noticed now that the chat list no longer carries them.
     pub fn pending_invite_count(&self) -> usize {
         #[cfg(feature = "cordn")]
         if let Some(ref snap) = self.app.state.cordn {
-            return snap.welcomes.len() + snap.join_requests.len();
+            return snap.welcomes.len() + snap.join_requests.len() + snap.sent_join_requests.len();
         }
         0
     }

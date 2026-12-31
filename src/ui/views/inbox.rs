@@ -33,6 +33,7 @@ pub fn render_inbox_popout(
         mention_rooms,
         welcomes,
         join_requests,
+        sent_join_requests,
         answered_join_requests,
     ) = {
         let s = store.read(cx);
@@ -55,7 +56,7 @@ pub fn render_inbox_popout(
             .filter(|r| r.mention_badge())
             .cloned()
             .collect();
-        let (welcomes, join_requests, answered_join_requests) = s
+        let (welcomes, join_requests, sent_join_requests, answered_join_requests) = s
             .app
             .state
             .cordn
@@ -64,6 +65,7 @@ pub fn render_inbox_popout(
                 (
                     sc.welcomes.clone(),
                     sc.join_requests.clone(),
+                    sc.sent_join_requests.clone(),
                     sc.answered_join_requests,
                 )
             })
@@ -75,6 +77,7 @@ pub fn render_inbox_popout(
             mention_rooms,
             welcomes,
             join_requests,
+            sent_join_requests,
             answered_join_requests,
         )
     };
@@ -86,7 +89,7 @@ pub fn render_inbox_popout(
 
     let unread_count = unread_rooms.len() as u64;
     let mention_count = mention_rooms.len() as u64;
-    let invite_count = (welcomes.len() + join_requests.len()) as u64;
+    let invite_count = (welcomes.len() + join_requests.len() + sent_join_requests.len()) as u64;
 
     let tab_idx = match tab {
         InboxTab::Unreads => 0,
@@ -231,9 +234,13 @@ pub fn render_inbox_popout(
         }
 
         InboxTab::Invites => {
-            if welcomes.is_empty() && join_requests.is_empty() && answered_join_requests < 2 {
+            if welcomes.is_empty()
+                && join_requests.is_empty()
+                && sent_join_requests.is_empty()
+                && answered_join_requests < 2
+            {
                 empty_note(
-                    "No pending group welcomes or admin join requests.",
+                    "No pending group welcomes, join approvals or rooms waiting to join.",
                     &p,
                 )
             } else {
@@ -492,6 +499,83 @@ pub fn render_inbox_popout(
                                         ),
                                 )
                         }))
+                    })
+                    .when(!sent_join_requests.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.muted)
+                                .child("WAITING TO JOIN"),
+                        )
+                        .children(sent_join_requests.into_iter().enumerate().map(
+                            |(ix, req)| {
+                                let st_stop = store.clone();
+                                let coordinator = req.coordinator.clone();
+                                let gid = req.gid.clone();
+                                let room_name = req
+                                    .name
+                                    .filter(|name| !name.trim().is_empty())
+                                    .unwrap_or_else(|| format!("Room {}", short_id(&req.gid)));
+                                div()
+                                    .w_full()
+                                    .p_2p5()
+                                    .rounded(p.scaled_radius(rems(0.5)))
+                                    .bg(p.sunken)
+                                    .border_1()
+                                    .border_color(p.line)
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(p.text)
+                                                    .child(room_name),
+                                            )
+                                            .child(
+                                                Badge::new("Waiting")
+                                                    .variant(BadgeVariant::Secondary),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(p.muted)
+                                            .child(format!(
+                                                "Asked to join · approval pending · Coord {}",
+                                                short_id(&req.coordinator)
+                                            )),
+                                    )
+                                    .child(
+                                        div().flex().items_center().gap_2().child(
+                                            Button::new(
+                                                SharedString::from(format!("wj-stop-{ix}")),
+                                                "Stop waiting",
+                                            )
+                                            .size(ButtonSize::Xs)
+                                            .variant(ButtonVariant::Ghost)
+                                            .on_click(move |_, _, cx| {
+                                                st_stop.update(cx, |s, cx| {
+                                                    s.cordn_cmd(
+                                                        CordnCommand::StopWaitingForJoin {
+                                                            coordinator: coordinator.clone(),
+                                                            gid: gid.clone(),
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                        ),
+                                    )
+                            },
+                        ))
                     })
                     .into_any_element()
             }
