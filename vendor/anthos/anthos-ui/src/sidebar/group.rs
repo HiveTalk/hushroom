@@ -7,7 +7,7 @@ use anthos_icons::{Icon, Lucide};
 use anthos_primitives::{slot_id, Collapse};
 use gpui::{
     div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, IntoElement,
-    ParentElement, RenderOnce, Role, SharedString, StyleRefinement, Styled, Window,
+    ParentElement, Pixels, RenderOnce, Role, SharedString, StyleRefinement, Styled, Window,
 };
 
 use super::state::SidebarState;
@@ -193,6 +193,9 @@ pub struct SidebarTrigger {
     id: ElementId,
     style: StyleRefinement,
     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
+    box_size: Option<Pixels>,
+    icon_size: Option<Pixels>,
+    width: Option<Pixels>,
 }
 
 impl SidebarTrigger {
@@ -201,7 +204,28 @@ impl SidebarTrigger {
             id: id.into(),
             style: StyleRefinement::default(),
             on_click: None,
+            box_size: None,
+            icon_size: None,
+            width: None,
         }
+    }
+
+    /// The box's height and width at once, over the 28px default.
+    pub fn box_size(mut self, size: Pixels) -> Self {
+        self.box_size = Some(size);
+        self
+    }
+
+    /// The box's width apart from its height, for a target easier to hit.
+    pub fn box_width(mut self, width: Pixels) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// The icon's size, over the 15px default.
+    pub fn icon_size(mut self, size: Pixels) -> Self {
+        self.icon_size = Some(size);
+        self
     }
 
     pub fn on_click(
@@ -236,6 +260,7 @@ impl RenderOnce for SidebarTrigger {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme().clone();
 
+        let box_size = self.box_size.unwrap_or(px(28.0));
         let mut btn = div()
             .id(self.id)
             .role(Role::Button)
@@ -243,14 +268,15 @@ impl RenderOnce for SidebarTrigger {
             .flex()
             .items_center()
             .justify_center()
-            .size(px(28.0))
+            .h(box_size)
+            .w(self.width.unwrap_or(box_size))
             .rounded(theme.radius_sm())
             .text_color(theme.muted_foreground)
             .hover(|s| {
                 s.bg(theme.sidebar_accent)
                     .text_color(theme.sidebar_accent_foreground)
             })
-            .child(Icon::new(Lucide::PanelLeft).size(px(15.0)));
+            .child(Icon::new(Lucide::PanelLeft).size(self.icon_size.unwrap_or(px(15.0))));
 
         if let Some(handler) = self.on_click {
             btn = btn.on_click(move |e, window, cx| handler(e, window, cx));

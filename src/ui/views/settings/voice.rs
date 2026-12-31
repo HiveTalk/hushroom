@@ -737,6 +737,7 @@ pub fn render(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
                                                     st_ptt_rec.update(cx, |st, cx| {
                                                         st.recording_ptt = !st.recording_ptt;
                                                         st.recording_keybind_id = None;
+                                                        st.recording_in_app_key = None;
                                                         st.key_recorder = Default::default();
                                                         cx.notify();
                                                     });

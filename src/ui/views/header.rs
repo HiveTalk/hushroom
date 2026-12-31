@@ -1,7 +1,8 @@
 //! 48px Chat Header (`palette.chat`) with room icon/title, E2EE indicator,
-//! topic popover, Pins popover, Invite Members popover (highlighting 2-party DM
-//! -> Coordinator channel promotion when adding a 3rd member), Share Invite Link
-//! auto-copy, Voice/Video call triggers, Member List / Profile toggle, and Search.
+//! topic popover, Pins popover, the Invite popover (link glyph: invite members
+//! by name or share the room's invite link/QR, highlighting 2-party DM ->
+//! Coordinator channel promotion when adding a 3rd member), Voice/Video call
+//! triggers, Member List / Profile toggle, and Search.
 
 use std::sync::Arc;
 
@@ -35,6 +36,44 @@ struct HeaderPeer {
     name: String,
     avatar_img: Option<Arc<RenderImage>>,
     presence: Option<hushroom_core::chat::Presence>,
+}
+
+gpui::actions!(hushroom_search, [SearchScopeLeft, SearchScopeRight]);
+
+struct SearchBindingsInitialized;
+impl gpui::Global for SearchBindingsInitialized {}
+
+/// Registers the message search's keybindings in `HushroomSearch >
+/// AnthosInput`: left and right move the scope between This chat and All
+/// chats rather than the caret, as the quick switcher's arrows walk its
+/// tabs. Both are rebindable in settings.
+pub fn ensure_search_keybindings(cx: &mut App) {
+    kit::text::ensure_input_keybindings(cx);
+    if cx.has_global::<SearchBindingsInitialized>() {
+        return;
+    }
+    cx.set_global(SearchBindingsInitialized);
+    let overrides = crate::ui::in_app_keys::overrides_of(cx);
+    let mut bindings = Vec::new();
+    for def in crate::ui::in_app_keys::DEFS
+        .iter()
+        .filter(|def| def.family == crate::ui::in_app_keys::Family::Search)
+    {
+        bindings.extend(crate::ui::in_app_keys::register_initial(cx, def, &overrides, || {
+            search_action(def.id).expect("search actions cover the search family")
+        }));
+    }
+    cx.bind_keys(bindings);
+}
+
+/// The gpui action a search-family shortcut dispatches, for the data-driven
+/// registration and for live rebinding in settings.
+pub(crate) fn search_action(id: &str) -> Option<Box<dyn gpui::Action>> {
+    Some(match id {
+        "search_scope_left" => Box::new(SearchScopeLeft),
+        "search_scope_right" => Box::new(SearchScopeRight),
+        _ => return None,
+    })
 }
 
 pub fn render_header(
@@ -335,7 +374,6 @@ pub fn render_header(
         let store_pins_toggle = store.clone();
         let store_add = store.clone();
         let store_add_toggle = store.clone();
-        let store_share = store.clone();
         let store_toggle_right = store.clone();
         let store_search = store.clone();
 
@@ -343,7 +381,6 @@ pub fn render_header(
         let rid_call = rid.clone();
         let rid_vid = rid.clone();
         let rid_add = rid.clone();
-        let rid_share = rid.clone();
 
         let topic_open = *topic_open_state.read(cx);
         let topic_toggle = topic_open_state.clone();
@@ -1139,32 +1176,21 @@ pub fn render_header(
                     })
                     .trigger(popover_icon_trigger(
                         "hdr-invite-btn",
-                        Lucide::UserPlus,
-                        "Invite Members",
+                        Lucide::Link,
+                        "Invite",
                         add_people_open,
                         Side::Bottom,
                         &p,
                     ))
                     .content(invite_pop_content),
             )
-            .when(!narrow_header, |d| {
-                let store_share = store_share.clone();
-                let rid_share = rid_share.clone();
-                d.child(icon_btn(
-                    "hdr-share-link-btn",
-                    Lucide::Link,
-                    &invite_label,
-                    false,
-                    Side::Bottom,
-                    &p,
-                    move |_, cx| {
-                        store_share.update(cx, |st, cx| {
-                            st.copy_cordn_invite(rid_share.clone(), true, cx);
-                        });
-                    },
-                ))
-            })
-            .when(narrow_header, |d| {
+            // The invite popover above already shares the room's link (copy
+            // buttons and QR), so there is no separate copy-link button here:
+            // two side-by-side icons for one job read as duplicates, and the
+            // person-plus glyph was a lookalike of the member-list toggle.
+            // The overflow menu's only entries are the voice/video ones; a
+            // text-only room has nothing to overflow, so no "⋯" button there.
+            .when(narrow_header && (can_voice || in_call_here), |d| {
                 let mut menu = DropdownMenu::new("hdr-overflow-menu")
                     .align(Align::End)
                     .trigger(
@@ -1241,19 +1267,7 @@ pub fn render_header(
                         }),
                     );
                 }
-                let st_sh = store_share.clone();
-                let rid_sh = rid_share.clone();
-                d.child(
-                    menu.item(
-                        DropdownMenuItem::new(invite_label.clone())
-                            .icon(Lucide::Link)
-                            .on_click(move |_, cx| {
-                                st_sh.update(cx, |st, cx| {
-                                    st.copy_cordn_invite(rid_sh.clone(), true, cx);
-                                });
-                            }),
-                    ),
-                )
+                d.child(menu)
             })
             .when_some(dm_nostr_url, |d, url| {
                 d.child(icon_btn(
@@ -1328,6 +1342,23 @@ pub fn render_header(
                 } else {
                 div()
                     .id("hdr-search-box")
+                    .key_context("HushroomSearch")
+                    .on_action({
+                        let st = store_search.clone();
+                        move |_: &SearchScopeLeft, _, cx| {
+                            st.update(cx, |st, cx| {
+                                st.dispatch(Action::SearchEverywhere(false), cx);
+                            });
+                        }
+                    })
+                    .on_action({
+                        let st = store_search.clone();
+                        move |_: &SearchScopeRight, _, cx| {
+                            st.update(cx, |st, cx| {
+                                st.dispatch(Action::SearchEverywhere(true), cx);
+                            });
+                        }
+                    })
                     .w(px(if narrow_header { 144.0 } else { 210.0 }))
                     .h(px(if cfg!(any(target_os = "android", target_os = "ios")) { TOUCH_ICON_BTN_PX } else { 28.0 }))
                     .px_2p5()

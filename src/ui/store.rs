@@ -26,7 +26,7 @@ use hushroom_core::{
     backend::Backend,
     camera::Camera,
     chat::{self, Event},
-    mention,
+    emoticons, mention,
     meter::InputMeter,
     picture::Feed,
     runtime::BackgroundRuntime,
@@ -539,6 +539,10 @@ pub struct HushroomStore {
     pub keybind_status: KeybindStatus,
     pub recording_ptt: bool,
     pub recording_keybind_id: Option<u32>,
+    /// The in-app action settings is recording a keystroke for, by its id in
+    /// [`super::in_app_keys`]. While set, the root view's key handler captures
+    /// the next keystroke as its binding.
+    pub recording_in_app_key: Option<&'static str>,
     pub key_recorder: keybinds::Recorder,
 
     // Audio / camera testers in Voice & Video & Quick Devices
@@ -1082,10 +1086,23 @@ impl HushroomStore {
                 s.multiline = true;
                 s.min_rows = 1;
                 s.on_change = Some(Arc::new(move |text, _, cx| {
-                    let cursor = ci_for_on_change
+                    let mut cursor = ci_for_on_change
                         .read(cx)
                         .cursor_offset()
                         .min(text.len());
+                    let mut text = text;
+                    // A space typed after an emoticon standing on its own
+                    // turns it into its emoji here, as Discord's composer
+                    // does: `set_content` fires no change of its own, so the
+                    // flow below goes on with what it made.
+                    if let Some((converted, new_cursor)) = emoticons::convert_trailing(&text, cursor) {
+                        ci_for_on_change.update(cx, |inp, cx| {
+                            inp.set_content(converted.clone(), cx);
+                            inp.move_to(new_cursor, cx);
+                        });
+                        cursor = new_cursor;
+                        text = converted;
+                    }
                     let q = mention::query(&text, cursor).map(|(_, sigil, q)| (sigil, q.to_owned()));
                     let slash_q = text.starts_with('/').then(|| text.clone());
                     let _ = store_weak.update(cx, |st, cx| {
@@ -1115,7 +1132,10 @@ impl HushroomStore {
             });
             e
         };
+        super::in_app_keys::prime_overrides(cx, layout.in_app_keybinds.clone());
         super::views::composer::ensure_composer_keybindings(cx);
+        super::views::dialogs::ensure_switcher_keybindings(cx);
+        super::views::header::ensure_search_keybindings(cx);
         let search_input = single_input("Search messages...", cx);
         let sidebar_filter_input = single_input("Filter conversations...", cx);
         let forward_filter_input = single_input("Filter target rooms...", cx);
@@ -1302,6 +1322,7 @@ impl HushroomStore {
             keybind_status: KeybindStatus::default(),
             recording_ptt: false,
             recording_keybind_id: None,
+            recording_in_app_key: None,
             key_recorder: keybinds::Recorder::default(),
 
             input_meter: None,
@@ -2195,7 +2216,16 @@ impl HushroomStore {
     /// Flushes the live composer buffer into `AppState::draft` and dispatches `Action::Send`,
     /// clearing the composer input immediately on send.
     pub fn send_current_message(&mut self, cx: &mut Context<Self>) {
-        let current = self.composer_input.read(cx).content.to_string();
+        // An emoticon the message ends with never had a space typed after
+        // it, so the composer's live conversion passed it by; it converts
+        // here instead, that `:D` sends its `😄` either way.
+        let mut current = self.composer_input.read(cx).content.to_string();
+        if let Some(converted) = emoticons::convert_at_end(&current) {
+            self.composer_input.update(cx, |inp, cx| {
+                inp.set_content(converted.clone(), cx);
+            });
+            current = converted;
+        }
         if current != self.app.state.draft() {
             let effects = self.app.dispatch(Action::SetDraft(current));
             self.run_effects(effects, cx);
@@ -4074,6 +4104,29 @@ impl HushroomStore {
         sounds::gain(layout.sound_vol()) * mult
     }
 
+    /// The constructor of the gpui action an input-family shortcut
+    /// dispatches, for live rebinding.
+    fn in_app_action_ctor(
+        def: &'static super::in_app_keys::Def,
+    ) -> Option<impl Fn() -> Box<dyn gpui::Action>> {
+        use super::in_app_keys::Family;
+        let covered = match def.family {
+            Family::Composer | Family::Switcher | Family::Search => true,
+            Family::Window => false,
+        };
+        covered.then(|| {
+            move || {
+                match def.family {
+                    Family::Composer => super::views::composer::composer_action(def.id),
+                    Family::Switcher => super::views::dialogs::switcher_action(def.id),
+                    Family::Search => super::views::header::search_action(def.id),
+                    Family::Window => None,
+                }
+                .expect("the family's actions cover its ids")
+            }
+        })
+    }
+
     pub fn restart_keybinds_watcher(&mut self) {
         let watched = self.layout.watched_keybinds();
         let tx_toggle = self.wake_tx.clone();
@@ -4088,6 +4141,47 @@ impl HushroomStore {
                 let _ = tx_status.send(UiWakeEvent::KeybindStatus(status));
             },
         ));
+    }
+
+    /// Sets or clears the user's binding of an in-app action: `Some(key)`
+    /// binds it, `Some("")` unbinds it, and `None` returns it to its
+    /// defaults. Input-family actions reach gpui's keymap live; window
+    /// actions match the new key the next key down. Nothing here is a
+    /// scan-code keybind: those are the global ones above.
+    pub fn set_in_app_keybind(
+        &mut self,
+        id: &'static str,
+        new_override: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        use super::in_app_keys;
+        let Some(def) = in_app_keys::find(id) else {
+            return;
+        };
+        let old_keys = in_app_keys::resolved_keys(&self.layout.in_app_keybinds, id);
+        match new_override {
+            Some(key) => {
+                let defaults: Vec<String> =
+                    def.defaults.iter().map(|d| (*d).to_owned()).collect();
+                if defaults == vec![key.clone()] && def.defaults.len() == 1 {
+                    // Binding the only default is the default: no override kept.
+                    self.layout.in_app_keybinds.remove(id);
+                } else {
+                    self.layout.in_app_keybinds.insert(id.to_owned(), key);
+                }
+            }
+            None => {
+                self.layout.in_app_keybinds.remove(id);
+            }
+        }
+        let new_keys = in_app_keys::resolved_keys(&self.layout.in_app_keybinds, id);
+        if old_keys != new_keys && !def.contexts.is_empty() {
+            if let Some(ctor) = Self::in_app_action_ctor(def) {
+                in_app_keys::apply_keymap_rebind(cx, def, ctor, &old_keys, &new_keys);
+            }
+        }
+        self.schedule_save_layout(cx);
+        cx.notify();
     }
 
     /// Saves the pinned DMs and groups when pinning, leaving or a new room
@@ -4695,11 +4789,14 @@ impl HushroomStore {
         cx.notify();
     }
 
-    /// Count of pending Cordn invites + admin join requests shown in Inbox badge.
+    /// Count of pending Cordn invites, admin join requests and own join
+    /// requests waiting on approval, shown in the Inbox badge. The last are
+    /// passive — nothing to answer — but the badge is what keeps them
+    /// noticed now that the chat list no longer carries them.
     pub fn pending_invite_count(&self) -> usize {
         #[cfg(feature = "cordn")]
         if let Some(ref snap) = self.app.state.cordn {
-            return snap.welcomes.len() + snap.join_requests.len();
+            return snap.welcomes.len() + snap.join_requests.len() + snap.sent_join_requests.len();
         }
         0
     }

@@ -13,13 +13,72 @@ use kit::ui::{
     toast_info,
 };
 use gpui::{rems, 
-    App, Entity, FontWeight, KeyDownEvent, MouseButton, Role, SharedString, Window, div,
+    App, Entity, FontWeight, MouseButton, Role, SharedString, Window, div,
     prelude::*, px,
 };
 use hushroom_core::{
     application::{Action, ChannelAsk, POLL_DURATION_LABELS, Place, PollEdit},
     chat::{ChannelSettings, CordnCommand},
 };
+
+gpui::actions!(
+    hushroom_switcher,
+    [SwitcherUp, SwitcherDown, SwitcherLeft, SwitcherRight, SwitcherSubmit]
+);
+
+struct SwitcherBindingsInitialized;
+impl gpui::Global for SwitcherBindingsInitialized {}
+
+/// Registers the quick switcher's keybindings, higher than the input's own
+/// in `HushroomQuickSwitcher > AnthosInput`, as the composer's are: up and
+/// down walk the results, left and right the filter tabs, Enter opens what
+/// is walked to. Left and right move the caret in the input nowhere else,
+/// the dialog's stops being the tabs themselves.
+pub fn ensure_switcher_keybindings(cx: &mut App) {
+    kit::text::ensure_input_keybindings(cx);
+    if cx.has_global::<SwitcherBindingsInitialized>() {
+        return;
+    }
+    cx.set_global(SwitcherBindingsInitialized);
+    let overrides = crate::ui::in_app_keys::overrides_of(cx);
+    let mut bindings = Vec::new();
+    for def in crate::ui::in_app_keys::DEFS
+        .iter()
+        .filter(|def| def.family == crate::ui::in_app_keys::Family::Switcher)
+    {
+        bindings.extend(crate::ui::in_app_keys::register_initial(cx, def, &overrides, || {
+            switcher_action(def.id).expect("switcher actions cover the switcher family")
+        }));
+    }
+    cx.bind_keys(bindings);
+}
+
+/// The gpui action a switcher-family shortcut dispatches, for the
+/// data-driven registration and for live rebinding in settings.
+pub(crate) fn switcher_action(id: &str) -> Option<Box<dyn gpui::Action>> {
+    Some(match id {
+        "switcher_up" => Box::new(SwitcherUp),
+        "switcher_down" => Box::new(SwitcherDown),
+        "switcher_left" => Box::new(SwitcherLeft),
+        "switcher_right" => Box::new(SwitcherRight),
+        "switcher_submit" => Box::new(SwitcherSubmit),
+        _ => return None,
+    })
+}
+
+/// The filter `steps` tabs along from the current one: right is one along,
+/// left one back.
+fn switcher_filter_stepped(filter: SwitcherFilter, forward: bool) -> SwitcherFilter {
+    use SwitcherFilter::*;
+    let order = [All, DirectMessages, Channels, Coordinators];
+    let at = order.iter().position(|f| *f == filter).unwrap_or(0);
+    let next = if forward {
+        (at + 1) % order.len()
+    } else {
+        (at + order.len() - 1) % order.len()
+    };
+    order[next]
+}
 
 use crate::ui::{
     image_view,
@@ -52,6 +111,21 @@ pub fn render_dialogs(
         }
         if *room_details_whole_banner.read(cx) {
             room_details_whole_banner.update(cx, |whole, _| *whole = false);
+        }
+    }
+    // The modal's layer pulls focus onto its own trap on the opening frame,
+    // after any focus the opener set; putting it back here, a render later,
+    // is what keeps the caret in the quick switcher's search box. The layer
+    // only pulls once, so this does not fight the person: whatever they click
+    // inside the dialog still takes the click, and the caret returning is the
+    // type-to-filter dialog doing its one job.
+    if store.read(cx).app.state.switcher.is_some() {
+        let (switcher_fh, switcher_focused) = {
+            let inp = store.read(cx).switcher_input.read(cx);
+            (inp.focus_handle.clone(), inp.focus_handle.is_focused(window))
+        };
+        if !switcher_focused {
+            window.focus(&switcher_fh, cx);
         }
     }
     let s = store.read(cx);
@@ -99,7 +173,7 @@ pub fn render_dialogs(
         let st_in = store.clone();
         let st_sub = store.clone();
         let st_filter = store.clone();
-        let st_key = store.clone();
+
         let place_ids: Vec<String> = places
             .iter()
             .map(|pl| match pl {
@@ -246,6 +320,11 @@ pub fn render_dialogs(
         let target_enter = active_target_id.clone();
         let st_close_btn = store.clone();
         let narrow_qs = f32::from(window.viewport_size().width) < 520.0;
+        let st_up = store.clone();
+        let st_down = store.clone();
+        let st_left = store.clone();
+        let st_right = store.clone();
+        let st_submit = store.clone();
 
         nodes.push(
             ModalShell::new("quick-switcher-modal")
@@ -265,34 +344,52 @@ pub fn render_dialogs(
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .on_key_down(move |ev: &KeyDownEvent, _, cx| {
-                            match ev.keystroke.key.as_str() {
-                                "down" if total_places > 0 => {
-                                    st_key.update(cx, |s, cx| {
-                                        s.switcher_selected_idx =
-                                            (s.switcher_selected_idx + 1) % total_places;
-                                        cx.notify();
-                                    });
-                                }
-                                "up" if total_places > 0 => {
-                                    st_key.update(cx, |s, cx| {
-                                        s.switcher_selected_idx = if s.switcher_selected_idx == 0 {
-                                            total_places - 1
-                                        } else {
-                                            s.switcher_selected_idx - 1
-                                        };
-                                        cx.notify();
-                                    });
-                                }
-                                "enter" => {
-                                    st_key.update(cx, |s, cx| {
-                                        if let Some(id) = place_ids_for_keys.get(s.switcher_selected_idx) {
-                                            s.dispatch(Action::SwitchTo(id.clone()), cx);
-                                        }
-                                    });
-                                }
-                                _ => {}
+                        .key_context("HushroomQuickSwitcher")
+                        .on_action(move |_: &SwitcherUp, _, cx| {
+                            if total_places > 0 {
+                                st_up.update(cx, |s, cx| {
+                                    s.switcher_selected_idx = if s.switcher_selected_idx == 0 {
+                                        total_places - 1
+                                    } else {
+                                        s.switcher_selected_idx - 1
+                                    };
+                                    cx.notify();
+                                });
                             }
+                        })
+                        .on_action(move |_: &SwitcherDown, _, cx| {
+                            if total_places > 0 {
+                                st_down.update(cx, |s, cx| {
+                                    s.switcher_selected_idx =
+                                        (s.switcher_selected_idx + 1) % total_places;
+                                    cx.notify();
+                                });
+                            }
+                        })
+                        // Left and right walk the filter tabs; the caret
+                        // keeps no move of its own since these arrows are
+                        // the dialog's whole horizontal wheel.
+                        .on_action(move |_: &SwitcherLeft, _, cx| {
+                            st_left.update(cx, |s, cx| {
+                                s.switcher_filter = switcher_filter_stepped(s.switcher_filter, false);
+                                s.switcher_selected_idx = 0;
+                                cx.notify();
+                            });
+                        })
+                        .on_action(move |_: &SwitcherRight, _, cx| {
+                            st_right.update(cx, |s, cx| {
+                                s.switcher_filter = switcher_filter_stepped(s.switcher_filter, true);
+                                s.switcher_selected_idx = 0;
+                                cx.notify();
+                            });
+                        })
+                        .on_action(move |_: &SwitcherSubmit, _, cx| {
+                            let ids = place_ids_for_keys.clone();
+                            st_submit.update(cx, |s, cx| {
+                                if let Some(id) = ids.get(s.switcher_selected_idx) {
+                                    s.dispatch(Action::SwitchTo(id.clone()), cx);
+                                }
+                            });
                         })
                         .child(
                             div()

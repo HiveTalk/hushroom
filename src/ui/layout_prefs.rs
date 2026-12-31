@@ -332,6 +332,12 @@ pub struct Layout {
     pub push_to_talk_key: Option<crate::keybinds::Shortcut>,
     pub push_to_talk_release_delay: Option<u32>,
     pub keybinds: Vec<crate::keybinds::Binding>,
+    /// In-app keyboard shortcut overrides, by the action ids in
+    /// [`crate::ui::in_app_keys`]: the keystroke the action is bound to, or
+    /// "" where the user unbound it. An action missing here keeps its
+    /// defaults.
+    #[serde(default)]
+    pub in_app_keybinds: HashMap<String, String>,
     pub microphone_volume: Option<u8>,
     pub speaker_volume: Option<u8>,
     pub volumes: BTreeMap<String, f32>,

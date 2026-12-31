@@ -1,0 +1,339 @@
+#!/usr/bin/env bash
+# Builds a Fedora x86_64 RPM into target/dist/rpm. By default it builds in a
+# Fedora container with Docker or Podman; --local builds directly on Fedora.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/build-rpm [options]
+
+  --fedora 41|42|43  Fedora container version (default: 42)
+  --local            Build directly on Fedora with installed dependencies
+  --version VERSION  Package version (default: exact vX.Y.Z tag on HEAD,
+                     otherwise the version in Cargo.toml)
+  --binary FILE      Package an existing release binary instead of compiling
+  --output DIR       Output directory (default: target/dist/rpm)
+  -h, --help         Show this help
+
+CONTAINER_ENGINE selects docker or podman explicitly.
+EOF
+}
+
+die() { echo "scripts/build-rpm: $*" >&2; exit 1; }
+
+absolute() {
+  if [[ $1 == /* ]]; then printf '%s\n' "$1"; else printf '%s/%s\n' "$PWD" "$1"; fi
+}
+
+fedora=42
+mode=container
+version=
+binary=
+output=
+
+# The outer script copies the working tree into /build/src and runs this
+# script again inside the container.
+if [[ ${HUSHROOM_RPM_INNER:-} == 1 ]]; then
+  mode=inner
+  version=$HUSHROOM_RPM_VERSION
+  if [[ -f /build/prebuilt ]]; then binary=/build/prebuilt; fi
+else
+  while (($#)); do
+    case $1 in
+      --fedora|--version|--binary|--output)
+        (($# >= 2)) || die "$1 needs a value"
+        case $1 in
+          --fedora) fedora=$2 ;;
+          --version) version=${2#v} ;;
+          --binary) binary=$(absolute "$2") ;;
+          --output) output=$(absolute "$2") ;;
+        esac
+        shift 2 ;;
+      --local) mode=local; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) usage >&2; exit 2 ;;
+    esac
+  done
+fi
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+
+build_package() {
+  local src=$1 work=$2 ver=$3 rpm_version stage package tool header max_glibc
+  local missing=()
+
+  [[ $(uname -m) == x86_64 ]] || die "only x86_64 is supported"
+  for tool in rpmbuild readelf desktop-file-validate tar gzip python3; do
+    command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+  done
+  if [[ -z $binary ]]; then
+    for tool in cargo rustc; do
+      command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+    done
+  fi
+  ((${#missing[@]} == 0)) || die "missing tools: ${missing[*]}; see docs/packaging.md#fedora-rpm"
+
+  rpm_version=${ver/-/\~}
+  rpm_version=${rpm_version//-/_}
+
+  if [[ -z $binary ]]; then
+    python3 - "$src" "$ver" <<'PY'
+from pathlib import Path
+import re, sys
+root, version = Path(sys.argv[1]), sys.argv[2]
+for name, pattern in (
+    ("Cargo.toml", r'(?m)^(version = ")[^"]+(")'),
+    ("Cargo.lock", r'(?m)^(name = "hushroom"\nversion = ")[^"]+(")'),
+):
+    path = root / name
+    text = path.read_text()
+    changed, count = re.subn(pattern, lambda m: m.group(1) + version + m.group(2), text, count=1)
+    if count != 1:
+        sys.exit(f"could not set the version in {path}")
+    if changed != text:
+        path.write_text(changed)
+PY
+    unset HUSHROOM_RELEASE YAPFAST_RELEASE
+    if [[ -n ${HUSHROOM_RPM_COMMIT:-} ]]; then
+      export HUSHROOM_COMMIT=$HUSHROOM_RPM_COMMIT
+    fi
+    if [[ -n ${HUSHROOM_RPM_DATE:-} ]]; then
+      export HUSHROOM_COMMIT_DATE=$HUSHROOM_RPM_DATE
+    fi
+    if [[ ${HUSHROOM_RPM_RELEASE:-} == 1 ]]; then
+      export HUSHROOM_RELEASE=1
+    fi
+    (
+      cd "$src"
+      if [[ -n ${HUSHROOM_RPM_TOOLCHAIN:-} ]]; then
+        export RUSTUP_TOOLCHAIN=$HUSHROOM_RPM_TOOLCHAIN
+      fi
+      CARGO_TARGET_DIR="$work/target" cargo build --locked --release --bin hushroom
+    )
+    binary=$work/target/release/hushroom
+  fi
+
+  [[ -f $binary ]] || die "no binary at $binary"
+  header=$(readelf -h "$binary")
+  grep -q 'Machine:.*X86-64' <<<"$header" || die "$binary is not an x86_64 ELF binary"
+
+  # Fedora 41 ships glibc 2.40, the oldest of the supported Fedora releases.
+  max_glibc=$(readelf -Ws --dyn-syms "$binary" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/^GLIBC_//' | sort -Vu | tail -n 1 || true)
+  if [[ -n $max_glibc ]]; then
+    echo "Maximum required glibc: $max_glibc"
+    if [[ $(printf '%s\n' 2.40 "$max_glibc" | sort -V | tail -n 1) != 2.40 ]]; then
+      die "the binary requires glibc $max_glibc; Fedora 41 has glibc 2.40. Build with an older Fedora container, such as --fedora 41"
+    fi
+  fi
+
+  mkdir -p "$work/rpmbuild/"{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+  stage=$work/stage/hushroom-$rpm_version
+  mkdir -p "$stage/bin" "$stage/packaging/linux"
+  cp "$binary" "$stage/bin/hushroom"
+  cp "$src/LICENSE" "$src/README.md" "$stage/"
+  cp "$src/packaging/icon.svg" "$stage/packaging/"
+  cp "$src/packaging/linux/org.hivetalk.Hushroom.desktop" \
+     "$src/packaging/linux/org.hivetalk.Hushroom.png" \
+     "$src/packaging/linux/org.hivetalk.Hushroom.metainfo.xml" \
+     "$stage/packaging/linux/"
+  tar -C "$work/stage" -czf "$work/rpmbuild/SOURCES/hushroom-$rpm_version.tar.gz" "hushroom-$rpm_version"
+
+  rpmbuild -bb "$src/packaging/linux/hushroom.spec" --quiet \
+    --define "_topdir $work/rpmbuild" \
+    --define "hushroom_version $rpm_version"
+
+  mkdir -p "$work/out"
+  package=$(find "$work/rpmbuild/RPMS" -type f -name '*.rpm')
+  [[ -n $package && -f $package ]] || die "rpmbuild produced no package"
+  cp "$package" "$work/out/"
+}
+
+if [[ $mode == inner ]]; then
+  [[ $(id -u) == 0 ]] || die "the container script must start as root"
+  # shellcheck disable=SC2329 # Called by the EXIT trap.
+  restore_owner() {
+    local status=$?
+    if [[ -n ${HUSHROOM_RPM_OWNER:-} ]]; then chown -R "$HUSHROOM_RPM_OWNER" /build; fi
+    exit "$status"
+  }
+  trap restore_owner EXIT
+  packages=(rpm-build binutils desktop-file-utils tar gzip findutils python3)
+  if [[ -z $binary ]]; then
+    packages+=(
+      gcc gcc-c++ clang lld cmake pkgconf-pkg-config protobuf-compiler
+      fontconfig-devel freetype-devel glib2-devel libva-devel libzstd-devel
+      wayland-devel libX11-devel libxcb-devel libxkbcommon-devel
+      libxkbcommon-x11-devel pulseaudio-libs-devel alsa-lib-devel
+      vulkan-loader-devel openssl-devel sqlite-devel dbus-devel
+      curl ca-certificates
+    )
+  fi
+  dnf -y --setopt=keepcache=False install "${packages[@]}"
+  dnf clean all
+  if [[ -z $binary ]]; then
+    export RUSTUP_HOME=/build/rustup CARGO_HOME=/build/cargo
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+      sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$HUSHROOM_RPM_TOOLCHAIN"
+    export PATH=/build/cargo/bin:$PATH
+  fi
+  build_package /build/src /build "$version"
+  exit 0
+fi
+
+case $fedora in
+  41|42|43) ;;
+  *) die "--fedora must be 41, 42 or 43" ;;
+esac
+[[ $(uname -s) == Linux ]] || die "build the RPM on Linux"
+if [[ -n $binary && ! -f $binary ]]; then die "no binary at $binary"; fi
+if [[ $mode == local ]]; then
+  if [[ ! -f /etc/os-release ]] || ! grep -qx 'ID=fedora' /etc/os-release; then
+    die "--local requires Fedora; omit it to build in a Fedora container"
+  fi
+fi
+
+cd "$root"
+commit=
+date=
+release=0
+tag=
+in_git=0
+if [[ $(git rev-parse --is-inside-work-tree 2>/dev/null || true) == true ]]; then
+  in_git=1
+  commit=$(git rev-parse HEAD 2>/dev/null || true)
+  date=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%d --format=%cd 2>/dev/null || true)
+  tag=$(git tag --points-at HEAD 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' | sort -V | tail -n 1 || true)
+fi
+
+if [[ -z $version && -n $binary && -x $binary ]]; then
+  # A compiled binary reports its own version, if this host can run it.
+  version=$("$binary" --version 2>/dev/null | sed -n 's/^Hushroom v\([^ ]*\).*/\1/p' | head -n 1 || true)
+fi
+if [[ -z $version && -n $tag ]]; then version=${tag#v}; fi
+if [[ -z $version ]]; then
+  version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+fi
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "invalid version: $version"
+
+if [[ -n $tag && $tag == "v$version" && -z $(git status --porcelain) ]]; then
+  release=1
+fi
+
+toolchain=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml | head -n 1)
+[[ -n $toolchain ]] || die "could not read the Rust version from rust-toolchain.toml"
+
+output=${output:-$root/target/dist/rpm}
+work=$(mktemp -d "${TMPDIR:-/tmp}/hushroom-rpm.XXXXXX")
+engine=
+container=
+cleanup() {
+  if [[ -n $container ]]; then "$engine" rm -f "$container" >/dev/null 2>&1 || true; fi
+  rm -rf "$work" 2>/dev/null || true
+  if [[ -e $work ]]; then echo "scripts/build-rpm: could not remove $work" >&2; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Build from a copy, including uncommitted and untracked (but not ignored)
+# files, so setting the version never changes the checkout.
+mkdir -p "$work/src"
+if ((in_git)); then
+  python3 - "$work/src" <<'PY'
+from pathlib import Path
+import os, shutil, subprocess, sys
+dest = Path(sys.argv[1])
+files = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]).split(b"\0")
+for raw in set(files):
+    if not raw:
+        continue
+    name = os.fsdecode(raw)
+    src = Path(name)
+    target = dest / name
+    if src.is_symlink():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(os.readlink(src), target)
+    elif src.is_file():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, target)
+PY
+else
+  tar -C "$root" --exclude=./.git --exclude=./target --exclude=./dist -cf - . | tar -xf - -C "$work/src"
+fi
+
+export HUSHROOM_RPM_VERSION=$version
+export HUSHROOM_RPM_COMMIT=$commit
+export HUSHROOM_RPM_DATE=$date
+export HUSHROOM_RPM_RELEASE=$release
+export HUSHROOM_RPM_TOOLCHAIN=$toolchain
+
+echo "Building Hushroom $version RPM ($mode)"
+
+# Say loudly which semantics the package will have. A compiled binary is a
+# release only when HEAD is exactly a clean vX.Y.Z tag; anything else keeps
+# master.key a plain file and never checks for updates, which is not what a
+# system-wide install should ship. A prebuilt binary carries whatever it was
+# compiled as, which its --version summary names.
+if [[ -z $binary ]]; then
+  if ((release)); then
+    echo "Release build: the binary seals the account key in the system keychain and checks for updates"
+  else
+    cat >&2 <<'EOF'
+scripts/build-rpm: WARNING — this build has development semantics:
+  the account's master.key stays a plain, unencrypted file, and the
+  binary never checks for updates. A build has release semantics only
+  when HEAD is exactly a clean vX.Y.Z tag; check the tag out and build
+  again to make a package for anyone but yourself.
+EOF
+  fi
+elif [[ -x $binary ]] && "$binary" --version 2>/dev/null | grep -q 'Development build'; then
+  cat >&2 <<'EOF'
+scripts/build-rpm: WARNING — the binary being packaged is a development
+  build: the account's master.key stays a plain, unencrypted file, and it
+  never checks for updates. Package a binary compiled at a clean vX.Y.Z
+  tag, such as a published release binary, to make a package for anyone
+  but yourself.
+EOF
+fi
+
+if [[ $mode == local ]]; then
+  # Keep the user's own Rust toolchain selection for local builds.
+  export HUSHROOM_RPM_TOOLCHAIN=
+  build_package "$work/src" "$work" "$version"
+else
+  engine=${CONTAINER_ENGINE:-}
+  if [[ -z $engine ]]; then
+    if command -v docker >/dev/null 2>&1; then engine=docker
+    elif command -v podman >/dev/null 2>&1; then engine=podman
+    else die "Docker or Podman is required; on Fedora you can also use --local"
+    fi
+  fi
+  command -v "$engine" >/dev/null 2>&1 || die "$engine not found"
+  if [[ -n $binary ]]; then cp "$binary" "$work/prebuilt"; fi
+  owner="$(id -u):$(id -g)"
+  # Rootless Podman maps the container's root user to the calling user.
+  if [[ $(basename "$engine") == podman && $(id -u) != 0 ]]; then owner=; fi
+  container=hushroom-rpm-$$-$RANDOM
+  "$engine" run --rm --name "$container" --platform linux/amd64 \
+    -v "$work:/build:Z" -w /build \
+    -e HUSHROOM_RPM_INNER=1 \
+    -e HUSHROOM_RPM_VERSION -e HUSHROOM_RPM_COMMIT -e HUSHROOM_RPM_DATE \
+    -e HUSHROOM_RPM_RELEASE -e HUSHROOM_RPM_TOOLCHAIN \
+    -e "HUSHROOM_RPM_OWNER=$owner" \
+    "docker.io/library/fedora:$fedora" \
+    bash /build/src/scripts/build-rpm
+  container=
+fi
+
+mkdir -p "$output"
+found=0
+for rpm in "$work"/out/*.rpm; do
+  [[ -f $rpm ]] || continue
+  cp "$rpm" "$output/"
+  final=$output/$(basename "$rpm")
+  (cd "$output" && sha256sum "$(basename "$final")" > "$(basename "$final").sha256")
+  echo "Built $final"
+  echo "Install with: sudo dnf install '$final'"
+  found=1
+done
+((found == 1)) || die "no RPM was produced"

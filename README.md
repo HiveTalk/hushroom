@@ -96,6 +96,18 @@ cargo run --bin hushroom -- --preview
 cargo run --bin hushroom
 ```
 
+### Fedora RPM
+
+To build and install an x86_64 Fedora package locally, use Docker or Podman:
+
+```sh
+scripts/build-rpm
+sudo dnf install ./target/dist/rpm/hushroom-*.x86_64.rpm
+```
+
+See [Fedora RPM](docs/packaging.md#fedora-rpm) to choose Fedora 41, 42 or 43,
+or to build directly on Fedora without a container.
+
 ### Tests
 
 ```sh

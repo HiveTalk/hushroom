@@ -4,7 +4,7 @@ What was looked at and deliberately left, so it can be picked up without
 finding it all again. Each section says what is known and what is undecided.
 Every file and function of Hushroom's named here was looked for again on
 2026-12-08 and found, and the list was gone through once more on
-2026-12-23, when the newest release was 0.1.4. A section's own dates say
+2026-12-30, when the newest release was 0.1.7. A section's own dates say
 when what it claims was last seen to be true.
 
 Only what is outstanding is listed. What was built and has nothing left
@@ -22,24 +22,11 @@ conversation's header searches that conversation in memory
 conversation's stored messages (`cordn_chat/search.rs`), which are sealed
 column by column and so read and matched one group at a time.
 
-**Not tested, and not seen on screen**
-
-- The pass over a real account's store, which needs a signed-in runtime.
-  Reading and matching 50,000 made-up messages in 20 groups took 0.34 s on a
-  build with `--profile fast`, and it runs once for each character typed.
-- The panel itself was not opened in a running build by who wrote it: the
-  switch between "This chat" and "All chats", the conversation's name on
-  each result of every conversation, a result's day beside its time, and a
-  long message cut to its first six lines.
-- **Jumping to a message.** Two faults in how the window carries out a jump
-  were corrected on 2026-12-06 by reading the code of the window and of
-  GPUI's list (`NO_JUMP_SEEN`, and a timeline that stops following its
-  newest message before it reveals another), and a jump into a Cordn room
-  that is not open was given the order the application expects (`on_around`
-  in `cordn_chat/commands.rs`). There is no test that scrolls a window. To
-  try: search, click a result at the top of a long conversation, and see
-  that the timeline moves to it; then the same from "All chats" into another
-  conversation, from a pinned message, and from the quote above a reply.
+Seen working in daily use on macOS and Linux (2026-12-30): the panel, the
+switch, and clicking a result — the timeline jumps to the message, into
+another conversation as well. There is still no test that scrolls a window,
+and the pass over a real account's store has never been measured; it runs
+once for each character typed and no slowness has been felt.
 
 **What it does not do**
 
@@ -73,7 +60,7 @@ such as `from:`; whether a word should match only at a word's start
 These are shown and do nothing. Each was wired for Matrix or Discord, and
 each needs a decision about what it means in Cordn before any code. They
 were postponed on 2026-12-04, to revisit as Cordn features; the list was
-checked again on 2026-12-23.
+checked again on 2026-12-30.
 
 Messaging a person with whom there is no DM yet was built on 2026-12-12:
 `CordnCommand::StartDm` opens or makes the conversation, offered by the
@@ -99,15 +86,12 @@ item of a voice participant's menu reaches.
 Built on 2026-12-06 (`src/notify_macos.rs` and the `Effect::Notify` arm in
 `src/ui/store.rs`); banners were seen arriving from a bundled build on
 2026-12-07. It posts only from an app bundle with a bundle id, so the build
-from a checkout shows nothing. The points below have not been gone through
-one by one:
+from a checkout shows nothing. Confirmed in daily use on macOS through the
+releases since (2026-12-30): macOS asked permission once — not again across
+the updates since, ad-hoc signing and all — banners arrive while Hushroom
+is behind another window, and clicking one brings the window forward on
+that conversation. Left unconfirmed:
 
-- macOS asks for permission when the first notification is posted. See that
-  it asks, and that after "Allow" a message in another conversation shows a
-  banner while Hushroom is behind another window, and while it is in front.
-- Click the banner: the window should come forward on that conversation.
-- Release builds are signed ad hoc. Whether the permission survives an
-  update has not been tried.
 - Two messages in one conversation should give two banners. Each is posted
   under a tag of its own because macOS replaces a notification whose tag is
   in use, and whether it shows a banner again when it does was not looked up.
@@ -157,7 +141,7 @@ kept running this way; a panic in one ends it until the next start.
 
 How Hushroom looks for a release and installs one is in
 [packaging](packaging.md#newer-releases). Left open on 2026-12-08 and
-looked at again on 2026-12-23, when the newest release was 0.1.4, most
+looked at again on 2026-12-30, when the newest release was 0.1.7, most
 pressing first:
 
 - **An update installing has been seen only on Windows,** by one user
@@ -177,18 +161,22 @@ pressing first:
   then **Update and Restart** once a newer release is out. On macOS, see
   also whether the keychain asks for the login password after it (the next
   section) and whether notifications stay allowed.
-- **The Windows and Linux files of a release have not been started by who
-  wrote this.** CI builds and tests on both, and the release workflow
-  packages them. Of 0.0.7, only the app inside the macOS disk image was run
-  (`--version` and `--smoke-test`); the Windows and Linux files of the
-  releases since, through 0.1.4, are in the same state.
-- **Looking when it starts, on by default, has not run in a release.** It
-  has been in every release since 0.0.8, through 0.1.4. A build from a
-  checkout keeps it off, so only the tests have run it: the default for
-  each kind of build, a choice that is kept, and a `layout.json` from 0.0.7.
-  An install that had the earlier switch off looks from then on, since that
-  switch could not tell "off" from "never asked"; the notes for 0.0.8 say
-  so.
+- **The Windows files of a release have not been started by who wrote
+  this.** The Linux files now have: the tar.gz and the AppImage of the
+  0.1.7 release candidates and of 0.1.7 itself were installed and used on
+  Ubuntu 24.04 under Wayland, where dragging, resizing, the panel icon and
+  the self-installed menu entry were checked, and the same fixes were
+  verified on macOS. CI builds and tests on Windows and the release
+  workflow packages it, but nobody working on Hushroom has started one of
+  its Windows files.
+- **The look at start runs daily in the releases in use,** but nobody has
+  watched it find one: the copies in use are usually updated the day a
+  release lands, so whether an update found on its own surfaces as it
+  should — the button, the message — is unseen. The tests cover the
+  default for each kind of build, a choice that is kept, and a
+  `layout.json` from 0.0.7. An install that had the earlier switch off
+  looks from then on, since that switch could not tell "off" from "never
+  asked"; the notes for 0.0.8 say so.
 - **Someone on 0.0.7 or earlier is not told of the releases since** unless
   they turned the look on themselves. The notes of 0.0.8 say how to ask by
   hand; a line on 0.0.7's release page was thought of and not written.
@@ -197,8 +185,8 @@ pressing first:
   pressed.
 - **The "Update" button for a release that is out is in Hushroom's own
   window bar.** A narrow window leaves it out, and the system's title bar
-  takes that bar away, as it does the Events button. The message in the
-  window and the About page still tell.
+  takes that bar away. The message in the window and the About page still
+  tell.
 
 ## The account key and the keychain
 
@@ -209,15 +197,17 @@ How the key is kept is in [architecture](architecture.md). Left open on
   Service calls in `src/keychain.rs` have been compiled by CI. On Windows,
   one user outside the project has run sealing releases since 0.0.7,
   restarted and updated, and reports no problems
-  ([Windows](windows-beta.md#what-one-user-reports)); nobody has started a
-  build that seals on Linux, or looked at the credential on Windows. Check
-  that a first start stores "Hushroom storage key", that a second start
-  reads it, and what KWallet or KeePassXC as the Secret Service, and a Linux
-  session with none, do. Also unseen: the macOS prompt after an update of an
-  unsigned release. Nobody has looked at the waiting window
-  (`src/ui/keychain_wait.rs`), which was only checked to open and to close,
-  or at the "Start over on this device" row and its question on the sign-in
-  screen, of which only the function behind them is tested.
+  ([Windows](windows-beta.md#what-one-user-reports)); sealing releases now
+  also run daily on Ubuntu 24.04 without a reported problem, but nobody has
+  looked at what the Secret Service actually holds there, or at the
+  credential on Windows. Check that a first start stores "Hushroom storage
+  key", that a second start reads it, and what KWallet or KeePassXC as the
+  Secret Service, and a Linux session with none, do. Also unseen: the macOS
+  prompt after an update of an unsigned release. Nobody has looked at the
+  waiting window (`src/ui/keychain_wait.rs`), which was only checked to
+  open and to close, or at the "Start over on this device" row and its
+  question on the sign-in screen, of which only the function behind them
+  is tested.
 - **A person who closes the waiting window on Windows or Linux ends
   Hushroom,** because closing the last window does there. It may be what
   they meant; it is not said anywhere.
@@ -225,11 +215,6 @@ How the key is kept is in [architecture](architecture.md). Left open on
   an account folder and a cut key file, is reported as a damaged or missing key.
   Nothing copies another client's folder any more; the way out is the
   "Start over on this device" row and a backup file.
-- **The sign-in screen's saved-identity picker was not looked at** on a
-  real locked account: locked rows come from `inspect_account_dir` in the
-  Cordn crate. Manual checking remains for picker scrolling, a locked
-  row's reason and Set Aside, and the per-identity picture cache
-  (`HushroomStore::saved_pictures`).
 - **Two windows on one account are not kept apart.** Several windows of
   one install share the data folder and its accounts; nothing stops two
   of them opening the same identity at once, the race
@@ -249,38 +234,19 @@ How references and their media are fetched is in
 [architecture](architecture.md). Left open on 2026-12-05, and the claims
 below were looked for in the code again on 2026-12-23:
 
-- **Seen working, and not.** On macOS the person whose app this is has
-  dragged a zoomed picture in the viewer and seen notes and articles show as
-  cards (2026-12-05). Nobody has yet looked at a card's pictures and videos,
-  at the short links in the text, or at any of it on Windows or Linux. The
-  fetching was run by hand against the public relays and one media host: a
-  note with a 40 MB video came back, video and all, in about six seconds.
+- **Seen working, and not.** Notes and articles show as cards with their
+  pictures, videos play, a zoomed photo is decoded again larger and
+  sharpens a moment after — all seen in daily use on macOS and Linux
+  (2026-12-30). Nobody has yet looked at the short links in the text, or
+  at any of it on Windows. The fetching was run by hand against the public
+  relays and one media host: a note with a 40 MB video came back, video
+  and all, in about six seconds.
 - **A tall video or picture enlarged, corrected on 2026-12-07 and not seen
   on screen.** The enlarged video player and the picture viewer now draw
   the frame into the box as it is (`contained` in `src/ui/image_view.rs`);
   before, one taller than wide was cut off top and bottom. The cause was
   read from GPUI's code and what is tested is where a picture is put inside
   a box. To check: enlarge a phone's video and open a phone's photo.
-- **A photo zoomed past its viewing size is decoded again larger
-  (2026-12-13), not seen on screen.** The viewer holds a picture at
-  1920 by 1200 at most (`VIEW_WIDTH`, `VIEW_HEIGHT`). Zoomed past 100% so
-  far that this copy would be stretched on the screen's pixels, the picture
-  in front is decoded again, off the window's thread, with its long side
-  as many pixels as it is drawn across, in steps of 512, at most as large
-  as sent and 4096 (`sharper_side` in `src/ui/image_view.rs`,
-  `Viewer::sharp`), and to 12 Mi pixels at most (`SHARP_VIEW_PIXELS`), so
-  a square photo is held at 3547 a side. It is made into the window's own
-  image as it is decoded, off the window's thread (`set_shown_pixels`), and
-  drawn from outside the image cache, so it is held once, 4 bytes a pixel:
-  48 MiB at the most, and as much again for its texture on the GPU. One
-  decode runs at a time, whichever picture it is of and even across
-  closing the viewer; the largest asked for meanwhile is decoded next. It goes when another picture comes to the
-  front or the viewer closes, at a frame asked for then. A sealed photo is
-  read from the media cache; a picture a message links to is fetched from
-  its host again. At 100% on a Retina screen a large photo is
-  still drawn from the smaller copy, a little soft; decoding it larger
-  there too would cost that memory for every photo opened. To check: zoom
-  a phone's photo to 300% and see it sharpen a moment after.
 - **A linked video is held whole in memory before it plays,** as a sealed
   one is, and fetched again each time it is played. Past 100 MB it is
   refused and the card's link is the way to it. Playing while it downloads
@@ -605,7 +571,15 @@ Looked at again on 2026-12-15: `master` was at `d4f50a14`, and no file
 under `spec/` had changed since the reading below. Looked at once more on
 2026-12-23: `master` was at `4b9e6a4`, and `coordinator_routing` — which
 the reading below says `master` carries — had been dropped from it on
-2026-12-22; the handoff item says where it is now.
+2026-12-22; the handoff item says where it is now. Looked at once more on
+2026-12-30: `master` was at `5ab0964`, which refines the multi-device spec
+(the cursor a fast-forward adopts is now the document's own with a
+re-fetch above it, a device must not publish a group document while it is
+behind, unopenable payloads on a proven line are moved past rather than
+held, and chain retention may be bounded by a window). Whether Hushroom's
+sync follows these rules has not been checked; they bear on the
+multi-device sections above, and the pin CI tests the reference client
+against may not carry them.
 
 Read on 2026-12-07 from `Cordn-msg/cordn` at `0a96e5b7`: the four core
 specs (`spec/00.md` to `03.md`), the six application specs
@@ -654,13 +628,12 @@ clients" above, and is not repeated here.
   reminders switch and the Events page have not been seen on screen by who
   wrote them. The width of the form's hour and minute lists was corrected
   from the kit's sizes, not from the screen. What it does not do, checked
-  against the code again on 2026-12-23 — all of it still holds:
+  against the code again on 2026-12-23 (and the Events page's reachability
+  mended since — every rail has had a pinned Events button since 0.1.6,
+  folded or not, so the system's title bar no longer walls it off):
   - **A grid of hours.** The Events page's week and day are lists, as the
     web client's are, not columns of hours with an event drawn as long as
     it lasts. A month's day shows dots, not titles.
-  - **The Events page with the system's title bar.** Its button is in
-    Hushroom's own window bar, which that setting takes away; the rail has
-    a button for the Inbox and none for Events.
   - **A cancelled event on the Events page.** It stays in its
     conversation, marked, and is left off the page, as on the web client.
   - **Reminders only while Hushroom runs**, and with nothing to set but
@@ -734,37 +707,6 @@ split at 500, requests to join and declining one, the `after` hint on an
 invitation, the check of a published key package against its signer, and
 requests to a coordinator gift-wrapped by default.
 
-## Names left from Staircase
-
-Asked for on 2026-12-08 by the person Hushroom is for: move off the names
-Staircase left, with a way across for the two accounts in use (their own,
-and one still on 0.0.5). Built that day, in 0.0.8, for every name but two,
-which are kept on purpose
-([Cordn coverage](cordn-coverage.md#names-kept-from-staircase)). Who else
-reads each name was looked up in the code and in `Cordn-msg/cordn-web` and
-`Cordn-msg/cordn` (GitHub's code search, which may miss a file); the
-Staircase app's own source was not read. What is left to see:
-
-- **The folder `staircase/` is `account/`, and `staircase.sqlite3` is
-  `hushroom.sqlite3`.** Tested on stores made by the tests, among them one
-  copied while open, as a crash leaves it. Run on one real account, on
-  macOS, on 2026-12-08, from a build of the source with a plain key file:
-  both were renamed, with the writes a stopped copy had left beside the
-  database, and the account opened on its conversations. **Not run** on
-  Windows or Linux, on the other account in use (still on 0.0.5), or from
-  a release, whose key file is sealed. A copy of the data folder made
-  before that start is the way back.
-- **`staircase/folders/v1` and `staircase/read/v1` are `hushroom/…`**
-  (`md.rs`, `chat/read_marks.rs`): what an account's paired devices derive
-  the keys to its folder list and read marks from. Where nothing is found
-  under the new name, what is under the earlier one is read and merged, and
-  the result is written under the new. **Not run:** sync talks to real
-  relays only, so no test reaches this; what is tested is that the two
-  names give different keys. A device on 0.0.7 or earlier and one on a
-  later release no longer see each other's folders and read marks, and the
-  same holds for the Staircase app on that account, which is why the
-  pairing box no longer names it.
-
 ## Ideas raised and not started
 
 - **Skip the catch-up before a send when the room is current.** Each send
@@ -829,6 +771,51 @@ Staircase app's own source was not read. What is left to see:
   it names; `Listed::item` is the row to jump to; `AppState::calendars` has
   every group's events to find the one linked.
 
+## Android
+
+The first public build ships in 0.1.7 as `Hushroom-…-android-arm64.apk`, an
+alpha: the full GPUI client and Cordn core on Android, with Keystore
+sealing, Camera2 capture, AAudio sound, MediaExtractor/MediaCodec media
+and a foreground service for calls. The plan and its phases are in
+[ANDROID-PORT-PLAN](../ANDROID-PORT-PLAN.md). What is open, most pressing
+first:
+
+- **Nothing on a phone has been driven by the project as a daily
+  carry.** Bring-up proved booting, rendering, sign-in and messaging as
+  it went, but this build exists for testers: what breaks in real use —
+  lifecycle across days, the soft keyboard in every field, scrolling,
+  memory — is not yet known.
+- **Voice calls are unproven on hardware.** The pipeline is built
+  (AAudio, the call foreground service and its audio routing, Camera2
+  capture, the WebRTC worker-thread marshalling) and compiles into the
+  apk, but no call has been run end to end on a device: capture, playout,
+  Bluetooth routing and a call's survival of backgrounding are all to try.
+- **There is no push.** A periodic worker syncs every 15 minutes — the
+  shortest cadence WorkManager allows — and posts local notifications, so
+  a message can wait a quarter of an hour while the app is away. True
+  push (FCM, or UnifiedPush for the de-Googled users Obtainium and Zapp
+  reach) is an open decision in the plan; the relay-side infrastructure
+  for it does not exist either.
+- **No in-app updater.** A newer apk installs over the old by hand, or an
+  updater such as Obtainium tracks the releases page. Play Store
+  distribution is out of scope for v1.
+- **arm64 only.** No 32-bit devices, no x86_64 emulator image in the
+  release set.
+
+## iOS
+
+Not merged: the port lives on the `ios-port` branch
+(`crates/hushroom-ios` plus the `ios/` shell), which builds an unsigned
+device `.ipa` for sideloading through AltStore or SideStore. Voice
+signaling is proven end to end in the simulator — token grant, the nostr
+call announcement, the LiveKit SFU join, the E2EE mic track publishing —
+but starting capture crashes the process there: the voice-processing
+audio unit's RPC to mediaserverd times out, a documented simulator-only
+WebRTC fault real hardware is not expected to share. What is open: the
+first voice call on a real device (the .ipa is built and ready for it),
+then the merge to `main`, CI signing and a release leg. Until the merge
+there is no iOS artifact of any release, on purpose.
+
 ## Leftovers found and not fixed
 
 **Starting Hushroom again on Wayland.** A second launch now raises the first
@@ -848,9 +835,30 @@ turned on there is no such button, so the setting does nothing. Read from
 the code on macOS, where neither the setting nor the button is shown;
 nobody has tried it.
 
+**Found while mending 0.1.7's sign-in and settings fixes (2026-12-29):**
+
+- **A QR payload past version 14 is still cut without a word.** The
+  vendored encoder (`vendor/anthos/anthos-ui/src/qr_code/encoder.rs`)
+  covered only versions 1–6 until 0.1.7, which is what truncated the Amber
+  sign-in's connection string. It now covers versions 1–14, but a payload
+  past their largest capacity — about 450 bytes in byte mode at the lowest
+  error correction — is still truncated rather than refused. The
+  nostrconnect URI with the default three relays is about 290 bytes, so
+  this is headroom rather than a current break; a flow with many relays
+  could reach it. The honest fix is to fail loudly, or extend the tables
+  further.
+- **The vendored modal constrains width and never height.** `ModalPortal`
+  in `vendor/anthos/anthos-primitives` clamps a centered panel's width to
+  the viewport less a margin and has no height constraint at all, so a
+  fixed-height dialog taller than its window overflows it — the Settings
+  dialog did, until 0.1.7 sized it from the window instead. Every other
+  fixed-size dialog carries the same risk. The primitive should clamp
+  height as it does width, or each dialog should size itself from the
+  viewport as Settings now does.
+
 **Found on 2026-12-08, while the pages on [keybinds](keybinds.md) and
 [the tray](tray.md) were written again from the code; the callers named
-below were looked for again on 2026-12-23 and still have none.** Each was
+below were looked for again on 2026-12-30 and still have none.** Each was
 read, not seen, and none is fixed:
 
 - **A `hushroom:` link opens nothing.** The Windows installer and the Linux
@@ -925,17 +933,18 @@ a release replaced scripts that did more (read from both on 2026-12-08;
   Hushroom release carries Hushroom's own licence and nothing for LiveKit's
   libwebrtc, the fonts or the crates. Worth a look by someone who knows
   what those licences ask of a binary.
-- **Nothing holds the Linux build to an older glibc.** It is built on
-  `ubuntu-latest` and uses the system's libraries, so it needs a system at
-  least that new, and which distributions it runs on has not been tried.
+- **The Linux build is pinned to Ubuntu 24.04, and both artifacts link
+  the system's libraries.** Since 0.1.7 the release builds on
+  `ubuntu-24.04` rather than `ubuntu-latest`, so the build host stops
+  drifting — but the floor stays as new as the pin, the AppImage's AppDir
+  carries the binary and nothing else (no bundled libraries, and glibc
+  cannot be bundled), and which distributions either artifact runs on has
+  not been tried. A genuinely portable Linux build would have to bundle
+  or statically link what it needs.
 - **`appimagetool` is fetched as its "continuous" build at each release,**
   with no version and no hash to hold it to.
 - **The AppImage carries no update information,** so AppImage managers do
   not find a newer release. Hushroom's own update does.
-- **Nothing puts the desktop entry in place for an AppImage,** so a Wayland
-  desktop shows no icon for its window unless an AppImage manager made the
-  entry. The code that wrote it at each start (`src/desktop_entry.rs`) is
-  reached only from the link switch that is no longer shown.
 - **`--renderer gpu|software` and `gpu_rendering` in `layout.json` are read
   and do nothing.** `--help` still lists the argument.
 - **The comments at the top of `packaging/windows/hushroom.iss`,

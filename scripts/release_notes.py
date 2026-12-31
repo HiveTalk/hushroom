@@ -31,6 +31,7 @@ INSTALL = """\
 | `Hushroom-{v}-windows-x64.zip` | Windows: portable, nothing installed |
 | `Hushroom-{v}-x86_64.AppImage` | Linux x86_64: one file to run |
 | `Hushroom-{v}-linux-x86_64.tar.gz` | Linux x86_64: the program alone |
+| `Hushroom-{v}-android-arm64.apk` | Android 8.0 or later, arm64: alpha build |
 
 These builds carry no Apple or Microsoft developer certificate, so macOS and
 Windows ask before they run one for the first time. The steps below get past
@@ -76,6 +77,15 @@ the system's desktop libraries, under Wayland or X11. On a minimal system,
 install your distribution's packages for these: `libwayland-client0`
 `libxkbcommon0` `libglib2.0-0` `libfontconfig1` `libva2` `libpulse0`
 `libsqlite3-0` `libdbus-1-3` (the names vary).
+
+### Android
+
+Copy `Hushroom-{v}-android-arm64.apk` to the phone or download it there, then
+open it. Android asks once whether the browser or file manager may install
+apps. The apk is signed with Hushroom's own key — not a Google Play
+certificate — and does not update itself: install a newer apk over it the
+same way, or track this repository's releases with an updater such as
+Obtainium. It is an alpha build for testers.
 
 ### Check a download
 

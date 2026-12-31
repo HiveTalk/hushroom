@@ -586,6 +586,7 @@ pub fn render_keybinds(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
                                 .on_click(move |_, _, cx| {
                                     st_rec.update(cx, |st, cx| {
                                         st.recording_ptt = false;
+                                        st.recording_in_app_key = None;
                                         st.recording_keybind_id =
                                             if is_rec { None } else { Some(bid) };
                                         st.key_recorder = Default::default();
@@ -662,6 +663,109 @@ pub fn render_keybinds(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElem
                         .gap_2()
                         .children(rows),
                 ),
+        )
+        .child(render_in_app_keybinds(store, cx))
+        .into_any_element()
+}
+
+/// The keyboard shortcuts card: every in-app binding with the key it fires
+/// on, a record button rebinding it live, and a reset once it differs from
+/// the default. Unlike the keybinds above, these are gpui keystrokes inside
+/// Hushroom's window, not scan codes heard system-wide.
+fn render_in_app_keybinds(store: &Entity<HushroomStore>, cx: &App) -> gpui::AnyElement {
+    use crate::ui::in_app_keys;
+    let p = cx.global::<HushroomPalette>().clone();
+    let s = store.read(cx);
+    let overrides = s.layout.in_app_keybinds.clone();
+    let recording = s.recording_in_app_key;
+
+    let rows: Vec<gpui::AnyElement> = in_app_keys::DEFS
+        .iter()
+        .map(|def| {
+            let id = def.id;
+            let keys = in_app_keys::resolved_keys(&overrides, id);
+            let is_rec = recording == Some(id);
+            let overridden = overrides.contains_key(id);
+            let key_label = if is_rec {
+                "Press keys...".to_owned()
+            } else {
+                in_app_keys::display(&keys)
+            };
+            let st_rec = store.clone();
+            let st_reset = store.clone();
+            let mut row = div()
+                .w_full()
+                .p_2p5()
+                .rounded(p.scaled_radius(rems(0.5)))
+                .bg(p.sunken)
+                .border_1()
+                .border_color(p.line)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(div().text_size(px(12.5)).child(def.label))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(p.muted)
+                                .child(def.blurb),
+                        ),
+                )
+                .child(
+                    Button::new(SharedString::from(format!("iak-rec-{id}")), key_label)
+                        .size(ButtonSize::Sm)
+                        .variant(if is_rec {
+                            ButtonVariant::Default
+                        } else {
+                            ButtonVariant::Secondary
+                        })
+                        .icon(Lucide::Keyboard)
+                        .on_click(move |_, _, cx| {
+                            st_rec.update(cx, |st, cx| {
+                                st.recording_ptt = false;
+                                st.recording_keybind_id = None;
+                                st.recording_in_app_key = if is_rec { None } else { Some(id) };
+                                cx.notify();
+                            });
+                        }),
+                );
+            if overridden {
+                row = row.child(
+                    Button::new(SharedString::from(format!("iak-reset-{id}")), "Reset")
+                        .size(ButtonSize::Sm)
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(move |_, _, cx| {
+                            st_reset.update(cx, |st, cx| {
+                                st.recording_in_app_key = None;
+                                st.set_in_app_keybind(id, None, cx);
+                            });
+                        }),
+                );
+            }
+            row.into_any_element()
+        })
+        .collect();
+
+    Card::new()
+        .density(CardDensity::Compact)
+        .title("Keyboard shortcuts")
+        .description("Keys inside Hushroom's window. Click one and press the keys to rebind it; Escape cancels, Backspace unbinds it. A key already taken in the same place is refused.")
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(rows),
         )
         .into_any_element()
 }

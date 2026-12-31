@@ -16,7 +16,7 @@ use kit::text::{Input, ensure_input_keybindings};
 use kit::ui::{Button, ButtonSize, ButtonVariant, Popover, Text, toast_error, toast_success};
 use gpui::{rems, 
     App, Context, CursorStyle, Entity, EntityInputHandler, ExternalPaths, FontWeight, Global,
-    KeyBinding, KeyDownEvent, MouseButton, RenderImage, Role, SharedString, Window, div, img,
+    KeyDownEvent, MouseButton, RenderImage, Role, SharedString, Window, div, img,
     prelude::*, px,
 };
 use hushroom_core::{
@@ -87,79 +87,33 @@ pub fn ensure_composer_keybindings(cx: &mut App) {
     }
     cx.set_global(ComposerBindingsInitialized);
 
-    cx.bind_keys([
-        KeyBinding::new(
-            "enter",
-            ComposerSubmit,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "shift-enter",
-            ComposerNewline,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "ctrl-enter",
-            ComposerSend,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "cmd-enter",
-            ComposerSend,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new("up", ComposerUp, Some("HushroomChatComposer > AnthosInput")),
-        KeyBinding::new(
-            "down",
-            ComposerDown,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "tab",
-            ComposerTab,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "ctrl-v",
-            ComposerPaste,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "cmd-v",
-            ComposerPaste,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "escape",
-            ComposerEscape,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "enter",
-            ComposerSubmit,
-            Some("HushroomEditInput > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "shift-enter",
-            ComposerNewline,
-            Some("HushroomEditInput > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "ctrl-enter",
-            ComposerSend,
-            Some("HushroomEditInput > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "cmd-enter",
-            ComposerSend,
-            Some("HushroomEditInput > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "escape",
-            ComposerEscape,
-            Some("HushroomEditInput > AnthosInput"),
-        ),
-    ]);
+    let overrides = crate::ui::in_app_keys::overrides_of(cx);
+    let mut bindings = Vec::new();
+    for def in crate::ui::in_app_keys::DEFS
+        .iter()
+        .filter(|def| def.family == crate::ui::in_app_keys::Family::Composer)
+    {
+        bindings.extend(crate::ui::in_app_keys::register_initial(cx, def, &overrides, || {
+            composer_action(def.id).expect("composer actions cover the composer family")
+        }));
+    }
+    cx.bind_keys(bindings);
+}
+
+/// The gpui action a composer-family shortcut dispatches, for the
+/// data-driven registration and for live rebinding in settings.
+pub(crate) fn composer_action(id: &str) -> Option<Box<dyn gpui::Action>> {
+    Some(match id {
+        "composer_submit" => Box::new(ComposerSubmit),
+        "composer_send" => Box::new(ComposerSend),
+        "composer_newline" => Box::new(ComposerNewline),
+        "composer_up" => Box::new(ComposerUp),
+        "composer_down" => Box::new(ComposerDown),
+        "composer_tab" => Box::new(ComposerTab),
+        "composer_paste" => Box::new(ComposerPaste),
+        "composer_escape" => Box::new(ComposerEscape),
+        _ => return None,
+    })
 }
 
 /// Stages files dropped on the chat for the next message, or says why
@@ -211,6 +165,7 @@ pub fn render_composer(
         composer_scroll,
         autocomplete_idx,
         emoji_scroll,
+        sending_files,
     ) = {
         let s = store.read(cx);
         (
@@ -238,6 +193,11 @@ pub fn render_composer(
             s.composer_scroll.clone(),
             s.autocomplete_idx,
             s.emoji_scroll.clone(),
+            s.app
+                .state
+                .selected
+                .as_ref()
+                .map_or(0, |id| s.app.sending_files(id)),
         )
     };
 
@@ -608,6 +568,37 @@ pub fn render_composer(
                 )
                 .into_any_element()
         });
+
+    // While a message's files upload, its text is already gone from the
+    // input and no message has appeared yet, so without a word the room looks
+    // stuck; this strip says what is happening, under the thumbnails, which
+    // stay staged until the send lands. (The app's loading language is static
+    // text, e.g. "Loading earlier messages…" — no spinner.)
+    let upload_strip: Option<gpui::AnyElement> = (sending_files > 0).then(|| {
+        div()
+            .w_full()
+            .px_3()
+            .py_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                Icon::new(Lucide::Upload)
+                    .size(px(13.0))
+                    .color(p.muted),
+            )
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(p.muted)
+                    .child(if sending_files == 1 {
+                        "Uploading file…".to_owned()
+                    } else {
+                        format!("Uploading {sending_files} files…")
+                    }),
+            )
+            .into_any_element()
+    });
 
     // Staged files shelf (with "Shrink Inline (:emoji:)" toggle button for GIFs & images!)
     // Clicking a file opens its caption under the shelf.
@@ -1266,6 +1257,7 @@ pub fn render_composer(
                 .children(reply_banner)
                 .children(staged_shelf)
                 .children(caption_editor.render(store, &room.id, &staged, &p, cx))
+                .children(upload_strip)
                 .child(
                     div()
                         .id("composer-pill")
@@ -2874,6 +2866,13 @@ fn active_colon_query(text: &str, cursor: usize) -> Option<String> {
         return None;
     }
     let after_colon = last_token.strip_prefix(':')?;
+    // One letter is more often an emoticon than the start of a shortcode:
+    // completing `:D` would stand between the smiley and its sender, so the
+    // popup waits for a second character, as Discord's does. The bare colon
+    // still opens the frequently used list.
+    if after_colon.len() == 1 {
+        return None;
+    }
     if !after_colon.contains(':')
         && after_colon
             .chars()

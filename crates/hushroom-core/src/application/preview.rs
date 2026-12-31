@@ -166,6 +166,42 @@ impl Application {
                 None => room,
             })
             .collect();
+        // A sample invite lifecycle, so the inbox's Invites tab can be tried
+        // offline: one welcome to answer, one join to approve, and two rooms
+        // this account asked to join and still waits on — the second without
+        // a name, as one comes through a bare link.
+        self.state.cordn = Some(Arc::new(crate::chat::CordnSnapshot {
+            npub: "npub1preview".into(),
+            welcomes: vec![crate::chat::CordnWelcome {
+                kp_ref: "preview-kp".into(),
+                coordinator: "aa".repeat(32),
+                group_name: "Co-op crew".into(),
+                inviter_name: "Sam".into(),
+                ..Default::default()
+            }],
+            join_requests: vec![crate::chat::CordnJoinRequest {
+                gid: "bb".repeat(16),
+                group_name: "weekend plans".into(),
+                requester_pk: "cc".repeat(32),
+                requester_name: "Riley".into(),
+                coordinator: "aa".repeat(32),
+                kp_ref: None,
+                at_ms: 1000,
+            }],
+            sent_join_requests: vec![
+                hushroom_cordn::store::SentJoinRequest {
+                    coordinator: "aa".repeat(32),
+                    gid: "dd".repeat(16),
+                    name: Some("Nostr Health Group".into()),
+                },
+                hushroom_cordn::store::SentJoinRequest {
+                    coordinator: "aa".repeat(32),
+                    gid: "ee".repeat(16),
+                    name: None,
+                },
+            ],
+            ..Default::default()
+        }));
         self.select("general".into())
     }
 

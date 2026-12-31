@@ -21,7 +21,7 @@ use crate::ui::{
     layout_prefs::{MessageDensity, SidebarLayout},
     store::{SettingsSection, HushroomStore},
     theme::{self, ClientStyle, HushroomPalette},
-    views::common::{attach_tooltip, icon_btn, short_id, unread_pill},
+    views::common::{attach_tooltip, short_id, unread_pill},
 };
 
 static NATIVE_CHROME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -58,9 +58,11 @@ fn drag_window(ev: &gpui::MouseDownEvent, window: &mut Window) {
 }
 
 /// Hushroom's own bar. Under the system's title bar it stays as a toolbar,
-/// so what it holds (the sidebar, history, Jump To, Events, the Inbox,
-/// settings) is still there, without room for the window buttons or
-/// buttons of its own for the window.
+/// so what it holds (the sidebar, history, Jump To and the Inbox) is still
+/// there, without room for the window buttons or buttons of its own for the
+/// window. Events, settings, signing out and About are not in the bar: the
+/// rails pin Events and the Inbox, settings answer to ⌘, / Ctrl+, and the
+/// account menu in the sidebar footer signs out.
 pub fn render_window_bar(
     store: &Entity<HushroomStore>,
     window: &Window,
@@ -82,13 +84,17 @@ pub fn render_window_bar(
     let show_bar_actions = !(is_android && is_narrow);
     let macos_traffic_inset = is_macos && !native && !window.is_fullscreen();
     let android_top_inset = if is_android { vp.safe_area.top } else { 0.0 };
-    let bar_height = if is_android { 48.0 } else { 36.0 };
+    // The bar stands tall enough that its targets are hit without aim:
+    // the sidebar trigger most of all, wider than it is tall.
+    let bar_height = if is_android { 56.0 } else { 44.0 };
     let nav_btn_size = if is_android { 44.0 } else { 24.0 };
     let action_btn_h = if is_android { 44.0 } else { 26.0 };
+    let trigger_h = if is_android { 48.0 } else { 32.0 };
+    let trigger_w = if is_android { 54.0 } else { 42.0 };
+    let trigger_icon = if is_android { 22.0 } else { 18.0 };
     let popover_width = (vp.width_px - 24.0).clamp(240.0, 348.0);
 
     let signed_in = s.app.state.account.is_some() || s.app.state.preview;
-    let preview_mode = s.app.state.preview;
     let can_back = s.app.state.can_go_back();
     let can_forward = s.app.state.can_go_forward();
     let theme_pop_open = s.theme_popover_open;
@@ -135,12 +141,6 @@ pub fn render_window_bar(
             .filter(|r| r.mention_badge() || (r.direct && r.unread_badge()))
             .count() as u64;
     let inbox_open = s.inbox_open;
-    let events_open = s.events_page_showing();
-    let events_count = crate::ui::views::events_page::count(
-        &s.app.state.calendars,
-        &s.app.state.rooms,
-        crate::ui::views::calendar::now_seconds(),
-    ) as u64;
     let maximized = window.is_maximized();
     let close_to_tray = s.layout.close_to_tray.unwrap_or(false);
 
@@ -149,10 +149,6 @@ pub fn render_window_bar(
     let store_fwd = store.clone();
     let store_switch = store.clone();
     let store_inbox = store.clone();
-    let store_events = store.clone();
-    let store_settings = store.clone();
-    let store_about = store.clone();
-    let store_logout = store.clone();
     let store_close = store.clone();
 
     let mut bar_avail_update: Option<String> = None;
@@ -191,12 +187,14 @@ pub fn render_window_bar(
                 .when(signed_in, |d| {
                     d.child(
                         SidebarTrigger::new("winbar-sidebar-toggle")
+                            .box_size(px(trigger_h))
+                            .box_width(px(trigger_w))
+                            .icon_size(px(trigger_icon))
                             .on_click(move |_, win, cx| {
                                 store_sb.update(cx, |st, cx| {
                                     st.toggle_sidebar(win, cx);
                                 });
-                            })
-                            .when(is_android, |t| t.w(px(44.0)).h(px(44.0))),
+                            }),
                     )
                     .child(div().h(px(14.0)).w(px(1.0)).bg(theme.border))
                 })
@@ -338,6 +336,10 @@ pub fn render_window_bar(
                                 store_switch.update(cx, |st, cx| {
                                     st.switcher_selected_idx = 0;
                                     st.dispatch(Action::ToggleSwitcher, cx);
+                                    if st.app.state.switcher.is_some() {
+                                        let fh = st.switcher_input.read(cx).focus_handle.clone();
+                                        window.focus(&fh, cx);
+                                    }
                                 });
                             })
                             .child(
@@ -382,45 +384,6 @@ pub fn render_window_bar(
                         is_narrow,
                         popover_width,
                         cx,
-                    ))
-                })
-                // Every group's events. Its count is of what is coming up
-                // and asks for nothing, so it is not in the Inbox's red.
-                .when(signed_in && show_bar_actions, |d| {
-                    d.child(attach_tooltip(
-                        div()
-                            .id("title-events-btn")
-                            .h(px(action_btn_h))
-                            .px_2()
-                            .rounded(theme.control_radius(theme.radius_sm()))
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .bg(if events_open {
-                                p.active
-                            } else {
-                                gpui::transparent_black()
-                            })
-                            .hover(move |st| st.bg(p.hover))
-                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                store_events.update(cx, |st, cx| {
-                                    st.toggle_events_page(cx);
-                                });
-                            })
-                            .child(Icon::new(Lucide::CalendarDays).size(px(if is_android { 16.5 } else { 14.5 })).color(
-                                if events_open {
-                                    p.accent
-                                } else {
-                                    p.secondary
-                                },
-                            ))
-                            .when(events_count > 0, |el| {
-                                el.child(unread_pill(events_count, false, &p))
-                            }),
-                        "title-events-tip",
-                        "Events: the calendar of every group",
                     ))
                 })
                 .when(signed_in && show_bar_actions, |d| {
@@ -468,7 +431,7 @@ pub fn render_window_bar(
                     d.child(
                         Button::new("title-update-pill", format!("Update {tag}"))
                             .size(ButtonSize::Xs)
-                            .variant(ButtonVariant::Secondary)
+                            .variant(ButtonVariant::Default)
                             .icon(Lucide::Download)
                             .on_click(move |_, _, cx| {
                                 store_upd.update(cx, |st, cx| {
@@ -476,62 +439,6 @@ pub fn render_window_bar(
                                 });
                             }),
                     )
-                })
-                .when(show_bar_actions, |d| {
-                    d.child(icon_btn(
-                        "title-settings-btn",
-                        Lucide::SlidersHorizontal,
-                        if is_macos {
-                            "Settings (⌘,)"
-                        } else {
-                            "Settings (Ctrl+,)"
-                        },
-                        s.settings_open,
-                        Side::Bottom,
-                        &p,
-                        move |_, cx| {
-                            store_settings.update(cx, |st, cx| {
-                                let sec = st.active_settings;
-                                st.open_settings(sec, cx);
-                            });
-                        },
-                    ))
-                })
-                .when(signed_in && show_bar_actions, |d| {
-                    d.child(
-                        Button::new(
-                            "title-logout-btn",
-                            if preview_mode { "Exit Preview" } else { "Sign Out" },
-                        )
-                        .size(ButtonSize::Xs)
-                        .variant(ButtonVariant::Secondary)
-                        .icon(Lucide::LogOut)
-                        .on_click(move |_, _, cx| {
-                            store_logout.update(cx, |s, cx| {
-                                if s.app.state.preview {
-                                    s.dispatch(Action::Logout, cx);
-                                } else {
-                                    s.confirm_sign_out = true;
-                                    cx.notify();
-                                }
-                            });
-                        }),
-                    )
-                })
-                .when(!is_narrow, |d| {
-                    d.child(icon_btn(
-                        "title-about-btn",
-                        Lucide::Info,
-                        "About Hushroom",
-                        false,
-                        Side::Bottom,
-                        &p,
-                        move |_, cx| {
-                            store_about.update(cx, |st, cx| {
-                                st.open_settings(SettingsSection::About, cx);
-                            });
-                        },
-                    ))
                 })
                 .when(!is_macos && !is_android && !native, |d| {
                     d.child(div().w(px(1.0)).h(px(15.0)).mx_1().bg(p.line))

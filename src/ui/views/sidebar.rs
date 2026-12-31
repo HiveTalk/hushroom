@@ -397,10 +397,14 @@ fn render_sidebar_and_dock(
                             false,
                             Side::Bottom,
                             &p,
-                            move |_, cx| {
+                            move |window, cx| {
                                 store_sw.update(cx, |st, cx| {
                                     st.switcher_selected_idx = 0;
                                     st.dispatch(Action::ToggleSwitcher, cx);
+                                    if st.app.state.switcher.is_some() {
+                                        let fh = st.switcher_input.read(cx).focus_handle.clone();
+                                        window.focus(&fh, cx);
+                                    }
                                 });
                             },
                         ))
@@ -639,74 +643,11 @@ fn render_sidebar_and_dock(
 
     // Room rows
     let mut list_items: Vec<gpui::AnyElement> = Vec::new();
-    // Rooms a join request still waits on lead every layout's list; they
-    // are not rooms yet, so they carry no nav, filter, unread or pin state.
-    #[cfg(feature = "cordn")]
-    if let Some(snapshot) = store.read(cx).app.state.cordn.as_ref() {
-        for request in &snapshot.sent_join_requests {
-            let name = request
-                .name
-                .clone()
-                .filter(|name| !name.trim().is_empty())
-                .unwrap_or_else(|| "Room invitation".to_owned());
-            let coordinator = request.coordinator.clone();
-            let gid = request.gid.clone();
-            let stop_store = store.clone();
-            list_items.push(
-                div()
-                    .w_full()
-                    .id(SharedString::from(format!(
-                        "sent-join-{}-{}",
-                        request.coordinator, request.gid
-                    )))
-                    .px_3()
-                    .py_2()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(p.text)
-                                    .truncate()
-                                    .child(name),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(p.muted)
-                                    .child("Waiting to join"),
-                            ),
-                    )
-                    .child(icon_btn(
-                        format!("stop-waiting-{}-{}", request.coordinator, request.gid),
-                        Lucide::X,
-                        "Stop waiting for this room (an invitation may still arrive)",
-                        false,
-                        Side::Top,
-                        &p,
-                        move |_, cx| {
-                            stop_store.update(cx, |st, cx| {
-                                st.cordn_cmd(
-                                    CordnCommand::StopWaitingForJoin {
-                                        coordinator: coordinator.clone(),
-                                        gid: gid.clone(),
-                                    },
-                                    cx,
-                                );
-                            });
-                        },
-                    ))
-                    .into_any_element(),
-            );
-        }
-    }
+    // Rooms a join request still waits on are not listed here: they are not
+    // rooms yet, so no list they led was one they belonged in — not All,
+    // not DMs or Groups, and least of all a folder they were never put in.
+    // The inbox's Invites tab keeps them beside the rest of the invite
+    // lifecycle, and its badge counts them.
     if layout == SidebarLayout::Sections {
         render_section_items(
             store,

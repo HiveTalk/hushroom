@@ -3,6 +3,16 @@
 use super::*;
 
 impl Application {
+    /// How many files the message being sent in `room` carries, while their
+    /// upload runs: the composer shows its "uploading" line for them, since
+    /// the message itself only appears once everything is through.
+    pub fn sending_files(&self, room: &str) -> usize {
+        if !self.state.sending.contains(room) {
+            return 0;
+        }
+        self.sent_files.get(room).map_or(0, Vec::len)
+    }
+
     pub(super) fn edit_last(&mut self) -> Vec<Effect> {
         let last = self
             .state

@@ -10,6 +10,12 @@ ContextVM RPC, Blossom media and call announcements.
 [`crates/chess-core`](../crates/chess-core) is the in-room chess engine —
 rules, session state, NIP-64 PGN and an Alpha-Beta bot — and
 [`crates/anthos-chess`](../crates/anthos-chess) its Anthos/GPUI widgets.
+A fifth library, [`crates/hushroom-android`](../crates/hushroom-android), is
+excluded from the default workspace (it builds for `aarch64-linux-android`
+with the NDK, not for the host): the cdylib the Android shell loads, holding
+the JNI bridge to the Kotlin side — Keystore sealing, Camera2 capture,
+AAudio sound, the sync worker and the call foreground service. The Kotlin
+shell itself is the Gradle project under [`android/`](../android).
 
 ```mermaid
 flowchart LR
@@ -21,15 +27,20 @@ flowchart LR
     Store -->|Apply events| App
 ```
 
-The build is `desktop` + `cordn`, the two cargo features of the root
-package. Hushroom once carried Matrix and Discord backends too; they were
+The desktop build is `desktop` + `cordn`, the two cargo features of the root
+package; `voice` (LiveKit calls, and the video decoding that shares
+libwebrtc's codecs) is separate from `cordn` so that a build can ship
+messaging without the libwebrtc binary. The Android cdylib builds with its
+own feature set out of `crates/hushroom-android`. Hushroom once carried
+Matrix and Discord backends too; they were
 removed, and [what is still shaped by them](#what-matrix-and-discord-left-behind)
 is listed below.
 
 ## Where things live
 
-The interface is Rust on GPUI, pinned to a zed revision in the root
-`Cargo.toml`, with components from `anthos-kit` — vendored under
+The interface is Rust on GPUI — crates.io `gpui`/`gpui_platform` `=0.3.0` on
+the desktop, and `gpui-mobile` (wgpu/Vulkan) on Android — with components
+from `anthos-kit` — vendored under
 `vendor/anthos/` as path dependencies and imported as `kit` in `src/`. There
 is no `.slint` UI; `ui/` keeps only the assets Rust embeds: `ui/fonts/` (DM
 Sans, registered by `src/ui/assets.rs`) and `ui/icons/` (brand and channel
@@ -469,8 +480,10 @@ Hushroom's own sound outside LiveKit's calls goes through
 Hushroom's sounds and a video's sound. It opens a microphone or speakers
 by the device id LiveKit lists, `None` being the system's default, and reads
 or writes on the caller's thread in the caller's own buffers. On Linux that's
-PulseAudio, or PipeWire's PulseAudio server; on Windows it's WASAPI in shared
-mode, with WebRTC's device ids naming its endpoints.
+PulseAudio, or PipeWire's PulseAudio server (`pulse.rs`); on macOS CoreAudio
+(`coreaudio.rs`); on Windows it's WASAPI in shared
+mode (`wasapi.rs`), with WebRTC's device ids naming its endpoints; on Android
+AAudio (`aaudio.rs`), bridged to the Kotlin audio helper.
 
 ## Native backend ownership
 
@@ -492,10 +505,13 @@ revoking the session; failed logout retains the account. Dropping the backend
 on the client thread cancels its work without revoking saved credentials.
 
 The core has no UI-framework dependency. Its native services still depend on
-Tokio, SQLite, OS credential storage and libwebrtc. A browser or mobile client
-will need platform implementations for those services. This split shares app
-behavior without claiming the native backend already runs on the web or
-Android.
+Tokio, SQLite, OS credential storage and libwebrtc. On Android those services
+are already implemented: `crates/hushroom-android` compiles the same core for
+`aarch64-linux-android` and fills the platform seams through JNI — Android
+Keystore for the device key, the Camera2 and AAudio helpers, the sync worker
+and the call foreground service — so the same `Application` model drives the
+phone UI. A browser client would still need its own implementations of those
+services.
 
 ## Adding another native UI
 
@@ -535,16 +551,19 @@ used. What remains is smaller, and each item is its own change:
   @OFF switch. What they wait for is in [open work](open-work.md). Search
   works, in the open conversation or in all of them; what it leaves out is
   there too.
-- **Pickers shaped for Discord.** `gifs.rs`, `stickers.rs`, `cosmetics.rs`
-  and `reactions.rs` under
-  [`application/`](../crates/hushroom-core/src/application).
+- **Pickers shaped for Discord.** `cosmetics.rs` and `reactions.rs` under
+  [`application/`](../crates/hushroom-core/src/application); `gifs.rs` and
+  `stickers.rs` went with the composer's trim in 0.1.6, whose picker keeps
+  the three kinds as tabs inside one panel.
 - **State nothing sets.** `AppState` fields such as `account_status`,
   `account_decoration`, `profile_effects` and `favorite_gifs`; the
   `discord` flag on `ChatServer` and `Contact`; and branches on room and
   message fields Cordn never sets (`forum`, `parent`, `request`, `locked`,
   `thread`).
 - **Commands nothing sends**, though the Cordn backend would carry them out:
-  `Reactors`, `Voters`, `CopyAttachment`, `FindPeople`, `Later`.
+  `Reactors`, `Voters` and `CopyAttachment`. `FindPeople` has been sent since
+  0.1.6 (the invite popover's and join dialog's relay search), and `Later`
+  is sent when a detached timeline pages toward the newest message.
 - **The desktop.** The incoming-call banner, and `discord:` link handling in
   `src/protocol.rs` with the `--release-discord-links` option.
 - **Comments** in `chat.rs` and elsewhere that still describe Discord's
