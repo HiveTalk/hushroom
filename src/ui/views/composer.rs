@@ -16,7 +16,7 @@ use kit::text::{Input, ensure_input_keybindings};
 use kit::ui::{Button, ButtonSize, ButtonVariant, Popover, Text, toast_error, toast_success};
 use gpui::{rems, 
     App, Context, CursorStyle, Entity, EntityInputHandler, ExternalPaths, FontWeight, Global,
-    KeyBinding, KeyDownEvent, MouseButton, RenderImage, Role, SharedString, Window, div, img,
+    KeyDownEvent, MouseButton, RenderImage, Role, SharedString, Window, div, img,
     prelude::*, px,
 };
 use hushroom_core::{
@@ -165,6 +165,7 @@ pub fn render_composer(
         composer_scroll,
         autocomplete_idx,
         emoji_scroll,
+        sending_files,
     ) = {
         let s = store.read(cx);
         (
@@ -192,6 +193,11 @@ pub fn render_composer(
             s.composer_scroll.clone(),
             s.autocomplete_idx,
             s.emoji_scroll.clone(),
+            s.app
+                .state
+                .selected
+                .as_ref()
+                .map_or(0, |id| s.app.sending_files(id)),
         )
     };
 
@@ -562,6 +568,37 @@ pub fn render_composer(
                 )
                 .into_any_element()
         });
+
+    // While a message's files upload, its text is already gone from the
+    // input and no message has appeared yet, so without a word the room looks
+    // stuck; this strip says what is happening, under the thumbnails, which
+    // stay staged until the send lands. (The app's loading language is static
+    // text, e.g. "Loading earlier messages…" — no spinner.)
+    let upload_strip: Option<gpui::AnyElement> = (sending_files > 0).then(|| {
+        div()
+            .w_full()
+            .px_3()
+            .py_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                Icon::new(Lucide::Upload)
+                    .size(px(13.0))
+                    .color(p.muted),
+            )
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(p.muted)
+                    .child(if sending_files == 1 {
+                        "Uploading file…".to_owned()
+                    } else {
+                        format!("Uploading {sending_files} files…")
+                    }),
+            )
+            .into_any_element()
+    });
 
     // Staged files shelf (with "Shrink Inline (:emoji:)" toggle button for GIFs & images!)
     // Clicking a file opens its caption under the shelf.
@@ -1220,6 +1257,7 @@ pub fn render_composer(
                 .children(reply_banner)
                 .children(staged_shelf)
                 .children(caption_editor.render(store, &room.id, &staged, &p, cx))
+                .children(upload_strip)
                 .child(
                     div()
                         .id("composer-pill")

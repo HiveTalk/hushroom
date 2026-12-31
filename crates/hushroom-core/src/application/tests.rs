@@ -884,6 +884,51 @@ fn a_send_in_one_room_leaves_the_others_free() {
 }
 
 #[test]
+fn sending_files_counts_only_files_in_flight() {
+    let mut app = connected();
+    assert_eq!(app.sending_files("dm"), 0, "nothing in flight yet");
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str| {
+        let path = folder.path().join(name);
+        std::fs::File::create(&path).unwrap().set_len(3).unwrap();
+        path
+    };
+    let (picture, notes) = (file("cat.png"), file("notes.txt"));
+    app.dispatch(Action::Stage(vec![picture, notes]));
+    send_command(app.dispatch(Action::Send));
+    assert_eq!(
+        app.sending_files("dm"),
+        2,
+        "the composer shows its uploading line while the files upload"
+    );
+    app.dispatch(Action::Navigate(Navigation::Server("friends".into())));
+    let other = app.state.selected.clone().expect("a channel opens");
+    app.apply(Event::Timeline {
+        room: other.clone(),
+        messages: timeline(vec![]),
+    });
+    app.dispatch(Action::SetDraft("text only".into()));
+    send_command(app.dispatch(Action::Send));
+    assert_eq!(
+        app.sending_files(&other),
+        0,
+        "a text-only send needs no upload line, however long relays take"
+    );
+    app.apply(Event::SendResult {
+        room: "dm".into(),
+        body: String::new(),
+        result: Ok(()),
+    });
+    assert_eq!(app.sending_files("dm"), 0, "the line clears with the send");
+    app.apply(Event::SendResult {
+        room: other.clone(),
+        body: "text only".into(),
+        result: Err("offline".into()),
+    });
+    assert_eq!(app.sending_files(&other), 0, "a failure clears it too");
+}
+
+#[test]
 fn up_in_an_empty_composer_edits_the_newest_own_message() {
     let mut app = connected();
     app.apply(Event::Timeline {
