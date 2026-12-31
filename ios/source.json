@@ -18,12 +18,12 @@
       "category": "social",
       "versions": [
         {
-          "version": "0.1.7",
-          "buildVersion": "2",
-          "date": "2026-12-30",
-          "localizedDescription": "Fixes call audio, settings sliders, and the About install text.",
-          "downloadURL": "https://github.com/HiveTalk/hushroom/releases/download/ios-v0.1.7/Hushroom.ipa",
-          "size": 37138071,
+          "version": "0.1.8",
+          "buildVersion": "3",
+          "date": "2026-12-31",
+          "localizedDescription": "iOS build of the 0.1.8 release, including the call-audio fixes.",
+          "downloadURL": "https://github.com/HiveTalk/hushroom/releases/download/ios-v0.1.8/Hushroom.ipa",
+          "size": 37176998,
           "minOSVersion": "16.0"
         }
       ],
