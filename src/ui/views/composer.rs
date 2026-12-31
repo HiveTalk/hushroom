@@ -806,19 +806,29 @@ pub fn render_composer(
                                     });
                                 },
                             ))
-                            .child(icon_btn(
-                                SharedString::from(format!("staged-rm-{six}")),
-                                Lucide::Trash2,
-                                "Remove",
-                                false,
-                                Side::Top,
-                                &p,
-                                move |_, cx| {
-                                    st_rm.update(cx, |s, cx| {
-                                        s.dispatch(Action::Unstage(six), cx);
-                                    });
-                                },
-                            )),
+                            .child(
+                                // The upload that a send started reads the
+                                // files as they were staged at Enter, so
+                                // while it runs this button cannot take one
+                                // out: it says so, instead of pretending to.
+                                div()
+                                    .when(sending_files > 0, |d| d.opacity(0.35))
+                                    .child(icon_btn(
+                                        SharedString::from(format!("staged-rm-{six}")),
+                                        Lucide::Trash2,
+                                        if sending_files > 0 { "Uploading…" } else { "Remove" },
+                                        false,
+                                        Side::Top,
+                                        &p,
+                                        move |_, cx| {
+                                            if sending_files == 0 {
+                                                st_rm.update(cx, |s, cx| {
+                                                    s.dispatch(Action::Unstage(six), cx);
+                                                });
+                                            }
+                                        },
+                                    )),
+                            ),
                     )
                     .into_any_element()
             })
