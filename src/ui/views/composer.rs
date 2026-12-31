@@ -87,79 +87,33 @@ pub fn ensure_composer_keybindings(cx: &mut App) {
     }
     cx.set_global(ComposerBindingsInitialized);
 
-    cx.bind_keys([
-        KeyBinding::new(
-            "enter",
-            ComposerSubmit,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "shift-enter",
-            ComposerNewline,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "ctrl-enter",
-            ComposerSend,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "cmd-enter",
-            ComposerSend,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new("up", ComposerUp, Some("HushroomChatComposer > AnthosInput")),
-        KeyBinding::new(
-            "down",
-            ComposerDown,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "tab",
-            ComposerTab,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "ctrl-v",
-            ComposerPaste,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "cmd-v",
-            ComposerPaste,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "escape",
-            ComposerEscape,
-            Some("HushroomChatComposer > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "enter",
-            ComposerSubmit,
-            Some("HushroomEditInput > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "shift-enter",
-            ComposerNewline,
-            Some("HushroomEditInput > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "ctrl-enter",
-            ComposerSend,
-            Some("HushroomEditInput > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "cmd-enter",
-            ComposerSend,
-            Some("HushroomEditInput > AnthosInput"),
-        ),
-        KeyBinding::new(
-            "escape",
-            ComposerEscape,
-            Some("HushroomEditInput > AnthosInput"),
-        ),
-    ]);
+    let overrides = crate::ui::in_app_keys::overrides_of(cx);
+    let mut bindings = Vec::new();
+    for def in crate::ui::in_app_keys::DEFS
+        .iter()
+        .filter(|def| def.family == crate::ui::in_app_keys::Family::Composer)
+    {
+        bindings.extend(crate::ui::in_app_keys::register_initial(cx, def, &overrides, || {
+            composer_action(def.id).expect("composer actions cover the composer family")
+        }));
+    }
+    cx.bind_keys(bindings);
+}
+
+/// The gpui action a composer-family shortcut dispatches, for the
+/// data-driven registration and for live rebinding in settings.
+pub(crate) fn composer_action(id: &str) -> Option<Box<dyn gpui::Action>> {
+    Some(match id {
+        "composer_submit" => Box::new(ComposerSubmit),
+        "composer_send" => Box::new(ComposerSend),
+        "composer_newline" => Box::new(ComposerNewline),
+        "composer_up" => Box::new(ComposerUp),
+        "composer_down" => Box::new(ComposerDown),
+        "composer_tab" => Box::new(ComposerTab),
+        "composer_paste" => Box::new(ComposerPaste),
+        "composer_escape" => Box::new(ComposerEscape),
+        _ => return None,
+    })
 }
 
 /// Stages files dropped on the chat for the next message, or says why

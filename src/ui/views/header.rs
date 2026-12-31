@@ -37,6 +37,44 @@ struct HeaderPeer {
     presence: Option<hushroom_core::chat::Presence>,
 }
 
+gpui::actions!(hushroom_search, [SearchScopeLeft, SearchScopeRight]);
+
+struct SearchBindingsInitialized;
+impl gpui::Global for SearchBindingsInitialized {}
+
+/// Registers the message search's keybindings in `HushroomSearch >
+/// AnthosInput`: left and right move the scope between This chat and All
+/// chats rather than the caret, as the quick switcher's arrows walk its
+/// tabs. Both are rebindable in settings.
+pub fn ensure_search_keybindings(cx: &mut App) {
+    kit::text::ensure_input_keybindings(cx);
+    if cx.has_global::<SearchBindingsInitialized>() {
+        return;
+    }
+    cx.set_global(SearchBindingsInitialized);
+    let overrides = crate::ui::in_app_keys::overrides_of(cx);
+    let mut bindings = Vec::new();
+    for def in crate::ui::in_app_keys::DEFS
+        .iter()
+        .filter(|def| def.family == crate::ui::in_app_keys::Family::Search)
+    {
+        bindings.extend(crate::ui::in_app_keys::register_initial(cx, def, &overrides, || {
+            search_action(def.id).expect("search actions cover the search family")
+        }));
+    }
+    cx.bind_keys(bindings);
+}
+
+/// The gpui action a search-family shortcut dispatches, for the data-driven
+/// registration and for live rebinding in settings.
+pub(crate) fn search_action(id: &str) -> Option<Box<dyn gpui::Action>> {
+    Some(match id {
+        "search_scope_left" => Box::new(SearchScopeLeft),
+        "search_scope_right" => Box::new(SearchScopeRight),
+        _ => return None,
+    })
+}
+
 pub fn render_header(
     store: &Entity<HushroomStore>,
     window: &mut gpui::Window,
@@ -1328,6 +1366,23 @@ pub fn render_header(
                 } else {
                 div()
                     .id("hdr-search-box")
+                    .key_context("HushroomSearch")
+                    .on_action({
+                        let st = store_search.clone();
+                        move |_: &SearchScopeLeft, _, cx| {
+                            st.update(cx, |st, cx| {
+                                st.dispatch(Action::SearchEverywhere(false), cx);
+                            });
+                        }
+                    })
+                    .on_action({
+                        let st = store_search.clone();
+                        move |_: &SearchScopeRight, _, cx| {
+                            st.update(cx, |st, cx| {
+                                st.dispatch(Action::SearchEverywhere(true), cx);
+                            });
+                        }
+                    })
                     .w(px(if narrow_header { 144.0 } else { 210.0 }))
                     .h(px(if cfg!(target_os = "android") { TOUCH_ICON_BTN_PX } else { 28.0 }))
                     .px_2p5()

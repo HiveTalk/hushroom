@@ -34,7 +34,7 @@ pub fn render_settings_modal(
     cx: &mut App,
 ) -> gpui::AnyElement {
     let p = cx.global::<HushroomPalette>().clone();
-    let (active, search_input, search_q, signed_in, nav_open, scroll_nav, scroll_body) = {
+    let (active, search_input, search_q, signed_in, nav_open, scroll_nav, scroll_body, recording_in_app) = {
         let s = store.read(cx);
         if !s.settings_open {
             return div().into_any_element();
@@ -50,6 +50,7 @@ pub fn render_settings_modal(
             s.settings_nav_open,
             s.settings_nav_scroll.clone(),
             s.settings_body_scroll.clone(),
+            s.recording_in_app_key.is_some(),
         )
     };
 
@@ -284,6 +285,7 @@ pub fn render_settings_modal(
                 s.settings_nav_open = false;
                 s.recording_ptt = false;
                 s.recording_keybind_id = None;
+                s.recording_in_app_key = None;
                 cx.notify();
             });
         }
@@ -547,6 +549,10 @@ pub fn render_settings_modal(
     ModalPortal::new("hushroom-settings-modal")
         .open(true)
         .layout(ModalLayout::Centered)
+        // While a shortcut recording waits for its key, Escape is that
+        // recording's cancel, not the dialog's close: the portal would
+        // swallow it before the window's recorder ever saw it.
+        .dismiss_on_escape(!recording_in_app)
         .on_open_change(close_settings)
         .content(move |win, cx| panel(win, cx))
         .into_any_element()
