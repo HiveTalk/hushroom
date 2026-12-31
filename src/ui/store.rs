@@ -539,6 +539,10 @@ pub struct HushroomStore {
     pub keybind_status: KeybindStatus,
     pub recording_ptt: bool,
     pub recording_keybind_id: Option<u32>,
+    /// The in-app action settings is recording a keystroke for, by its id in
+    /// [`super::in_app_keys`]. While set, the root view's key handler captures
+    /// the next keystroke as its binding.
+    pub recording_in_app_key: Option<&'static str>,
     pub key_recorder: keybinds::Recorder,
 
     // Audio / camera testers in Voice & Video & Quick Devices
@@ -1128,8 +1132,10 @@ impl HushroomStore {
             });
             e
         };
+        super::in_app_keys::prime_overrides(cx, layout.in_app_keybinds.clone());
         super::views::composer::ensure_composer_keybindings(cx);
         super::views::dialogs::ensure_switcher_keybindings(cx);
+        super::views::header::ensure_search_keybindings(cx);
         let search_input = single_input("Search messages...", cx);
         let sidebar_filter_input = single_input("Filter conversations...", cx);
         let forward_filter_input = single_input("Filter target rooms...", cx);
@@ -1316,6 +1322,7 @@ impl HushroomStore {
             keybind_status: KeybindStatus::default(),
             recording_ptt: false,
             recording_keybind_id: None,
+            recording_in_app_key: None,
             key_recorder: keybinds::Recorder::default(),
 
             input_meter: None,
@@ -4097,6 +4104,29 @@ impl HushroomStore {
         sounds::gain(layout.sound_vol()) * mult
     }
 
+    /// The constructor of the gpui action an input-family shortcut
+    /// dispatches, for live rebinding.
+    fn in_app_action_ctor(
+        def: &'static super::in_app_keys::Def,
+    ) -> Option<impl Fn() -> Box<dyn gpui::Action>> {
+        use super::in_app_keys::Family;
+        let covered = match def.family {
+            Family::Composer | Family::Switcher | Family::Search => true,
+            Family::Window => false,
+        };
+        covered.then(|| {
+            move || {
+                match def.family {
+                    Family::Composer => super::views::composer::composer_action(def.id),
+                    Family::Switcher => super::views::dialogs::switcher_action(def.id),
+                    Family::Search => super::views::header::search_action(def.id),
+                    Family::Window => None,
+                }
+                .expect("the family's actions cover its ids")
+            }
+        })
+    }
+
     pub fn restart_keybinds_watcher(&mut self) {
         let watched = self.layout.watched_keybinds();
         let tx_toggle = self.wake_tx.clone();
@@ -4111,6 +4141,47 @@ impl HushroomStore {
                 let _ = tx_status.send(UiWakeEvent::KeybindStatus(status));
             },
         ));
+    }
+
+    /// Sets or clears the user's binding of an in-app action: `Some(key)`
+    /// binds it, `Some("")` unbinds it, and `None` returns it to its
+    /// defaults. Input-family actions reach gpui's keymap live; window
+    /// actions match the new key the next key down. Nothing here is a
+    /// scan-code keybind: those are the global ones above.
+    pub fn set_in_app_keybind(
+        &mut self,
+        id: &'static str,
+        new_override: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        use super::in_app_keys;
+        let Some(def) = in_app_keys::find(id) else {
+            return;
+        };
+        let old_keys = in_app_keys::resolved_keys(&self.layout.in_app_keybinds, id);
+        match new_override {
+            Some(key) => {
+                let defaults: Vec<String> =
+                    def.defaults.iter().map(|d| (*d).to_owned()).collect();
+                if defaults == vec![key.clone()] && def.defaults.len() == 1 {
+                    // Binding the only default is the default: no override kept.
+                    self.layout.in_app_keybinds.remove(id);
+                } else {
+                    self.layout.in_app_keybinds.insert(id.to_owned(), key);
+                }
+            }
+            None => {
+                self.layout.in_app_keybinds.remove(id);
+            }
+        }
+        let new_keys = in_app_keys::resolved_keys(&self.layout.in_app_keybinds, id);
+        if old_keys != new_keys && !def.contexts.is_empty() {
+            if let Some(ctor) = Self::in_app_action_ctor(def) {
+                in_app_keys::apply_keymap_rebind(cx, def, ctor, &old_keys, &new_keys);
+            }
+        }
+        self.schedule_save_layout(cx);
+        cx.notify();
     }
 
     /// Saves the pinned DMs and groups when pinning, leaving or a new room

@@ -134,6 +134,7 @@ fn maybe_install_linux_desktop_integration() {}
 
 #[cfg(feature = "cordn")]
 mod keychain_wait;
+pub mod in_app_keys;
 pub mod layout_prefs;
 pub mod store;
 pub mod theme;

@@ -40,14 +40,30 @@ pub fn ensure_switcher_keybindings(cx: &mut App) {
         return;
     }
     cx.set_global(SwitcherBindingsInitialized);
-    const QS: &str = "HushroomQuickSwitcher > AnthosInput";
-    cx.bind_keys([
-        KeyBinding::new("up", SwitcherUp, Some(QS)),
-        KeyBinding::new("down", SwitcherDown, Some(QS)),
-        KeyBinding::new("left", SwitcherLeft, Some(QS)),
-        KeyBinding::new("right", SwitcherRight, Some(QS)),
-        KeyBinding::new("enter", SwitcherSubmit, Some(QS)),
-    ]);
+    let overrides = crate::ui::in_app_keys::overrides_of(cx);
+    let mut bindings = Vec::new();
+    for def in crate::ui::in_app_keys::DEFS
+        .iter()
+        .filter(|def| def.family == crate::ui::in_app_keys::Family::Switcher)
+    {
+        bindings.extend(crate::ui::in_app_keys::register_initial(cx, def, &overrides, || {
+            switcher_action(def.id).expect("switcher actions cover the switcher family")
+        }));
+    }
+    cx.bind_keys(bindings);
+}
+
+/// The gpui action a switcher-family shortcut dispatches, for the
+/// data-driven registration and for live rebinding in settings.
+pub(crate) fn switcher_action(id: &str) -> Option<Box<dyn gpui::Action>> {
+    Some(match id {
+        "switcher_up" => Box::new(SwitcherUp),
+        "switcher_down" => Box::new(SwitcherDown),
+        "switcher_left" => Box::new(SwitcherLeft),
+        "switcher_right" => Box::new(SwitcherRight),
+        "switcher_submit" => Box::new(SwitcherSubmit),
+        _ => return None,
+    })
 }
 
 /// The filter `steps` tabs along from the current one: right is one along,

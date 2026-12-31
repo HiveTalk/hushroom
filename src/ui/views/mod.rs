@@ -475,6 +475,53 @@ impl Render for HushroomRootView {
                 keybinds::handle_gpui_key(&ev.keystroke, true);
 
                 let captured = store_kd.update(cx, |s, cx| {
+                    if let Some(id) = s.recording_in_app_key {
+                        // Settings is recording an in-app binding: the next
+                        // full keystroke is it, a bare Escape cancels, and a
+                        // modifier alone is still the shortcut being gathered.
+                        if crate::ui::in_app_keys::keystroke_string(&ev.keystroke).is_none() {
+                            return true;
+                        }
+                        s.recording_in_app_key = None;
+                        let bare = ev.keystroke.modifiers == gpui::Modifiers::none();
+                        if bare && ev.keystroke.key == "escape" {
+                            cx.notify();
+                            return true;
+                        }
+                        if bare && matches!(ev.keystroke.key.as_str(), "backspace" | "delete") {
+                            // Backspace while recording unbinds the action.
+                            s.set_in_app_keybind(id, Some(String::new()), cx);
+                            cx.notify();
+                            return true;
+                        }
+                        let Some(recorded) = crate::ui::in_app_keys::keystroke_string(&ev.keystroke)
+                        else {
+                            cx.notify();
+                            return true;
+                        };
+                        let window_needs_modifier = crate::ui::in_app_keys::find(id)
+                            .is_some_and(|def| def.family == crate::ui::in_app_keys::Family::Window)
+                            && ev.keystroke.modifiers == gpui::Modifiers::none();
+                        if window_needs_modifier {
+                            kit::ui::toast_error(
+                                "Window shortcuts need a modifier",
+                                Some("Hold Ctrl, Shift, Alt or the command key with it, so typing still types.".to_owned()),
+                                cx,
+                            );
+                        } else if let Some(other) =
+                            crate::ui::in_app_keys::conflict(&s.layout.in_app_keybinds, id, &recorded)
+                        {
+                            kit::ui::toast_error(
+                                "That key is taken",
+                                Some(format!("{other} already uses it.")),
+                                cx,
+                            );
+                        } else {
+                            s.set_in_app_keybind(id, Some(recorded), cx);
+                        }
+                        cx.notify();
+                        return true;
+                    }
                     handle_recorder_key(s, Key::recorded(&ev.keystroke), true, cx)
                 });
                 if captured {
@@ -482,64 +529,75 @@ impl Render for HushroomRootView {
                     return;
                 }
 
-                let mods = &ev.keystroke.modifiers;
-                let cmd_or_ctrl = mods.control || mods.platform;
-                if cmd_or_ctrl && !mods.alt && ev.keystroke.key.eq_ignore_ascii_case("k") {
-                    store_kd.update(cx, |s, cx| {
-                        s.switcher_selected_idx = 0;
-                        s.dispatch(Action::ToggleSwitcher, cx);
-                        // Opening puts the caret in the search, so typing
-                        // starts without a click; closing needs nothing.
-                        if s.app.state.switcher.is_some() {
-                            let fh = s.switcher_input.read(cx).focus_handle.clone();
-                            window.focus(&fh, cx);
-                        }
+                // Window shortcuts, as settings binds them: each action in
+                // turn, matching the keystroke it is bound to exactly.
+                for def in crate::ui::in_app_keys::DEFS
+                    .iter()
+                    .filter(|def| def.family == crate::ui::in_app_keys::Family::Window)
+                {
+                    let hit = store_kd.update(cx, |s, _| {
+                        crate::ui::in_app_keys::resolved_keys(&s.layout.in_app_keybinds, def.id)
+                            .iter()
+                            .any(|key| crate::ui::in_app_keys::matches(&ev.keystroke, key))
                     });
-                    cx.stop_propagation();
-                    return;
-                }
-                if cmd_or_ctrl && !mods.alt && ev.keystroke.key.eq_ignore_ascii_case("b") {
-                    store_kd.update(cx, |s, cx| {
-                        s.toggle_sidebar(window, cx);
-                    });
-                    cx.stop_propagation();
-                    return;
-                }
-                if cmd_or_ctrl && !mods.alt && ev.keystroke.key == "," {
-                    store_kd.update(cx, |s, cx| {
-                        if s.settings_open {
-                            s.settings_open = false;
-                            cx.notify();
-                        } else {
-                            let sec = s.active_settings;
-                            s.open_settings(sec, cx);
-                        }
-                    });
-                    cx.stop_propagation();
-                    return;
-                }
-                if cmd_or_ctrl && !mods.alt && ev.keystroke.key.eq_ignore_ascii_case("i") {
-                    store_kd.update(cx, |s, cx| {
-                        s.toggle_inbox(cx);
-                    });
-                    cx.stop_propagation();
-                    return;
-                }
-                if cmd_or_ctrl && !mods.alt {
-                    if ev.keystroke.key == "=" || ev.keystroke.key == "+" {
-                        store_kd.update(cx, |s, cx| s.zoom_step(10.0, window, cx));
-                        cx.stop_propagation();
-                        return;
-                    } else if ev.keystroke.key == "-" {
-                        store_kd.update(cx, |s, cx| s.zoom_step(-10.0, window, cx));
-                        cx.stop_propagation();
-                        return;
-                    } else if ev.keystroke.key == "0" {
-                        store_kd.update(cx, |s, cx| s.zoom_reset(window, cx));
-                        cx.stop_propagation();
-                        return;
+                    if !hit {
+                        continue;
                     }
+                    match def.id {
+                        "quick_switcher" => {
+                            store_kd.update(cx, |s, cx| {
+                                s.switcher_selected_idx = 0;
+                                s.dispatch(Action::ToggleSwitcher, cx);
+                                // Opening puts the caret in the search, so typing
+                                // starts without a click; closing needs nothing.
+                                if s.app.state.switcher.is_some() {
+                                    let fh = s.switcher_input.read(cx).focus_handle.clone();
+                                    window.focus(&fh, cx);
+                                }
+                            });
+                        }
+                        "toggle_sidebar" => {
+                            store_kd.update(cx, |s, cx| {
+                                s.toggle_sidebar(window, cx);
+                            });
+                        }
+                        "open_settings" => {
+                            store_kd.update(cx, |s, cx| {
+                                if s.settings_open {
+                                    s.settings_open = false;
+                                    cx.notify();
+                                } else {
+                                    let sec = s.active_settings;
+                                    s.open_settings(sec, cx);
+                                }
+                            });
+                        }
+                        "toggle_inbox" => {
+                            store_kd.update(cx, |s, cx| {
+                                s.toggle_inbox(cx);
+                            });
+                        }
+                        "zoom_in" => {
+                            store_kd.update(cx, |s, cx| s.zoom_step(10.0, window, cx));
+                        }
+                        "zoom_out" => {
+                            store_kd.update(cx, |s, cx| s.zoom_step(-10.0, window, cx));
+                        }
+                        "zoom_reset" => {
+                            store_kd.update(cx, |s, cx| s.zoom_reset(window, cx));
+                        }
+                        "search_messages" => {
+                            store_kd.update(cx, |s, cx| {
+                                let fh = s.search_input.read(cx).focus_handle.clone();
+                                window.focus(&fh, cx);
+                            });
+                        }
+                        _ => {}
+                    }
+                    cx.stop_propagation();
+                    return;
                 }
+
                 if ev.keystroke.key == "escape" {
                     let handled = store_kd.update(cx, |s, cx| {
                         if s.video_popout_open {
@@ -623,6 +681,7 @@ impl Render for HushroomRootView {
                             s.settings_open = false;
                             s.recording_ptt = false;
                             s.recording_keybind_id = None;
+                            s.recording_in_app_key = None;
                             cx.notify();
                             true
                         } else if s.app.state.switcher.is_some() {
