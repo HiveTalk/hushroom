@@ -263,11 +263,14 @@ pub fn group_share(reference: &GroupRef, name: Option<&str>, icon: Option<&str>)
 #[serde(rename_all = "snake_case")]
 pub enum InviteLinkStyle {
     /// Bare `cordn1...` code, no web prefix.
-    #[default]
     Raw,
     /// `https://cordn.net/chat/cordn1...`. A setting saved as the
     /// staircase.chat style, which Hushroom no longer offers since that site
     /// diverged from the Cordn spec, reads as this one.
+    ///
+    /// The default: a link anyone can open in a browser before they have a
+    /// client, which a bare code cannot do.
+    #[default]
     #[serde(alias = "staircase_web")]
     CordnWeb,
     /// Operator-supplied `cordn-web` deployment prefix.
