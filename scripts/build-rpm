@@ -268,6 +268,34 @@ export HUSHROOM_RPM_RELEASE=$release
 export HUSHROOM_RPM_TOOLCHAIN=$toolchain
 
 echo "Building Hushroom $version RPM ($mode)"
+
+# Say loudly which semantics the package will have. A compiled binary is a
+# release only when HEAD is exactly a clean vX.Y.Z tag; anything else keeps
+# master.key a plain file and never checks for updates, which is not what a
+# system-wide install should ship. A prebuilt binary carries whatever it was
+# compiled as, which its --version summary names.
+if [[ -z $binary ]]; then
+  if ((release)); then
+    echo "Release build: the binary seals the account key in the system keychain and checks for updates"
+  else
+    cat >&2 <<'EOF'
+scripts/build-rpm: WARNING — this build has development semantics:
+  the account's master.key stays a plain, unencrypted file, and the
+  binary never checks for updates. A build has release semantics only
+  when HEAD is exactly a clean vX.Y.Z tag; check the tag out and build
+  again to make a package for anyone but yourself.
+EOF
+  fi
+elif [[ -x $binary ]] && "$binary" --version 2>/dev/null | grep -q 'Development build'; then
+  cat >&2 <<'EOF'
+scripts/build-rpm: WARNING — the binary being packaged is a development
+  build: the account's master.key stays a plain, unencrypted file, and it
+  never checks for updates. Package a binary compiled at a clean vX.Y.Z
+  tag, such as a published release binary, to make a package for anyone
+  but yourself.
+EOF
+fi
+
 if [[ $mode == local ]]; then
   # Keep the user's own Rust toolchain selection for local builds.
   export HUSHROOM_RPM_TOOLCHAIN=

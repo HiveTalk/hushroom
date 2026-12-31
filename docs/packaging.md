@@ -338,6 +338,18 @@ existing compatible release binary, use `scripts/build-rpm --binary PATH`.
 `--output DIR` changes the output directory. Temporary files go under
 `TMPDIR`, or `/tmp` if it is unset; a full build needs several gigabytes.
 
+A binary compiled in this build has release semantics only when `HEAD` is
+exactly a clean `vX.Y.Z` tag: it seals the account's `master.key` with a
+key the system keychain holds, and it checks for updates when it starts.
+Anything else is a development build, which leaves `master.key` a plain
+file and never looks for updates, so nobody running it learns that a
+security release exists; the self-updater stays out of a package manager's
+files either way. The script prints which semantics the package will have
+before it builds, and it warns about a development build, including one
+passed with `--binary` when the host can run it. Check a release tag out
+before building a package for anyone but yourself; a published release
+binary already has release semantics.
+
 The RPM and its SHA-256 checksum are written to `target/dist/rpm/`. It
 installs `/usr/bin/hushroom`, the desktop entry, both icons, the AppStream
 metainfo, the license and the README, using `packaging/linux/hushroom.spec`.
