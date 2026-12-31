@@ -23,7 +23,7 @@
           "date": "2026-12-31",
           "localizedDescription": "iOS build of the 0.1.8 release, including the call-audio fixes.",
           "downloadURL": "https://github.com/HiveTalk/hushroom/releases/download/ios-v0.1.8/Hushroom.ipa",
-          "size": 37176998,
+          "size": 37176960,
           "minOSVersion": "16.0"
         }
       ],
