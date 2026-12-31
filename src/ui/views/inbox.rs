@@ -35,6 +35,8 @@ pub fn render_inbox_popout(
         join_requests,
         sent_join_requests,
         answered_join_requests,
+        have_gids,
+        have_names,
     ) = {
         let s = store.read(cx);
         if !s.inbox_open {
@@ -70,6 +72,27 @@ pub fn render_inbox_popout(
                 )
             })
             .unwrap_or_default();
+        // What a welcome can collide with: rooms are keyed by a group's id
+        // alone, so one group on two coordinators is the same room twice,
+        // which this client does not support — a name the list already has
+        // is the visible sign of it. The fallback names of unread groups and
+        // direct messages match nothing, or every invite would warn.
+        let have_gids: std::collections::HashSet<String> = s
+            .app
+            .state
+            .rooms
+            .iter()
+            .filter_map(|r| hushroom_core::cordn_chat::parse_room(&r.id))
+            .map(|gid| gid.to_lowercase())
+            .collect();
+        let have_names: std::collections::HashSet<String> = s
+            .app
+            .state
+            .rooms
+            .iter()
+            .map(|r| r.name.trim().to_lowercase())
+            .filter(|n| !["", "direct message", "unnamed group"].contains(&n.as_str()))
+            .collect();
         (
             s.inbox_scroll.clone(),
             s.inbox_tab,
@@ -79,6 +102,8 @@ pub fn render_inbox_popout(
             join_requests,
             sent_join_requests,
             answered_join_requests,
+            have_gids,
+            have_names,
         )
     };
 
@@ -309,6 +334,32 @@ pub fn render_inbox_popout(
                             let st_dec = store.clone();
                             let kp_acc = w.kp_ref.clone();
                             let kp_dec = w.kp_ref.clone();
+                            // A room is keyed by a group's id alone, so this
+                            // client cannot carry one group on more than one
+                            // coordinator; a colliding invite warns, and the
+                            // choice — both rooms, or neither — stays theirs.
+                            let normalized = w.group_name.trim().to_lowercase();
+                            let generic = [
+                                "",
+                                "encrypted group",
+                                "direct message",
+                                "unnamed group",
+                                "group invitation",
+                            ]
+                            .contains(&normalized.as_str());
+                            let same_group = w
+                                .group_id
+                                .as_deref()
+                                .is_some_and(|gid| have_gids.contains(&gid.to_lowercase()));
+                            let same_name =
+                                !generic && !same_group && have_names.contains(&normalized);
+                            let collision = if same_group {
+                                Some("You're already in this group. Accepting adds it again — Hushroom doesn't support the same group on more than one coordinator. You can decide later which one to delete.")
+                            } else if same_name {
+                                Some("You already have a room with this name. Accepting keeps both — Hushroom doesn't support the same group on more than one coordinator. You can decide later which one to delete.")
+                            } else {
+                                None
+                            };
                             div()
                                 .w_full()
                                 .p_2p5()
@@ -355,6 +406,27 @@ pub fn render_inbox_popout(
                                             short_id(&w.coordinator)
                                         )),
                                 )
+                                .when_some(collision, |d, note| {
+                                    d.child(
+                                        div()
+                                            .flex()
+                                            .items_start()
+                                            .gap_1p5()
+                                            .child(
+                                                Icon::new(Lucide::TriangleAlert)
+                                                    .size(px(13.0))
+                                                    .color(p.loud),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .text_size(px(11.0))
+                                                    .text_color(p.loud)
+                                                    .child(note),
+                                            ),
+                                    )
+                                })
                                 .child(
                                     div()
                                         .flex()

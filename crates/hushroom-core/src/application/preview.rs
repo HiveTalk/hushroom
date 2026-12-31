@@ -167,18 +167,29 @@ impl Application {
             })
             .collect();
         // A sample invite lifecycle, so the inbox's Invites tab can be tried
-        // offline: one welcome to answer, one join to approve, and two rooms
-        // this account asked to join and still waits on — the second without
-        // a name, as one comes through a bare link.
+        // offline: two welcomes to answer — the second naming a room the
+        // list already has, as an invite to one group from two coordinators
+        // arrives, so the collision warning shows too — one join to approve,
+        // and two rooms this account asked to join and still waits on — the
+        // second without a name, as one comes through a bare link.
         self.state.cordn = Some(Arc::new(crate::chat::CordnSnapshot {
             npub: "npub1preview".into(),
-            welcomes: vec![crate::chat::CordnWelcome {
-                kp_ref: "preview-kp".into(),
-                coordinator: "aa".repeat(32),
-                group_name: "Co-op crew".into(),
-                inviter_name: "Sam".into(),
-                ..Default::default()
-            }],
+            welcomes: vec![
+                crate::chat::CordnWelcome {
+                    kp_ref: "preview-kp".into(),
+                    coordinator: "aa".repeat(32),
+                    group_name: "Co-op crew".into(),
+                    inviter_name: "Sam".into(),
+                    ..Default::default()
+                },
+                crate::chat::CordnWelcome {
+                    kp_ref: "preview-kp-2".into(),
+                    coordinator: "ff".repeat(32),
+                    group_name: "Friday crew".into(),
+                    inviter_name: "Riley".into(),
+                    ..Default::default()
+                },
+            ],
             join_requests: vec![crate::chat::CordnJoinRequest {
                 gid: "bb".repeat(16),
                 group_name: "weekend plans".into(),
