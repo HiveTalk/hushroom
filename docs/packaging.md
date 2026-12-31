@@ -303,6 +303,54 @@ The tests sign with their own keys in `src/update/testdata`, without a
 password; `src/update/testdata/sign` remakes their signatures after a test
 changes what it serves.
 
+## Fedora RPM
+
+Build an x86_64 RPM locally with Docker or Podman:
+
+```sh
+scripts/build-rpm
+```
+
+The script copies the working tree into a temporary directory and builds it
+in a Fedora 42 container. It does not change the checkout. Use `--fedora 41`,
+`--fedora 42` or `--fedora 43` to choose the container version. The script
+refuses a binary that needs a glibc newer than 2.40, so the package runs on
+Fedora 41 (glibc 2.40), 42 (2.41), 43 (2.42) and newer.
+
+On Fedora, you can also build without a container:
+
+```sh
+sudo dnf install rpm-build binutils desktop-file-utils tar gzip findutils python3 \
+  gcc gcc-c++ clang lld cmake pkgconf-pkg-config protobuf-compiler \
+  fontconfig-devel freetype-devel glib2-devel libva-devel libzstd-devel \
+  wayland-devel libX11-devel libxcb-devel libxkbcommon-devel \
+  libxkbcommon-x11-devel pulseaudio-libs-devel alsa-lib-devel \
+  vulkan-loader-devel openssl-devel sqlite-devel dbus-devel
+scripts/build-rpm --local
+```
+
+The local build uses the Rust toolchain that `rust-toolchain.toml` pins.
+
+The version comes from an exact `vX.Y.Z` tag on `HEAD`, or else from
+`Cargo.toml`; `--version` overrides it. RPM writes a prerelease such as
+`0.1.7-rc.3` as `0.1.7~rc.3`, which sorts before `0.1.7`. To package an
+existing compatible release binary, use `scripts/build-rpm --binary PATH`.
+`--output DIR` changes the output directory. Temporary files go under
+`TMPDIR`, or `/tmp` if it is unset; a full build needs several gigabytes.
+
+The RPM and its SHA-256 checksum are written to `target/dist/rpm/`. It
+installs `/usr/bin/hushroom`, the desktop entry, both icons, the AppStream
+metainfo, the license and the README, using `packaging/linux/hushroom.spec`.
+
+```sh
+sudo dnf install ./target/dist/rpm/hushroom-*.x86_64.rpm
+hushroom --smoke-test
+```
+
+Install a newer RPM with the same `sudo dnf install` command, and remove it
+with `sudo dnf remove hushroom`. The RPM is built locally and is not one of
+the published release files.
+
 ## The app icon
 
 `packaging/icon.svg` is Hushroom's icon: a glowing mushroom house with a
