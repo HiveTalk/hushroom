@@ -431,7 +431,7 @@ pub fn render_window_bar(
                     d.child(
                         Button::new("title-update-pill", format!("Update {tag}"))
                             .size(ButtonSize::Xs)
-                            .variant(ButtonVariant::Secondary)
+                            .variant(ButtonVariant::Default)
                             .icon(Lucide::Download)
                             .on_click(move |_, _, cx| {
                                 store_upd.update(cx, |st, cx| {
