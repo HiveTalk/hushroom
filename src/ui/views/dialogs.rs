@@ -13,7 +13,7 @@ use kit::ui::{
     toast_info,
 };
 use gpui::{rems, 
-    App, Entity, FontWeight, KeyBinding, MouseButton, Role, SharedString, Window, div,
+    App, Entity, FontWeight, MouseButton, Role, SharedString, Window, div,
     prelude::*, px,
 };
 use hushroom_core::{

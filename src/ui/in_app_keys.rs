@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use gpui::{App, KeyBinding, KeyBindingContextPredicate, Keystroke, Modifiers, NoAction};
+use gpui::{App, KeyBinding, KeyBindingContextPredicate, Keystroke, NoAction};
 
 /// Which dispatch path a shortcut lives on. Conflicts are only possible
 /// between actions of one family: input families are separated by their key
@@ -347,19 +347,6 @@ pub fn matches(keystroke: &Keystroke, configured: &str) -> bool {
         return false;
     };
     target.key == keystroke.key && target.modifiers == keystroke.modifiers
-}
-
-/// Whether the modifiers held are the platform's command key alone, as the
-/// window shortcuts expect: ⌘ on a Mac, Ctrl elsewhere. Used where several
-/// window actions share one modifier test.
-pub fn secondary_modifiers() -> Modifiers {
-    let mut mods = Modifiers::none();
-    if cfg!(target_os = "macos") {
-        mods.platform = true;
-    } else {
-        mods.control = true;
-    }
-    mods
 }
 
 /// How a row of keys shows in settings: "⌘K" style per platform where gpui
