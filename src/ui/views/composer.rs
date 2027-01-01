@@ -142,7 +142,7 @@ pub fn render_composer(
 
     let (
         selected_room,
-        can_write,
+        writable,
         can_send,
         can_attach,
         can_polls,
@@ -168,9 +168,15 @@ pub fn render_composer(
         sending_files,
     ) = {
         let s = store.read(cx);
+        let writable = !s.app.state.busy
+            && s.app.state.shows_text()
+            && s.app
+                .state
+                .selected_room()
+                .is_some_and(|room| s.app.state.writable(room));
         (
             s.app.state.selected_room().cloned(),
-            s.app.state.can_write(),
+            writable,
             s.app.state.can_send(),
             s.app.state.can_attach(),
             s.app.can_create_polls(),
@@ -205,7 +211,7 @@ pub fn render_composer(
         return div().into_any_element();
     };
 
-    if room.locked || room.read_only || !can_write {
+    if room.locked || room.read_only || !writable {
         return div()
             .w_full()
             .flex_shrink_0()
