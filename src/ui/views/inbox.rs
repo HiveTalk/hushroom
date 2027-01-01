@@ -20,6 +20,52 @@ use crate::ui::{
     views::common::{SegmentedTab, icon_btn, segmented_tabs, short_id, unread_pill},
 };
 
+gpui::actions!(
+    hushroom_inbox,
+    [InboxUp, InboxDown, InboxLeft, InboxRight, InboxSubmit]
+);
+
+struct InboxBindingsInitialized;
+impl gpui::Global for InboxBindingsInitialized {}
+
+/// Keyed focus state owned by the open inbox popout and dropped on close.
+struct InboxKeys {
+    focus: gpui::FocusHandle,
+    claimed: std::cell::Cell<bool>,
+}
+
+/// Registers the inbox's keybindings in the popout's `HushroomInbox` context.
+pub fn ensure_inbox_keybindings(cx: &mut App) {
+    if cx.has_global::<InboxBindingsInitialized>() {
+        return;
+    }
+    cx.set_global(InboxBindingsInitialized);
+    let overrides = crate::ui::in_app_keys::overrides_of(cx);
+    let mut bindings = Vec::new();
+    for def in crate::ui::in_app_keys::DEFS
+        .iter()
+        .filter(|def| def.family == crate::ui::in_app_keys::Family::Inbox)
+    {
+        bindings.extend(crate::ui::in_app_keys::register_initial(cx, def, &overrides, || {
+            inbox_action(def.id).expect("inbox actions cover the inbox family")
+        }));
+    }
+    cx.bind_keys(bindings);
+}
+
+/// The gpui action an inbox-family shortcut dispatches, for initial
+/// registration and live rebinding in settings.
+pub(crate) fn inbox_action(id: &str) -> Option<Box<dyn gpui::Action>> {
+    Some(match id {
+        "inbox_up" => Box::new(InboxUp),
+        "inbox_down" => Box::new(InboxDown),
+        "inbox_left" => Box::new(InboxLeft),
+        "inbox_right" => Box::new(InboxRight),
+        "inbox_submit" => Box::new(InboxSubmit),
+        _ => return None,
+    })
+}
+
 pub fn render_inbox_popout(
     store: &Entity<HushroomStore>,
     window: &mut Window,
@@ -35,6 +81,8 @@ pub fn render_inbox_popout(
         join_requests,
         sent_join_requests,
         answered_join_requests,
+        rooms,
+        raw_selected_idx,
     ) = {
         let s = store.read(cx);
         if !s.inbox_open {
@@ -70,6 +118,10 @@ pub fn render_inbox_popout(
                 )
             })
             .unwrap_or_default();
+        // The rooms a welcome can collide with: keyed by a group's id
+        // alone, one group on two coordinators is the same room twice, which
+        // this client does not support — welcome_collision weighs both.
+        let rooms = s.app.state.rooms.clone();
         (
             s.inbox_scroll.clone(),
             s.inbox_tab,
@@ -79,13 +131,32 @@ pub fn render_inbox_popout(
             join_requests,
             sent_join_requests,
             answered_join_requests,
+            rooms,
+            s.inbox_selected_idx,
         )
     };
+
+    let row_count = match tab {
+        InboxTab::Unreads => unread_rooms.len(),
+        InboxTab::Mentions => mention_rooms.len(),
+        InboxTab::Invites => {
+            usize::from(answered_join_requests >= 2)
+                + welcomes.len()
+                + join_requests.len()
+                + sent_join_requests.len()
+        }
+    };
+    let selected_idx = raw_selected_idx.min(row_count.saturating_sub(1));
 
     let st_poll = store.clone();
     let st_close = store.clone();
     let st_tab = store.clone();
     let st_backdrop = store.clone();
+    let st_up = store.clone();
+    let st_down = store.clone();
+    let st_left = store.clone();
+    let st_right = store.clone();
+    let st_submit = store.clone();
 
     let unread_count = unread_rooms.len() as u64;
     let mention_count = mention_rooms.len() as u64;
@@ -119,9 +190,15 @@ pub fn render_inbox_popout(
                             .rounded(p.scaled_radius(rems(0.5)))
                             // A direct chat's row stands out: the unread
                             // notice in the window bar is for it.
-                            .bg(if direct { p.accent_soft } else { p.sunken })
+                            .bg(if ix == selected_idx {
+                                p.active
+                            } else if direct {
+                                p.accent_soft
+                            } else {
+                                p.sunken
+                            })
                             .border_1()
-                            .border_color(if direct { p.accent } else { p.line })
+                            .border_color(if ix == selected_idx || direct { p.accent } else { p.line })
                             .flex()
                             .items_center()
                             .justify_between()
@@ -194,9 +271,9 @@ pub fn render_inbox_popout(
                             .w_full()
                             .p_2p5()
                             .rounded(p.scaled_radius(rems(0.5)))
-                            .bg(p.sunken)
+                            .bg(if ix == selected_idx { p.active } else { p.sunken })
                             .border_1()
-                            .border_color(p.line)
+                            .border_color(if ix == selected_idx { p.accent } else { p.line })
                             .flex()
                             .items_center()
                             .justify_between()
@@ -245,6 +322,9 @@ pub fn render_inbox_popout(
                 )
             } else {
                 let st_dismiss = store.clone();
+                let welcome_base = usize::from(answered_join_requests >= 2);
+                let jr_base = welcome_base + welcomes.len();
+                let waiting_base = jr_base + join_requests.len();
                 div()
                     .w_full()
                     .flex()
@@ -257,9 +337,9 @@ pub fn render_inbox_popout(
                                 .px_2p5()
                                 .py_1p5()
                                 .rounded(p.scaled_radius(rems(0.5)))
-                                .bg(p.sunken)
+                                .bg(if selected_idx == 0 { p.active } else { p.sunken })
                                 .border_1()
-                                .border_color(p.line)
+                                .border_color(if selected_idx == 0 { p.accent } else { p.line })
                                 .flex()
                                 .items_center()
                                 .justify_between()
@@ -309,13 +389,29 @@ pub fn render_inbox_popout(
                             let st_dec = store.clone();
                             let kp_acc = w.kp_ref.clone();
                             let kp_dec = w.kp_ref.clone();
+                            let row_sel = welcome_base + ix == selected_idx;
+                            // A colliding invite warns, and the choice —
+                            // both rooms, or neither — stays theirs.
+                            let collision = match crate::ui::store::welcome_collision(
+                                w.group_id.as_deref(),
+                                &w.group_name,
+                                &rooms,
+                            ) {
+                                Some(crate::ui::store::WelcomeCollision::SameGroup) => {
+                                    Some("You're already in this group. Accepting adds it again — Hushroom doesn't support the same group on more than one coordinator. You can decide later which one to delete.")
+                                }
+                                Some(crate::ui::store::WelcomeCollision::SameName) => {
+                                    Some("You already have a room with this name. Accepting keeps both — Hushroom doesn't support the same group on more than one coordinator. You can decide later which one to delete.")
+                                }
+                                None => None,
+                            };
                             div()
                                 .w_full()
                                 .p_2p5()
                                 .rounded(p.scaled_radius(rems(0.5)))
-                                .bg(p.sunken)
+                                .bg(if row_sel { p.active } else { p.sunken })
                                 .border_1()
-                                .border_color(p.line)
+                                .border_color(if row_sel { p.accent } else { p.line })
                                 .flex()
                                 .flex_col()
                                 .gap_2()
@@ -355,6 +451,27 @@ pub fn render_inbox_popout(
                                             short_id(&w.coordinator)
                                         )),
                                 )
+                                .when_some(collision, |d, note| {
+                                    d.child(
+                                        div()
+                                            .flex()
+                                            .items_start()
+                                            .gap_1p5()
+                                            .child(
+                                                Icon::new(Lucide::TriangleAlert)
+                                                    .size(px(13.0))
+                                                    .color(p.loud),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .text_size(px(11.0))
+                                                    .text_color(p.loud)
+                                                    .child(note),
+                                            ),
+                                    )
+                                })
                                 .child(
                                     div()
                                         .flex()
@@ -407,6 +524,7 @@ pub fn render_inbox_popout(
                                 .child("ADMIN JOIN APPROVALS"),
                         )
                         .children(join_requests.into_iter().enumerate().map(|(ix, jr)| {
+                            let row_sel = jr_base + ix == selected_idx;
                             let st_app = store.clone();
                             let st_dec = store.clone();
                             let g_app = jr.gid.clone();
@@ -417,9 +535,9 @@ pub fn render_inbox_popout(
                                 .w_full()
                                 .p_2p5()
                                 .rounded(p.scaled_radius(rems(0.5)))
-                                .bg(p.sunken)
+                                .bg(if row_sel { p.active } else { p.sunken })
                                 .border_1()
-                                .border_color(p.accent.opacity(0.4))
+                                .border_color(if row_sel { p.accent } else { p.accent.opacity(0.4) })
                                 .flex()
                                 .flex_col()
                                 .gap_2()
@@ -510,6 +628,7 @@ pub fn render_inbox_popout(
                         )
                         .children(sent_join_requests.into_iter().enumerate().map(
                             |(ix, req)| {
+                                let row_sel = waiting_base + ix == selected_idx;
                                 let st_stop = store.clone();
                                 let coordinator = req.coordinator.clone();
                                 let gid = req.gid.clone();
@@ -521,9 +640,9 @@ pub fn render_inbox_popout(
                                     .w_full()
                                     .p_2p5()
                                     .rounded(p.scaled_radius(rems(0.5)))
-                                    .bg(p.sunken)
+                                    .bg(if row_sel { p.active } else { p.sunken })
                                     .border_1()
-                                    .border_color(p.line)
+                                    .border_color(if row_sel { p.accent } else { p.line })
                                     .flex()
                                     .flex_col()
                                     .gap_2()
@@ -599,9 +718,43 @@ pub fn render_inbox_popout(
     };
     let layer_h = (viewport.height - layer_top).max(px(0.0));
 
+    let keys = window.use_keyed_state("inbox-keys", cx, |_, cx| InboxKeys {
+        focus: cx.focus_handle(),
+        claimed: std::cell::Cell::new(false),
+    });
+    let inbox_focus = {
+        let k = keys.read(cx);
+        let fh = k.focus.clone();
+        if !cfg!(any(target_os = "android", target_os = "ios"))
+            && !fh.contains_focused(window, cx)
+            && (!k.claimed.get() || window.focused(cx).is_none())
+        {
+            k.claimed.set(true);
+            window.focus(&fh, cx);
+        }
+        fh
+    };
+
     let popout = div()
         .id("inbox-popout")
         .occlude()
+        .track_focus(&inbox_focus)
+        .key_context("HushroomInbox")
+        .on_action(move |_: &InboxUp, _, cx| {
+            st_up.update(cx, |s, cx| s.inbox_move(-1, cx));
+        })
+        .on_action(move |_: &InboxDown, _, cx| {
+            st_down.update(cx, |s, cx| s.inbox_move(1, cx));
+        })
+        .on_action(move |_: &InboxLeft, _, cx| {
+            st_left.update(cx, |s, cx| s.inbox_step_tab(false, cx));
+        })
+        .on_action(move |_: &InboxRight, _, cx| {
+            st_right.update(cx, |s, cx| s.inbox_step_tab(true, cx));
+        })
+        .on_action(move |_: &InboxSubmit, _, cx| {
+            st_submit.update(cx, |s, cx| s.inbox_activate(cx));
+        })
         .overflow_hidden()
         .absolute()
         .when(sheet, |d| d.top_0().left_0().right_0().bottom_0())
@@ -709,6 +862,7 @@ pub fn render_inbox_popout(
                                 1 => InboxTab::Mentions,
                                 _ => InboxTab::Invites,
                             };
+                            s.inbox_selected_idx = 0;
                             s.inbox_scroll
                                 .update(cx, |sc, _| sc.set_scroll_y_synced(0.0));
                             cx.notify();

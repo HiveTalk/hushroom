@@ -29,6 +29,7 @@ impl Cordn {
                 }
                 self.open_room = None;
                 self.visible_items = None;
+                self.previews.clear_protected();
                 self.open_missing_previews.clear();
                 self.open_unread_hint = None;
                 self.preview_queue.clear();
@@ -289,6 +290,7 @@ impl Cordn {
                 self.voice_playback = None;
                 let _ = events.send(Event::VoiceMessage(None));
             }
+            self.previews.clear_protected();
             self.open_missing_previews.clear();
             self.open_unread_hint = None;
             self.preview_queue.clear();

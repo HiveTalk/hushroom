@@ -212,6 +212,21 @@ impl Application {
         })]
     }
 
+    pub(super) fn copy_attachment(&mut self, item: String, index: usize) -> Vec<Effect> {
+        if self.state.preview
+            || !self
+                .state
+                .message(&item)
+                .is_some_and(|message| index < message.attachments.len())
+        {
+            return vec![];
+        }
+        let Some(room) = self.state.selected.clone() else {
+            return vec![];
+        };
+        vec![Effect::Backend(Command::CopyAttachment { room, item, index })]
+    }
+
     pub(super) fn play_video(
         &mut self,
         item: String,

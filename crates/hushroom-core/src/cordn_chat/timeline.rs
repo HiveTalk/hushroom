@@ -62,6 +62,7 @@ fn linked_reference(shown: &hushroom_cordn::nostr::references::LinkedMedia) -> M
 fn linked_attachment(
     shown: &hushroom_cordn::nostr::references::LinkedMedia,
     preview: Option<Arc<Picture>>,
+    known_dimensions: Option<(u32, u32)>,
     preview_failed: bool,
     placement: Placement,
 ) -> Attachment {
@@ -70,10 +71,11 @@ fn linked_attachment(
         size: None,
         image: !shown.is_video(),
         // Where the address or event does not say, the picture itself does
-        // once it is here.
+        // once it has been decoded at least once.
         dimensions: shown
             .dimensions
-            .or_else(|| preview.as_ref().map(|p| (p.width, p.height))),
+            .or_else(|| preview.as_ref().map(|p| (p.width, p.height)))
+            .or(known_dimensions),
         preview,
         preview_failed,
         placement,
@@ -666,12 +668,14 @@ impl Cordn {
                 } else {
                     None
                 };
+                let known_dimensions = self.preview_dimensions.get(&cache_key).copied();
                 attachments.push(Attachment {
                     name,
                     size: None,
                     image: is_img,
                     dimensions: dimensions
-                        .or_else(|| preview.as_ref().map(|p| (p.width, p.height))),
+                        .or_else(|| preview.as_ref().map(|p| (p.width, p.height)))
+                        .or(known_dimensions),
                     preview,
                     preview_failed: matches!(looked, Some(None)),
                     // The voice note plays from its waveform, not as a file.
@@ -838,6 +842,7 @@ impl Cordn {
                 for shown in hushroom_cordn::nostr::references::media_in_text(&body_raw) {
                     let media = linked_reference(&shown);
                     let cache_key = format!("linked:{}", shown.url);
+                    let known_dimensions = self.preview_dimensions.get(&cache_key).copied();
                     let looked = self.previews.peek(&cache_key).cloned();
                     if looked.is_some() {
                         row_present_keys.push(cache_key.clone());
@@ -856,6 +861,7 @@ impl Cordn {
                     attachments.push(linked_attachment(
                         &shown,
                         preview,
+                        known_dimensions,
                         matches!(looked, Some(None)),
                         Placement::Message,
                     ));
@@ -884,6 +890,8 @@ impl Cordn {
                             }
                             let media = linked_reference(&shown);
                             let cache_key = format!("linked:{}", shown.url);
+                            let known_dimensions =
+                                self.preview_dimensions.get(&cache_key).copied();
                             let looked = self.previews.peek(&cache_key).cloned();
                             if looked.is_some() {
                                 row_present_keys.push(cache_key.clone());
@@ -902,6 +910,7 @@ impl Cordn {
                             attachments.push(linked_attachment(
                                 &shown,
                                 preview,
+                                known_dimensions,
                                 matches!(looked, Some(None)),
                                 Placement::Embed(embeds.len()),
                             ));

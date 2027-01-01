@@ -175,6 +175,10 @@ if [[ $mode == inner ]]; then
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
       sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$HUSHROOM_RPM_TOOLCHAIN"
     export PATH=/build/cargo/bin:$PATH
+    # lld is in the package list above for the final link of the ~90MB
+    # binary; nothing used it before this, and GNU ld is slow but correct.
+    # The container path alone links with it — --local keeps the user's own.
+    export RUSTFLAGS="${RUSTFLAGS:-} -C linker=clang -C link-arg=-fuse-ld=lld"
   fi
   build_package /build/src /build "$version"
   exit 0
@@ -210,6 +214,40 @@ if [[ -z $version && -n $binary && -x $binary ]]; then
   version=$("$binary" --version 2>/dev/null | sed -n 's/^Hushroom v\([^ ]*\).*/\1/p' | head -n 1 || true)
 fi
 if [[ -z $version && -n $tag ]]; then version=${tag#v}; fi
+if [[ -z $version && $in_git == 1 && -z $binary ]]; then
+  # Not a tag: name the package after what it is — a snapshot of the
+  # development line — rather than the version in Cargo.toml, which the
+  # release workflow only raises at release time and which always lags it.
+  # After a stable tag the snapshot is a pre-release of the next patch
+  # version, so RPM orders it after the tag and before every later release
+  # (0.1.9~dev… < 0.1.9 proper, so dnf upgrades the snapshot when the
+  # release lands); after a pre-release tag it continues that pre-release.
+  describe_version=$(python3 - <<'PY' 2>/dev/null || true
+import re, subprocess
+
+def git(*args):
+    try:
+        return subprocess.check_output(
+            ["git"] + list(args), stderr=subprocess.DEVNULL
+        ).decode().strip()
+    except Exception:
+        return ""
+
+desc = git("describe", "--tags", "--long", "--match", "v[0-9]*.[0-9]*.[0-9]*")
+m = re.match(r"^v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?-(\d+)-g([0-9a-f]+)$", desc or "")
+if m:
+    major, minor, patch, pre, count, short = m.groups()
+    if pre and int(count) > 0:
+        print(f"{major}.{minor}.{patch}{pre}.dev.{count}.g{short}")
+    elif int(count) > 0:
+        print(f"{major}.{minor}.{int(patch) + 1}-dev.{count}.g{short}")
+PY
+)
+  if [[ -n $describe_version ]]; then
+    version=$describe_version
+    echo "Snapshot build: version $version derived from git describe"
+  fi
+fi
 if [[ -z $version ]]; then
   version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 fi

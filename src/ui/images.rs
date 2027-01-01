@@ -123,8 +123,8 @@ pub(crate) const CACHED_PTR_IMAGES: usize = 64;
 /// Approximate byte ceilings for the two conversion caches. Each image is
 /// counted twice: once here, and once in the GPU sprite atlas it's drawn
 /// from, which on Apple silicon is the same memory.
-pub(crate) const CACHED_URL_IMAGE_BYTES: usize = 8 * 1024 * 1024;
-pub(crate) const CACHED_PTR_IMAGE_BYTES: usize = 12 * 1024 * 1024;
+pub(crate) const CACHED_URL_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const CACHED_PTR_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 /// An animation not shown for this long lets go of its decoder and its
 /// file, and starts again from its first frame when it shows again.
 const IDLE_ANIMATION: Duration = Duration::from_secs(1);
@@ -343,6 +343,10 @@ struct ImageCacheInner {
     /// `lru_tick` when the frame being drawn began: what was shown since is
     /// on screen, and never evicted, which would only convert it again.
     frame_tick: u64,
+    /// `frame_tick` from the previous frame, so rows lower in the viewport
+    /// that have not yet run `get_picture` in the current frame keep their
+    /// conversion when an insertion higher up triggers eviction.
+    prev_frame_tick: u64,
     /// Animations advance: the window is active and motion isn't reduced.
     animate: bool,
     clock: AnimationClock,
@@ -371,7 +375,7 @@ impl ImageCacheInner {
             .collect();
         oldest.sort_unstable_by_key(|(tick, _)| *tick);
         for (tick, url) in oldest {
-            if tick > self.frame_tick
+            if tick > self.prev_frame_tick
                 || self.by_url.len() <= 1
                 || (self.by_url.len() <= keep_count && self.url_bytes <= keep_bytes)
             {
@@ -385,8 +389,23 @@ impl ImageCacheInner {
     }
 
     /// Evicts the least recently shown direct pictures down to three quarters
-    /// of their count and byte budgets.
+    /// of their count and byte budgets, sweeping dropped source `Arc<Picture>`
+    /// entries first.
     fn evict_stale_ptrs(&mut self) {
+        if self.by_ptr.len() <= CACHED_PTR_IMAGES && self.ptr_bytes <= CACHED_PTR_IMAGE_BYTES {
+            return;
+        }
+        let dead: Vec<usize> = self
+            .by_ptr
+            .iter()
+            .filter_map(|(ptr, entry)| entry.picture.upgrade().is_none().then_some(*ptr))
+            .collect();
+        for ptr in dead {
+            if let Some(entry) = self.by_ptr.remove(&ptr) {
+                self.ptr_bytes = self.ptr_bytes.saturating_sub(entry.shown.bytes);
+                self.stale_images.push(entry.shown.image);
+            }
+        }
         if self.by_ptr.len() <= CACHED_PTR_IMAGES && self.ptr_bytes <= CACHED_PTR_IMAGE_BYTES {
             return;
         }
@@ -399,7 +418,7 @@ impl ImageCacheInner {
             .collect();
         oldest.sort_unstable_by_key(|(tick, _)| *tick);
         for (tick, ptr) in oldest {
-            if tick > self.frame_tick
+            if tick > self.prev_frame_tick
                 || self.by_ptr.len() <= 1
                 || (self.by_ptr.len() <= keep_count && self.ptr_bytes <= keep_bytes)
             {
@@ -520,6 +539,7 @@ impl ImageCache {
         let mut guard = self.inner.borrow_mut();
         let inner = &mut *guard;
         inner.animate = animate;
+        inner.prev_frame_tick = inner.frame_tick;
         inner.frame_tick = inner.lru_tick;
         let shown = inner
             .by_url
