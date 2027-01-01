@@ -6,6 +6,9 @@
 # into the metainfo's releases, dated today: `scripts/set-version 0.2.0`
 # before committing and tagging v0.2.0. The README names no version, so
 # nothing else needs changing.
+#
+# The edits run through perl, not sed: BSD sed on macOS has neither `-i`
+# without a backup suffix nor the `0,/re/` address range this needs.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 version=${1:?usage: scripts/set-version VERSION}
@@ -16,17 +19,28 @@ if ! [[ $version =~ ^$number\.$number\.$number(-$part(\.$part)*)?$ ]]; then
   exit 2
 fi
 # The package's version is the manifest's first; the lockfile's follows its name.
-sed -i "0,/^version = /s/^version = .*/version = \"$version\"/" Cargo.toml
-sed -i "/^name = \"hushroom\"$/{n;s/^version = .*/version = \"$version\"/}" Cargo.lock
+VER="$version" perl -pi -e \
+  'if (!$done && s/^version = .*/version = "$ENV{VER}"/) { $done = 1 }' \
+  Cargo.toml
+VER="$version" perl -pi -e \
+  'if ($lock) { s/^version = .*/version = "$ENV{VER}"/; $lock = 0 }
+   elsif (/^name = "hushroom"$/) { $lock = 1 }' \
+  Cargo.lock
 # RPM prereleases use ~ so that 0.1.7~rc.3 sorts before 0.1.7.
 rpm_version=${version/-/\~}
 rpm_version=${rpm_version//-/_}
-sed -i "s|hushroom_version [0-9].*}|hushroom_version $rpm_version}|" packaging/linux/hushroom.spec
+RPMVER="$rpm_version" perl -pi -e \
+  's/hushroom_version [0-9].*\}/hushroom_version $ENV{RPMVER}}/' \
+  packaging/linux/hushroom.spec
 # A pkgver can't hold a prerelease's "-", and nightlies don't build from a tag.
 if [[ $version != *-* ]]; then
-  sed -i -e "s/^pkgver=.*/pkgver=$version/" -e "s/^pkgrel=.*/pkgrel=1/" packaging/arch/PKGBUILD
+  VER="$version" perl -pi -e \
+    's/^pkgver=.*/pkgver=$ENV{VER}/; s/^pkgrel=.*/pkgrel=1/' \
+    packaging/arch/PKGBUILD
   metainfo=packaging/linux/org.hivetalk.Hushroom.metainfo.xml
   if ! grep -q "<release version=\"$version\"" "$metainfo"; then
-    sed -i "s|^  <releases>$|&\n    <release version=\"$version\" date=\"$(date +%F)\"/>|" "$metainfo"
+    VER="$version" DATE="$(date +%F)" perl -pi -e \
+      's|^  <releases>$|  <releases>\n    <release version="$ENV{VER}" date="$ENV{DATE}"/>|' \
+      "$metainfo"
   fi
 fi

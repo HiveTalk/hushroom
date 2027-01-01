@@ -23,6 +23,11 @@ use serde_json::Value;
 /// page on it: `https://cordn.net/app/` answers 404 (seen on 2026-12-08).
 pub const CORDN_WEB_SITE: &str = "https://cordn.net/";
 
+/// Hushroom's own site. Its `/chat/...` pages try the desktop app first and
+/// fall back to the reference web client, so a link written here opens
+/// Hushroom when it is installed and cordn.net's web app when it is not.
+pub const HIVETALK_WEB_SITE: &str = "https://hush.hivetalk.org/";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShareMetadata {
     pub name: Option<String>,
@@ -113,6 +118,7 @@ const KNOWN_HOSTS: &[&str] = &[
     "www.staircase.chat",
     "mycelium.social",
     "www.mycelium.social",
+    "hush.hivetalk.org",
 ];
 
 fn is_known_host(host: &str) -> bool {
@@ -255,7 +261,8 @@ pub fn group_share(reference: &GroupRef, name: Option<&str>, icon: Option<&str>)
 }
 
 /// How a group invite is presented when copied or shared: a web link on
-/// cordn.net or another `cordn-web` deployment, or the bare `cordn1...` code.
+/// cordn.net, hush.hivetalk.org or another `cordn-web` deployment, or the
+/// bare `cordn1...` code.
 ///
 /// The `cordn1` payload is invariant across styles - web links are just the
 /// code behind a host prefix - so any invite can be restyled losslessly.
@@ -267,23 +274,29 @@ pub enum InviteLinkStyle {
     /// `https://cordn.net/chat/cordn1...`. A setting saved as the
     /// staircase.chat style, which Hushroom no longer offers since that site
     /// diverged from the Cordn spec, reads as this one.
-    ///
-    /// The default: a link anyone can open in a browser before they have a
-    /// client, which a bare code cannot do.
-    #[default]
     #[serde(alias = "staircase_web")]
     CordnWeb,
+    /// `https://hush.hivetalk.org/chat/cordn1...`: Hushroom's own site,
+    /// which opens the app when it is installed and cordn.net's web client
+    /// when it is not.
+    ///
+    /// The default: a link anyone can open in a browser before they have a
+    /// client, which a bare code cannot do — and one that offers the
+    /// installed app first where cordn.net only offers itself.
+    #[default]
+    HiveTalk,
     /// Operator-supplied `cordn-web` deployment prefix.
     Custom,
 }
 
 impl InviteLinkStyle {
-    pub const ALL: [Self; 3] = [Self::Raw, Self::CordnWeb, Self::Custom];
+    pub const ALL: [Self; 4] = [Self::Raw, Self::CordnWeb, Self::HiveTalk, Self::Custom];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Raw => "Raw cordn1 code",
             Self::CordnWeb => "cordn.net",
+            Self::HiveTalk => "hush.hivetalk.org",
             Self::Custom => "Custom",
         }
     }
@@ -341,6 +354,7 @@ pub fn restyle_group_link(
     match style {
         InviteLinkStyle::Raw => code,
         InviteLinkStyle::CordnWeb => format!("{CORDN_WEB_SITE}chat/{code}"),
+        InviteLinkStyle::HiveTalk => format!("{HIVETALK_WEB_SITE}chat/{code}"),
         InviteLinkStyle::Custom => match custom_origin.and_then(normalize_custom_origin) {
             Some(origin) => format!("{origin}#{code}"),
             None => code,
@@ -367,6 +381,7 @@ pub fn restyle_coordinator_link(
     match style {
         InviteLinkStyle::Raw => reference.to_owned(),
         InviteLinkStyle::CordnWeb => format!("{CORDN_WEB_SITE}{ROUTE}{reference}"),
+        InviteLinkStyle::HiveTalk => format!("{HIVETALK_WEB_SITE}{ROUTE}{reference}"),
         InviteLinkStyle::Custom => match custom_origin.and_then(normalize_custom_origin) {
             Some(origin) => format!("{origin}{ROUTE}{reference}"),
             None => reference.to_owned(),
@@ -490,6 +505,8 @@ fn looks_like_checksummed_cordn(seg: &str) -> bool {
     let s = strip_scheme_prefix(seg, "nostr:")
         .or_else(|| strip_scheme_prefix(seg, "cordn://"))
         .or_else(|| strip_scheme_prefix(seg, "cordn:"))
+        .or_else(|| strip_scheme_prefix(seg, "hushroom://"))
+        .or_else(|| strip_scheme_prefix(seg, "hushroom:"))
         .unwrap_or(seg)
         .to_ascii_lowercase();
     s.starts_with("cordn1")
@@ -800,6 +817,17 @@ fn parse_route(
     }
 }
 
+/// The `cordn://`-family app schemes: what follows is a route under the
+/// app's own root (`chat/...`, `p/...`), or a bare `cordn1` code. `origin`
+/// is the scheme as written, kept for the dissection of app pages.
+fn parse_app_scheme(rest: &str, origin: &str) -> ParseOutcome {
+    let (path_part, params) = split_path_query(rest);
+    if looks_like_checksummed_cordn(path_part) {
+        return parse_group_segment(path_part, &params, false, GroupTarget::Chat);
+    }
+    parse_route(&format!("/{path_part}"), &params, true, None, origin)
+}
+
 fn looks_like_bech32_key(s: &str) -> bool {
     let lower = s.to_ascii_lowercase();
     lower.starts_with("npub1")
@@ -872,26 +900,23 @@ fn parse_single(candidate: &str) -> ParseOutcome {
         };
     }
 
-    // Scheme prefixes: nostr:, cordn:, cordn:// (case-insensitive)
+    // Scheme prefixes: nostr:, cordn:, cordn://, hushroom://, hushroom:
+    // (case-insensitive). The `://` app schemes name the same routes
+    // `cordn://` does, so a `hushroom://chat/...` link a site or the OS
+    // hands over reads exactly like its cordn.net form.
     if let Some(rest) = strip_scheme_prefix(trimmed, "cordn://") {
-        if let Some((head, _frag)) = rest.split_once('#')
-            && !rest.to_ascii_lowercase().starts_with("cordn1")
-            && head.starts_with("chat")
-        {
-            let (p, params) = split_path_query(rest);
-            return parse_route(&format!("/{p}"), &params, true, None, "cordn://");
-        }
-        let (path_part, params) = split_path_query(rest);
-        if looks_like_checksummed_cordn(path_part) {
-            return parse_group_segment(path_part, &params, false, GroupTarget::Chat);
-        }
-        return parse_route(&format!("/{path_part}"), &params, true, None, "cordn://");
+        return parse_app_scheme(rest, "cordn://");
+    }
+    if let Some(rest) = strip_scheme_prefix(trimmed, "hushroom://") {
+        return parse_app_scheme(rest, "hushroom://");
     }
 
-    if let Some(rest) = strip_scheme_prefix(trimmed, "cordn:") {
-        let (path_part, params) = split_path_query(rest);
-        if looks_like_checksummed_cordn(path_part) {
-            return parse_group_segment(path_part, &params, false, GroupTarget::Chat);
+    for scheme in ["cordn:", "hushroom:"] {
+        if let Some(rest) = strip_scheme_prefix(trimmed, scheme) {
+            let (path_part, params) = split_path_query(rest);
+            if looks_like_checksummed_cordn(path_part) {
+                return parse_group_segment(path_part, &params, false, GroupTarget::Chat);
+            }
         }
     }
 
@@ -1177,6 +1202,98 @@ mod tests {
         ));
     }
 
+    /// `hushroom://` is the app's own scheme: the same routes `cordn://`
+    /// names, which hush.hivetalk.org's pages and the OS hand over.
+    #[test]
+    fn parses_hushroom_scheme_links() {
+        let group = |link: &str| match parse(link).link {
+            Some(CordnLink::Group {
+                reference,
+                metadata,
+                target,
+            }) => (reference.gid, metadata.and_then(|m| m.name), target),
+            other => panic!("not read as a group: {link}: {other:?}"),
+        };
+        let want = (GID.to_owned(), Some("Cordn".to_owned()), GroupTarget::Chat);
+        for link in [
+            format!("hushroom://chat/{CORDN1_FULL}?m={META}"),
+            format!("HUSHROOM://chat/{CORDN1_FULL}?m={META}"),
+            format!("cordn://chat/{CORDN1_FULL}?m={META}"),
+        ] {
+            assert_eq!(group(&link), want, "{link}");
+        }
+        // a bare code under the scheme carries no share metadata
+        for link in [
+            format!("hushroom://{CORDN1_FULL}"),
+            format!("hushroom:{CORDN1_FULL}"),
+        ] {
+            assert_eq!(
+                group(&link),
+                (GID.to_owned(), None, GroupTarget::Chat),
+                "{link}"
+            );
+        }
+        // every route reads the same under either app scheme
+        for route in [
+            format!("chat/coordinators?c={NPROFILE_COORD}&label=Home"),
+            format!("p/{NPUB_PERSON}"),
+            format!("chat/{CORDN1_FULL}/e/{}", "a".repeat(64)),
+        ] {
+            assert_eq!(
+                parse(&format!("hushroom://{route}")).link,
+                parse(&format!("cordn://{route}")).link,
+                "{route}"
+            );
+        }
+        // and a hush.hivetalk.org page carries the same routes the app opens
+        assert_eq!(
+            parse(&format!(
+                "https://hush.hivetalk.org/chat/coordinators?c={NPROFILE_COORD}&label=Home"
+            ))
+            .link,
+            parse(&format!(
+                "hushroom://chat/coordinators?c={NPROFILE_COORD}&label=Home"
+            ))
+            .link,
+        );
+        assert!(matches!(
+            parse("https://hush.hivetalk.org/p/alice").link,
+            Some(CordnLink::Profile { .. })
+        ));
+    }
+
+    /// The community room's invite as hush.hivetalk.org/chat/ serves it: a
+    /// bare cordn1 with no `?m=` metadata.
+    #[test]
+    fn parses_community_room_link() {
+        let code = "cordn1qgwhwumn8ghj7cm0wfjxutnhd9ex2tngd9mx2arpd34jummjvuqjqnksxlc6lcxalact8vlc64hh9x3gsd0p6kqn36f2yg984acj0l4sqqjxyve5v3jrsd3594jnxdp4956rvcec943rwvm994jngve5v5enwdp4xqmxgtqxcsp";
+        let mut gid = None;
+        for link in [
+            format!("hushroom://chat/{code}"),
+            format!("https://hush.hivetalk.org/chat/{code}"),
+            format!("https://cordn.net/chat/{code}"),
+        ] {
+            match parse(&link).link {
+                Some(CordnLink::Group { reference, .. }) => {
+                    assert!(!reference.gid.is_empty(), "{link}");
+                    match &gid {
+                        None => gid = Some(reference.gid.clone()),
+                        Some(want) => assert_eq!(&reference.gid, want, "{link}"),
+                    }
+                }
+                other => panic!("community link not read as a group: {link}: {other:?}"),
+            }
+        }
+        // a line-wrapped paste puts whitespace inside the code; the checksum
+        // then fails and the link must not resolve to a group
+        let broken = format!(
+            "hushroom://chat/{}\n   {}",
+            &code[..code.len() / 2],
+            &code[code.len() / 2..]
+        );
+        assert!(parse(&broken).link.is_none(), "{broken:?}");
+    }
+
     #[test]
     fn coordinator_and_group_share_round_trips() {
         let relays = vec![
@@ -1328,6 +1445,12 @@ mod tests {
             cordn,
             format!("https://cordn.net/chat/coordinators?c={nprofile}")
         );
+        // hush.hivetalk.org's opens the app when it is installed
+        let hush = restyle_coordinator_link(&made, InviteLinkStyle::HiveTalk, None);
+        assert_eq!(
+            hush,
+            format!("https://hush.hivetalk.org/chat/coordinators?c={nprofile}")
+        );
         let custom =
             restyle_coordinator_link(&made, InviteLinkStyle::Custom, Some("chat.example.org"));
         assert_eq!(
@@ -1415,6 +1538,13 @@ mod tests {
             restyle_group_link(&code, InviteLinkStyle::CordnWeb, None),
             cordn
         );
+        // hush.hivetalk.org is cordn.net's path form on Hushroom's own site
+        let hush = format!("https://hush.hivetalk.org/chat/{code}");
+        assert_eq!(
+            restyle_group_link(&code, InviteLinkStyle::HiveTalk, None),
+            hush
+        );
+        assert_eq!(read(&hush), read(&cordn));
         // unrecognized input passes through unchanged
         let other = "https://example.com/invite/abc";
         assert_eq!(restyle_group_link(other, InviteLinkStyle::Raw, None), other);
@@ -1441,6 +1571,14 @@ mod tests {
             serde_json::to_string(&InviteLinkStyle::CordnWeb).unwrap(),
             "\"cordn_web\""
         );
+        assert_eq!(
+            serde_json::to_string(&InviteLinkStyle::HiveTalk).unwrap(),
+            "\"hive_talk\""
+        );
+        assert_eq!(
+            serde_json::from_str::<InviteLinkStyle>("\"hive_talk\"").unwrap(),
+            InviteLinkStyle::HiveTalk
+        );
         // the staircase.chat style is no longer offered: a saved one reads as cordn.net
         assert_eq!(
             serde_json::from_str::<InviteLinkStyle>("\"staircase_web\"").unwrap(),
@@ -1451,6 +1589,9 @@ mod tests {
                 .iter()
                 .all(|style| !style.label().contains("staircase"))
         );
+        // a preference the file does not carry — a fresh install — writes
+        // hush.hivetalk.org links, which offer the app before the web client
+        assert_eq!(InviteLinkStyle::default(), InviteLinkStyle::HiveTalk);
     }
 
     #[test]

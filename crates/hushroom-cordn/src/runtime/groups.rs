@@ -877,6 +877,8 @@ impl AccountRuntime {
             .store_group_info(&group_ref.gid)?
             .is_some_and(|g| g.status == "active")
         {
+            // The desktop matches this message verbatim to open the room
+            // instead of complaining (join_link_resulted in src/ui/store.rs).
             return Err(RuntimeError::Invalid("You are already in this room".into()));
         }
         let coord_pk = match group_ref.coordinator_pubkey.clone() {

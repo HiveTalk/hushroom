@@ -66,9 +66,9 @@ stays on Yap, the default before it.
 The rest of `src/` is the desktop shell: `main.rs` parses arguments and starts
 the runtime, `tray.rs`/`notify.rs`/`notify_macos.rs`/`autostart.rs`/
 `instance.rs` are the platform integration, `keychain.rs` asks the system
-keychain for the device key, `protocol.rs` handles `hushroom:`/`yapfast:`/
-`nostr:`/`cordn1`/`discord:` links (see `link_arguments` in `main.rs`),
-`keybinds.rs` maps keys to `Action`s, `paste.rs`/`copy.rs` are the
+keychain for the device key, `protocol.rs` is the Discord protocol-link
+stub and Windows toast registration, `keybinds.rs` maps keys to `Action`s,
+`paste.rs`/`copy.rs` are the
 clipboard, `update.rs` and `update/` look for a newer release and install
 one whose signature holds ([packaging](packaging.md#newer-releases)), and
 `build_info.rs` is the version stamp.

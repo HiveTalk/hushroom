@@ -806,15 +806,18 @@ first:
 
 Not merged: the port lives on the `ios-port` branch
 (`crates/hushroom-ios` plus the `ios/` shell), which builds an unsigned
-device `.ipa` for sideloading through AltStore or SideStore. Voice
-signaling is proven end to end in the simulator — token grant, the nostr
-call announcement, the LiveKit SFU join, the E2EE mic track publishing —
-but starting capture crashes the process there: the voice-processing
-audio unit's RPC to mediaserverd times out, a documented simulator-only
-WebRTC fault real hardware is not expected to share. What is open: the
-first voice call on a real device (the .ipa is built and ready for it),
-then the merge to `main`, CI signing and a release leg. Until the merge
-there is no iOS artifact of any release, on purpose.
+device `.ipa` for sideloading through AltStore or SideStore. Since 0.1.9
+the ipa ships on the main release tag as `Hushroom.ipa`, and
+`ios/source.json` on `main` is the AltStore/SideStore source that lists
+it; the separate `ios-v*` releases that carried the 0.1.7 and 0.1.8
+builds are gone. Voice signaling is proven end to end in the simulator —
+token grant, the nostr call announcement, the LiveKit SFU join, the E2EE
+mic track publishing — but starting capture crashes the process there:
+the voice-processing audio unit's RPC to mediaserverd times out, a
+documented simulator-only WebRTC fault real hardware is not expected to
+share. What is open: the first voice call on a real device (the 0.1.9
+ipa is published and ready for it), then the merge to `main`, CI signing
+and a release leg.
 
 ## Leftovers found and not fixed
 
@@ -861,13 +864,6 @@ nobody has tried it.
 below were looked for again on 2026-12-30 and still have none.** Each was
 read, not seen, and none is fixed:
 
-- **A `hushroom:` link opens nothing.** The Windows installer and the Linux
-  desktop entry register that scheme for Hushroom and no other. A link under
-  it is taken as a link and then dropped, because `written_link` in
-  `src/main.rs` has a place only for `cordn1…`, `nostr:` and the web links
-  of cordn.net and staircase.chat. Hushroom starts, or shows its window,
-  and that is all. Either the scheme should carry a group link, or it should
-  not be registered.
 - **Escape does not stop the recording of a keybind,** and the page gives no
   other key that does. Escape is not a key that can be recorded, and while
   something records, such a key is taken and dropped

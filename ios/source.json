@@ -18,12 +18,12 @@
       "category": "social",
       "versions": [
         {
-          "version": "0.1.8",
+          "version": "0.1.9",
           "buildVersion": "3",
           "date": "2026-12-31",
-          "localizedDescription": "iOS build of the 0.1.8 release, including the call-audio fixes.",
-          "downloadURL": "https://github.com/HiveTalk/hushroom/releases/download/ios-v0.1.8/Hushroom.ipa",
-          "size": 37176960,
+          "localizedDescription": "iOS build of the 0.1.9 release: composer focus fix, keyboard-driven inbox, image flicker fixes.",
+          "downloadURL": "https://github.com/HiveTalk/hushroom/releases/download/v0.1.9/Hushroom.ipa",
+          "size": 37227820,
           "minOSVersion": "16.0"
         }
       ],
