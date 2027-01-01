@@ -82,16 +82,22 @@ shows the running one's window, without the link (`src/main.rs`). A link
 given on its own, as in `hushroom cordn1…`, opens too.
 
 What is opened (`written_link` in `src/main.rs`): a `cordn1…` group link, a
-`nostr:` link, and a web link under `https://cordn.net/` or
-`https://staircase.chat/`. A group link opens the group if the account is in
-it and asks to join it if not. A first start keeps the link until an account
-is signed in.
+`nostr:` link, the app's own `hushroom:` and `cordn:` schemes, and a web
+link under `https://cordn.net/`, `https://staircase.chat/` or
+`https://hush.hivetalk.org/` — or any other web link the parser resolves,
+which a checksummed `cordn1` does on any host. `hushroom://chat/…` reads
+the routes `cordn://` names (`links.rs`). A group link opens the group if
+the account is in it and asks to join it if not. A first start keeps the
+link until an account is signed in.
 
-**A `hushroom:` link opens nothing.** It is the one kind the installer and
-the desktop entry register, it is taken as a link, and `written_link` then
-has no place for it, so it only starts Hushroom or shows its window. The
-same holds for `yapfast:` and `discord:` links, which are still taken. This
-is in [open work](open-work.md#leftovers-found-and-not-fixed).
+macOS is the one platform that hands a running app a link without argv:
+`application:openURLs:` fills the same queue Android's JNI callbacks do
+(`cx.on_open_urls` in `src/ui.rs`, drained by the store's external-intent
+task). Of what still parses to nothing, only a web link falls through to
+the browser; an app scheme is dropped rather than handed back to the OS,
+which would only relaunch Hushroom with it. A `yapfast:` or `discord:`
+link is still taken and dropped — it only starts Hushroom or shows its
+window.
 
 ## Starting at sign-in
 

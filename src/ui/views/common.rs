@@ -127,6 +127,7 @@ pub fn invite_copy_label(
     match style {
         S::Raw => "Copy cordn1 Invite Code".to_owned(),
         S::CordnWeb => "Copy cordn.net Invite Link".to_owned(),
+        S::HiveTalk => "Copy hush.hivetalk.org Invite Link".to_owned(),
         S::Custom => {
             let trimmed = custom_origin.trim();
             let after_scheme = trimmed

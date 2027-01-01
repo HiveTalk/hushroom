@@ -864,13 +864,6 @@ nobody has tried it.
 below were looked for again on 2026-12-30 and still have none.** Each was
 read, not seen, and none is fixed:
 
-- **A `hushroom:` link opens nothing.** The Windows installer and the Linux
-  desktop entry register that scheme for Hushroom and no other. A link under
-  it is taken as a link and then dropped, because `written_link` in
-  `src/main.rs` has a place only for `cordn1…`, `nostr:` and the web links
-  of cordn.net and staircase.chat. Hushroom starts, or shows its window,
-  and that is all. Either the scheme should carry a group link, or it should
-  not be registered.
 - **Escape does not stop the recording of a keybind,** and the page gives no
   other key that does. Escape is not a key that can be recorded, and while
   something records, such a key is taken and dropped

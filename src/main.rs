@@ -151,7 +151,7 @@ fn main() -> Result<()> {
         }
         [argument] if argument == "--help" || argument == "-h" => {
             println!(
-                "Usage: hushroom [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [LINK]\n       hushroom [--smoke-test | --audio-devices | --version | --help]\n\nWithout arguments, opens Hushroom and signs in to the identity saved on this device.\n--background is what starting at sign-in passes: if Hushroom already runs, nothing more happens.\nLINK opens a Cordn link (cordn1..., nostr:, https://cordn.net/ or https://staircase.chat/) in Hushroom.\n--preview opens local sample conversations without connecting to the network.\n--smoke-test checks the linked stack without signing in or opening audio devices.\n--version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n--audio-devices lists native audio devices and cameras without recording."
+                "Usage: hushroom [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [LINK]\n       hushroom [--smoke-test | --audio-devices | --version | --help]\n\nWithout arguments, opens Hushroom and signs in to the identity saved on this device.\n--background is what starting at sign-in passes: if Hushroom already runs, nothing more happens.\nLINK opens a Cordn link (cordn1..., nostr:, hushroom://, cordn: or a Cordn web link) in Hushroom.\n--preview opens local sample conversations without connecting to the network.\n--smoke-test checks the linked stack without signing in or opening audio devices.\n--version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n--audio-devices lists native audio devices and cameras without recording."
             );
             Ok(())
         }
@@ -397,15 +397,16 @@ fn handed_link(arguments: &mut Vec<String>) -> Result<Option<String>, usize> {
 }
 
 /// Links given as arguments, taking them out of `arguments`: anything
-/// under `discord:`, `hushroom:`, `yapfast:`, or `nostr:`, bare
+/// under `discord:`, `hushroom:`, `cordn:`, `yapfast:`, or `nostr:`, bare
 /// `cordn1...` links,
-/// and Cordn or Discord web links that it has.
+/// and web links that [`written_link`] has a place for.
 fn link_arguments(arguments: &mut Vec<String>) -> Vec<String> {
     arguments
         .extract_if(.., |argument| {
             argument.split_once(':').is_some_and(|(scheme, _)| {
                 scheme.eq_ignore_ascii_case("discord")
                     || scheme.eq_ignore_ascii_case("hushroom")
+                    || scheme.eq_ignore_ascii_case("cordn")
                     || scheme.eq_ignore_ascii_case("yapfast")
                     || scheme.eq_ignore_ascii_case("nostr")
             }) || argument.starts_with("cordn1")
@@ -417,15 +418,30 @@ fn link_arguments(arguments: &mut Vec<String>) -> Vec<String> {
 /// A link as one word, when it names a place this Hushroom can open.
 fn written_link(link: &str) -> Option<String> {
     if link.starts_with("cordn1")
-        || link.starts_with("nostr:")
         || link.starts_with("https://staircase.chat/")
         || link.starts_with("https://cordn.net/")
+        || link.starts_with("https://hush.hivetalk.org/")
     {
         return Some(link.to_owned());
     }
-    {
-        None
+    // The app and Nostr schemes, as `link_arguments` reads them.
+    if link.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("nostr")
+            || scheme.eq_ignore_ascii_case("hushroom")
+            || scheme.eq_ignore_ascii_case("cordn")
+    }) {
+        return Some(link.to_owned());
     }
+    // Any other web link the parser resolves: a checksummed `cordn1` in a
+    // `/chat/` path or `#` fragment self-authenticates on any host, so a
+    // hush.hivetalk.org or operator site link counts even unlisted.
+    #[cfg(feature = "cordn")]
+    if (link.starts_with("https://") || link.starts_with("http://"))
+        && hushroom_core::cordn::links::parse(link).link.is_some()
+    {
+        return Some(link.to_owned());
+    }
+    None
 }
 
 /// The renderer `--renderer` asks for; without it, the setting decides.
@@ -477,6 +493,51 @@ mod tests {
         let mut arguments = strings(&["--background", OPEN_LINK]);
         assert_eq!(handed_link(&mut arguments), Ok(None));
         assert_eq!(arguments, ["--background"]);
+    }
+
+    #[test]
+    fn app_scheme_and_site_links_are_written_links() {
+        for link in [
+            "hushroom://chat/cordn1abc",
+            "HUSHROOM://chat/cordn1abc",
+            "cordn://chat/cordn1abc",
+            "cordn:cordn1abc",
+            "hushroom:cordn1abc",
+            "https://hush.hivetalk.org/chat/cordn1abc",
+        ] {
+            assert_eq!(written_link(link).as_deref(), Some(link), "{link}");
+        }
+        // the schemes a start is handed are taken out of its arguments
+        let mut arguments = strings(&[
+            "--data-dir",
+            "folder",
+            "hushroom://chat/cordn1abc",
+            "cordn://chat/cordn1abc",
+        ]);
+        assert_eq!(
+            link_arguments(&mut arguments),
+            ["hushroom://chat/cordn1abc", "cordn://chat/cordn1abc"]
+        );
+        assert_eq!(arguments, ["--data-dir", "folder"]);
+    }
+
+    #[cfg(feature = "cordn")]
+    #[test]
+    fn a_web_link_the_parser_resolves_is_a_written_link() {
+        let code = hushroom_core::cordn::instance::active()
+            .welcome_group_link
+            .strip_prefix("https://cordn.net/chat/")
+            .expect("the welcome link is a cordn.net chat link");
+        // a checksummed cordn1 self-authenticates on any host
+        for link in [
+            format!("https://mycelium.social/#{code}"),
+            format!("https://hush.hivetalk.org/chat/{code}"),
+        ] {
+            assert!(written_link(&link).is_some(), "{link}");
+        }
+        // an arbitrary page is not a link this Hushroom opens
+        assert!(written_link("https://example.com/").is_none());
+        assert!(written_link("https://example.com/chat/cordn1bad").is_none());
     }
 
     #[test]

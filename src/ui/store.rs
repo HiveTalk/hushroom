@@ -1364,8 +1364,8 @@ impl HushroomStore {
         // OS intents queued ahead of the UI (notification taps, warm deep
         // links) land in platform_hooks from binder threads; move them into
         // the store on a cadence so they survive sign-in and room sync.
-        // Android-only: nothing else feeds the queues.
-        #[cfg(target_os = "android")]
+        // Android's JNI and macOS's openURLs are what feed the queues.
+        #[cfg(any(target_os = "android", target_os = "macos"))]
         let external_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -1386,7 +1386,7 @@ impl HushroomStore {
                 }
             }
         }));
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "macos")))]
         let external_task: Option<Task<()>> = None;
 
         // Whether linked Nostr notes are looked up, before the backend
@@ -2198,7 +2198,21 @@ impl HushroomStore {
                 );
             }
             Err(err) => {
-                toast_error("Couldn't send the join request", Some(err.clone()), cx);
+                // A member's own room can beat the room list's first
+                // sync: the store already knows them, so the request
+                // fails "already in this room". Open it once the lists
+                // carry it, the way a room a join request waited on does.
+                if err == "You are already in this room"
+                    && let Some(hushroom_core::cordn::links::CordnLink::Group {
+                        reference, ..
+                    }) = hushroom_core::cordn::links::parse(link).link
+                {
+                    let rid = format!("staircase:{}", reference.gid);
+                    let effects = self.app.apply(Event::RequestedRoomJoined(rid));
+                    self.run_effects(effects, cx);
+                } else {
+                    toast_error("Couldn't send the join request", Some(err.clone()), cx);
+                }
             }
         }
         cx.notify();
@@ -3276,7 +3290,9 @@ impl HushroomStore {
             match parsed.link {
                 Some(CordnLink::Group { reference, .. }) => {
                     let rid = format!("staircase:{}", reference.gid);
-                    if self.app.state.rooms.iter().any(|r| r.id == rid) {
+                    let known = self.app.state.rooms.iter().any(|r| r.id == rid);
+                    tracing::info!("open_cordn_link group rid={rid} known={known} rooms={}", self.app.state.rooms.len());
+                    if known {
                         self.dispatch(Action::Open(rid), cx);
                         toast_info("Opened group", None::<&str>, cx);
                     } else {
@@ -3373,12 +3389,23 @@ impl HushroomStore {
         if self.open_cordn_link(link, cx) {
             return;
         }
-        browser::open(link);
+        // Only a web link belongs in a browser: an app scheme the parser
+        // refused (`hushroom://`, `cordn:`) would come straight back through
+        // the OS's handler for it.
+        let is_web = link
+            .get(..8)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+            || link
+                .get(..7)
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"));
+        if is_web {
+            browser::open(link);
+        }
     }
 
     /// Moves OS-delivered intents into the store's pending slots, then tries
     /// to act on everything queued.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "macos"))]
     fn ingest_external(
         &mut self,
         links: Vec<String>,
@@ -3386,6 +3413,7 @@ impl HushroomStore {
         cx: &mut Context<Self>,
     ) {
         for link in links {
+            tracing::info!("ingest_external link: {link}");
             if self.pending_links.len() >= 8 {
                 self.pending_links.pop_front();
             }
@@ -3401,9 +3429,14 @@ impl HushroomStore {
     /// can take them: links wait for sign-in, a room open waits until its
     /// room is listed (latest tap wins, bounded to one slot).
     fn drain_pending_external(&mut self, cx: &mut Context<Self>) {
-        if self.app.state.account.is_none()
-            || (self.pending_links.is_empty() && self.pending_room_open.is_none())
-        {
+        if self.pending_links.is_empty() && self.pending_room_open.is_none() {
+            return;
+        }
+        if self.app.state.account.is_none() {
+            tracing::info!(
+                "drain_pending_external: account not ready, {} link(s) waiting",
+                self.pending_links.len()
+            );
             return;
         }
         while let Some(link) = self.pending_links.pop_front() {
