@@ -194,6 +194,56 @@ pub fn resolve_preferred_inbox_tab(
     }
 }
 
+/// What a welcome collides with in the rooms list, if anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WelcomeCollision {
+    /// The same group id is already a room — the arrangement this client
+    /// cannot carry, one group on more than one coordinator.
+    SameGroup,
+    /// A different room already carries the welcome's name.
+    SameName,
+}
+
+/// The collision a welcome would make with the rooms the list already has.
+/// Rooms are keyed by a group's id alone, so one group on two coordinators
+/// is the same room twice, which this client does not support — a name the
+/// list already has is the visible sign of it. The fallback names of unread
+/// groups and direct messages match nothing, or every invite would warn.
+pub fn welcome_collision(
+    group_id: Option<&str>,
+    group_name: &str,
+    rooms: &[Arc<chat::ChatRoom>],
+) -> Option<WelcomeCollision> {
+    if let Some(gid) = group_id {
+        let gid = gid.to_lowercase();
+        let have = rooms
+            .iter()
+            .filter_map(|r| hushroom_core::cordn_chat::parse_room(&r.id))
+            .any(|g| g.to_lowercase() == gid);
+        if have {
+            return Some(WelcomeCollision::SameGroup);
+        }
+    }
+    let normalized = group_name.trim().to_lowercase();
+    let generic = [
+        "",
+        "encrypted group",
+        "direct message",
+        "unnamed group",
+        "group invitation",
+    ]
+    .contains(&normalized.as_str());
+    if generic {
+        return None;
+    }
+    let has_name = rooms
+        .iter()
+        .map(|r| r.name.trim().to_lowercase())
+        .filter(|n| !["", "direct message", "unnamed group"].contains(&n.as_str()))
+        .any(|n| n == normalized);
+    has_name.then_some(WelcomeCollision::SameName)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SignInTab {
     #[default]

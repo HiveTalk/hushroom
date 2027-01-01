@@ -26,6 +26,7 @@ use super::{
     store::{
         InboxTab, RightInspectorTab, SettingsSection, SwitcherFilter, HushroomStore, device_rows,
         lookup_room_invite_link, resolve_preferred_inbox_tab, shown_room_invite_link,
+        welcome_collision, WelcomeCollision,
     },
     cordn_theme,
     theme::{self, ClientStyle, CustomTheme, HushroomPalette},
@@ -1854,5 +1855,49 @@ fn the_hushroom_themes_pair_and_read_at_wcag_aa() {
             let ratio = wcag_contrast(p.faint, bg);
             assert!(ratio >= 3.0, "{}: faint on {bg_name} is {ratio:.2}", bt.id);
         }
+    }
+}
+
+/// A welcome naming a group id the rooms list already carries collides as
+/// the same group; naming only a room's name collides by name; the fallback
+/// names of unread groups and direct messages collide with nothing.
+#[test]
+fn welcome_collisions_match_rooms_by_id_then_name() {
+    use std::sync::Arc;
+    use WelcomeCollision::*;
+
+    let gid = "cccccccccccccccc";
+    let cordn_room = Arc::new(test_room(&cordn_chat::room_id(gid), "spore-general", false, 5));
+    let plain_room = Arc::new(test_room("friday", "Friday crew", true, 3));
+    let fallback_room = Arc::new(test_room("dmx", "Direct Message", true, 2));
+    let rooms = vec![cordn_room, plain_room, fallback_room];
+
+    // The same group id is the one arrangement this client cannot carry,
+    // and it wins over a matching name.
+    assert_eq!(
+        welcome_collision(Some(gid), "spore-general", &rooms),
+        Some(SameGroup)
+    );
+    // …even when the hex arrives in another case.
+    assert_eq!(
+        welcome_collision(Some(&gid.to_uppercase()), "anything", &rooms),
+        Some(SameGroup)
+    );
+    // A room without the cordn prefix does not match a group id.
+    assert_eq!(welcome_collision(Some("friday"), "anything", &rooms), None);
+    // A name the list already has warns, case and whitespace aside.
+    assert_eq!(welcome_collision(None, "Friday crew", &rooms), Some(SameName));
+    assert_eq!(welcome_collision(None, "  friday CREW ", &rooms), Some(SameName));
+    // A name the list does not have is no collision.
+    assert_eq!(welcome_collision(None, "weekend plans", &rooms), None);
+    // The fallback names match nothing, or every unread invite would warn.
+    for generic in [
+        "",
+        "Encrypted Group",
+        "direct message",
+        "Unnamed Group",
+        "group invitation",
+    ] {
+        assert_eq!(welcome_collision(None, generic, &rooms), None, "{generic:?}");
     }
 }
