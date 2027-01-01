@@ -21,7 +21,16 @@ impl AccountRuntime {
             .sign_event_now(0, Vec::new(), &content_json)
             .await
             .map_err(|e| RuntimeError::Key(e.to_string()))?;
-        let relay_urls = self.store_discovery_relays()?;
+        let mut relay_urls = self.store_discovery_relays()?;
+        if let Ok(coordinators) = self.store_coordinators() {
+            for c in coordinators {
+                for r in c.relays {
+                    if !relay_urls.contains(&r) {
+                        relay_urls.push(r);
+                    }
+                }
+            }
+        }
         let _ = self
             .relays
             .publish(&relay_urls, ev, std::time::Duration::from_secs(5))
@@ -101,7 +110,16 @@ impl AccountRuntime {
     /// discovery relays, and how many of them answered.
     async fn own_relay_list(&self) -> Result<(Option<NostrEvent>, usize), RuntimeError> {
         let own_pk = self.signer.pubkey_hex().to_string();
-        let relay_urls = self.store_discovery_relays()?;
+        let mut relay_urls = self.store_discovery_relays()?;
+        if let Ok(coordinators) = self.store_coordinators() {
+            for c in coordinators {
+                for r in c.relays {
+                    if !relay_urls.contains(&r) {
+                        relay_urls.push(r);
+                    }
+                }
+            }
+        }
         let filter = Filter {
             kinds: Some(vec![10002]),
             authors: Some(vec![own_pk]),

@@ -946,12 +946,21 @@ async fn open_start(
             let keys = NostrKeys::generate();
             let dir = accounts::target_dir(root, keys.public_key_hex(), false)?;
             let trimmed = display_name.trim();
-            AccountRuntime::create_with_keys(
+            let rt = AccountRuntime::create_with_keys(
                 dir,
                 keys,
                 (!trimmed.is_empty()).then_some(trimmed),
                 transport,
-            )
+            )?;
+            if !trimmed.is_empty() {
+                let details = ProfileDetails {
+                    name: Some(trimmed.to_string()),
+                    display_name: Some(trimmed.to_string()),
+                    ..Default::default()
+                };
+                let _ = rt.publish_profile(&details).await;
+            }
+            Ok(rt)
         }
         Start::Cordn(CordnStart::RestoreBackup {
             backup_json,
@@ -1706,10 +1715,22 @@ impl Cordn {
         this.spawn_stored_expressions_harvest();
         this.fetch_missing_group_profiles();
         this.fetch_missing_coordinator_profiles(true);
+        this.fetch_missing_join_request_profiles();
         this.publish_lists(events);
         this.publish_snapshot(events);
         this.watch_mute_ends();
         this.ensure_coordinator_watches();
+
+        // Publish own profile to discovery and coordinator relays if it has a display_name or name.
+        let rt_profile = this.runtime.clone();
+        this.tasks.spawn(async move {
+            let own_pk = rt_profile.pubkey_hex();
+            if let Ok(Some(rec)) = rt_profile.store_profile(&own_pk) {
+                if rec.details.display_name.is_some() || rec.details.name.is_some() {
+                    let _ = rt_profile.publish_profile(&rec.details).await;
+                }
+            }
+        });
 
         // Preload the user's NIP-30 custom emoji packs and NIP-94 GIFs from Nostr relays.
         let rt_expr = this.runtime.clone();
@@ -1957,6 +1978,7 @@ impl Cordn {
                 RuntimeEvent::WelcomesUpdated
                 | RuntimeEvent::JoinRequestsUpdated
                 | RuntimeEvent::ProfilesUpdated(_) => {
+                    self.fetch_missing_join_request_profiles();
                     self.publish_lists(events);
                     self.publish_snapshot(events);
                     if let Some(open) = self.open_room.clone() {
@@ -2482,6 +2504,45 @@ impl Cordn {
                 }
             } else if self.profile_inflight.insert(low.clone()) {
                 missing.push(low);
+            }
+        }
+        if !missing.is_empty() {
+            let rt = self.runtime.clone();
+            self.tasks.spawn(async move {
+                let _ = rt.fetch_profiles(&missing).await;
+            });
+        }
+    }
+
+    fn fetch_missing_join_request_profiles(&mut self) {
+        let profiles = self.profile_map();
+        let own_pk = self.runtime.pubkey_hex();
+        let mut missing = Vec::new();
+        if let Ok(reqs) = self.runtime.store_pending_join_requests() {
+            for r in reqs {
+                let low = r.requester_pk.to_ascii_lowercase();
+                if !low.eq_ignore_ascii_case(&own_pk)
+                    && !profiles.contains_key(&low)
+                    && !profiles.contains_key(&r.requester_pk)
+                    && self.profile_inflight.insert(low.clone())
+                {
+                    missing.push(low);
+                }
+            }
+        }
+        if let Ok(welcomes) = self.runtime.store_pending_welcomes() {
+            for w in welcomes {
+                if let Some(sender_pk) = w.sender_pk {
+                    let low = sender_pk.to_ascii_lowercase();
+                    if !low.is_empty()
+                        && !low.eq_ignore_ascii_case(&own_pk)
+                        && !profiles.contains_key(&low)
+                        && !profiles.contains_key(&sender_pk)
+                        && self.profile_inflight.insert(low.clone())
+                    {
+                        missing.push(low);
+                    }
+                }
             }
         }
         if !missing.is_empty() {
