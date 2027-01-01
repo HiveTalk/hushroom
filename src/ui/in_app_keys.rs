@@ -32,6 +32,10 @@ pub enum Family {
     Switcher,
     /// `HushroomSearch > AnthosInput` in the header's search box.
     Search,
+    /// `HushroomInbox` on the inbox popout, which takes the focus while it is
+    /// open: it holds no input of its own, so the arrows and Enter are the
+    /// rows' whole steering.
+    Inbox,
 }
 
 /// One rebindable shortcut.
@@ -54,6 +58,7 @@ const COMPOSER_CTX: &str = "HushroomChatComposer > AnthosInput";
 const EDIT_CTX: &str = "HushroomEditInput > AnthosInput";
 const SWITCHER_CTX: &str = "HushroomQuickSwitcher > AnthosInput";
 const SEARCH_CTX: &str = "HushroomSearch > AnthosInput";
+const INBOX_CTX: &str = "HushroomInbox";
 
 /// Every shortcut settings shows, in the order it shows them.
 pub const DEFS: &[Def] = &[
@@ -178,6 +183,46 @@ pub const DEFS: &[Def] = &[
         family: Family::Switcher,
         defaults: &["enter"],
         contexts: &[SWITCHER_CTX],
+    },
+    Def {
+        id: "inbox_up",
+        label: "Inbox: move up",
+        blurb: "In the inbox, selects the row above.",
+        family: Family::Inbox,
+        defaults: &["up"],
+        contexts: &[INBOX_CTX],
+    },
+    Def {
+        id: "inbox_down",
+        label: "Inbox: move down",
+        blurb: "In the inbox, selects the row below.",
+        family: Family::Inbox,
+        defaults: &["down"],
+        contexts: &[INBOX_CTX],
+    },
+    Def {
+        id: "inbox_left",
+        label: "Inbox: tab left",
+        blurb: "In the inbox, cycles the tabs leftwards.",
+        family: Family::Inbox,
+        defaults: &["left"],
+        contexts: &[INBOX_CTX],
+    },
+    Def {
+        id: "inbox_right",
+        label: "Inbox: tab right",
+        blurb: "In the inbox, cycles the tabs rightwards.",
+        family: Family::Inbox,
+        defaults: &["right"],
+        contexts: &[INBOX_CTX],
+    },
+    Def {
+        id: "inbox_submit",
+        label: "Inbox: activate selection",
+        blurb: "In the inbox, does the selected row's action: opens the conversation, accepts the invite, approves the join.",
+        family: Family::Inbox,
+        defaults: &["enter"],
+        contexts: &[INBOX_CTX],
     },
     Def {
         id: "composer_submit",

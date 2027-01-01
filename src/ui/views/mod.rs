@@ -52,15 +52,23 @@ pub struct HushroomRootView {
     /// (the quick switcher, the sidebar, zoom, Escape) would never be asked.
     /// The root takes the focus whenever nothing else has it.
     focus: FocusHandle,
-    /// The conversation the composer was last focused for. Selecting one
-    /// puts the caret in its composer, so typing starts without a second
-    /// click.
-    composer_focused_for: Option<String>,
+    /// The conversation selection (`(room_id, selection_version)`) the
+    /// composer was last armed for. Keying by `selection_version` means
+    /// clicking even the already-open room in the sidebar puts the caret
+    /// back in the composer.
+    composer_focused_for: Option<(String, u64)>,
+    /// Whether the composer owes the current conversation a focus hand-off
+    /// once no overlay covers it and its input is mounted.
+    composer_focus_pending: bool,
     /// Whether the quick switcher was open on the frame before. Its closing
     /// puts the caret back in the composer: the modal layer meant to hand
     /// the focus back is gone by then itself, being inside the dialog that
     /// closed, so nothing else would.
     switcher_was_open: bool,
+    /// Whether the inbox popout was open on the frame before.
+    inbox_was_open: bool,
+    /// Whether the Events page was open on the frame before.
+    events_was_open: bool,
 }
 
 impl HushroomRootView {
@@ -111,7 +119,10 @@ impl HushroomRootView {
             store,
             focus: cx.focus_handle(),
             composer_focused_for: None,
+            composer_focus_pending: false,
             switcher_was_open: false,
+            inbox_was_open: false,
+            events_was_open: false,
         }
     }
 }
@@ -236,44 +247,6 @@ impl Render for HushroomRootView {
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
-        // A conversation that was just opened puts the caret in its composer,
-        // so typing starts without a second click. Not on a phone, where the
-        // focus would raise the soft keyboard over half the screen.
-        let selected = self.store.read(cx).app.state.selected.clone();
-        if selected != self.composer_focused_for {
-            self.composer_focused_for = selected.clone();
-            if selected.is_some() && !cfg!(any(target_os = "android", target_os = "ios")) {
-                let fh = self
-                    .store
-                    .read(cx)
-                    .composer_input
-                    .read(cx)
-                    .focus_handle
-                    .clone();
-                window.focus(&fh, cx);
-            }
-        }
-        // The quick switcher closing hands the caret back to the composer of
-        // whatever conversation is open: the modal layer that was meant to
-        // restore the focus it found is inside the dialog that just unmounted,
-        // so its restore never runs.
-        let switcher_open = self.store.read(cx).app.state.switcher.is_some();
-        if self.switcher_was_open && !switcher_open {
-            let composer_fh = self
-                .store
-                .read(cx)
-                .composer_input
-                .read(cx)
-                .focus_handle
-                .clone();
-            if selected.is_some()
-                && !cfg!(any(target_os = "android", target_os = "ios"))
-                && !composer_fh.is_focused(window)
-            {
-                window.focus(&composer_fh, cx);
-            }
-        }
-        self.switcher_was_open = switcher_open;
         let root_focus = self.focus.clone();
         let animate = window.is_window_active() && !cx.reduce_motion();
         self.store.read(cx).images.begin_frame(window, animate);
@@ -291,8 +264,20 @@ impl Render for HushroomRootView {
         } else {
             0.0
         };
-        let (signed_in, voice_stage_mode, mobile_drawer_open) = {
+        let (
+            signed_in,
+            voice_stage_mode,
+            mobile_drawer_open,
+            selection,
+            switcher_open,
+            inbox_open,
+            events_open,
+            overlay_open,
+            waiting_for_room,
+            composer_mounts,
+        ) = {
             let s = self.store.read(cx);
+            let signed_in = s.app.state.account.is_some() || s.app.state.preview;
             let voice_stage_mode = s.app.state.selected_room().is_some_and(|room| {
                 let in_call_here = s.app.state.voice.active()
                     && s.app.state.voice.room.as_deref() == Some(room.id.as_str());
@@ -300,12 +285,79 @@ impl Render for HushroomRootView {
                     && s.chess_room_id.as_deref() == Some(room.id.as_str());
                 room.voice || chess_here || (in_call_here && !s.call_stage_collapsed)
             });
+            let selection = s
+                .app
+                .state
+                .selected
+                .clone()
+                .map(|id| (id, s.app.state.selection_version));
+            let switcher_open = s.app.state.switcher.is_some();
+            let inbox_open = s.inbox_open;
+            let events_open = s.events_page.is_some();
+            let overlay_open = s.app.state.overlay_open() || inbox_open || events_open;
+            let writable = !s.app.state.busy
+                && s.app.state.shows_text()
+                && s.app
+                    .state
+                    .selected_room()
+                    .is_some_and(|room| !room.locked && !room.read_only && s.app.state.writable(room));
+            let composer_mounts = signed_in && !events_open && !voice_stage_mode && writable;
+            let waiting_for_room =
+                selection.is_some() && (!signed_in || s.app.state.busy || !s.app.state.room_ready);
             (
-                s.app.state.account.is_some() || s.app.state.preview,
+                signed_in,
                 voice_stage_mode,
                 s.mobile_drawer_open,
+                selection,
+                switcher_open,
+                inbox_open,
+                events_open,
+                overlay_open,
+                waiting_for_room,
+                composer_mounts,
             )
         };
+
+        // Opening a conversation — from startup, the sidebar, the inbox, or
+        // the quick switcher — or dismissing an overlay above it puts the
+        // caret in its composer once the input is mounted. Not on a phone,
+        // where focusing unsolicited raises the soft keyboard over half the
+        // screen.
+        if selection != self.composer_focused_for {
+            self.composer_focused_for = selection.clone();
+            self.composer_focus_pending = selection.is_some();
+        }
+        if (self.switcher_was_open && !switcher_open)
+            || (self.inbox_was_open && !inbox_open)
+            || (self.events_was_open && !events_open)
+        {
+            self.composer_focus_pending = selection.is_some();
+        }
+        self.switcher_was_open = switcher_open;
+        self.inbox_was_open = inbox_open;
+        self.events_was_open = events_open;
+
+        if self.composer_focus_pending {
+            if selection.is_none() || cfg!(any(target_os = "android", target_os = "ios")) {
+                self.composer_focus_pending = false;
+            } else if !overlay_open {
+                if composer_mounts {
+                    self.composer_focus_pending = false;
+                    let composer_fh = self
+                        .store
+                        .read(cx)
+                        .composer_input
+                        .read(cx)
+                        .focus_handle
+                        .clone();
+                    if !composer_fh.is_focused(window) {
+                        window.focus(&composer_fh, cx);
+                    }
+                } else if !waiting_for_room {
+                    self.composer_focus_pending = false;
+                }
+            }
+        }
 
         let store_kd = self.store.clone();
         let store_ku = self.store.clone();

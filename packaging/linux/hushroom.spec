@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 # scripts/build-rpm passes the version of the binary it packages.
-%{!?hushroom_version:%global hushroom_version 0.1.6}
+%{!?hushroom_version:%global hushroom_version 0.1.9}
 
 Name:           hushroom
 Version:        %{hushroom_version}

@@ -331,9 +331,16 @@ scripts/build-rpm --local
 
 The local build uses the Rust toolchain that `rust-toolchain.toml` pins.
 
-The version comes from an exact `vX.Y.Z` tag on `HEAD`, or else from
-`Cargo.toml`; `--version` overrides it. RPM writes a prerelease such as
-`0.1.7-rc.3` as `0.1.7~rc.3`, which sorts before `0.1.7`. To package an
+The version comes from an exact `vX.Y.Z` tag on `HEAD`; `--version`
+overrides it. Without a tag, the script derives a snapshot version from
+`git describe` — after a stable tag, the next patch number as a
+pre-release, so `0.1.9-dev.2.gfe45c868` two commits after `v0.1.8`; after
+a pre-release tag, that pre-release continued, such as
+`0.1.8-rc.2.dev.5.g…`. RPM writes a prerelease's dash as a tilde
+(`0.1.9~dev.2.g…`), which sorts after the tag the snapshot grew from and
+before every later release, so `dnf` upgrades a snapshot install when the
+release it leads to lands. The version in `Cargo.toml` is only the
+fallback when no version tag exists behind `HEAD` at all. To package an
 existing compatible release binary, use `scripts/build-rpm --binary PATH`.
 `--output DIR` changes the output directory. Temporary files go under
 `TMPDIR`, or `/tmp` if it is unset; a full build needs several gigabytes.

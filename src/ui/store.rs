@@ -167,6 +167,67 @@ pub enum InboxTab {
     Invites,
 }
 
+/// What activating one inbox row does. Render order is the enum's order
+/// within a tab; [`inbox_row_model`] is the one place that knows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InboxRow {
+    /// An unread or a mention room — both open the conversation and close
+    /// the inbox, the rows only label it Open and Jump.
+    OpenRoom(String),
+    /// The stored-answers notice's own button.
+    DismissAnswered,
+    AcceptWelcome(String),
+    ApproveJoin(String, String),
+    StopWaiting(String, String),
+}
+
+/// The rows the inbox keyboard walks, in render order, for one tab — pure,
+/// so the ordering the render highlights and the ordering Enter activates
+/// are the one list, and a test can walk it without a window.
+pub fn inbox_row_model(
+    tab: InboxTab,
+    rooms: &[std::sync::Arc<hushroom_core::chat::ChatRoom>],
+    welcomes: &[hushroom_core::chat::CordnWelcome],
+    join_requests: &[hushroom_core::chat::CordnJoinRequest],
+    sent_join_requests: &[(String, String)],
+    answered_join_requests: usize,
+) -> Vec<InboxRow> {
+    match tab {
+        InboxTab::Unreads => rooms
+            .iter()
+            .filter(|r| r.unread_badge())
+            .map(|r| InboxRow::OpenRoom(r.id.clone()))
+            .collect(),
+        InboxTab::Mentions => rooms
+            .iter()
+            .filter(|r| r.mention_badge())
+            .map(|r| InboxRow::OpenRoom(r.id.clone()))
+            .collect(),
+        InboxTab::Invites => {
+            let mut rows = Vec::new();
+            if answered_join_requests >= 2 {
+                rows.push(InboxRow::DismissAnswered);
+            }
+            rows.extend(
+                welcomes
+                    .iter()
+                    .map(|w| InboxRow::AcceptWelcome(w.kp_ref.clone())),
+            );
+            rows.extend(
+                join_requests
+                    .iter()
+                    .map(|jr| InboxRow::ApproveJoin(jr.gid.clone(), jr.requester_pk.clone())),
+            );
+            rows.extend(
+                sent_join_requests
+                    .iter()
+                    .map(|(coordinator, gid)| InboxRow::StopWaiting(coordinator.clone(), gid.clone())),
+            );
+            rows
+        }
+    }
+}
+
 /// Picks the initial Inbox tab when opening: keeps `current` if that tab already
 /// has items, otherwise surfaces pending Invites/Join Requests first, then Mentions,
 /// then Unreads.
@@ -192,6 +253,56 @@ pub fn resolve_preferred_inbox_tab(
     } else {
         current
     }
+}
+
+/// What a welcome collides with in the rooms list, if anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WelcomeCollision {
+    /// The same group id is already a room — the arrangement this client
+    /// cannot carry, one group on more than one coordinator.
+    SameGroup,
+    /// A different room already carries the welcome's name.
+    SameName,
+}
+
+/// The collision a welcome would make with the rooms the list already has.
+/// Rooms are keyed by a group's id alone, so one group on two coordinators
+/// is the same room twice, which this client does not support — a name the
+/// list already has is the visible sign of it. The fallback names of unread
+/// groups and direct messages match nothing, or every invite would warn.
+pub fn welcome_collision(
+    group_id: Option<&str>,
+    group_name: &str,
+    rooms: &[Arc<chat::ChatRoom>],
+) -> Option<WelcomeCollision> {
+    if let Some(gid) = group_id {
+        let gid = gid.to_lowercase();
+        let have = rooms
+            .iter()
+            .filter_map(|r| hushroom_core::cordn_chat::parse_room(&r.id))
+            .any(|g| g.to_lowercase() == gid);
+        if have {
+            return Some(WelcomeCollision::SameGroup);
+        }
+    }
+    let normalized = group_name.trim().to_lowercase();
+    let generic = [
+        "",
+        "encrypted group",
+        "direct message",
+        "unnamed group",
+        "group invitation",
+    ]
+    .contains(&normalized.as_str());
+    if generic {
+        return None;
+    }
+    let has_name = rooms
+        .iter()
+        .map(|r| r.name.trim().to_lowercase())
+        .filter(|n| !["", "direct message", "unnamed group"].contains(&n.as_str()))
+        .any(|n| n == normalized);
+    has_name.then_some(WelcomeCollision::SameName)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -643,6 +754,9 @@ pub struct HushroomStore {
     pub active_settings: SettingsSection,
     pub inbox_open: bool,
     pub inbox_tab: InboxTab,
+    /// The row the keyboard's selection stands on, counting only the rows
+    /// the current tab can activate, in the order they render.
+    pub inbox_selected_idx: usize,
     /// The Events page, a calendar of every group's events, while it is
     /// open.
     pub events_page: Option<crate::ui::views::events_page::EventsPage>,
@@ -756,6 +870,10 @@ pub struct HushroomStore {
     /// Sync tracker for splicing message-count changes into the list:
     /// `(count, first item id, last item id)` from the previous render.
     pub timeline_list_sync: (usize, Option<String>, Option<String>),
+    /// Per-row layout geometry stamps from the previous timeline render, so
+    /// overdraw items whose attachment dimensions or embeds resolve in place
+    /// are remeasured individually without resetting the scroll anchor.
+    pub timeline_row_stamps: Vec<u64>,
     timeline_viewport: std::cell::RefCell<TimelineViewportPass>,
     /// The long messages shown whole after Show more, by item, while the
     /// app runs.
@@ -1135,6 +1253,7 @@ impl HushroomStore {
         super::in_app_keys::prime_overrides(cx, layout.in_app_keybinds.clone());
         super::views::composer::ensure_composer_keybindings(cx);
         super::views::dialogs::ensure_switcher_keybindings(cx);
+        super::views::inbox::ensure_inbox_keybindings(cx);
         super::views::header::ensure_search_keybindings(cx);
         let search_input = single_input("Search messages...", cx);
         let sidebar_filter_input = single_input("Filter conversations...", cx);
@@ -1402,6 +1521,7 @@ impl HushroomStore {
             inbox_open: false,
             events_page: None,
             inbox_tab: InboxTab::Unreads,
+            inbox_selected_idx: 0,
             pins_open: false,
             add_people_open: false,
             emoji_picker: None,
@@ -1470,6 +1590,7 @@ impl HushroomStore {
 
             timeline_list: new_timeline_list(),
             timeline_list_sync: (0, None, None),
+            timeline_row_stamps: Vec::new(),
             expanded_messages: HashSet::new(),
             timeline_viewport: std::cell::RefCell::new(TimelineViewportPass::default()),
             rail_scroll,
@@ -2907,6 +3028,7 @@ impl HushroomStore {
             });
             self.timeline_list = new_timeline_list();
             self.timeline_list_sync = (0, None, None);
+            self.timeline_row_stamps.clear();
             self.timeline_viewport.replace(TimelineViewportPass::default());
             // The room's jumps are counted from nothing again.
             self.synced_jump_seq = NO_JUMP_SEEN;
@@ -4111,7 +4233,7 @@ impl HushroomStore {
     ) -> Option<impl Fn() -> Box<dyn gpui::Action>> {
         use super::in_app_keys::Family;
         let covered = match def.family {
-            Family::Composer | Family::Switcher | Family::Search => true,
+            Family::Composer | Family::Switcher | Family::Search | Family::Inbox => true,
             Family::Window => false,
         };
         covered.then(|| {
@@ -4120,6 +4242,7 @@ impl HushroomStore {
                     Family::Composer => super::views::composer::composer_action(def.id),
                     Family::Switcher => super::views::dialogs::switcher_action(def.id),
                     Family::Search => super::views::header::search_action(def.id),
+                    Family::Inbox => super::views::inbox::inbox_action(def.id),
                     Family::Window => None,
                 }
                 .expect("the family's actions cover its ids")
@@ -4812,6 +4935,136 @@ impl HushroomStore {
         0
     }
 
+    /// Every activatable row in the active inbox tab, in render order.
+    pub fn inbox_rows(&self) -> Vec<InboxRow> {
+        #[cfg(feature = "cordn")]
+        let (welcomes, join_requests, sent_join_requests, answered) = self
+            .app
+            .state
+            .cordn
+            .as_ref()
+            .map(|sc| {
+                (
+                    sc.welcomes.as_slice(),
+                    sc.join_requests.as_slice(),
+                    sc.sent_join_requests
+                        .iter()
+                        .map(|req| (req.coordinator.clone(), req.gid.clone()))
+                        .collect::<Vec<_>>(),
+                    sc.answered_join_requests,
+                )
+            })
+            .unwrap_or((&[], &[], Vec::new(), 0));
+        #[cfg(not(feature = "cordn"))]
+        let (welcomes, join_requests, sent_join_requests, answered): (
+            &[chat::CordnWelcome],
+            &[chat::CordnJoinRequest],
+            Vec<(String, String)>,
+            usize,
+        ) = (&[], &[], Vec::new(), 0);
+        inbox_row_model(
+            self.inbox_tab,
+            &self.app.state.rooms,
+            welcomes,
+            join_requests,
+            &sent_join_requests,
+            answered,
+        )
+    }
+
+    /// Walks the inbox keyboard selection one row up or down, wrapping at the
+    /// ends and clamping stale indices if the row count shrank since the last
+    /// move.
+    pub fn inbox_move(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let count = self.inbox_rows().len();
+        if count == 0 {
+            self.inbox_selected_idx = 0;
+            return;
+        }
+        let base = self.inbox_selected_idx.min(count - 1);
+        self.inbox_selected_idx =
+            (base as isize + delta).rem_euclid(count as isize) as usize;
+        let stride: f32 = match self.inbox_tab {
+            InboxTab::Unreads | InboxTab::Mentions => 52.0,
+            InboxTab::Invites => 110.0,
+        };
+        let top = self.inbox_selected_idx as f32 * stride;
+        let bottom = top + stride;
+        let sc = self.inbox_scroll.read(cx);
+        let (view_h, cur) = (sc.viewport_height(), sc.scroll_y());
+        let target = if top < cur {
+            Some(top)
+        } else if bottom > cur + view_h && view_h > 0.0 {
+            Some(bottom - view_h)
+        } else {
+            None
+        };
+        if let Some(y) = target {
+            self.inbox_scroll.update(cx, |sc, _| sc.set_scroll_y_synced(y));
+        }
+        cx.notify();
+    }
+
+    /// Cycles the inbox tabs left or right, resetting the row selection and
+    /// scroll position.
+    pub fn inbox_step_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let order = [InboxTab::Unreads, InboxTab::Mentions, InboxTab::Invites];
+        let at = order.iter().position(|t| *t == self.inbox_tab).unwrap_or(0);
+        let next = if forward {
+            (at + 1) % order.len()
+        } else {
+            (at + order.len() - 1) % order.len()
+        };
+        self.inbox_tab = order[next];
+        self.inbox_selected_idx = 0;
+        self.inbox_scroll.update(cx, |sc, _| sc.set_scroll_y_synced(0.0));
+        cx.notify();
+    }
+
+    /// Runs the selected inbox row's primary action — never a decline.
+    pub fn inbox_activate(&mut self, cx: &mut Context<Self>) {
+        let rows = self.inbox_rows();
+        if rows.is_empty() {
+            self.inbox_selected_idx = 0;
+            return;
+        }
+        let idx = self.inbox_selected_idx.min(rows.len() - 1);
+        self.inbox_selected_idx = idx;
+        match rows.into_iter().nth(idx) {
+            Some(InboxRow::OpenRoom(id)) => {
+                self.inbox_open = false;
+                self.dispatch(Action::Open(id), cx);
+            }
+            #[cfg(feature = "cordn")]
+            Some(InboxRow::DismissAnswered) => {
+                self.cordn_cmd(chat::CordnCommand::DismissAnsweredJoinRequests, cx);
+                cx.notify();
+            }
+            #[cfg(feature = "cordn")]
+            Some(InboxRow::AcceptWelcome(kp_ref)) => {
+                self.cordn_cmd(chat::CordnCommand::AcceptWelcome { kp_ref }, cx);
+                cx.notify();
+            }
+            #[cfg(feature = "cordn")]
+            Some(InboxRow::ApproveJoin(gid, requester_pk)) => {
+                self.cordn_cmd(
+                    chat::CordnCommand::ApproveJoinRequest { gid, requester_pk },
+                    cx,
+                );
+                cx.notify();
+            }
+            #[cfg(feature = "cordn")]
+            Some(InboxRow::StopWaiting(coordinator, gid)) => {
+                self.cordn_cmd(
+                    chat::CordnCommand::StopWaitingForJoin { coordinator, gid },
+                    cx,
+                );
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
     /// Computes which Inbox tab should be active when opening the popout.
     pub fn preferred_inbox_tab(&self) -> InboxTab {
         let unreads = self.app.state.rooms.iter().filter(|r| r.unread_badge()).count();
@@ -4833,6 +5086,7 @@ impl HushroomStore {
             self.inbox_open = false;
         } else {
             self.inbox_tab = self.preferred_inbox_tab();
+            self.inbox_selected_idx = 0;
             self.inbox_scroll
                 .update(cx, |s, _| s.set_scroll_y_synced(0.0));
             self.inbox_open = true;
@@ -4844,6 +5098,7 @@ impl HushroomStore {
     /// starter card's "invitations ready" button.
     pub fn open_invites_inbox(&mut self, cx: &mut Context<Self>) {
         self.inbox_tab = InboxTab::Invites;
+        self.inbox_selected_idx = 0;
         self.inbox_scroll
             .update(cx, |s, _| s.set_scroll_y_synced(0.0));
         self.inbox_open = true;

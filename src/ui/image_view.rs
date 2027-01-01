@@ -25,6 +25,7 @@ use gpui::{
 use hushroom_core::application::Action;
 use kit::icons::{Icon, Lucide};
 use kit::primitives::{DragAxis, ModalLayout, ModalPortal, PointerDrag};
+use kit::ui::{ContextMenu, DropdownMenuItem};
 
 use super::store::HushroomStore;
 use super::views::common::{file_export_available, save_file_async};
@@ -576,6 +577,7 @@ fn shown_view(
         return div().into_any_element();
     };
     let (index, name) = (slide.index, slide.name);
+    let save_name = name.clone();
     let picture = slide.picture.as_ref().ok().map(|staged| staged.picture);
 
     // Holds the keys while the viewer is open: the arrows step through the
@@ -728,7 +730,7 @@ fn shown_view(
                     .child(tool(id, icon, true, move |cx| step(by, cx))),
             )
     };
-    div()
+    let surface = div()
         .id("image-viewer")
         .track_focus(&keys)
         .relative()
@@ -773,8 +775,52 @@ fn shown_view(
             .child(arrow("image-viewer-prev", Lucide::ChevronLeft, step_prev, -1).left_3())
             .child(arrow("image-viewer-next", Lucide::ChevronRight, step_next, 1).right_3())
         })
-        .child(toolbar)
-        .into_any_element()
+        .child(toolbar);
+
+    // Right-click (or a touch long-press) on the picture copies it, the file
+    // as it came; saving stays one menu item away from the toolbar's button.
+    let copy_store = store.clone();
+    let copy_item = item.clone();
+    let mut menu = ContextMenu::new("image-viewer-ctx")
+        .full_width(true)
+        .trigger(surface)
+        .item(
+            DropdownMenuItem::new("Copy Image")
+                .icon(Lucide::Copy)
+                .disabled(!loaded)
+                .on_click(move |_, cx| {
+                    copy_store.update(cx, |s, cx| {
+                        s.dispatch(
+                            Action::CopyAttachment {
+                                item: copy_item.clone(),
+                                index,
+                            },
+                            cx,
+                        )
+                    });
+                }),
+        );
+    if file_export_available() {
+        let save_store = store.clone();
+        let save_item = item.clone();
+        menu = menu.item(
+            DropdownMenuItem::new("Save Image…")
+                .icon(Lucide::Download)
+                .on_click(move |_, cx| {
+                    let item = save_item.clone();
+                    save_file_async(
+                        "Save Attachment",
+                        save_name.clone(),
+                        &save_store,
+                        cx,
+                        move |path, s, cx| {
+                            s.dispatch(Action::SaveAttachment { item, index, path }, cx);
+                        },
+                    );
+                }),
+        );
+    }
+    menu.into_any_element()
 }
 
 #[cfg(test)]

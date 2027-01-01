@@ -26,6 +26,7 @@ use super::{
     store::{
         InboxTab, RightInspectorTab, SettingsSection, SwitcherFilter, HushroomStore, device_rows,
         lookup_room_invite_link, resolve_preferred_inbox_tab, shown_room_invite_link,
+        welcome_collision, WelcomeCollision,
     },
     cordn_theme,
     theme::{self, ClientStyle, CustomTheme, HushroomPalette},
@@ -613,13 +614,16 @@ fn image_cache_evicts_least_recently_shown_urls_past_capacity() {
     let oldest_first = oldest_first.expect("first entry captured");
     assert_eq!(cache.pending_drop_count(), 0);
 
-    // A later frame: what showed before it may go, what shows in it stays.
+    // Two frame boundaries age untouched entries past the two-frame on-screen
+    // grace window while keeping the touched survivor inside it.
     cache.mark_frame(true);
 
     // Touch one middle entry so it outranks its neighbors.
     let survivor = cache
         .get_or_queue(&url(3), &pictures)
         .expect("survivor cached");
+
+    cache.mark_frame(true);
 
     // One insert past capacity retires the least recently shown, down to three quarters of it.
     pictures.insert(url(CACHED_URL_IMAGES), picture());
@@ -1855,4 +1859,128 @@ fn the_hushroom_themes_pair_and_read_at_wcag_aa() {
             assert!(ratio >= 3.0, "{}: faint on {bg_name} is {ratio:.2}", bt.id);
         }
     }
+}
+
+/// A welcome naming a group id the rooms list already carries collides as
+/// the same group; naming only a room's name collides by name; the fallback
+/// names of unread groups and direct messages collide with nothing.
+#[test]
+fn welcome_collisions_match_rooms_by_id_then_name() {
+    use std::sync::Arc;
+    use WelcomeCollision::*;
+
+    let gid = "cccccccccccccccc";
+    let cordn_room = Arc::new(test_room(&cordn_chat::room_id(gid), "spore-general", false, 5));
+    let plain_room = Arc::new(test_room("friday", "Friday crew", true, 3));
+    let fallback_room = Arc::new(test_room("dmx", "Direct Message", true, 2));
+    let rooms = vec![cordn_room, plain_room, fallback_room];
+
+    // The same group id is the one arrangement this client cannot carry,
+    // and it wins over a matching name.
+    assert_eq!(
+        welcome_collision(Some(gid), "spore-general", &rooms),
+        Some(SameGroup)
+    );
+    // …even when the hex arrives in another case.
+    assert_eq!(
+        welcome_collision(Some(&gid.to_uppercase()), "anything", &rooms),
+        Some(SameGroup)
+    );
+    // A room without the cordn prefix does not match a group id.
+    assert_eq!(welcome_collision(Some("friday"), "anything", &rooms), None);
+    // A name the list already has warns, case and whitespace aside.
+    assert_eq!(welcome_collision(None, "Friday crew", &rooms), Some(SameName));
+    assert_eq!(welcome_collision(None, "  friday CREW ", &rooms), Some(SameName));
+    // A name the list does not have is no collision.
+    assert_eq!(welcome_collision(None, "weekend plans", &rooms), None);
+    // The fallback names match nothing, or every unread invite would warn.
+    for generic in [
+        "",
+        "Encrypted Group",
+        "direct message",
+        "Unnamed Group",
+        "group invitation",
+    ] {
+        assert_eq!(welcome_collision(None, generic, &rooms), None, "{generic:?}");
+    }
+}
+
+#[test]
+fn inbox_row_model_orders_only_activatable_rows() {
+    use std::sync::Arc;
+    use super::store::{InboxRow, inbox_row_model};
+
+    let mut unread = test_room("r1", "one", false, 4);
+    unread.unread = 3;
+    let mut mentioned = test_room("r2", "two", false, 4);
+    mentioned.mentions = 1;
+    let mut both = test_room("r3", "three", false, 4);
+    both.unread = 2;
+    both.mentions = 2;
+    let quiet = test_room("r4", "four", false, 4);
+    let rooms = vec![
+        Arc::new(unread),
+        Arc::new(mentioned),
+        Arc::new(both),
+        Arc::new(quiet),
+    ];
+
+    let rows = inbox_row_model(InboxTab::Unreads, &rooms, &[], &[], &[], 0);
+    assert_eq!(
+        rows,
+        vec![
+            InboxRow::OpenRoom("r1".to_owned()),
+            InboxRow::OpenRoom("r3".to_owned()),
+        ]
+    );
+    let rows = inbox_row_model(InboxTab::Mentions, &rooms, &[], &[], &[], 0);
+    assert_eq!(
+        rows,
+        vec![
+            InboxRow::OpenRoom("r2".to_owned()),
+            InboxRow::OpenRoom("r3".to_owned()),
+        ]
+    );
+
+    let welcomes = vec![
+        CordnWelcome {
+            kp_ref: "kp-a".to_owned(),
+            ..Default::default()
+        },
+        CordnWelcome {
+            kp_ref: "kp-b".to_owned(),
+            ..Default::default()
+        },
+    ];
+    let join_requests = vec![CordnJoinRequest {
+        gid: "gid-1".to_owned(),
+        requester_pk: "pk-1".to_owned(),
+        ..Default::default()
+    }];
+    let sent = vec![("coord-1".to_owned(), "gid-9".to_owned())];
+
+    let rows = inbox_row_model(InboxTab::Invites, &[], &welcomes, &join_requests, &sent, 1);
+    assert_eq!(
+        rows,
+        vec![
+            InboxRow::AcceptWelcome("kp-a".to_owned()),
+            InboxRow::AcceptWelcome("kp-b".to_owned()),
+            InboxRow::ApproveJoin("gid-1".to_owned(), "pk-1".to_owned()),
+            InboxRow::StopWaiting("coord-1".to_owned(), "gid-9".to_owned()),
+        ]
+    );
+
+    let rows = inbox_row_model(InboxTab::Invites, &[], &welcomes, &join_requests, &sent, 2);
+    assert_eq!(
+        rows,
+        vec![
+            InboxRow::DismissAnswered,
+            InboxRow::AcceptWelcome("kp-a".to_owned()),
+            InboxRow::AcceptWelcome("kp-b".to_owned()),
+            InboxRow::ApproveJoin("gid-1".to_owned(), "pk-1".to_owned()),
+            InboxRow::StopWaiting("coord-1".to_owned(), "gid-9".to_owned()),
+        ]
+    );
+
+    assert!(inbox_row_model(InboxTab::Invites, &[], &[], &[], &[], 0).is_empty());
 }

@@ -1240,6 +1240,8 @@ pub enum Action {
         index: usize,
         path: PathBuf,
     },
+    /// Copy the attachment at `index` of an item to the clipboard.
+    CopyAttachment { item: String, index: usize },
     /// Show an item's image attachment large.
     ViewImage {
         item: String,
@@ -2024,6 +2026,7 @@ impl Application {
             Action::ToggleShrinkInline(index) => self.toggle_shrink_inline(index),
             Action::SetStagedCaption(index, caption) => self.set_staged_caption(index, caption),
             Action::SaveAttachment { item, index, path } => self.save_attachment(item, index, path),
+            Action::CopyAttachment { item, index } => self.copy_attachment(item, index),
             Action::ViewImage { item, index } => self.view_image(item, index),
             Action::SharpenImage { item, index, side } => self.sharpen_image(item, index, side),
             Action::PlayVideo {

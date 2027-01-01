@@ -17,6 +17,22 @@ use crate::ui::{
     views::{call_stage::render_in_room_call_stage, message_row::render_message_row},
 };
 
+fn row_layout_stamp(msg: &hushroom_core::chat::ChatMessage) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    msg.item.hash(&mut hasher);
+    msg.edited.hash(&mut hasher);
+    msg.deleted.hash(&mut hasher);
+    msg.embeds.len().hash(&mut hasher);
+    msg.reactions.is_empty().hash(&mut hasher);
+    for att in &msg.attachments {
+        att.dimensions.hash(&mut hasher);
+        att.image.hash(&mut hasher);
+        att.video.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 pub fn render_timeline(
     store: &Entity<HushroomStore>,
     window: &mut Window,
@@ -45,6 +61,7 @@ pub fn render_timeline_with_options(
         caught_up,
         timeline_list,
         list_sync,
+        prev_stamps,
         synced_jump_seq,
         synced_unread_seq,
         voice_state,
@@ -74,6 +91,7 @@ pub fn render_timeline_with_options(
             s.app.state.caught_up,
             s.timeline_list.clone(),
             s.timeline_list_sync.clone(),
+            s.timeline_row_stamps.clone(),
             s.synced_jump_seq,
             s.synced_unread_seq,
             s.app.state.voice.clone(),
@@ -105,15 +123,27 @@ pub fn render_timeline_with_options(
     {
         let first_id = messages.first().map(|m| m.item.clone());
         let last_id = messages.last().map(|m| m.item.clone());
+        let stamps: Vec<u64> = messages.iter().map(|m| row_layout_stamp(m)).collect();
         let (prev_count, prev_first, prev_last) = list_sync;
         let mut tracker = (count, first_id.clone(), last_id.clone());
         if prev_count != count || prev_first != first_id || prev_last != last_id {
             if count > prev_count && prev_first == first_id && prev_last != last_id {
                 // Pure append at the tail.
                 timeline_list.splice(prev_count..prev_count, count - prev_count);
+                for ix in 0..prev_count {
+                    if prev_stamps.get(ix) != Some(&stamps[ix]) {
+                        timeline_list.remeasure_items(ix..ix + 1);
+                    }
+                }
             } else if count > prev_count && prev_last == last_id && prev_first != first_id {
                 // Pure prepend of earlier history.
-                timeline_list.splice(0..0, count - prev_count);
+                let added = count - prev_count;
+                timeline_list.splice(0..0, added);
+                for ix in 0..prev_count {
+                    if prev_stamps.get(ix) != Some(&stamps[added + ix]) {
+                        timeline_list.remeasure_items((added + ix)..(added + ix + 1));
+                    }
+                }
             } else {
                 // Full resync: uniform 54px hints pre-populate every row so the
                 // whole history is scrollable from the first frame; real
@@ -122,9 +152,15 @@ pub fn render_timeline_with_options(
             }
         } else {
             tracker = (prev_count, prev_first, prev_last);
+            for ix in 0..count {
+                if prev_stamps.get(ix) != Some(&stamps[ix]) {
+                    timeline_list.remeasure_items(ix..ix + 1);
+                }
+            }
         }
         store.update(cx, |s, _| {
             s.timeline_list_sync = tracker;
+            s.timeline_row_stamps = stamps;
         });
     }
 
