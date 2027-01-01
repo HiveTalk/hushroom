@@ -32,6 +32,7 @@ INSTALL = """\
 | `Hushroom-{v}-x86_64.AppImage` | Linux x86_64: one file to run |
 | `Hushroom-{v}-linux-x86_64.tar.gz` | Linux x86_64: the program alone |
 | `Hushroom-{v}-android-arm64.apk` | Android 8.0 or later, arm64: alpha build |
+| `Hushroom.ipa` | iOS 16.0 or later: unsigned, sideload with AltStore Classic or SideStore |
 
 These builds carry no Apple or Microsoft developer certificate, so macOS and
 Windows ask before they run one for the first time. The steps below get past
@@ -86,6 +87,14 @@ apps. The apk is signed with Hushroom's own key — not a Google Play
 certificate — and does not update itself: install a newer apk over it the
 same way, or track this repository's releases with an updater such as
 Obtainium. It is an alpha build for testers.
+
+### iOS
+
+`Hushroom.ipa` is unsigned: it is not from the App Store. Add this
+repository's source to AltStore Classic or SideStore — the source URL is
+`https://raw.githubusercontent.com/HiveTalk/hushroom/main/ios/source.json` —
+and install Hushroom from it like any other listed app. The ipa does not
+update itself; a newer release appears in the same source.
 
 ### Check a download
 
