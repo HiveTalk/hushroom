@@ -870,6 +870,10 @@ pub struct HushroomStore {
     /// Sync tracker for splicing message-count changes into the list:
     /// `(count, first item id, last item id)` from the previous render.
     pub timeline_list_sync: (usize, Option<String>, Option<String>),
+    /// Per-row layout geometry stamps from the previous timeline render, so
+    /// overdraw items whose attachment dimensions or embeds resolve in place
+    /// are remeasured individually without resetting the scroll anchor.
+    pub timeline_row_stamps: Vec<u64>,
     timeline_viewport: std::cell::RefCell<TimelineViewportPass>,
     /// The long messages shown whole after Show more, by item, while the
     /// app runs.
@@ -1586,6 +1590,7 @@ impl HushroomStore {
 
             timeline_list: new_timeline_list(),
             timeline_list_sync: (0, None, None),
+            timeline_row_stamps: Vec::new(),
             expanded_messages: HashSet::new(),
             timeline_viewport: std::cell::RefCell::new(TimelineViewportPass::default()),
             rail_scroll,
@@ -3023,6 +3028,7 @@ impl HushroomStore {
             });
             self.timeline_list = new_timeline_list();
             self.timeline_list_sync = (0, None, None);
+            self.timeline_row_stamps.clear();
             self.timeline_viewport.replace(TimelineViewportPass::default());
             // The room's jumps are counted from nothing again.
             self.synced_jump_seq = NO_JUMP_SEEN;

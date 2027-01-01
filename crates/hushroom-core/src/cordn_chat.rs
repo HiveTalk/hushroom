@@ -1069,10 +1069,19 @@ pub(crate) enum Done {
     OperationNotice(Option<String>),
 }
 
-const KEPT_PREVIEWS: usize = 96;
-/// The most memory the kept previews' pictures take together. A count alone
-/// is no bound once a preview can be an animation held with its file.
-const KEPT_PREVIEW_BYTES: usize = 16 * 1024 * 1024;
+const KEPT_PREVIEWS: usize = 128;
+/// The most memory the kept previews' pictures take together. Sized to hold
+/// the viewport plus both scroll-lookahead margins in image-dense rooms so
+/// off-screen preloads never evict visible rows.
+const KEPT_PREVIEW_BYTES: usize = 48 * 1024 * 1024;
+/// Upper bound on a decoded timeline preview's RGBA bytes
+/// (`PREVIEW_WIDTH * PREVIEW_HEIGHT * 4`), reserved against the keep budget
+/// while a lookahead job has not decoded yet.
+const MAX_PREVIEW_ITEM_BYTES: usize =
+    (crate::chat::PREVIEW_WIDTH as usize) * (crate::chat::PREVIEW_HEIGHT as usize) * 4;
+const MAX_EXPRESSION_ITEM_BYTES: usize = (crate::chat::EXPRESSION_PREVIEW_WIDTH as usize)
+    * (crate::chat::EXPRESSION_PREVIEW_HEIGHT as usize)
+    * 4;
 const PREVIEW_CONCURRENCY: usize = 6;
 const PREVIEW_MARGIN: usize = 20;
 const INITIAL_PREVIEW_TAIL: usize = 16;
@@ -1177,6 +1186,7 @@ impl MediaGate {
 /// The previews to fetch for these rows, taken in `order`: those not
 /// already here or on their way, and that the gate lets through. Those here
 /// are marked as just used, so they stay.
+#[cfg(test)]
 pub(super) fn previews_to_fetch(
     rows: &[(String, Vec<String>, Vec<(String, PreviewJob)>)],
     order: impl IntoIterator<Item = usize>,
@@ -1184,32 +1194,146 @@ pub(super) fn previews_to_fetch(
     inflight: &HashSet<String>,
     gate: &MediaGate,
 ) -> Vec<(String, PreviewJob)> {
+    previews_to_fetch_windowed(rows, order, std::iter::empty(), previews, inflight, gate)
+}
+
+/// Plans preview fetches across `visible_order` (on-screen + GPUI overdraw)
+/// and `margin_order` (scroll lookahead):
+/// - Every admitted item in `visible_order` is always queued, protected from
+///   eviction while visible, and touched last so its LRU tick outranks all
+///   lookahead entries.
+/// - Off-screen `margin_order` items are admitted only while the combined
+///   count and byte cost fit inside [`PreviewCache`]'s keep watermarks, so
+///   lookahead downloads never over-subscribe the cache and thrash.
+pub(super) fn previews_to_fetch_windowed(
+    rows: &[(String, Vec<String>, Vec<(String, PreviewJob)>)],
+    visible_order: impl IntoIterator<Item = usize>,
+    margin_order: impl IntoIterator<Item = usize>,
+    previews: &mut PreviewCache,
+    inflight: &HashSet<String>,
+    gate: &MediaGate,
+) -> Vec<(String, PreviewJob)> {
+    let keep_count = KEPT_PREVIEWS * 3 / 4;
+    let keep_bytes = KEPT_PREVIEW_BYTES * 3 / 4;
+
     let mut wanted = Vec::new();
-    let mut seen = HashSet::new();
-    for row_ix in order {
+    let mut seen_wanted = HashSet::new();
+    let mut budgeted = HashSet::new();
+    let mut protected = HashSet::new();
+    let mut visible_touch = Vec::new();
+    let mut margin_touch = Vec::new();
+    let mut planned_count = 0usize;
+    let mut planned_bytes = 0usize;
+
+    for row_ix in visible_order {
         let (_, present_keys, jobs) = &rows[row_ix];
         for key in present_keys {
-            previews.touch(key);
+            protected.insert(key.clone());
+            if budgeted.insert(key.clone()) {
+                planned_count += 1;
+                planned_bytes = planned_bytes.saturating_add(previews.byte_cost(key));
+                visible_touch.push(key.clone());
+            }
         }
         for (cache_key, job) in jobs {
             if previews.peek(cache_key).is_some() {
-                previews.touch(cache_key);
+                protected.insert(cache_key.clone());
+                if budgeted.insert(cache_key.clone()) {
+                    planned_count += 1;
+                    planned_bytes = planned_bytes.saturating_add(previews.byte_cost(cache_key));
+                    visible_touch.push(cache_key.clone());
+                }
                 continue;
             }
-            if gate.admits_job(cache_key, job)
-                && !inflight.contains(cache_key)
-                && seen.insert(cache_key.clone())
-            {
-                wanted.push((cache_key.clone(), job.clone()));
+            if gate.admits_job(cache_key, job) {
+                protected.insert(cache_key.clone());
+                if budgeted.insert(cache_key.clone()) {
+                    planned_count += 1;
+                    planned_bytes = planned_bytes.saturating_add(previews.byte_cost(cache_key));
+                }
+                if !inflight.contains(cache_key) && seen_wanted.insert(cache_key.clone()) {
+                    wanted.push((cache_key.clone(), job.clone()));
+                }
             }
         }
     }
+
+    let mut margin_full = false;
+    for row_ix in margin_order {
+        if margin_full {
+            break;
+        }
+        let (_, present_keys, jobs) = &rows[row_ix];
+        for key in present_keys {
+            if budgeted.contains(key) {
+                continue;
+            }
+            let cost = previews.byte_cost(key);
+            if planned_count + 1 > keep_count || planned_bytes.saturating_add(cost) > keep_bytes {
+                margin_full = true;
+                break;
+            }
+            budgeted.insert(key.clone());
+            planned_count += 1;
+            planned_bytes = planned_bytes.saturating_add(cost);
+            margin_touch.push(key.clone());
+        }
+        if margin_full {
+            break;
+        }
+        for (cache_key, job) in jobs {
+            if previews.peek(cache_key).is_some() {
+                if budgeted.contains(cache_key) {
+                    continue;
+                }
+                let cost = previews.byte_cost(cache_key);
+                if planned_count + 1 > keep_count
+                    || planned_bytes.saturating_add(cost) > keep_bytes
+                {
+                    margin_full = true;
+                    break;
+                }
+                budgeted.insert(cache_key.clone());
+                planned_count += 1;
+                planned_bytes = planned_bytes.saturating_add(cost);
+                margin_touch.push(cache_key.clone());
+                continue;
+            }
+            if gate.admits_job(cache_key, job) {
+                if !budgeted.contains(cache_key) {
+                    let cost = previews.byte_cost(cache_key);
+                    if planned_count + 1 > keep_count
+                        || planned_bytes.saturating_add(cost) > keep_bytes
+                    {
+                        margin_full = true;
+                        break;
+                    }
+                    budgeted.insert(cache_key.clone());
+                    planned_count += 1;
+                    planned_bytes = planned_bytes.saturating_add(cost);
+                }
+                if !inflight.contains(cache_key) && seen_wanted.insert(cache_key.clone()) {
+                    wanted.push((cache_key.clone(), job.clone()));
+                }
+            }
+        }
+    }
+
+    for key in margin_touch.iter().rev() {
+        previews.touch(key);
+    }
+    for key in visible_touch.iter().rev() {
+        previews.touch(key);
+    }
+    previews.set_protected(protected);
+
     wanted
 }
 
 #[derive(Default)]
 pub(super) struct PreviewCache {
     entries: HashMap<String, PreviewCacheEntry>,
+    protected: HashSet<String>,
     tick: u64,
     bytes: usize,
 }
@@ -1223,6 +1347,24 @@ struct PreviewCacheEntry {
 impl PreviewCache {
     pub(super) fn peek(&self, key: &str) -> Option<&Option<Arc<Picture>>> {
         self.entries.get(key).map(|e| &e.picture)
+    }
+
+    pub(super) fn byte_cost(&self, key: &str) -> usize {
+        if let Some(entry) = self.entries.get(key) {
+            entry.bytes
+        } else if key.starts_with("emoji:") {
+            MAX_EXPRESSION_ITEM_BYTES
+        } else {
+            MAX_PREVIEW_ITEM_BYTES
+        }
+    }
+
+    pub(super) fn set_protected(&mut self, keys: HashSet<String>) {
+        self.protected = keys;
+    }
+
+    pub(super) fn clear_protected(&mut self) {
+        self.protected.clear();
     }
 
     pub(super) fn touch(&mut self, key: &str) {
@@ -1251,8 +1393,8 @@ impl PreviewCache {
         if self.entries.len() <= KEPT_PREVIEWS && self.bytes <= KEPT_PREVIEW_BYTES {
             return;
         }
-        // Down to three quarters of both, so the scan runs seldom; the
-        // newest always stays.
+        // Down to three quarters of both, so the scan runs seldom; visible
+        // protected keys and the newest entry stay.
         let keep = KEPT_PREVIEWS * 3 / 4;
         let keep_bytes = KEPT_PREVIEW_BYTES * 3 / 4;
         let mut oldest: Vec<(u64, String)> = self
@@ -1264,6 +1406,9 @@ impl PreviewCache {
         for (_, k) in oldest {
             if self.entries.len() <= 1 || (self.entries.len() <= keep && self.bytes <= keep_bytes) {
                 break;
+            }
+            if self.protected.contains(&k) {
+                continue;
             }
             if let Some(entry) = self.entries.remove(&k) {
                 self.bytes = self.bytes.saturating_sub(entry.bytes);
@@ -1283,6 +1428,10 @@ pub(crate) struct Cordn {
     open_window: TimelineWindow,
     group_links: HashMap<String, String>,
     previews: PreviewCache,
+    /// Decoded `(width, height)` remembered per preview cache key so an
+    /// attachment without `imeta` dimensions keeps a stable box height even
+    /// if its pixel buffer is later evicted from [`PreviewCache`].
+    preview_dimensions: HashMap<String, (u32, u32)>,
     visible_items: Option<(String, Vec<String>, bool)>,
     open_missing_previews: Vec<(String, Vec<String>, Vec<(String, PreviewJob)>)>,
     open_unread_hint: Option<String>,
@@ -1513,6 +1662,7 @@ impl Cordn {
             sending: HashMap::new(),
             group_links: HashMap::new(),
             previews: PreviewCache::default(),
+            preview_dimensions: HashMap::new(),
             visible_items: None,
             open_missing_previews: Vec::new(),
             open_unread_hint: None,
@@ -1888,16 +2038,25 @@ impl Cordn {
                         self.register_custom_emoji_shortcode(sc, "");
                         self.dirty_preview_snapshot = true;
                     }
+                    let mut in_open_window = false;
                     for (_, present, jobs) in &mut self.open_missing_previews {
                         let before = jobs.len();
                         jobs.retain(|(k, _)| k != &cache_key);
                         if jobs.len() < before {
                             present.push(cache_key.clone());
+                            in_open_window = true;
                         }
+                    }
+                    if let Some(ref pic) = picture
+                        && pic.width > 0
+                        && pic.height > 0
+                    {
+                        self.preview_dimensions
+                            .insert(cache_key.clone(), (pic.width, pic.height));
                     }
                     self.previews.insert(cache_key, picture);
                     self.pump_preview_queue();
-                    if self.open_room.as_deref() == Some(room.as_str()) {
+                    if self.open_room.as_deref() == Some(room.as_str()) && in_open_window {
                         self.dirty_preview_rooms.insert(room);
                     }
                     if self.dirty_preview_snapshot || !self.dirty_preview_rooms.is_empty() {
@@ -2107,11 +2266,13 @@ impl Cordn {
 
     pub(super) fn schedule_open_previews(&mut self) {
         let Some(room) = self.open_room.clone() else {
+            self.previews.clear_protected();
             self.preview_queue.clear();
             return;
         };
         let n = self.open_missing_previews.len();
         if n == 0 {
+            self.previews.clear_protected();
             self.preview_queue.clear();
             return;
         }
@@ -2151,35 +2312,37 @@ impl Cordn {
             (n.saturating_sub(INITIAL_PREVIEW_TAIL), n - 1, true)
         };
 
-        let mut order = Vec::with_capacity((vis_end - vis_start + 1) + 2 * PREVIEW_MARGIN);
+        let mut visible_order = Vec::with_capacity(vis_end - vis_start + 1);
+        let mut margin_order = Vec::with_capacity(2 * PREVIEW_MARGIN);
         if at_end {
-            order.extend((vis_start..=vis_end).rev());
+            visible_order.extend((vis_start..=vis_end).rev());
             for d in 1..=PREVIEW_MARGIN {
                 if let Some(above) = vis_start.checked_sub(d) {
-                    order.push(above);
+                    margin_order.push(above);
                 }
                 let below = vis_end + d;
                 if below < n {
-                    order.push(below);
+                    margin_order.push(below);
                 }
             }
         } else {
-            order.extend(vis_start..=vis_end);
+            visible_order.extend(vis_start..=vis_end);
             for d in 1..=PREVIEW_MARGIN {
                 let below = vis_end + d;
                 if below < n {
-                    order.push(below);
+                    margin_order.push(below);
                 }
                 if let Some(above) = vis_start.checked_sub(d) {
-                    order.push(above);
+                    margin_order.push(above);
                 }
             }
         }
 
         self.preview_queue.clear();
-        let wanted = previews_to_fetch(
+        let wanted = previews_to_fetch_windowed(
             &self.open_missing_previews,
-            order,
+            visible_order,
+            margin_order,
             &mut self.previews,
             &self.preview_inflight,
             &self.media_gate,
@@ -3286,5 +3449,84 @@ mod tests {
             cache.peek(&format!("k{KEPT_PREVIEWS}")).is_some(),
             "newest entry stays"
         );
+    }
+
+    #[test]
+    fn windowed_preview_planning_protects_visible_rows_and_caps_lookahead() {
+        let gate = MediaGate::new(MediaPrivacy {
+            auto_load: true,
+            avatars: true,
+        });
+        let media = MediaReference {
+            url: "https://pics.example.com/m.png".into(),
+            mime: "image/png".into(),
+            filename: "m.png".into(),
+            plaintext_hash_hex: String::new(),
+            nonce_hex: String::new(),
+            version: String::new(),
+            dim: None,
+            blurhash: None,
+            thumbhash: None,
+            alt: None,
+            duration_ms: None,
+            waveform: None,
+        };
+        let mut rows = Vec::new();
+        for i in 0..80 {
+            rows.push((
+                format!("e:{i}"),
+                Vec::new(),
+                vec![(
+                    format!("k{i}"),
+                    PreviewJob::Linked {
+                        media: media.clone(),
+                    },
+                )],
+            ));
+        }
+
+        let mut cache = PreviewCache::default();
+        let wanted = previews_to_fetch_windowed(
+            &rows,
+            0..4,
+            4..80,
+            &mut cache,
+            &HashSet::new(),
+            &gate,
+        );
+        let keep_bytes = KEPT_PREVIEW_BYTES * 3 / 4;
+        let max_admitted = keep_bytes / MAX_PREVIEW_ITEM_BYTES;
+        assert!(
+            wanted.len() <= max_admitted,
+            "lookahead stops at keep budget ({} <= {})",
+            wanted.len(),
+            max_admitted
+        );
+        for vis in 0..4 {
+            assert_eq!(wanted[vis].0, format!("k{vis}"), "visible rows come first");
+        }
+
+        // Complete the visible rows first (as happens in practice), then flood
+        // the cache with large off-screen completions: visible rows stay.
+        let pic = || {
+            Some(Arc::new(Picture {
+                width: 1024,
+                height: 1024,
+                rgba: crate::chat::Pixels::new(1024, 1024, vec![0; 4 * 1024 * 1024]),
+                animation: None,
+            }))
+        };
+        for vis in 0..4 {
+            cache.insert(format!("k{vis}"), pic());
+        }
+        for m in 4..30 {
+            cache.insert(format!("k{m}"), pic());
+        }
+        for vis in 0..4 {
+            assert!(
+                cache.peek(&format!("k{vis}")).is_some(),
+                "visible k{vis} is never evicted by lookahead completions"
+            );
+        }
     }
 }

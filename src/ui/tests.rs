@@ -614,13 +614,16 @@ fn image_cache_evicts_least_recently_shown_urls_past_capacity() {
     let oldest_first = oldest_first.expect("first entry captured");
     assert_eq!(cache.pending_drop_count(), 0);
 
-    // A later frame: what showed before it may go, what shows in it stays.
+    // Two frame boundaries age untouched entries past the two-frame on-screen
+    // grace window while keeping the touched survivor inside it.
     cache.mark_frame(true);
 
     // Touch one middle entry so it outranks its neighbors.
     let survivor = cache
         .get_or_queue(&url(3), &pictures)
         .expect("survivor cached");
+
+    cache.mark_frame(true);
 
     // One insert past capacity retires the least recently shown, down to three quarters of it.
     pictures.insert(url(CACHED_URL_IMAGES), picture());
