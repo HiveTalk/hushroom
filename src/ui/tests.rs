@@ -1901,3 +1901,83 @@ fn welcome_collisions_match_rooms_by_id_then_name() {
         assert_eq!(welcome_collision(None, generic, &rooms), None, "{generic:?}");
     }
 }
+
+#[test]
+fn inbox_row_model_orders_only_activatable_rows() {
+    use std::sync::Arc;
+    use super::store::{InboxRow, inbox_row_model};
+
+    let mut unread = test_room("r1", "one", false, 4);
+    unread.unread = 3;
+    let mut mentioned = test_room("r2", "two", false, 4);
+    mentioned.mentions = 1;
+    let mut both = test_room("r3", "three", false, 4);
+    both.unread = 2;
+    both.mentions = 2;
+    let quiet = test_room("r4", "four", false, 4);
+    let rooms = vec![
+        Arc::new(unread),
+        Arc::new(mentioned),
+        Arc::new(both),
+        Arc::new(quiet),
+    ];
+
+    let rows = inbox_row_model(InboxTab::Unreads, &rooms, &[], &[], &[], 0);
+    assert_eq!(
+        rows,
+        vec![
+            InboxRow::OpenRoom("r1".to_owned()),
+            InboxRow::OpenRoom("r3".to_owned()),
+        ]
+    );
+    let rows = inbox_row_model(InboxTab::Mentions, &rooms, &[], &[], &[], 0);
+    assert_eq!(
+        rows,
+        vec![
+            InboxRow::OpenRoom("r2".to_owned()),
+            InboxRow::OpenRoom("r3".to_owned()),
+        ]
+    );
+
+    let welcomes = vec![
+        CordnWelcome {
+            kp_ref: "kp-a".to_owned(),
+            ..Default::default()
+        },
+        CordnWelcome {
+            kp_ref: "kp-b".to_owned(),
+            ..Default::default()
+        },
+    ];
+    let join_requests = vec![CordnJoinRequest {
+        gid: "gid-1".to_owned(),
+        requester_pk: "pk-1".to_owned(),
+        ..Default::default()
+    }];
+    let sent = vec![("coord-1".to_owned(), "gid-9".to_owned())];
+
+    let rows = inbox_row_model(InboxTab::Invites, &[], &welcomes, &join_requests, &sent, 1);
+    assert_eq!(
+        rows,
+        vec![
+            InboxRow::AcceptWelcome("kp-a".to_owned()),
+            InboxRow::AcceptWelcome("kp-b".to_owned()),
+            InboxRow::ApproveJoin("gid-1".to_owned(), "pk-1".to_owned()),
+            InboxRow::StopWaiting("coord-1".to_owned(), "gid-9".to_owned()),
+        ]
+    );
+
+    let rows = inbox_row_model(InboxTab::Invites, &[], &welcomes, &join_requests, &sent, 2);
+    assert_eq!(
+        rows,
+        vec![
+            InboxRow::DismissAnswered,
+            InboxRow::AcceptWelcome("kp-a".to_owned()),
+            InboxRow::AcceptWelcome("kp-b".to_owned()),
+            InboxRow::ApproveJoin("gid-1".to_owned(), "pk-1".to_owned()),
+            InboxRow::StopWaiting("coord-1".to_owned(), "gid-9".to_owned()),
+        ]
+    );
+
+    assert!(inbox_row_model(InboxTab::Invites, &[], &[], &[], &[], 0).is_empty());
+}

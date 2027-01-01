@@ -65,6 +65,8 @@ pub struct HushroomRootView {
     /// the focus back is gone by then itself, being inside the dialog that
     /// closed, so nothing else would.
     switcher_was_open: bool,
+    /// Whether the inbox popout was open on the frame before.
+    inbox_was_open: bool,
     /// Whether the Events page was open on the frame before.
     events_was_open: bool,
 }
@@ -119,6 +121,7 @@ impl HushroomRootView {
             composer_focused_for: None,
             composer_focus_pending: false,
             switcher_was_open: false,
+            inbox_was_open: false,
             events_was_open: false,
         }
     }
@@ -267,6 +270,7 @@ impl Render for HushroomRootView {
             mobile_drawer_open,
             selection,
             switcher_open,
+            inbox_open,
             events_open,
             overlay_open,
             waiting_for_room,
@@ -288,8 +292,9 @@ impl Render for HushroomRootView {
                 .clone()
                 .map(|id| (id, s.app.state.selection_version));
             let switcher_open = s.app.state.switcher.is_some();
+            let inbox_open = s.inbox_open;
             let events_open = s.events_page.is_some();
-            let overlay_open = s.app.state.overlay_open() || events_open;
+            let overlay_open = s.app.state.overlay_open() || inbox_open || events_open;
             let writable = !s.app.state.busy
                 && s.app.state.shows_text()
                 && s.app
@@ -305,6 +310,7 @@ impl Render for HushroomRootView {
                 s.mobile_drawer_open,
                 selection,
                 switcher_open,
+                inbox_open,
                 events_open,
                 overlay_open,
                 waiting_for_room,
@@ -312,18 +318,23 @@ impl Render for HushroomRootView {
             )
         };
 
-        // Opening a conversation — from startup, the sidebar, or the quick
-        // switcher — or dismissing an overlay above it puts the caret in its
-        // composer once the input is mounted. Not on a phone, where focusing
-        // unsolicited raises the soft keyboard over half the screen.
+        // Opening a conversation — from startup, the sidebar, the inbox, or
+        // the quick switcher — or dismissing an overlay above it puts the
+        // caret in its composer once the input is mounted. Not on a phone,
+        // where focusing unsolicited raises the soft keyboard over half the
+        // screen.
         if selection != self.composer_focused_for {
             self.composer_focused_for = selection.clone();
             self.composer_focus_pending = selection.is_some();
         }
-        if (self.switcher_was_open && !switcher_open) || (self.events_was_open && !events_open) {
+        if (self.switcher_was_open && !switcher_open)
+            || (self.inbox_was_open && !inbox_open)
+            || (self.events_was_open && !events_open)
+        {
             self.composer_focus_pending = selection.is_some();
         }
         self.switcher_was_open = switcher_open;
+        self.inbox_was_open = inbox_open;
         self.events_was_open = events_open;
 
         if self.composer_focus_pending {
