@@ -36,11 +36,6 @@ ignore = [
     # No fault is reported in chrono, only that nobody maintains it. The
     # timeline code shared with Yapfast formats local times with it.
     { id = "RUSTSEC-2026-0543", reason = "unmaintained, not faulty; used by code shared with Yapfast" },
-    # The fix is in zbus 6.9, which the 6.x line now takes; the 5.x line the
-    # Linux accessibility, portal, tray and oo7 keychain crates name has no
-    # patched release. A local process on the session bus could cut those
-    # D-Bus channels until restart; it already has local access.
-    { id = "RUSTSEC-2026-0724", reason = "zbus 5.x has no patched release; its consumers are Linux desktop deps" },
 ]
 
 [sources]
