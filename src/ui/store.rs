@@ -2207,7 +2207,7 @@ impl HushroomStore {
                         reference, ..
                     }) = hushroom_core::cordn::links::parse(link).link
                 {
-                    let rid = format!("staircase:{}", reference.gid);
+                    let rid = hushroom_core::cordn_chat::room_id(&reference.gid);
                     let effects = self.app.apply(Event::RequestedRoomJoined(rid));
                     self.run_effects(effects, cx);
                 } else {
@@ -3289,7 +3289,7 @@ impl HushroomStore {
             let parsed = links::parse(trimmed);
             match parsed.link {
                 Some(CordnLink::Group { reference, .. }) => {
-                    let rid = format!("staircase:{}", reference.gid);
+                    let rid = hushroom_core::cordn_chat::room_id(&reference.gid);
                     let known = self.app.state.rooms.iter().any(|r| r.id == rid);
                     tracing::info!("open_cordn_link group rid={rid} known={known} rooms={}", self.app.state.rooms.len());
                     if known {

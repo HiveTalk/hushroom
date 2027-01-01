@@ -92,7 +92,7 @@ link until an account is signed in.
 
 macOS is the one platform that hands a running app a link without argv:
 `application:openURLs:` fills the same queue Android's JNI callbacks do
-(`cx.on_open_urls` in `src/ui.rs`, drained by the store's external-intent
+(`app.on_open_urls` in `src/ui.rs`, drained by the store's external-intent
 task). Of what still parses to nothing, only a web link falls through to
 the browser; an app scheme is dropped rather than handed back to the OS,
 which would only relaunch Hushroom with it. A `yapfast:` or `discord:`

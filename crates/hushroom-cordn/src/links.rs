@@ -274,15 +274,16 @@ pub enum InviteLinkStyle {
     /// `https://cordn.net/chat/cordn1...`. A setting saved as the
     /// staircase.chat style, which Hushroom no longer offers since that site
     /// diverged from the Cordn spec, reads as this one.
-    ///
-    /// The default: a link anyone can open in a browser before they have a
-    /// client, which a bare code cannot do.
-    #[default]
     #[serde(alias = "staircase_web")]
     CordnWeb,
     /// `https://hush.hivetalk.org/chat/cordn1...`: Hushroom's own site,
     /// which opens the app when it is installed and cordn.net's web client
     /// when it is not.
+    ///
+    /// The default: a link anyone can open in a browser before they have a
+    /// client, which a bare code cannot do — and one that offers the
+    /// installed app first where cordn.net only offers itself.
+    #[default]
     HiveTalk,
     /// Operator-supplied `cordn-web` deployment prefix.
     Custom,
@@ -820,13 +821,6 @@ fn parse_route(
 /// app's own root (`chat/...`, `p/...`), or a bare `cordn1` code. `origin`
 /// is the scheme as written, kept for the dissection of app pages.
 fn parse_app_scheme(rest: &str, origin: &str) -> ParseOutcome {
-    if let Some((head, _frag)) = rest.split_once('#')
-        && !rest.to_ascii_lowercase().starts_with("cordn1")
-        && head.starts_with("chat")
-    {
-        let (p, params) = split_path_query(rest);
-        return parse_route(&format!("/{p}"), &params, true, None, origin);
-    }
     let (path_part, params) = split_path_query(rest);
     if looks_like_checksummed_cordn(path_part) {
         return parse_group_segment(path_part, &params, false, GroupTarget::Chat);
@@ -1595,6 +1589,9 @@ mod tests {
                 .iter()
                 .all(|style| !style.label().contains("staircase"))
         );
+        // a preference the file does not carry — a fresh install — writes
+        // hush.hivetalk.org links, which offer the app before the web client
+        assert_eq!(InviteLinkStyle::default(), InviteLinkStyle::HiveTalk);
     }
 
     #[test]
