@@ -219,10 +219,23 @@ pub fn render_window_bar(
                         .when(!is_android || !is_narrow, |d| {
                             d.child(
                                 div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(p.text)
-                                    .child("Hushroom"),
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(p.text)
+                                            .child("Hushroom"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::NORMAL)
+                                            .text_color(p.muted)
+                                            .child("by Hivetalk"),
+                                    ),
                             )
                         }),
                 )
