@@ -307,8 +307,9 @@ pub struct Layout {
     pub media_auto_load: Option<bool>,
     /// Profile pictures, group pictures and banners load. On unless turned off.
     pub load_avatars: Option<bool>,
-    /// How copied group invite links are presented: cordn.net web link, a
-    /// custom `cordn-web` prefix, or the bare `cordn1` code.
+    /// How copied group invite links are presented: cordn.net or
+    /// hush.hivetalk.org web link, a custom `cordn-web` prefix, or the
+    /// bare `cordn1` code.
     pub invite_link_style: InviteLinkStyle,
     /// Operator-supplied `cordn-web` prefix used when `invite_link_style` is `Custom`.
     pub invite_link_custom: String,

@@ -234,95 +234,104 @@ pub fn run(
     // it is decoded, off the window's thread.
     hushroom_core::chat::set_shown_pixels(images::make_shown_pixels);
 
-    application()
-        .with_assets(assets::asset_source())
-        .run(move |cx| {
-            kit::base::init(cx);
-            kit::text::ensure_input_keybindings(cx);
-            app_menu::init(cx);
-            assets::register_fonts(cx);
-            theme::apply_layout_globals(&layout, cx);
+    let app = application().with_assets(assets::asset_source());
+    // macOS delivers `hushroom:` and web links through
+    // `application:openURLs:`, never argv, on cold and warm starts both;
+    // the store's external-intent drain picks the queue up.
+    #[cfg(target_os = "macos")]
+    app.on_open_urls(|urls| {
+        tracing::info!("open_urls delivered: {urls:?}");
+        for url in urls {
+            crate::platform_hooks::push_pending_link(&url);
+        }
+    });
+    app.run(move |cx| {
+        kit::base::init(cx);
+        kit::text::ensure_input_keybindings(cx);
+        app_menu::init(cx);
+        assets::register_fonts(cx);
+        theme::apply_layout_globals(&layout, cx);
 
-            let width = placement.map_or(1360.0, |p| p.width.clamp(520.0, 2560.0));
-            let height = placement.map_or(860.0, |p| p.height.clamp(480.0, 1600.0));
-            let bounds = Bounds::centered(None, Size::new(px(width), px(height)), cx);
+        let width = placement.map_or(1360.0, |p| p.width.clamp(520.0, 2560.0));
+        let height = placement.map_or(860.0, |p| p.height.clamp(480.0, 1600.0));
+        let bounds = Bounds::centered(None, Size::new(px(width), px(height)), cx);
 
-            let window_bounds = match placement {
-                Some(p) if p.maximized => WindowBounds::Maximized(bounds),
-                _ => WindowBounds::Windowed(bounds),
-            };
+        let window_bounds = match placement {
+            Some(p) if p.maximized => WindowBounds::Maximized(bounds),
+            _ => WindowBounds::Windowed(bounds),
+        };
 
-            // The store looks for a saved account as it is made, so the
-            // keychain is asked first. The preview opens no account.
+        // The store looks for a saved account as it is made, so the
+        // keychain is asked first. The preview opens no account.
+        #[cfg(feature = "cordn")]
+        let keychain_root = (!preview).then(|| root.clone());
+        cx.spawn(async move |cx| {
             #[cfg(feature = "cordn")]
-            let keychain_root = (!preview).then(|| root.clone());
-            cx.spawn(async move |cx| {
-                #[cfg(feature = "cordn")]
-                let waiting = match keychain_root {
-                    Some(root) => {
-                        // Usually there is an answer long before this shows.
-                        let notice =
-                            keychain_wait::after(std::time::Duration::from_secs(2), cx);
-                        crate::keychain::unlock(cx, &root).await;
-                        Some(notice)
-                    }
-                    None => None,
-                };
-                let open_task = cx.update(|cx| {
-                    let store = cx.new(|cx| {
-                        store::HushroomStore::new(
-                            runtime.clone(),
-                            root.clone(),
-                            preview,
-                            layout.clone(),
-                            instance,
-                            gpu_failure,
-                            open_link,
-                            exit_for_app.clone(),
-                            cx,
-                        )
-                    });
-
-                    let mut window_options = WindowOptions {
-                        window_bounds: Some(window_bounds),
-                        window_min_size: Some(Size::new(px(480.0), px(460.0))),
-                        titlebar: Some(TitlebarOptions {
-                            title: Some("Hushroom — Sovereign Cordn & MLS Messenger".into()),
-                            appears_transparent: !system_title_bar,
-                            traffic_light_position: if cfg!(target_os = "macos") && !system_title_bar {
-                                Some(gpui::point(px(12.0), px(10.0)))
-                            } else {
-                                None
-                            },
-                        }),
-                        ..Default::default()
-                    };
-                    linux_window_identity(&mut window_options);
-                    open_root_window(
-                        window_options,
+            let waiting = match keychain_root {
+                Some(root) => {
+                    // Usually there is an answer long before this shows.
+                    let notice =
+                        keychain_wait::after(std::time::Duration::from_secs(2), cx);
+                    crate::keychain::unlock(cx, &root).await;
+                    Some(notice)
+                }
+                None => None,
+            };
+            let open_task = cx.update(|cx| {
+                let store = cx.new(|cx| {
+                    store::HushroomStore::new(
+                        runtime.clone(),
+                        root.clone(),
+                        preview,
+                        layout.clone(),
+                        instance,
+                        gpu_failure,
+                        open_link,
+                        exit_for_app.clone(),
                         cx,
-                        move |window, cx| {
-                            let store_for_close = store.clone();
-                            window.on_window_should_close(cx, move |_, cx| {
-                                store_for_close.update(cx, |s, cx| s.close_stream_popout(cx));
-                                cx.quit();
-                                true
-                            });
-                            views::HushroomRootView::new(store.clone(), window, cx)
-                        },
                     )
                 });
-                if let Err(error) = open_task.await {
-                    tracing::error!(%error, "could not open GPUI Hushroom window");
-                    cx.update(|cx| cx.quit());
-                }
-                #[cfg(feature = "cordn")]
-                if let Some(notice) = waiting {
-                    notice.close(cx);
-                }
-            })
-            .detach();
-        });
+
+                let mut window_options = WindowOptions {
+                    window_bounds: Some(window_bounds),
+                    window_min_size: Some(Size::new(px(480.0), px(460.0))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Hushroom — Sovereign Cordn & MLS Messenger".into()),
+                        appears_transparent: !system_title_bar,
+                        traffic_light_position: if cfg!(target_os = "macos") && !system_title_bar {
+                            Some(gpui::point(px(12.0), px(10.0)))
+                        } else {
+                            None
+                        },
+                    }),
+                    ..Default::default()
+                };
+                linux_window_identity(&mut window_options);
+                open_root_window(
+                    window_options,
+                    cx,
+                    move |window, cx| {
+                        let store_for_close = store.clone();
+                        window.on_window_should_close(cx, move |_, cx| {
+                            store_for_close.update(cx, |s, cx| s.close_stream_popout(cx));
+                            cx.quit();
+                            true
+                        });
+                        views::HushroomRootView::new(store.clone(), window, cx)
+                    },
+                )
+            });
+            if let Err(error) = open_task.await {
+                tracing::error!(%error, "could not open GPUI Hushroom window");
+                cx.update(|cx| cx.quit());
+            }
+            #[cfg(feature = "cordn")]
+            if let Some(notice) = waiting {
+                notice.close(cx);
+            }
+        })
+        .detach();
+    });
 
     Ok(exit_reason.take().unwrap_or(Exit::Closed))
 }
