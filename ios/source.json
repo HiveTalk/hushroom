@@ -18,15 +18,6 @@
       "category": "social",
       "versions": [
         {
-          "version": "0.2.0",
-          "buildVersion": "4",
-          "date": "2027-01-01",
-          "localizedDescription": "iOS build of the 0.2.0 release: native hushroom:// and cordn:// deep links, hush.hivetalk.org invite URLs, cold-start join deferral, and window branding.",
-          "downloadURL": "https://github.com/HiveTalk/hushroom/releases/download/v0.2.0/Hushroom.ipa",
-          "size": 37230250,
-          "minOSVersion": "16.0"
-        },
-        {
           "version": "0.1.9",
           "buildVersion": "3",
           "date": "2026-12-31",
